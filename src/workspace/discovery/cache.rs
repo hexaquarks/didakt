@@ -99,7 +99,7 @@ impl Discovery {
             Results::Loaded {
                 papers,
                 announcements: false,
-            } if query.is_recent() || self.paging.verified => Some((query, papers)),
+            } if query.is_regular() || self.paging.verified => Some((query, papers)),
             _ => None,
         }
     }
@@ -216,7 +216,7 @@ mod tests {
     use super::*;
     use crate::{
         arxiv::parse_feed,
-        discovery::{Completion, FeedResults, OpenAlexFilter, Route},
+        discovery::{Completion, Feed, FeedResults, OpenAlexFilter, Route},
         paper::PaperId,
     };
 
@@ -465,6 +465,7 @@ mod tests {
     fn stale_text_query_revalidates_without_clearing_the_last_good_results() {
         let mut browse = Discovery {
             text: "stars".into(),
+            feed: Feed::BestMatch,
             ..Discovery::default()
         };
         browse.queue_query(false);

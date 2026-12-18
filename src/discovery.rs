@@ -16,7 +16,11 @@ pub enum Provider {
 
 impl Provider {
     pub fn supports(self, feed: Feed) -> bool {
-        !matches!((self, feed), (Self::OpenAlex, Feed::Hot))
+        match feed {
+            Feed::Recent | Feed::BestMatch => true,
+            Feed::MostCited => self == Self::OpenAlex,
+            Feed::Hot | Feed::Popular => self == Self::Arxiv,
+        }
     }
 
     pub(crate) fn verifies_pdfs(self) -> bool {
@@ -40,11 +44,8 @@ pub enum Route {
 }
 
 impl Route {
-    pub fn global(feed: Feed) -> Self {
-        match feed {
-            Feed::Recent => Self::OpenAlex(None),
-            Feed::Popular | Feed::Hot => Self::Arxiv(None),
-        }
+    pub fn global() -> Self {
+        Self::OpenAlex(None)
     }
 
     pub fn provider(self) -> Provider {

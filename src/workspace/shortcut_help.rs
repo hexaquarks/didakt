@@ -103,7 +103,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     (
         "Browse",
         "s",
-        "Toggle a star for Favorites and What's new, or change the paper feed",
+        "Toggle a star for Favorites and What's new, or sort papers",
     ),
     ("Browse", "d", "Change the publication date filter"),
     ("Browse", ABSTRACT_HINT, "Open Abstract"),

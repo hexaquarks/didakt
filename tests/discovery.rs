@@ -686,7 +686,7 @@ fn s1_navigating_the_tree_loads_recent_galaxy_papers() {
 
     complete(&mut workspace, request, PAPERS);
     let results = render(&workspace, 120, 26);
-    assert!(results.contains("Recent"));
+    assert!(results.contains("Newest"));
     assert!(results.contains("Subjects"));
     assert!(results.contains("(1/2)"));
     assert!(!results.contains("Assistant"));
@@ -1939,7 +1939,7 @@ fn wide_browse_fills_the_content_area_beside_the_sidebar() {
     let mut workspace = Workspace::with_profile(profile.path().join("library"), cache).unwrap();
     let request = browse_galaxies(&mut workspace);
     let mut terminal = Terminal::new(TestBackend::new(160, 44)).unwrap();
-    let loading_sort = find_label_after_draw(&workspace, &mut terminal, "Recent");
+    let loading_sort = find_label_after_draw(&workspace, &mut terminal, "Newest");
     let loading_date = find_label(terminal.backend().buffer(), "Any date");
 
     complete(&mut workspace, request, PAPERS);
@@ -1951,7 +1951,7 @@ fn wide_browse_fills_the_content_area_beside_the_sidebar() {
     let browse = find_heading(buffer, "Browse", &["", "⚲"]);
     let subjects = find_heading(buffer, "Subjects", &[""]);
     let count = find_label(buffer, "(1/2)");
-    let sort = find_label(buffer, "Recent");
+    let sort = find_label(buffer, "Newest");
     let date = find_label(buffer, "Any date");
     let preview = find_heading(buffer, "Preview", &[""]);
     let all = find_label(buffer, "All");
@@ -2048,13 +2048,13 @@ fn narrow_browse_keeps_scope_count_and_both_controls_clickable() {
     let mut workspace = Workspace::default();
     let request = browse_galaxies(&mut workspace);
     let mut terminal = Terminal::new(TestBackend::new(39, 19)).unwrap();
-    let loading_sort = find_label_after_draw(&workspace, &mut terminal, "Recent");
+    let loading_sort = find_label_after_draw(&workspace, &mut terminal, "Newest");
     let loading_date = find_label(terminal.backend().buffer(), "Any date");
 
     complete_numbered_results(&mut workspace, request, 25, 10);
     let count = find_label_after_draw(&workspace, &mut terminal, "(1/25)");
     let buffer = terminal.backend().buffer();
-    let sort = find_label(buffer, "Recent");
+    let sort = find_label(buffer, "Newest");
     let date = find_label(buffer, "Any date");
     assert!(count.y > sort.y);
     assert_eq!(sort.y, date.y);
@@ -2064,7 +2064,7 @@ fn narrow_browse_keeps_scope_count_and_both_controls_clickable() {
     assert!(mouse_at(
         &mut workspace,
         &mut terminal,
-        "Recent",
+        "Newest",
         LEFT_CLICK
     ));
     let popular = workspace.take_discovery_update().unwrap();
@@ -2684,13 +2684,13 @@ fn discover_leaves_a_blank_row_after_standalone_headings() {
     let buffer = wide.backend().buffer();
     let categories = find_label(buffer, "Subjects");
     let favorites = find_label(buffer, "Favorites");
-    let feed = find_label(buffer, "Recent");
+    let feed = find_label(buffer, "Newest");
     assert_eq!(favorites.y, categories.y + 2);
     let scope = find_label(buffer, "Astrophysics of Galaxies");
     assert_eq!(scope.y, feed.y + 2);
 
     let mut compact = Terminal::new(TestBackend::new(39, 19)).unwrap();
-    let feed = find_label_after_draw(&workspace, &mut compact, "Recent");
+    let feed = find_label_after_draw(&workspace, &mut compact, "Newest");
     let count = find_label(compact.backend().buffer(), "(1/2)");
     assert_eq!(count.y, feed.y + 2);
 
@@ -2717,7 +2717,7 @@ fn discover_control_gaps_keep_the_first_records_and_preview_aligned() {
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
         let buffer = terminal.backend().buffer();
-        let feed = find_label(buffer, "Recent");
+        let feed = find_label(buffer, "Newest");
         let scope = find_label(buffer, "Astrophysics of Galaxies");
         let first = find_label(buffer, "Galaxies & their neighbors");
         assert_eq!(scope.y, feed.y + 2, "{width} by {height}");
@@ -3271,7 +3271,7 @@ fn compact_browse_keeps_search_and_paper_controls_interactive() {
     assert_eq!(first.y, scope.y + 2);
 
     for label in [
-        "Search", "Recent", "Any date", "Findings", "Abstract", "Actions",
+        "Search", "Newest", "Any date", "Findings", "Abstract", "Actions",
     ] {
         let position = find_label_after_draw(&workspace, &mut terminal, label);
         let buffer = terminal.backend().buffer();
@@ -3524,7 +3524,7 @@ fn an_active_query_has_a_standout_subject_heading_with_room_to_breathe() {
         let heading = find_label_after_draw(&workspace, &mut terminal, "Artificial Intelligence");
         let buffer = terminal.backend().buffer();
         let first = find_label(buffer, "Galaxies & their neighbors");
-        let relevance = find_label(buffer, "Relevance");
+        let relevance = find_label(buffer, "Best match");
         let date = find_label(buffer, "Any date");
 
         assert_eq!(buffer[heading].fg, theme::TEXT);
@@ -3789,10 +3789,115 @@ fn a_stalled_preview_does_not_delay_the_next_cached_paper() {
 }
 
 #[test]
+fn trending_disappears_without_moving_regular_controls_or_leaving_a_click_target() {
+    for (width, height) in [(141, 35), (100, 28), (58, 18)] {
+        let mut workspace = Workspace::default();
+        browse_galaxies(&mut workspace);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let sort = find_label_after_draw(&workspace, &mut terminal, "Newest");
+        let buffer = terminal.backend().buffer();
+        let date = find_label(buffer, "Any date");
+        let trending = find_label(buffer, "Trending");
+        assert!(sort.x < date.x && date.x < trending.x);
+        assert_eq!(date.y, trending.y);
+
+        press(&mut workspace, KeyCode::Char('t'));
+        let stale = workspace.take_discovery_update().unwrap();
+        press(&mut workspace, KeyCode::Char('g'));
+        assert!(workspace.take_discovery_update().unwrap().query.is_none());
+
+        let global_sort = find_label_after_draw(&workspace, &mut terminal, "Newest");
+        let buffer = terminal.backend().buffer();
+        assert_eq!(sort, global_sort);
+        assert_eq!(date, find_label(buffer, "Any date"));
+        assert!(!terminal.backend().to_string().contains("Trending"));
+
+        send_mouse(&mut workspace, buffer.area, trending, LEFT_CLICK);
+        press(&mut workspace, KeyCode::Char('t'));
+        assert!(workspace.take_discovery_update().is_none());
+        complete(&mut workspace, stale, PAPERS);
+        assert!(workspace.selected_paper().is_none());
+
+        press(&mut workspace, KeyCode::Char('/'));
+        type_text(&mut workspace, "galaxy");
+        press(&mut workspace, KeyCode::Enter);
+        for label in ["Best match", "Most cited", "Newest"] {
+            let query = workspace.take_discovery_update().unwrap().query.unwrap();
+            assert_eq!(query.route(), Route::OpenAlex(None));
+            let screen = render(&workspace, width, height);
+            assert!(screen.contains(label), "{screen}");
+            assert!(!screen.contains("Trending"), "{screen}");
+
+            press(&mut workspace, KeyCode::Char('t'));
+            assert!(workspace.take_discovery_update().is_none());
+            press(&mut workspace, KeyCode::Char('s'));
+        }
+    }
+}
+
+#[test]
+fn arxiv_trending_suspends_dates_and_restores_the_explicit_keyword_sort() {
+    let mut workspace = Workspace::default();
+    browse_galaxies(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    type_text(&mut workspace, "spiral");
+    press(&mut workspace, KeyCode::Enter);
+    let search = workspace.take_discovery_update().unwrap();
+    assert_eq!(parameter(&search, "sortBy"), "relevance");
+
+    press(&mut workspace, KeyCode::Char('s'));
+    press(&mut workspace, KeyCode::Char('d'));
+    press(&mut workspace, KeyCode::Char('d'));
+    let regular = workspace.take_discovery_update().unwrap();
+    assert_eq!(parameter(&regular, "sortBy"), "submittedDate");
+    assert!(render(&workspace, 100, 28).contains("Last 30 days"));
+
+    for mode in ["Hot this week", "Popular this month"] {
+        press(&mut workspace, KeyCode::Char('t'));
+        let ranked = workspace.take_discovery_update().unwrap();
+        assert_eq!(
+            parameter(&ranked, "search_query"),
+            r#"cat:astro-ph.GA AND (all:"spiral")"#
+        );
+        let screen = render(&workspace, 100, 28);
+        assert!(screen.contains(mode), "{screen}");
+        assert!(!screen.contains("Last 30 days"), "{screen}");
+    }
+
+    press(&mut workspace, KeyCode::Char('t'));
+    assert_eq!(
+        workspace.take_discovery_update().unwrap().query,
+        regular.query
+    );
+
+    press(&mut workspace, KeyCode::Char('t'));
+    press(&mut workspace, KeyCode::Char('/'));
+    type_text(&mut workspace, " arms");
+    press(&mut workspace, KeyCode::Enter);
+    let edited = workspace.take_discovery_update().unwrap();
+    assert_eq!(parameter(&edited, "sortBy"), "submittedDate");
+    assert!(parameter(&edited, "search_query").contains("submittedDate:"));
+    assert!(parameter(&edited, "search_query").contains("arms"));
+
+    press(&mut workspace, KeyCode::Char('s'));
+    assert!(render(&workspace, 58, 18).contains("Best match"));
+    press(&mut workspace, KeyCode::Char('t'));
+    press(&mut workspace, KeyCode::Char('x'));
+    let cleared = workspace.take_discovery_update().unwrap();
+    assert_eq!(parameter(&cleared, "sortBy"), "submittedDate");
+    let screen = render(&workspace, 58, 18);
+    assert!(
+        screen.contains("Newest") && screen.contains("Last 30 days"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn popular_limit_stays_visible_with_and_without_the_tree_as_results_load() {
     let mut workspace = Workspace::default();
     browse_galaxies(&mut workspace);
-    press(&mut workspace, KeyCode::Char('s'));
+    press(&mut workspace, KeyCode::Char('t'));
+    press(&mut workspace, KeyCode::Char('t'));
     let popular = workspace.take_discovery_update().expect("Popular request");
 
     let check_limit = |workspace: &Workspace, expected: &str| {
@@ -3819,15 +3924,17 @@ fn feed_and_date_controls_preserve_scope_and_ignore_superseded_results() {
     let mut workspace = Workspace::default();
     let recent = browse_galaxies(&mut workspace);
 
-    press(&mut workspace, KeyCode::Char('s'));
+    press(&mut workspace, KeyCode::Char('d'));
+    workspace.take_discovery_update().unwrap();
+    press(&mut workspace, KeyCode::Char('t'));
+    let hot = workspace.take_discovery_update().expect("Hot request");
+    press(&mut workspace, KeyCode::Char('t'));
     let popular = workspace.take_discovery_update().expect("Popular request");
     assert_eq!(parameter(&popular, "search_query"), "cat:astro-ph.GA");
     assert!(render(&workspace, 100, 28).contains("Popular"));
     let compact = render(&workspace, 76, 23);
     assert!(compact.contains("(max 100)"), "{compact}");
 
-    press(&mut workspace, KeyCode::Char('s'));
-    let hot = workspace.take_discovery_update().expect("Hot request");
     press(&mut workspace, KeyCode::Char('d'));
     let filtered = workspace.take_discovery_update().expect("Date request");
     assert!(parameter(&filtered, "search_query").contains("cat:astro-ph.GA AND submittedDate:["));
@@ -3838,7 +3945,7 @@ fn feed_and_date_controls_preserve_scope_and_ignore_superseded_results() {
     complete(&mut workspace, recent, PAPERS);
 
     let screen = render(&workspace, 55, 15);
-    assert!(screen.contains("Hot"), "{screen}");
+    assert!(screen.contains("Newest"), "{screen}");
     assert!(screen.contains("7 days"), "{screen}");
     assert!(screen.contains("No papers found"), "{screen}");
     assert!(workspace.selected_paper().is_none());
@@ -3849,10 +3956,10 @@ fn clicking_the_feed_and_date_controls_keeps_compact_empty_states_distinct() {
     let mut workspace = Workspace::default();
     browse_galaxies(&mut workspace);
     let mut terminal = Terminal::new(TestBackend::new(55, 16)).unwrap();
-    mouse_at(&mut workspace, &mut terminal, "Recent", LEFT_CLICK);
-    let popular = workspace.take_discovery_update().unwrap();
+    mouse_at(&mut workspace, &mut terminal, "Trending", LEFT_CLICK);
+    let hot = workspace.take_discovery_update().unwrap();
     workspace.finish_discovery(Completion {
-        generation: popular.generation,
+        generation: hot.generation,
         result: Ok(FeedResults::ScoresUnavailable),
     });
 
@@ -3863,16 +3970,19 @@ fn clicking_the_feed_and_date_controls_keeps_compact_empty_states_distinct() {
         "{missing_scores}"
     );
 
-    mouse_at(&mut workspace, &mut terminal, "Any date", LEFT_CLICK);
-    let filtered = workspace.take_discovery_update().unwrap();
-    assert!(parameter(&filtered, "search_query").contains("submittedDate"));
+    mouse_at(&mut workspace, &mut terminal, "Hot this week", LEFT_CLICK);
+    let popular = workspace.take_discovery_update().unwrap();
+    assert!(!parameter(&popular, "search_query").contains("submittedDate"));
     workspace.finish_discovery(Completion {
-        generation: filtered.generation,
+        generation: popular.generation,
         result: Ok(FeedResults::NoRankedMatches),
     });
 
     let no_ranked_matches = render(&workspace, 55, 16);
-    assert!(no_ranked_matches.contains("7 days"), "{no_ranked_matches}");
+    assert!(
+        no_ranked_matches.contains("Popular this month"),
+        "{no_ranked_matches}"
+    );
     assert!(
         no_ranked_matches.contains("Matching papers have no ranking"),
         "{no_ranked_matches}"
@@ -4405,7 +4515,10 @@ fn switching_between_browse_saved_and_following_preserves_the_general_result() {
         press(&mut workspace, KeyCode::Char('s'));
         press(&mut workspace, KeyCode::Char('d'));
         let global = workspace.take_discovery_update().unwrap();
-        assert!(parameter(&global, "search_query").contains("submittedDate:"));
+        assert_eq!(
+            global.query.as_ref().unwrap().route(),
+            Route::OpenAlex(None)
+        );
         complete(&mut workspace, global, PAPERS);
         press(&mut workspace, KeyCode::Down);
         let selected = workspace.selected_paper().unwrap().id.clone();
@@ -4450,7 +4563,7 @@ fn switching_between_browse_saved_and_following_preserves_the_general_result() {
         open_from_navigation(&mut workspace);
         let browse = render(&workspace, width, height);
         assert!(browse.contains("graph search"), "{browse}");
-        assert!(browse.contains("Popular"), "{browse}");
+        assert!(browse.contains("Most cited"), "{browse}");
         assert!(browse.contains("7 days"), "{browse}");
         assert!(!browse.contains("followed search"), "{browse}");
         assert_eq!(workspace.selected_paper().unwrap().id, selected);
@@ -4712,14 +4825,11 @@ fn changing_category_lists_preserves_ranked_scopes_and_active_filters() {
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Char('d'));
 
-        for mode in ["Popular", "Hot"] {
-            press(&mut workspace, KeyCode::Char('s'));
+        for mode in ["Hot this week", "Popular this month"] {
+            press(&mut workspace, KeyCode::Char('t'));
             let request = workspace.take_discovery_update().unwrap();
             let query = parameter(&request, "search_query");
-            assert!(
-                query.starts_with("cat:astro-ph.GA AND (all:\"spiral\") AND submittedDate:"),
-                "{query}"
-            );
+            assert_eq!(query, r#"cat:astro-ph.GA AND (all:"spiral")"#);
 
             press(&mut workspace, KeyCode::Char('v'));
             let favorites = render(&workspace, width, height);
@@ -4742,7 +4852,7 @@ fn changing_category_lists_preserves_ranked_scopes_and_active_filters() {
 
             let results = render(&workspace, width, height);
             assert!(results.contains(mode), "{results}");
-            assert!(results.contains("7 days"), "{results}");
+            assert!(results.contains("Paused"), "{results}");
             assert!(workspace.selected_paper().is_some());
         }
 
@@ -4764,7 +4874,7 @@ fn changing_category_lists_preserves_ranked_scopes_and_active_filters() {
             "{query}"
         );
         let results = render(&workspace, width, height);
-        assert!(results.contains("Hot"), "{results}");
+        assert!(results.contains("Best match"), "{results}");
         assert!(results.contains("7 days"), "{results}");
     }
 }
@@ -4776,20 +4886,20 @@ fn sort_keycap_matches_which_action_the_key_performs() {
 
     let groups = render(&workspace, 132, 32);
     assert!(screen_text(&groups).contains("s Star"), "{groups}");
-    assert!(!groups.contains("s  Recent"), "{groups}");
+    assert!(!groups.contains("s  Newest"), "{groups}");
 
     press(&mut workspace, KeyCode::Tab);
 
     press(&mut workspace, KeyCode::Char('s'));
     let papers = render(&workspace, 132, 32);
-    assert!(papers.contains("s  Popular"), "{papers}");
+    assert!(screen_text(&papers).contains("s Most cited"), "{papers}");
 
     let mut workspace = Workspace::default();
     focus_galaxies(&mut workspace);
     let subject = render(&workspace, 132, 32);
     let labels = screen_text(&subject);
     assert!(labels.contains("s Star"), "{subject}");
-    assert!(!subject.contains(" s  Recent"), "{subject}");
+    assert!(!subject.contains(" s  Newest"), "{subject}");
 
     press(&mut workspace, KeyCode::Char('s'));
     assert!(workspace.take_discovery_update().is_none());
@@ -4812,19 +4922,19 @@ fn split_heading_controls_work_while_the_category_list_has_focus() {
     ));
     assert!(workspace.take_discovery_update().is_none());
     let categories = render(&workspace, 100, 28);
-    assert!(categories.contains("Recent"), "{categories}");
-    assert!(!categories.contains("s  Recent"), "{categories}");
+    assert!(categories.contains("Newest"), "{categories}");
+    assert!(!categories.contains("s  Newest"), "{categories}");
 
     assert!(mouse_at(
         &mut workspace,
         &mut terminal,
-        "Recent",
+        "Newest",
         LEFT_CLICK
     ));
-    let popular = workspace.take_discovery_update().unwrap();
-    complete(&mut workspace, popular, EMPTY);
+    let cited = workspace.take_discovery_update().unwrap();
+    complete(&mut workspace, cited, EMPTY);
     let papers = render(&workspace, 100, 28);
-    assert!(papers.contains("s  Popular"), "{papers}");
+    assert!(screen_text(&papers).contains("s Most cited"), "{papers}");
 
     press(&mut workspace, KeyCode::Char('v'));
     assert!(mouse_at(
@@ -4834,19 +4944,19 @@ fn split_heading_controls_work_while_the_category_list_has_focus() {
         LEFT_CLICK
     ));
     let dated = workspace.take_discovery_update().unwrap();
-    assert!(parameter(&dated, "search_query").contains("submittedDate:"));
-    assert!(render(&workspace, 100, 28).contains("Popular"));
+    assert_eq!(dated.query.unwrap().route(), Route::OpenAlex(None));
+    assert!(render(&workspace, 100, 28).contains("Most cited"));
 
     press(&mut workspace, KeyCode::Char('v'));
     assert!(mouse_at(
         &mut workspace,
         &mut terminal,
-        "Popular",
+        "Most cited",
         LEFT_CLICK
     ));
     assert!(workspace.take_discovery_update().is_some());
     let screen = render(&workspace, 100, 28);
-    assert!(screen.contains("Hot"), "{screen}");
+    assert!(screen.contains("Newest"), "{screen}");
     assert!(screen.contains("7 days"), "{screen}");
     assert!(screen.contains('★'), "{screen}");
 }
@@ -5353,12 +5463,12 @@ fn favorites_and_rank_controls_keep_the_paper_scrollbar_in_sync() {
     assert!(mouse_at(
         &mut workspace,
         &mut terminal,
-        "Recent",
+        "Trending",
         LEFT_CLICK
     ));
-    let popular = workspace.take_discovery_update().unwrap();
-    assert_eq!(parameter(&popular, "search_query"), "cat:astro-ph.GA");
-    complete_numbered_results(&mut workspace, popular, 18, 10);
+    let hot = workspace.take_discovery_update().unwrap();
+    assert_eq!(parameter(&hot, "search_query"), "cat:astro-ph.GA");
+    complete_numbered_results(&mut workspace, hot, 18, 10);
     let (top, _) = scrollbar_endpoints(&workspace, &mut terminal);
     assert_eq!(terminal.backend().buffer()[top].symbol(), "▐");
     assert!(terminal.backend().to_string().contains("(1/18)"));
@@ -5366,9 +5476,11 @@ fn favorites_and_rank_controls_keep_the_paper_scrollbar_in_sync() {
     assert!(mouse_at(
         &mut workspace,
         &mut terminal,
-        "Any date",
+        "Paused",
         LEFT_CLICK
     ));
+    assert!(workspace.take_discovery_update().is_none());
+    press(&mut workspace, KeyCode::Char('d'));
     let week = workspace.take_discovery_update().unwrap();
     assert!(parameter(&week, "search_query").contains("submittedDate"));
     complete(&mut workspace, week, EMPTY);
@@ -5437,7 +5549,7 @@ fn browse_active_subject_keeps_its_backdrop_when_hover_and_focus_move() {
         let baseline = terminal.backend().buffer().clone();
         let wrapped = Position::new(selected.x, selected.y + 1);
         let neighbor = find_label(&baseline, "☆ astro ");
-        let results = find_label(&baseline, "Recent");
+        let results = find_label(&baseline, "Newest");
 
         let continuation: String = (wrapped.x..results.x)
             .map(|column| baseline[(column, wrapped.y)].symbol())
@@ -6423,13 +6535,17 @@ fn follow_openalex_from_browse_and_reopen_the_exact_scope_from_following() {
         press(&mut restarted, KeyCode::Enter);
         assert!(restarted.take_discovery_update().is_none());
 
-        for feed in ["Popular", "Recent"] {
+        press(&mut restarted, KeyCode::Char('t'));
+        assert!(restarted.take_discovery_update().is_none());
+
+        for feed in ["Most cited", "Newest"] {
             press(&mut restarted, KeyCode::Char('s'));
             let request = restarted.take_discovery_update().unwrap();
             assert_eq!(request.query.unwrap().route(), expected);
 
             let screen = render(&restarted, 141, 35);
             assert!(screen.contains(feed), "{screen}");
+            assert!(!screen.contains("Trending"), "{screen}");
         }
     }
 }
@@ -6601,7 +6717,7 @@ fn blank_browse_clicks_switch_keyboard_focus_without_changing_either_selection()
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let subjects = find_label_after_draw(&workspace, &mut terminal, "Subjects");
         let buffer = terminal.backend().buffer();
-        let papers = find_label(buffer, "Recent");
+        let papers = find_label(buffer, "Newest");
         let above_footer = find_label(buffer, "Open").y - 2;
         let tree_space = Position::new(subjects.x, above_footer);
         let paper_space = Position::new(papers.x, above_footer);
@@ -6657,7 +6773,7 @@ fn clicking_back_into_a_wheeled_pane_reveals_the_original_keyboard_target() {
     let screen = buffer.area;
     let first_paper = find_label(buffer, "Author 1");
     let tabs = find_label(buffer, "Favorites");
-    let feed = find_label(buffer, "Recent");
+    let feed = find_label(buffer, "Newest");
     let subjects = find_label(buffer, "Subjects");
 
     const WHEEL_STEPS: usize = 12;

@@ -60,7 +60,7 @@ impl Discovery {
     }
 
     pub(super) fn load_first_page(&mut self, mut papers: Vec<Paper>, last: bool) {
-        if self.active_query.as_ref().is_some_and(Query::is_recent) {
+        if self.active_query.as_ref().is_some_and(Query::is_regular) {
             self.paging = Paging::first(papers.len(), last);
             remove_duplicates(&[], &mut papers);
             self.paging.confirmed = papers.len();
@@ -419,6 +419,22 @@ mod tests {
         );
         assert_eq!(next.start, 7);
         assert_eq!(next.verification_target, Some(SCROLL_BATCH));
+
+        // The middle copy fails, and the last copy finishes first.
+        for (rank, work) in [(9, "W789"), (7, "W567")] {
+            let mut next_paper = paper.clone();
+            next_paper.id = PaperId::openalex(work, &digest).unwrap();
+            assert!(browse.finish(Completion {
+                generation: pending.generation,
+                result: Ok(FeedResults::Readable {
+                    rank,
+                    paper: Box::new(next_paper),
+                }),
+            }));
+        }
+
+        assert_eq!(browse.paging.verified_ranks, [0, 2, 7, 9]);
+        assert_eq!(browse.selected_paper(), Some(&first));
 
         browse.request(None);
         assert!(!browse.finish(Completion {

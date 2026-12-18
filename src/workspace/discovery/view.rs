@@ -11,7 +11,7 @@ use ratatui::{
 
 use crate::{
     arxiv::RANKING_SAMPLE_SIZE,
-    discovery::{Feed, MAX_RESULTS, Provider},
+    discovery::{Feed, MAX_RESULTS},
     math::render_prose,
     paper::Paper,
     scrollbar::{ListRows, ListScroll},
@@ -957,11 +957,7 @@ fn draw_results(
             scope
         };
         let mut paragraph = scope_text_paragraph(scope);
-        if discovery.feed == Feed::Popular
-            && discovery.results_provider() == Provider::Arxiv
-            && !announcements
-            && scope_rows == 2
-        {
+        if discovery.trending == Some(Feed::Popular) && !announcements && scope_rows == 2 {
             // The position only occupies the first row. Give the source and limit the full second row.
             let subject = Span::styled(name, theme::title(true));
             let attribution = popular_attribution(scope_width);
@@ -1097,16 +1093,11 @@ fn draw_results_header(
     };
 
     let sort_key_available = focused && discovery.subject_for_star().is_none();
-    let [feed, date] = feed_controls(discovery, sort_key_available);
-    let controls_width = feed.width() + usize::from(FEED_CONTROL_GAP) + date.width();
-    let hidden_sort_key = if sort_key_available {
-        0
-    } else {
-        theme::keycap("s").width()
-    };
+    let controls = FeedControls::new(discovery, sort_key_available, area.width);
+    let controls_width = controls.width();
     let top_toolbar = discovery.findings.is_none()
         && area.height > MIN_ROWS_WITH_FEED_CONTROLS
-        && controls_width + hidden_sort_key <= usize::from(area.width);
+        && controls_width <= usize::from(area.width);
 
     let (heading_area, body) = if top_toolbar {
         (Rect::default(), area)
@@ -1144,7 +1135,7 @@ fn draw_results_header(
     if editing {
         hits.papers.field = toolbar;
     } else if controls_fit {
-        draw_feed_controls(frame, toolbar, feed, date, &mut hits.papers);
+        controls.draw(frame, toolbar, &mut hits.papers);
     }
 
     ResultsHeader {
@@ -1303,44 +1294,92 @@ fn draw_input(frame: &mut Frame, area: Rect, prompt: &str, value: &str, editing:
     }
 }
 
-fn feed_controls(discovery: &Discovery, sort_key_available: bool) -> [Line<'static>; 2] {
-    let feed_label = match discovery.feed {
-        Feed::Recent if !discovery.text.is_empty() => "Relevance",
-        Feed::Recent => "Recent",
-        Feed::Popular => "Popular",
-        Feed::Hot => "Hot",
-    };
-    let feed_key = sort_key_available.then_some("s");
-    let feed = feed_control(feed_key, feed_label, discovery.feed != Feed::Recent);
-    let window = discovery.publication_window;
-    let date = feed_control(Some("d"), &window.label(), window != Default::default());
-
-    [feed, date]
+struct FeedControls {
+    sort: Line<'static>,
+    date: Line<'static>,
+    trending: Option<Line<'static>>,
+    gap: u16,
 }
 
-fn draw_feed_controls(
-    frame: &mut Frame,
-    toolbar: Rect,
-    feed: Line<'_>,
-    date: Line<'_>,
-    panel: &mut Panel,
-) {
-    panel.feed = Rect::new(toolbar.x, toolbar.y, feed.width() as u16, 1);
-    panel.date = Rect::new(
-        panel.feed.right() + FEED_CONTROL_GAP,
-        toolbar.y,
-        date.width() as u16,
-        1,
-    );
-    frame.render_widget(feed, panel.feed);
-    frame.render_widget(date, panel.date);
+impl FeedControls {
+    fn new(discovery: &Discovery, sort_key_available: bool, width: u16) -> Self {
+        // Reserve room for the longest labels even on subjects without Trending.
+        let widest_regular_row = theme::keycap_action("s", "Best match", theme::muted()).width()
+            + theme::keycap_action("d", "Last 30 days", theme::muted()).width()
+            + theme::keycap_action("t", "Trending", theme::muted()).width()
+            + 2 * usize::from(FEED_CONTROL_GAP);
+        let compact = usize::from(width) < widest_regular_row;
+
+        let paused = discovery.trending.is_some();
+        let sort = match discovery.feed {
+            _ if paused => "Sort",
+            Feed::BestMatch => "Best match",
+            Feed::MostCited => "Most cited",
+            _ => "Newest",
+        };
+
+        let window = discovery.publication_window;
+        let date = if paused {
+            "Paused".to_owned()
+        } else {
+            window.label()
+        };
+
+        let trending = discovery.supports_trending().then(|| {
+            let label = match discovery.trending {
+                Some(Feed::Hot) => "Hot this week",
+                Some(Feed::Popular) => "Popular this month",
+                _ => "Trending",
+            };
+
+            feed_control("t", label, paused, compact)
+        });
+
+        let sort_active = !paused && discovery.feed != Feed::Recent;
+        let mut sort = feed_control("s", sort, sort_active, compact);
+        if !sort_key_available {
+            let key = &mut sort.spans[0];
+            *key = Span::raw(" ".repeat(key.width()));
+        }
+
+        Self {
+            sort,
+            date: feed_control("d", &date, !paused && window != Default::default(), compact),
+            trending,
+            gap: if compact { 1 } else { FEED_CONTROL_GAP },
+        }
+    }
+
+    fn width(&self) -> usize {
+        let gap = usize::from(self.gap);
+        let regular = self.sort.width() + gap + self.date.width();
+        regular + self.trending.as_ref().map_or(0, |line| gap + line.width())
+    }
+
+    fn draw(self, frame: &mut Frame, toolbar: Rect, panel: &mut Panel) {
+        let mut x = toolbar.x;
+        let mut draw = |line: Line<'_>| {
+            let rect = Rect::new(x, toolbar.y, line.width() as u16, 1);
+            frame.render_widget(line, rect);
+            x = rect.right() + self.gap;
+            rect
+        };
+
+        panel.feed = draw(self.sort);
+        panel.date = draw(self.date);
+        if let Some(trending) = self.trending {
+            panel.trending = draw(trending);
+        }
+    }
 }
 
-fn feed_control(key: Option<&str>, label: &str, active: bool) -> Line<'static> {
+fn feed_control(key: &str, label: &str, active: bool, compact: bool) -> Line<'static> {
     let style = theme::active_tab(active);
-    match key {
-        Some(key) => theme::keycap_action(key, label, style),
-        None => Line::from(theme::action_label(label, style)),
+    if compact {
+        let key = Span::styled(key.to_owned(), theme::keycap(key).style);
+        Line::from(vec![key, Span::styled(format!(" {label}"), style)])
+    } else {
+        theme::keycap_action(key, label, style)
     }
 }
 
@@ -1362,33 +1401,20 @@ fn popular_attribution(width: u16) -> Span<'static> {
     Span::styled(label, theme::muted())
 }
 
-impl Discovery {
-    fn results_provider(&self) -> Provider {
-        self.active_query
-            .as_ref()
-            .map_or_else(|| self.route(self.feed), |query| query.route())
-            .provider()
-    }
-}
-
 fn scope_line(discovery: &Discovery, announcements: bool) -> Line<'static> {
     let scope = scope_label(discovery);
     let heading_style = theme::title(true);
     let heading = Span::styled(scope, heading_style);
 
-    let provider = discovery.results_provider();
-    let ranking = match discovery.feed {
-        Feed::Recent => None,
-        Feed::Popular if provider == Provider::OpenAlex => None,
-        Feed::Popular => Some(POPULAR_SOURCE),
-        Feed::Hot => Some("Hugging Face weekly picks by votes/day"),
+    let ranking = match discovery.trending {
+        Some(Feed::Popular) => Some(POPULAR_SOURCE),
+        Some(Feed::Hot) => Some("Hugging Face weekly picks by votes/day"),
+        _ => None,
     };
 
     let mut line = Line::from(heading);
     if announcements {
         line.push_span(format!(" / {ANNOUNCEMENTS_SOURCE}"));
-    } else if provider == Provider::OpenAlex && discovery.feed == Feed::Popular {
-        line.push_span(" / Most cited");
     } else if let Some(source) = ranking {
         line.push_span(format!(" / {source} (max {RANKING_SAMPLE_SIZE})"));
     }

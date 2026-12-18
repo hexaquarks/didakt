@@ -13,7 +13,7 @@ use time::{Date, Month};
 
 use super::{Client, FeedResults, MIN_REQUEST_INTERVAL, Request};
 use crate::{
-    discovery::{DiscoveryError, Feed, OpenAlexFilter, PublicationWindow, Query, Route},
+    discovery::{DiscoveryError, Feed, PublicationWindow, Query, Route},
     workspace::Workspace,
 };
 
@@ -96,7 +96,7 @@ fn a_non_atom_http_error_reports_the_status() {
 }
 
 #[test]
-fn popular_recovery_credits_the_active_ranking_source() {
+fn popular_failure_never_switches_to_citation_sort() {
     static RATE_LIMIT: Mutex<Option<Instant>> = Mutex::new(None);
     let (endpoint, requests) = serve([("503 Service Unavailable", "Offline")]);
     let client = spawn_client(endpoint.clone(), endpoint, &RATE_LIMIT).unwrap();
@@ -105,7 +105,12 @@ fn popular_recovery_credits_the_active_ranking_source() {
     let shortcut = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
     assert!(workspace.handle_key(shortcut).is_continue());
     let filter = "fcs.AI".chars().map(KeyCode::Char);
-    for code in filter.chain([KeyCode::Enter, KeyCode::Enter, KeyCode::Char('s')]) {
+    for code in filter.chain([
+        KeyCode::Enter,
+        KeyCode::Enter,
+        KeyCode::Char('t'),
+        KeyCode::Char('t'),
+    ]) {
         let key = KeyEvent::new(code, KeyModifiers::NONE);
         assert!(workspace.handle_key(key).is_continue());
     }
@@ -114,15 +119,12 @@ fn popular_recovery_credits_the_active_ranking_source() {
     let (request, _) = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     assert!(request.contains("month="), "{request}");
 
-    let recovery = workspace.take_discovery_update().unwrap().query.unwrap();
-    let expected = Route::OpenAlex(Some(OpenAlexFilter::Subfield("1702")));
-    assert_eq!(recovery.route(), expected);
-    assert_eq!(recovery.feed, Feed::Popular);
+    assert!(workspace.take_discovery_update().is_none());
 
     for (width, height) in [(141, 35), (58, 18)] {
         let screen = render_picker(&workspace, width, height);
-        assert!(screen.contains("Most cited"), "{screen}");
-        assert!(!screen.contains("Hugging Face"), "{screen}");
+        assert!(screen.contains("Popular this month"), "{screen}");
+        assert!(screen.contains("Hugging Face"), "{screen}");
     }
 }
 
@@ -419,7 +421,13 @@ fn monthly_votes_and_weekly_votes_per_day_reorder_versioned_atom_results() {
         (Feed::Popular, "month=2025-01", "2501.01234v3"),
         (Feed::Hot, "week=2025-W02", "astro-ph/9901234v2"),
     ] {
-        let query = Query::for_feed(Route::Arxiv(None), "", feed, PublicationWindow::Any, today);
+        let query = Query::for_feed(
+            Route::Arxiv(Some("astro-ph.GA")),
+            "",
+            feed,
+            PublicationWindow::Any,
+            today,
+        );
         client
             .submit(Request {
                 generation: 1,
@@ -494,8 +502,8 @@ fn empty_ranked_joins_distinguish_a_topic_without_scores_from_a_topic_without_pa
         let (probe, probe_started) = metadata_requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
         assert!(join.contains("id_list=2501.01234"));
         assert!(join.contains("cat%3Aastro-ph.GA"));
-        assert!(join.contains("submittedDate"));
-        assert!(probe.contains("cat%3Aastro-ph.GA") && probe.contains("submittedDate"));
+        assert!(!join.contains("submittedDate%3A"));
+        assert!(probe.contains("cat%3Aastro-ph.GA") && !probe.contains("submittedDate"));
         assert!(probe.contains("max_results=1") && !probe.contains("id_list"));
         assert!(
             probe_started.duration_since(join_started)

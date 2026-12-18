@@ -18,6 +18,7 @@ pub(super) enum Target {
     Focus(Pane),
     Feed,
     Date,
+    Trending,
     ClearQuery,
     Field(Pane),
     CategoryList(CategoryList),
@@ -84,6 +85,7 @@ impl HitAreas {
             self.clear_query,
             self.papers.feed,
             self.papers.date,
+            self.papers.trending,
         ];
         let tabs = self.category_tabs.iter().map(|&(area, _)| area);
         let stars = self.stars.iter().map(|&(area, _)| area);
@@ -232,6 +234,9 @@ impl HitAreas {
         if self.papers.feed.contains(position) {
             return Some(Target::Feed);
         }
+        if self.papers.trending.contains(position) {
+            return Some(Target::Trending);
+        }
         if self.papers.date.contains(position) {
             return Some(Target::Date);
         }
@@ -286,6 +291,7 @@ pub(super) struct Panel {
     pub(super) field: Rect,
     pub(super) feed: Rect,
     pub(super) date: Rect,
+    pub(super) trending: Rect,
     pub(super) scroll: ListScroll,
     pub(super) show_partial_tail: bool,
     pub(super) choices: Vec<ChoiceHit>,
@@ -297,6 +303,7 @@ impl Panel {
         self.field = Rect::default();
         self.feed = Rect::default();
         self.date = Rect::default();
+        self.trending = Rect::default();
         self.choices.clear();
         self.item_count = 0;
         self.scroll.clear_geometry();

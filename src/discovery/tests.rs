@@ -7,10 +7,16 @@ fn subject_route(id: &str, feed: Feed, enabled: &[Provider]) -> Option<Route> {
 }
 
 #[test]
-fn global_routes_keep_recent_search_and_daily_papers_separate() {
-    assert_eq!(Route::global(Feed::Recent), Route::OpenAlex(None));
-    assert_eq!(Route::global(Feed::Popular), Route::Arxiv(None));
-    assert_eq!(Route::global(Feed::Hot), Route::Arxiv(None));
+fn global_search_never_accepts_trending() {
+    assert_eq!(Route::global(), Route::OpenAlex(None));
+    let today = OffsetDateTime::now_utc().date();
+
+    for route in [Route::global(), Route::Arxiv(None)] {
+        for feed in [Feed::Popular, Feed::Hot] {
+            let query = Query::for_feed(route, "beam", feed, PublicationWindow::Any, today);
+            assert!(query.is_none());
+        }
+    }
 }
 
 #[test]
@@ -33,9 +39,9 @@ fn display_codes_never_replace_native_filters_on_search_or_paging() {
         assert_eq!(parameters[0].1, format!(r#"cat:{native} AND (all:"beam")"#));
     }
 
-    let popular = subject_route("d003", Feed::Popular, &[Provider::OpenAlex]).unwrap();
+    let cited = subject_route("d003", Feed::MostCited, &[Provider::OpenAlex]).unwrap();
     assert_eq!(
-        popular,
+        cited,
         Route::OpenAlex(Some(OpenAlexFilter::Subfield("1702")))
     );
 }

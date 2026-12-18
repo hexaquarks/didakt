@@ -79,13 +79,13 @@ impl<'a> Search<'a> {
     }
 
     pub fn parameters(&self) -> [(&'static str, String); 4] {
-        let sort_by = if self.query.terms.is_empty() {
-            "submittedDate"
-        } else {
+        let sort_by = if self.query.feed == Feed::BestMatch {
             "relevance"
+        } else {
+            "submittedDate"
         };
         // Fetch every matching candidate before applying the display limit in ranked feeds.
-        let limit = if self.query.feed == Feed::Recent {
+        let limit = if self.query.is_regular() {
             MAX_RESULTS
         } else {
             RANKING_SAMPLE_SIZE

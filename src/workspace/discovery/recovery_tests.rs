@@ -31,7 +31,7 @@ fn outage_preserves_the_search_and_cannot_bounce_between_providers() {
     let mut browse = Discovery::default();
     browse.open_recent_subject("cs.AI");
     browse.text = "neural networks".into();
-    browse.feed = Feed::Popular;
+    browse.feed = Feed::BestMatch;
     browse.publication_window = PublicationWindow::Week;
     browse.hits.get_mut().paper_capacity = 2;
     browse.queue_query(false);
@@ -145,8 +145,8 @@ fn cancellations_and_stale_failures_never_start_recovery() {
 fn outages_never_broaden_global_single_source_or_unsupported_scopes() {
     let today = OffsetDateTime::now_utc().date();
     for (route, feed) in [
-        (Route::global(Feed::Recent), Feed::Recent),
-        (Route::global(Feed::Popular), Feed::Popular),
+        (Route::global(), Feed::Recent),
+        (Route::global(), Feed::MostCited),
         (Route::Arxiv(Some("physics.acc-ph")), Feed::Recent),
         (
             Route::OpenAlex(Some(OpenAlexFilter::Topic("T11958"))),
