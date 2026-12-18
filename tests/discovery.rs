@@ -2100,7 +2100,7 @@ fn narrow_browse_keeps_scope_count_and_controls_clickable() {
 
 #[test]
 fn longest_browse_controls_remain_clickable_in_narrow_terminals() {
-    for width in [37, 39] {
+    for width in [29, 34, 36, 37, 39] {
         let mut workspace = Workspace::default();
         browse_galaxies(&mut workspace);
         let mut terminal = Terminal::new(TestBackend::new(width, 19)).unwrap();
@@ -2111,9 +2111,15 @@ fn longest_browse_controls_remain_clickable_in_narrow_terminals() {
         press(&mut workspace, KeyCode::Char('d'));
         press(&mut workspace, KeyCode::Char('d'));
 
+        let (date_label, popular) = if width == 29 {
+            ("30 days", "Popular this")
+        } else {
+            ("Last 30 days", "Popular this month")
+        };
         let sort = find_label_after_draw(&workspace, &mut terminal, "Best match");
-        let date = find_label(terminal.backend().buffer(), "Last 30 days");
-        for label in ["Trending", "Hot this week", "Popular this month"] {
+        let date = find_label(terminal.backend().buffer(), date_label);
+
+        for label in ["Trending", "Hot this week", popular] {
             assert!(mouse_at(&mut workspace, &mut terminal, label, LEFT_CLICK));
         }
 
@@ -2122,10 +2128,7 @@ fn longest_browse_controls_remain_clickable_in_narrow_terminals() {
                 sort,
                 find_label_after_draw(workspace, terminal, "Best match")
             );
-            assert_eq!(
-                date,
-                find_label(terminal.backend().buffer(), "Last 30 days")
-            );
+            assert_eq!(date, find_label(terminal.backend().buffer(), date_label));
         };
         check_positions(&mut terminal, &workspace);
 

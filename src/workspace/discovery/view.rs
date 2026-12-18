@@ -22,7 +22,7 @@ use crate::{
         pdf_loading::{PdfLoading, Surface},
         sidebar::{guide_style, tree_branch},
         terminal_icons::ghostty_icons_available,
-        text::{trailing_excerpt, wrapped_excerpt},
+        text::{trailing_excerpt, truncate, wrapped_excerpt},
         view::{PaneFooter, StatusCommand, below_header, draw_empty_state},
     },
 };
@@ -110,6 +110,8 @@ const POPULAR_SOURCE: &str = "Hugging Face monthly picks by votes";
 const MIN_SCOPE_NAME_COLUMNS: u16 = 12;
 const SCOPE_COUNT_GAP: u16 = 2;
 const FEED_CONTROL_GAP: u16 = 2;
+// Below the shortest regular toolbar, preserve the paper count in the heading instead.
+const MIN_FEED_COLUMNS: usize = "Newest Any date Trending".len();
 const CONTROL_GAP_ROWS: u16 = 1;
 const MIN_ROWS_WITH_FEED_CONTROLS: u16 = 4;
 const ANNOUNCEMENTS_SOURCE: &str = "arXiv daily announcements";
@@ -1094,7 +1096,7 @@ fn draw_results_header(
 
     let sort_key_available = focused && discovery.subject_for_star().is_none();
     let controls = FeedControls::new(discovery, sort_key_available, area.width);
-    let controls_width = controls.width();
+    let controls_width = controls.width().max(MIN_FEED_COLUMNS);
     let top_toolbar = discovery.findings.is_none()
         && area.height > MIN_ROWS_WITH_FEED_CONTROLS
         && controls_width <= usize::from(area.width);
@@ -1321,27 +1323,46 @@ impl FeedControls {
             window.label()
         };
 
-        let trending = discovery.supports_trending().then(|| {
-            let label = match discovery.trending {
-                Some(Feed::Hot) => "Hot this week",
-                Some(Feed::Popular) => "Popular this month",
-                _ => "Trending",
-            };
-
-            spacing.control("t", label, paused)
-        });
+        let trending = match discovery.trending {
+            Some(Feed::Hot) => "Hot this week",
+            Some(Feed::Popular) => "Popular this month",
+            _ => "Trending",
+        };
 
         let sort_active = !paused && discovery.feed != Feed::Recent;
-        let mut sort = spacing.control("s", sort, sort_active);
-        if !sort_key_available {
+        let date_active = !paused && window != Default::default();
+
+        let mut available = usize::from(width.saturating_sub(2 * spacing.gap()));
+        let labels = [sort, &date, trending];
+        let label_width: usize = labels.iter().map(|label| label.len()).sum();
+        let date = if label_width > available {
+            date.strip_prefix("Last ").unwrap_or(&date)
+        } else {
+            &date
+        };
+
+        // Below the keycap threshold, keep a share for each action even on a two-button row.
+        let share = available / labels.len();
+        let mut button = |key: &str, label: &str, active: bool, reserved: usize| {
+            let limit = available.saturating_sub(reserved);
+            let line = spacing.control(key, label, active, limit);
+            available = available.saturating_sub(line.width());
+            line
+        };
+
+        let trend_space = share.min(trending.len());
+        let mut sort = button("s", sort, sort_active, share.min(date.len()) + trend_space);
+        if !sort_key_available && !matches!(spacing, ControlSpacing::LabelsOnly) {
             let key = &mut sort.spans[0];
             *key = Span::raw(" ".repeat(key.width()));
         }
 
         Self {
             sort,
-            date: spacing.control("d", &date, !paused && window != Default::default()),
-            trending,
+            date: button("d", date, date_active, trend_space),
+            trending: discovery
+                .supports_trending()
+                .then(|| button("t", trending, paused, 0)),
             gap: spacing.gap(),
         }
     }
@@ -1372,7 +1393,7 @@ impl FeedControls {
 enum ControlSpacing {
     Normal,
     Compact,
-    Tight,
+    LabelsOnly,
 }
 
 impl ControlSpacing {
@@ -1389,27 +1410,27 @@ impl ControlSpacing {
         } else if usize::from(width) >= compact {
             Self::Compact
         } else {
-            Self::Tight
+            Self::LabelsOnly
         }
     }
 
     fn gap(&self) -> u16 {
         match self {
             Self::Normal => FEED_CONTROL_GAP,
-            Self::Compact | Self::Tight => 1,
+            Self::Compact | Self::LabelsOnly => 1,
         }
     }
 
-    fn control(&self, key: &str, label: &str, active: bool) -> Line<'static> {
+    fn control(&self, key: &str, label: &str, active: bool, limit: usize) -> Line<'static> {
         let style = theme::active_tab(active);
-        let space = match self {
-            Self::Normal => return theme::keycap_action(key, label, style),
-            Self::Compact => " ",
-            Self::Tight => "",
-        };
-
-        let key = Span::styled(key.to_owned(), theme::keycap(key).style);
-        Line::from(vec![key, Span::styled(format!("{space}{label}"), style)])
+        match self {
+            Self::Normal => theme::keycap_action(key, label, style),
+            Self::Compact => {
+                let key = Span::styled(key.to_owned(), theme::keycap(key).style);
+                Line::from(vec![key, Span::styled(format!(" {label}"), style)])
+            }
+            Self::LabelsOnly => Line::styled(truncate(label, limit), style),
+        }
     }
 }
 
