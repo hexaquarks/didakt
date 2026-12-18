@@ -585,6 +585,67 @@ mod tests {
     }
 
     #[test]
+    fn second_page_keeps_raw_ranks_when_a_copy_is_missing_and_the_first_finishes_last() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let shared = Rc::new(Shared::new(cache, reqwest::Client::new(), Quota::default()));
+        let bytes = include_bytes!("../tests/fixtures/pixel-smoke.pdf");
+        let digest = blake3::hash(bytes).to_hex();
+
+        let cached_work = |key: &str| {
+            let id = crate::paper::PaperId::openalex(key, &digest).unwrap();
+            std::fs::write(shared.cache.cached_path(&id).unwrap(), bytes).unwrap();
+            let url = Url::parse(&format!("https://example.org/{key}.pdf")).unwrap();
+            *shared.edition(key).blocking_lock() = Some((id, url.clone()));
+
+            json!({
+                "id": format!("https://openalex.org/{key}"),
+                "language": "en",
+                "has_content": {"pdf": true},
+                "locations": [{"is_oa": true, "pdf_url": url.as_str()}]
+            })
+        };
+
+        let page: Page = serde_json::from_value(json!({
+            "meta": {"count": PAGE_SIZE + 3},
+            "results": [
+                cached_work("W26"),
+                {"id": "https://openalex.org/W27"},
+                cached_work("W28")
+            ]
+        }))
+        .unwrap();
+        let query = Query::new(Route::OpenAlex(None), "botany")
+            .unwrap()
+            .page(PAGE_SIZE);
+        let mut worker = Worker::new(shared.clone());
+        worker.pages.put(works::url(&query).unwrap(), page);
+
+        // Simulate another verifier holding the first edition until W28 is published.
+        let edition = shared.edition("W26");
+        let mut hold = Some(edition.blocking_lock());
+        let mut published = Vec::new();
+        let discovery = worker.discover(query, |rank, paper| {
+            published.push((rank, paper.id.work_id().to_owned()));
+            hold.take();
+        });
+
+        // All copies are local. A stalled first edition must fail the test without hanging it.
+        let result = futures_util::FutureExt::now_or_never(discovery)
+            .expect("the later copy must publish without waiting for the first")
+            .unwrap();
+
+        assert_eq!(
+            published,
+            [
+                (PAGE_SIZE + 2, "W28".to_owned()),
+                (PAGE_SIZE, "W26".to_owned())
+            ]
+        );
+        assert!(matches!(result, FeedResults::Verified { next: None }));
+    }
+
+    #[test]
     fn the_attempt_limit_keeps_both_copies_of_the_next_work_together() {
         let first = json!({"is_oa": true, "pdf_url": "https://example.org/first"});
         let second = json!({"is_oa": true, "pdf_url": "https://example.org/second"});

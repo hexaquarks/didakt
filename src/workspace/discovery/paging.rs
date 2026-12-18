@@ -392,8 +392,8 @@ mod tests {
             }),
         };
 
-        assert!(browse.finish(readable(2, first.clone())));
-        assert!(!browse.finish(readable(2, first.clone())));
+        assert!(browse.finish(readable(MAX_RESULTS - 1, first.clone())));
+        assert!(!browse.finish(readable(MAX_RESULTS - 1, first.clone())));
         browse.approach_end(1);
         assert!(browse.take_update().is_none());
 
@@ -401,11 +401,13 @@ mod tests {
         assert!(browse.finish(readable(0, paper.clone())));
         assert_eq!(browse.selected_paper(), Some(&first));
         assert_eq!(browse.result_cursor, 1);
-        assert_eq!(browse.paging.verified_ranks, [0, 2]);
+        assert_eq!(browse.paging.verified_ranks, [0, MAX_RESULTS - 1]);
         assert_eq!(browse.paging.confirmed, 2);
         assert!(browse.finish(Completion {
             generation: request.generation,
-            result: Ok(FeedResults::Verified { next: Some(7) }),
+            result: Ok(FeedResults::Verified {
+                next: Some(MAX_RESULTS)
+            }),
         }));
         browse.resume_query();
         assert!(browse.take_update().is_none());
@@ -417,11 +419,11 @@ mod tests {
             next.route(),
             Route::OpenAlex(Some(OpenAlexFilter::Domain("1")))
         );
-        assert_eq!(next.start, 7);
+        assert_eq!(next.start, MAX_RESULTS);
         assert_eq!(next.verification_target, Some(SCROLL_BATCH));
 
         // The middle copy fails, and the last copy finishes first.
-        for (rank, work) in [(9, "W789"), (7, "W567")] {
+        for (rank, work) in [(MAX_RESULTS + 2, "W789"), (MAX_RESULTS, "W567")] {
             let mut next_paper = paper.clone();
             next_paper.id = PaperId::openalex(work, &digest).unwrap();
             assert!(browse.finish(Completion {
@@ -433,7 +435,11 @@ mod tests {
             }));
         }
 
-        assert_eq!(browse.paging.verified_ranks, [0, 2, 7, 9]);
+        let Results::Loaded { papers, .. } = &browse.results else {
+            panic!("expected verified papers");
+        };
+        let ids: Vec<_> = papers.iter().map(|paper| paper.id.work_id()).collect();
+        assert_eq!(ids, ["W456", "W123", "W567", "W789"]);
         assert_eq!(browse.selected_paper(), Some(&first));
 
         browse.request(None);

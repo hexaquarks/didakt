@@ -2044,7 +2044,7 @@ fn wide_browse_fills_the_content_area_beside_the_sidebar() {
 }
 
 #[test]
-fn narrow_browse_keeps_scope_count_and_both_controls_clickable() {
+fn narrow_browse_keeps_scope_count_and_controls_clickable() {
     let mut workspace = Workspace::default();
     let request = browse_galaxies(&mut workspace);
     let mut terminal = Terminal::new(TestBackend::new(39, 19)).unwrap();
@@ -2061,13 +2061,32 @@ fn narrow_browse_keeps_scope_count_and_both_controls_clickable() {
     assert_eq!(sort, loading_sort);
     assert_eq!(date, loading_date);
 
+    next_page(&mut workspace, 25);
+
     assert!(mouse_at(
         &mut workspace,
         &mut terminal,
         "Newest",
         LEFT_CLICK
     ));
-    let popular = workspace.take_discovery_update().unwrap();
+    assert!(workspace.take_discovery_update().is_none());
+
+    assert!(mouse_at(
+        &mut workspace,
+        &mut terminal,
+        "Trending",
+        LEFT_CLICK
+    ));
+    let hot = workspace.take_discovery_update().unwrap();
+    find_label_after_draw(&workspace, &mut terminal, "Hot this week");
+    assert!(mouse_at(
+        &mut workspace,
+        &mut terminal,
+        "Paused",
+        LEFT_CLICK
+    ));
+    workspace.take_discovery_update();
+
     assert!(mouse_at(
         &mut workspace,
         &mut terminal,
@@ -2075,8 +2094,45 @@ fn narrow_browse_keeps_scope_count_and_both_controls_clickable() {
         LEFT_CLICK
     ));
     let week = workspace.take_discovery_update().unwrap();
-    assert!(week.generation > popular.generation);
+    assert!(week.generation > hot.generation);
     assert!(parameter(&week, "search_query").contains("submittedDate"));
+}
+
+#[test]
+fn longest_browse_controls_remain_clickable_in_narrow_terminals() {
+    for width in [37, 39] {
+        let mut workspace = Workspace::default();
+        browse_galaxies(&mut workspace);
+        let mut terminal = Terminal::new(TestBackend::new(width, 19)).unwrap();
+
+        press(&mut workspace, KeyCode::Char('/'));
+        type_text(&mut workspace, "spiral");
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Char('d'));
+        press(&mut workspace, KeyCode::Char('d'));
+
+        let sort = find_label_after_draw(&workspace, &mut terminal, "Best match");
+        let date = find_label(terminal.backend().buffer(), "Last 30 days");
+        for label in ["Trending", "Hot this week", "Popular this month"] {
+            assert!(mouse_at(&mut workspace, &mut terminal, label, LEFT_CLICK));
+        }
+
+        let check_positions = |terminal: &mut Terminal<TestBackend>, workspace: &Workspace| {
+            assert_eq!(
+                sort,
+                find_label_after_draw(workspace, terminal, "Best match")
+            );
+            assert_eq!(
+                date,
+                find_label(terminal.backend().buffer(), "Last 30 days")
+            );
+        };
+        check_positions(&mut terminal, &workspace);
+
+        press(&mut workspace, KeyCode::Char('g'));
+        check_positions(&mut terminal, &workspace);
+        assert!(!terminal.backend().to_string().contains("Trending"));
+    }
 }
 
 #[test]

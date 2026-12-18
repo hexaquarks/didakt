@@ -1303,12 +1303,8 @@ struct FeedControls {
 
 impl FeedControls {
     fn new(discovery: &Discovery, sort_key_available: bool, width: u16) -> Self {
-        // Reserve room for the longest labels even on subjects without Trending.
-        let widest_regular_row = theme::keycap_action("s", "Best match", theme::muted()).width()
-            + theme::keycap_action("d", "Last 30 days", theme::muted()).width()
-            + theme::keycap_action("t", "Trending", theme::muted()).width()
-            + 2 * usize::from(FEED_CONTROL_GAP);
-        let compact = usize::from(width) < widest_regular_row;
+        // Size all three slots even when Trending is hidden so the other controls stay put.
+        let spacing = ControlSpacing::for_width(width);
 
         let paused = discovery.trending.is_some();
         let sort = match discovery.feed {
@@ -1332,11 +1328,11 @@ impl FeedControls {
                 _ => "Trending",
             };
 
-            feed_control("t", label, paused, compact)
+            spacing.control("t", label, paused)
         });
 
         let sort_active = !paused && discovery.feed != Feed::Recent;
-        let mut sort = feed_control("s", sort, sort_active, compact);
+        let mut sort = spacing.control("s", sort, sort_active);
         if !sort_key_available {
             let key = &mut sort.spans[0];
             *key = Span::raw(" ".repeat(key.width()));
@@ -1344,9 +1340,9 @@ impl FeedControls {
 
         Self {
             sort,
-            date: feed_control("d", &date, !paused && window != Default::default(), compact),
+            date: spacing.control("d", &date, !paused && window != Default::default()),
             trending,
-            gap: if compact { 1 } else { FEED_CONTROL_GAP },
+            gap: spacing.gap(),
         }
     }
 
@@ -1373,13 +1369,47 @@ impl FeedControls {
     }
 }
 
-fn feed_control(key: &str, label: &str, active: bool, compact: bool) -> Line<'static> {
-    let style = theme::active_tab(active);
-    if compact {
+enum ControlSpacing {
+    Normal,
+    Compact,
+    Tight,
+}
+
+impl ControlSpacing {
+    fn for_width(width: u16) -> Self {
+        // All labels and keys are ASCII. Compact buttons have a single-cell key and a space.
+        let labels = ["Best match", "Last 30 days", "Trending"];
+        let label_width: usize = labels.iter().map(|label| label.len()).sum();
+        let padding = theme::keycap_action("s", "", theme::muted()).width();
+        let normal = label_width + labels.len() * padding + 2 * usize::from(FEED_CONTROL_GAP);
+        let compact = label_width + labels.len() * "s ".len() + 2;
+
+        if usize::from(width) >= normal {
+            Self::Normal
+        } else if usize::from(width) >= compact {
+            Self::Compact
+        } else {
+            Self::Tight
+        }
+    }
+
+    fn gap(&self) -> u16 {
+        match self {
+            Self::Normal => FEED_CONTROL_GAP,
+            Self::Compact | Self::Tight => 1,
+        }
+    }
+
+    fn control(&self, key: &str, label: &str, active: bool) -> Line<'static> {
+        let style = theme::active_tab(active);
+        let space = match self {
+            Self::Normal => return theme::keycap_action(key, label, style),
+            Self::Compact => " ",
+            Self::Tight => "",
+        };
+
         let key = Span::styled(key.to_owned(), theme::keycap(key).style);
-        Line::from(vec![key, Span::styled(format!(" {label}"), style)])
-    } else {
-        theme::keycap_action(key, label, style)
+        Line::from(vec![key, Span::styled(format!("{space}{label}"), style)])
     }
 }
 
