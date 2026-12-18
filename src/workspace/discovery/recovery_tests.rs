@@ -85,7 +85,10 @@ fn recovered_verified_pages_keep_the_exact_edition_and_native_offset() {
 
     assert!(browse.finish(Completion {
         generation: recovery.generation,
-        result: Ok(FeedResults::Readable(Box::new(paper.clone()))),
+        result: Ok(FeedResults::Readable {
+            rank: 0,
+            paper: Box::new(paper.clone())
+        }),
     }));
     let next_offset = 4;
     assert!(browse.finish(Completion {

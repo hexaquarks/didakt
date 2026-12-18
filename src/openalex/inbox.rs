@@ -535,7 +535,7 @@ impl Scan<'_> {
         let mut result = Verified::default();
         let checked = self
             .shared
-            .verify_batch(candidates, target, Some(&self.slots), |paper| {
+            .verify_batch(candidates, target, Some(&self.slots), |_, paper| {
                 // Repeat successes in the final transaction so a failed interim
                 // write cannot advance the cursor past a missing paper.
                 let key = paper.id.work_id();

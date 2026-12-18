@@ -4988,7 +4988,10 @@ fn stream_verified_papers() -> (Workspace, Request) {
 
         assert!(workspace.finish_discovery(Completion {
             generation: first.generation,
-            result: Ok(FeedResults::Readable(Box::new(paper.clone()))),
+            result: Ok(FeedResults::Readable {
+                rank: index - 1,
+                paper: Box::new(paper.clone())
+            }),
         }));
     }
 

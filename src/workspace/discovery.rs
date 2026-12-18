@@ -996,7 +996,7 @@ impl Discovery {
                 self.finish_verification(next);
                 return true;
             }
-            Ok(FeedResults::Readable(paper)) => return self.add_readable(*paper),
+            Ok(FeedResults::Readable { rank, paper }) => return self.add_readable(rank, *paper),
             Ok(FeedResults::Papers(papers)) => {
                 self.load_first_page(papers, false);
                 return true;

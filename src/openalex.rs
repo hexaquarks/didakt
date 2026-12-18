@@ -177,10 +177,13 @@ impl Worker {
 
                 // Dropping the future also closes a slow response and its partial file.
                 let changed = std::pin::pin!(incoming.changed());
-                let pending = std::pin::pin!(self.discover(query, |paper| {
+                let pending = std::pin::pin!(self.discover(query, |rank, paper| {
                     let _ = outgoing.send(Completion {
                         generation: request.generation,
-                        result: Ok(FeedResults::Readable(Box::new(paper))),
+                        result: Ok(FeedResults::Readable {
+                            rank,
+                            paper: Box::new(paper),
+                        }),
                     });
                 }));
                 match select(changed, pending).await {
@@ -204,7 +207,7 @@ impl Worker {
     async fn discover(
         &mut self,
         query: Query,
-        mut publish: impl FnMut(Paper),
+        mut publish: impl FnMut(usize, Paper),
     ) -> Result<FeedResults, DiscoveryError> {
         let url = works::url(&query).ok_or("Expected an OpenAlex route")?;
         if !self.pages.contains(&url) {
@@ -225,9 +228,9 @@ impl Worker {
             .skip(query.start % PAGE_SIZE);
         let checked = self
             .shared
-            .verify_batch(candidates, target, None, |paper| {
+            .verify_batch(candidates, target, None, |index, paper| {
                 found = true;
-                publish(paper);
+                publish(query.start + index, paper);
             })
             .await;
 
@@ -257,7 +260,7 @@ impl Shared {
         candidates: impl Iterator<Item = &'a Work>,
         target: usize,
         slots: Option<&tokio::sync::Semaphore>,
-        mut publish: impl FnMut(Paper),
+        mut publish: impl FnMut(usize, Paper),
     ) -> usize {
         let mut candidates = candidates.peekable();
         let mut offset = 0;
@@ -288,6 +291,7 @@ impl Shared {
                 }
 
                 let work = candidates.next().expect("peeked at the next work");
+                let index = offset;
                 offset += 1;
                 if copies.is_empty() || work.key().is_none() {
                     continue;
@@ -300,11 +304,11 @@ impl Shared {
                         Some(slots) => Some(slots.acquire().await.expect("open PDF queue")),
                         None => None,
                     };
-                    self.verify(work, copies).await
+                    (index, self.verify(work, copies).await)
                 });
             }
 
-            let Some((result, unused)) = active.next().await else {
+            let Some((index, (result, unused))) = active.next().await else {
                 break;
             };
 
@@ -313,7 +317,7 @@ impl Shared {
             remaining += unused;
             if let Some(paper) = result {
                 found += 1;
-                publish(paper);
+                publish(index, paper);
             }
         }
 
@@ -567,13 +571,15 @@ mod tests {
             .unwrap();
         let mut published = Vec::new();
         let result = runtime
-            .block_on(worker.discover(query.clone(), |paper| published.push(paper.id)))
+            .block_on(worker.discover(query.clone(), |rank, paper| {
+                published.push((rank, paper.id))
+            }))
             .unwrap();
-        assert_eq!(published, vec![id]);
+        assert_eq!(published, vec![(0, id)]);
         assert!(matches!(result, FeedResults::Verified { next: None }));
 
         let error = runtime
-            .block_on(worker.discover(query.page(PAGE_SIZE), |_| panic!("unexpected paper")))
+            .block_on(worker.discover(query.page(PAGE_SIZE), |_, _| panic!("unexpected paper")))
             .unwrap_err();
         assert_eq!(error, DiscoveryError::Failed(RATE_LIMIT.into()));
     }
@@ -611,7 +617,7 @@ mod tests {
             .build()
             .unwrap();
         let result = runtime
-            .block_on(worker.discover(query, |_| panic!("unreachable copy")))
+            .block_on(worker.discover(query, |_, _| panic!("unreachable copy")))
             .unwrap();
         assert!(matches!(
             result,

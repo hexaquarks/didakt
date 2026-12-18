@@ -108,7 +108,7 @@ impl From<&str> for DiscoveryError {
 #[derive(Debug)]
 pub enum FeedResults {
     // A verified copy can be shown while other candidates are still in flight.
-    Readable(Box<Paper>),
+    Readable { rank: usize, paper: Box<Paper> },
     Skipped { next: Option<usize> },
     Verified { next: Option<usize> },
     Papers(Vec<Paper>),

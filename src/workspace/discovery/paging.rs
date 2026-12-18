@@ -24,6 +24,8 @@ pub(super) struct Paging {
     pub(super) verified: bool,
     batches: usize,
     added_in_batch: bool,
+    // Raw provider positions travel with cached and interrupted batches.
+    verified_ranks: Vec<usize>,
     navigation_end: usize,
     pub(super) failure: Option<String>,
 }
@@ -105,7 +107,7 @@ impl Discovery {
         self.paging.next.is_some()
     }
 
-    pub(super) fn add_readable(&mut self, paper: Paper) -> bool {
+    pub(super) fn add_readable(&mut self, rank: usize, paper: Paper) -> bool {
         // More verified papers can arrive before the final raw page offset.
         self.pending = Some(Fetch::Next);
         let mut papers = match &self.results {
@@ -128,7 +130,25 @@ impl Discovery {
         self.paging.verified = true;
         self.paging.added_in_batch = true;
 
-        papers.push(paper);
+        // Show fast copies immediately. If a higher result arrives later,
+        // keep the selected work and any scrolled viewport anchored to it.
+        let at = self
+            .paging
+            .verified_ranks
+            .partition_point(|&old| old <= rank);
+        self.paging.verified_ranks.insert(at, rank);
+        if at < papers.len() && at <= self.result_cursor {
+            self.result_cursor += 1;
+        }
+
+        let scroll = &mut self.hits.get_mut().papers.scroll;
+        let mut top = scroll.position();
+        if top.record > 0 && at <= top.record {
+            top.record += 1;
+            *scroll = ListScroll::at(top);
+        }
+
+        papers.insert(at, paper);
         self.paging.confirmed = papers.len();
         self.results = Results::Loaded {
             papers: papers.into(),
@@ -223,7 +243,9 @@ impl Discovery {
     pub(super) fn finish_page(&mut self, result: Result<FeedResults, String>) -> bool {
         if self.paging.verified {
             match result {
-                Ok(FeedResults::Readable(paper)) => return self.add_readable(*paper),
+                Ok(FeedResults::Readable { rank, paper }) => {
+                    return self.add_readable(rank, *paper);
+                }
                 Ok(FeedResults::Verified { next } | FeedResults::Skipped { next }) => {
                     self.finish_verification(next);
                 }
@@ -362,19 +384,24 @@ mod tests {
         let digest = blake3::hash(b"edition").to_hex();
         paper.id = PaperId::openalex("W123", &digest).unwrap();
         let first = paper.clone();
-        let readable = |paper| Completion {
+        let readable = |rank, paper| Completion {
             generation: request.generation,
-            result: Ok(FeedResults::Readable(Box::new(paper))),
+            result: Ok(FeedResults::Readable {
+                rank,
+                paper: Box::new(paper),
+            }),
         };
 
-        assert!(browse.finish(readable(first.clone())));
-        assert!(!browse.finish(readable(first.clone())));
+        assert!(browse.finish(readable(2, first.clone())));
+        assert!(!browse.finish(readable(2, first.clone())));
         browse.approach_end(1);
         assert!(browse.take_update().is_none());
 
         paper.id = PaperId::openalex("W456", &digest).unwrap();
-        assert!(browse.finish(readable(paper.clone())));
+        assert!(browse.finish(readable(0, paper.clone())));
         assert_eq!(browse.selected_paper(), Some(&first));
+        assert_eq!(browse.result_cursor, 1);
+        assert_eq!(browse.paging.verified_ranks, [0, 2]);
         assert_eq!(browse.paging.confirmed, 2);
         assert!(browse.finish(Completion {
             generation: request.generation,
@@ -396,7 +423,10 @@ mod tests {
         browse.request(None);
         assert!(!browse.finish(Completion {
             generation: pending.generation,
-            result: Ok(FeedResults::Readable(Box::new(paper))),
+            result: Ok(FeedResults::Readable {
+                rank: 0,
+                paper: Box::new(paper)
+            }),
         }));
         assert_eq!(browse.selected_paper(), Some(&first));
         assert!(browse.pending.is_none());
@@ -436,7 +466,10 @@ mod tests {
 
         browse.finish(Completion {
             generation: first.generation,
-            result: Ok(FeedResults::Readable(Box::new(paper.clone()))),
+            result: Ok(FeedResults::Readable {
+                rank: 0,
+                paper: Box::new(paper.clone()),
+            }),
         });
         browse.finish(Completion {
             generation: first.generation,
@@ -454,7 +487,10 @@ mod tests {
             let request = browse.take_update().unwrap();
             assert!(!browse.finish(Completion {
                 generation: request.generation,
-                result: Ok(FeedResults::Readable(Box::new(paper.clone()))),
+                result: Ok(FeedResults::Readable {
+                    rank: 0,
+                    paper: Box::new(paper.clone())
+                }),
             }));
 
             browse.finish(Completion {
@@ -510,7 +546,10 @@ mod tests {
         let next = skipped + 1;
         browse.finish(Completion {
             generation: request.generation,
-            result: Ok(FeedResults::Readable(Box::new(paper.clone()))),
+            result: Ok(FeedResults::Readable {
+                rank: 0,
+                paper: Box::new(paper.clone()),
+            }),
         });
         assert_eq!(browse.selected_paper(), Some(&paper));
         assert!(browse.take_update().is_none());
