@@ -680,17 +680,29 @@ impl Discovery {
                 .is_none_or(|query| matches!(query.route(), Route::Arxiv(Some(_))))
     }
 
-    fn cycle_feed(&mut self) {
-        // Either regular control exits Trending without changing the saved settings.
-        if self.trending.take().is_none() {
-            let citations = self.route().provider().supports(Feed::MostCited);
-            self.feed = match self.feed {
-                Feed::Recent if Query::has_keywords(&self.text) => Feed::BestMatch,
-                Feed::Recent | Feed::BestMatch if citations => Feed::MostCited,
-                _ => Feed::Recent,
-            };
+    fn next_sort(&self) -> Option<Feed> {
+        // Sort also exits Trending, even when the saved sort is the only choice.
+        if self.trending.is_some() {
+            return Some(self.feed);
         }
 
+        match self.feed {
+            Feed::Recent if Query::has_keywords(&self.text) => Some(Feed::BestMatch),
+            Feed::Recent | Feed::BestMatch if self.route().provider().supports(Feed::MostCited) => {
+                Some(Feed::MostCited)
+            }
+            Feed::Recent => None,
+            _ => Some(Feed::Recent),
+        }
+    }
+
+    fn cycle_feed(&mut self) {
+        let Some(sort) = self.next_sort() else {
+            return;
+        };
+
+        self.trending = None;
+        self.feed = sort;
         self.pane = Pane::Papers;
         self.queue_query(false);
     }

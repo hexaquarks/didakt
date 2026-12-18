@@ -2063,7 +2063,7 @@ fn narrow_browse_keeps_scope_count_and_controls_clickable() {
 
     next_page(&mut workspace, 25);
 
-    assert!(mouse_at(
+    assert!(!mouse_at(
         &mut workspace,
         &mut terminal,
         "Newest",
@@ -3330,7 +3330,7 @@ fn compact_browse_keeps_search_and_paper_controls_interactive() {
     assert_eq!(first.y, scope.y + 2);
 
     for label in [
-        "Search", "Newest", "Any date", "Findings", "Abstract", "Actions",
+        "Search", "Trending", "Any date", "Findings", "Abstract", "Actions",
     ] {
         let position = find_label_after_draw(&workspace, &mut terminal, label);
         let buffer = terminal.backend().buffer();
@@ -4935,6 +4935,68 @@ fn changing_category_lists_preserves_ranked_scopes_and_active_filters() {
         let results = render(&workspace, width, height);
         assert!(results.contains("Best match"), "{results}");
         assert!(results.contains("7 days"), "{results}");
+    }
+}
+
+#[test]
+fn arxiv_newest_is_passive_until_sort_can_change_the_results() {
+    for (width, height) in [(141, 35), (58, 18), (39, 19), (36, 19)] {
+        let mut workspace = Workspace::default();
+        browse_galaxies(&mut workspace);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+
+        let newest = find_label_after_draw(&workspace, &mut terminal, "Newest");
+        let buffer = terminal.backend().buffer();
+        let date = find_label(buffer, "Any date");
+        let trending = find_label(buffer, "Trending");
+        assert!(!screen_text(&terminal.backend().to_string()).contains("s Newest"));
+
+        let passive = buffer[newest].clone();
+        assert!(!send_mouse(&mut workspace, buffer.area, newest, LEFT_CLICK));
+        send_mouse(&mut workspace, buffer.area, newest, MouseEventKind::Moved);
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert_eq!(terminal.backend().buffer()[newest], passive);
+
+        press(&mut workspace, KeyCode::Char('s'));
+        assert!(workspace.take_discovery_update().is_none());
+
+        press(&mut workspace, KeyCode::Char('t'));
+        workspace.take_discovery_update().unwrap();
+        assert!(mouse_at(&mut workspace, &mut terminal, "Sort", LEFT_CLICK));
+        let restored = render(&workspace, width, height);
+        assert!(restored.contains("Newest"), "{restored}");
+        assert!(!screen_text(&restored).contains("s Newest"));
+
+        press(&mut workspace, KeyCode::Char('/'));
+        type_text(&mut workspace, "spiral");
+        press(&mut workspace, KeyCode::Enter);
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "Best match",
+            LEFT_CLICK
+        ));
+        let sorted = workspace.take_discovery_update().unwrap();
+        assert_eq!(parameter(&sorted, "sortBy"), "submittedDate");
+
+        assert_eq!(
+            find_label_after_draw(&workspace, &mut terminal, "Newest"),
+            newest
+        );
+        let buffer = terminal.backend().buffer();
+        assert_eq!(find_label(buffer, "Any date"), date);
+        assert_eq!(find_label(buffer, "Trending"), trending);
+
+        let labels = screen_text(&terminal.backend().to_string());
+        assert_eq!(
+            labels.contains("s Newest"),
+            labels.contains("d Any date"),
+            "{labels}"
+        );
+
+        press(&mut workspace, KeyCode::Char('s'));
+        let matched = workspace.take_discovery_update().unwrap();
+        assert_eq!(parameter(&matched, "sortBy"), "relevance");
     }
 }
 

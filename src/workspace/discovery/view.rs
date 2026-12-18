@@ -1094,7 +1094,8 @@ fn draw_results_header(
         section_title(Pane::Papers)
     };
 
-    let sort_key_available = focused && discovery.subject_for_star().is_none();
+    let sort_enabled = discovery.next_sort().is_some();
+    let sort_key_available = sort_enabled && focused && discovery.subject_for_star().is_none();
     let controls = FeedControls::new(discovery, sort_key_available, area.width);
     let controls_width = controls.width().max(MIN_FEED_COLUMNS);
     let top_toolbar = discovery.findings.is_none()
@@ -1137,6 +1138,7 @@ fn draw_results_header(
     if editing {
         hits.papers.field = toolbar;
     } else if controls_fit {
+        hits.papers.sort_enabled = sort_enabled;
         controls.draw(frame, toolbar, &mut hits.papers);
     }
 
