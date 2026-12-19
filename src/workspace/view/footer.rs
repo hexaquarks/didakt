@@ -1017,8 +1017,16 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     let queued = workspace.content_queue_target().is_some();
     let ready = workspace.active_document().is_some();
 
-    if ready {
-        pdf_back_control(footer, queued);
+    let reader = workspace.reader.as_ref();
+    if reader.is_some_and(|reader| reader.search_field.is_some()) {
+        footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Cancel");
+        return;
+    }
+
+    if reader.is_some_and(|reader| reader.search.borrow().is_some()) {
+        pdf_back_control(footer, queued, "Clear");
+    } else if ready {
+        pdf_back_control(footer, queued, "Back");
     } else {
         footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Back");
     }
@@ -1038,8 +1046,8 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     }
 }
 
-fn pdf_back_control(footer: &mut PaneFooter, queued: bool) {
-    let controls = theme::shortcuts(&[("Esc", "Back"), (ACTIONS_HINT, "Actions")]);
+fn pdf_back_control(footer: &mut PaneFooter, queued: bool, label: &'static str) {
+    let controls = theme::shortcuts(&[("Esc", label), (ACTIONS_HINT, "Actions")]);
     let mut required = controls.width();
     if queued {
         let queue = theme::shortcuts(&[(OPEN_QUEUE_HINT, Command::OpenQueue.label())]);
@@ -1052,7 +1060,7 @@ fn pdf_back_control(footer: &mut PaneFooter, queued: bool) {
     // Keep Actions reachable even when a resized PDF only fits one keycap.
     let escape = StatusCommand::Key(KeyCode::Esc);
     if required <= footer.width {
-        footer.shortcut(escape, "Esc", "Back");
+        footer.shortcut(escape, "Esc", label);
     } else {
         let back = Line::from(theme::keycap("Esc"));
         let minimum = back.width() + footer.gap + theme::keycap(ACTIONS_HINT).width();

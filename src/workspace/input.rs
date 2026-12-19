@@ -945,6 +945,13 @@ impl Workspace {
         if self.browse.is_none() && self.reader.is_some() {
             if layout.paper.contains(point) {
                 self.focus_pane(Focus::Content);
+
+                if matches!(command, view::StatusCommand::Key(KeyCode::Esc))
+                    && let Some(reader) = &mut self.reader
+                    && reader.search_key(KeyCode::Esc.into(), self.graphics.get_mut())
+                {
+                    return;
+                }
             } else if layout.chat.contains(point) {
                 self.focus_pane(Focus::Assistant);
             }

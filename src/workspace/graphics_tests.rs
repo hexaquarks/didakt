@@ -522,7 +522,11 @@ fn pdf_search_owns_plain_q_and_printable_shortcuts_only_while_editing() {
         assert!(workspace.handle_key(key).is_continue());
     }
     assert!(workspace.handle_paste("é\nß".to_owned()));
-    assert!(render(&workspace).contains("Find q?oan/é ß"));
+
+    let draft = render(&workspace);
+    assert!(draft.contains("Find q?oan/é ß"));
+    assert!(draft.contains("Esc  Cancel"), "{draft}");
+    assert!(!draft.contains(" a  Actions"));
 
     workspace.focus_pane(super::Focus::Assistant);
     workspace.focus_pane(super::Focus::Content);
@@ -550,7 +554,8 @@ fn pdf_search_reveals_physical_pages_and_clears_without_closing_the_reader() {
     press(&mut workspace, KeyCode::Char('/'));
     workspace.handle_paste("the".to_owned());
     press(&mut workspace, KeyCode::Enter);
-    wait_for_frame(&mut workspace, |frame| frame.contains("1/2  Page 1"));
+    let results = wait_for_frame(&mut workspace, |frame| frame.contains("1/2  Page 1"));
+    assert!(results.contains("Esc  Clear"), "{results}");
 
     press(&mut workspace, KeyCode::Char('n'));
     wait_for_frame(&mut workspace, |frame| frame.contains("2/2  Page 3"));
@@ -589,4 +594,35 @@ fn pdf_search_replacement_and_empty_submission_discard_old_jobs() {
     press(&mut workspace, KeyCode::Char('b'));
     press(&mut workspace, KeyCode::Enter);
     wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
+}
+
+#[test]
+fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('q'));
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Char('/'));
+
+    for label in ["Cancel", "Clear"] {
+        assert!(render(&workspace).contains(label));
+        let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+        let escape = layout.paper.positions().find(|point| {
+            matches!(
+                super::view::status_command(&mut layout, &workspace, *point),
+                Some(super::view::StatusCommand::Key(KeyCode::Esc))
+            )
+        });
+
+        mouse(
+            &mut workspace,
+            escape.expect("PDF footer escape control"),
+            MouseEventKind::Down(MouseButton::Left),
+            KeyModifiers::NONE,
+        );
+    }
+
+    assert!(render(&workspace).contains("Esc  Back"));
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
 }

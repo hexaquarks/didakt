@@ -344,10 +344,12 @@ impl Search {
     }
 
     pub fn reveal(&self) -> Option<(usize, Region)> {
-        if !self.anchored && !matches!(self.request, Some(Request::Reveal(_))) {
-            return None;
-        }
-        let hit = self.target()?;
+        // Keep the old highlight while geometry loads, without scrolling back to it.
+        let hit = match self.request {
+            Some(Request::Reveal(hit)) => hit,
+            _ if self.anchored => self.current?,
+            _ => return None,
+        };
         let matches = self.pages.peek(&hit.page)?;
         Some((hit.page, matches.hits.get(hit.index)?.lines[0]))
     }
@@ -371,12 +373,18 @@ impl Search {
     pub fn visible_pages(&mut self, pages: impl Iterator<Item = usize>) {
         self.visible.clear();
         self.visible.extend(pages);
+
+        // A tall viewport can contain more pages than the offscreen cache.
+        // Promote its pages before shrinking the cache on resize.
         for page in &self.visible {
             self.pages.get(page);
         }
         if let Some(hit) = self.current {
             self.pages.get(&hit.page);
         }
+
+        let capacity = self.visible.len() + GEOMETRY_PAGES;
+        self.pages.resize(NonZeroUsize::new(capacity).unwrap());
     }
 
     pub fn highlight(&self, page: usize) -> Option<(HighlightKey, Arc<PageMatches>)> {

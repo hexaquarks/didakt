@@ -142,3 +142,47 @@ fn dense_pages_keep_all_non_overlapping_literal_matches() {
     let xml = format!(r#"<page width="5" height="5"><block><line>{chars}</line></block></page>"#);
     assert_eq!(text::matches(&xml, "..").unwrap().hits.len(), 600);
 }
+
+#[test]
+fn all_visible_hits_stay_cached_while_other_pages_are_scanned() {
+    let visible = GEOMETRY_PAGES + 1;
+    let mut search = search(visible + BATCH_PAGES);
+    search.visible_pages(1..=visible);
+    for page in 1..=visible {
+        search.record(page, Some(one_match()));
+    }
+    search.resolve();
+    search.finish_reveal(true);
+
+    search.visible_pages(1..=visible);
+    for page in visible + 1..=visible + BATCH_PAGES {
+        search.record(page, Some(one_match()));
+    }
+
+    assert!(search.schedule().is_empty());
+    assert!((1..=visible).all(|page| search.highlight(page).is_some()));
+}
+
+#[test]
+fn uncached_navigation_does_not_reveal_the_old_hit_after_manual_scrolling() {
+    let pages = GEOMETRY_PAGES + 3;
+    let mut search = search(pages);
+    search.record(1, Some(one_match()));
+    search.resolve();
+    search.finish_reveal(true);
+    search.manual_move();
+
+    for page in 2..=pages {
+        search.visible_pages(std::iter::once(page));
+        search.record(page, Some(one_match()));
+    }
+
+    search.navigate(true);
+    assert_eq!(search.needed_page(), Some(2));
+    assert!(search.reveal().is_none());
+    assert_eq!(search.highlight(1).unwrap().0.current, Some(0));
+
+    search.record(2, Some(one_match()));
+    search.resolve();
+    assert_eq!(search.reveal().unwrap().0, 2);
+}
