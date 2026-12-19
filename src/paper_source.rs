@@ -2,7 +2,7 @@ use std::{fmt, io, num::NonZeroUsize};
 
 use serde::{Deserialize, Serialize};
 
-use crate::paper::{Paper, PaperId};
+use crate::paper::Paper;
 use crate::pdf::{PdfCache, PdfDocument};
 
 /// A captured physical PDF page that survives library and project unlinking.
@@ -51,10 +51,6 @@ impl PaperSource {
         }
 
         Ok(self.page)
-    }
-
-    pub(crate) fn location(&self) -> (&PaperId, NonZeroUsize) {
-        (&self.paper.id, self.page)
     }
 }
 

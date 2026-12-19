@@ -10,18 +10,13 @@ use didakt::library::{Library, ReadingPosition};
 use didakt::paper::{Paper, PaperId};
 use didakt::paper_source::PaperSource;
 use didakt::pdf::PdfCache;
-use didakt::project_questions::{ProjectQuestion, QuestionState};
 use tempfile::tempdir;
-use time::{Duration as TimeDuration, OffsetDateTime};
 
 const PDF: &[u8] = include_bytes!("../fixtures/physical-pages.pdf");
 const V1_PDF_PATH: &str = "/pdf/2501.01234v1";
 const V2_PDF_PATH: &str = "/pdf/2501.01234v2";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const FIXTURE_POLL_INTERVAL: Duration = Duration::from_millis(10);
-const CREATED: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
-const UPDATED: OffsetDateTime = CREATED.checked_add(TimeDuration::minutes(5)).unwrap();
-const INFERENCE_QUESTION: &str = "Did both studies use the same inference budget?";
 
 #[test]
 fn retained_legacy_source_opens_after_library_unlink_with_a_newer_edition_present() {
@@ -185,69 +180,6 @@ fn source_unavailability_names_the_snapshot_and_allows_an_exact_cache_retry() {
 }
 
 #[test]
-fn duplicate_attachments_after_reload_preserve_snapshot_order_and_timestamp() {
-    let original = paper("2501.01234", 1);
-    let mut question =
-        ProjectQuestion::new(INFERENCE_QUESTION, Some(source(&original, 1)), CREATED).unwrap();
-    let evidence = paper("astro-ph/9901234", 1);
-    let first = source(&evidence, 3);
-    let next_page = source(&evidence, 1);
-    let next_edition = source(&paper("astro-ph/9901234", 2), 3);
-
-    assert!(question.attach_evidence(first.clone(), CREATED));
-    assert!(question.attach_evidence(next_page.clone(), CREATED));
-    assert!(question.attach_evidence(next_edition.clone(), CREATED));
-
-    let saved = serde_json::to_vec(&question).unwrap();
-    let mut restored: ProjectQuestion = serde_json::from_slice(&saved).unwrap();
-    let mut new_metadata = evidence;
-    new_metadata.title = "Refreshed metadata".into();
-
-    assert!(!restored.attach_evidence(source(&new_metadata, 3), UPDATED));
-    assert_eq!(restored.id(), question.id());
-    assert_eq!(restored.evidence(), &[first, next_page, next_edition]);
-    assert_eq!(restored.origin().unwrap().paper(), &original);
-    assert_eq!(restored.updated_at(), CREATED);
-    assert_eq!(serde_json::to_vec(&restored).unwrap(), saved);
-}
-
-#[test]
-fn authored_question_supports_edit_resolution_reopen_and_blank_answers() {
-    assert!(ProjectQuestion::new(" \n ", None, CREATED).is_err());
-
-    let mut question = ProjectQuestion::new("q, ?, s\nSecond line", None, CREATED).unwrap();
-    assert_eq!(question.text(), "q, ?, s\nSecond line");
-    assert_eq!(question.state(), QuestionState::Open);
-    assert!(question.origin().is_none());
-    assert!(question.edit_question("\n", UPDATED).is_err());
-    assert_eq!(question.updated_at(), CREATED);
-    assert!(question.edit_question(INFERENCE_QUESTION, UPDATED).unwrap());
-    assert_eq!(question.text(), INFERENCE_QUESTION);
-
-    assert!(question.resolve(" \n ", UPDATED));
-    assert_eq!(question.state(), QuestionState::Resolved);
-    assert!(question.answer().is_none());
-    assert!(!question.resolve("A second submission", UPDATED));
-    assert!(question.edit_answer("Both used 100 samples.\nSee the appendix.", UPDATED));
-    assert!(question.reopen(UPDATED));
-    assert_eq!(question.state(), QuestionState::Open);
-    assert_eq!(
-        question.answer(),
-        Some("Both used 100 samples.\nSee the appendix.")
-    );
-
-    let saved = serde_json::to_vec(&question).unwrap();
-    let mut restored: ProjectQuestion = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(restored, question);
-    assert_eq!(restored.created_at(), CREATED);
-    assert_eq!(restored.updated_at(), UPDATED);
-    assert!(restored.resolve("Comparison confirmed.", UPDATED));
-    assert_eq!(restored.answer(), Some("Comparison confirmed."));
-    assert!(restored.edit_answer(" ", UPDATED));
-    assert!(restored.answer().is_none());
-}
-
-#[test]
 fn zero_is_rejected_when_loading_a_source() {
     let source = source(&paper("2501.01234", 1), 1);
     let mut value = serde_json::to_value(source).unwrap();
@@ -265,7 +197,7 @@ fn paper(arxiv_id: &str, version: u32) -> Paper {
         authors: vec!["Fixture Author".into()],
         summary: "Representative source metadata".into(),
         categories: vec!["cs.AI".into()],
-        published_at: Some(CREATED),
+        published_at: None,
         id,
     }
 }

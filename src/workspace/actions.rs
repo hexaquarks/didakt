@@ -8,13 +8,12 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Paragraph},
 };
 
-use super::{notebook::ReaderAction, notebook_sources::SourceLink, questions::QuestionAction};
+use super::{notebook::ReaderAction, notebook_sources::SourceLink};
 use crate::{
     paper::{Paper, PaperId},
     scrollbar::{ListRows, ListScroll, Scroll},
     theme,
 };
-use uuid::Uuid;
 
 use super::{
     Focus, Workspace, projects::ProjectOption, queue_worker::QueueJob, research::MoveDirection,
@@ -57,9 +56,6 @@ pub(super) enum Command {
     RemoveFromQueue,
     AddToProject { saved: bool },
     Project(ProjectOption),
-    Question(QuestionAction),
-    CaptureProjectQuestion,
-    AttachQuestionEvidence,
     CaptureNotebook(ReaderAction),
     InsertPageLink(NonZeroUsize),
     FollowPageLink(NonZeroUsize),
@@ -70,9 +66,6 @@ impl Command {
         match self {
             Self::InsertPageLink(_) => "Insert link to PDF page",
             Self::FollowPageLink(_) => "Go to PDF page",
-            Self::Question(action) => action.label(),
-            Self::CaptureProjectQuestion => "Capture project question…",
-            Self::AttachQuestionEvidence => "Add this page to a question…",
             Self::CaptureNotebook(action) => action.label(),
             Self::SaveToLibrary => "Bookmark",
             Self::RetryLibraryMembership => "Retry adding paper to library",
@@ -114,10 +107,6 @@ enum MenuTarget {
     Paper(Target),
     Note(Paper),
     Project(String),
-    Question {
-        project: String,
-        selected: Option<Uuid>,
-    },
 }
 
 pub(super) struct Menu {
@@ -262,9 +251,7 @@ impl Menu {
                     (&target.paper.title, Some(target.paper.id.to_string()))
                 }
                 MenuTarget::Note(paper) => (&paper.title, Some(paper.id.to_string())),
-                MenuTarget::Project(name) | MenuTarget::Question { project: name, .. } => {
-                    (name, None)
-                }
+                MenuTarget::Project(name) => (name, None),
             };
             let mut lines = vec![Line::styled(
                 truncate(title, usize::from(inner.width)),
@@ -347,7 +334,7 @@ impl Workspace {
                 .selected_inbox_paper()
                 .map(|paper| (paper, Source::Inbox));
         }
-        if self.question_screen() || self.notebook_screen() || self.notes_screen() {
+        if self.notebook_screen() || self.notes_screen() {
             return None;
         }
         if self.on_reading_queue() {
@@ -384,20 +371,7 @@ impl Workspace {
             commands.push(Command::AddToProject { saved });
         }
 
-        if super::PROJECT_QUESTIONS_ENABLED
-            && self.project_ui.can_add_to_project()
-            && matches!(
-                source,
-                Source::ReaderPdf | Source::ReaderNotes | Source::ReaderChat
-            )
-        {
-            commands.extend([
-                Command::CaptureProjectQuestion,
-                Command::AttachQuestionEvidence,
-            ]);
-        }
-
-        if self.has_notebook_target() && self.evidence_target().is_none() {
+        if self.has_notebook_target() {
             let capture = match source {
                 Source::ReaderPdf => Some(ReaderAction::Page),
                 Source::ReaderNotes => Some(ReaderAction::Note),
@@ -518,12 +492,6 @@ impl Workspace {
             (Command::CaptureNotebook(action), _) => {
                 self.begin_notebook_capture(action, &target.paper.id);
             }
-            (Command::CaptureProjectQuestion, _) => {
-                self.open_question_capture(&target.paper.id, false)
-            }
-            (Command::AttachQuestionEvidence, _) => {
-                self.open_question_capture(&target.paper.id, true)
-            }
             (Command::AddToProject { saved }, _) => {
                 let reader_position = self.reader.as_ref().and_then(|reader| {
                     if reader.paper.id != target.paper.id || reader.document().is_none() {
@@ -587,25 +555,6 @@ impl Workspace {
     }
 
     pub(super) fn open_actions(&mut self) {
-        if self.question_screen()
-            && self.focus.get() == Focus::Content
-            && let Destination::ProjectQuestions(id) = self.destination
-            && let Some(project) = self.project_ui.projects().get(id)
-            && !project.is_archived()
-        {
-            let name = project.name().to_owned();
-            let (selected, actions) = self.question_actions();
-            self.actions = Some(Menu {
-                target: MenuTarget::Question {
-                    project: name,
-                    selected,
-                },
-                commands: actions.into_iter().map(Command::Question).collect(),
-                selected: 0,
-                scroll: RefCell::default(),
-            });
-            return;
-        }
         if self.project_screen()
             && self.destination == Destination::ManageProjects
             && self.focus.get() == Focus::Content
@@ -696,9 +645,6 @@ impl Workspace {
                     (Command::Project(option), MenuTarget::Project(_)) => {
                         let action = self.project_ui.choose_option(option);
                         self.apply_project_action(action);
-                    }
-                    (Command::Question(action), MenuTarget::Question { selected, .. }) => {
-                        self.run_question_action(action, selected);
                     }
                     (Command::FollowPageLink(page), MenuTarget::Note(paper)) => {
                         if let Some(link) = SourceLink::new(paper.id, Some(page)) {

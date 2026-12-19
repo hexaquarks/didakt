@@ -291,7 +291,7 @@ fn citation_location(screen: &str) -> (u16, u16) {
 }
 
 #[test]
-fn ordinary_paper_chat_does_not_create_a_project_question() {
+fn ordinary_paper_chat_preserves_project_membership() {
     let profile = TestProfile::new();
     let paper = profile.paper(1);
     profile.save_record(&paper);
@@ -313,7 +313,7 @@ fn ordinary_paper_chat_does_not_create_a_project_question() {
 
     assert_eq!(profile.storage().load(&paper.id).unwrap().len(), 1);
     let records = store.load_projects().unwrap();
-    assert!(records.get(project).unwrap().questions().is_empty());
+    assert_eq!(records.get(project).unwrap().papers(), &[paper.id]);
 }
 
 #[test]

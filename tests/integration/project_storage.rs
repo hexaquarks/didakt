@@ -197,3 +197,38 @@ fn failed_state_replacement_preserves_the_previous_project_snapshot() {
         "Agent evaluations"
     );
 }
+
+#[test]
+fn renaming_a_project_keeps_unrecognized_data_in_the_shared_file() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let store = ResearchStore::new(library.clone());
+    let id = store
+        .apply_project(ProjectCommand::Create {
+            name: "Draft".into(),
+            papers: Vec::new(),
+        })
+        .unwrap()
+        .id;
+
+    let path = library.join("workspace/research.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let metadata = serde_json::json!([{
+        "text": "Keep this entry",
+        "source": { "page": 3 },
+    }]);
+    state["projects"][0]["metadata"] = metadata.clone();
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+
+    store
+        .apply_project(ProjectCommand::Rename {
+            id,
+            name: "Final".into(),
+        })
+        .unwrap();
+
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let project = &saved["projects"][0];
+    assert_eq!(project["name"], "Final");
+    assert_eq!(project["metadata"], metadata);
+}

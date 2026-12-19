@@ -32,14 +32,12 @@ pub(super) use view::{paper_list_body, paper_list_heading};
 use super::keybindings::CLEAR_SAVED_FILTERS_KEY;
 use super::library_worker::{LibraryWorker, ProjectReply, Reply, Request};
 use super::projects::ProjectWrite;
-use super::questions::QuestionMutation;
 use super::research::SavedMemberships;
 use super::workspace_state::PaneSizes;
 use super::{
     queue::QueueView,
     queue_worker::{QueueJob, QueueReply},
 };
-use crate::projects::ProjectId;
 
 pub(super) const TITLE: &str = "Saved papers";
 const METADATA_SEPARATOR: &str = "  |  ";
@@ -618,15 +616,6 @@ impl Dashboard {
         self.worker
             .as_ref()
             .is_some_and(|worker| worker.requests.send(Request::WriteProject(write)).is_ok())
-    }
-
-    pub(super) fn write_question(&self, mutation: QuestionMutation<ProjectId>) -> bool {
-        self.worker.as_ref().is_some_and(|worker| {
-            worker
-                .requests
-                .send(Request::WriteQuestion(mutation))
-                .is_ok()
-        })
     }
 
     pub(super) fn take_project_replies(&mut self) -> Vec<ProjectReply> {

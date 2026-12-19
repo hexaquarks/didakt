@@ -13,7 +13,6 @@ use crate::{
     workspace::{
         keybindings::{ACTIONS_HINT, ACTIONS_KEY},
         library::{paper_list_body, paper_list_heading, row},
-        question_routes::visible_open_question_count,
         sidebar::{Destination, paper_count},
         text::{project_label, truncate},
     },
@@ -248,24 +247,6 @@ fn project_metadata(project: &Project, width: usize) -> String {
     } else {
         ""
     };
-
-    let questions = visible_open_question_count(project);
-    if questions > 0 {
-        let noun = if questions == 1 {
-            "question"
-        } else {
-            "questions"
-        };
-        let full = format!("{papers}  |  {questions} open {noun}{archive_suffix}");
-        if Line::raw(&full).width() <= width {
-            return full;
-        }
-
-        let compact = format!("{papers}  |  {questions} open{archive_suffix}");
-        if compact.len() <= width {
-            return compact;
-        }
-    }
 
     let details = format!("{papers}{archive_suffix}");
     if project.is_archived() && details.len() > width {

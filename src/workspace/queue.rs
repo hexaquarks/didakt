@@ -562,8 +562,7 @@ impl Workspace {
                     return None;
                 }
                 Source::ReaderPdf
-                    if self.evidence_target().is_some()
-                        || matches!(self.reader_origin, Some(ReaderOrigin::ReadingQueue(_))) =>
+                    if matches!(self.reader_origin, Some(ReaderOrigin::ReadingQueue(_))) =>
                 {
                     return None;
                 }

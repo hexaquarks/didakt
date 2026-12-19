@@ -15,9 +15,9 @@ use crate::{
 };
 
 use super::keybindings::{
-    ABSTRACT_HINT, ACTIONS_HINT, ADD_PAPERS_HINT, ATTACH_EVIDENCE_HINT, CLEAR_SAVED_FILTERS_HINT,
-    EDITOR_ACTIONS_HINT, EDITOR_PREVIEW_HINT, EDITOR_RECOVERY_HINT, EDITOR_SAVE_HINT,
-    NOTEBOOK_SOURCES_HINT, OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
+    ABSTRACT_HINT, ACTIONS_HINT, ADD_PAPERS_HINT, CLEAR_SAVED_FILTERS_HINT, EDITOR_ACTIONS_HINT,
+    EDITOR_PREVIEW_HINT, EDITOR_RECOVERY_HINT, EDITOR_SAVE_HINT, NOTEBOOK_SOURCES_HINT,
+    OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
 };
 
 const HELP_WIDTH: u16 = 90;
@@ -150,16 +150,6 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         "Open queue for the selected paper",
     ),
     ("Paper", ACTIONS_HINT, "Actions for the displayed PDF page"),
-    ("Questions", "n", "New project question"),
-    ("Questions", "f", "Show Open or Resolved"),
-    ("Questions", "Enter / Esc", "Open details or source / Back"),
-    ("Questions", "r", "Resolve or reopen the selected question"),
-    ("Questions", ACTIONS_HINT, "Question Actions"),
-    (
-        "Questions",
-        ATTACH_EVIDENCE_HINT,
-        "Attach the displayed evidence page",
-    ),
     ("Paper", "r / Esc", "Retry / return to results or library"),
     ("Chat", "←/→", "Change level with empty draft"),
     ("Chat", "Shift+←/→", "Change level while typing"),
@@ -271,10 +261,6 @@ impl ShortcutHelp {
         let mut previous_group = "";
 
         for &(group, shortcut, label) in BINDINGS {
-            if group == "Questions" && !super::PROJECT_QUESTIONS_ENABLED {
-                continue;
-            }
-
             let keys = shortcut.replace("prefix+", &format!("{} ", Prefix::LABEL));
             let searchable = format!("{group} {shortcut} {keys} {label}").to_lowercase();
             if !searchable.contains(&query) {

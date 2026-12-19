@@ -18,7 +18,6 @@ pub(super) enum ReaderOrigin {
     Inbox,
     Browse(Box<BrowseOrigin>),
     ProjectPapers(ProjectId),
-    ProjectQuestions(ProjectId),
     ProjectNotebook(Box<NotebookSourceOrigin>),
 }
 
@@ -58,7 +57,6 @@ enum ReopenedReader {
     ReadingQueue(PaperId),
     Inbox,
     ProjectPapers(ProjectId),
-    ProjectQuestions(ProjectId),
     ProjectNotebook(Box<NotebookSourceOrigin>),
 }
 
@@ -129,7 +127,7 @@ impl Workspace {
     }
 
     fn restore_panes(&mut self, origin: PaneOrigin) {
-        self.destination = origin.destination.available();
+        self.destination = origin.destination;
         self.focus.set(origin.focus);
         self.last_work_pane = origin.last_work_pane;
         self.zoom = origin.zoom;
@@ -261,7 +259,6 @@ impl Workspace {
             Destination::ManageProjects | Destination::ProjectPapers(_) => {
                 self.show_project_destination(destination);
             }
-            Destination::ProjectQuestions(id) => self.show_question_project(id),
             Destination::ProjectNotebook(id) => {
                 self.show_project_notebook(id, false);
             }
@@ -330,12 +327,6 @@ impl Workspace {
                 Some(ReaderOrigin::AllNotes) if visit.entry == BrowseEntry::Shortcut => {
                     visit.behind.destination = Destination::AllNotes;
                     (None, Some(ReopenedReader::AllNotes))
-                }
-                Some(ReaderOrigin::ProjectQuestions(id))
-                    if visit.entry == BrowseEntry::Shortcut =>
-                {
-                    visit.behind.destination = Destination::ProjectQuestions(id);
-                    (None, Some(ReopenedReader::ProjectQuestions(id)))
                 }
                 Some(ReaderOrigin::ProjectNotebook(origin))
                     if visit.entry == BrowseEntry::Shortcut =>
@@ -427,7 +418,6 @@ impl Workspace {
                     ReopenedReader::AllNotes => ReaderOrigin::AllNotes,
                     ReopenedReader::Inbox => ReaderOrigin::Inbox,
                     ReopenedReader::ProjectPapers(id) => ReaderOrigin::ProjectPapers(id),
-                    ReopenedReader::ProjectQuestions(id) => ReaderOrigin::ProjectQuestions(id),
                     ReopenedReader::ProjectNotebook(origin) => {
                         ReaderOrigin::ProjectNotebook(origin)
                     }
@@ -435,7 +425,6 @@ impl Workspace {
                 self.restore_browse(*origin);
             }
             Some(ReaderOrigin::Inbox) => self.restore_inbox_origin(),
-            Some(ReaderOrigin::ProjectQuestions(id)) => self.show_question_project(id),
             Some(ReaderOrigin::ProjectNotebook(origin)) => self.restore_notebook_source(*origin),
             Some(ReaderOrigin::ProjectPapers(id)) => {
                 self.destination = Destination::ProjectPapers(id);
@@ -585,35 +574,5 @@ impl PaneOrigin {
             zoom: None,
             sidebar: None,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::projects::Projects;
-
-    #[test]
-    fn question_return_addresses_keep_the_project_when_restoring_panes_or_leaving_a_reader() {
-        let mut projects = Projects::default();
-        let id = projects.create("Replication").unwrap();
-        let questions = Destination::ProjectQuestions(id);
-        let expected = if cfg!(feature = "project-questions") {
-            questions
-        } else {
-            Destination::ProjectPapers(id)
-        };
-
-        let mut workspace = Workspace::default();
-        workspace.project_ui.replace(projects);
-        workspace.destination = questions;
-        workspace.show_discovery();
-        workspace.dismiss_browse();
-        assert!(workspace.destination == expected);
-
-        workspace.destination = Destination::Saved;
-        workspace.reader_origin = Some(ReaderOrigin::ProjectQuestions(id));
-        workspace.return_from_paper();
-        assert!(workspace.destination == expected);
     }
 }

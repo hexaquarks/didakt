@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::{Frame, layout::Rect};
 
@@ -6,7 +8,6 @@ use crate::{
     paper::{Paper, PaperId},
     paper_source::PaperSource,
     pdf::PdfDocument,
-    project_questions::ProjectQuestion,
     projects::ProjectId,
 };
 
@@ -17,6 +18,7 @@ use super::{
     notebook_sources::SourceLink,
     pdf_loading::Surface,
     pdf_loads::LoadMode,
+    reader::Reader,
     sidebar::Destination,
     view::draw_empty_state,
 };
@@ -165,29 +167,21 @@ impl Workspace {
         }
     }
 
-    pub(super) fn capture_question_to_notebook(
-        &mut self,
-        project: ProjectId,
-        question: &ProjectQuestion,
-    ) {
-        let mut targets = self.notebook_targets();
-        if let Some(index) = targets.iter().position(|target| target.id == project) {
-            targets.rotate_left(index);
-        }
-        let sources = question
-            .origin()
-            .into_iter()
-            .chain(question.evidence())
-            .map(|source| (source.paper().clone(), source.page()))
-            .collect();
+    /// Snapshot the displayed page before a form moves focus away from a ready reader.
+    pub fn current_paper_source(&self) -> Option<PaperSource> {
+        let (paper, document, requested) = self.active_document()?;
+        let position = self
+            .graphics
+            .borrow()
+            .displayed_position()
+            .unwrap_or(requested);
+        let page = NonZeroUsize::new(position.page)?;
 
-        self.notebook.capture = Some(Capture::question(
-            question.text(),
-            question.answer(),
-            sources,
-            targets,
-        ));
-        self.graphics.get_mut().set_occluded(true);
+        if page.get() > document.page_count() {
+            return None;
+        }
+
+        Some(PaperSource::new(paper.clone(), page))
     }
 
     pub(super) fn begin_notebook_capture(&mut self, action: ReaderAction, expected: &PaperId) {
@@ -273,12 +267,17 @@ impl Workspace {
         }
 
         let paper = self.paper_for_source(&source);
+
+        if !self.prepare_paper_change() {
+            return;
+        }
+
+        let origin = self.leave_notebook_for_source(project);
+
         if let Some(page) = source.page() {
-            self.open_paper_source_from(PaperSource::new(paper, page), |workspace| {
-                workspace.leave_notebook_for_source(project)
-            });
-        } else if self.prepare_paper_change() {
-            let origin = self.leave_notebook_for_source(project);
+            let reader = Reader::for_source(PaperSource::new(paper, page));
+            self.start_reader_instance(reader, origin);
+        } else {
             self.start_reader(paper.with_exact_pdf_url(), origin);
         }
     }
@@ -291,18 +290,6 @@ impl Workspace {
     }
 
     pub(super) fn notebook_paper(&self, id: &PaperId) -> Option<&Paper> {
-        if let Destination::ProjectNotebook(project) = self.destination
-            && let Some(record) = self.project_ui.projects().get(project)
-            && let Some(paper) = record
-                .questions()
-                .iter()
-                .flat_map(|question| question.origin().into_iter().chain(question.evidence()))
-                .map(PaperSource::paper)
-                .find(|paper| &paper.id == id)
-        {
-            return Some(paper);
-        }
-
         self.dashboard
             .saved()
             .entries()
@@ -333,7 +320,6 @@ mod tests {
 
     use crossterm::event::{KeyCode, KeyModifiers};
     use tempfile::TempDir;
-    use time::OffsetDateTime;
 
     use crate::library::{Library, ReadingPosition};
     use crate::projects::ProjectCommand;
@@ -404,10 +390,11 @@ mod tests {
     }
 
     #[test]
-    fn appending_a_question_to_an_active_draft_preserves_the_editor_undo_step() {
+    fn appending_a_page_to_an_active_draft_preserves_the_editor_undo_step() {
         let profile = TempDir::new().unwrap();
         let library = profile.path().join("library");
         let pdf = profile.path().join("pdf");
+
         let project = ResearchStore::new(library.clone())
             .apply_project(ProjectCommand::Create {
                 name: "Agent evaluations".into(),
@@ -415,33 +402,48 @@ mod tests {
             })
             .unwrap()
             .id;
+
         let path = super::super::notebook_store::path(&library, project);
         let mut workspace = Workspace::with_profile(library, pdf).unwrap();
-        let mut question =
-            ProjectQuestion::new("Was the budget matched?", None, OffsetDateTime::UNIX_EPOCH)
-                .unwrap();
-        question.edit_answer("Yes", OffsetDateTime::UNIX_EPOCH);
-
         poll_until(&mut workspace, |workspace| {
             workspace.notebook_target(project).is_some()
         });
+
         workspace.show_project_notebook(project, false);
         poll_until(&mut workspace, |workspace| {
             workspace.notebook_key(KeyEvent::from(KeyCode::Char('e')));
             workspace.notebook.is_editing()
         });
         assert!(workspace.handle_paste("Author draft".into()));
-        workspace.capture_question_to_notebook(project, &question);
 
-        for key in [KeyCode::Enter, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter] {
+        let source = SourceLink::parse_destination("didakt://arxiv/2610.90002/v1").unwrap();
+        let target = workspace.notebook_target(project).unwrap();
+        let excerpt = "The experiments used the same budget.";
+
+        workspace.notebook.capture = Some(Capture::page(
+            source_snapshot(source.paper_id()),
+            NonZeroUsize::MIN,
+            excerpt,
+            vec![target],
+        ));
+
+        for key in [
+            KeyCode::Tab,
+            KeyCode::Enter,
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::Enter,
+        ] {
             assert!(workspace.notebook_dialog_key(KeyEvent::from(key)));
         }
+
         poll_until(&mut workspace, |workspace| {
             workspace.notebook.capture.is_none()
         });
+
         let combined = fs::read_to_string(&path).unwrap();
         assert!(combined.starts_with("Author draft"));
-        assert!(combined.contains(question.text()));
+        assert!(combined.contains(excerpt));
 
         workspace.notebook_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         workspace.notebook_key(KeyEvent::from(KeyCode::Esc));
