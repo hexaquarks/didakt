@@ -689,14 +689,24 @@ fn check_paging_actions(width: u16, height: u16, mouse: bool) {
 
 #[test]
 fn compact_paper_tags_keep_the_subject_filter_descriptive() {
+    check_paper_tag(
+        "1703",
+        "topic:T11727",
+        "cs.CTM",
+        "Computational Theory and Mathematics",
+    );
+    check_paper_tag("1908", "topic:T12424", "geo.GPH", "Geophysics");
+}
+
+fn check_paper_tag(subfield: &'static str, topic: &str, code: &str, name: &str) {
     let profile = tempfile::tempdir().unwrap();
-    subscriptions(profile.path(), &["subfield:1703"]);
+    subscriptions(profile.path(), &[&format!("subfield:{subfield}")]);
     let mut workspace = launch(profile.path());
     let request = next(&mut workspace);
-    assert_eq!(request.filter, OpenAlexFilter::Subfield("1703"));
+    assert_eq!(request.filter, OpenAlexFilter::Subfield(subfield));
 
     let mut paper = arrival("W1703", "A bound for finite graphs");
-    paper.categories = vec!["topic:T11727".into()];
+    paper.categories = vec![topic.into()];
     deliver(
         &mut workspace,
         &request,
@@ -711,7 +721,10 @@ fn compact_paper_tags_keep_the_subject_filter_descriptive() {
 
     for (width, height) in [(141, 35), (58, 18)] {
         let screen = render(&workspace, width, height);
-        assert!(screen.contains("cs.CTM  Fixture author"), "{screen}");
+        assert!(
+            screen.contains(&format!("{code}  Fixture author")),
+            "{screen}"
+        );
         assert!(screen.contains(&request.through.to_string()), "{screen}");
         assert!(!screen.contains("subfield:"), "{screen}");
         assert!(!screen.contains("topic:"), "{screen}");
@@ -721,11 +734,11 @@ fn compact_paper_tags_keep_the_subject_filter_descriptive() {
     key(&mut workspace, KeyCode::Down);
     key(&mut workspace, KeyCode::Enter);
     let filtered = render(&workspace, 141, 35);
+    assert!(filtered.contains(&format!("{name} ▾")), "{filtered}");
     assert!(
-        filtered.contains("Computational Theory and Mathematics ▾"),
+        filtered.contains(&format!("{code}  Fixture author")),
         "{filtered}"
     );
-    assert!(filtered.contains("cs.CTM  Fixture author"), "{filtered}");
 }
 
 #[test]

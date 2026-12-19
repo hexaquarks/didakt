@@ -91,7 +91,7 @@ d089	d079	bio.PS	subfield:1110	-	-	Plant Science
 d090	d079	bio.SS	subfield:1111	-	-	Soil Science
 d091	d006	mol.AGI	subfield:1302	-	-	Aging
 d092	d006	mol.BIO	subfield:1303	-	-	Biochemistry
-d093	d006	phys.BIO	subfield:1304	physics.bio-ph	-	Biophysics
+d093	d006	mol.BP	subfield:1304	physics.bio-ph	-	Biophysics
 d094	d006	mol.BT	subfield:1305	-	-	Biotechnology
 d095	d006	mol.CB	subfield:1307	-	-	Cell Biology
 d096	d006	mol.CBC	subfield:1308	-	-	Clinical Biochemistry
@@ -150,7 +150,7 @@ d148	d147	geo.AS	subfield:1902	-	d378	Atmospheric Science
 d149	d147	geo.ESP	subfield:1904	-	-	Earth-Surface Processes
 d150	d147	geo.GP	subfield:1906	-	-	Geochemistry and Petrology
 d151	d147	geo.GEO	subfield:1907	-	-	Geology
-d152	d147	phys.GEO	subfield:1908	physics.geo-ph	-	Geophysics
+d152	d147	geo.GPH	subfield:1908	physics.geo-ph	-	Geophysics
 d153	d147	geo.OCE	subfield:1910	-	-	Oceanography
 d154	d147	geo.PAL	subfield:1911	-	-	Paleontology
 d155	d147	geo.SPS	subfield:1912	-	-	Space and Planetary Science
@@ -379,7 +379,7 @@ d378	d011	phys.AO	-	physics.ao-ph	d148	Atmospheric and Oceanic Physics
 d379	d011	phys.APP	-	physics.app-ph	-	Applied Physics
 d380	d212	phys.CLU	-	physics.atm-clus	-	Atomic and Molecular Clusters
 d381	d212	phys.ATM	-	physics.atom-ph	-	Atomic Physics
-d383	d135	phys.CHM	-	physics.chem-ph	-	Chemical Physics
+d383	d135	chem.CP	-	physics.chem-ph	-	Chemical Physics
 d384	d011	phys.CLS	-	physics.class-ph	-	Classical Physics
 d385	d011	phys.COM	-	physics.comp-ph	-	Computational Physics
 d386	d011	phys.DA	-	physics.data-an	-	Data Analysis, Statistics and Probability

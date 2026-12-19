@@ -9,7 +9,11 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use crate::{library::UNCATEGORIZED, taxonomy::Taxonomy, theme};
+use crate::{
+    library::UNCATEGORIZED,
+    taxonomy::{BrowseTree, Taxonomy},
+    theme,
+};
 
 use super::{Dashboard, Field, Filters, TITLE, browser::CardPresentation, filter::ALL};
 use crate::workspace::{
@@ -112,10 +116,11 @@ impl Dashboard {
                     |code| {
                         let name = Taxonomy::bundled().subject_label(code);
                         let name_fits = Span::raw(name.as_ref()).width() <= available;
-                        let use_code = !code.starts_with("topic:") && code.len() <= available;
+                        let tag = BrowseTree::bundled().paper_tag(code).unwrap_or(code);
+                        let use_code = !code.starts_with("topic:") && tag.len() <= available;
 
                         if !name_fits && use_code {
-                            code.into()
+                            tag.into()
                         } else {
                             name
                         }
@@ -510,7 +515,7 @@ fn row(area: Rect) -> Rect {
 }
 
 pub(super) fn subject_label_is_code(label: &str, code: &str) -> bool {
-    label == code && code != UNCATEGORIZED
+    code != UNCATEGORIZED && (label == code || BrowseTree::bundled().paper_tag(code) == Some(label))
 }
 
 pub(super) fn subject_excerpt(

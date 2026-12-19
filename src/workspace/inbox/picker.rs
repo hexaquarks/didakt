@@ -16,7 +16,7 @@ use time::Date;
 use crate::workspace::view::{dialog_content, draw_footer_rule, shortcut_rows};
 use crate::{
     scrollbar::{ListRows, ListScroll, Scroll, clamp_selection},
-    taxonomy::{BrowseTree, subscription_details},
+    taxonomy::{BrowseTree, Taxonomy, subscription_details},
     theme,
     workspace::input::move_list_selection,
 };
@@ -53,12 +53,14 @@ impl Entry {
 
     fn subject(key: &str) -> Self {
         let (code, label) = subscription_details(key);
-        let mut entry = Self::new(Choice::Subject(Some(key.into())), code.into(), label);
+        let mut entry = Self::new(Choice::Subject(Some(key.into())), code, label);
 
         // A shared row can have a different name in each provider. Readers
         // should still find both subscriptions by the code and name in Browse.
         if let Some(node) = BrowseTree::bundled().lookup(key) {
-            let aliases = format!(" {key} {} {}", node.code, node.name);
+            let native_name = Taxonomy::bundled().subject_label(key);
+            let codes = node.display_codes().collect::<Vec<_>>().join(" ");
+            let aliases = format!(" {key} {native_name} {} {codes}", node.name);
             entry.searchable.push_str(&aliases.to_lowercase());
         }
 
@@ -435,7 +437,7 @@ mod tests {
         let mut picker = Picker::subjects(subjects, Some("subfield:1702"));
 
         let entry = &picker.entries[picker.selected];
-        assert_eq!(entry.code, "OpenAlex");
+        assert_eq!(entry.code, "cs.AI OpenAlex");
         assert_eq!(entry.label, "Artificial Intelligence");
         assert!(matches!(
             picker.choose(),
@@ -462,6 +464,46 @@ mod tests {
                 picker.choose(),
                 Result::Choose(Choice::Subject(Some(key))) if key == "subfield:2207"
             ));
+        }
+    }
+
+    #[test]
+    fn subscription_codes_distinguish_providers_and_cross_listed_categories() {
+        for (key, code) in [
+            ("physics.bio-ph", "mol.BP"),
+            ("subfield:1304", "mol.BP OpenAlex"),
+            ("physics.geo-ph", "geo.GPH"),
+            ("subfield:1908", "geo.GPH OpenAlex"),
+            ("physics.chem-ph", "chem.CP"),
+            ("cs.LG", "cs.LG"),
+            ("stat.ML", "stat.ML"),
+        ] {
+            let entry = Entry::subject(key);
+            assert_eq!(entry.code, code);
+            assert!(matches!(entry.choice, Choice::Subject(Some(native)) if native == key));
+        }
+    }
+
+    #[test]
+    fn earlier_display_codes_find_followed_subjects_without_merging_native_scopes() {
+        let subscriptions = vec![
+            "physics.bio-ph",
+            "subfield:1304",
+            "physics.geo-ph",
+            "physics.chem-ph",
+        ];
+
+        for (query, expected) in [
+            ("Biological Physics", 1),
+            ("phys.BIO", 2),
+            ("mol.BP", 2),
+            ("phys.GEO", 1),
+            ("phys.CHM", 1),
+            ("physics.bio-ph", 1),
+        ] {
+            let mut picker = Picker::subjects(subscriptions.clone(), None);
+            picker.handle(Event::Paste(query.into()));
+            assert_eq!(picker.matches.len(), expected, "{query}");
         }
     }
 

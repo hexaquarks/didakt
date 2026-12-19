@@ -194,7 +194,7 @@ impl SubjectTree {
             return Some(route);
         }
 
-        if node.code.eq_ignore_ascii_case(&self.filter) {
+        if node.matches_display_code(&self.filter) {
             return None;
         }
 
@@ -583,6 +583,43 @@ mod tests {
             tree.requested_route(chosen),
             Some(Route::Arxiv(Some("stat.ML")))
         );
+    }
+
+    #[test]
+    fn earlier_display_codes_select_the_same_route_as_current_codes_in_favorites() {
+        for (subfield, old, current, native) in [
+            ("subfield:1304", "phys.BIO", "mol.BP", "physics.bio-ph"),
+            ("subfield:1908", "phys.GEO", "geo.GPH", "physics.geo-ph"),
+        ] {
+            let mut tree = SubjectTree::default();
+            tree.set_filter(subfield.into());
+            let index = tree.index(subfield).unwrap();
+            tree.toggle_favorite(index);
+            tree.show_list(CategoryList::Favorites);
+
+            for key in [
+                old.to_owned(),
+                old.to_uppercase(),
+                current.into(),
+                native.into(),
+            ] {
+                tree.set_filter(key);
+                assert_eq!(tree.cursor, Some(index));
+
+                let route = tree
+                    .requested_route(index)
+                    .or_else(|| tree.node(index).route(Feed::Recent));
+                assert_eq!(route, Some(Route::Arxiv(Some(native))));
+            }
+
+            for key in ["", subfield] {
+                tree.set_filter(key.into());
+                assert_eq!(
+                    tree.requested_route(index),
+                    tree.node(index).native_route(subfield)
+                );
+            }
+        }
     }
 
     #[test]

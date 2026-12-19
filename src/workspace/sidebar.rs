@@ -799,7 +799,7 @@ impl Entry {
                 let (subtitle, label) = subscription_details(code);
                 let code_style = secondary.fg(theme::ACCENT);
                 TreeBranch::sibling(favorites.last() == Some(&code))
-                    .lines(width, &label, subtitle, 0, code_style)
+                    .lines(width, &label, &subtitle, 0, code_style)
             }
         }
     }
@@ -1570,12 +1570,12 @@ mod tests {
         assert_eq!(buffer[(rail, last.y)].symbol(), "└");
         assert_eq!(buffer[(rail, last.y + 1)].symbol(), " ");
 
-        let buffer = draw(&sidebar, 19, 20, FAVORITES);
+        let buffer = draw(&sidebar, 16, 20, FAVORITES);
         let first = bounds(&sidebar, Entry::Leaf(Destination::Followed(FAVORITES[0])));
         let second_line: String = (first.x..first.right())
             .map(|x| buffer[(x, first.y + 1)].symbol())
             .collect();
-        assert!(second_line.ends_with("astro-ph.IM"), "{second_line}");
+        assert!(second_line.ends_with("astro.IM"), "{second_line}");
     }
 
     #[test]
