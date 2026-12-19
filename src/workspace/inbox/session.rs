@@ -7,6 +7,7 @@ use std::{
 };
 
 use time::{Duration, OffsetDateTime, UtcOffset};
+use uuid::Uuid;
 
 use crate::{
     arxiv::{CoverageCompletion, CoverageRequest, CoverageResult},
@@ -35,9 +36,9 @@ pub(in crate::workspace) struct Inbox {
     loading: bool,
     filtered_before_load: bool,
     acknowledge_after_load: bool,
-    refresh_pending: Option<bool>,
-    refresh_after_pending: bool,
-    imported: bool,
+    // The storage worker replies in submission order.
+    refresh_pending: VecDeque<Refresh>,
+    imported: BTreeSet<String>,
     // Last queued or completed activity for each subject in the current batch.
     batch: BTreeMap<String, OffsetDateTime>,
     outgoing: VecDeque<CoverageRequest>,
@@ -47,6 +48,39 @@ pub(in crate::workspace) struct Inbox {
     write_failures: BTreeMap<String, String>,
     storage_error: Option<String>,
     retriable_edits: VecDeque<Edit>,
+}
+
+#[derive(PartialEq)]
+enum Refresh {
+    Automatic,
+    Saved,
+    All,
+    Selected(BTreeMap<String, Option<Uuid>>),
+}
+
+impl Refresh {
+    fn manual(keys: Option<&BTreeSet<String>>, state: &InboxState) -> Self {
+        let Some(keys) = keys else {
+            return Self::All;
+        };
+
+        // A newly selected star may not have a stored follow until the worker replies.
+        let subjects = keys.iter().map(|key| {
+            let id = state.follows.get(key).map(|follow| follow.id);
+            (key.clone(), id)
+        });
+        Self::Selected(subjects.collect())
+    }
+
+    fn includes(&self, subject: &str, follow: &Follow) -> bool {
+        match self {
+            Self::Automatic | Self::All => true,
+            Self::Saved => false,
+            Self::Selected(subjects) => subjects
+                .get(subject)
+                .is_some_and(|id| id.is_none_or(|id| id == follow.id)),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -62,7 +96,6 @@ enum Work {
     Load,
     Refresh {
         at: OffsetDateTime,
-        force: bool,
     },
     Edit(Edit),
     Arrivals(
@@ -77,8 +110,7 @@ enum Reply {
     Loaded(io::Result<InboxState>),
     Refreshed {
         at: OffsetDateTime,
-        force: bool,
-        data: io::Result<(InboxState, bool)>,
+        data: io::Result<(InboxState, BTreeSet<String>)>,
     },
     Edited {
         edit: Edit,
@@ -118,11 +150,20 @@ impl Inbox {
     }
 
     pub fn refresh(&mut self, force: bool) {
-        if let Some(pending_force) = self.refresh_pending {
-            self.refresh_after_pending |= force && !pending_force;
+        if self.worker.is_none() {
             return;
         }
-        if self.worker.is_none() {
+
+        // Snapshot the applied filter before asynchronous membership and filter writes.
+        let scope = if !force {
+            Refresh::Automatic
+        } else if self.loading && !self.filtered_before_load {
+            Refresh::Saved
+        } else {
+            Refresh::manual(self.view.subjects.as_ref(), &self.state)
+        };
+
+        if self.refresh_pending.contains(&scope) {
             return;
         }
 
@@ -133,7 +174,9 @@ impl Inbox {
         }
 
         let at = OffsetDateTime::now_utc();
-        self.refresh_pending = self.submit(Work::Refresh { at, force }).then_some(force);
+        if self.submit(Work::Refresh { at }) {
+            self.refresh_pending.push_back(scope);
+        }
     }
 
     pub fn following_changed(&mut self, subject: String) {
@@ -258,18 +301,22 @@ impl Inbox {
                     Err(error) => self.report_storage(error),
                 }
             }
-            Reply::Refreshed { at, force, data } => {
-                self.refresh_pending = None;
+            Reply::Refreshed { at, data } => {
+                let scope = self.refresh_pending.pop_front().expect("pending refresh");
                 match data {
                     Ok((state, imported)) => {
-                        self.imported |= imported;
+                        // The worker reads the saved filter before any later picker edits.
+                        let scope = if scope == Refresh::Saved {
+                            Refresh::manual(state.subject_filter.as_ref(), &state)
+                        } else {
+                            scope
+                        };
+
                         self.replace_state(state);
-                        self.queue_refresh(at, force);
+                        self.imported.extend(imported);
+                        self.queue_refresh(at, scope);
                     }
                     Err(error) => self.report_storage(error),
-                }
-                if std::mem::take(&mut self.refresh_after_pending) {
-                    self.refresh(true);
                 }
             }
             Reply::Progress { check, data } => {
@@ -281,6 +328,8 @@ impl Inbox {
                     .saving
                     .take()
                     .expect("one pending arrival commit");
+                self.batch
+                    .insert(check.subject.clone(), OffsetDateTime::now_utc());
                 self.apply_arrival_reply(check, data);
             }
             Reply::Edited { edit, data } => self.finish_edit(edit, data),
@@ -383,6 +432,7 @@ impl Inbox {
                 .zip(state.follows.get(subject))
                 .is_some_and(|(old, new)| old.id == new.id)
         };
+        self.imported.retain(|subject| same_follow(subject));
         self.batch.retain(|subject, _| same_follow(subject));
         self.problems.retain(|subject, _| same_follow(subject));
         self.write_failures
@@ -420,15 +470,16 @@ impl Inbox {
         }
     }
 
-    fn queue_refresh(&mut self, at: OffsetDateTime, force: bool) {
+    fn queue_refresh(&mut self, at: OffsetDateTime, scope: Refresh) {
         let subjects: Vec<_> = self
             .state
             .follows
             .iter()
+            .filter(|(subject, follow)| scope.includes(subject, follow))
             // A check can finish while the worker reloads settings for this refresh.
             .filter(|(subject, _)| self.batch.get(*subject).is_none_or(|last| *last < at))
             .filter(|(subject, follow)| {
-                force
+                scope != Refresh::Automatic
                     || follow.new_publication_day(subject, at)
                     || follow
                         .checkpoint
@@ -454,8 +505,17 @@ impl Inbox {
             let follow = &self.state.follows[&check.subject];
             follow.checkpoint.max(follow.failed_at)
         });
-        let available = CHECKS_PER_VISIT.saturating_sub(self.arrivals.running().count());
-        self.view.deferred.clear();
+
+        // An explicit selection can include subjects deferred by the automatic visit.
+        // Keep unrelated paging actions available when returning to All subjects.
+        let available = if let Refresh::Selected(selected) = &scope {
+            self.view.deferred.retain(|key| !selected.contains_key(key));
+            arrivals.len()
+        } else {
+            self.view.deferred.clear();
+            CHECKS_PER_VISIT.saturating_sub(self.arrivals.running().count())
+        };
+
         for (index, check) in arrivals.into_iter().enumerate() {
             if index < available {
                 self.queue_arrival(check);
@@ -637,6 +697,17 @@ impl Inbox {
         changed
     }
 
+    fn has_cached_papers(&self) -> bool {
+        let Some(keys) = &self.view.subjects else {
+            return !self.state.events().is_empty();
+        };
+
+        self.state
+            .events()
+            .values()
+            .any(|event| !event.subjects.is_disjoint(keys))
+    }
+
     pub fn status(&self) -> Status {
         if self.loading {
             return Status {
@@ -651,23 +722,35 @@ impl Inbox {
             errors.push(error.clone());
         }
 
-        let checking_subjects = self.checking();
+        let visible = |subject: &str| self.view.matches_subject(subject);
+        let follows = self.state.follows.iter().filter(|(key, _)| visible(key));
+        let running = self.running.keys().filter(|key| visible(key)).count()
+            + self
+                .arrivals
+                .running()
+                .filter(|job| visible(&job.subject))
+                .count();
+        let checking_subjects = running > 0;
         let checking = if checking_subjects {
-            let batch_total = self.batch.len();
-            let running = self.running.len() + self.arrivals.running().count();
-            let checking = batch_total.saturating_sub(running) + 1;
-            Some(format!("Checking {checking} of {batch_total} subjects"))
+            let total = self.batch.keys().filter(|key| visible(key)).count();
+            let current = total.saturating_sub(running) + 1;
+            let noun = if total == 1 { "subject" } else { "subjects" };
+            Some(format!("Checking {current} of {total} {noun}"))
+        } else if self.refresh_pending.iter().any(|scope| {
+            follows
+                .clone()
+                .any(|(key, follow)| scope.includes(key, follow))
+        }) {
+            Some("Preparing check".into())
         } else {
-            self.refresh_pending.map(|_| "Preparing check".into())
+            None
         };
 
-        let pending = self
-            .state
-            .follows
-            .values()
-            .any(|follow| follow.checkpoint.is_none());
+        let pending = follows
+            .clone()
+            .any(|(_, follow)| follow.checkpoint.is_none());
         if pending {
-            let message = if !self.checking() {
+            let message = if !checking_subjects {
                 "Waiting for first check"
             } else {
                 "First check pending"
@@ -676,16 +759,21 @@ impl Inbox {
         }
 
         let mut limited = false;
-        let mut failed = !self.write_failures.is_empty();
         let mut offline = None;
         let mut problems: Vec<_> = self
             .write_failures
             .iter()
+            .filter(|(subject, _)| visible(subject))
             .map(|(subject, reason)| {
                 format!("Check failed for {}. {reason}", subscription_label(subject))
             })
             .collect();
+        let mut failed = !problems.is_empty();
         for (subject, problem) in &self.problems {
+            if !visible(subject) {
+                continue;
+            }
+
             let (kind, reason) = match problem {
                 RefreshStatus::Limited(reason) => {
                     limited = true;
@@ -695,12 +783,14 @@ impl Inbox {
                     failed = true;
                     ("Check failed", reason)
                 }
-                RefreshStatus::Offline(reason) if self.state.events().is_empty() => {
-                    offline = Some("Offline");
-                    ("Offline", reason)
-                }
                 RefreshStatus::Offline(reason) => {
-                    offline = Some("Offline. Cached papers");
+                    offline.get_or_insert_with(|| {
+                        if self.has_cached_papers() {
+                            "Offline. Cached papers"
+                        } else {
+                            "Offline"
+                        }
+                    });
                     ("Offline", reason)
                 }
                 _ => unreachable!("only failures are kept as problems"),
@@ -711,7 +801,7 @@ impl Inbox {
             ));
         }
 
-        let has_openalex = self.state.follows.keys().any(|subject| {
+        let has_openalex = follows.clone().any(|(subject, _)| {
             matches!(
                 crate::taxonomy::subscription_route(subject),
                 Some(crate::discovery::Route::OpenAlex(_))
@@ -735,23 +825,18 @@ impl Inbox {
             }
         }
 
-        if self.imported && !self.state.follows.is_empty() {
+        if self.imported.iter().any(|subject| visible(subject)) {
             status.push("Existing stars are tracked from this check".into());
         }
 
-        let mut last_success = if let Some(last) = self
-            .state
-            .follows
-            .values()
-            .filter_map(|follow| follow.checkpoint)
+        let mut last_success = if let Some(last) = follows
+            .clone()
+            .filter_map(|(_, follow)| follow.checkpoint)
             .max()
         {
-            if let Some(since) = self
-                .state
-                .follows
-                .values()
-                .filter(|follow| follow.checkpoint.is_some())
-                .map(|follow| follow.followed_at)
+            if let Some(since) = follows
+                .filter(|(_, follow)| follow.checkpoint.is_some())
+                .map(|(_, follow)| follow.followed_at)
                 .min()
             {
                 status.push(format!(
@@ -790,6 +875,7 @@ impl Inbox {
             .filter(|check| self.view.matches_subject(&check.subject))
             .map(|check| check.page);
 
+        let retry = !errors.is_empty() || !problems.is_empty();
         Status {
             active_window,
             quota_paused,
@@ -802,10 +888,7 @@ impl Inbox {
             checking,
             checking_subjects,
             last_success,
-            retry: limited
-                || self.storage_error.is_some()
-                || !self.problems.is_empty()
-                || !self.write_failures.is_empty(),
+            retry,
         }
     }
 }
@@ -901,11 +984,11 @@ fn handle_work(store: &InboxStore, cache: &PdfCache, work: Work) -> Reply {
         Work::Load => Reply::Loaded(store.load_with_following(|state, membership| {
             sync_follows(state, membership, None);
         })),
-        Work::Refresh { at, force } => {
+        Work::Refresh { at } => {
             let data = store.update_with_following(|state, membership| {
                 sync_follows(state, membership, Some(at))
             });
-            Reply::Refreshed { at, force, data }
+            Reply::Refreshed { at, data }
         }
         Work::Edit(edit) => {
             let data = match &edit {
@@ -975,7 +1058,7 @@ fn sync_follows(
     state: &mut InboxState,
     membership: &Membership,
     track_legacy_at: Option<OffsetDateTime>,
-) -> bool {
+) -> BTreeSet<String> {
     state
         .follows
         .retain(|subject, _| membership.contains_key(subject));
@@ -983,7 +1066,7 @@ fn sync_follows(
         keys.retain(|key| membership.contains_key(key));
     }
 
-    let mut imported = false;
+    let mut imported = BTreeSet::new();
     for (code, stamp) in membership {
         if let Some(stamp) = stamp {
             let stamp_changed = state
@@ -1008,7 +1091,7 @@ fn sync_follows(
             && !state.follows.contains_key(code)
         {
             state.follow(code, at);
-            imported = true;
+            imported.insert(code.clone());
         }
     }
     imported
@@ -1026,6 +1109,55 @@ mod tests {
         state.follow("hep-ex", OffsetDateTime::now_utc());
         state.subject_filter = Some(BTreeSet::from(["cs.AI".into()]));
         state
+    }
+
+    #[test]
+    fn manual_subset_includes_deferred_subjects_and_keeps_other_paging_actions() {
+        let mut inbox = Inbox::default();
+        let now = OffsetDateTime::now_utc();
+        for key in ["field:11", "field:12", "field:13", "field:14", "field:15"] {
+            inbox.state.follow(key, now);
+        }
+
+        inbox.queue_refresh(now, Refresh::Automatic);
+        assert_eq!(inbox.arrivals.running().count(), CHECKS_PER_VISIT);
+        assert_eq!(inbox.view.deferred.len(), 2);
+
+        let selected = BTreeSet::from([
+            "field:11".to_owned(),
+            "field:12".to_owned(),
+            "field:13".to_owned(),
+            "field:14".to_owned(),
+        ]);
+        let scope = Refresh::manual(Some(&selected), &inbox.state);
+        inbox.queue_refresh(OffsetDateTime::now_utc(), scope);
+
+        let requests: Vec<_> = inbox.arrivals.running().map(|job| &job.subject).collect();
+        assert_eq!(requests, selected.iter().collect::<Vec<_>>());
+        assert_eq!(inbox.view.deferred, BTreeSet::from(["field:15".into()]));
+    }
+
+    #[test]
+    fn import_details_only_appear_for_newly_tracked_subjects() {
+        let mut inbox = Inbox::default();
+        let mut state = state_with_saved_subset();
+        state.unfollow("hep-ex");
+        let membership = Membership::from([("cs.AI".into(), None), ("hep-ex".into(), None)]);
+        let at = OffsetDateTime::now_utc();
+        let newly_tracked = sync_follows(&mut state, &membership, Some(at));
+
+        inbox.view.subjects.clone_from(&state.subject_filter);
+        inbox.refresh_pending.push_back(Refresh::Automatic);
+        inbox.apply_reply(Reply::Refreshed {
+            at,
+            data: Ok((state, newly_tracked)),
+        });
+
+        let imported = "Existing stars are tracked from this check".to_owned();
+        assert!(!inbox.status().lines.contains(&imported));
+
+        inbox.view.subjects = None;
+        assert!(inbox.status().lines.contains(&imported));
     }
 
     #[test]

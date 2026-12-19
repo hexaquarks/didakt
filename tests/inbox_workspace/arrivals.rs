@@ -1308,3 +1308,184 @@ fn adjacent_days_page_independently_across_failure_and_restart() {
         (today, today, 9)
     );
 }
+
+fn wait_for_checks(workspace: &mut Workspace) {
+    wait(workspace, |app| {
+        let screen = render(app, 141, 35);
+        !screen.contains("Checking") && !screen.contains("Preparing check")
+    });
+}
+
+#[test]
+fn manual_refresh_uses_the_applied_subjects_for_both_providers() {
+    for (width, height) in [(141, 35), (58, 18)] {
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path();
+        subscriptions(root, &["cs.AI", "field:17", "subfield:2302"]);
+        let store = InboxStore::new(&root.join("library"));
+        let mut workspace = launch(root);
+
+        // Drain the automatic check before measuring manual requests.
+        let native = next_request(&mut workspace);
+        assert_eq!(native.subject(), "cs.AI");
+        workspace.finish_inbox_coverage(CoverageCompletion {
+            request: native,
+            result: CoverageResult::Complete(Vec::new()),
+        });
+        let computing = next(&mut workspace);
+        deliver(&mut workspace, &computing, ArrivalBatch::default());
+        let ecology = next(&mut workspace);
+        assert_eq!(ecology.filter, OpenAlexFilter::Subfield("2302"));
+        deliver(&mut workspace, &ecology, ArrivalBatch::default());
+        wait_for_checks(&mut workspace);
+        let before = store.load().unwrap();
+
+        key(&mut workspace, KeyCode::Char('s'));
+        select_subject_match(&mut workspace, "Ecological");
+        key(&mut workspace, KeyCode::Char('r'));
+        let single = next(&mut workspace);
+        assert_eq!(single.filter, ecology.filter);
+        assert!(workspace.take_inbox_request().is_none());
+        let screen = render(&workspace, width, height);
+        assert!(screen.contains("Checking 1 of 1"), "{screen}");
+        deliver(&mut workspace, &single, ArrivalBatch::default());
+        wait_for_checks(&mut workspace);
+        assert!(workspace.take_arrival_request().is_none());
+
+        let after = store.load().unwrap();
+        for subject in ["cs.AI", "field:17"] {
+            assert_eq!(after.checkpoint(subject), before.checkpoint(subject));
+        }
+        assert!(after.checkpoint("subfield:2302") > before.checkpoint("subfield:2302"));
+
+        // Refresh before polling the saved filter on startup.
+        drop(workspace);
+        let mut workspace = launch(root);
+        key(&mut workspace, KeyCode::Char('r'));
+        let restored = next(&mut workspace);
+        assert_eq!(restored.filter, ecology.filter);
+        assert!(workspace.take_inbox_request().is_none());
+        deliver(&mut workspace, &restored, ArrivalBatch::default());
+        wait_for_checks(&mut workspace);
+
+        key(&mut workspace, KeyCode::Char('s'));
+        select_subject_match(&mut workspace, "cs.AI");
+        click_label(&mut workspace, width, height, "Refresh");
+        let mixed = next(&mut workspace);
+        assert_eq!(mixed.filter, ecology.filter);
+        let native = next_request(&mut workspace);
+        assert_eq!(native.subject(), "cs.AI");
+        let screen = render(&workspace, width, height);
+        assert!(screen.contains("Checking 1 of 2"), "{screen}");
+        workspace.finish_inbox_coverage(CoverageCompletion {
+            request: native,
+            result: CoverageResult::Complete(Vec::new()),
+        });
+        deliver(&mut workspace, &mixed, ArrivalBatch::default());
+        wait_for_checks(&mut workspace);
+        assert!(workspace.take_arrival_request().is_none());
+        assert!(workspace.take_inbox_request().is_none());
+
+        key(&mut workspace, KeyCode::Char('s'));
+        click_label(&mut workspace, width, height, "[ ] All subjects");
+        key(&mut workspace, KeyCode::Enter);
+        click_label(&mut workspace, width, height, "Refresh");
+        assert_eq!(next_request(&mut workspace).subject(), "cs.AI");
+        let first = next(&mut workspace);
+        assert_eq!(first.filter, computing.filter);
+        deliver(&mut workspace, &first, ArrivalBatch::default());
+        assert_eq!(next(&mut workspace).filter, ecology.filter);
+    }
+}
+
+#[test]
+fn changing_filters_during_refresh_keeps_requests_and_results_separate() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["cs.AI", "field:17", "subfield:2302"]);
+    let mut workspace = launch(profile.path());
+    let background = next_request(&mut workspace);
+    for _ in 0..2 {
+        let request = next(&mut workspace);
+        deliver(&mut workspace, &request, ArrivalBatch::default());
+    }
+    wait(&mut workspace, |app| {
+        render(app, 141, 35).contains("Checking 3 of 3")
+    });
+
+    key(&mut workspace, KeyCode::Char('s'));
+    select_subject_match(&mut workspace, "Ecological");
+    key(&mut workspace, KeyCode::Char('r'));
+
+    // Switch before polling the storage worker. The first check still belongs to ecology.
+    key(&mut workspace, KeyCode::Char('s'));
+    key(&mut workspace, KeyCode::Char(' '));
+    select_subject_match(&mut workspace, "Computer");
+    key(&mut workspace, KeyCode::Char('r'));
+
+    let ecology = next(&mut workspace);
+    assert_eq!(ecology.filter, OpenAlexFilter::Subfield("2302"));
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request: background,
+        result: CoverageResult::Offline("Background unavailable".into()),
+    }));
+    assert!(workspace.finish_arrivals(ArrivalCompletion {
+        generation: ecology.generation,
+        result: Err(DiscoveryError::Failed("Ecology unavailable".into())),
+    }));
+
+    let computing = next(&mut workspace);
+    assert_eq!(computing.filter, OpenAlexFilter::Field("17"));
+    let progress = render(&workspace, 141, 35);
+    assert!(progress.contains("Checking 1 of 1"), "{progress}");
+    assert!(!progress.contains("Retry"), "{progress}");
+    deliver(&mut workspace, &computing, ArrivalBatch::default());
+    wait_for_checks(&mut workspace);
+
+    let done = render(&workspace, 141, 35);
+    assert!(done.contains("Checked"), "{done}");
+    assert!(!done.contains("unavailable"), "{done}");
+    assert!(workspace.take_inbox_request().is_none());
+    assert!(workspace.take_arrival_request().is_none());
+
+    key(&mut workspace, KeyCode::Char('s'));
+    key(&mut workspace, KeyCode::Char(' '));
+    select_subject_match(&mut workspace, "Ecological");
+    let failed = render(&workspace, 141, 35);
+    assert!(failed.contains("Ecology unavailable"), "{failed}");
+    assert!(!failed.contains("Background unavailable"), "{failed}");
+}
+
+#[test]
+fn offline_summary_only_counts_cached_papers_in_the_applied_subjects() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["cs.AI", "cs.LG", "field:17"]);
+    let mut workspace = launch(profile.path());
+
+    let computing = next(&mut workspace);
+    deliver(
+        &mut workspace,
+        &computing,
+        ArrivalBatch {
+            papers: vec![arrival("W1", "Cached paper")],
+            ..ArrivalBatch::default()
+        },
+    );
+    for _ in 0..2 {
+        let request = next_request(&mut workspace);
+        workspace.finish_inbox_coverage(CoverageCompletion {
+            request,
+            result: CoverageResult::Offline("Connection refused".into()),
+        });
+    }
+    wait(&mut workspace, |app| {
+        render(app, 141, 35).contains("Offline. Cached papers")
+    });
+
+    for subject in ["cs.AI", "cs.LG"] {
+        key(&mut workspace, KeyCode::Char('s'));
+        select_subject_match(&mut workspace, subject);
+    }
+    let filtered = render(&workspace, 141, 35);
+    assert!(filtered.contains("Offline"), "{filtered}");
+    assert!(!filtered.contains("Cached paper"), "{filtered}");
+}
