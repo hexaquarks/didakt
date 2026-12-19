@@ -667,9 +667,7 @@ impl<'a> SubjectGuides<'a> {
 
 fn is_current_subject(discovery: &Discovery, row: SubjectRow) -> bool {
     discovery.subject == Some(row.index)
-        && row
-            .favorite
-            .is_none_or(|route| route == discovery.route(discovery.feed))
+        && row.favorite.is_none_or(|route| route == discovery.route())
 }
 
 fn tree_item(
