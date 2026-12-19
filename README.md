@@ -26,7 +26,7 @@ The screenshot shows a sample paper and a scripted chat with Open questions enab
 - Ask AI Chat about a paper and jump straight to cited pages.
 - Write Markdown notes and project notebooks with optional Vim controls.
 
-## Currently supported providers
+## Supported providers
 
 - [arXiv](https://arxiv.org/)
 - [OpenAlex](https://openalex.org/)
