@@ -333,7 +333,8 @@ impl Discovery {
         self.publication_window = PublicationWindow::default();
 
         // A historical cross-list can differ from the catalog's preferred filter.
-        let native = self.tree.node(index).native_route(code);
+        let node = self.tree.node(index);
+        let native = node.native_route(code).or_else(|| node.route(Feed::Recent));
         self.choose_subject(index, native);
         self.manually_chosen_unstarred_subject = false;
     }

@@ -256,7 +256,9 @@ impl SubjectTree {
         }
 
         if node.matches_display_code(filter) {
-            return None;
+            // Keep the primary route after clearing an exact display-code search,
+            // even when the first saved shortcut points to another provider.
+            return node.route(Feed::Recent);
         }
 
         // A sidebar visit selects an exact route. Other rows and ordinary
