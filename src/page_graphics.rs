@@ -16,6 +16,7 @@ use ratatui::{
 
 use crate::{library::ReadingPosition, pdf::PdfDocument};
 
+mod backdrop;
 mod herdr;
 mod layout;
 mod raster;
@@ -65,6 +66,7 @@ struct StagedUpload {
 pub struct PageGraphics {
     backend: GraphicsBackend,
     occluded: bool,
+    backdrop: backdrop::Backdrop,
     path: Option<PathBuf>,
     layout: Option<DocumentLayout>,
     displayed: Option<Viewport>,
@@ -108,6 +110,7 @@ impl PageGraphics {
         Self {
             backend,
             occluded: false,
+            backdrop: backdrop::Backdrop::default(),
             path: None,
             layout: None,
             displayed: None,
@@ -347,10 +350,20 @@ impl PageGraphics {
                 .filter_map(|(_, page)| page.uploaded_id()),
         );
         self.prepared.clear();
+
+        self.retired.extend(
+            self.backdrop
+                .pages
+                .values()
+                .filter_map(PreparedPage::uploaded_id),
+        );
+        self.backdrop = backdrop::Backdrop::default();
     }
 
     pub(crate) fn set_occluded(&mut self, occluded: bool) {
         self.occluded = occluded;
+        self.backdrop.regions.clear();
+
         if occluded {
             self.painted_area = Rect::ZERO;
             self.end_drag();
@@ -366,7 +379,12 @@ impl PageGraphics {
         // Ratatui clears the terminal on resize. Herdr can reclaim regular images at that point.
         self.herdr_screen = screen;
         self.herdr_placements.clear();
-        for (_, page) in self.prepared.iter_mut() {
+        for page in self
+            .prepared
+            .iter_mut()
+            .map(|(_, page)| page)
+            .chain(self.backdrop.pages.values_mut())
+        {
             if let PreparedPage::Herdr { image, .. } = page {
                 image.invalidate_upload();
             }
@@ -647,15 +665,26 @@ impl PageGraphics {
 
         for slice in &displayed.slices {
             let slice_area = slice.area(area);
+            if slice_area.is_empty() {
+                continue;
+            }
+
             let image = self
                 .prepared
                 .get_mut(&slice.prepared_key)
                 .expect("displayed page retained");
 
-            if slice.prepared_key != slice.key {
+            if self.occluded {
+                self.backdrop.draw(
+                    frame,
+                    slice_area,
+                    *slice,
+                    &self.backend,
+                    self.rasters.get(&slice.prepared_key.page).map(Arc::as_ref),
+                    image,
+                );
+            } else if slice.prepared_key != slice.key {
                 image.draw_zoom_preview(frame, slice_area, *slice);
-            } else if self.occluded {
-                image.draw_cell_raster(frame, slice_area, slice.skip, slice.left);
             } else {
                 image.draw(frame, slice_area, slice.skip, slice.left);
             }
@@ -778,6 +807,15 @@ impl PageGraphics {
     }
 
     fn retire_page(&mut self, key: PageKey) {
+        if let Some(id) = self
+            .backdrop
+            .pages
+            .remove(&key)
+            .and_then(|page| page.uploaded_id())
+        {
+            self.retired.push(id);
+        }
+
         if let Some(id) = self.prepared.pop(&key).and_then(|page| page.uploaded_id()) {
             self.retired.push(id);
         }
@@ -858,6 +896,10 @@ impl PageGraphics {
 
     /// Called in the synchronized frame after Ratatui publishes the terminal buffer.
     pub fn flush(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        for upload in self.backdrop.uploads.drain(..) {
+            writer.write_all(upload.as_bytes())?;
+        }
+
         if matches!(self.backend, GraphicsBackend::Herdr(_)) {
             self.flush_herdr_placements(writer)?;
         }
@@ -873,34 +915,41 @@ impl PageGraphics {
 
     fn flush_herdr_placements(&mut self, writer: &mut impl Write) -> io::Result<()> {
         let mut next = Vec::new();
-        // A dialog paints over the cell raster. Hide the native layer until
-        // the dialog closes so it cannot cover the dialog.
-        if !self.occluded
-            && !self.displayed_area.is_empty()
-            && let Some(displayed) = &self.displayed
-        {
+        let mut place = |page: &mut PreparedPage, area, slice, index| -> io::Result<()> {
+            let PreparedPage::Herdr { image, .. } = page else {
+                unreachable!("displayed Herdr page retained");
+            };
+
+            let placement = image.placement(area, slice, index);
+            if !self.herdr_placements.contains(&placement) {
+                image.upload(writer)?;
+                placement.show(writer)?;
+            }
+            next.push(placement);
+            Ok(())
+        };
+
+        if self.occluded {
+            for (index, &(slice, area)) in self.backdrop.regions.iter().enumerate() {
+                if let Some(page) = self.backdrop.pages.get_mut(&slice.prepared_key) {
+                    place(page, area, slice, index)?;
+                }
+            }
+        } else if let Some(displayed) = &self.displayed {
             for slice in &displayed.slices {
                 let area = slice.area(self.displayed_area);
-                if area.is_empty() {
-                    continue;
+                if !area.is_empty() {
+                    let page = self
+                        .prepared
+                        .peek_mut(&slice.prepared_key)
+                        .expect("displayed Herdr page retained");
+                    place(page, area, *slice, 0)?;
                 }
-
-                let Some(PreparedPage::Herdr { image, .. }) =
-                    self.prepared.peek_mut(&slice.prepared_key)
-                else {
-                    unreachable!("displayed Herdr page retained");
-                };
-                let placement = image.placement(area, *slice);
-                if !self.herdr_placements.contains(&placement) {
-                    image.upload(writer)?;
-                    placement.show(writer)?;
-                }
-                next.push(placement);
             }
         }
 
         for previous in &self.herdr_placements {
-            if !next.iter().any(|current| current.id == previous.id) {
+            if !next.iter().any(|current| current.same_slot(previous)) {
                 previous.hide(writer)?;
             }
         }
@@ -911,7 +960,7 @@ impl PageGraphics {
 
     pub(crate) fn recover_uploads(&mut self, writer: &mut impl Write) -> io::Result<bool> {
         // A failed turn disables pointer hits while the previous PDF stays visible.
-        if self.occluded || self.displayed_area.is_empty() {
+        if self.displayed_area.is_empty() {
             return Ok(false);
         }
 
@@ -934,14 +983,20 @@ impl PageGraphics {
                 continue;
             }
 
-            if let Some(page) = self.prepared.peek_mut(&slice.key) {
+            let page = if self.occluded {
+                self.backdrop.pages.get_mut(&slice.prepared_key)
+            } else {
+                self.prepared.peek_mut(&slice.key)
+            };
+            if let Some(page) = page {
                 replayed |= page.check_upload(writer, now)? == UploadCheck::Replayed;
             }
         }
 
         // Send off-screen pixels after the synchronized frame. A large transfer
         // must not hold the visible scroll behind it or lose the frame terminator.
-        if let Some(upload) = &self.staged_upload
+        if !self.occluded
+            && let Some(upload) = &self.staged_upload
             && (upload.required || now >= upload.start_at)
         {
             let key = upload.key;

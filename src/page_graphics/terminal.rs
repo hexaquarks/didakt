@@ -129,24 +129,39 @@ impl GraphicsBackend {
         &self,
         raster: &DynamicImage,
         cells: Size,
-        prepare_backdrop: bool,
     ) -> io::Result<(PreparedPage, Option<PreparedPage>)> {
         let bounds = bitmap_bounds(cells, self.cell(), MAX_THUMBNAIL_UPLOAD_EDGE_PIXELS);
-        if prepare_backdrop && let Self::Kitty(terminal) = self {
+        if let Self::Kitty(terminal) = self {
             // Dim the fitted bitmap, including any padding in the last cell.
             let image = fit_bitmap(raster, cells, terminal.cell, bounds, None);
-            let mut dimmed = image.to_rgb8();
-            for channel in dimmed.as_mut() {
-                *channel /= crate::theme::BACKDROP_CHANNEL_DIVISOR;
-            }
+            let dimmed = dim_bitmap(image.clone());
 
             let page = terminal.prepare_page(image, cells)?;
-            let backdrop = terminal.prepare_page(dimmed.into(), cells)?;
+            let backdrop = terminal.prepare_page(dimmed, cells)?;
             return Ok((page, Some(backdrop)));
         }
 
         let page = self.prepare_region(raster, cells, None, bounds)?;
         Ok((page, None))
+    }
+
+    pub(super) fn prepare_backdrop(
+        &self,
+        raster: &DynamicImage,
+        cells: Size,
+    ) -> io::Result<PreparedPage> {
+        let image = fit_bitmap(raster, cells, self.cell(), self.reader_bounds(cells), None);
+        let dimmed = dim_bitmap(image);
+
+        match self {
+            Self::Kitty(terminal) => terminal.prepare_page(dimmed, cells),
+            Self::Herdr(terminal) => {
+                let fallback = prepare_halfblocks(raster, cells, terminal.cell)?;
+                let image = HerdrPage::new(dimmed, terminal.compress)?;
+                Ok(PreparedPage::Herdr { image, fallback })
+            }
+            _ => unreachable!("only Kitty terminals retain backdrop uploads"),
+        }
     }
 
     pub(super) fn prepare_region(
@@ -189,6 +204,48 @@ impl GraphicsBackend {
             }
         }
     }
+}
+
+// Fixed protocols paint a rectangle from its top-left cell and cannot be
+// interrupted by dialog text. Encode only the exposed parts of the page.
+pub(super) fn draw_fixed_region(
+    frame: &mut Frame,
+    picker: &Picker,
+    raster: &DynamicImage,
+    slice: PageSlice,
+    area: Rect,
+) {
+    let font = picker.font_size();
+    let cells = slice.key.cells;
+    let crop = ColumnCrop {
+        left: slice.key.crop.map_or(0, |crop| crop.left) + slice.left,
+        width: area.width,
+    };
+    let width = u32::from(area.width) * u32::from(font.width);
+    let height = u32::from(cells.height) * u32::from(font.height);
+    let strip = fit_bitmap(raster, cells, font, (width, height), Some(crop));
+    let top = u32::from(slice.skip) * u32::from(font.height);
+    let visible = strip.crop_imm(
+        0,
+        top,
+        width,
+        u32::from(area.height) * u32::from(font.height),
+    );
+
+    if let Ok(protocol) =
+        picker.new_protocol(dim_bitmap(visible), area.as_size(), Default::default())
+    {
+        frame.render_widget(Image::new(&protocol), area);
+    }
+}
+
+fn dim_bitmap(image: DynamicImage) -> DynamicImage {
+    let mut pixels = image.into_rgb8();
+    for channel in pixels.as_mut() {
+        *channel /= crate::theme::BACKDROP_CHANNEL_DIVISOR;
+    }
+
+    pixels.into()
 }
 
 fn halfblock_bounds(cells: Size) -> (u32, u32) {
@@ -385,6 +442,17 @@ impl PreparedPage {
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect, skip: u16, left: u16) {
+        self.draw_slice(frame, area, skip, left, false);
+    }
+
+    pub(super) fn draw_slice(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        skip: u16,
+        left: u16,
+        behind_dialog: bool,
+    ) {
         if area.is_empty() {
             return;
         }
@@ -410,7 +478,14 @@ impl PreparedPage {
                     uploaded, recovery, ..
                 } = self
                 {
-                    add_kitty_coordinates(frame, area, skip, left, recovery.as_mut());
+                    add_kitty_coordinates(
+                        frame,
+                        area,
+                        skip,
+                        left,
+                        recovery.as_mut(),
+                        behind_dialog,
+                    );
                     *uploaded = true;
                 }
             }
@@ -488,6 +563,7 @@ fn add_kitty_coordinates(
     skip: u16,
     left: u16,
     recovery: Option<&mut UploadRecovery>,
+    behind_dialog: bool,
 ) {
     let buffer = frame.buffer_mut();
     let first = &buffer[area.as_position()];
@@ -500,7 +576,8 @@ fn add_kitty_coordinates(
 
     // Only a confirmed Ghostty viewer gets implicit columns. It reads each row's
     // origin and infers the rest, so scrolling changes just one cell per row.
-    let implicit_columns = recovery.is_some();
+    // A dialog interrupts the row, so its right side needs explicit columns.
+    let implicit_columns = recovery.is_some() && !behind_dialog;
     if !upload.is_empty()
         && let Some(recovery) = recovery
     {

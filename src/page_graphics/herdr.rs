@@ -17,8 +17,8 @@ use ratatui::layout::Rect;
 
 use super::{layout::PageSlice, terminal::NO_PROTOCOL_REPLIES};
 
-// Each physical page has at most one visible slice.
-const PAGE_PLACEMENT_ID: u32 = 1;
+// Placement zero is reserved. A dialog may split one page into several placements.
+const FIRST_PLACEMENT_ID: u32 = 1;
 
 pub(super) struct HerdrPage {
     id: NonZeroU32,
@@ -75,7 +75,7 @@ impl HerdrPage {
         Ok(())
     }
 
-    pub(super) fn placement(&self, area: Rect, slice: PageSlice) -> HerdrPlacement {
+    pub(super) fn placement(&self, area: Rect, slice: PageSlice, index: usize) -> HerdrPlacement {
         let pixel_x = |cell| u32::from(cell) * self.pixels.0 / u32::from(slice.key.cells.width);
         let x = pixel_x(slice.left);
         let width = (pixel_x(slice.left + area.width) - x).max(1);
@@ -88,6 +88,7 @@ impl HerdrPage {
 
         HerdrPlacement {
             id: self.id,
+            slot: FIRST_PLACEMENT_ID + index as u32,
             area,
             source: (x, y, width, height),
         }
@@ -115,11 +116,16 @@ fn compress_page(image: DynamicImage) -> io::Result<Vec<u8>> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct HerdrPlacement {
     pub(super) id: NonZeroU32,
+    slot: u32,
     area: Rect,
     source: (u32, u32, u32, u32),
 }
 
 impl HerdrPlacement {
+    pub(super) fn same_slot(&self, other: &Self) -> bool {
+        self.id == other.id && self.slot == other.slot
+    }
+
     pub(super) fn show(self, writer: &mut impl Write) -> io::Result<()> {
         let (x, y, width, height) = self.source;
         // Kitty's default layer covers the cell raster when the outer terminal
@@ -127,7 +133,7 @@ impl HerdrPlacement {
         let command = GraphicsCommand::builder()
             .action(Action::Place)
             .image_id(self.id.get())
-            .placement_id(PAGE_PLACEMENT_ID)
+            .placement_id(self.slot)
             .source_rect(x, y, width, height)
             .display_area(u32::from(self.area.width), u32::from(self.area.height))
             .cursor_policy(CursorPolicy::NoMove)
@@ -145,7 +151,7 @@ impl HerdrPlacement {
             .action(Action::Delete)
             .delete_target(DeleteTarget::ById { free_data: false })
             .image_id(self.id.get())
-            .placement_id(PAGE_PLACEMENT_ID)
+            .placement_id(self.slot)
             .quiet(NO_PROTOCOL_REPLIES)
             .build();
 

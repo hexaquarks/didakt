@@ -470,6 +470,7 @@ fn a_warm_cover_draws_immediately_and_a_miss_clears_it_before_showing_feedback()
                     &mut preview,
                     &loading,
                     Surface::Discover,
+                    false,
                 );
             })
             .unwrap();

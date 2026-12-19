@@ -493,7 +493,7 @@ fn citation_preview_only_paints_the_selected_page_even_when_two_fit() {
 }
 
 #[test]
-fn overlay_shows_cell_pixels_and_restores_the_same_native_images() {
+fn overlay_shows_native_pixels_and_restores_the_same_native_images() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();
     let mut graphics = PageGraphics::for_test();
@@ -524,17 +524,18 @@ fn overlay_shows_cell_pixels_and_restores_the_same_native_images() {
         .unwrap();
 
     let buffer = terminal.backend().buffer();
-    assert!(
-        !buffer
-            .content()
-            .iter()
-            .any(|cell| cell.symbol().contains(PLACEHOLDER))
-    );
     assert_eq!(buffer[(5, 2)].symbol(), " ");
-    assert!(matches!(buffer[(4, 2)].bg, Color::Rgb(..)));
-    assert!(matches!(buffer[(15, 2)].bg, Color::Rgb(..)));
+    for position in [(4, 2), (15, 2)] {
+        assert!(buffer[position].symbol().starts_with(PLACEHOLDER));
+        assert_ne!(buffer[position].fg, native_pixels[position].fg);
+    }
+
+    let mut uploads = Vec::new();
+    graphics.flush(&mut uploads).unwrap();
+    assert!(!uploads.is_empty());
 
     let mut deletes = Vec::new();
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
     graphics.flush(&mut deletes).unwrap();
     assert!(deletes.is_empty());
 

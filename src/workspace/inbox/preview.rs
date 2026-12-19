@@ -79,17 +79,15 @@ impl Details {
 
         let bounds = draw_paper_details(frame, area, paper, &mut self.scroll);
 
-        if visible {
-            let mut preview = panel.preview.borrow_mut();
-            draw_preview_thumbnail(
-                frame,
-                bounds,
-                paper,
-                &mut preview,
-                panel.loading,
-                Surface::Inbox,
-            );
-        }
+        draw_preview_thumbnail(
+            frame,
+            bounds,
+            paper,
+            &mut panel.preview.borrow_mut(),
+            panel.loading,
+            Surface::Inbox,
+            !visible,
+        );
     }
 
     pub fn mouse(&mut self, mouse: MouseEvent) -> bool {

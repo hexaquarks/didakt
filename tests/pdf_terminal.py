@@ -817,17 +817,52 @@ def test_reader_wheel_chain_clamps_at_the_top_before_reversing(binary, profile):
     assert position["pdf_scroll_row"] == 2, position
 
 
+def assert_dimmed_page(original, backdrop):
+    # Kitty sends RGBA. Only the color channels should change under the shared backdrop.
+    assert len(backdrop) == len(original)
+    half_intensity = bytes(value // 2 for value in range(256))
+    for channel in range(3):
+        assert backdrop[channel::4] == original[channel::4].translate(half_intensity)
+    assert backdrop[3::4] == original[3::4]
+
+
+def test_model_picker_dims_both_pages_at_the_seam(binary, profile):
+    # This wide layout leaves the bottom of page one and the top of page two beside Chat.
+    create_profile(profile, source="continuous-pages.pdf", scroll_row=40)
+    with launch(binary, profile, rows=40, columns=160) as terminal:
+        original = list(graphics(terminal.reader_frame()))
+        assert len(original) == 2
+
+        terminal.send(FOCUS_CHAT + b"/model\r")
+        # The command suggestion also says "Choose a model". Wait for the actual list.
+        picker = terminal.wait_frame(lambda frame: b"(current)" in frame)
+        assert b"Choose a model" in picker
+        assert KITTY_PLACEHOLDER in picker
+
+        dimmed = list(graphics(picker))
+        for (_, page), (_, backdrop) in zip(original, dimmed, strict=True):
+            assert_dimmed_page(page, backdrop)
+
+        terminal.send(b"\x1b")
+        restored = terminal.wait_frame(viewport_frame)
+        assert graphic(restored) is None
+
+        terminal.send(FOCUS_PDF)
+        terminal.quit()
+
+
 def test_help_does_not_retire_or_reupload_displayed_pages(binary, profile):
     create_profile(profile, source="continuous-pages.pdf")
     with launch(binary, profile, rows=50, columns=160) as terminal:
         terminal.image()
         terminal.send(b"\x18z")
-        terminal.image()
+        original = terminal.image()
 
         terminal.send(b"\x18?")
-        overlay = terminal.wait(lambda data: b"Keybindings" in data and FRAME_END in data)
+        overlay = terminal.wait_frame(lambda frame: b"Keybindings" in frame)
         assert b"a=d" not in overlay
-        assert graphic(overlay) is None
+        assert KITTY_PLACEHOLDER in overlay
+        assert_dimmed_page(original, graphic(overlay))
 
         terminal.send(b"\x1b")
         restored = terminal.wait(viewport_frame)
@@ -922,7 +957,8 @@ def test_herdr_dialog_restores_the_native_placement(binary, profile):
             lambda data: b"Keybindings" in data and hide in data and FRAME_END in data,
         )
         assert "▀".encode() in opened
-        assert graphic(help_frame) is None
+        assert herdr_placements(help_frame)
+        assert_dimmed_page(graphic(opened), graphic(help_frame))
 
         terminal.send(b"\x1b")
         restored = terminal.wait(herdr_placement_frame)
@@ -1432,6 +1468,7 @@ if __name__ == "__main__":
             test_reader_wheel_chain_clamps_at_the_top_before_reversing,
             test_queued_wheel_reports_do_not_gain_speed_while_draining,
             test_wheel_burst_reverses_across_the_seam_before_the_next_key,
+            test_model_picker_dims_both_pages_at_the_seam,
             test_help_does_not_retire_or_reupload_displayed_pages,
             test_herdr_uses_kitty_without_opt_in,
             test_herdr_scroll_repositions_retained_page,

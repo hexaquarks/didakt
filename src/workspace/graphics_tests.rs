@@ -31,7 +31,7 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
-fn settings_dims_saved_covers_once_and_restores_the_original_image() {
+fn settings_and_actions_dim_saved_covers_once_and_restores_the_original_image() {
     let profile = tempfile::tempdir().unwrap();
     let pdf_dir = profile.path().join("pdf");
     let library_dir = profile.path().join("library");
@@ -73,6 +73,11 @@ fn settings_dims_saved_covers_once_and_restores_the_original_image() {
     workspace.flush_pdf_graphics(&mut uploads).unwrap();
     assert!(uploads.is_empty());
 
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(saved_cover_cells(&workspace), original);
+
+    press(&mut workspace, KeyCode::Char('a'));
+    assert_eq!(saved_cover_cells(&workspace), dimmed);
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(saved_cover_cells(&workspace), original);
 }
