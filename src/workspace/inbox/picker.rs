@@ -8,7 +8,7 @@ use ratatui::{
     layout::{Constraint, Position, Rect},
     style::Style,
     text::{Line, Span},
-    widgets::{Block, Clear, Paragraph},
+    widgets::{Block, Borders, Clear, Padding, Paragraph},
 };
 use ratatui_textarea::TextArea;
 use time::Date;
@@ -23,9 +23,14 @@ use crate::{
 
 use super::feed;
 
+const COLUMN_GAP: usize = 2;
+const COMPACT_COLUMN_GAP: usize = 1;
 const WIDTH: u16 = 61;
 const MAX_ROWS: u16 = 15;
-const CHROME_ROWS: u16 = 6;
+const CHROME_ROWS: u16 = 8;
+const SEARCH_BOX_HEIGHT: u16 = 3;
+const MIN_ROWS_BELOW_SEARCH: u16 = 4;
+const MIN_QUERY_COLUMNS: u16 = 2; // One character and the caret.
 
 #[derive(Clone)]
 pub(super) enum Choice {
@@ -67,18 +72,21 @@ impl Entry {
         entry
     }
 
-    fn line(&self) -> Line<'_> {
-        let mut spans = Vec::new();
-        if !self.code.is_empty() {
-            let color = match self.choice {
-                Choice::Subject(_) => theme::ACCENT,
-                Choice::Date(_) => theme::METADATA,
-            };
-            spans.push(Span::styled(&self.code, color));
-            spans.push(Span::raw("  "));
+    fn line(&self, widest_code: usize, narrow: bool) -> Line<'_> {
+        if self.code.is_empty() {
+            return Line::raw(&self.label);
         }
-        spans.push(Span::raw(&self.label));
-        Line::from(spans)
+
+        let (color, gap) = match self.choice {
+            Choice::Subject(_) if narrow => (theme::ACCENT, COMPACT_COLUMN_GAP),
+            Choice::Subject(_) => (theme::ACCENT, COLUMN_GAP),
+            Choice::Date(_) => (theme::METADATA, COLUMN_GAP),
+        };
+
+        let code = Span::styled(&self.code, color);
+        let padding = " ".repeat(widest_code - code.width() + gap);
+
+        Line::from(vec![code, Span::raw(padding), Span::raw(&self.label)])
     }
 }
 
@@ -98,6 +106,7 @@ pub(super) struct Picker {
     title: &'static str,
     focus: Focus,
     entries: Vec<Entry>,
+    widest_code: usize,
     search: TextArea<'static>,
     matches: Vec<usize>,
     selected: usize,
@@ -151,6 +160,13 @@ impl Picker {
         entries: Vec<Entry>,
         selected: usize,
     ) -> Self {
+        // Filtering and scrolling must not move the names when the widest code disappears.
+        let widest_code = entries
+            .iter()
+            .map(|entry| Span::raw(&entry.code).width())
+            .max()
+            .unwrap_or_default();
+
         let mut search = TextArea::default();
         search.set_style(theme::dialog().bg(theme::SELECTION));
         search.set_cursor_line_style(theme::dialog().bg(theme::SELECTION));
@@ -161,6 +177,7 @@ impl Picker {
         Self {
             title,
             focus: Focus::List,
+            widest_code,
             search,
             selected,
             matches: (0..entries.len()).collect(),
@@ -357,21 +374,24 @@ impl Picker {
             return;
         }
 
-        let search = Rect { height: 1, ..body };
-        self.search_area.set(search);
-        frame.render_widget(&self.search, search);
-
-        body.y += 1;
-        body.height -= 1;
         let compact = area.height < height;
-        let show_footer = !compact && body.height > 2;
-        if show_footer || (compact && body.height > 1) {
+        let boxed = body.height >= SEARCH_BOX_HEIGHT + MIN_ROWS_BELOW_SEARCH;
+        let search_height = if boxed { SEARCH_BOX_HEIGHT } else { 1 };
+        let search = Rect {
+            height: search_height,
+            ..body
+        };
+        self.draw_search(frame, search);
+
+        body.y += search_height;
+        body.height -= search_height;
+        if body.height > 1 {
             body.y += 1;
             body.height -= 1;
         }
 
         // Short terminals give the footer row back to the overflowing list.
-        if show_footer {
+        if !compact {
             let [list, rule, footer] = shortcut_rows(body, 1, 1);
             body = list;
             draw_footer_rule(frame, rule);
@@ -380,10 +400,34 @@ impl Picker {
             frame.render_widget(instructions, footer);
         }
 
-        self.draw_matches(frame, body);
+        self.draw_matches(frame, body, area.width < WIDTH);
     }
 
-    fn draw_matches(&self, frame: &mut Frame, area: Rect) {
+    fn draw_search(&self, frame: &mut Frame, area: Rect) {
+        self.search_area.set(area);
+
+        // Keep the field edges even when the list needs the top and bottom rows.
+        let borders = if area.height == SEARCH_BOX_HEIGHT {
+            Borders::ALL
+        } else {
+            Borders::LEFT | Borders::RIGHT
+        };
+        let field = Block::new()
+            .borders(borders)
+            .border_style(theme::focus_rail(self.focus == Focus::Search))
+            .padding(Padding::horizontal(1));
+        let input = field.inner(area);
+
+        if input.width < MIN_QUERY_COLUMNS {
+            frame.render_widget(&self.search, Rect { height: 1, ..area });
+            return;
+        }
+
+        frame.render_widget(field, area);
+        frame.render_widget(&self.search, input);
+    }
+
+    fn draw_matches(&self, frame: &mut Frame, area: Rect, narrow: bool) {
         if area.is_empty() || self.matches.is_empty() {
             self.clear_scroll_geometry();
             if !area.is_empty() {
@@ -413,7 +457,9 @@ impl Picker {
             } else {
                 theme::dialog()
             };
-            frame.render_widget(Paragraph::new(entry.line()).style(style), bounds);
+
+            let line = entry.line(self.widest_code, narrow);
+            frame.render_widget(Paragraph::new(line).style(style), bounds);
         }
 
         scroll.draw(frame, area, rows, window.start, true);
@@ -430,6 +476,60 @@ impl Picker {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
+
+    #[test]
+    fn subject_names_stay_aligned_when_the_longest_code_is_hidden() {
+        let subjects = vec![
+            "astro-ph.CO",
+            "hep-ex",
+            "subfield:1704",
+            "subfield:1800",
+            "cs.AI",
+        ];
+        let mut picker = Picker::subjects(subjects, None);
+
+        let wide = draw(&picker, 141, 35);
+        let (list, _) = picker.hit_area.get();
+        assert_row(&wide, list, 0, "All subjects");
+        assert_row(&wide, list, 1, "astro.CO  Cosmology");
+        assert_row(&wide, list, 2, "hep-ex    High Energy");
+        assert_row(&wide, list, 3, "cs.CGCA   Computer Graphics");
+        assert_row(&wide, list, 4, "dec.GDS   General Decision Sciences");
+        assert_row(&wide, list, 5, "cs.AI     Artificial Intelligence");
+        assert_eq!(wide[(list.x, list.y + 1)].fg, theme::ACCENT);
+
+        let compact = draw(&picker, 58, 18);
+        let (list, _) = picker.hit_area.get();
+        assert_row(&compact, list, 1, "astro.CO Cosmology");
+        assert_row(
+            &compact,
+            list,
+            3,
+            "cs.CGCA  Computer Graphics and Computer-Aided Design",
+        );
+
+        press(&mut picker, KeyCode::End);
+        let scrolled = draw(&picker, 40, 8);
+        let (list, start) = picker.hit_area.get();
+        assert!(start > 1);
+        assert_row(&scrolled, list, list.height - 1, "cs.AI    Artificial");
+
+        picker.handle(Event::Paste("cs.AI".into()));
+        let filtered = draw(&picker, 40, 8);
+        let (list, _) = picker.hit_area.get();
+        assert_row(&filtered, list, 0, "cs.AI    Artificial Intelligence");
+    }
+
+    fn assert_row(screen: &Buffer, list: Rect, row: u16, expected: &str) {
+        let text: String = (list.x..list.right())
+            .map(|x| screen[(x, list.y + row)].symbol())
+            .collect();
+
+        assert!(
+            text.starts_with(expected),
+            "expected {expected:?} in {text:?}"
+        );
+    }
 
     #[test]
     fn mixed_picker_displays_names_and_returns_the_exact_subscription() {
@@ -620,6 +720,51 @@ mod tests {
             picker.handle(click),
             Result::Choose(Choice::Subject(Some(code))) if code == "cs.CY"
         ));
+    }
+
+    #[test]
+    fn search_border_tracks_focus_without_moving_the_results() {
+        for (width, height) in [(141, 35), (58, 18), (40, 8)] {
+            let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
+            let initial = draw(&picker, width, height);
+            let search = picker.search_area.get();
+            let row = search.y + search.height / 2;
+            let (list, _) = picker.hit_area.get();
+
+            assert_eq!(initial[(search.x, row)].symbol(), "│");
+            assert_eq!(initial[(search.x, row)].fg, theme::MUTED);
+            if height >= 18 {
+                assert_eq!(initial[(search.x, search.y)].symbol(), "┌");
+                assert_eq!(
+                    initial[(search.right() - 1, search.bottom() - 1)].symbol(),
+                    "┘"
+                );
+            }
+
+            let click = mouse(MouseEventKind::Down(MouseButton::Left), search.x, search.y);
+            picker.handle(click);
+            press(&mut picker, KeyCode::Char('c'));
+            let editing = draw(&picker, width, height);
+            assert_eq!(editing[(search.x, row)].fg, theme::FOCUS);
+            assert_eq!(editing[(search.x + 2, row)].symbol(), "c");
+            assert_eq!(picker.hit_area.get().0.y, list.y);
+
+            press(&mut picker, KeyCode::Tab);
+            let idle = draw(&picker, width, height);
+            assert_eq!(idle[(search.x, row)].fg, theme::MUTED);
+            assert_eq!(idle[(search.x + 2, row)].symbol(), "c");
+        }
+    }
+
+    #[test]
+    fn narrow_search_keeps_the_query_visible_instead_of_the_border() {
+        let mut picker = Picker::subjects(vec!["cs.AI"], None);
+        press(&mut picker, KeyCode::Char('c'));
+
+        let screen = draw(&picker, 6, 8);
+        let search = picker.search_area.get();
+        assert_row(&screen, search, 0, "c");
+        assert_eq!(screen[(search.x + 1, search.y)].bg, theme::FOCUS);
     }
 
     #[test]
