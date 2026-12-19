@@ -222,7 +222,7 @@ impl HitAreas {
         true
     }
 
-    fn click(&self, position: Position) -> Option<Target> {
+    pub(super) fn click(&self, position: Position) -> Option<Target> {
         if self.pane_toggle.contains(position) {
             return Some(Target::TogglePane);
         }

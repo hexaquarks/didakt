@@ -19,7 +19,7 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use time::OffsetDateTime;
 
 use crate::{
@@ -546,6 +546,34 @@ impl Discovery {
         None
     }
 
+    pub(super) fn blur_input_on_click(&mut self, point: Position) -> bool {
+        if self.input.is_none() {
+            return false;
+        }
+
+        let target = self.hits.get_mut().click(point);
+        if matches!(target, Some(Target::Field(_))) {
+            return false;
+        }
+
+        // Keep the live filter when acting on its rows or dragging their scrollbar.
+        let subject_row = matches!(
+            target,
+            Some(Target::Choice(Pane::Categories, _) | Target::Star(_) | Target::Branch(_))
+        );
+        let subject_scroll = self.hits.get_mut().categories.scroll.on_track(point);
+        if matches!(self.input, Some(Input::Filter { .. })) && (subject_row || subject_scroll) {
+            let scroll = std::mem::take(&mut self.hits.get_mut().categories.scroll);
+            self.apply_input();
+            self.hits.get_mut().categories.scroll = scroll;
+        } else {
+            self.pane = self.visible_pane();
+            self.cancel_input();
+        }
+
+        true
+    }
+
     pub(super) fn handle_mouse(
         &mut self,
         mouse: MouseEvent,
@@ -607,7 +635,6 @@ impl Discovery {
                 self.begin_input(pane);
                 None
             }
-            _ if self.input.is_some() => None,
             Target::TogglePane => {
                 self.focus_pane(self.pane.other());
                 None

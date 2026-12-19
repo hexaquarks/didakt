@@ -588,6 +588,12 @@ impl ListScroll {
         self.grab = None;
     }
 
+    pub(crate) fn on_track(&self, point: Position) -> bool {
+        self.bar
+            .as_ref()
+            .is_some_and(|bar| bar.track.contains(point))
+    }
+
     pub(crate) fn mouse(&mut self, mouse: MouseEvent) -> Option<Scroll> {
         let point = Position::new(mouse.column, mouse.row);
         let Some(bar) = self.bar.as_ref().filter(|_| self.area.width > 1) else {
