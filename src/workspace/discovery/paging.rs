@@ -141,13 +141,7 @@ impl Discovery {
             self.result_cursor += 1;
         }
 
-        let scroll = &mut self.hits.get_mut().papers.scroll;
-        let mut top = scroll.position();
-        if top.record > 0 && at <= top.record {
-            top.record += 1;
-            *scroll = ListScroll::at(top);
-        }
-
+        self.hits.get_mut().papers.scroll.record_inserted(at);
         papers.insert(at, paper);
         self.paging.confirmed = papers.len();
         self.results = Results::Loaded {

@@ -5220,13 +5220,69 @@ fn stream_verified_papers() -> (Workspace, Request) {
         assert!(workspace.finish_discovery(Completion {
             generation: first.generation,
             result: Ok(FeedResults::Readable {
-                rank: index - 1,
+                rank: index,
                 paper: Box::new(paper.clone())
             }),
         }));
     }
 
     (workspace, first)
+}
+
+fn finish_delayed_first_paper(workspace: &mut Workspace, request: Request) {
+    let mut paper = workspace.selected_paper().unwrap().clone();
+    paper.id = PaperId::OpenAlex {
+        openalex_id: "W100".into(),
+        pdf_digest: blake3::hash(PDF).to_hex().to_string(),
+    };
+    paper.title = "Delayed paper".into();
+
+    assert!(workspace.finish_discovery(Completion {
+        generation: request.generation,
+        result: Ok(FeedResults::Readable {
+            rank: 0,
+            paper: Box::new(paper),
+        }),
+    }));
+}
+
+#[test]
+fn delayed_first_paper_preserves_a_partially_scrolled_record() {
+    let (mut workspace, request) = stream_verified_papers();
+    let mut terminal = Terminal::new(TestBackend::new(58, 18)).unwrap();
+    let (top, _) = scrollbar_endpoints(&workspace, &mut terminal);
+    let area = terminal.backend().buffer().area;
+    assert!(send_mouse(
+        &mut workspace,
+        area,
+        top,
+        MouseEventKind::ScrollDown
+    ));
+    let before = find_label_after_draw(&workspace, &mut terminal, "Paper 2");
+
+    finish_delayed_first_paper(&mut workspace, request);
+    let after = find_label_after_draw(&workspace, &mut terminal, "Paper 2");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn delayed_first_paper_preserves_an_active_scrollbar_drag() {
+    let (mut workspace, request) = stream_verified_papers();
+    let mut terminal = Terminal::new(TestBackend::new(58, 18)).unwrap();
+    let (top, bottom) = scrollbar_endpoints(&workspace, &mut terminal);
+    let area = terminal.backend().buffer().area;
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    let middle = Position::new(top.x, top.y.midpoint(bottom.y));
+
+    assert!(send_mouse(&mut workspace, area, top, LEFT_CLICK));
+    assert!(send_mouse(&mut workspace, area, middle, drag));
+    scrollbar_endpoints(&workspace, &mut terminal);
+
+    finish_delayed_first_paper(&mut workspace, request);
+    scrollbar_endpoints(&workspace, &mut terminal);
+    assert!(send_mouse(&mut workspace, area, bottom, drag));
+    let (_, end) = scrollbar_endpoints(&workspace, &mut terminal);
+    assert_eq!(terminal.backend().buffer()[end].symbol(), "▐");
 }
 
 #[test]
