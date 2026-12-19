@@ -437,10 +437,9 @@ impl Discovery {
 
         match (key.code, key.modifiers) {
             (KeyCode::Enter, _) => self.apply_input(),
-            (KeyCode::Esc, _) => {
-                if let Some(Input::Filter { original_top, .. }) = self.input.take() {
-                    self.hits.get_mut().categories.scroll = ListScroll::at(original_top);
-                }
+            (KeyCode::Esc, _) => self.cancel_input(),
+            (KeyCode::Tab, KeyModifiers::NONE | KeyModifiers::SHIFT) | (KeyCode::BackTab, _) => {
+                self.begin_input(self.visible_pane().other());
             }
             (KeyCode::Backspace, _) => {
                 draft.pop();
@@ -604,6 +603,10 @@ impl Discovery {
                 self.handle_abstract_key(KeyEvent::new(direction, KeyModifiers::NONE));
                 None
             }
+            Target::Field(pane) => {
+                self.begin_input(pane);
+                None
+            }
             _ if self.input.is_some() => None,
             Target::TogglePane => {
                 self.focus_pane(self.pane.other());
@@ -640,10 +643,6 @@ impl Discovery {
                 if self.pane != Pane::Categories {
                     self.focus_pane(Pane::Categories);
                 }
-                None
-            }
-            Target::Field(pane) => {
-                self.begin_input(pane);
                 None
             }
             Target::Choice(Pane::Categories, index) => {
@@ -781,7 +780,18 @@ impl Discovery {
         self.hits.get_mut().cancel_drag();
     }
 
+    fn cancel_input(&mut self) {
+        if let Some(Input::Filter { original_top, .. }) = self.input.take() {
+            self.hits.get_mut().categories.scroll = ListScroll::at(original_top);
+        }
+    }
+
     fn begin_input(&mut self, pane: Pane) {
+        if self.input.is_some() && self.visible_pane() == pane {
+            return;
+        }
+
+        self.cancel_input();
         self.clear_findings();
         self.input = Some(match pane {
             Pane::Categories => Input::Filter {
