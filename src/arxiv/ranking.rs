@@ -51,7 +51,7 @@ impl Ranking {
                 let (year, week, _) = query.today.to_iso_week_date();
                 ("week", format!("{year:04}-W{week:02}"))
             }
-            Feed::Recent => unreachable!("Recent is supplied directly by arXiv"),
+            _ => unreachable!("Only trending feeds request rankings"),
         };
 
         let mut entries = Vec::new();

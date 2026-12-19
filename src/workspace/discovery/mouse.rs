@@ -18,6 +18,7 @@ pub(super) enum Target {
     Focus(Pane),
     Feed,
     Date,
+    Trending,
     ClearQuery,
     Field(Pane),
     CategoryList(CategoryList),
@@ -82,13 +83,17 @@ impl HitAreas {
             self.pane_toggle,
             self.search,
             self.clear_query,
-            self.papers.feed,
             self.papers.date,
+            self.papers.trending,
         ];
+        let sort = self.papers.sort_enabled.then_some(self.papers.feed);
         let tabs = self.category_tabs.iter().map(|&(area, _)| area);
         let stars = self.stars.iter().map(|&(area, _)| area);
 
-        hover.paint_all(frame, controls.into_iter().chain(tabs).chain(stars));
+        hover.paint_all(
+            frame,
+            controls.into_iter().chain(sort).chain(tabs).chain(stars),
+        );
 
         let rows = self
             .panels()
@@ -230,7 +235,11 @@ impl HitAreas {
             return Some(Target::ClearQuery);
         }
         if self.papers.feed.contains(position) {
-            return Some(Target::Feed);
+            // A passive label must not fall through to the split pane's focus target.
+            return self.papers.sort_enabled.then_some(Target::Feed);
+        }
+        if self.papers.trending.contains(position) {
+            return Some(Target::Trending);
         }
         if self.papers.date.contains(position) {
             return Some(Target::Date);
@@ -285,7 +294,9 @@ impl HitAreas {
 pub(super) struct Panel {
     pub(super) field: Rect,
     pub(super) feed: Rect,
+    pub(super) sort_enabled: bool,
     pub(super) date: Rect,
+    pub(super) trending: Rect,
     pub(super) scroll: ListScroll,
     pub(super) show_partial_tail: bool,
     pub(super) choices: Vec<ChoiceHit>,
@@ -296,7 +307,9 @@ impl Panel {
     fn clear(&mut self) {
         self.field = Rect::default();
         self.feed = Rect::default();
+        self.sort_enabled = false;
         self.date = Rect::default();
+        self.trending = Rect::default();
         self.choices.clear();
         self.item_count = 0;
         self.scroll.clear_geometry();

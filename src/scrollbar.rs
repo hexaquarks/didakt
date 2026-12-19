@@ -317,6 +317,16 @@ impl ListScroll {
         }
     }
 
+    /// Keep the same line in view during an insertion, including during a thumb drag.
+    /// At the very top, let the newly arrived first record appear.
+    pub(crate) fn record_inserted(&mut self, index: usize) {
+        let scrolled = self.start > 0 || self.skipped_lines > 0;
+        if scrolled && index <= self.start {
+            self.start += 1;
+            self.clear_geometry();
+        }
+    }
+
     pub(crate) fn at(position: ListPosition) -> Self {
         Self {
             start: position.record,

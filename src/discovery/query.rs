@@ -8,17 +8,15 @@ pub(crate) const MAX_RESULTS: usize = 25;
 pub enum Feed {
     #[default]
     Recent,
+    BestMatch,
+    MostCited,
     Popular,
     Hot,
 }
 
 impl Feed {
-    pub(crate) fn next(self) -> Self {
-        match self {
-            Self::Recent => Self::Popular,
-            Self::Popular => Self::Hot,
-            Self::Hot => Self::Recent,
-        }
+    pub(crate) fn is_trending(self) -> bool {
+        matches!(self, Self::Hot | Self::Popular)
     }
 }
 
@@ -49,7 +47,7 @@ impl PublicationWindow {
 
     pub(crate) fn label(self) -> String {
         match self.days() {
-            Some(days) => format!("{days} days"),
+            Some(days) => format!("Last {days} days"),
             None => "Any date".to_owned(),
         }
     }
@@ -68,12 +66,28 @@ pub struct Query {
     pub(crate) window: PublicationWindow,
 }
 
+// Pasted API syntax must not change the selected scope.
+fn search_terms(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|character: char| character.is_whitespace() || matches!(character, '"' | '\\'))
+        .filter(|term| !term.is_empty())
+}
+
 impl Query {
+    pub(crate) fn has_keywords(text: &str) -> bool {
+        search_terms(text).next().is_some()
+    }
+
     pub fn new(route: Route, text: &str) -> Option<Self> {
+        let feed = if Self::has_keywords(text) {
+            Feed::BestMatch
+        } else {
+            Feed::Recent
+        };
+
         Self::for_feed(
             route,
             text,
-            Feed::Recent,
+            feed,
             PublicationWindow::Any,
             OffsetDateTime::now_utc().date(),
         )
@@ -86,16 +100,20 @@ impl Query {
         window: PublicationWindow,
         today: Date,
     ) -> Option<Self> {
-        // Quotes and backslashes delimit plain-text terms so pasted API syntax cannot change the scope.
-        let terms: Vec<_> = text
-            .split(|character: char| character.is_whitespace() || matches!(character, '"' | '\\'))
-            .filter(|term| !term.is_empty())
-            .map(str::to_owned)
-            .collect();
-
-        if !route.provider().supports(feed) {
+        let terms: Vec<_> = search_terms(text).map(str::to_owned).collect();
+        if !route.provider().supports(feed) || (feed == Feed::BestMatch && terms.is_empty()) {
             return None;
         }
+
+        let window = if feed.is_trending() {
+            if !matches!(route, Route::Arxiv(Some(_))) {
+                return None;
+            }
+
+            PublicationWindow::Any
+        } else {
+            window
+        };
 
         if matches!(route, Route::Arxiv(None) | Route::OpenAlex(None))
             && terms.is_empty()
@@ -151,8 +169,8 @@ impl Query {
         }
     }
 
-    pub(crate) fn is_recent(&self) -> bool {
-        self.feed == Feed::Recent
+    pub(crate) fn is_regular(&self) -> bool {
+        !self.feed.is_trending()
     }
 
     pub(crate) fn announcement_category(&self) -> Option<&str> {

@@ -36,10 +36,10 @@ pub(super) fn url(query: &Query) -> Option<Url> {
         url.query_pairs_mut()
             .append_pair("search", &query.terms.join(" "));
     }
-    if query.feed == Feed::Popular {
+    if query.feed == Feed::MostCited {
         url.query_pairs_mut()
             .append_pair("sort", "cited_by_count:desc");
-    } else if query.terms.is_empty() {
+    } else if query.feed == Feed::Recent {
         url.query_pairs_mut()
             .append_pair("sort", "publication_date:desc");
     }
@@ -265,12 +265,12 @@ mod tests {
     use time::OffsetDateTime;
 
     #[test]
-    fn popular_search_keeps_native_scope_and_citation_sort_across_pages() {
+    fn most_cited_search_keeps_native_scope_and_citation_sort_across_pages() {
         let route = Route::OpenAlex(Some(OpenAlexFilter::Subfield("1702")));
         let query = Query::for_feed(
             route,
             "planning",
-            Feed::Popular,
+            Feed::MostCited,
             PublicationWindow::Week,
             OffsetDateTime::now_utc().date(),
         )

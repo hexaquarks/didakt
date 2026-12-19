@@ -8,9 +8,7 @@ use std::{
 
 use reqwest::{StatusCode, Url, blocking::Client as HttpClient, redirect::Policy, retry};
 
-use crate::discovery::{
-    Completion, DiscoveryError, Feed, FeedResults, MAX_RESULTS, Query, Request,
-};
+use crate::discovery::{Completion, DiscoveryError, FeedResults, MAX_RESULTS, Query, Request};
 
 use super::{
     CoverageCompletion, CoverageRequest, CoverageResult, FeedError, Search, announcements,
@@ -386,7 +384,7 @@ fn discover(
     superseded: &mut impl FnMut(Duration) -> bool,
 ) -> Result<Option<FeedResults>, DiscoveryError> {
     let search = Search::new(query).ok_or("Expected an arXiv route")?;
-    if query.feed == Feed::Recent {
+    if query.is_regular() {
         return discover_recent(
             http,
             &search,

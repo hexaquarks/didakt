@@ -54,6 +54,7 @@ pub(super) struct Discovery {
     input: Option<Input>,
     unfiltered_all: Option<TreePosition>,
     feed: Feed,
+    trending: Option<Feed>,
     publication_window: PublicationWindow,
     active_query: Option<Query>,
     generation: u64,
@@ -85,6 +86,7 @@ pub(super) struct Origin {
     input: Option<Input>,
     unfiltered_all: Option<TreePosition>,
     feed: Feed,
+    trending: Option<Feed>,
     publication_window: PublicationWindow,
     query: Option<Query>,
     awaiting_initial: bool,
@@ -161,6 +163,7 @@ impl Discovery {
             input: self.input.clone(),
             unfiltered_all: self.unfiltered_all,
             feed: self.feed,
+            trending: self.trending,
             publication_window: self.publication_window,
             query: self.active_query.clone(),
             awaiting_initial: matches!(self.pending, Some(Fetch::Initial)),
@@ -194,6 +197,7 @@ impl Discovery {
         self.input = origin.input;
         self.unfiltered_all = origin.unfiltered_all;
         self.feed = origin.feed;
+        self.trending = origin.trending;
         self.publication_window = origin.publication_window;
         self.active_query = origin.query;
         self.abstract_scroll.set(None);
@@ -299,6 +303,7 @@ impl Discovery {
             || !self.text.is_empty()
             || !self.tree.filter.is_empty()
             || self.feed != Feed::default()
+            || self.trending.is_some()
             || self.publication_window != PublicationWindow::default()
             || (self.subject.is_some() && self.manually_chosen_unstarred_subject)
         {
@@ -330,6 +335,7 @@ impl Discovery {
 
         self.text.clear();
         self.feed = Feed::default();
+        self.trending = None;
         self.publication_window = PublicationWindow::default();
 
         // A historical cross-list can differ from the catalog's preferred filter.
@@ -437,6 +443,14 @@ impl Discovery {
                 self.apply_filter(draft, original_top);
             }
             Some(Input::Search(text)) => {
+                if self.feed == Feed::Recent
+                    && !Query::has_keywords(&self.text)
+                    && Query::has_keywords(&text)
+                {
+                    self.feed = Feed::BestMatch;
+                }
+
+                self.trending = None;
                 self.text = text.trim().to_owned();
                 self.pane = Pane::Papers;
                 self.queue_query(false);
@@ -580,6 +594,7 @@ impl Discovery {
                 self.cycle_feed();
                 None
             }
+            Target::Trending => self.handle_picker_key(KeyCode::Char('t')),
             Target::Date => self.handle_picker_key(KeyCode::Char('d')),
             Target::ClearQuery => self.handle_picker_key(KeyCode::Char('x')),
             Target::CategoryList(list) => {
@@ -644,28 +659,50 @@ impl Discovery {
         }
     }
 
-    fn route(&self, feed: Feed) -> Route {
+    fn route(&self) -> Route {
         match self.subject {
             Some(index) => {
                 let node = self.tree.node(index);
                 self.tree
                     .native_route
-                    .or_else(|| node.route(feed))
                     .or_else(|| node.route(Feed::Recent))
                     .expect("selected subjects support Recent")
             }
-            None => Route::global(feed),
+            None => Route::global(),
+        }
+    }
+
+    fn supports_trending(&self) -> bool {
+        matches!(self.route(), Route::Arxiv(Some(_)))
+            && self
+                .active_query
+                .as_ref()
+                .is_none_or(|query| matches!(query.route(), Route::Arxiv(Some(_))))
+    }
+
+    fn next_sort(&self) -> Option<Feed> {
+        // Sort also exits Trending, even when the saved sort is the only choice.
+        if self.trending.is_some() {
+            return Some(self.feed);
+        }
+
+        match self.feed {
+            Feed::Recent if Query::has_keywords(&self.text) => Some(Feed::BestMatch),
+            Feed::Recent | Feed::BestMatch if self.route().provider().supports(Feed::MostCited) => {
+                Some(Feed::MostCited)
+            }
+            Feed::Recent => None,
+            _ => Some(Feed::Recent),
         }
     }
 
     fn cycle_feed(&mut self) {
-        let next = self.feed.next();
-        self.feed = if self.route(next).provider().supports(next) {
-            next
-        } else {
-            Feed::Recent
+        let Some(sort) = self.next_sort() else {
+            return;
         };
 
+        self.trending = None;
+        self.feed = sort;
         self.pane = Pane::Papers;
         self.queue_query(false);
     }
@@ -753,18 +790,33 @@ impl Discovery {
                     self.cycle_feed();
                 }
             }
+            KeyCode::Char('t') if self.supports_trending() => {
+                self.trending = match self.trending {
+                    None => Some(Feed::Hot),
+                    Some(Feed::Hot) => Some(Feed::Popular),
+                    _ => None,
+                };
+
+                self.pane = Pane::Papers;
+                self.queue_query(false);
+            }
             KeyCode::Char('d') => {
-                self.publication_window = self.publication_window.next();
+                if self.trending.take().is_none() {
+                    self.publication_window = self.publication_window.next();
+                }
+
                 self.pane = Pane::Papers;
                 self.queue_query(false);
             }
             KeyCode::Char('g') => {
+                self.trending = None;
                 self.subject = None;
                 self.tree.native_route = None;
                 self.pane = Pane::Papers;
                 self.queue_query(false);
             }
             KeyCode::Char('x') => {
+                self.trending = None;
                 self.text.clear();
                 self.queue_query(false);
             }
@@ -809,6 +861,7 @@ impl Discovery {
     }
 
     fn choose_subject(&mut self, index: usize, native: Option<Route>, focus_after_choice: Pane) {
+        let previous = self.route();
         self.tree.native_route = native;
         self.tree.remember_browsed_subject(index);
         self.subject = Some(index);
@@ -818,8 +871,8 @@ impl Discovery {
             favorite: native,
         });
 
-        if !self.route(self.feed).provider().supports(self.feed) {
-            self.feed = Feed::Recent;
+        if self.route() != previous {
+            self.trending = None;
         }
 
         self.focus_pane(focus_after_choice);
@@ -893,10 +946,17 @@ impl Discovery {
     }
 
     fn queue_query(&mut self, retry: bool) {
+        let route = self.route();
+        if !route.provider().supports(self.feed)
+            || (self.feed == Feed::BestMatch && !Query::has_keywords(&self.text))
+        {
+            self.feed = Feed::Recent;
+        }
+
         let query = Query::for_feed(
-            self.route(self.feed),
+            route,
             &self.text,
-            self.feed,
+            self.trending.unwrap_or(self.feed),
             self.publication_window,
             OffsetDateTime::now_utc().date(),
         );
@@ -996,7 +1056,7 @@ impl Discovery {
                 self.finish_verification(next);
                 return true;
             }
-            Ok(FeedResults::Readable(paper)) => return self.add_readable(*paper),
+            Ok(FeedResults::Readable { rank, paper }) => return self.add_readable(rank, *paper),
             Ok(FeedResults::Papers(papers)) => {
                 self.load_first_page(papers, false);
                 return true;

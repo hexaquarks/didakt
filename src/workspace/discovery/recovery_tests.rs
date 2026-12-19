@@ -31,7 +31,7 @@ fn outage_preserves_the_search_and_cannot_bounce_between_providers() {
     let mut browse = Discovery::default();
     browse.open_recent_subject("cs.AI");
     browse.text = "neural networks".into();
-    browse.feed = Feed::Popular;
+    browse.feed = Feed::BestMatch;
     browse.publication_window = PublicationWindow::Week;
     browse.hits.get_mut().paper_capacity = 2;
     browse.queue_query(false);
@@ -85,7 +85,10 @@ fn recovered_verified_pages_keep_the_exact_edition_and_native_offset() {
 
     assert!(browse.finish(Completion {
         generation: recovery.generation,
-        result: Ok(FeedResults::Readable(Box::new(paper.clone()))),
+        result: Ok(FeedResults::Readable {
+            rank: 0,
+            paper: Box::new(paper.clone())
+        }),
     }));
     let next_offset = 4;
     assert!(browse.finish(Completion {
@@ -142,8 +145,8 @@ fn cancellations_and_stale_failures_never_start_recovery() {
 fn outages_never_broaden_global_single_source_or_unsupported_scopes() {
     let today = OffsetDateTime::now_utc().date();
     for (route, feed) in [
-        (Route::global(Feed::Recent), Feed::Recent),
-        (Route::global(Feed::Popular), Feed::Popular),
+        (Route::global(), Feed::Recent),
+        (Route::global(), Feed::MostCited),
         (Route::Arxiv(Some("physics.acc-ph")), Feed::Recent),
         (
             Route::OpenAlex(Some(OpenAlexFilter::Topic("T11958"))),
