@@ -19,9 +19,9 @@ The screenshot shows a sample paper and a scripted chat with Open questions enab
 
 ## Features
 
-- Browse 26 research fields, search for papers and explore trending arXiv papers.
+- Search millions of papers across 26 research fields and 250 subfields.
+- Explore trending papers on arXiv.
 - Star subjects and combine them in a personalized What’s New feed.
-- Choose which paper providers to use in Settings.
 - Read PDFs offline, track your progress and organize papers into queues and projects.
 - Ask AI Chat about a paper and jump straight to cited pages.
 - Write Markdown notes and project notebooks with optional Vim controls.
