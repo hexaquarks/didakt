@@ -52,6 +52,25 @@ pub(in crate::workspace) struct Inbox {
     retriable_edits: VecDeque<Edit>,
 }
 
+fn visible_subjects(
+    selection: Option<&BTreeSet<String>>,
+    sources: Sources,
+) -> Option<BTreeSet<String>> {
+    let selection = selection?;
+    let visible: BTreeSet<_> = selection
+        .iter()
+        .filter(|key| sources.tracks(key))
+        .cloned()
+        .collect();
+
+    // Show All when every selected subject is paused. An explicitly empty filter stays empty.
+    if visible.is_empty() && !selection.is_empty() {
+        return None;
+    }
+
+    Some(visible)
+}
+
 #[derive(PartialEq)]
 enum Refresh {
     Automatic,
@@ -66,15 +85,16 @@ impl Refresh {
         sources: Sources,
         follows: &BTreeMap<String, Follow>,
     ) -> Self {
-        let Some(keys) = keys else {
+        let Some(keys) = visible_subjects(keys, sources) else {
             return Self::All(sources);
         };
 
         // A newly selected star may not have a stored follow until the worker replies.
-        let subjects = keys.iter().filter(|key| sources.tracks(key)).map(|key| {
-            let id = follows.get(key).map(|follow| follow.id);
-            (key.clone(), id)
+        let subjects = keys.into_iter().map(|key| {
+            let id = follows.get(&key).map(|follow| follow.id);
+            (key, id)
         });
+
         Self::Selected(subjects.collect())
     }
 
@@ -512,14 +532,7 @@ impl Inbox {
             });
         }
 
-        self.view.subjects = self.selected_subjects.clone();
-        if let Some(keys) = &mut self.view.subjects {
-            let had_selection = !keys.is_empty();
-            keys.retain(|key| state.sources.tracks(key));
-            if had_selection && keys.is_empty() {
-                self.view.subjects = None;
-            }
-        }
+        self.view.subjects = visible_subjects(self.selected_subjects.as_ref(), state.sources);
 
         self.arrivals.retain_current(&state);
         self.view.checking = self
@@ -1296,6 +1309,66 @@ mod tests {
         let next = inbox.manual_refresh();
         inbox.queue_refresh(at, next);
         assert_eq!(inbox.arrivals.running().next().unwrap().subject, "field:17");
+    }
+
+    fn refresh_with_saved_filter(
+        sources: Sources,
+        selection: BTreeSet<String>,
+        before_load: bool,
+    ) -> Vec<String> {
+        let recent = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+
+        for subject in ["cs.AI", "field:17"] {
+            state.follow(subject, recent);
+            state.follows.get_mut(subject).unwrap().checkpoint = Some(recent);
+        }
+
+        state.subject_filter = Some(selection);
+        let snapshot = serde_json::to_vec(&state).unwrap();
+
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        inbox.set_sources(sources);
+
+        if before_load {
+            let scope = inbox.manual_refresh();
+            inbox.refresh_pending.push_back(scope);
+        }
+
+        let loaded = serde_json::from_slice(&snapshot).unwrap();
+        inbox.apply_reply(Reply::Loaded(Ok(loaded)));
+
+        if !before_load {
+            let scope = inbox.manual_refresh();
+            inbox.refresh_pending.push_back(scope);
+        }
+
+        inbox.apply_reply(Reply::Refreshed {
+            at: recent + Duration::seconds(1),
+            data: Ok((state, BTreeSet::new())),
+        });
+
+        let mut requests: Vec<_> = inbox.running.keys().cloned().collect();
+        requests.extend(inbox.arrivals.running().map(|job| job.subject.clone()));
+        requests
+    }
+
+    #[test]
+    fn refresh_before_load_matches_the_visible_filter_when_a_saved_provider_is_disabled() {
+        for (sources, enabled, hidden) in [
+            (Sources::Arxiv, "cs.AI", "field:17"),
+            (Sources::OpenAlex, "field:17", "cs.AI"),
+        ] {
+            for before_load in [false, true] {
+                let selected = BTreeSet::from([hidden.to_owned()]);
+                let requests = refresh_with_saved_filter(sources, selected, before_load);
+                assert_eq!(requests, [enabled]);
+
+                let empty = refresh_with_saved_filter(sources, BTreeSet::new(), before_load);
+                assert!(empty.is_empty());
+            }
+        }
     }
 
     #[test]
