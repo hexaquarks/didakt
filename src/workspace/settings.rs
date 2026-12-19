@@ -10,7 +10,6 @@ use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
-    style::{Modifier, Style},
     text::Line,
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
@@ -448,6 +447,7 @@ impl SettingsDialog {
                 .border_style(theme::muted()),
             layout.divider,
         );
+        let monochrome = crossterm::style::Colored::ansi_color_disabled_memoized();
         let menu = [
             (Control::Editor, EDITOR_LABEL, !self.show_sources),
             (Control::Sources, PROVIDER_LABEL, self.show_sources),
@@ -456,7 +456,7 @@ impl SettingsDialog {
         for (area, (control, label, active)) in layout.sidebar.into_iter().zip(menu) {
             let focused = self.focus == control;
             let style = if focused {
-                focus_style(theme::selected_control(theme::TEXT))
+                theme::selected_control(theme::TEXT)
             } else if active {
                 theme::page_title(true)
             } else {
@@ -465,7 +465,7 @@ impl SettingsDialog {
 
             let item = if layout.divider.is_empty() {
                 label.to_owned()
-            } else if focused || (active && self.focus != Control::Keybindings) {
+            } else if focused || (!monochrome && active && self.focus != Control::Keybindings) {
                 format!("{} {label}", theme::LIST_POINTER)
             } else {
                 format!("  {label}")
@@ -495,6 +495,36 @@ impl SettingsDialog {
             let style = theme::title(false).fg(theme::ERROR);
             frame.render_widget(Line::styled(message, style), layout.error);
         }
+
+        if monochrome {
+            self.draw_focus_marker(frame, &layout);
+        }
+    }
+
+    // Without colors a terminal can reset reverse video before drawing the label.
+    fn draw_focus_marker(&self, frame: &mut Frame, layout: &SettingsLayout) {
+        let area = match self.focus {
+            Control::Cancel => layout.cancel,
+            Control::Apply => layout.apply,
+            Control::Source(Provider::OpenAlex) => layout.options[0],
+            Control::Source(Provider::Arxiv) => layout.options[1],
+            // The vertical menu already marks the focused item.
+            _ if !layout.divider.is_empty() => return,
+            Control::Editor => layout.sidebar[0],
+            Control::Sources => layout.sidebar[1],
+            Control::Keybindings => layout.sidebar[2],
+        };
+        if area.is_empty() {
+            return;
+        }
+
+        let x = if matches!(self.focus, Control::Cancel | Control::Apply) {
+            area.x
+        } else {
+            area.x.saturating_sub(1)
+        };
+        let marker = Rect::new(x, area.y, 1, 1);
+        frame.render_widget(Line::raw(theme::LIST_POINTER), marker);
     }
 
     fn draw_editor(&self, frame: &mut Frame, layout: &SettingsLayout) {
@@ -520,17 +550,9 @@ impl SettingsDialog {
     }
 }
 
-fn focus_style(style: Style) -> Style {
-    if crossterm::style::Colored::ansi_color_disabled_memoized() {
-        style.add_modifier(Modifier::REVERSED)
-    } else {
-        style
-    }
-}
-
 fn draw_control(frame: &mut Frame, area: Rect, label: &str, focused: bool) {
     let style = if focused {
-        focus_style(theme::primary_action())
+        theme::primary_action()
     } else {
         theme::title(false).bg(theme::SELECTION)
     };
