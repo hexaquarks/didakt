@@ -131,7 +131,7 @@ impl QueueView {
         geometry.pinned_count = pinned.len();
 
         let show_workspace = !workspace.overlay_open();
-        let mut previews = show_workspace.then(|| workspace.dashboard.thumbnails.borrow_mut());
+        let mut previews = workspace.dashboard.thumbnails.borrow_mut();
         let hover = show_workspace.then(|| workspace.hover.borrow());
 
         for index in window.chain(pinned.clone()) {
@@ -208,7 +208,7 @@ impl QueueView {
                     &slice,
                     content,
                     &record.paper,
-                    previews.as_deref_mut(),
+                    &mut previews,
                     workspace,
                 );
             }
@@ -360,7 +360,7 @@ fn draw_preview(
     slice: &row::Slice,
     text: Rect,
     paper: &Paper,
-    previews: Option<&mut thumbnails::Thumbnails>,
+    previews: &mut thumbnails::Thumbnails,
     workspace: &Workspace,
 ) {
     let columns = Rect {

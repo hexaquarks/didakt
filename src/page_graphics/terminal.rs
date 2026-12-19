@@ -129,24 +129,39 @@ impl GraphicsBackend {
         &self,
         raster: &DynamicImage,
         cells: Size,
-        prepare_backdrop: bool,
     ) -> io::Result<(PreparedPage, Option<PreparedPage>)> {
         let bounds = bitmap_bounds(cells, self.cell(), MAX_THUMBNAIL_UPLOAD_EDGE_PIXELS);
-        if prepare_backdrop && let Self::Kitty(terminal) = self {
+        if let Self::Kitty(terminal) = self {
             // Dim the fitted bitmap, including any padding in the last cell.
             let image = fit_bitmap(raster, cells, terminal.cell, bounds, None);
-            let mut dimmed = image.to_rgb8();
-            for channel in dimmed.as_mut() {
-                *channel /= crate::theme::BACKDROP_CHANNEL_DIVISOR;
-            }
+            let dimmed = dim_bitmap(image.clone());
 
             let page = terminal.prepare_page(image, cells)?;
-            let backdrop = terminal.prepare_page(dimmed.into(), cells)?;
+            let backdrop = terminal.prepare_page(dimmed, cells)?;
             return Ok((page, Some(backdrop)));
         }
 
         let page = self.prepare_region(raster, cells, None, bounds)?;
         Ok((page, None))
+    }
+
+    pub(super) fn prepare_backdrop(
+        &self,
+        raster: &DynamicImage,
+        cells: Size,
+    ) -> io::Result<PreparedPage> {
+        let image = fit_bitmap(raster, cells, self.cell(), self.reader_bounds(cells), None);
+        let dimmed = dim_bitmap(image);
+
+        match self {
+            Self::Kitty(terminal) => terminal.prepare_page(dimmed, cells),
+            Self::Herdr(terminal) => {
+                let fallback = prepare_halfblocks(raster, cells, terminal.cell)?;
+                let image = HerdrPage::new(dimmed, terminal.compress)?;
+                Ok(PreparedPage::Herdr { image, fallback })
+            }
+            _ => unreachable!("only Kitty terminals retain backdrop uploads"),
+        }
     }
 
     pub(super) fn prepare_region(
@@ -174,13 +189,7 @@ impl GraphicsBackend {
                 prepare_halfblocks(raster, cells, font).map(PreparedPage::Halfblocks)
             }
             Self::Fixed(picker) => {
-                let columns = crop.map_or(cells.width, |crop| crop.width);
-                let visible_cells = Size::new(columns, cells.height);
-                let bounds = (
-                    u32::from(columns) * u32::from(font.width),
-                    u32::from(cells.height) * u32::from(font.height),
-                );
-                let image = fit_bitmap(raster, cells, font, bounds, crop);
+                let (image, visible_cells) = fit_fixed_page(raster, cells, font, crop);
                 let fallback = native_image_fallback(&image, visible_cells)?;
                 let protocol = SlicedProtocol::new(picker, image, Some(visible_cells))
                     .map_err(io::Error::other)?;
@@ -189,6 +198,63 @@ impl GraphicsBackend {
             }
         }
     }
+}
+
+fn fit_fixed_page(
+    raster: &DynamicImage,
+    cells: Size,
+    font: FontSize,
+    crop: Option<ColumnCrop>,
+) -> (DynamicImage, Size) {
+    let columns = crop.map_or(cells.width, |crop| crop.width);
+    let visible_cells = Size::new(columns, cells.height);
+    let bounds = (
+        u32::from(columns) * u32::from(font.width),
+        u32::from(cells.height) * u32::from(font.height),
+    );
+
+    (fit_bitmap(raster, cells, font, bounds, crop), visible_cells)
+}
+
+// Fit the same viewport as the unobscured page before cutting out rectangles.
+// Resampling individual strips would shift fine strokes along dialog edges.
+pub(super) fn draw_fixed_regions(
+    frame: &mut Frame,
+    picker: &Picker,
+    raster: &DynamicImage,
+    slice: PageSlice,
+    area: Rect,
+    regions: &[Rect],
+) {
+    let font = picker.font_size();
+    let key = slice.prepared_key;
+    let (page, _) = fit_fixed_page(raster, key.cells, font, key.crop);
+
+    for &region in regions {
+        let left = slice.left + (region.x - area.x);
+        let top = slice.skip + (region.y - area.y);
+        let visible = page.crop_imm(
+            u32::from(left) * u32::from(font.width),
+            u32::from(top) * u32::from(font.height),
+            u32::from(region.width) * u32::from(font.width),
+            u32::from(region.height) * u32::from(font.height),
+        );
+
+        if let Ok(protocol) =
+            picker.new_protocol(dim_bitmap(visible), region.as_size(), Default::default())
+        {
+            frame.render_widget(Image::new(&protocol), region);
+        }
+    }
+}
+
+fn dim_bitmap(image: DynamicImage) -> DynamicImage {
+    let mut pixels = image.into_rgb8();
+    for channel in pixels.as_mut() {
+        *channel /= crate::theme::BACKDROP_CHANNEL_DIVISOR;
+    }
+
+    pixels.into()
 }
 
 fn halfblock_bounds(cells: Size) -> (u32, u32) {
@@ -385,6 +451,17 @@ impl PreparedPage {
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect, skip: u16, left: u16) {
+        self.draw_slice(frame, area, skip, left, false);
+    }
+
+    pub(super) fn draw_slice(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        skip: u16,
+        left: u16,
+        behind_dialog: bool,
+    ) {
         if area.is_empty() {
             return;
         }
@@ -410,7 +487,14 @@ impl PreparedPage {
                     uploaded, recovery, ..
                 } = self
                 {
-                    add_kitty_coordinates(frame, area, skip, left, recovery.as_mut());
+                    add_kitty_coordinates(
+                        frame,
+                        area,
+                        skip,
+                        left,
+                        recovery.as_mut(),
+                        behind_dialog,
+                    );
                     *uploaded = true;
                 }
             }
@@ -488,6 +572,7 @@ fn add_kitty_coordinates(
     skip: u16,
     left: u16,
     recovery: Option<&mut UploadRecovery>,
+    behind_dialog: bool,
 ) {
     let buffer = frame.buffer_mut();
     let first = &buffer[area.as_position()];
@@ -500,7 +585,8 @@ fn add_kitty_coordinates(
 
     // Only a confirmed Ghostty viewer gets implicit columns. It reads each row's
     // origin and infers the rest, so scrolling changes just one cell per row.
-    let implicit_columns = recovery.is_some();
+    // A dialog interrupts the row, so its right side needs explicit columns.
+    let implicit_columns = recovery.is_some() && !behind_dialog;
     if !upload.is_empty()
         && let Some(recovery) = recovery
     {

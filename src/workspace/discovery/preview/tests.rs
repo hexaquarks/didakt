@@ -325,6 +325,38 @@ fn shutdown_cancels_all_workers_and_waits_for_their_temporary_files_to_close() {
 }
 
 #[test]
+fn widening_inbox_behind_a_preview_dialog_does_not_delay_its_download() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut fixture = Fixture::new(true);
+    fixture.preview = Preview::with_cache(PdfCache::new(directory.path().to_owned()));
+    let inline = COMPACT_THUMBNAIL_BOUNDS;
+    let mut terminal = Terminal::new(TestBackend::new(inline.width, inline.height)).unwrap();
+
+    fixture.select(0, ResultList::Inbox(1), None);
+    fixture.advance(CLOCK_STEP, Duration::ZERO);
+    let paper = fixture.papers[0].clone();
+    assert!(fixture.preview.needs_download.contains(&paper.id));
+
+    // After widening, the inline panel paints before the open dialog on every frame.
+    let deadline = fixture.now + REMOTE_DEMAND_DELAY;
+    while fixture.now <= deadline {
+        fixture.preview.begin_frame();
+        terminal
+            .draw(|frame| {
+                fixture.preview.draw(frame, frame.area(), &paper, true);
+            })
+            .unwrap();
+        fixture
+            .preview
+            .select(&paper, DETAILS_THUMBNAIL_BOUNDS, fixture.now);
+        fixture.advance(CLOCK_STEP, Duration::ZERO);
+    }
+
+    assert_eq!(fixture.downloads().count(), 1);
+    assert_eq!(fixture.workers[0].key.bounds, DETAILS_THUMBNAIL_BOUNDS);
+}
+
+#[test]
 fn a_fast_remote_skim_starts_no_downloads_until_selection_settles() {
     let mut fixture = Fixture::new(true);
     for row in (0..12).chain((3..=10).rev()) {
@@ -470,6 +502,7 @@ fn a_warm_cover_draws_immediately_and_a_miss_clears_it_before_showing_feedback()
                     &mut preview,
                     &loading,
                     Surface::Discover,
+                    false,
                 );
             })
             .unwrap();

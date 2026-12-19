@@ -100,6 +100,7 @@ pub(in crate::workspace) struct Preview {
     needs_download: HashSet<PaperId>,
     next_download: Option<Instant>,
     cached: LruCache<Key, Vec<Thumbnail>>,
+    uploads: Vec<String>,
     retired: Vec<NonZeroU32>,
 }
 
@@ -118,6 +119,7 @@ impl Default for Preview {
             needs_download: HashSet::new(),
             next_download: None,
             cached: LruCache::new(CACHED_PREVIEWS),
+            uploads: Vec::new(),
             retired: Vec::new(),
         }
     }
@@ -145,12 +147,23 @@ impl Preview {
         frame: &mut Frame,
         bounds: Rect,
         paper: &Paper,
+        dimmed: bool,
     ) -> Status {
         if self.pdfs.is_none() {
             return Status::Unavailable;
         }
 
-        let key = self.select(paper, bounds.as_size(), Instant::now());
+        // A wider Inbox can expose an inline preview behind the same paper's dialog.
+        // Only the foreground preview should set the download size and start time.
+        let key = if dimmed {
+            Key {
+                paper: paper.id.clone(),
+                bounds: bounds.as_size(),
+            }
+        } else {
+            self.select(paper, bounds.as_size(), Instant::now())
+        };
+
         if let Some(cached) = self.cached_key(&key).cloned() {
             let thumbnail = self
                 .cached
@@ -159,7 +172,9 @@ impl Preview {
                 .iter_mut()
                 .find(|page| page.matches_bounds(key.bounds))
                 .expect("cached thumbnail matches the drawn bounds");
-            thumbnail.draw(frame, bounds);
+            if let Some(upload) = thumbnail.draw_rows(frame, bounds, 0..bounds.height, dimmed) {
+                self.uploads.push(upload);
+            }
 
             return Status::Ready;
         }
@@ -432,7 +447,7 @@ impl Preview {
     fn cache(&mut self, key: Key, thumbnails: Vec<Thumbnail>) {
         if let Some((_, evicted)) = self.cached.push(key, thumbnails) {
             self.retired
-                .extend(evicted.iter().filter_map(Thumbnail::uploaded_id));
+                .extend(evicted.iter().flat_map(Thumbnail::uploaded_ids));
         }
     }
 
@@ -440,6 +455,10 @@ impl Preview {
         &mut self,
         writer: &mut impl io::Write,
     ) -> io::Result<()> {
+        for upload in self.uploads.drain(..) {
+            writer.write_all(upload.as_bytes())?;
+        }
+
         for id in self.retired.drain(..) {
             self.renderer.delete(writer, id)?;
         }
@@ -459,7 +478,7 @@ impl Preview {
             self.cached
                 .iter()
                 .flat_map(|(_, thumbnails)| thumbnails)
-                .filter_map(Thumbnail::uploaded_id),
+                .flat_map(Thumbnail::uploaded_ids),
         );
         self.cached.clear();
 

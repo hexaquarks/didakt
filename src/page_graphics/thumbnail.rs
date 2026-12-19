@@ -91,7 +91,7 @@ impl ThumbnailRenderer {
         for bounds in sizes {
             raster::check_cancelled(cancelled)?;
             if !thumbnails.iter().any(|page| page.matches_bounds(bounds)) {
-                thumbnails.push(self.prepare(&raster, bounds, false)?);
+                thumbnails.push(self.prepare(&raster, bounds)?);
             }
         }
 
@@ -107,7 +107,7 @@ impl ThumbnailRenderer {
         cancelled: &AtomicBool,
     ) -> io::Result<Thumbnail> {
         let raster = cached_raster(pdf, cached_image, revision, cancelled)?;
-        self.prepare(&raster, bounds, true)
+        self.prepare(&raster, bounds)
     }
 
     pub(crate) fn render(
@@ -117,20 +117,15 @@ impl ThumbnailRenderer {
         cancelled: &AtomicBool,
     ) -> io::Result<Thumbnail> {
         let raster = first_page(pdf, cancelled)?;
-        self.prepare(&raster, bounds, true)
+        self.prepare(&raster, bounds)
     }
 
-    fn prepare(
-        &self,
-        raster: &DynamicImage,
-        bounds: Size,
-        prepare_backdrop: bool,
-    ) -> io::Result<Thumbnail> {
+    fn prepare(&self, raster: &DynamicImage, bounds: Size) -> io::Result<Thumbnail> {
         let cell = self.0.cell();
         let rows_per_column = f64::from(raster.height()) * f64::from(cell.width)
             / (f64::from(raster.width()) * f64::from(cell.height));
         let size = fitted_size(bounds, rows_per_column);
-        let (page, backdrop) = self.0.prepare_thumbnail(raster, size, prepare_backdrop)?;
+        let (page, backdrop) = self.0.prepare_thumbnail(raster, size)?;
 
         Ok(Thumbnail {
             page,
@@ -246,10 +241,6 @@ impl Thumbnail {
         fitted_size(bounds, self.rows_per_column) == self.size
     }
 
-    pub(crate) fn draw(&mut self, frame: &mut Frame, bounds: Rect) {
-        self.draw_rows(frame, bounds, 0..bounds.height, false);
-    }
-
     pub(crate) fn draw_rows(
         &mut self,
         frame: &mut Frame,
@@ -272,7 +263,7 @@ impl Thumbnail {
         if dimmed && let Some(backdrop) = &mut self.backdrop {
             backdrop.draw(frame, area, top - image_top, 0);
 
-            return take_cover_upload(&mut frame.buffer_mut()[area.as_position()]);
+            return take_upload(&mut frame.buffer_mut()[area.as_position()]);
         }
 
         self.page.draw(frame, area, top - image_top, 0);
@@ -290,9 +281,9 @@ impl Thumbnail {
     }
 }
 
-// Settings can erase the first cell while leaving other rows visible.
+// A dialog can erase the first cell while leaving other rows visible.
 // Send the one-time Kitty upload separately so clipping cannot discard it.
-fn take_cover_upload(first: &mut Cell) -> Option<String> {
+pub(super) fn take_upload(first: &mut Cell) -> Option<String> {
     let symbol = first.symbol();
     let start = symbol.find(super::KITTY_PLACEHOLDER)?;
     if start == 0 {

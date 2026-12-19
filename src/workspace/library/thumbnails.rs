@@ -36,13 +36,9 @@ pub(in crate::workspace) fn draw_thumbnail(
     area: Rect,
     rows: Range<u16>,
     paper: &Paper,
-    thumbnails: Option<&mut Thumbnails>,
+    thumbnails: &mut Thumbnails,
     loading: &PdfLoading,
 ) {
-    let Some(thumbnails) = thumbnails else {
-        return;
-    };
-
     let bounds = Rect {
         height: HEIGHT,
         ..area
@@ -103,7 +99,7 @@ pub(in crate::workspace) struct Thumbnails {
     unavailable: HashMap<PaperId, Source>,
     active: Option<Job>,
     retired: Vec<NonZeroU32>,
-    pub(super) behind_settings: bool,
+    dimmed: bool,
     uploads: Vec<String>,
 }
 
@@ -117,7 +113,7 @@ impl Default for Thumbnails {
             unavailable: HashMap::new(),
             active: None,
             retired: Vec::new(),
-            behind_settings: false,
+            dimmed: false,
             uploads: Vec::new(),
         }
     }
@@ -135,8 +131,8 @@ impl Thumbnails {
         self.renderer = renderer;
     }
 
-    pub(super) fn begin_frame(&mut self, behind_settings: bool) {
-        self.behind_settings = behind_settings;
+    pub(super) fn begin_frame(&mut self, dimmed: bool) {
+        self.dimmed = dimmed;
         self.visible.clear();
     }
 
@@ -159,7 +155,7 @@ impl Thumbnails {
             .map(|(key, _)| key.clone());
         if let Some(key) = ready {
             let thumbnail = self.cache.get_mut(&key).unwrap();
-            if let Some(upload) = thumbnail.draw_rows(frame, bounds, rows, self.behind_settings) {
+            if let Some(upload) = thumbnail.draw_rows(frame, bounds, rows, self.dimmed) {
                 self.uploads.push(upload);
             }
 

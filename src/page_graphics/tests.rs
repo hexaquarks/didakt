@@ -493,7 +493,161 @@ fn citation_preview_only_paints_the_selected_page_even_when_two_fit() {
 }
 
 #[test]
-fn overlay_shows_cell_pixels_and_restores_the_same_native_images() {
+fn iterm_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
+    use ratatui_image::picker::{Picker, ProtocolType};
+    use std::{env, process::Command};
+
+    // Picker changes the current pane's passthrough setting when it detects tmux.
+    if env::var("TERM").is_ok_and(|term| term.starts_with("tmux"))
+        || env::var("TERM_PROGRAM").is_ok_and(|program| program == "tmux")
+    {
+        let status = Command::new(env::current_exe().unwrap())
+            .arg("iterm_backdrop_splits_the_page_into_native_strips_around_the_dialog")
+            .env_remove("TERM")
+            .env_remove("TERM_PROGRAM")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut picker = Picker::halfblocks();
+    picker.set_protocol_type(ProtocolType::Iterm2);
+    let mut graphics = PageGraphics::with_backend(super::GraphicsBackend::Fixed(picker));
+    let position = ReadingPosition::default();
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+
+    graphics.set_occluded(true);
+    terminal
+        .draw(|frame| {
+            graphics.draw(frame, VIEWPORT, &pdf.document, position);
+            frame.render_widget(Clear, Rect::new(6, 0, 8, VIEWPORT.height));
+            frame.buffer_mut()[(6, 0)].set_symbol("D");
+            graphics.finish_backdrop(frame);
+
+            // Each exposed strip spans six columns and the full six rows.
+            let buffer = frame.buffer_mut();
+            for column in [0, 14] {
+                let image = buffer[(column, 0)].symbol();
+                assert!(image.contains("File=inline"));
+                assert!(image.contains("width=60px;height=120px"));
+            }
+            assert_eq!(buffer[(6, 0)].symbol(), "D");
+        })
+        .unwrap();
+}
+
+#[test]
+fn herdr_backdrop_reuses_one_dimmed_upload_for_both_sides_of_a_dialog() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = herdr_graphics();
+    let position = ReadingPosition::default();
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+    graphics.flush(&mut Vec::new()).unwrap();
+    let original = graphics.herdr_placements.clone();
+    assert_eq!(original.len(), 1);
+
+    graphics.set_occluded(true);
+    terminal
+        .draw(|frame| {
+            graphics.draw(frame, VIEWPORT, &pdf.document, position);
+            frame.render_widget(Clear, Rect::new(6, 0, 8, VIEWPORT.height));
+            graphics.finish_backdrop(frame);
+        })
+        .unwrap();
+    graphics.flush(&mut Vec::new()).unwrap();
+
+    let placements = &graphics.herdr_placements;
+    assert_eq!(placements.len(), 2);
+    assert_ne!(placements[0].id, original[0].id);
+    assert_eq!(placements[0].id, placements[1].id);
+    assert!(!placements[0].same_slot(&placements[1]));
+
+    graphics.set_occluded(false);
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+    graphics.flush(&mut Vec::new()).unwrap();
+    assert!(graphics.herdr_placements == original);
+
+    // A terminal resize clears both uploads, even with the dialog closed.
+    graphics.begin_frame(Size::new(VIEWPORT.width + 1, VIEWPORT.height));
+    assert!(graphics.herdr_placements.is_empty());
+    let key = graphics.displayed.as_ref().unwrap().slices[0].prepared_key;
+    let page = graphics.prepared.peek(&key).unwrap();
+    assert!(page.uploaded_id().is_none());
+    assert!(graphics.backdrop.pages[&key].uploaded_id().is_none());
+}
+
+#[test]
+fn enlarging_the_reader_under_a_dialog_reveals_the_next_page() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let position = ReadingPosition {
+        pdf_scroll_row: 11,
+        ..ReadingPosition::default()
+    };
+
+    let compact = Rect::new(0, 0, VIEWPORT.width, 2);
+    settle_viewport(
+        &mut terminal,
+        &mut graphics,
+        &pdf.document,
+        compact,
+        position,
+    );
+    assert_eq!(graphics.displayed.as_ref().unwrap().slices.len(), 1);
+
+    // The next page was preloaded for scrolling, but a turn to page three
+    // hasn't reached the screen yet when the dialog opens.
+    let layout = graphics.layout.as_ref().unwrap();
+    let neighbor = layout.key(2).unwrap();
+    graphics.staged_upload = Some(super::StagedUpload {
+        key: neighbor,
+        required: false,
+        start_at: Instant::now(),
+    });
+    let pending = ReadingPosition {
+        page: 3,
+        ..ReadingPosition::default()
+    };
+
+    graphics.set_occluded(true);
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, pending);
+
+    let displayed = graphics.displayed.as_ref().unwrap();
+    assert_eq!(displayed.size, VIEWPORT.as_size());
+    assert_eq!(displayed.slices.len(), 2);
+    assert_eq!(displayed.slices[0].key.page, 1);
+    assert_eq!(displayed.slices[1].key, neighbor);
+
+    let bottom = (VIEWPORT.width / 2, VIEWPORT.height - 1);
+    let backdrop = &terminal.backend().buffer()[bottom];
+    assert!(backdrop.symbol().starts_with(PLACEHOLDER));
+
+    graphics.set_occluded(false);
+    let wider = Rect::new(0, 0, VIEWPORT.width + 1, VIEWPORT.height);
+    graphics.update_layout(wider, &pdf.document, position.page);
+    let cold = graphics.layout.as_ref().unwrap().viewport(position);
+    assert_eq!(cold.slices.len(), 2);
+    assert!(!graphics.can_present(&cold));
+    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.prepared.contains(&neighbor));
+
+    settle_viewport(
+        &mut terminal,
+        &mut graphics,
+        &pdf.document,
+        VIEWPORT,
+        pending,
+    );
+    assert_eq!(graphics.displayed_position().unwrap().page, pending.page);
+}
+
+#[test]
+fn overlay_shows_native_pixels_and_restores_the_same_native_images() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();
     let mut graphics = PageGraphics::for_test();
@@ -524,17 +678,18 @@ fn overlay_shows_cell_pixels_and_restores_the_same_native_images() {
         .unwrap();
 
     let buffer = terminal.backend().buffer();
-    assert!(
-        !buffer
-            .content()
-            .iter()
-            .any(|cell| cell.symbol().contains(PLACEHOLDER))
-    );
     assert_eq!(buffer[(5, 2)].symbol(), " ");
-    assert!(matches!(buffer[(4, 2)].bg, Color::Rgb(..)));
-    assert!(matches!(buffer[(15, 2)].bg, Color::Rgb(..)));
+    for position in [(4, 2), (15, 2)] {
+        assert!(buffer[position].symbol().starts_with(PLACEHOLDER));
+        assert_ne!(buffer[position].fg, native_pixels[position].fg);
+    }
+
+    let mut uploads = Vec::new();
+    graphics.flush(&mut uploads).unwrap();
+    assert!(!uploads.is_empty());
 
     let mut deletes = Vec::new();
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
     graphics.flush(&mut deletes).unwrap();
     assert!(deletes.is_empty());
 
@@ -660,6 +815,7 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
     settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
 
     let original = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let source = Arc::clone(&graphics.rasters[&original.page]);
     let image = graphics.prepared.peek(&original).unwrap().uploaded_id();
     assert!(image.is_some());
 
@@ -671,6 +827,9 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
         VIEWPORT,
         zoomed,
     );
+
+    assert!(!Arc::ptr_eq(&source, &graphics.rasters[&original.page]));
+    assert!(Arc::ptr_eq(&source, &graphics.backdrop.sources[&original]));
 
     let visible_and_neighbors = 3;
     assert!(graphics.prepared.len() <= visible_and_neighbors + super::PREPARED_HISTORY_PAGES);

@@ -214,8 +214,7 @@ pub(in crate::workspace) fn draw(
         hits.hover_actions(frame, &workspace.hover.borrow());
     }
 
-    if workspace_visible
-        && let Some(bounds) = results.thumbnail
+    if let Some(bounds) = results.thumbnail
         && let Results::Loaded { papers, .. } = &discovery.results
         && let Some(paper) = papers.get(discovery.result_cursor)
     {
@@ -228,6 +227,7 @@ pub(in crate::workspace) fn draw(
             &mut preview,
             loading,
             Surface::Discover,
+            !workspace_visible,
         );
         let row = discovery.result_cursor;
         preview.preload(
@@ -246,13 +246,14 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
     preview: &mut super::preview::Preview,
     loading: &PdfLoading,
     surface: Surface,
+    dimmed: bool,
 ) {
     let image = bounds.inner(THUMBNAIL_MARGIN);
     if image.is_empty() {
         return;
     }
 
-    let label = match preview.draw(frame, image, paper) {
+    let label = match preview.draw(frame, image, paper, dimmed) {
         Status::Ready => return,
         Status::Loading => {
             if !loading.draw(frame, image, surface, &paper.id, None) {

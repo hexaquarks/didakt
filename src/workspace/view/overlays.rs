@@ -74,7 +74,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
 
 fn dim_backdrop(frame: &mut Frame) {
     for cell in &mut frame.buffer_mut().content {
-        // Kitty uses the foreground as the image ID. The cover pixels are already dimmed.
+        // Kitty uses the foreground as the image ID. The image pixels are already dimmed.
         if !cell.symbol().starts_with(KITTY_PLACEHOLDER) {
             cell.fg = dim_color(cell.fg);
         }

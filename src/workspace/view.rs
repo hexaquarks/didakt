@@ -261,9 +261,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         );
     }
 
-    workspace
-        .dashboard
-        .begin_frame(workspace.settings.is_some());
+    workspace.dashboard.begin_frame(workspace.overlay_open());
     workspace.sidebar.draw(
         frame,
         layout.content_pane(layout.tree),
@@ -321,6 +319,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
     }
 
     overlays::draw(frame, workspace, &layout);
+    workspace.graphics.borrow_mut().finish_backdrop(frame);
 }
 
 pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
