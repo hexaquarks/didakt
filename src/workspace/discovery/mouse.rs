@@ -23,7 +23,6 @@ pub(super) enum Target {
     CategoryList(CategoryList),
     Star(usize),
     Branch(usize),
-    OpenPreview,
     Choice(Pane, usize),
     Abstract,
 }
@@ -243,7 +242,7 @@ impl HitAreas {
             }
         }
         if self.preview_bounds.contains(position) {
-            return Some(Target::OpenPreview);
+            return Some(Target::Focus(Pane::Papers));
         }
         if let Some(index) = choice_at(&self.branches, position) {
             return Some(Target::Branch(index));

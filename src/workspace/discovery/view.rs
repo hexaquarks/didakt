@@ -407,13 +407,18 @@ fn draw_tree(
         } = *hit;
         let subject_row = hits.subject_rows[position];
         let index = subject_row.index;
-        let highlighted = is_current_subject(discovery, subject_row)
-            || (active && discovery.subject.is_none() && tree.cursor == Some(subject_row));
+        let current = is_current_subject(discovery, subject_row);
+        let focused = active && tree.cursor == Some(subject_row);
 
-        if highlighted {
+        if current || focused {
+            let background = if current || discovery.subject.is_none() {
+                theme::SELECTION
+            } else {
+                theme::HOVER_ROW
+            };
             frame
                 .buffer_mut()
-                .set_style(row, Style::new().bg(theme::SELECTION));
+                .set_style(row, Style::new().bg(background));
         }
 
         let column = star_column(tree, index) as u16;
@@ -681,19 +686,16 @@ fn tree_item(
     let filter = visible_filter(discovery);
     let favorite = tree.is_favorite_for_filter(row, filter);
     let indent = star_column(tree, index);
-    let style = if active {
-        theme::title(true)
-    } else if current {
-        Style::new().fg(theme::REFERENCE_TEXT)
-    } else {
-        theme::title(false)
-    };
+
+    let mut style = theme::title(active);
+    if current {
+        style = style.fg(theme::REFERENCE_TEXT);
+    }
 
     let in_tree = tree.list == CategoryList::All;
-    let mut code_style = Style::new().fg(theme::ACCENT).bold();
+    let code_style = Style::new().fg(theme::ACCENT).bold();
     let mut name_style = style;
     if active && discovery.subject.is_some() && !current {
-        code_style = code_style.underlined();
         name_style = code_style;
     } else if in_tree && !guides.words.is_empty() && !tree.matches_filter(index, &guides.words) {
         name_style = name_style.fg(theme::MUTED);
@@ -1013,7 +1015,7 @@ fn draw_results(
     });
     let body = below_header(content, controls_gap + scope_gap);
     if has_papers {
-        let focused = focused && discovery.pane == Pane::Papers && discovery.input.is_none();
+        let focused = focused && discovery.paper_has_focus();
         let needs_list_gap = has_scope_heading && scope_gap == 0;
         let thumbnail = draw_papers(
             frame,
@@ -2005,7 +2007,7 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
         None
     };
 
-    let paper_selected = discovery.pane == Pane::Papers && discovery.selected_paper().is_some();
+    let paper_selected = discovery.paper_has_focus() && discovery.selected_paper().is_some();
     let preview_column = discovery.hits.borrow().preview_column;
     if paper_selected {
         footer.browse_paper_controls(

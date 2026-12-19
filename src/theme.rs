@@ -16,6 +16,7 @@ pub const PREVIEW: Color = CANVAS;
 pub const SIDEBAR: Color = BACKGROUND;
 pub const ELEVATED: Color = Color::Rgb(24, 24, 37);
 pub const DIALOG_BACKGROUND: Color = ELEVATED;
+pub const HOVER_ROW: Color = Color::Rgb(26, 28, 36);
 pub const SELECTION: Color = Color::Rgb(43, 44, 52);
 pub const DIVIDER: Color = Color::Rgb(60, 62, 73);
 pub const TEXT: Color = Color::Rgb(228, 229, 237);
