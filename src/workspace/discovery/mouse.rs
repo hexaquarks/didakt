@@ -80,8 +80,8 @@ impl HitAreas {
         let controls = [
             self.pane_toggle,
             self.categories.field,
-            self.papers.field,
             self.clear_query,
+            self.papers.field,
             self.papers.date,
             self.papers.trending,
         ];

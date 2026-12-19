@@ -552,7 +552,9 @@ impl Discovery {
         }
 
         let target = self.hits.get_mut().click(point);
-        if matches!(target, Some(Target::Field(_))) {
+        let clearing_draft = matches!(target, Some(Target::ClearQuery))
+            && matches!(self.input, Some(Input::Search(_)));
+        if clearing_draft || matches!(target, Some(Target::Field(_))) {
             return false;
         }
 
@@ -649,7 +651,14 @@ impl Discovery {
             }
             Target::Trending => self.handle_picker_key(KeyCode::Char('t')),
             Target::Date => self.handle_picker_key(KeyCode::Char('d')),
-            Target::ClearQuery => self.handle_picker_key(KeyCode::Char('x')),
+            Target::ClearQuery => {
+                if let Some(Input::Search(draft)) = &mut self.input {
+                    draft.clear();
+                    None
+                } else {
+                    self.handle_picker_key(KeyCode::Char('x'))
+                }
+            }
             Target::CategoryList(list) => {
                 if self.pane != Pane::Categories && list == self.tree.list {
                     self.focus_pane(Pane::Categories);
