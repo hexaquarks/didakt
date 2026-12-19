@@ -40,6 +40,10 @@ impl Client {
         Self::spawn(endpoint, announcements, daily_papers, &LAST_REQUEST)
     }
 
+    pub(crate) fn set_enabled(&self, enabled: bool) {
+        let _ = self.updates.send(Work::Enabled(enabled));
+    }
+
     pub(crate) fn submit(&self, request: Request) -> Result<(), mpsc::SendError<Request>> {
         self.updates.send(Work::Discover(request)).map_err(|error| {
             let Work::Discover(request) = error.0 else {
@@ -106,6 +110,7 @@ impl Client {
 }
 
 enum Work {
+    Enabled(bool),
     Discover(Request),
     Coverage(CoverageRequest),
     CancelCoverage(CoverageRequest),
@@ -117,6 +122,7 @@ struct Outgoing {
 }
 
 struct WorkQueue {
+    enabled: bool,
     incoming: mpsc::Receiver<Work>,
     discovery: Option<Request>,
     coverage: VecDeque<CoverageJob>,
@@ -127,6 +133,7 @@ impl WorkQueue {
     fn new(incoming: mpsc::Receiver<Work>) -> Self {
         Self {
             incoming,
+            enabled: true,
             discovery: None,
             coverage: VecDeque::new(),
             coverage_turn: true,
@@ -147,6 +154,14 @@ impl WorkQueue {
 
     fn push(&mut self, work: Work) {
         match work {
+            Work::Enabled(enabled) => {
+                self.enabled = enabled;
+                if !enabled {
+                    self.discovery = None;
+                    self.coverage.clear();
+                }
+            }
+            _ if !self.enabled => {}
             Work::Discover(request) => {
                 self.discovery = request.query.is_some().then_some(request);
             }
@@ -183,7 +198,8 @@ impl WorkQueue {
             let remaining = deadline.saturating_duration_since(Instant::now());
             match self.incoming.recv_timeout(remaining) {
                 Ok(work) => {
-                    let supersedes = interrupt_discovery && matches!(&work, Work::Discover(_));
+                    let supersedes = interrupt_discovery
+                        && matches!(&work, Work::Discover(_) | Work::Enabled(false));
                     self.push(work);
                     if supersedes {
                         return true;
@@ -299,7 +315,7 @@ fn check_coverage(
     let index = queue
         .coverage
         .iter()
-        .position(|job| job.request.same_check(&request))?;
+        .position(|job| job.request.check_id == request.check_id)?;
     if let Some(result) = result {
         queue.coverage.remove(index);
         Some(CoverageCompletion { request, result })

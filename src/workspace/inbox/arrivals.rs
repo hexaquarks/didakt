@@ -332,7 +332,7 @@ impl InboxEvent {
 impl InboxState {
     pub(super) fn visible_at(&self, event: &InboxEvent, today: Date) -> bool {
         if !event.openalex() {
-            return true;
+            return self.sources.allows(crate::discovery::Provider::Arxiv);
         }
 
         event.paper.published_at.is_some()
@@ -468,6 +468,7 @@ pub(super) struct Checks {
     pub pending: VecDeque<Check>,
     pub active: Option<Check>,
     pub saving: Option<Check>,
+    pub committing: bool,
     pub cancel: bool,
     generation: u64,
 }
@@ -480,6 +481,14 @@ impl Checks {
     pub fn retain_current(&mut self, state: &InboxState) {
         self.pending.retain(|check| check.current(state));
         if self
+            .saving
+            .as_ref()
+            .is_some_and(|check| !check.current(state))
+        {
+            self.saving = None;
+        }
+
+        if self
             .active
             .as_ref()
             .is_some_and(|check| !check.current(state))
@@ -491,7 +500,7 @@ impl Checks {
 
     pub fn take(&mut self, state: &InboxState) -> Option<ArrivalRequest> {
         // Wait for the previous commit so overlapping fields skip known PDFs.
-        if self.active.is_some() || self.saving.is_some() {
+        if self.active.is_some() || self.committing {
             return None;
         }
 

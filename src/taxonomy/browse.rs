@@ -259,6 +259,10 @@ impl BrowseTree {
             .filter_map(|&index| self.node(index).openalex_subscription())
     }
 
+    pub fn tree_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.tree_order.iter().copied()
+    }
+
     pub fn first_root(&self) -> Option<usize> {
         self.tree_order.first().copied()
     }

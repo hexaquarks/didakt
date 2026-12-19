@@ -15,6 +15,7 @@ const SEARCH_RESULT_CAP: usize = 30_000;
 
 #[derive(Clone, Debug)]
 pub struct CoverageRequest {
+    pub(crate) check_id: Uuid,
     pub(crate) subject: String,
     pub(crate) follow_id: Uuid,
     pub(crate) followed_at: OffsetDateTime,

@@ -90,6 +90,7 @@ fn switching_providers_cancels_the_previous_search_and_dispatches_only_to_the_ne
     let (arxiv, next_arxiv) = arxiv::Client::capture_requests();
     let (openalex, mut updates) = openalex::Client::capture_requests();
     let client = Client {
+        sources: std::cell::Cell::default(),
         arxiv,
         openalex: Some(openalex),
     };
@@ -120,6 +121,34 @@ fn switching_providers_cancels_the_previous_search_and_dispatches_only_to_the_ne
     let dispatched = next_arxiv();
     assert_eq!(dispatched.generation, scoped.generation);
     assert_eq!(dispatched.query, scoped.query);
+}
+
+#[test]
+fn disabling_a_provider_cancels_its_search_and_rejects_retries_before_dispatch() {
+    let (arxiv, _) = arxiv::Client::capture_requests();
+    let (openalex, mut updates) = openalex::Client::capture_requests();
+    let client = Client {
+        sources: std::cell::Cell::default(),
+        arxiv,
+        openalex: Some(openalex),
+    };
+
+    let request = Request {
+        generation: 1,
+        query: Query::new(Route::OpenAlex(None), "botany"),
+    };
+    client.submit(request.clone()).unwrap();
+    assert!(updates.borrow_and_update().is_some());
+
+    client.set_sources(Sources::Arxiv);
+    assert!(updates.borrow_and_update().is_none());
+    assert!(client.submit(request.clone()).is_err());
+    assert!(!updates.has_changed().unwrap());
+
+    client.set_sources(Sources::Both);
+    assert!(!updates.has_changed().unwrap());
+    client.submit(request.clone()).unwrap();
+    assert_eq!(updates.borrow().as_ref().unwrap().query, request.query);
 }
 
 #[test]
