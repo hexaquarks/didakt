@@ -153,7 +153,17 @@ impl Preview {
             return Status::Unavailable;
         }
 
-        let key = self.select(paper, bounds.as_size(), Instant::now());
+        // A wider Inbox can expose an inline preview behind the same paper's dialog.
+        // Only the foreground preview should set the download size and start time.
+        let key = if dimmed {
+            Key {
+                paper: paper.id.clone(),
+                bounds: bounds.as_size(),
+            }
+        } else {
+            self.select(paper, bounds.as_size(), Instant::now())
+        };
+
         if let Some(cached) = self.cached_key(&key).cloned() {
             let thumbnail = self
                 .cached
