@@ -769,7 +769,12 @@ fn check_paging_actions(width: u16, height: u16, mouse: bool) {
     key(&mut workspace, KeyCode::End);
     let bottom = render(&workspace, width, height);
     assert_eq!(bottom.matches("Load 2 more").count(), 2, "{bottom}");
-    assert!(!bottom.contains("+  Load 2 more"), "{bottom}");
+    assert!(
+        bottom
+            .lines()
+            .any(|line| line.contains('▌') && line.contains("+  Load 2 more")),
+        "{bottom}"
+    );
     assert!(!bottom.contains("Load up to"), "{bottom}");
 
     if mouse {
@@ -1229,9 +1234,16 @@ fn adjacent_days_page_independently_across_failure_and_restart() {
 
     let idle = render(&workspace, 141, 35);
     assert_eq!(day_spinners(&idle), [None, None], "{idle}");
+    assert_eq!(idle.matches("+  Load up to 6 more").count(), 2, "{idle}");
 
     key(&mut workspace, KeyCode::End);
     let screen = render(&workspace, 58, 18);
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains('▌') && line.contains("+  Load up to 6 more")),
+        "{screen}"
+    );
     assert!(!screen.contains("No more papers for this day"), "{screen}");
     key(&mut workspace, KeyCode::Enter);
     let page = next(&mut workspace);
@@ -1301,7 +1313,7 @@ fn adjacent_days_page_independently_across_failure_and_restart() {
         "{screen}"
     );
 
-    click_label(&mut reopened, 141, 35, "Load up to 6 more");
+    key(&mut reopened, KeyCode::Char('+'));
     let remaining = next(&mut reopened);
     assert_eq!(
         (remaining.from, remaining.through, remaining.start),

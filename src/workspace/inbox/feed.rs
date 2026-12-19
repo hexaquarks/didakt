@@ -330,24 +330,25 @@ pub(super) fn more_label(remaining: usize, external: bool) -> String {
 }
 
 pub(super) fn draw_more_line(
-    kind: &Kind,
+    row: &Row,
     selected: bool,
     focused: bool,
     show_plus: bool,
 ) -> Line<'static> {
-    let label = match *kind {
+    let (label, is_day_load) = match row.kind {
         Kind::More {
             remaining,
             external,
-        } => more_label(remaining, external),
-        Kind::Fetch(label) => label.to_owned(),
+        } => (more_label(remaining, external), external),
+        Kind::Fetch(label) => (label.to_owned(), matches!(row.key, Key::Fetch(Some(_)))),
         _ => unreachable!("paging actions only"),
     };
 
+    let key = if selected && !is_day_load { "↵" } else { "+" };
+
     if selected && focused {
-        theme::keycap_action("↵", &label, theme::primary_action())
-    } else if selected || show_plus {
-        let key = if selected { "↵" } else { "+" };
+        theme::keycap_action(key, &label, theme::primary_action())
+    } else if is_day_load || selected || show_plus {
         theme::shortcuts(&[(key, &label)])
     } else {
         // Reserve the keycap space without advertising an inactive shortcut.
