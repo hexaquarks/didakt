@@ -549,7 +549,7 @@ fn subject_label(
         return (Cow::Borrowed(code), node.name);
     }
 
-    let native = tree.route_for_filter(row, filter);
+    let native = tree.available_route_for_filter(row, filter);
     (node.display_scope_code(native), node.scope_name(native))
 }
 
@@ -667,8 +667,14 @@ impl<'a> SubjectGuides<'a> {
 }
 
 fn is_current_subject(discovery: &Discovery, row: SubjectRow) -> bool {
-    discovery.subject == Some(row.index)
-        && row.favorite.is_none_or(|route| route == discovery.route())
+    if discovery.subject != Some(row.index) {
+        return false;
+    }
+
+    // Two aliases can share a catalog row but lead to different searches.
+    let tree = &discovery.tree;
+    let displayed = tree.available_route_for_filter(row, visible_filter(discovery));
+    displayed.is_some() && displayed == discovery.eligible_route()
 }
 
 fn tree_item(
@@ -1035,7 +1041,9 @@ fn draw_results(
 
     match &discovery.results {
         Results::Idle => {
-            if !matches!(discovery.input, Some(Input::Search(_))) {
+            if discovery.eligible_route().is_none() {
+                draw_empty_state(frame, body, "Subject unavailable with enabled sources");
+            } else if !matches!(discovery.input, Some(Input::Search(_))) {
                 draw_empty_state(frame, body, "Choose a subject or search papers");
             }
         }
@@ -2131,6 +2139,50 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_active_provider_is_highlighted_when_a_favorite_returns() {
+        use crate::discovery::Sources;
+
+        let mut browse = Discovery::default();
+        browse.tree.set_filter("cs.AI".into());
+        let row = browse.tree.cursor.unwrap();
+        let original = browse.tree.requested_route(row);
+        browse.tree.toggle_favorite(row);
+        browse.choose_subject(row.index, original, Pane::Papers);
+
+        browse.set_sources(Sources::OpenAlex);
+        browse.tree.toggle_favorite(row);
+        browse.tree.set_filter(String::new());
+        browse.tree.show_list(CategoryList::Favorites);
+
+        let enabled = browse.tree.visible("");
+        assert_eq!(enabled.len(), 1);
+        assert!(is_current_subject(&browse, enabled[0]));
+
+        browse.set_sources(Sources::Both);
+        let restored = browse.tree.visible("");
+        assert_eq!(restored.len(), 2);
+        let active: Vec<_> = restored
+            .into_iter()
+            .filter(|&item| is_current_subject(&browse, item))
+            .collect();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].favorite, original);
+    }
+
+    #[test]
+    fn an_alias_filter_does_not_relabel_the_active_search() {
+        let mut browse = Discovery::default();
+        browse.tree.set_filter("stat.ML".into());
+        let row = browse.tree.cursor.unwrap();
+        browse.choose_subject(row.index, browse.tree.requested_route(row), Pane::Papers);
+        assert!(is_current_subject(&browse, row));
+
+        browse.tree.set_filter("cs.LG".into());
+        assert_eq!(browse.tree.cursor, Some(row));
+        assert!(!is_current_subject(&browse, row));
+    }
 
     #[test]
     fn heading_icons_use_one_cell_and_preserve_the_label_when_they_do_not_fit() {

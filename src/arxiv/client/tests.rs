@@ -568,3 +568,32 @@ fn submit_ranked(client: &Client, category: Option<&'static str>) {
 
 #[path = "inbox_tests.rs"]
 mod inbox_tests;
+
+#[test]
+fn disabling_arxiv_during_search_blocks_rss_fallback_and_new_requests() {
+    static RATE_LIMIT: Mutex<Option<Instant>> = Mutex::new(None);
+    let (release, hold) = mpsc::channel();
+    let responses = [("403 Forbidden", FORBIDDEN), ("200 OK", EMPTY_FEED)];
+    let (endpoint, requests) = serve_before_response(responses, move || {
+        hold.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    });
+    let browser = spawn_client(endpoint.clone(), endpoint, &RATE_LIMIT).unwrap();
+
+    submit(&browser, 1, Some("cs.AI"), "");
+    requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    browser.set_enabled(false);
+    submit(&browser, 2, None, "disabled");
+    release.send(()).unwrap();
+
+    let retry_window = MIN_REQUEST_INTERVAL + Duration::from_millis(500);
+    assert!(matches!(
+        requests.recv_timeout(retry_window),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+
+    browser.set_enabled(true);
+    submit(&browser, 3, None, "enabled");
+    let (request, _) = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    release.send(()).unwrap();
+    assert!(request.contains("enabled"), "{request}");
+}

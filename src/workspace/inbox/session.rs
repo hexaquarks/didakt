@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     arxiv::{CoverageCompletion, CoverageRequest, CoverageResult},
-    discovery::{ArrivalBatch, ArrivalCompletion, DiscoveryError, OpenAlexQuota},
+    discovery::{ArrivalBatch, ArrivalCompletion, DiscoveryError, OpenAlexQuota, Sources},
     pdf::PdfCache,
     taxonomy::subscription_label,
     workspace::discovery::favorites::Membership,
@@ -31,11 +31,13 @@ pub(in crate::workspace) struct Inbox {
     pub state: InboxState,
     pub view: InboxView,
     pub(super) arrivals: Checks,
-    quota: Option<OpenAlexQuota>,
+    pub(in crate::workspace) quota: Option<OpenAlexQuota>,
     worker: Option<Worker>,
     loading: bool,
     filtered_before_load: bool,
-    acknowledge_after_load: bool,
+    // Keep the saved subset intact when its sources are temporarily hidden.
+    selected_subjects: Option<BTreeSet<String>>,
+    acknowledge_after_load: Option<Sources>,
     // The storage worker replies in submission order.
     refresh_pending: VecDeque<Refresh>,
     imported: BTreeSet<String>,
@@ -50,32 +52,57 @@ pub(in crate::workspace) struct Inbox {
     retriable_edits: VecDeque<Edit>,
 }
 
+fn visible_subjects(
+    selection: Option<&BTreeSet<String>>,
+    sources: Sources,
+) -> Option<BTreeSet<String>> {
+    let selection = selection?;
+    let visible: BTreeSet<_> = selection
+        .iter()
+        .filter(|key| sources.tracks(key))
+        .cloned()
+        .collect();
+
+    // Show All when every selected subject is paused. An explicitly empty filter stays empty.
+    if visible.is_empty() && !selection.is_empty() {
+        return None;
+    }
+
+    Some(visible)
+}
+
 #[derive(PartialEq)]
 enum Refresh {
     Automatic,
-    Saved,
-    All,
+    Saved(Sources),
+    All(Sources),
     Selected(BTreeMap<String, Option<Uuid>>),
 }
 
 impl Refresh {
-    fn manual(keys: Option<&BTreeSet<String>>, state: &InboxState) -> Self {
-        let Some(keys) = keys else {
-            return Self::All;
+    fn manual(
+        keys: Option<&BTreeSet<String>>,
+        sources: Sources,
+        follows: &BTreeMap<String, Follow>,
+    ) -> Self {
+        let Some(keys) = visible_subjects(keys, sources) else {
+            return Self::All(sources);
         };
 
         // A newly selected star may not have a stored follow until the worker replies.
-        let subjects = keys.iter().map(|key| {
-            let id = state.follows.get(key).map(|follow| follow.id);
-            (key.clone(), id)
+        let subjects = keys.into_iter().map(|key| {
+            let id = follows.get(&key).map(|follow| follow.id);
+            (key, id)
         });
+
         Self::Selected(subjects.collect())
     }
 
     fn includes(&self, subject: &str, follow: &Follow) -> bool {
         match self {
-            Self::Automatic | Self::All => true,
-            Self::Saved => false,
+            Self::Automatic => true,
+            Self::All(sources) => sources.tracks(subject),
+            Self::Saved(_) => false,
             Self::Selected(subjects) => subjects
                 .get(subject)
                 .is_some_and(|id| id.is_none_or(|id| id == follow.id)),
@@ -89,7 +116,7 @@ enum Edit {
     Toggle(EventId),
     Remember(String),
     Filter(Option<BTreeSet<String>>),
-    AcknowledgeArrivals(OffsetDateTime),
+    AcknowledgeArrivals(OffsetDateTime, Sources),
 }
 
 enum Work {
@@ -154,13 +181,10 @@ impl Inbox {
             return;
         }
 
-        // Snapshot the applied filter before asynchronous membership and filter writes.
-        let scope = if !force {
-            Refresh::Automatic
-        } else if self.loading && !self.filtered_before_load {
-            Refresh::Saved
+        let scope = if force {
+            self.manual_refresh()
         } else {
-            Refresh::manual(self.view.subjects.as_ref(), &self.state)
+            Refresh::Automatic
         };
 
         if self.refresh_pending.contains(&scope) {
@@ -179,6 +203,19 @@ impl Inbox {
         }
     }
 
+    // A later Settings change must not expand a manual request while storage is busy.
+    fn manual_refresh(&self) -> Refresh {
+        if self.loading && !self.filtered_before_load {
+            return Refresh::Saved(self.state.sources);
+        }
+
+        Refresh::manual(
+            self.view.subjects.as_ref(),
+            self.state.sources,
+            &self.state.follows,
+        )
+    }
+
     pub fn following_changed(&mut self, subject: String) {
         self.submit_edit(Edit::Follow(subject));
     }
@@ -189,25 +226,26 @@ impl Inbox {
 
     pub fn acknowledge_visible_arrivals(&mut self) {
         if self.loading {
-            self.acknowledge_after_load = true;
+            self.acknowledge_after_load = Some(self.state.sources);
             return;
         }
 
         // Capture the displayed snapshot before a queued refresh can replace it.
         if let Some(through) = self.state.latest_unseen_arrival() {
-            self.submit_edit(Edit::AcknowledgeArrivals(through));
+            self.submit_edit(Edit::AcknowledgeArrivals(through, self.state.sources));
         }
     }
 
     pub(super) fn apply_filter(&mut self, subjects: Option<BTreeSet<String>>) {
         // During startup the view can still show All while a saved subset loads.
-        if !self.loading && self.view.subjects == subjects {
+        if !self.loading && self.selected_subjects == subjects {
             return;
         }
 
         self.filtered_before_load = self.loading;
         self.retriable_edits
             .retain(|edit| !matches!(edit, Edit::Filter(_)));
+        self.selected_subjects.clone_from(&subjects);
         self.view.filter_subjects(subjects.clone(), &self.state);
         self.submit_edit(Edit::Filter(subjects));
     }
@@ -306,8 +344,8 @@ impl Inbox {
                 match data {
                     Ok((state, imported)) => {
                         // The worker reads the saved filter before any later picker edits.
-                        let scope = if scope == Refresh::Saved {
-                            Refresh::manual(state.subject_filter.as_ref(), &state)
+                        let scope = if let Refresh::Saved(sources) = scope {
+                            Refresh::manual(state.subject_filter.as_ref(), sources, &state.follows)
                         } else {
                             scope
                         };
@@ -323,14 +361,14 @@ impl Inbox {
                 self.apply_arrival_reply(check, data);
             }
             Reply::Arrivals(data) => {
-                let check = self
-                    .arrivals
-                    .saving
-                    .take()
-                    .expect("one pending arrival commit");
-                self.batch
-                    .insert(check.subject.clone(), OffsetDateTime::now_utc());
-                self.apply_arrival_reply(check, data);
+                if let Some(check) = self.arrivals.saving.take() {
+                    self.batch
+                        .insert(check.subject.clone(), OffsetDateTime::now_utc());
+                    self.apply_arrival_reply(check, data);
+                } else if let Ok((state, _)) = data {
+                    self.replace_state(state);
+                }
+                self.arrivals.committing = false;
             }
             Reply::Edited { edit, data } => self.finish_edit(edit, data),
             Reply::Applied { request, data } => match data {
@@ -347,11 +385,12 @@ impl Inbox {
 
     fn apply_arrival_reply(&mut self, check: Check, data: io::Result<(InboxState, RefreshStatus)>) {
         match data {
-            Ok((state, status)) => {
+            Ok((mut state, status)) => {
+                state.project(self.state.sources);
                 if check.requested_more && status == RefreshStatus::Complete {
                     self.view.reveal_arrivals(&state, &self.state);
                 }
-                self.replace_state(state);
+                self.install_state(state);
                 if status != RefreshStatus::Stale {
                     self.record_result(&check.subject, status);
                 }
@@ -362,17 +401,25 @@ impl Inbox {
         }
     }
 
-    fn start_with_state(&mut self, state: InboxState) {
+    fn start_with_state(&mut self, mut state: InboxState) {
         if !self.filtered_before_load {
-            self.view.subjects.clone_from(&state.subject_filter);
-            if let Some(picker) = &mut self.view.picker {
-                picker.restore_subjects(state.subject_filter.as_ref());
+            self.selected_subjects.clone_from(&state.subject_filter);
+        }
+
+        // The user may have left What's New and enabled another provider during startup.
+        // Acknowledge only the visit's editions before restoring the current Settings view.
+        if let Some(visited) = self.acknowledge_after_load.take() {
+            state.project(visited);
+            if let Some(through) = state.latest_unseen_arrival() {
+                self.submit_edit(Edit::AcknowledgeArrivals(through, visited));
             }
         }
 
         self.replace_state(state);
-        if std::mem::take(&mut self.acknowledge_after_load) {
-            self.acknowledge_visible_arrivals();
+        if !self.filtered_before_load
+            && let Some(picker) = &mut self.view.picker
+        {
+            picker.restore_subjects(self.view.subjects.as_ref());
         }
 
         let pending: Vec<_> = self
@@ -390,13 +437,14 @@ impl Inbox {
 
     fn finish_edit(&mut self, edit: Edit, data: io::Result<(InboxState, ())>) {
         match data {
-            Ok((state, ())) => {
+            Ok((mut state, ())) => {
+                state.project(self.state.sources);
                 self.retriable_edits
                     .retain(|failed| !failed.is_superseded_by(&edit));
                 if matches!(edit, Edit::Toggle(_)) {
                     self.view.after_read(&state);
                 }
-                self.replace_state(state);
+                self.install_state(state);
 
                 if let Edit::Follow(subject) = edit {
                     let now = OffsetDateTime::now_utc();
@@ -414,7 +462,40 @@ impl Inbox {
         }
     }
 
-    fn replace_state(&mut self, state: InboxState) {
+    pub(in crate::workspace) fn set_sources(&mut self, sources: Sources) {
+        // Disabling a provider can narrow a pending visit. Only a new visit can expand it.
+        if let Some(visited) = self.acknowledge_after_load {
+            self.acknowledge_after_load = match (visited, sources) {
+                (Sources::Both, _) => Some(sources),
+                (_, Sources::Both) => Some(visited),
+                _ if visited == sources => Some(visited),
+                _ => None,
+            };
+        }
+
+        let mut state = std::mem::take(&mut self.state);
+        state.project(sources);
+        self.view.picker = None;
+        self.view.preview_dialog = None;
+        self.reconcile(state, None);
+
+        if !self.loading && !self.state.follows.is_empty() {
+            self.refresh(false);
+        }
+    }
+
+    fn replace_state(&mut self, mut state: InboxState) {
+        state.project(self.state.sources);
+        self.install_state(state);
+    }
+
+    fn install_state(&mut self, state: InboxState) {
+        let previous = std::mem::take(&mut self.state.follows);
+        self.reconcile(state, Some(previous));
+    }
+
+    // Changing visibility preserves follow identities. Only storage replies can replace them.
+    fn reconcile(&mut self, state: InboxState, previous: Option<BTreeMap<String, Follow>>) {
         self.running.retain(|_, request| {
             let current = state.is_current(request);
             if !current {
@@ -425,13 +506,15 @@ impl Inbox {
         self.outgoing.retain(|request| state.is_current(request));
 
         // A replacement follow starts fresh even if it uses the same subject code.
-        let previous = &self.state.follows;
         let same_follow = |subject: &str| {
-            previous
-                .get(subject)
-                .zip(state.follows.get(subject))
-                .is_some_and(|(old, new)| old.id == new.id)
+            state.follows.get(subject).is_some_and(|current| {
+                previous.as_ref().is_none_or(|old| {
+                    old.get(subject)
+                        .is_some_and(|follow| follow.id == current.id)
+                })
+            })
         };
+
         self.imported.retain(|subject| same_follow(subject));
         self.batch.retain(|subject, _| same_follow(subject));
         self.problems.retain(|subject, _| same_follow(subject));
@@ -441,7 +524,8 @@ impl Inbox {
         for (subject, follow) in &state.follows {
             if follow.failed_at.is_none()
                 && previous
-                    .get(subject)
+                    .as_ref()
+                    .and_then(|old| old.get(subject))
                     .is_some_and(|old| old.failed_at.is_some())
             {
                 self.problems.remove(subject);
@@ -453,9 +537,17 @@ impl Inbox {
             }
         }
 
-        if let Some(keys) = &mut self.view.subjects {
-            keys.retain(|key| state.follows.contains_key(key));
+        // A star can be selected before its follow loads or finishes saving.
+        // Only remove a choice when storage confirms a previously known follow is gone.
+        if let (Some(previous), Some(keys)) = (&previous, &mut self.selected_subjects) {
+            keys.retain(|key| {
+                let known = previous.contains_key(key) || self.state.paused.contains_key(key);
+                let retained = state.follows.contains_key(key) || state.paused.contains_key(key);
+                !known || retained
+            });
         }
+
+        self.view.subjects = visible_subjects(self.selected_subjects.as_ref(), state.sources);
 
         self.arrivals.retain_current(&state);
         self.view.checking = self
@@ -512,7 +604,11 @@ impl Inbox {
             self.view.deferred.retain(|key| !selected.contains_key(key));
             arrivals.len()
         } else {
-            self.view.deferred.clear();
+            if let Refresh::All(sources) = scope {
+                self.view.deferred.retain(|key| !sources.tracks(key));
+            } else {
+                self.view.deferred.clear();
+            }
             CHECKS_PER_VISIT.saturating_sub(self.arrivals.running().count())
         };
 
@@ -586,6 +682,7 @@ impl Inbox {
         let work = Work::Arrivals(check.clone(), Box::new(result), OffsetDateTime::now_utc());
         if self.submit(work) && !partial {
             self.arrivals.saving = Some(check);
+            self.arrivals.committing = true;
         }
 
         true
@@ -612,7 +709,8 @@ impl Inbox {
     fn is_running(&self, request: &CoverageRequest) -> bool {
         self.running
             .get(request.subject())
-            .is_some_and(|active| active.same_check(request))
+            // The same follow may have restarted while the old response was in flight.
+            .is_some_and(|active| active.check_id == request.check_id)
     }
 
     fn finish_request(&mut self, request: &CoverageRequest) -> bool {
@@ -642,6 +740,10 @@ impl Inbox {
     }
 
     fn record_result(&mut self, subject: &str, status: RefreshStatus) {
+        if !self.state.follows.contains_key(subject) {
+            return;
+        }
+
         match status {
             RefreshStatus::Complete | RefreshStatus::Stale => {
                 self.problems.remove(subject);
@@ -656,7 +758,7 @@ impl Inbox {
     fn remember_edit(&mut self, edit: Edit) {
         // A failed write can arrive after another selection was submitted.
         if let Edit::Filter(keys) = &edit
-            && keys != &self.view.subjects
+            && keys != &self.selected_subjects
         {
             return;
         }
@@ -674,6 +776,7 @@ impl Inbox {
         let previous = self.quota.replace(quota);
         let changed = previous.is_none_or(|old| {
             old.remaining != quota.remaining
+                || old.limit != quota.limit
                 || old.estimated != quota.estimated
                 || old.retry_in.map(retry_minutes) != quota.retry_in.map(retry_minutes)
         });
@@ -698,14 +801,16 @@ impl Inbox {
     }
 
     fn has_cached_papers(&self) -> bool {
-        let Some(keys) = &self.view.subjects else {
-            return !self.state.events().is_empty();
-        };
-
-        self.state
-            .events()
-            .values()
-            .any(|event| !event.subjects.is_disjoint(keys))
+        let today = OffsetDateTime::now_utc().date();
+        self.state.events().values().any(|event| {
+            self.state.visible_at(event, today)
+                && self.view.subjects.as_ref().is_none_or(|keys| {
+                    self.state
+                        .matching_subjects(event)
+                        .into_iter()
+                        .any(|subject| keys.contains(subject))
+                })
+        })
     }
 
     pub fn status(&self) -> Status {
@@ -825,7 +930,10 @@ impl Inbox {
             }
         }
 
-        if self.imported.iter().any(|subject| visible(subject)) {
+        if follows
+            .clone()
+            .any(|(subject, _)| self.imported.contains(subject))
+        {
             status.push("Existing stars are tracked from this check".into());
         }
 
@@ -924,9 +1032,10 @@ impl Edit {
         match (self, other) {
             (Self::Filter(_), Self::Filter(_)) => true,
             (Self::Follow(subject), Self::Follow(next)) => subject == next,
-            (Self::AcknowledgeArrivals(through), Self::AcknowledgeArrivals(next)) => {
-                through <= next
-            }
+            (
+                Self::AcknowledgeArrivals(through, sources),
+                Self::AcknowledgeArrivals(next, updated),
+            ) => sources == updated && through <= next,
             _ => false,
         }
     }
@@ -995,8 +1104,8 @@ fn handle_work(store: &InboxStore, cache: &PdfCache, work: Work) -> Reply {
                 Edit::Follow(_) => store.update_with_following(|state, membership| {
                     sync_follows(state, membership, None);
                 }),
-                Edit::AcknowledgeArrivals(through) => {
-                    store.update(|state| state.acknowledge_arrivals(*through))
+                Edit::AcknowledgeArrivals(through, sources) => {
+                    store.update(|state| state.acknowledge_arrivals(*through, *sources))
                 }
                 Edit::Filter(subjects) => store.update(|state| {
                     state.subject_filter.clone_from(subjects);
@@ -1112,6 +1221,24 @@ mod tests {
     }
 
     #[test]
+    fn only_another_visit_can_expand_a_pending_badge_acknowledgment() {
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        inbox.acknowledge_visible_arrivals();
+
+        inbox.set_sources(Sources::Arxiv);
+        inbox.set_sources(Sources::Arxiv);
+        assert_eq!(inbox.acknowledge_after_load, Some(Sources::Arxiv));
+
+        inbox.set_sources(Sources::OpenAlex);
+        inbox.set_sources(Sources::Both);
+        assert_eq!(inbox.acknowledge_after_load, None);
+
+        inbox.acknowledge_visible_arrivals();
+        assert_eq!(inbox.acknowledge_after_load, Some(Sources::Both));
+    }
+
+    #[test]
     fn manual_subset_includes_deferred_subjects_and_keeps_other_paging_actions() {
         let mut inbox = Inbox::default();
         let now = OffsetDateTime::now_utc();
@@ -1129,7 +1256,7 @@ mod tests {
             "field:13".to_owned(),
             "field:14".to_owned(),
         ]);
-        let scope = Refresh::manual(Some(&selected), &inbox.state);
+        let scope = Refresh::manual(Some(&selected), inbox.state.sources, &inbox.state.follows);
         inbox.queue_refresh(OffsetDateTime::now_utc(), scope);
 
         let requests: Vec<_> = inbox.arrivals.running().map(|job| &job.subject).collect();
@@ -1146,7 +1273,7 @@ mod tests {
         let at = OffsetDateTime::now_utc();
         let newly_tracked = sync_follows(&mut state, &membership, Some(at));
 
-        inbox.view.subjects.clone_from(&state.subject_filter);
+        inbox.selected_subjects.clone_from(&state.subject_filter);
         inbox.refresh_pending.push_back(Refresh::Automatic);
         inbox.apply_reply(Reply::Refreshed {
             at,
@@ -1156,8 +1283,244 @@ mod tests {
         let imported = "Existing stars are tracked from this check".to_owned();
         assert!(!inbox.status().lines.contains(&imported));
 
-        inbox.view.subjects = None;
+        inbox.apply_filter(None);
         assert!(inbox.status().lines.contains(&imported));
+
+        inbox.set_sources(Sources::OpenAlex);
+        assert!(!inbox.status().lines.contains(&imported));
+    }
+
+    #[test]
+    fn pausing_a_source_projects_and_restores_mixed_and_exclusive_filters() {
+        for mixed in [true, false] {
+            let mut inbox = Inbox::default();
+            let mut state = state_with_saved_subset();
+            state.follow("field:17", OffsetDateTime::now_utc());
+            let mut selected = BTreeSet::from(["field:17".to_owned()]);
+            if mixed {
+                selected.insert("cs.AI".to_owned());
+            }
+            state.subject_filter = Some(selected.clone());
+            inbox.start_with_state(state);
+
+            inbox.set_sources(Sources::Arxiv);
+            let expected = mixed.then(|| BTreeSet::from(["cs.AI".to_owned()]));
+            assert_eq!(inbox.view.subjects, expected);
+
+            inbox.set_sources(Sources::Both);
+            assert_eq!(inbox.view.subjects, Some(selected));
+        }
+    }
+
+    #[test]
+    fn manual_refresh_does_not_expand_to_a_reenabled_provider() {
+        let at = OffsetDateTime::now_utc();
+        let recent = at - Duration::seconds(1);
+        let mut state = InboxState::default();
+        for subject in ["cs.AI", "field:17"] {
+            state.follow(subject, recent);
+            state.follows.get_mut(subject).unwrap().checkpoint = Some(recent);
+        }
+
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        let mut inbox = Inbox::default();
+        inbox.start_with_state(serde_json::from_slice(&snapshot).unwrap());
+        inbox.set_sources(Sources::Arxiv);
+        let scope = inbox.manual_refresh();
+        inbox.refresh_pending.push_back(scope);
+
+        // Re-enable OpenAlex while the worker is reading the subscriptions.
+        inbox.set_sources(Sources::Both);
+        inbox.apply_reply(Reply::Refreshed {
+            at,
+            data: Ok((state, BTreeSet::new())),
+        });
+
+        assert_eq!(inbox.take_request().unwrap().subject, "cs.AI");
+        assert!(inbox.arrivals.running().next().is_none());
+
+        let next = inbox.manual_refresh();
+        inbox.queue_refresh(at, next);
+        assert_eq!(inbox.arrivals.running().next().unwrap().subject, "field:17");
+    }
+
+    fn refresh_with_saved_filter(
+        sources: Sources,
+        selection: BTreeSet<String>,
+        before_load: bool,
+    ) -> Vec<String> {
+        let recent = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+
+        for subject in ["cs.AI", "field:17"] {
+            state.follow(subject, recent);
+            state.follows.get_mut(subject).unwrap().checkpoint = Some(recent);
+        }
+
+        state.subject_filter = Some(selection);
+        let snapshot = serde_json::to_vec(&state).unwrap();
+
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        inbox.set_sources(sources);
+
+        if before_load {
+            let scope = inbox.manual_refresh();
+            inbox.refresh_pending.push_back(scope);
+        }
+
+        let loaded = serde_json::from_slice(&snapshot).unwrap();
+        inbox.apply_reply(Reply::Loaded(Ok(loaded)));
+
+        if !before_load {
+            let scope = inbox.manual_refresh();
+            inbox.refresh_pending.push_back(scope);
+        }
+
+        inbox.apply_reply(Reply::Refreshed {
+            at: recent + Duration::seconds(1),
+            data: Ok((state, BTreeSet::new())),
+        });
+
+        let mut requests: Vec<_> = inbox.running.keys().cloned().collect();
+        requests.extend(inbox.arrivals.running().map(|job| job.subject.clone()));
+        requests
+    }
+
+    #[test]
+    fn refresh_before_load_matches_the_visible_filter_when_a_saved_provider_is_disabled() {
+        for (sources, enabled, hidden) in [
+            (Sources::Arxiv, "cs.AI", "field:17"),
+            (Sources::OpenAlex, "field:17", "cs.AI"),
+        ] {
+            for before_load in [false, true] {
+                let selected = BTreeSet::from([hidden.to_owned()]);
+                let requests = refresh_with_saved_filter(sources, selected, before_load);
+                assert_eq!(requests, [enabled]);
+
+                let empty = refresh_with_saved_filter(sources, BTreeSet::new(), before_load);
+                assert!(empty.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_before_load_limits_the_saved_selection_to_the_original_providers() {
+        let mut state = state_with_saved_subset();
+        let recent = OffsetDateTime::now_utc();
+        state.follow("field:17", recent);
+        state.subject_filter = Some(BTreeSet::from(["cs.AI".into(), "field:17".into()]));
+        for follow in state.follows.values_mut() {
+            follow.checkpoint = Some(recent);
+        }
+
+        let at = recent + Duration::seconds(1);
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        let loaded = serde_json::from_slice(&snapshot).unwrap();
+
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        inbox.set_sources(Sources::Arxiv);
+        let scope = inbox.manual_refresh();
+        inbox.refresh_pending.push_back(scope);
+
+        inbox.set_sources(Sources::Both);
+        inbox.apply_reply(Reply::Loaded(Ok(loaded)));
+        inbox.apply_reply(Reply::Refreshed {
+            at,
+            data: Ok((state, BTreeSet::new())),
+        });
+
+        assert_eq!(inbox.take_request().unwrap().subject, "cs.AI");
+        assert!(inbox.take_request().is_none());
+        assert!(inbox.arrivals.running().next().is_none());
+    }
+
+    #[test]
+    fn disabling_a_selected_provider_while_refreshing_does_not_expand_the_request() {
+        let mut inbox = Inbox::default();
+        let mut state = state_with_saved_subset();
+        let at = OffsetDateTime::now_utc();
+        state.follow("field:17", at);
+        let selection = state.subject_filter.clone();
+        let scope = Refresh::manual(selection.as_ref(), state.sources, &state.follows);
+
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        inbox.state = serde_json::from_slice(&snapshot).unwrap();
+        inbox.selected_subjects = selection.clone();
+        inbox.refresh_pending.push_back(scope);
+
+        // The storage worker still has the unfiltered snapshot from before Apply.
+        inbox.set_sources(Sources::OpenAlex);
+        inbox.apply_reply(Reply::Refreshed {
+            at,
+            data: Ok((state, BTreeSet::new())),
+        });
+
+        assert!(inbox.take_request().is_none());
+        assert!(inbox.arrivals.running().next().is_none());
+        assert!(inbox.view.subjects.is_none());
+
+        inbox.set_sources(Sources::Both);
+        assert_eq!(inbox.view.subjects, selection);
+    }
+
+    #[test]
+    fn a_reenabled_provider_waits_for_the_previous_commit_before_requesting_more() {
+        let mut inbox = Inbox::default();
+        let at = OffsetDateTime::now_utc();
+        inbox.state.follow("field:17", at);
+        let snapshot = serde_json::to_vec(&inbox.state).unwrap();
+
+        // The storage worker has accepted the batch but has not replied yet.
+        inbox.arrivals.saving = Check::new(&inbox.state, "field:17", at, false);
+        assert!(inbox.arrivals.saving.is_some());
+        inbox.arrivals.committing = true;
+        inbox.set_sources(Sources::Arxiv);
+        assert!(inbox.arrivals.saving.is_none());
+
+        inbox.set_sources(Sources::Both);
+        inbox.queue_refresh(at, Refresh::Automatic);
+        assert!(inbox.arrivals.take(&inbox.state).is_none());
+
+        let saved = serde_json::from_slice(&snapshot).unwrap();
+        inbox.apply_reply(Reply::Arrivals(Ok((saved, RefreshStatus::Complete))));
+        let fresh = inbox.arrivals.take(&inbox.state).unwrap();
+        assert_eq!(fresh.filter, crate::discovery::OpenAlexFilter::Field("17"));
+    }
+
+    #[test]
+    fn changing_sources_before_load_preserves_an_explicit_subject_choice() {
+        let mut state = state_with_saved_subset();
+        let recent = OffsetDateTime::now_utc();
+        for follow in state.follows.values_mut() {
+            follow.checkpoint = Some(recent);
+        }
+
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        let chosen = Some(BTreeSet::from(["hep-ex".to_owned()]));
+        inbox.apply_filter(chosen.clone());
+        inbox.set_sources(Sources::OpenAlex);
+        assert_eq!(inbox.view.subjects, None);
+
+        inbox.set_sources(Sources::Arxiv);
+        assert_eq!(inbox.view.subjects, chosen);
+        let manual = inbox.manual_refresh();
+
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        inbox.apply_reply(Reply::Loaded(Ok(state)));
+        let mut saved: InboxState = serde_json::from_slice(&snapshot).unwrap();
+        saved.subject_filter.clone_from(&chosen);
+        inbox.apply_reply(Reply::Edited {
+            edit: Edit::Filter(chosen.clone()),
+            data: Ok((saved, ())),
+        });
+        assert_eq!(inbox.view.subjects, chosen);
+
+        inbox.queue_refresh(recent + Duration::seconds(1), manual);
+        assert_eq!(inbox.take_request().unwrap().subject, "hep-ex");
+        assert!(inbox.take_request().is_none());
     }
 
     #[test]

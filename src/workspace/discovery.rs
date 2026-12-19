@@ -77,6 +77,7 @@ pub(super) enum Action {
 }
 
 pub(super) struct Origin {
+    sources: crate::discovery::Sources,
     scope: Option<&'static str>,
     tree: tree::Origin,
     pane: Pane,
@@ -154,6 +155,7 @@ impl Discovery {
         let hits = self.hits.borrow();
 
         Origin {
+            sources: self.tree.sources,
             scope: self.scope,
             tree: self.tree.origin(),
             pane: self.pane,
@@ -234,7 +236,10 @@ impl Discovery {
         hits.papers.scroll = ListScroll::at(papers_top);
         *self.hits.get_mut() = hits;
 
-        if !matches!(self.results, Results::Loading) {
+        let restored_route = self.active_query.as_ref().map(Query::route);
+        if self.tree.sources != origin.sources && self.eligible_route() != restored_route {
+            self.queue_query(false);
+        } else if !matches!(self.results, Results::Loading) {
             self.resume_query();
         } else if self.has_more() {
             // An interrupted PDF retry must skip the candidates already checked.
@@ -261,7 +266,10 @@ impl Discovery {
     }
 
     pub(super) fn followed_subjects(&self) -> Vec<&'static str> {
-        self.tree.followed_codes().collect()
+        self.tree
+            .followed_codes()
+            .filter(|code| self.tree.sources.tracks(code))
+            .collect()
     }
 
     pub(super) fn take_follow_change(&mut self) -> Option<String> {
@@ -313,6 +321,21 @@ impl Discovery {
         let subject = self
             .tree
             .preferred_favorite()
+            .filter(|code| {
+                // Browse shortcuts can use a display code instead of a subscription key.
+                let Some(index) = self.tree.index(code) else {
+                    return false;
+                };
+                let node = self.tree.node(index);
+                node.native_route(code)
+                    .or_else(|| node.route(Feed::Recent))
+                    .is_some_and(|route| self.tree.sources.allows(route.provider()))
+            })
+            .or_else(|| {
+                self.tree
+                    .followed_codes()
+                    .find(|code| self.tree.sources.tracks(code))
+            })
             .or(use_default_subject.then_some(DEFAULT_BROWSE_SUBJECT));
         if let Some(code) = subject
             && self.subject_code() != Some(code)
@@ -668,12 +691,28 @@ impl Discovery {
                     .or_else(|| node.route(Feed::Recent))
                     .expect("selected subjects support Recent")
             }
-            None => Route::global(),
+            None => self.tree.sources.global(),
         }
     }
 
+    pub(super) fn set_sources(&mut self, sources: crate::discovery::Sources) {
+        if self.tree.sources == sources {
+            return;
+        }
+
+        self.tree.set_sources(sources);
+        self.preview.get_mut().hide();
+        // Stars, branches and sort controls also depend on the previous provider.
+        self.hits.get_mut().reset(Rect::default());
+        self.queue_query(matches!(self.results, Results::Failed(_)));
+    }
+
+    fn eligible_route(&self) -> Option<Route> {
+        self.tree.sources.resolve(self.route())
+    }
+
     fn supports_trending(&self) -> bool {
-        matches!(self.route(), Route::Arxiv(Some(_)))
+        matches!(self.eligible_route(), Some(Route::Arxiv(Some(_))))
             && self
                 .active_query
                 .as_ref()
@@ -688,7 +727,11 @@ impl Discovery {
 
         match self.feed {
             Feed::Recent if Query::has_keywords(&self.text) => Some(Feed::BestMatch),
-            Feed::Recent | Feed::BestMatch if self.route().provider().supports(Feed::MostCited) => {
+            Feed::Recent | Feed::BestMatch
+                if self
+                    .eligible_route()
+                    .is_some_and(|route| route.provider().supports(Feed::MostCited)) =>
+            {
                 Some(Feed::MostCited)
             }
             Feed::Recent => None,
@@ -946,23 +989,31 @@ impl Discovery {
     }
 
     fn queue_query(&mut self, retry: bool) {
-        let route = self.route();
-        if !route.provider().supports(self.feed)
+        let route = self.eligible_route();
+        if !matches!(route, Some(Route::Arxiv(Some(_)))) {
+            self.trending = None;
+        }
+        if !route.is_some_and(|route| route.provider().supports(self.feed))
             || (self.feed == Feed::BestMatch && !Query::has_keywords(&self.text))
         {
             self.feed = Feed::Recent;
         }
 
-        let query = Query::for_feed(
-            route,
-            &self.text,
-            self.trending.unwrap_or(self.feed),
-            self.publication_window,
-            OffsetDateTime::now_utc().date(),
-        );
+        let query = route.and_then(|route| {
+            Query::for_feed(
+                route,
+                &self.text,
+                self.trending.unwrap_or(self.feed),
+                self.publication_window,
+                OffsetDateTime::now_utc().date(),
+            )
+        });
 
         let same_selection = match (&self.active_query, &query) {
-            (Some(active), Some(selection)) => active.matches_selection(selection),
+            (Some(active), Some(selection)) => {
+                self.tree.sources.allows(active.route().provider())
+                    && active.matches_selection(selection)
+            }
             (None, None) => true,
             _ => false,
         };
@@ -1037,7 +1088,7 @@ impl Discovery {
             Some(Fetch::Initial) => {
                 if matches!(completion.result, Err(DiscoveryError::Unavailable(_)))
                     && let Some(query) = &mut self.active_query
-                    && query.recover()
+                    && query.recover(self.tree.sources)
                 {
                     let alternate = query.clone();
                     self.request(Some((Fetch::Resume, alternate)));

@@ -332,7 +332,7 @@ impl InboxEvent {
 impl InboxState {
     pub(super) fn visible_at(&self, event: &InboxEvent, today: Date) -> bool {
         if !event.openalex() {
-            return true;
+            return self.sources.allows(crate::discovery::Provider::Arxiv);
         }
 
         event.paper.published_at.is_some()
@@ -468,6 +468,7 @@ pub(super) struct Checks {
     pub pending: VecDeque<Check>,
     pub active: Option<Check>,
     pub saving: Option<Check>,
+    pub committing: bool,
     pub cancel: bool,
     generation: u64,
 }
@@ -480,6 +481,14 @@ impl Checks {
     pub fn retain_current(&mut self, state: &InboxState) {
         self.pending.retain(|check| check.current(state));
         if self
+            .saving
+            .as_ref()
+            .is_some_and(|check| !check.current(state))
+        {
+            self.saving = None;
+        }
+
+        if self
             .active
             .as_ref()
             .is_some_and(|check| !check.current(state))
@@ -491,7 +500,7 @@ impl Checks {
 
     pub fn take(&mut self, state: &InboxState) -> Option<ArrivalRequest> {
         // Wait for the previous commit so overlapping fields skip known PDFs.
-        if self.active.is_some() || self.saving.is_some() {
+        if self.active.is_some() || self.committing {
             return None;
         }
 
@@ -517,7 +526,7 @@ impl Checks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{openalex::inbox::Sample, paper::Paper};
+    use crate::{discovery::Sources, openalex::inbox::Sample, paper::Paper};
 
     const SUBJECT: &str = "field:17";
 
@@ -537,6 +546,27 @@ mod tests {
     fn restart(state: &InboxState) -> InboxState {
         let json = serde_json::to_vec(state).unwrap();
         serde_json::from_slice(&json).unwrap()
+    }
+
+    #[test]
+    fn viewing_arxiv_preserves_unseen_openalex_arrivals_after_restart() {
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        state.follow(SUBJECT, now);
+        let check = Check::new(&state, SUBJECT, now, false).unwrap();
+        let batch = ArrivalBatch {
+            papers: vec![paper(1, now.date())],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(batch), now);
+        assert_eq!(state.unseen_edition_count(), 1);
+
+        state.acknowledge_arrivals(now, Sources::Arxiv);
+        let mut state = restart(&state);
+        assert_eq!(state.unseen_edition_count(), 1);
+
+        state.acknowledge_arrivals(now, Sources::OpenAlex);
+        assert_eq!(restart(&state).unseen_edition_count(), 0);
     }
 
     #[test]

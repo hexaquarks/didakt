@@ -1501,3 +1501,168 @@ fn offline_summary_only_counts_cached_papers_in_the_applied_subjects() {
     assert!(filtered.contains("Offline"), "{filtered}");
     assert!(!filtered.contains("Cached paper"), "{filtered}");
 }
+
+fn toggle_source(workspace: &mut Workspace, name: &str) {
+    press(workspace, KeyCode::Char('x'), KeyModifiers::CONTROL);
+    key(workspace, KeyCode::Char('s'));
+    click_label(workspace, 96, 24, "Paper provider");
+    click_label(workspace, 96, 24, name);
+    click_label(workspace, 96, 24, "Apply");
+}
+
+fn seed_unseen_editions(root: &Path) {
+    subscriptions(root, &["field:17"]);
+    let mut workspace = launch(root);
+    let request = next(&mut workspace);
+    let batch = ArrivalBatch {
+        papers: vec![arrival("W123", "Field survey")],
+        ..ArrivalBatch::default()
+    };
+
+    deliver(&mut workspace, &request, batch);
+    wait(&mut workspace, |app| {
+        render(app, 110, 28).contains("Field survey")
+    });
+    drop(workspace);
+
+    let store = InboxStore::new(&root.join("library"));
+    save_edition_arrival(&store, edition_fixture_date(), "2501.00001");
+    subscriptions(root, &["field:17", "astro-ph.GA"]);
+}
+
+#[test]
+fn early_inbox_visit_does_not_clear_badges_for_a_provider_enabled_later() {
+    for hidden in ["arXiv", "OpenAlex"] {
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path();
+        seed_unseen_editions(root);
+
+        let open = || Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
+        let mut workspace = open();
+
+        // Leave What's New and restore both sources before polling the initial load.
+        toggle_source(&mut workspace, hidden);
+        open_inbox(&mut workspace);
+        click_label(&mut workspace, 110, 28, "Saved papers");
+        toggle_source(&mut workspace, hidden);
+
+        wait(&mut workspace, |app| {
+            render(app, 110, 28).contains("new edition")
+        });
+        drop(workspace);
+
+        let mut reopened = open();
+        wait(&mut reopened, |app| {
+            render(app, 110, 28).contains("1 new edition")
+        });
+
+        toggle_source(&mut reopened, hidden);
+        let sidebar = render(&reopened, 110, 28);
+        assert!(!sidebar.contains("new edition"), "{hidden}: {sidebar}");
+    }
+}
+
+#[test]
+fn rapid_source_switches_cancel_checks_and_keep_subscriptions_across_restart() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    subscriptions(root, &["field:17", "cs.AI"]);
+    let favorites = root.join("library/workspace/discover-favorites.json");
+    let original = fs::read(&favorites).unwrap();
+    let mut workspace = launch(root);
+    let client = workspace.discovery_client().unwrap();
+    let old_native = next_request(&mut workspace);
+    let old_arrival = next(&mut workspace);
+
+    toggle_source(&mut workspace, "[x] arXiv");
+    assert!(workspace.take_inbox_cancellation().is_some());
+    assert!(workspace.take_inbox_request().is_none());
+
+    toggle_source(&mut workspace, "[ ] arXiv");
+    let native = next_request(&mut workspace);
+    assert!(!workspace.finish_inbox_coverage(CoverageCompletion {
+        request: old_native,
+        result: CoverageResult::Complete(vec![sample_paper()]),
+    }));
+
+    toggle_source(&mut workspace, "[x] OpenAlex");
+    assert!(workspace.take_arrival_cancellation());
+    assert!(workspace.take_arrival_request().is_none());
+    assert_eq!(
+        client.submit_arrivals(old_arrival.clone()),
+        Err(DiscoveryError::Failed("OpenAlex is disabled".into()))
+    );
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request: native,
+        result: CoverageResult::Complete(vec![sample_paper()]),
+    }));
+
+    toggle_source(&mut workspace, "[ ] OpenAlex");
+    let fresh = next(&mut workspace);
+    assert!(!workspace.finish_arrivals(ArrivalCompletion {
+        generation: old_arrival.generation,
+        result: Ok(ArrivalBatch::default()),
+    }));
+    deliver(
+        &mut workspace,
+        &fresh,
+        ArrivalBatch {
+            papers: vec![arrival("W1", "Current OpenAlex arrival")],
+            ..ArrivalBatch::default()
+        },
+    );
+    wait(&mut workspace, |app| {
+        render(app, 96, 24).contains("Current OpenAlex arrival")
+    });
+
+    toggle_source(&mut workspace, "[x] OpenAlex");
+    assert!(!render(&workspace, 96, 24).contains("Current OpenAlex arrival"));
+    drop(client);
+    drop(workspace);
+
+    let mut reopened = launch(root);
+    let client = reopened.discovery_client().unwrap();
+    assert_eq!(
+        client.submit_arrivals(old_arrival),
+        Err(DiscoveryError::Failed("OpenAlex is disabled".into()))
+    );
+    key(&mut reopened, KeyCode::Char('r'));
+    next_request(&mut reopened);
+    assert!(reopened.take_arrival_request().is_none());
+    assert!(!render(&reopened, 96, 24).contains("Current OpenAlex arrival"));
+    toggle_source(&mut reopened, "[ ] OpenAlex");
+    assert!(render(&reopened, 96, 24).contains("Current OpenAlex arrival"));
+    assert_eq!(fs::read(favorites).unwrap(), original);
+}
+
+#[test]
+fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
+    for by_mouse in [false, true] {
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path();
+        let mut workspace =
+            Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
+        toggle_source(&mut workspace, "[x] arXiv");
+
+        press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
+        key(&mut workspace, KeyCode::Char('f'));
+        for letter in "cs.AI".chars() {
+            key(&mut workspace, KeyCode::Char(letter));
+        }
+        key(&mut workspace, KeyCode::Enter);
+        if by_mouse {
+            click_label(&mut workspace, 120, 32, "Star");
+        } else {
+            key(&mut workspace, KeyCode::Char('s'));
+        }
+
+        let expected = OpenAlexFilter::Subfield("1702");
+        assert_eq!(next(&mut workspace).filter, expected);
+        assert!(workspace.take_inbox_request().is_none());
+        drop(workspace);
+
+        let mut reopened = launch(root);
+        assert_eq!(next(&mut reopened).filter, expected);
+        assert!(reopened.take_inbox_request().is_none());
+    }
+}

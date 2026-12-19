@@ -291,3 +291,154 @@ fn reopening_a_dual_provider_favorite_keeps_the_star_on_the_loaded_route() {
     let tree = SubjectTree::with_profile(library.path());
     assert_eq!(tree.followed_codes().collect::<Vec<_>>(), ["subfield:1711"]);
 }
+
+#[test]
+fn rapid_switches_reject_late_results_and_restore_only_matching_pages() {
+    use crate::discovery::Sources;
+
+    let mut browse = Discovery::default();
+    browse.open_recent_subject("cs.AI");
+    let original = browse.take_update().unwrap();
+    let papers = parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml")).unwrap();
+    let selected = papers[1].clone();
+    browse.finish(Completion {
+        generation: original.generation,
+        result: Ok(FeedResults::Papers(papers)),
+    });
+    browse.result_cursor = 1;
+
+    browse.set_sources(Sources::OpenAlex);
+    let alternate = browse.take_update().unwrap();
+    assert_eq!(alternate.query.unwrap().route(), OPENALEX_AI);
+    assert!(browse.selected_paper().is_none());
+    assert!(matches!(browse.results, Results::Loading));
+
+    browse.set_sources(Sources::Both);
+    assert_eq!(browse.selected_paper(), Some(&selected));
+    assert!(!browse.finish(outage(alternate.generation)));
+
+    browse.set_sources(Sources::Arxiv);
+    assert_eq!(browse.selected_paper(), Some(&selected));
+    browse.queue_query(true);
+    let retry = browse.take_update().unwrap();
+    assert!(browse.finish(outage(retry.generation)));
+    assert!(browse.take_update().is_none());
+    assert!(matches!(browse.results, Results::Failed(_)));
+}
+
+#[test]
+fn global_search_preserves_keywords_and_clears_unsupported_ranking() {
+    use crate::discovery::Sources;
+
+    let mut browse = Discovery {
+        text: "neural networks".into(),
+        feed: Feed::MostCited,
+        ..Discovery::default()
+    };
+    browse.queue_query(false);
+    let first = browse.take_update().unwrap();
+    let origin = browse.origin();
+
+    browse.set_sources(Sources::Arxiv);
+    let replacement = browse.take_update().unwrap().query.unwrap();
+    assert_eq!(replacement.route(), Route::Arxiv(None));
+    assert_eq!(replacement.terms, first.query.unwrap().terms);
+    assert_eq!(replacement.feed, Feed::Recent);
+    assert_eq!(replacement.start, 0);
+    assert!(!browse.finish(outage(first.generation)));
+
+    browse.restore(origin);
+    let restored = browse.take_update().unwrap().query.unwrap();
+    assert_eq!(restored.route(), Route::Arxiv(None));
+    browse.set_sources(Sources::Both);
+    let enabled = browse.take_update().unwrap().query.unwrap();
+    assert_eq!(enabled.route(), Route::global());
+}
+
+#[test]
+fn unavailable_subject_stays_scoped_until_its_source_returns() {
+    use crate::discovery::Sources;
+
+    let mut browse = Discovery::default();
+    browse.open_recent_subject("field:17");
+    let first = browse.take_update().unwrap();
+    browse.set_sources(Sources::Arxiv);
+    assert!(browse.take_update().unwrap().query.is_none());
+    assert!(matches!(browse.results, Results::Idle));
+    assert!(!browse.finish(outage(first.generation)));
+
+    browse.set_sources(Sources::Both);
+    let restored = browse.take_update().unwrap();
+    assert_eq!(restored.query, first.query);
+}
+
+#[test]
+fn enabled_native_search_works_before_and_after_changing_sources() {
+    use crate::discovery::Sources;
+
+    for search_first in [false, true] {
+        let mut browse = Discovery {
+            pane: Pane::Categories,
+            ..Discovery::default()
+        };
+        let key = "subfield:1708";
+        let hardware = browse.tree.index(key).unwrap();
+
+        if search_first {
+            browse.tree.set_filter(key.into());
+        }
+        browse.set_sources(Sources::OpenAlex);
+        if !search_first {
+            browse.tree.set_filter(key.into());
+        }
+
+        assert_eq!(browse.tree.cursor.unwrap().index, hardware);
+        browse.handle_picker_key(KeyCode::Enter);
+        let query = browse.take_update().unwrap().query.unwrap();
+        assert_eq!(
+            query.route(),
+            Route::OpenAlex(Some(OpenAlexFilter::Subfield("1708")))
+        );
+
+        browse.tree.native_route = None;
+        browse.tree.reveal_subject(hardware);
+        browse.tree.set_filter(String::new());
+        assert!(
+            !browse
+                .tree
+                .visible("")
+                .iter()
+                .any(|row| row.index == hardware)
+        );
+    }
+}
+
+#[test]
+fn disabling_the_fallback_invalidates_its_results_and_mouse_targets() {
+    use crate::discovery::Sources;
+
+    let mut browse = Discovery::default();
+    browse.open_recent_subject("cs.AI");
+    let request = browse.take_update().unwrap();
+    assert!(browse.finish(outage(request.generation)));
+    let fallback = browse.take_update().unwrap();
+    assert_eq!(fallback.query.unwrap().route(), OPENALEX_AI);
+
+    let hits = browse.hits.get_mut();
+    let area = Rect::new(1, 1, 3, 1);
+    hits.subject_rows.push(browse.tree.cursor.unwrap());
+    hits.stars.push((area, 0));
+    hits.papers.feed = area;
+    hits.papers.sort_enabled = true;
+
+    browse.set_sources(Sources::Arxiv);
+    let resumed = browse.take_update().unwrap();
+    assert_eq!(resumed.query.unwrap().route(), ARXIV_AI);
+    assert!(!browse.finish(outage(fallback.generation)));
+    assert!(matches!(browse.results, Results::Loading));
+
+    let hits = browse.hits.get_mut();
+    assert!(hits.stars.is_empty());
+    assert!(hits.subject_rows.is_empty());
+    assert!(!hits.papers.sort_enabled);
+}

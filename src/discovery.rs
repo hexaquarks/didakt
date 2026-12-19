@@ -1,4 +1,7 @@
 mod query;
+mod sources;
+
+pub(crate) use sources::Sources;
 
 use std::io;
 
@@ -121,6 +124,7 @@ pub enum FeedResults {
 }
 
 pub struct Client {
+    sources: std::cell::Cell<Sources>,
     arxiv: arxiv::Client,
     openalex: Option<openalex::Client>,
 }
@@ -128,9 +132,22 @@ pub struct Client {
 impl Client {
     pub(crate) fn start(cache: Option<PdfCache>) -> io::Result<Self> {
         Ok(Self {
+            sources: std::cell::Cell::default(),
             arxiv: arxiv::Client::start()?,
             openalex: cache.map(openalex::Client::start).transpose()?,
         })
+    }
+
+    pub(crate) fn set_sources(&self, sources: Sources) {
+        self.sources.set(sources);
+        self.arxiv.set_enabled(sources.allows(Provider::Arxiv));
+
+        if !sources.allows(Provider::OpenAlex)
+            && let Some(client) = &self.openalex
+        {
+            client.cancel();
+            client.cancel_arrivals();
+        }
     }
 
     // Inbox coverage shares the arXiv request queue and its rate limit.
@@ -139,6 +156,10 @@ impl Client {
     }
 
     pub fn submit_arrivals(&self, request: ArrivalRequest) -> Result<(), DiscoveryError> {
+        if !self.sources.get().allows(Provider::OpenAlex) {
+            return Err("OpenAlex is disabled".into());
+        }
+
         self.openalex
             .as_ref()
             .ok_or("OpenAlex requires a PDF cache")?
@@ -172,6 +193,13 @@ impl Client {
         };
 
         let provider = request.query.as_ref().map(|query| query.route().provider());
+        if provider.is_some_and(|provider| !self.sources.get().allows(provider)) {
+            return Err(Completion {
+                generation,
+                result: Err("Paper source is disabled".into()),
+            });
+        }
+
         if provider == Some(Provider::OpenAlex) {
             // Cancel queued work without waiting for the legacy API rate limit.
             let _ = self.arxiv.submit(Request {

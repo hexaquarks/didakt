@@ -3,7 +3,7 @@ use std::{borrow::Cow, collections::HashSet, path::Path};
 use crossterm::event::KeyCode;
 
 use crate::{
-    discovery::{Feed, Route},
+    discovery::{Feed, Route, Sources},
     taxonomy::{BrowseNode, BrowseTree, Taxonomy},
 };
 
@@ -43,6 +43,8 @@ impl SubjectRow {
 }
 
 pub(super) struct SubjectTree {
+    pub(super) sources: Sources,
+    branches: HashSet<usize>,
     taxonomy: &'static BrowseTree,
     pub(super) native_route: Option<Route>,
     expanded: HashSet<usize>,
@@ -69,6 +71,8 @@ impl Default for SubjectTree {
 
         Self {
             taxonomy,
+            sources: Sources::Both,
+            branches: HashSet::new(),
             native_route: None,
             expanded: HashSet::new(),
             favorites: Favorites::default(),
@@ -135,7 +139,47 @@ impl SubjectTree {
         self.taxonomy.index(key)
     }
 
+    pub(super) fn set_sources(&mut self, sources: Sources) {
+        self.sources = sources;
+        self.branches.clear();
+
+        // Only the unfiltered hierarchy is stable across searches. Exact aliases
+        // can address a different provider on the same row.
+        if sources != Sources::Both {
+            for index in self.taxonomy.tree_indices() {
+                let route = self.node(index).route(Feed::Recent);
+                if route.and_then(|route| sources.resolve(route)).is_some() {
+                    self.branches.extend(self.taxonomy.ancestors(index));
+                }
+            }
+        }
+
+        let visible = self.visible(&self.filter);
+        if self.cursor.is_none_or(|index| !visible.contains(&index)) {
+            self.cursor = visible.first().copied();
+        }
+    }
+
+    pub(super) fn available_route(&self, row: SubjectRow) -> Option<Route> {
+        self.available_route_for_filter(row, &self.filter)
+    }
+
+    pub(super) fn available_route_for_filter(
+        &self,
+        row: SubjectRow,
+        filter: &str,
+    ) -> Option<Route> {
+        let route = self
+            .route_for_filter(row, filter)
+            .or_else(|| self.node(row.index).route(Feed::Recent))?;
+        self.sources.resolve(route)
+    }
+
     pub(super) fn has_children(&self, index: usize) -> bool {
+        if self.sources != Sources::Both {
+            return self.branches.contains(&index);
+        }
+
         self.taxonomy.has_children(index)
     }
 
@@ -153,15 +197,30 @@ impl SubjectTree {
 
     pub(super) fn visible(&self, filter: &str) -> Vec<SubjectRow> {
         if self.list == CategoryList::All {
-            return self
-                .taxonomy
-                .visible(&self.expanded, filter)
-                .into_iter()
-                .map(SubjectRow::catalog)
-                .collect();
+            let mut rows = self.taxonomy.visible(&self.expanded, filter);
+            if self.sources != Sources::Both {
+                rows.retain(|&index| {
+                    self.branches.contains(&index)
+                        || self
+                            .available_route_for_filter(SubjectRow::catalog(index), filter)
+                            .is_some()
+                });
+            }
+
+            return rows.into_iter().map(SubjectRow::catalog).collect();
         }
 
-        self.favorite_rows(filter)
+        let mut rows = self.favorite_rows(filter);
+        if self.sources != Sources::Both {
+            // A paused subscription must not appear as a second copy of its equivalent.
+            rows.retain(|&row| {
+                row.favorite
+                    .is_none_or(|route| self.sources.allows(route.provider()))
+                    && self.is_favorite_for_filter(row, filter)
+            });
+        }
+
+        rows
     }
 
     fn favorite_rows(&self, filter: &str) -> Vec<SubjectRow> {
@@ -179,17 +238,15 @@ impl SubjectTree {
             }
 
             let node = self.node(index);
-            // Exact searches also let a user follow an unsaved sibling.
-            if let Some(route) = node.native_route(&term) {
-                rows.push(SubjectRow {
-                    index,
-                    favorite: Some(route),
-                });
-            } else if node.matches_display_code(&term) {
-                rows.push(SubjectRow {
-                    index,
-                    favorite: node.route(Feed::Recent),
-                });
+            // Resolve an exact alias as it would appear in the full catalog.
+            if node.native_route(&term).is_some() || node.matches_display_code(&term) {
+                let row = SubjectRow::catalog(index);
+                if let Some(route) = self.available_route_for_filter(row, filter) {
+                    rows.push(SubjectRow {
+                        index,
+                        favorite: Some(route),
+                    });
+                }
             } else {
                 let followed = node.subscription_keys().filter(|key| self.follows(key));
                 let mut routes = followed.filter_map(|key| node.native_route(key)).peekable();
@@ -291,9 +348,12 @@ impl SubjectTree {
     }
 
     pub(super) fn is_favorite_for_filter(&self, row: SubjectRow, filter: &str) -> bool {
-        let index = row.index;
-        let route = self.route_for_filter(row, filter);
-        self.favorites.starred(self.star_for_route(index, route))
+        let Some(route) = self.available_route_for_filter(row, filter) else {
+            return false;
+        };
+
+        let star = self.star_for_route(row.index, Some(route));
+        self.favorites.starred(star)
     }
 
     fn saved_scope(&self, key: &str) -> bool {
@@ -335,9 +395,7 @@ impl SubjectTree {
         if list == CategoryList::Favorites {
             self.all_cursor = self.cursor;
             self.cursor = self.cursor.map(|row| {
-                let favorite = self
-                    .requested_route(row)
-                    .or_else(|| self.node(row.index).route(Feed::Recent));
+                let favorite = self.available_route(row);
                 SubjectRow {
                     index: row.index,
                     favorite,
@@ -355,7 +413,11 @@ impl SubjectTree {
     }
 
     pub(super) fn toggle_favorite(&mut self, row: SubjectRow) {
-        let star = self.star_for_route(row.index, self.requested_route(row));
+        let Some(route) = self.available_route(row) else {
+            return;
+        };
+
+        let star = self.star_for_route(row.index, Some(route));
         self.update_favorites(|favorites| favorites.toggle(star));
     }
 
@@ -476,7 +538,7 @@ impl SubjectTree {
             KeyCode::Enter => {
                 let row = self.cursor?;
                 let index = row.index;
-                if self.node(index).route(Feed::Recent).is_some() {
+                if self.available_route(row).is_some() {
                     return Some(row);
                 }
 
@@ -555,6 +617,54 @@ mod tests {
             tree.toggle_favorite(index);
         }
         assert_eq!(tree.followed_codes().count(), 0);
+    }
+
+    #[test]
+    fn starring_an_equivalent_route_preserves_the_paused_subscription() {
+        let mut tree = SubjectTree::default();
+        tree.set_filter("cs.AI".into());
+        let index = tree.cursor.unwrap();
+        tree.toggle_favorite(index);
+        assert_eq!(tree.take_follow_change().as_deref(), Some("cs.AI"));
+
+        tree.set_sources(Sources::OpenAlex);
+        assert!(!tree.is_favorite(index));
+        tree.toggle_favorite(index);
+        assert!(tree.is_favorite(index));
+        assert_eq!(tree.take_follow_change().as_deref(), Some("subfield:1702"));
+
+        tree.show_list(CategoryList::Favorites);
+        for filter in ["", "cs.AI", "artificial intelligence"] {
+            let rows = tree.visible(filter);
+            assert_eq!(rows.len(), 1, "{filter}");
+            assert_eq!(rows[0].favorite, tree.available_route(index));
+        }
+
+        tree.set_sources(Sources::Both);
+        assert_eq!(tree.visible("").len(), 2);
+        assert!(tree.follows("cs.AI"));
+        assert!(tree.follows("subfield:1702"));
+    }
+
+    #[test]
+    fn filtering_favorites_keeps_distinct_aliases_with_one_provider_enabled() {
+        let mut tree = SubjectTree::default();
+        tree.set_sources(Sources::Arxiv);
+        tree.set_filter("stat.ML".into());
+        let learning = tree.cursor.unwrap();
+        tree.toggle_favorite(learning);
+        tree.show_list(CategoryList::Favorites);
+
+        for (key, starred) in [("cs.LG", false), ("stat.ML", true)] {
+            let preview = tree.visible(key);
+            tree.set_filter(key.into());
+            assert_eq!(preview.first().copied(), tree.cursor);
+            assert_eq!(tree.cursor.is_some(), starred);
+        }
+
+        let row = tree.cursor.unwrap();
+        assert_eq!(row.index, learning.index);
+        assert_eq!(row.favorite, Some(Route::Arxiv(Some("stat.ML"))));
     }
 
     #[test]

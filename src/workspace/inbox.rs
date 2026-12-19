@@ -20,6 +20,15 @@ use crate::{
 
 #[derive(Default, Deserialize, Serialize)]
 pub struct InboxState {
+    // Only the UI projects the store. The worker always edits the complete profile.
+    #[serde(skip)]
+    sources: crate::discovery::Sources,
+    #[serde(skip)]
+    paused: BTreeMap<String, Follow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    viewed_arxiv: Option<OffsetDateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    viewed_openalex: Option<OffsetDateTime>,
     follows: BTreeMap<String, Follow>,
     events: BTreeMap<String, InboxEvent>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
@@ -190,6 +199,17 @@ impl InboxState {
         true
     }
 
+    fn project(&mut self, sources: crate::discovery::Sources) {
+        self.sources = sources;
+        self.follows.append(&mut self.paused);
+        if sources != crate::discovery::Sources::Both {
+            self.paused = self
+                .follows
+                .extract_if(.., |code, _| !sources.tracks(code))
+                .collect();
+        }
+    }
+
     pub(super) fn unseen_edition_count(&self) -> usize {
         let today = OffsetDateTime::now_utc().date();
         self.events
@@ -201,9 +221,14 @@ impl InboxState {
     }
 
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
+        let viewed = if event.openalex() {
+            self.viewed_openalex
+        } else {
+            self.viewed_arxiv
+        };
         self.visible_at(event, today)
-            && self
-                .last_viewed_arrival
+            && viewed
+                .max(self.last_viewed_arrival)
                 .is_none_or(|checkpoint| event.observed_at > checkpoint)
     }
 
@@ -216,8 +241,18 @@ impl InboxState {
             .max()
     }
 
-    fn acknowledge_arrivals(&mut self, through: OffsetDateTime) {
-        self.last_viewed_arrival = self.last_viewed_arrival.max(Some(through));
+    fn acknowledge_arrivals(
+        &mut self,
+        through: OffsetDateTime,
+        sources: crate::discovery::Sources,
+    ) {
+        use crate::discovery::Sources;
+        let checkpoint = match sources {
+            Sources::Both => &mut self.last_viewed_arrival,
+            Sources::OpenAlex => &mut self.viewed_openalex,
+            Sources::Arxiv => &mut self.viewed_arxiv,
+        };
+        *checkpoint = (*checkpoint).max(Some(through));
     }
 
     fn is_current(&self, request: &CoverageRequest) -> bool {
@@ -244,6 +279,7 @@ impl InboxState {
         }
 
         Some(CoverageRequest {
+            check_id: Uuid::new_v4(),
             subject: subject.to_owned(),
             follow_id: follow.id,
             followed_at: follow.followed_at,

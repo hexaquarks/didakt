@@ -139,12 +139,12 @@ impl Query {
         self.alternate.unwrap_or(self.primary)
     }
 
-    pub(crate) fn recover(&mut self) -> bool {
+    pub(crate) fn recover(&mut self, sources: super::Sources) -> bool {
         if self.start != 0 || self.alternate.is_some() {
             return false;
         }
 
-        self.alternate = crate::catalog::Catalog::bundled().alternate(self.primary, self.feed);
+        self.alternate = sources.alternate(self.primary, self.feed);
         self.alternate.is_some()
     }
 

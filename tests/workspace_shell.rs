@@ -897,6 +897,71 @@ fn editor_settings_apply_to_one_profile_and_survive_reopening() {
 }
 
 #[test]
+fn settings_keep_the_same_frame_across_all_sections() {
+    let corners = |screen: &Buffer| (label_location(screen, "╭"), label_location(screen, "╯"));
+
+    for (width, height) in [(COLUMNS, ROWS), (80, 24), (58, 18), (54, 11), (36, 7)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+        let editor = draw(&workspace, width, height);
+
+        press(&mut workspace, KeyCode::Down);
+        let providers = draw(&workspace, width, height);
+        assert!(text(&providers).contains("OpenAlex"));
+        assert_eq!(corners(&providers), corners(&editor));
+
+        for label in ["Editor", "Keybindings", "Cancel", "Apply"] {
+            assert_eq!(
+                label_location(&providers, label),
+                label_location(&editor, label)
+            );
+        }
+
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Enter);
+        let bindings = draw(&workspace, width, height);
+        assert_eq!(corners(&bindings), corners(&editor));
+        assert!(!text(&bindings).contains("Paper provider"));
+
+        press(&mut workspace, KeyCode::Esc);
+        press(&mut workspace, KeyCode::Up);
+        press(&mut workspace, KeyCode::Up);
+        assert_eq!(draw(&workspace, width, height), editor);
+    }
+}
+
+#[test]
+fn short_settings_keep_editor_choices_separate_and_source_details_reachable() {
+    for (width, height) in [(36, 6), (36, 7), (54, 11), (58, 12)] {
+        let mut workspace = Workspace::default();
+        workspace.update_inbox_quota(didakt::discovery::OpenAlexQuota {
+            remaining: 824,
+            ..Default::default()
+        });
+
+        prefix(&mut workspace, 's');
+        let editor = draw(&workspace, width, height);
+        assert!(label_location(&editor, "Vim").1 < label_location(&editor, "Apply").1);
+
+        click_label(&mut workspace, &editor, "Vim");
+        let staged = draw(&workspace, width, height);
+        assert!(text(&staged).contains("[Vim]"));
+        click_label(&mut workspace, &staged, "Paper provider");
+        press(&mut workspace, KeyCode::Right);
+
+        let mut screen = text(&draw(&workspace, width, height));
+        for _ in 0..8 {
+            if screen.contains("824 / 1,000") {
+                break;
+            }
+            press(&mut workspace, KeyCode::PageDown);
+            screen = text(&draw(&workspace, width, height));
+        }
+        assert!(screen.contains("824 / 1,000"), "{width}x{height}\n{screen}");
+    }
+}
+
+#[test]
 fn compact_settings_support_mouse_apply_and_searchable_keybindings() {
     let mut workspace = Workspace::default();
     let before = draw(&workspace, COMPACT_COLUMNS, 12);
@@ -905,9 +970,8 @@ fn compact_settings_support_mouse_apply_and_searchable_keybindings() {
     let settings = draw(&workspace, COMPACT_COLUMNS, 12);
     assert!(text(&settings).contains("Input mode"));
     let (_, baseline) = label_location(&settings, "Apply");
-    for action in ["Cancel", "Keybindings"] {
-        assert_eq!(label_location(&settings, action).1, baseline);
-    }
+    assert_eq!(label_location(&settings, "Cancel").1, baseline);
+    assert!(label_location(&settings, "Keybindings").1 < baseline);
 
     click_label(&mut workspace, &settings, "Vim");
 
@@ -1661,4 +1725,175 @@ fn sidebar_focus_moves_without_activating_another_saved_destination() {
     assert_eq!(moved[active].bg, didakt::theme::SELECTION);
     assert_eq!(moved[queue].bg, didakt::theme::SELECTION);
     assert!(text(&moved).contains("No saved papers"));
+}
+
+#[test]
+fn paper_sources_distinguish_unknown_and_zero_and_require_one_provider() {
+    for (width, height) in [(COLUMNS, ROWS), (58, 18), (58, 12)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Right);
+
+        let unknown = text(&draw(&workspace, width, height));
+        assert!(unknown.contains("Daily credits"), "{unknown}");
+        assert!(unknown.contains("Unavailable"), "{unknown}");
+
+        let quota = didakt::discovery::OpenAlexQuota {
+            remaining: 0,
+            estimated: false,
+            cost: Some(0),
+            reset_in: Duration::from_secs(3661),
+            ..Default::default()
+        };
+        assert!(workspace.update_inbox_quota(quota));
+        let reported = text(&draw(&workspace, width, height));
+        assert!(reported.contains("Daily credits"));
+        assert!(reported.contains("0 / 1,000"), "{reported}");
+        for detail in [
+            "(estimated)",
+            "Resets in",
+            "Last request",
+            "Rate limit",
+            "~1 credit",
+            "~10 credits",
+        ] {
+            assert!(!reported.contains(detail), "{reported}");
+        }
+
+        let next_tick = didakt::discovery::OpenAlexQuota {
+            cost: Some(1),
+            reset_in: Duration::from_secs(3660),
+            ..quota
+        };
+        assert!(!workspace.update_inbox_quota(next_tick));
+
+        let new_limit = didakt::discovery::OpenAlexQuota {
+            limit: 2000,
+            ..next_tick
+        };
+        assert!(workspace.update_inbox_quota(new_limit));
+        assert!(text(&draw(&workspace, width, height)).contains("0 / 2,000"));
+
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Enter);
+        let blocked = text(&draw(&workspace, width, height));
+        assert!(blocked.contains("Keep one provider enabled"), "{blocked}");
+        assert!(blocked.contains("[x] arXiv"));
+        assert!(blocked.contains("[ ] OpenAlex"));
+
+        press(&mut workspace, KeyCode::Esc);
+        prefix(&mut workspace, 's');
+        press(&mut workspace, KeyCode::Down);
+        assert!(text(&draw(&workspace, width, height)).contains("[x] OpenAlex"));
+    }
+}
+
+#[test]
+fn tab_navigation_keeps_provider_changes_in_the_dialog_until_apply() {
+    use didakt::discovery::{DiscoveryError, Query, Request, Route};
+
+    // Without a PDF cache even an enabled OpenAlex route cannot reach the network.
+    let mut workspace = Workspace::default();
+    let client = workspace.discovery_client().unwrap();
+    let search = Request {
+        generation: 1,
+        query: Query::new(Route::global(), "botany"),
+    };
+
+    let search_error = || {
+        let rejected = client.submit(search.clone()).unwrap_err();
+        rejected.result.unwrap_err()
+    };
+    let initial_error = search_error();
+    assert!(matches!(initial_error, DiscoveryError::Unavailable(_)));
+
+    for apply in [false, true] {
+        prefix(&mut workspace, 's');
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::BackTab);
+        press(&mut workspace, KeyCode::Char(' '));
+
+        let draft = text(&draw(&workspace, COMPACT_COLUMNS, 18));
+        assert!(draft.contains("[ ] OpenAlex"), "{draft}");
+        assert!(draft.contains("[x] arXiv"), "{draft}");
+        assert_eq!(search_error(), initial_error);
+
+        press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Tab);
+        if apply {
+            press(&mut workspace, KeyCode::Tab);
+        }
+        press(&mut workspace, KeyCode::Enter);
+        assert!(!text(&draw(&workspace, COMPACT_COLUMNS, 18)).contains("Paper provider"));
+    }
+
+    let active = workspace.discovery_client().unwrap();
+    assert!(std::rc::Rc::ptr_eq(&client, &active));
+    assert_eq!(
+        search_error(),
+        DiscoveryError::Failed("Paper source is disabled".into())
+    );
+}
+
+#[test]
+fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_meter() {
+    for (width, height) in [(COLUMNS, ROWS), (80, 24), (58, 18)] {
+        let mut workspace = Workspace::default();
+        workspace.update_inbox_quota(didakt::discovery::OpenAlexQuota {
+            remaining: 824,
+            estimated: true,
+            ..Default::default()
+        });
+
+        prefix(&mut workspace, 's');
+        let editor = draw(&workspace, width, height);
+        let (input, top) = label_location(&editor, "Input mode");
+        let (menu, _) = label_location(&editor, "Paper provider");
+        let divider = (menu..input)
+            .find(|&x| editor[(x, top)].symbol() == "│")
+            .expect("Settings has a sidebar divider");
+
+        click_label(&mut workspace, &editor, "Paper provider");
+        let providers = draw(&workspace, width, height);
+        let (_, first) = label_location(&providers, "Editor");
+        let (_, last) = label_location(&providers, "Apply");
+        for row in first..=last {
+            assert_eq!(providers[(divider, row)].symbol(), "│");
+        }
+
+        let (left, alex) = label_location(&providers, "[x] OpenAlex");
+        let (second, arxiv) = label_location(&providers, "[x] arXiv");
+        assert!(left > divider && left == second);
+        assert!(alex < arxiv && arxiv < last);
+        let (meter, title) = label_location(&providers, "Daily credits (estimated)");
+        let (balance, bar) = label_location(&providers, "824 / 1,000");
+        assert_eq!(bar, title + 1);
+        assert_eq!(providers[(meter, bar)].bg, theme::READING_FILL);
+        assert_eq!(providers[(balance - 3, bar)].bg, theme::READING_TRACK);
+        let details = text(&providers);
+        for fact in [
+            "Papers across all fields",
+            "Science and math preprints",
+            "3 seconds",
+        ] {
+            assert!(details.contains(fact), "{details}");
+        }
+        assert!(!details.contains("connection"));
+        assert!(!details.contains("500 per"));
+
+        click_label(&mut workspace, &providers, "[x] arXiv");
+        let paused = draw(&workspace, width, height);
+        assert_eq!(label_location(&paused, "[ ] arXiv"), (second, arxiv));
+        assert!(text(&paused).contains("Science and math preprints"));
+        assert!(text(&paused).contains("Disabled"));
+        press(&mut workspace, KeyCode::Up);
+        press(&mut workspace, KeyCode::Enter);
+        let guard = draw(&workspace, width, height);
+        assert!(text(&guard).contains("Keep one provider enabled"));
+        assert_eq!(guard[(divider, last)].symbol(), "│");
+    }
 }
