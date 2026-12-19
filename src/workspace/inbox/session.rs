@@ -37,7 +37,7 @@ pub(in crate::workspace) struct Inbox {
     filtered_before_load: bool,
     // Keep the saved subset intact when its sources are temporarily hidden.
     selected_subjects: Option<BTreeSet<String>>,
-    acknowledge_after_load: bool,
+    acknowledge_after_load: Option<Sources>,
     // The storage worker replies in submission order.
     refresh_pending: VecDeque<Refresh>,
     imported: BTreeSet<String>,
@@ -226,7 +226,7 @@ impl Inbox {
 
     pub fn acknowledge_visible_arrivals(&mut self) {
         if self.loading {
-            self.acknowledge_after_load = true;
+            self.acknowledge_after_load = Some(self.state.sources);
             return;
         }
 
@@ -401,9 +401,18 @@ impl Inbox {
         }
     }
 
-    fn start_with_state(&mut self, state: InboxState) {
+    fn start_with_state(&mut self, mut state: InboxState) {
         if !self.filtered_before_load {
             self.selected_subjects.clone_from(&state.subject_filter);
+        }
+
+        // The user may have left What's New and enabled another provider during startup.
+        // Acknowledge only the visit's editions before restoring the current Settings view.
+        if let Some(visited) = self.acknowledge_after_load.take() {
+            state.project(visited);
+            if let Some(through) = state.latest_unseen_arrival() {
+                self.submit_edit(Edit::AcknowledgeArrivals(through, visited));
+            }
         }
 
         self.replace_state(state);
@@ -411,10 +420,6 @@ impl Inbox {
             && let Some(picker) = &mut self.view.picker
         {
             picker.restore_subjects(self.view.subjects.as_ref());
-        }
-
-        if std::mem::take(&mut self.acknowledge_after_load) {
-            self.acknowledge_visible_arrivals();
         }
 
         let pending: Vec<_> = self
@@ -458,6 +463,16 @@ impl Inbox {
     }
 
     pub(in crate::workspace) fn set_sources(&mut self, sources: Sources) {
+        // Disabling a provider can narrow a pending visit. Only a new visit can expand it.
+        if let Some(visited) = self.acknowledge_after_load {
+            self.acknowledge_after_load = match (visited, sources) {
+                (Sources::Both, _) => Some(sources),
+                (_, Sources::Both) => Some(visited),
+                _ if visited == sources => Some(visited),
+                _ => None,
+            };
+        }
+
         let mut state = std::mem::take(&mut self.state);
         state.project(sources);
         self.view.picker = None;
@@ -1203,6 +1218,24 @@ mod tests {
         state.follow("hep-ex", OffsetDateTime::now_utc());
         state.subject_filter = Some(BTreeSet::from(["cs.AI".into()]));
         state
+    }
+
+    #[test]
+    fn only_another_visit_can_expand_a_pending_badge_acknowledgment() {
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        inbox.acknowledge_visible_arrivals();
+
+        inbox.set_sources(Sources::Arxiv);
+        inbox.set_sources(Sources::Arxiv);
+        assert_eq!(inbox.acknowledge_after_load, Some(Sources::Arxiv));
+
+        inbox.set_sources(Sources::OpenAlex);
+        inbox.set_sources(Sources::Both);
+        assert_eq!(inbox.acknowledge_after_load, None);
+
+        inbox.acknowledge_visible_arrivals();
+        assert_eq!(inbox.acknowledge_after_load, Some(Sources::Both));
     }
 
     #[test]

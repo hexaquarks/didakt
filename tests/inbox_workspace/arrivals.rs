@@ -1498,6 +1498,58 @@ fn toggle_source(workspace: &mut Workspace, name: &str) {
     click_label(workspace, 96, 24, "Apply");
 }
 
+fn seed_unseen_editions(root: &Path) {
+    subscriptions(root, &["field:17"]);
+    let mut workspace = launch(root);
+    let request = next(&mut workspace);
+    let batch = ArrivalBatch {
+        papers: vec![arrival("W123", "Field survey")],
+        ..ArrivalBatch::default()
+    };
+
+    deliver(&mut workspace, &request, batch);
+    wait(&mut workspace, |app| {
+        render(app, 110, 28).contains("Field survey")
+    });
+    drop(workspace);
+
+    let store = InboxStore::new(&root.join("library"));
+    save_edition_arrival(&store, edition_fixture_date(), "2501.00001");
+    subscriptions(root, &["field:17", "astro-ph.GA"]);
+}
+
+#[test]
+fn early_inbox_visit_does_not_clear_badges_for_a_provider_enabled_later() {
+    for hidden in ["arXiv", "OpenAlex"] {
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path();
+        seed_unseen_editions(root);
+
+        let open = || Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
+        let mut workspace = open();
+
+        // Leave What's New and restore both sources before polling the initial load.
+        toggle_source(&mut workspace, hidden);
+        open_inbox(&mut workspace);
+        click_label(&mut workspace, 110, 28, "Saved papers");
+        toggle_source(&mut workspace, hidden);
+
+        wait(&mut workspace, |app| {
+            render(app, 110, 28).contains("new edition")
+        });
+        drop(workspace);
+
+        let mut reopened = open();
+        wait(&mut reopened, |app| {
+            render(app, 110, 28).contains("1 new edition")
+        });
+
+        toggle_source(&mut reopened, hidden);
+        let sidebar = render(&reopened, 110, 28);
+        assert!(!sidebar.contains("new edition"), "{hidden}: {sidebar}");
+    }
+}
+
 #[test]
 fn rapid_source_switches_cancel_checks_and_keep_subscriptions_across_restart() {
     let profile = tempfile::tempdir().unwrap();
