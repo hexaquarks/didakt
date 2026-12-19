@@ -512,19 +512,50 @@ fn enlarging_the_reader_under_a_dialog_reveals_the_next_page() {
     );
     assert_eq!(graphics.displayed.as_ref().unwrap().slices.len(), 1);
 
+    // The next page was preloaded for scrolling, but a turn to page three
+    // hasn't reached the screen yet when the dialog opens.
+    let layout = graphics.layout.as_ref().unwrap();
+    let neighbor = layout.key(2).unwrap();
+    graphics.staged_upload = Some(super::StagedUpload {
+        key: neighbor,
+        required: false,
+        start_at: Instant::now(),
+    });
+    let pending = ReadingPosition {
+        page: 3,
+        ..ReadingPosition::default()
+    };
+
     graphics.set_occluded(true);
-    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, pending);
+
+    let displayed = graphics.displayed.as_ref().unwrap();
+    assert_eq!(displayed.size, VIEWPORT.as_size());
+    assert_eq!(displayed.slices.len(), 2);
+    assert_eq!(displayed.slices[0].key.page, 1);
+    assert_eq!(displayed.slices[1].key, neighbor);
 
     let bottom = (VIEWPORT.width / 2, VIEWPORT.height - 1);
     let backdrop = &terminal.backend().buffer()[bottom];
     assert!(backdrop.symbol().starts_with(PLACEHOLDER));
-    let dimmed_color = backdrop.fg;
 
     graphics.set_occluded(false);
-    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
-    let restored = &terminal.backend().buffer()[bottom];
-    assert!(restored.symbol().starts_with(PLACEHOLDER));
-    assert_ne!(restored.fg, dimmed_color);
+    let wider = Rect::new(0, 0, VIEWPORT.width + 1, VIEWPORT.height);
+    graphics.update_layout(wider, &pdf.document, position.page);
+    let cold = graphics.layout.as_ref().unwrap().viewport(position);
+    assert_eq!(cold.slices.len(), 2);
+    assert!(!graphics.can_present(&cold));
+    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.prepared.contains(&neighbor));
+
+    settle_viewport(
+        &mut terminal,
+        &mut graphics,
+        &pdf.document,
+        VIEWPORT,
+        pending,
+    );
+    assert_eq!(graphics.displayed_position().unwrap().page, pending.page);
 }
 
 #[test]

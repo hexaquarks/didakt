@@ -500,6 +500,15 @@ impl PageGraphics {
             self.zoom_preview_until = None;
             if ready {
                 self.stage_approaching_page(&desired);
+
+                // A resize under a dialog can reveal a staged neighbor. Once
+                // visible, it must use normal recovery even after dismissal.
+                if let Some(upload) = &self.staged_upload
+                    && desired.slices.iter().any(|slice| slice.key == upload.key)
+                {
+                    self.staged_upload = None;
+                }
+
                 self.displayed = Some(desired);
             }
         }
@@ -657,16 +666,16 @@ impl PageGraphics {
 
         // During a seam scroll, keep the already visible pages in place while
         // tmux forwards the new bitmap and checks for discarded output.
-        let same_size = self
-            .displayed
-            .as_ref()
-            .is_some_and(|displayed| displayed.size == desired.size);
-        if same_size
+        if let Some(displayed) = &self.displayed
+            && displayed.size == desired.size
             && desired.slices.len() > 1
             && let Some(incoming) = desired.slices.iter().find(|slice| {
-                self.prepared
-                    .peek(&slice.key)
-                    .is_some_and(PreparedPage::needs_staged_upload)
+                let already_visible = displayed.slices.iter().any(|page| page.key == slice.key);
+                !already_visible
+                    && self
+                        .prepared
+                        .peek(&slice.key)
+                        .is_some_and(PreparedPage::needs_staged_upload)
             })
         {
             self.staged_upload = Some(StagedUpload {
