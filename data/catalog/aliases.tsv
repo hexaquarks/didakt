@@ -66,3 +66,6 @@ econ.GEEF	d251
 society	d260
 eng.Control	d170
 mol.Biophys	d093
+phys.BIO	d093
+phys.GEO	d152
+phys.CHM	d383

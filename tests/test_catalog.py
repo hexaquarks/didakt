@@ -74,6 +74,9 @@ class CatalogTests(unittest.TestCase):
 
         examples = {
             "physics": "phys",
+            "phys.BIO": "mol.BP",
+            "phys.CHM": "chem.CP",
+            "phys.GEO": "geo.GPH",
             "physics.acc-ph": "phys.ACC",
             "physics.app-ph": "phys.APP",
             "physics.ao-ph": "phys.AO",

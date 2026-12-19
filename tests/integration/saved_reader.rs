@@ -111,7 +111,7 @@ fn vim_library_keys_filter_and_clear_unstarred_saved_subjects() {
     press(&mut workspace, KeyCode::Char(' '));
     press(&mut workspace, KeyCode::Enter);
     let filtered = render_at(&workspace, screen.width, screen.height);
-    let compact_subject = "astro-ph.CO";
+    let compact_subject = "astro.CO";
     assert!(
         filtered.contains(&format!("f  {compact_subject}")),
         "{filtered}"
@@ -320,7 +320,7 @@ fn saved_paper_tags_fold_related_topics_once_and_omit_ambiguous_scopes() {
     for (width, height) in [(141, 35), (58, 18)] {
         let cards = render_at(&workspace, width, height);
         assert_eq!(cards.matches("cs.CTM").count(), 1, "{cards}");
-        for invalid in ["cs.AR", "phys.BIO", "topic:", "subfield:"] {
+        for invalid in ["cs.AR", "mol.BP", "topic:", "subfield:"] {
             assert!(!cards.contains(invalid), "{cards}");
         }
     }
@@ -332,7 +332,7 @@ fn saved_cards_accent_known_codes_and_filters_retain_unlisted_keys() {
     let library = Library::new(profile.library_dir());
     let mut paper = profile.paper("Cross-listed paper", 1);
     let unlisted_code = "cs.Fixture";
-    paper.categories = vec!["cs.AI".into(), unlisted_code.into()];
+    paper.categories = vec!["physics.chem-ph".into(), unlisted_code.into()];
     library.save(paper, ReadingPosition::default()).unwrap();
 
     let mut workspace = profile.workspace();
@@ -349,7 +349,7 @@ fn saved_cards_accent_known_codes_and_filters_retain_unlisted_keys() {
     };
 
     assert!(!render_at(&workspace, 48, 18).contains(unlisted_code));
-    check(&workspace, "cs.AI", theme::ACCENT);
+    check(&workspace, "chem.CP", theme::ACCENT);
 
     press(&mut workspace, KeyCode::Char('f'));
     check(&workspace, unlisted_code, theme::ACCENT);
@@ -384,7 +384,7 @@ fn compact_saved_scope_shows_the_code_and_preserves_mouse_clear() {
     press(&mut workspace, KeyCode::Enter);
 
     let filtered = render_at(&workspace, compact.width, compact.height);
-    assert!(filtered.contains("f  astro-ph.GA"), "{filtered}");
+    assert!(filtered.contains("f  astro.GA"), "{filtered}");
     let clear = dashboard_label(&workspace, compact, "Clear");
     click(&mut workspace, compact, clear);
     assert!(!render_at(&workspace, compact.width, compact.height).contains(" c  Clear"));
@@ -2215,7 +2215,7 @@ fn short_sidebar_expansion_leaves_room_for_the_first_subject() {
             let saved = if narrow.contains("") { "" } else { "⚑" };
             (saved, eye, "└─")
         } else {
-            ("Saved", "Following", "astro-ph.GA")
+            ("Saved", "Following", "astro.GA")
         };
         let following = label_in(&workspace, screen, screen, following);
         click(&mut workspace, screen, following);
@@ -2276,7 +2276,7 @@ fn short_library_scrolls_complete_destinations_at_mixed_row_heights() {
     press(&mut workspace, KeyCode::Right);
     press(&mut workspace, KeyCode::Down);
     let expanded = render_at(&workspace, screen.width, screen.height);
-    assert!(expanded.contains("astro-ph.GA"), "{expanded}");
+    assert!(expanded.contains("astro.GA"), "{expanded}");
 }
 
 #[test]

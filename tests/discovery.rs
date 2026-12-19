@@ -571,7 +571,7 @@ fn reopening_browse_remembers_a_favorite_until_it_is_unstarred() {
     assert!(mouse_at(
         &mut workspace,
         &mut terminal,
-        "astro-ph.GA",
+        "astro.GA",
         LEFT_CLICK
     ));
     let followed = workspace.take_discovery_update().unwrap();
@@ -3829,10 +3829,10 @@ fn opening_followed_subject_reveals_its_tree_row_and_keeps_paper_focus() {
             "Following",
             LEFT_CLICK
         ));
-        let sidebar_code = find_label_after_draw(&workspace, &mut terminal, code);
+        let sidebar_code = find_label_after_draw(&workspace, &mut terminal, display);
         assert_eq!(terminal.backend().buffer()[sidebar_code].fg, theme::ACCENT);
 
-        assert!(mouse_at(&mut workspace, &mut terminal, code, LEFT_CLICK));
+        assert!(mouse_at(&mut workspace, &mut terminal, display, LEFT_CLICK));
 
         let request = workspace.take_discovery_update().unwrap();
         assert_eq!(parameter(&request, "search_query"), format!("cat:{code}"));
@@ -3905,7 +3905,7 @@ fn star_opens_unfiltered_papers_after_restart_and_unstar_removes_sidebar_entry()
         assert!(mouse_at(
             &mut workspace,
             &mut terminal,
-            "astro-ph.GA",
+            "astro.GA",
             LEFT_CLICK,
         ));
 
@@ -3938,7 +3938,7 @@ fn star_opens_unfiltered_papers_after_restart_and_unstar_removes_sidebar_entry()
         assert!(mouse_at(
             &mut restarted,
             &mut terminal,
-            "astro-ph.GA",
+            "astro.GA",
             LEFT_CLICK,
         ));
         let restored = restarted.take_discovery_update().unwrap();
@@ -5578,12 +5578,15 @@ fn display_codes_and_native_filters_share_a_row_but_request_distinct_scopes() {
             "Social Science Disciplines",
             Route::OpenAlex(Some(OpenAlexFilter::Field("33"))),
         ),
-        ("phys.BIO", "phys.BIO", Route::Arxiv(Some("physics.bio-ph"))),
+        ("phys.BIO", "mol.BP", Route::Arxiv(Some("physics.bio-ph"))),
+        ("phys.CHM", "chem.CP", Route::Arxiv(Some("physics.chem-ph"))),
+        ("phys.GEO", "geo.GPH", Route::Arxiv(Some("physics.geo-ph"))),
         (
             "subfield:1304",
-            "phys.BIO",
+            "mol.BP",
             Route::OpenAlex(Some(OpenAlexFilter::Subfield("1304"))),
         ),
+        ("mol.BP", "mol.BP", Route::Arxiv(Some("physics.bio-ph"))),
         ("cs.AR", "cs.AR", Route::Arxiv(Some("cs.AR"))),
         (
             "subfield:1708",
@@ -5719,6 +5722,12 @@ fn favorites_show_and_open_the_exact_saved_native_scope_after_restart() {
             "cs.AR OpenAlex",
             "Hardware and Architecture",
             Route::OpenAlex(Some(OpenAlexFilter::Subfield("1708"))),
+        ),
+        (
+            "subfield:1908",
+            "geo.GPH OpenAlex",
+            "Geophysics",
+            Route::OpenAlex(Some(OpenAlexFilter::Subfield("1908"))),
         ),
         (
             "T12618",
@@ -6007,6 +6016,11 @@ fn follow_openalex_from_browse_and_reopen_the_exact_scope_from_following() {
     for (key, subtitle, filter) in [
         ("field:17", "cs", OpenAlexFilter::Field("17")),
         ("med.ONC", "med.ONC", OpenAlexFilter::Subfield("2730")),
+        (
+            "subfield:1908",
+            "geo.GPH OpenAlex",
+            OpenAlexFilter::Subfield("1908"),
+        ),
         (
             "subfield:2207",
             "OpenAlex",

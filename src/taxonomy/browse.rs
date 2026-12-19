@@ -75,6 +75,25 @@ impl BrowseNode {
         matches!(self.scope, Scope::Topic(_))
     }
 
+    // Native aliases may select a different provider scope on the same row.
+    pub fn display_codes(&self) -> impl Iterator<Item = &'static str> {
+        let aliases = match self.scope {
+            Scope::Subject(subject) => subject.aliases.as_slice(),
+            Scope::Topic(_) => &[],
+        };
+
+        let previous = aliases
+            .iter()
+            .copied()
+            .filter(|code| !self.arxiv.contains(code));
+        iter::once(self.code).chain(previous)
+    }
+
+    pub fn matches_display_code(&self, key: &str) -> bool {
+        self.display_codes()
+            .any(|code| code.eq_ignore_ascii_case(key))
+    }
+
     pub fn scope_code(&self, native: Option<Route>) -> &'static str {
         if native == self.route(Feed::Recent) {
             return self.code;
@@ -256,7 +275,9 @@ impl BrowseTree {
                 node.code
             });
         }
-        if key == node.code && !node.folded() {
+
+        // Earlier display codes still identify the same tag, even on shared rows.
+        if !node.folded() && node.matches_display_code(key) {
             return Some(node.code);
         }
 
@@ -420,8 +441,13 @@ mod tests {
             ("cs.CC", "cs.CC"),
             ("astro-ph.GA", "astro.GA"),
             ("math.GeoTop", "math.GEO"),
-            ("phys.BIO", "phys.BIO"),
-            ("physics.bio-ph", "phys.BIO"),
+            ("phys.BIO", "mol.BP"),
+            ("physics.bio-ph", "mol.BP"),
+            ("physics.chem-ph", "chem.CP"),
+            ("physics.geo-ph", "geo.GPH"),
+            ("subfield:1908", "geo.GPH"),
+            ("geo.GEO", "geo.GEO"),
+            ("mol.BIO", "mol.BIO"),
             ("stat.ML", "stat.ML"),
             ("cs.LG", "cs.LG"),
             ("cs.SY", "cs.SY"),

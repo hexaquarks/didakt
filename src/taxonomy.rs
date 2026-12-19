@@ -20,26 +20,28 @@ pub(crate) fn subscription_route(key: &str) -> Option<Route> {
 
 pub(crate) fn subscription_label(key: &str) -> String {
     match subscription(key) {
-        Some((_, Route::Arxiv(Some(code)))) => code.to_owned(),
+        Some((node, route @ Route::Arxiv(_))) => node.scope_code(Some(route)).to_owned(),
         Some((node, route @ Route::OpenAlex(_))) => node.scope_name(Some(route)).to_owned(),
         _ => "Unknown subject".to_owned(),
     }
 }
 
-/// Shared rows need a source label to distinguish their OpenAlex subscription
-/// from the arXiv category that uses the same Browse code.
-pub(crate) fn subscription_details(key: &str) -> (&str, String) {
-    if let Some((node, Route::OpenAlex(_))) = subscription(key) {
-        let code = if node.arxiv.is_empty() {
-            node.code
-        } else {
-            "OpenAlex"
-        };
-
-        return (code, subscription_label(key));
+/// Keep shared subscriptions distinct without exposing provider IDs as field codes.
+pub(crate) fn subscription_details(key: &str) -> (String, String) {
+    match subscription(key) {
+        Some((node, route @ Route::OpenAlex(_))) => (
+            node.display_scope_code(Some(route)).into_owned(),
+            node.scope_name(Some(route)).to_owned(),
+        ),
+        Some((node, Route::Arxiv(_))) if node.arxiv.len() == 1 => {
+            (node.code.to_owned(), node.name.to_owned())
+        }
+        // Multiple arXiv categories on one row need their own codes and names.
+        _ => (
+            key.to_owned(),
+            Taxonomy::bundled().subject_label(key).into_owned(),
+        ),
     }
-
-    (key, Taxonomy::bundled().subject_label(key).into_owned())
 }
 
 const OFFICIAL_TAXONOMY: &str = include_str!("../data/arxiv-taxonomy.tsv");

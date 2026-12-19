@@ -1093,7 +1093,7 @@ fn another_subjects_success_does_not_clear_a_coverage_write_failure() {
     }));
     wait(&mut workspace, |workspace| {
         let screen = render(workspace, 160, 44);
-        screen.contains("Check failed for astro-ph.GA") && screen.contains("Inbox is busy")
+        screen.contains("Check failed for astro.GA") && screen.contains("Inbox is busy")
     });
     lock.unlock().unwrap();
     assert!(workspace.finish_inbox_coverage(CoverageCompletion {
@@ -1108,7 +1108,7 @@ fn another_subjects_success_does_not_clear_a_coverage_write_failure() {
     assert_eq!(persisted.checkpoint("astro-ph.GA"), previous);
     assert!(persisted.checkpoint("cs.AI").is_some());
     let after = render(&workspace, 160, 44);
-    assert!(after.contains("Check failed for astro-ph.GA"), "{after}");
+    assert!(after.contains("Check failed for astro.GA"), "{after}");
     assert!(after.contains("Inbox is busy"), "{after}");
 
     press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
@@ -1128,7 +1128,7 @@ fn another_subjects_success_does_not_clear_a_coverage_write_failure() {
         screen.contains("Limited coverage / Check failed") && !screen.contains("Checking")
     });
     inspect_status(&mut workspace, 160, 44, "Inbox is busy");
-    inspect_status(&mut workspace, 160, 44, "Limited coverage for astro-ph.GA");
+    inspect_status(&mut workspace, 160, 44, "Limited coverage for astro.GA");
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     assert_eq!(store.load().unwrap().checkpoint("astro-ph.GA"), previous);
 
@@ -1192,14 +1192,11 @@ fn a_replacement_follow_does_not_inherit_the_previous_write_failure() {
         result: CoverageResult::Announcements(Vec::new()),
     }));
     wait(&mut workspace, |workspace| {
-        render(workspace, 160, 44).contains("Limited coverage for astro-ph.GA")
+        render(workspace, 160, 44).contains("Limited coverage for astro.GA")
     });
 
     let screen = render(&workspace, 160, 44);
-    assert!(
-        screen.contains("Limited coverage for astro-ph.GA"),
-        "{screen}"
-    );
+    assert!(screen.contains("Limited coverage for astro.GA"), "{screen}");
     inspect_status(&mut workspace, 160, 44, "Waiting for first check");
     assert!(!screen.contains("Could not save coverage"), "{screen}");
     assert!(!screen.contains("✓ Checked"), "{screen}");
@@ -1328,7 +1325,7 @@ fn compact_offline_inbox_keeps_filter_rows_and_separates_footer_actions() {
     assert!(navigation.contains("Jump to date"), "{screen}");
 
     let warning = rows.next().expect("offline warning");
-    assert!(warning.contains("Offline for astro-ph.GA"), "{screen}");
+    assert!(warning.contains("Offline for astro.GA"), "{screen}");
     assert!(rows.any(|row| row.contains("• Galaxies")), "{screen}");
 
     let compact = render(&workspace, 58, 18);
@@ -1688,7 +1685,7 @@ fn starring_a_subject_adds_it_to_favorites_and_the_inbox_picker() {
     press(&mut workspace, KeyCode::Char('s'), KeyModifiers::NONE);
     let picker = render(&workspace, 141, 35);
     assert!(picker.contains("Starred subjects"), "{picker}");
-    assert!(picker.contains("astro-ph.GA"), "{picker}");
+    assert!(picker.contains("astro.GA"), "{picker}");
 }
 
 #[test]

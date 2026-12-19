@@ -8,7 +8,7 @@ const VISIBLE_SUBJECTS: usize = 419;
 const FOLDED_TOPICS: usize = 4516;
 const ARXIV_CATEGORIES: usize = 155;
 const OPENALEX_KEYS: usize = 4796;
-const SEARCHABLE_CODES: usize = 529;
+const SEARCHABLE_CODES: usize = 532;
 const MAX_DEPTH: usize = 4;
 const MAX_CODE_LENGTH: usize = 8;
 
