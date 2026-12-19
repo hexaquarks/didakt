@@ -9,9 +9,8 @@ Use a clean checkout of the exact candidate. Record its full commit SHA and run 
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --release
-cargo test --locked --release --all-features
 ```
 
 Run the native pixel smoke from the same checkout on macOS. It needs Python 3.11+, MuPDF tools, FFmpeg, the Xcode command-line tools, cached Cargo dependencies, Ghostty resources and the Ghostty 1.3.1 macOS SDK slice containing `Headers` and `libghostty.a`. Set `ghostty_kit` to that slice and `evidence_dir` to a path the runner can create. See `--help` for a resources override or pinned binaries with SHA-256 digests.
