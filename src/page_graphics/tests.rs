@@ -961,7 +961,7 @@ fn schedule_without_polling(
 ) {
     let desired = graphics.layout.as_ref().unwrap().viewport(position);
     let candidates = graphics.candidate_pages(&desired);
-    graphics.start_job(document, &desired, &candidates);
+    graphics.start_job(document, &desired, &candidates, None);
 }
 
 #[test]
@@ -1283,7 +1283,7 @@ fn herdr_holds_an_unuploaded_zoom_after_a_reversal_even_when_the_worker_finished
     // Exclude neighbor prefetch so the timer is the only pending work.
     terminal
         .draw(|frame| {
-            graphics.draw_viewport(frame, VIEWPORT, &pdf.document, desired, &[target]);
+            graphics.draw_viewport(frame, VIEWPORT, &pdf.document, desired, &[target], None);
         })
         .unwrap();
     assert!(graphics.jobs.is_empty());
@@ -1340,7 +1340,7 @@ fn herdr_previews_zoom_from_the_uploaded_page_until_the_latest_scale_is_ready() 
 
         terminal
             .draw(|frame| {
-                graphics.draw_viewport(frame, VIEWPORT, &pdf.document, desired, &candidates);
+                graphics.draw_viewport(frame, VIEWPORT, &pdf.document, desired, &candidates, None);
             })
             .unwrap();
 
@@ -1444,4 +1444,46 @@ fn returning_to_the_previous_width_keeps_its_uploaded_bitmap() {
         graphics.prepared.get(&original).unwrap().uploaded_id(),
         original_upload
     );
+}
+
+#[test]
+fn pdf_search_failed_jump_keeps_previous_pixels_position_and_ordinal() {
+    let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    let pdf = load_pdf(bytes);
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::default();
+    let start = ReadingPosition::default();
+    let mut search = crate::pdf::search::Search::new(&pdf.document, "the".into(), start);
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+
+    while search.status() != "1/2" {
+        assert!(Instant::now() < deadline, "{}", search.status());
+        search.poll();
+        terminal
+            .draw(|frame| {
+                graphics.draw_reader(frame, VIEWPORT, &pdf.document, start, Some(&mut search));
+            })
+            .unwrap();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    let visible = terminal.backend().buffer().clone();
+    let position = graphics.displayed_position().unwrap();
+    assert_eq!(position.page, 1);
+
+    search.navigate(true);
+    let mut key = graphics.layout.as_ref().unwrap().key(3).unwrap();
+    key.highlight = Some(search.highlight(3).unwrap().0);
+    graphics.failed.insert(key);
+    terminal
+        .draw(|frame| {
+            let status =
+                graphics.draw_reader(frame, VIEWPORT, &pdf.document, position, Some(&mut search));
+            assert_eq!(status, GraphicsStatus::Failed);
+        })
+        .unwrap();
+
+    assert_eq!(terminal.backend().buffer(), &visible);
+    assert_eq!(graphics.displayed_position(), Some(position));
+    assert_eq!(search.status(), "1/2  Reveal failed");
 }

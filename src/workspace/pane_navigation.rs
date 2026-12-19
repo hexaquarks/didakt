@@ -45,6 +45,12 @@ impl Workspace {
             return;
         }
 
+        if previous == Focus::Content
+            && let Some(reader) = &mut self.reader
+        {
+            reader.search_field = None;
+        }
+
         if previous == Focus::Assistant {
             self.assistant.clear_citation_focus();
         }

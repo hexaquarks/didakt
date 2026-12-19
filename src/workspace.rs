@@ -243,7 +243,13 @@ impl Workspace {
     }
 
     pub fn pdf_graphics_pending(&self) -> bool {
-        self.graphics.borrow().is_pending()
+        self.reader.as_ref().is_some_and(|reader| {
+            reader
+                .search
+                .borrow()
+                .as_ref()
+                .is_some_and(|search| search.pending())
+        }) || self.graphics.borrow().is_pending()
             || self.dashboard.thumbnails.borrow().is_pending()
             || self.discovery.preview.borrow().is_pending()
     }
@@ -271,6 +277,15 @@ impl Workspace {
         let Some(reader) = &mut self.reader else {
             return;
         };
+
+        if let Some(position) = reader
+            .search
+            .get_mut()
+            .as_mut()
+            .and_then(|search| search.presented.take())
+        {
+            reader.position = position;
+        }
 
         if !reader.tracks_reading_position()
             || self
@@ -441,6 +456,11 @@ impl Workspace {
         let thumbnails_changed = self.dashboard.thumbnails.get_mut().poll();
         let graphics_changed = self.graphics.get_mut().poll();
         let citation_changed = self.poll_citation();
+        let search_changed = self
+            .reader
+            .as_mut()
+            .and_then(|reader| reader.search.get_mut().as_mut())
+            .is_some_and(|search| search.poll());
         let reader_changed = self.citation.is_none() && self.poll_reader();
 
         if dashboard_changed || reader_changed {
@@ -470,6 +490,7 @@ impl Workspace {
             || preview_changed
             || thumbnails_changed
             || citation_changed
+            || search_changed
             || reader_changed
             || graphics_changed
             || assistant_changed

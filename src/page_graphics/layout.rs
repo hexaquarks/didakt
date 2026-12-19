@@ -31,7 +31,7 @@ pub(super) struct DocumentLayout {
     pub(super) area: Size,
     pub(super) zoom: Zoom,
     // Fraction of the physical page width at the left edge of the viewport.
-    left_fraction: f64,
+    pub(super) left_fraction: f64,
     crop_in_worker: bool,
     pages: Vec<PageLayout>,
     scroll_origin: Option<(u64, ReadingPosition)>,
@@ -50,6 +50,7 @@ struct PageLayout {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct PageKey {
+    pub(super) highlight: Option<crate::pdf::search::HighlightKey>,
     pub(super) page: usize,
     pub(super) cells: Size,
     pub(super) crop: Option<ColumnCrop>,
@@ -215,6 +216,24 @@ impl DocumentLayout {
         self.position_at(self.content_offset(requested), |page| page.content_top)
     }
 
+    pub(super) fn reveal(
+        &mut self,
+        page: usize,
+        region: crate::pdf::search::Region,
+    ) -> ReadingPosition {
+        let size = self.page(page).size;
+        let middle = (region.left + region.right) * f32::from(size.width) / 2.0;
+        let left = middle as i32 - i32::from(self.area.width / 2);
+        self.set_left_column(page, left);
+
+        let center = (region.top + region.bottom) * f32::from(size.height) / 2.0;
+        ReadingPosition {
+            page,
+            pdf_scroll_row: (center as u32).saturating_sub(u32::from(self.area.height / 2)),
+            pdf_scroll_page_rows: u32::from(size.height),
+        }
+    }
+
     pub(super) fn viewport(&self, requested_position: ReadingPosition) -> Viewport {
         let position = self.position(requested_position);
         let first_page = &self.pages[position.page - 1];
@@ -267,6 +286,7 @@ impl DocumentLayout {
         });
 
         PageKey {
+            highlight: None,
             page: index + 1,
             cells: page.size,
             crop,

@@ -398,13 +398,17 @@ fn mouse(
 }
 
 fn open_graphics_fixture() -> (tempfile::TempDir, Workspace, PaperId) {
+    open_reader_fixture(PDF)
+}
+
+fn open_reader_fixture(bytes: &[u8]) -> (tempfile::TempDir, Workspace, PaperId) {
     let profile = tempfile::tempdir().unwrap();
     let pdf_dir = profile.path().join("pdf");
     fs::create_dir_all(&pdf_dir).unwrap();
 
     let id = PaperId::new("2501.01234", NonZeroU32::MIN);
     let cached_pdf = pdf_dir.join(format!("{id}.pdf"));
-    fs::write(&cached_pdf, PDF).unwrap();
+    fs::write(&cached_pdf, bytes).unwrap();
     let mut workspace = Workspace::with_profile(profile.path().join("library"), pdf_dir).unwrap();
     *workspace.graphics.get_mut() = PageGraphics::for_test();
     open_discovery_result(&mut workspace, test_paper(id.clone()));
@@ -504,4 +508,85 @@ fn wait_for_frame(workspace: &mut Workspace, ready: impl Fn(&str) -> bool) -> St
         );
         thread::sleep(WORKER_POLL_INTERVAL);
     }
+}
+
+#[test]
+fn pdf_search_owns_plain_q_and_printable_shortcuts_only_while_editing() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+
+    assert!(workspace.accepts_paste());
+    for c in "q?oan/".chars() {
+        let key = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        assert!(workspace.handle_key(key).is_continue());
+    }
+    assert!(workspace.handle_paste("é\nß".to_owned()));
+    assert!(render(&workspace).contains("Find q?oan/é ß"));
+
+    workspace.focus_pane(super::Focus::Assistant);
+    workspace.focus_pane(super::Focus::Content);
+    assert!(!render(&workspace).contains("Find "));
+    let quit = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
+    assert!(workspace.handle_key(quit).is_break());
+}
+
+#[test]
+fn pdf_search_control_q_remains_global() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+
+    let quit = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
+    assert!(workspace.handle_key(quit).is_break());
+}
+
+#[test]
+fn pdf_search_reveals_physical_pages_and_clears_without_closing_the_reader() {
+    let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(bytes);
+    wait_for_pdf(&mut workspace);
+
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("the".to_owned());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("1/2  Page 1"));
+
+    press(&mut workspace, KeyCode::Char('n'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("2/2  Page 3"));
+    workspace.record_pdf_presentation();
+    assert_eq!(workspace.reader.as_ref().unwrap().position.page, 3);
+
+    let previous = KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(previous);
+    wait_for_frame(&mut workspace, |frame| frame.contains("1/2  Page 1"));
+    workspace.record_pdf_presentation();
+
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace).contains("1/2  Page 1"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace).contains("Page 1 /"));
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
+}
+
+#[test]
+fn pdf_search_replacement_and_empty_submission_discard_old_jobs() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('a'));
+    press(&mut workspace, KeyCode::Enter);
+    workspace.poll();
+
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Backspace);
+    press(&mut workspace, KeyCode::Enter);
+    workspace.poll();
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
+
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('b'));
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
 }

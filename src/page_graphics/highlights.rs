@@ -1,0 +1,93 @@
+use image::{DynamicImage, Rgb, RgbImage};
+
+use crate::pdf::search::{PageMatches, Region};
+
+const PIXELS_PER_PADDING_PIXEL: u32 = 800;
+const AMBER: Rgb<u8> = Rgb([255, 206, 72]);
+const CYAN: Rgb<u8> = Rgb([89, 225, 244]);
+const OUTLINE: Rgb<u8> = Rgb([0, 117, 151]);
+
+pub(super) fn marked_page(
+    source: &DynamicImage,
+    matches: &PageMatches,
+    current: Option<usize>,
+) -> DynamicImage {
+    let mut image = source.to_rgb8();
+    for (index, hit) in matches.hits.iter().enumerate() {
+        if Some(index) != current {
+            for line in &hit.lines {
+                mark(&mut image, *line, false);
+            }
+        }
+    }
+
+    if let Some(hit) = current.and_then(|index| matches.hits.get(index)) {
+        for line in &hit.lines {
+            mark(&mut image, *line, true);
+        }
+    }
+
+    DynamicImage::ImageRgb8(image)
+}
+
+fn mark(image: &mut RgbImage, region: Region, current: bool) {
+    let width = image.width();
+    let height = image.height();
+    let padding = (width / PIXELS_PER_PADDING_PIXEL).max(1);
+    let left = ((region.left * width as f32) as u32).saturating_sub(padding);
+    let top = ((region.top * height as f32) as u32).saturating_sub(padding);
+    let right = ((region.right * width as f32).ceil() as u32 + padding).min(width);
+    let bottom = ((region.bottom * height as f32).ceil() as u32 + padding).min(height);
+
+    let tint = if current { CYAN } else { AMBER };
+    for y in top..bottom {
+        for x in left..right {
+            let pixel = image.get_pixel_mut(x, y);
+            let border = x == left || y == top || x + 1 == right || y + 1 == bottom;
+            if current && border {
+                *pixel = OUTLINE;
+            } else {
+                // Multiply by the highlight color to preserve the printed ink.
+                for (channel, color) in pixel.0.iter_mut().zip(tint.0) {
+                    *channel = (u16::from(*channel) * u16::from(color) / u16::from(u8::MAX)) as u8;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pdf::search::Hit;
+
+    #[test]
+    fn pdf_search_keeps_clean_pixels_and_marks_current_and_other_hits_differently() {
+        let paper = Rgb([255; 3]);
+        let ink = Rgb([0; 3]);
+        let mut source = RgbImage::from_pixel(100, 100, paper);
+        source.put_pixel(25, 25, ink);
+        let source = DynamicImage::ImageRgb8(source);
+
+        let mut matches = PageMatches::default();
+        for left in [0.2, 0.6] {
+            let region = Region {
+                left,
+                top: 0.2,
+                right: left + 0.1,
+                bottom: 0.3,
+            };
+            matches.hits.push(Hit {
+                lines: vec![region],
+            });
+        }
+
+        let marked = marked_page(&source, &matches, Some(0)).into_rgb8();
+        assert_eq!(marked[(25, 25)], ink);
+        assert_eq!(marked[(26, 25)], CYAN);
+        assert_eq!(marked[(19, 25)], OUTLINE);
+        assert_eq!(marked[(65, 25)], AMBER);
+        assert_eq!(marked[(50, 25)], paper);
+        assert_eq!(source.as_rgb8().unwrap()[(26, 25)], paper);
+    }
+}
