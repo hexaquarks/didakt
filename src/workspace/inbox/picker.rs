@@ -1,4 +1,7 @@
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+};
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -25,15 +28,16 @@ use super::feed;
 
 const COLUMN_GAP: usize = 2;
 const COMPACT_COLUMN_GAP: usize = 1;
-const WIDTH: u16 = 61;
+const DATE_WIDTH: u16 = 61;
+const CHECKBOX_WIDTH: u16 = 4;
+const SUBJECT_WIDTH: u16 = DATE_WIDTH + CHECKBOX_WIDTH;
 const MAX_ROWS: u16 = 15;
 const CHROME_ROWS: u16 = 8;
 const SEARCH_BOX_HEIGHT: u16 = 3;
 const MIN_ROWS_BELOW_SEARCH: u16 = 4;
 const MIN_QUERY_COLUMNS: u16 = 2; // One character and the caret.
 
-#[derive(Clone)]
-pub(super) enum Choice {
+enum Choice {
     Subject(Option<String>),
     Date(Date),
 }
@@ -93,7 +97,8 @@ impl Entry {
 pub(super) enum Result {
     Keep,
     Close,
-    Choose(Choice),
+    Apply(Option<BTreeSet<String>>),
+    Jump(Date),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,8 +107,18 @@ enum Focus {
     Search,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DraftOrigin {
+    Untouched,
+    All,
+    Explicit,
+}
+
 pub(super) struct Picker {
     title: &'static str,
+    draft: Option<BTreeSet<String>>,
+    origin: DraftOrigin,
+    actions: Cell<[Rect; 3]>,
     focus: Focus,
     entries: Vec<Entry>,
     widest_code: usize,
@@ -116,7 +131,7 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    pub fn subjects(subjects: Vec<&str>, active: Option<&str>) -> Self {
+    pub fn subjects(subjects: Vec<&str>, active: Option<&BTreeSet<String>>) -> Self {
         let mut entries = vec![Entry::new(
             Choice::Subject(None),
             String::new(),
@@ -125,19 +140,29 @@ impl Picker {
 
         let mut selected = 0;
         for key in subjects {
-            if active == Some(key) {
+            if active.is_some_and(|keys| keys.len() == 1 && keys.contains(key)) {
                 selected = entries.len();
             }
 
             entries.push(Entry::subject(key));
         }
 
-        Self::new(
+        let mut picker = Self::new(
             "Starred subjects",
             "Search by name or code",
             entries,
             selected,
-        )
+        );
+
+        picker.restore_subjects(active);
+        picker
+    }
+
+    pub(super) fn restore_subjects(&mut self, saved: Option<&BTreeSet<String>>) {
+        // Startup can finish while the user is already searching.
+        if self.is_checklist() && self.origin == DraftOrigin::Untouched {
+            self.draft = saved.cloned();
+        }
     }
 
     pub fn dates(dates: impl Iterator<Item = Date>) -> Self {
@@ -176,6 +201,9 @@ impl Picker {
 
         Self {
             title,
+            draft: None,
+            origin: DraftOrigin::Untouched,
+            actions: Cell::default(),
             focus: Focus::List,
             widest_code,
             search,
@@ -208,7 +236,10 @@ impl Picker {
     fn key(&mut self, key: KeyEvent) -> Result {
         match key.code {
             KeyCode::Esc => return Result::Close,
-            KeyCode::Enter => return self.choose(),
+            KeyCode::Enter => return self.apply(),
+            KeyCode::Char(' ') if self.is_checklist() && key.modifiers.is_empty() => {
+                self.toggle();
+            }
             KeyCode::PageUp | KeyCode::PageDown => {
                 let forward = key.code == KeyCode::PageDown;
                 if let Some(next) = self.scroll.get_mut().page(self.selected, forward) {
@@ -303,22 +334,92 @@ impl Picker {
             return Result::Keep;
         }
 
-        if self.search_area.get().contains(point) {
+        let [apply, cancel, toggle] = self.actions.get();
+        if apply.contains(point) {
+            return self.apply();
+        }
+        if cancel.contains(point) {
+            return Result::Close;
+        }
+
+        if toggle.contains(point) {
+            self.toggle();
+        } else if self.search_area.get().contains(point) {
             self.set_focus(Focus::Search);
         } else if body.contains(point) {
             self.selected = start + usize::from(point.y - body.y);
-            return self.choose();
+            if !self.is_checklist() {
+                return self.apply();
+            }
+            self.set_focus(Focus::List);
+            self.toggle();
         }
 
         Result::Keep
     }
 
-    fn choose(&self) -> Result {
-        self.matches
-            .get(self.selected)
-            .map_or(Result::Keep, |&index| {
-                Result::Choose(self.entries[index].choice.clone())
-            })
+    fn is_checklist(&self) -> bool {
+        matches!(
+            self.entries.first().map(|entry| &entry.choice),
+            Some(Choice::Subject(None))
+        )
+    }
+
+    fn apply(&self) -> Result {
+        let Some(&index) = self.matches.get(self.selected) else {
+            return Result::Keep;
+        };
+
+        match &self.entries[index].choice {
+            Choice::Subject(_) if self.origin == DraftOrigin::Untouched => Result::Close,
+            Choice::Subject(_) => Result::Apply(self.draft.clone()),
+            Choice::Date(date) => Result::Jump(*date),
+        }
+    }
+
+    fn toggle(&mut self) {
+        let Some(&index) = self.matches.get(self.selected) else {
+            return;
+        };
+        self.scroll.get_mut().reveal_selection();
+
+        match &self.entries[index].choice {
+            Choice::Subject(None) => {
+                if self.entries.len() > 1 && self.draft.is_none() {
+                    self.draft = Some(BTreeSet::new());
+                    self.origin = DraftOrigin::Explicit;
+                } else {
+                    self.draft = None;
+                    self.origin = DraftOrigin::All;
+                }
+            }
+            Choice::Subject(Some(key)) => {
+                if self.origin == DraftOrigin::Untouched {
+                    self.origin = if self.draft.is_none() {
+                        DraftOrigin::All
+                    } else {
+                        DraftOrigin::Explicit
+                    };
+                }
+
+                let checked = self.draft.get_or_insert_default();
+                if !checked.remove(key) {
+                    checked.insert(key.clone());
+                } else if checked.is_empty() && self.origin == DraftOrigin::All {
+                    // Undoing the last choice restores All unless it was explicitly cleared.
+                    self.draft = None;
+                }
+            }
+            Choice::Date(_) => {}
+        }
+    }
+
+    fn checkbox(&self, key: Option<&str>) -> &'static str {
+        match (&self.draft, key) {
+            (None, None) => "[x] ",
+            (Some(keys), Some(key)) if keys.contains(key) => "[x] ",
+            _ => "[ ] ",
+        }
     }
 
     fn refilter(&mut self) {
@@ -339,6 +440,7 @@ impl Picker {
     pub fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
         let (list, _) = self.hit_area.get();
         hover.paint_rows(frame, list.rows());
+        hover.paint_all(frame, self.actions.get());
     }
 
     pub fn draw(&self, frame: &mut Frame) {
@@ -346,9 +448,15 @@ impl Picker {
             .unwrap_or(u16::MAX)
             .clamp(1, MAX_ROWS)
             + CHROME_ROWS;
+        let width = if self.is_checklist() {
+            SUBJECT_WIDTH
+        } else {
+            DATE_WIDTH
+        };
         let area = frame
             .area()
-            .centered(Constraint::Length(WIDTH), Constraint::Length(height));
+            .centered(Constraint::Length(width), Constraint::Length(height));
+        self.actions.set([Rect::default(); 3]);
         self.search_area.set(Rect::default());
         self.hit_area.set((Rect::default(), 0));
         if area.is_empty() {
@@ -385,13 +493,19 @@ impl Picker {
 
         body.y += search_height;
         body.height -= search_height;
-        if body.height > 1 {
+        if body.height > 1 && (boxed || !self.is_checklist()) {
             body.y += 1;
             body.height -= 1;
         }
 
-        // Short terminals give the footer row back to the overflowing list.
-        if !compact {
+        // The checklist needs a mouse target for applying even with a scrolling list.
+        if self.is_checklist() && body.height > 1 {
+            let min_rows = if boxed { 1 } else { body.height };
+            let [list, rule, footer] = shortcut_rows(body, 1, min_rows);
+            body = list;
+            draw_footer_rule(frame, rule);
+            self.draw_actions(frame, footer);
+        } else if !compact {
             let [list, rule, footer] = shortcut_rows(body, 1, 1);
             body = list;
             draw_footer_rule(frame, rule);
@@ -400,7 +514,30 @@ impl Picker {
             frame.render_widget(instructions, footer);
         }
 
-        self.draw_matches(frame, body, area.width < WIDTH);
+        if self.is_checklist() && area.width < width {
+            // Use the dialog inset for checkboxes before clipping long subject names.
+            body.x = area.x + 1;
+            body.width = area.width.saturating_sub(2);
+        }
+        self.draw_matches(frame, body, area.width < width);
+    }
+
+    fn draw_actions(&self, frame: &mut Frame, area: Rect) {
+        let mut actions = [Rect::default(); 3];
+        let mut x = area.x;
+        let bindings = [("↵", "Apply"), ("Esc", "Cancel"), ("Space", "Toggle")];
+        for (target, binding) in actions.iter_mut().zip(bindings) {
+            let line = theme::shortcuts(&[binding]);
+            let width = line.width() as u16;
+            if width > area.right().saturating_sub(x) {
+                break;
+            }
+
+            *target = Rect::new(x, area.y, width, 1);
+            frame.render_widget(line, *target);
+            x += width + COLUMN_GAP as u16;
+        }
+        self.actions.set(actions);
     }
 
     fn draw_search(&self, frame: &mut Frame, area: Rect) {
@@ -458,7 +595,11 @@ impl Picker {
                 theme::dialog()
             };
 
-            let line = entry.line(self.widest_code, narrow);
+            let mut line = entry.line(self.widest_code, narrow);
+            if let Choice::Subject(key) = &entry.choice {
+                let checkbox = self.checkbox(key.as_deref());
+                line.spans.insert(0, Span::raw(checkbox));
+            }
             frame.render_widget(Paragraph::new(line).style(style), bounds);
         }
 
@@ -490,34 +631,39 @@ mod tests {
 
         let wide = draw(&picker, 141, 35);
         let (list, _) = picker.hit_area.get();
-        assert_row(&wide, list, 0, "All subjects");
-        assert_row(&wide, list, 1, "astro.CO  Cosmology");
-        assert_row(&wide, list, 2, "hep-ex    High Energy");
-        assert_row(&wide, list, 3, "cs.CGCA   Computer Graphics");
-        assert_row(&wide, list, 4, "dec.GDS   General Decision Sciences");
-        assert_row(&wide, list, 5, "cs.AI     Artificial Intelligence");
-        assert_eq!(wide[(list.x, list.y + 1)].fg, theme::ACCENT);
+        assert_row(&wide, list, 0, "[x] All subjects");
+        assert_row(&wide, list, 1, "[ ] astro.CO  Cosmology");
+        assert_row(&wide, list, 2, "[ ] hep-ex    High Energy");
+        assert_row(
+            &wide,
+            list,
+            3,
+            "[ ] cs.CGCA   Computer Graphics and Computer-Aided Design",
+        );
+        assert_row(&wide, list, 4, "[ ] dec.GDS   General Decision Sciences");
+        assert_row(&wide, list, 5, "[ ] cs.AI     Artificial Intelligence");
+        assert_eq!(wide[(list.x + 4, list.y + 1)].fg, theme::ACCENT);
 
         let compact = draw(&picker, 58, 18);
         let (list, _) = picker.hit_area.get();
-        assert_row(&compact, list, 1, "astro.CO Cosmology");
+        assert_row(&compact, list, 1, "[ ] astro.CO Cosmology");
         assert_row(
             &compact,
             list,
             3,
-            "cs.CGCA  Computer Graphics and Computer-Aided Design",
+            "[ ] cs.CGCA  Computer Graphics and Computer-Aided Design",
         );
 
         press(&mut picker, KeyCode::End);
         let scrolled = draw(&picker, 40, 8);
         let (list, start) = picker.hit_area.get();
         assert!(start > 1);
-        assert_row(&scrolled, list, list.height - 1, "cs.AI    Artificial");
+        assert_row(&scrolled, list, list.height - 1, "[ ] cs.AI    Artificial");
 
         picker.handle(Event::Paste("cs.AI".into()));
         let filtered = draw(&picker, 40, 8);
         let (list, _) = picker.hit_area.get();
-        assert_row(&filtered, list, 0, "cs.AI    Artificial Intelligence");
+        assert_row(&filtered, list, 0, "[ ] cs.AI    Artificial Intelligence");
     }
 
     fn assert_row(screen: &Buffer, list: Rect, row: u16, expected: &str) {
@@ -532,23 +678,71 @@ mod tests {
     }
 
     #[test]
+    fn toggling_a_star_twice_restores_all_including_future_stars() {
+        let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
+        assert_eq!(picker.checkbox(None), "[x] ");
+        assert_eq!(picker.checkbox(Some("cs.AI")), "[ ] ");
+
+        press(&mut picker, KeyCode::Down);
+        press(&mut picker, KeyCode::Char(' '));
+        assert_eq!(picker.checkbox(None), "[ ] ");
+        assert_eq!(picker.checkbox(Some("cs.AI")), "[x] ");
+
+        press(&mut picker, KeyCode::Char(' '));
+        assert_eq!(picker.checkbox(None), "[x] ");
+        assert!(matches!(picker.apply(), Result::Apply(None)));
+    }
+
+    #[test]
+    fn choosing_all_replaces_individual_checks_and_allows_a_fresh_selection() {
+        let saved = BTreeSet::from(["cs.AI".into(), "hep-ex".into()]);
+        let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], Some(&saved));
+        assert_eq!(picker.checkbox(None), "[ ] ");
+
+        picker.toggle();
+        assert_eq!(picker.checkbox(None), "[x] ");
+        assert_eq!(picker.checkbox(Some("cs.AI")), "[ ] ");
+        assert_eq!(picker.checkbox(Some("hep-ex")), "[ ] ");
+
+        picker.handle(Event::Paste("hep-ex".into()));
+        picker.toggle();
+        assert_eq!(picker.checkbox(None), "[ ] ");
+        assert!(matches!(
+            picker.apply(),
+            Result::Apply(Some(keys)) if keys == BTreeSet::from(["hep-ex".into()])
+        ));
+    }
+
+    #[test]
+    fn a_saved_subset_stays_explicit_when_the_other_stars_are_removed() {
+        let saved = BTreeSet::from(["cs.AI".into()]);
+        let mut picker = Picker::subjects(vec!["cs.AI"], Some(&saved));
+        assert_eq!(picker.checkbox(None), "[ ] ");
+        assert!(matches!(picker.apply(), Result::Close));
+
+        press(&mut picker, KeyCode::Home);
+        press(&mut picker, KeyCode::Char(' '));
+        assert!(matches!(picker.apply(), Result::Apply(None)));
+    }
+
+    #[test]
     fn mixed_picker_displays_names_and_returns_the_exact_subscription() {
         let subjects = vec!["cs.AI", "field:17", "subfield:1702"];
-        let mut picker = Picker::subjects(subjects, Some("subfield:1702"));
+        let mut picker =
+            Picker::subjects(subjects, Some(&BTreeSet::from(["subfield:1702".into()])));
 
         let entry = &picker.entries[picker.selected];
         assert_eq!(entry.code, "cs.AI OpenAlex");
         assert_eq!(entry.label, "Artificial Intelligence");
-        assert!(matches!(
-            picker.choose(),
-            Result::Choose(Choice::Subject(Some(key))) if key == "subfield:1702"
-        ));
+        assert_eq!(picker.checkbox(Some("subfield:1702")), "[x] ");
 
+        picker.toggle();
         picker.handle(Event::Paste("Computer Science".into()));
         assert_eq!(picker.matches.len(), 1);
+        picker.toggle();
         assert!(matches!(
-            picker.choose(),
-            Result::Choose(Choice::Subject(Some(key))) if key == "field:17"
+            picker.apply(),
+            Result::Apply(Some(keys)) if keys == BTreeSet::from(["field:17".into()])
         ));
     }
 
@@ -560,9 +754,10 @@ mod tests {
             assert_eq!(picker.matches.len(), 2);
 
             press(&mut picker, KeyCode::Down);
+            picker.toggle();
             assert!(matches!(
-                picker.choose(),
-                Result::Choose(Choice::Subject(Some(key))) if key == "subfield:2207"
+                picker.apply(),
+                Result::Apply(Some(keys)) if keys == BTreeSet::from(["subfield:2207".into()])
             ));
         }
     }
@@ -608,6 +803,33 @@ mod tests {
     }
 
     #[test]
+    fn no_search_matches_prevent_applying_a_hidden_toggle() {
+        let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
+        press(&mut picker, KeyCode::Char('/'));
+        for character in "high energy".chars() {
+            press(&mut picker, KeyCode::Char(character));
+        }
+
+        assert!(picker.matches.is_empty());
+        assert!(matches!(press(&mut picker, KeyCode::Enter), Result::Keep));
+
+        draw(&picker, 58, 18);
+        let [apply, _, _] = picker.actions.get();
+        assert!(!apply.is_empty());
+        let click = mouse(MouseEventKind::Down(MouseButton::Left), apply.x, apply.y);
+        assert!(matches!(picker.handle(click), Result::Keep));
+
+        for _ in "energy".chars() {
+            press(&mut picker, KeyCode::Backspace);
+        }
+        assert_eq!(picker.search.lines()[0], "high");
+        assert!(matches!(
+            press(&mut picker, KeyCode::Enter),
+            Result::Apply(Some(keys)) if keys == BTreeSet::from(["hep-ex".into()])
+        ));
+    }
+
+    #[test]
     fn subject_focus_switches_between_navigation_and_literal_search() {
         let mut picker = Picker::subjects(vec!["cs.LG", "math.KT", "cs.NI"], None);
         assert_eq!(picker.focus, Focus::List);
@@ -635,9 +857,10 @@ mod tests {
         }
         assert_eq!(picker.focus, Focus::Search);
         assert_eq!(picker.search.lines()[0], "k-theory");
+        press(&mut picker, KeyCode::Char(' '));
         assert!(matches!(
             press(&mut picker, KeyCode::Enter),
-            Result::Choose(Choice::Subject(Some(code))) if code == "math.KT"
+            Result::Apply(Some(keys)) if keys == BTreeSet::from(["math.KT".into()])
         ));
     }
 
@@ -716,9 +939,10 @@ mod tests {
             list.x,
             list.bottom() - 1,
         );
+        assert!(matches!(picker.handle(click), Result::Keep));
         assert!(matches!(
-            picker.handle(click),
-            Result::Choose(Choice::Subject(Some(code))) if code == "cs.CY"
+            picker.apply(),
+            Result::Apply(Some(keys)) if keys == BTreeSet::from(["cs.CY".into()])
         ));
     }
 
@@ -793,9 +1017,10 @@ mod tests {
                 .all(|cell| cell.symbol() != "▐" && cell.symbol() != "▕")
         );
         assert_eq!(picker.search.lines()[0], "k-");
+        press(&mut picker, KeyCode::Char(' '));
         assert!(matches!(
             press(&mut picker, KeyCode::Enter),
-            Result::Choose(Choice::Subject(Some(code))) if code == "math.KT"
+            Result::Apply(Some(keys)) if keys == BTreeSet::from(["math.KT".into()])
         ));
     }
 
@@ -828,7 +1053,7 @@ mod tests {
         let highlighted = dates[usize::from(list.height) - 1];
         assert!(matches!(
             press(&mut picker, KeyCode::Enter),
-            Result::Choose(Choice::Date(date)) if date == highlighted
+            Result::Jump(date) if date == highlighted
         ));
 
         press(&mut picker, KeyCode::Char('/'));
@@ -852,7 +1077,7 @@ mod tests {
         );
         assert!(matches!(
             press(&mut picker, KeyCode::Enter),
-            Result::Choose(Choice::Date(date)) if date == first_date
+            Result::Jump(date) if date == first_date
         ));
     }
 

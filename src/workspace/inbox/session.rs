@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io,
     path::Path,
     sync::mpsc,
@@ -33,6 +33,7 @@ pub(in crate::workspace) struct Inbox {
     quota: Option<OpenAlexQuota>,
     worker: Option<Worker>,
     loading: bool,
+    filtered_before_load: bool,
     acknowledge_after_load: bool,
     refresh_pending: Option<bool>,
     refresh_after_pending: bool,
@@ -53,6 +54,7 @@ enum Edit {
     Follow(String),
     Toggle(EventId),
     Remember(String),
+    Filter(Option<BTreeSet<String>>),
     AcknowledgeArrivals(OffsetDateTime),
 }
 
@@ -152,6 +154,19 @@ impl Inbox {
         if let Some(through) = self.state.latest_unseen_arrival() {
             self.submit_edit(Edit::AcknowledgeArrivals(through));
         }
+    }
+
+    pub(super) fn apply_filter(&mut self, subjects: Option<BTreeSet<String>>) {
+        // During startup the view can still show All while a saved subset loads.
+        if !self.loading && self.view.subjects == subjects {
+            return;
+        }
+
+        self.filtered_before_load = self.loading;
+        self.retriable_edits
+            .retain(|edit| !matches!(edit, Edit::Filter(_)));
+        self.view.filter_subjects(subjects.clone(), &self.state);
+        self.submit_edit(Edit::Filter(subjects));
     }
 
     fn submit_edit(&mut self, edit: Edit) {
@@ -299,6 +314,13 @@ impl Inbox {
     }
 
     fn start_with_state(&mut self, state: InboxState) {
+        if !self.filtered_before_load {
+            self.view.subjects.clone_from(&state.subject_filter);
+            if let Some(picker) = &mut self.view.picker {
+                picker.restore_subjects(state.subject_filter.as_ref());
+            }
+        }
+
         self.replace_state(state);
         if std::mem::take(&mut self.acknowledge_after_load) {
             self.acknowledge_visible_arrivals();
@@ -379,6 +401,10 @@ impl Inbox {
                     RefreshStatus::Failed("Previous OpenAlex check failed".into())
                 });
             }
+        }
+
+        if let Some(keys) = &mut self.view.subjects {
+            keys.retain(|key| state.follows.contains_key(key));
         }
 
         self.arrivals.retain_current(&state);
@@ -568,6 +594,13 @@ impl Inbox {
     }
 
     fn remember_edit(&mut self, edit: Edit) {
+        // A failed write can arrive after another selection was submitted.
+        if let Edit::Filter(keys) = &edit
+            && keys != &self.view.subjects
+        {
+            return;
+        }
+
         self.retriable_edits
             .retain(|failed| !failed.is_superseded_by(&edit));
         self.retriable_edits.push_back(edit);
@@ -806,6 +839,7 @@ fn date_and_minute(at: OffsetDateTime) -> String {
 impl Edit {
     fn is_superseded_by(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Filter(_), Self::Filter(_)) => true,
             (Self::Follow(subject), Self::Follow(next)) => subject == next,
             (Self::AcknowledgeArrivals(through), Self::AcknowledgeArrivals(next)) => {
                 through <= next
@@ -881,6 +915,9 @@ fn handle_work(store: &InboxStore, cache: &PdfCache, work: Work) -> Reply {
                 Edit::AcknowledgeArrivals(through) => {
                     store.update(|state| state.acknowledge_arrivals(*through))
                 }
+                Edit::Filter(subjects) => store.update(|state| {
+                    state.subject_filter.clone_from(subjects);
+                }),
                 Edit::Remember(key) => store.update(|state| {
                     if state.events.contains_key(key) {
                         state.selected_work = Some(key.clone());
@@ -942,6 +979,10 @@ fn sync_follows(
     state
         .follows
         .retain(|subject, _| membership.contains_key(subject));
+    if let Some(keys) = &mut state.subject_filter {
+        keys.retain(|key| membership.contains_key(key));
+    }
+
     let mut imported = false;
     for (code, stamp) in membership {
         if let Some(stamp) = stamp {
@@ -971,4 +1012,87 @@ fn sync_follows(
         }
     }
     imported
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::inbox::picker::{Picker, Result};
+    use crossterm::event::{Event, KeyCode};
+
+    fn state_with_saved_subset() -> InboxState {
+        let mut state = InboxState::default();
+        state.follow("cs.AI", OffsetDateTime::now_utc());
+        state.follow("hep-ex", OffsetDateTime::now_utc());
+        state.subject_filter = Some(BTreeSet::from(["cs.AI".into()]));
+        state
+    }
+
+    #[test]
+    fn explicitly_choosing_all_before_load_overrides_a_saved_subset() {
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
+
+        picker.handle(Event::Key(KeyCode::Char(' ').into()));
+        picker.handle(Event::Key(KeyCode::Char(' ').into()));
+        let Result::Apply(subjects) = picker.handle(Event::Key(KeyCode::Enter.into())) else {
+            panic!("Enter should apply All subjects");
+        };
+        inbox.apply_filter(subjects);
+
+        let state = state_with_saved_subset();
+        inbox.apply_reply(Reply::Loaded(Ok(state)));
+
+        assert_eq!(inbox.view.subjects, None);
+        assert!(matches!(
+            inbox.retriable_edits.front(),
+            Some(Edit::Filter(None))
+        ));
+    }
+
+    #[test]
+    fn closing_an_untouched_picker_before_load_preserves_a_saved_subset() {
+        for key in [KeyCode::Enter, KeyCode::Esc] {
+            let mut inbox = Inbox::default();
+            inbox.loading = true;
+            let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
+            assert!(matches!(
+                picker.handle(Event::Key(key.into())),
+                Result::Close
+            ));
+
+            let state = state_with_saved_subset();
+            let saved = state.subject_filter.clone();
+            inbox.apply_reply(Reply::Loaded(Ok(state)));
+
+            assert_eq!(inbox.view.subjects, saved);
+            assert!(inbox.retriable_edits.is_empty());
+        }
+    }
+
+    #[test]
+    fn opening_the_picker_during_startup_preserves_the_saved_selection() {
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        inbox.view.picker = Some(Picker::subjects(vec!["cs.AI", "hep-ex"], None));
+
+        let state = state_with_saved_subset();
+        let saved = state.subject_filter.clone();
+        inbox.apply_reply(Reply::Loaded(Ok(state)));
+
+        let picker = inbox.view.picker.as_mut().unwrap();
+        picker.handle(Event::Paste("hep-ex".into()));
+        picker.handle(Event::Key(KeyCode::Char(' ').into()));
+        let Result::Apply(selected) = picker.handle(Event::Key(KeyCode::Enter.into())) else {
+            panic!("Enter should apply the edited selection");
+        };
+        assert_eq!(
+            selected,
+            Some(BTreeSet::from(["cs.AI".into(), "hep-ex".into()]))
+        );
+
+        assert_eq!(inbox.view.subjects, saved);
+        assert!(inbox.retriable_edits.is_empty());
+    }
 }

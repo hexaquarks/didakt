@@ -180,7 +180,7 @@ pub(in crate::workspace) struct InboxView {
     select_first_paper: bool,
     selected: usize,
     unread_only: bool,
-    subject: Option<String>,
+    pub(super) subjects: Option<BTreeSet<String>>,
     marked_last: bool,
     inspected_problem: Option<usize>,
     pub(super) picker: Option<Picker>,
@@ -217,7 +217,7 @@ impl Default for InboxView {
             select_first_paper: true,
             selected: 0,
             unread_only: false,
-            subject: None,
+            subjects: None,
             marked_last: false,
             inspected_problem: None,
             picker: None,
@@ -250,12 +250,10 @@ impl InboxView {
         })
     }
 
-    pub(super) fn subject(&self) -> Option<&str> {
-        self.subject.as_deref()
-    }
-
     pub(super) fn matches_subject(&self, subject: &str) -> bool {
-        self.subject().is_none_or(|filter| filter == subject)
+        self.subjects
+            .as_ref()
+            .is_none_or(|keys| keys.contains(subject))
     }
 
     pub(super) fn fetch_target(
@@ -267,7 +265,7 @@ impl InboxView {
             return self.day_subject(state, date).map(|key| (key, day));
         }
 
-        let days = feed::days(state, self.unread_only, self.subject());
+        let days = feed::days(state, self.unread_only, self.subjects.as_ref());
         self.shared_fetch(state, &days)
             .map(|(key, date, _)| (key, date))
     }
@@ -372,14 +370,8 @@ impl InboxView {
         }
 
         self.deferred.retain(|key| state.follows.contains_key(key));
-        if self
-            .subject()
-            .is_some_and(|key| !state.follows.contains_key(key))
-        {
-            self.subject = None;
-        }
 
-        let days = feed::days(state, self.unread_only, self.subject());
+        let days = feed::days(state, self.unread_only, self.subjects.as_ref());
         self.expand_default_days(&days);
         let restore = if !self.restored && !days.is_empty() {
             self.restored = true;
@@ -554,7 +546,7 @@ impl InboxView {
             .unwrap_or(feed::INITIAL_PAPERS_PER_DAY);
         self.expanded.entry(date).or_insert(shown);
         if let Some(id) = self.remembered.get(&date)
-            && let Some(rank) = feed::days(state, self.unread_only, self.subject())
+            && let Some(rank) = feed::days(state, self.unread_only, self.subjects.as_ref())
                 .iter()
                 .find(|day| day.date == date)
                 .and_then(|day| day.rank(&feed::Key::Paper(id.clone())))
@@ -641,7 +633,7 @@ impl InboxView {
             return;
         }
 
-        let days = feed::days(state, self.unread_only, self.subject());
+        let days = feed::days(state, self.unread_only, self.subjects.as_ref());
         for day in days {
             if let Some(id) = day.first_new_paper(previous) {
                 self.expand_day(day.date, state);
@@ -675,7 +667,7 @@ impl InboxView {
 
     fn restore_filtered(&mut self, state: &InboxState, selected: Option<EventId>) {
         if let Some(id) = selected.filter(|id| state.event(id).is_some_and(InboxEvent::openalex)) {
-            let days = feed::days(state, self.unread_only, self.subject());
+            let days = feed::days(state, self.unread_only, self.subjects.as_ref());
             self.reveal_in_days(&days, &id);
             self.update(state);
             self.select_key(&feed::Key::Paper(id));
@@ -700,13 +692,19 @@ impl InboxView {
         self.scroll.get_mut().reveal_selection();
     }
 
-    pub(super) fn filter_subject(&mut self, subject: Option<String>, state: &InboxState) {
-        if self.subject == subject {
+    pub(super) fn filter_subjects(
+        &mut self,
+        subjects: Option<BTreeSet<String>>,
+        state: &InboxState,
+    ) {
+        if self.subjects == subjects {
             return;
         }
 
         let selected = self.selected().cloned();
-        self.subject = subject;
+        self.subjects = subjects;
+        self.inspected_problem = None;
+        self.fetch_anchor = None;
         self.marked_last = false;
         self.select_first_paper = true;
         self.expanded.clear();
@@ -966,7 +964,18 @@ impl InboxView {
             return Some("Marked read");
         }
 
-        if self.subject.is_some() {
+        if let Some(subjects) = &self.subjects {
+            if subjects.is_empty() {
+                return Some("No subjects selected");
+            }
+            if subjects.len() > 1 {
+                return Some(if self.unread_only {
+                    "No unread papers for these subjects"
+                } else {
+                    "No papers for these subjects"
+                });
+            }
+
             return Some(if self.unread_only {
                 "No unread papers for this subject"
             } else {
@@ -1142,7 +1151,13 @@ impl InboxView {
         full: bool,
         hits: &mut HitTargets,
     ) -> u16 {
-        let label = self.subject().map(crate::taxonomy::subscription_label);
+        let label = self.subjects.as_ref().map(|subjects| {
+            if let Some(key) = subjects.first().filter(|_| subjects.len() == 1) {
+                crate::taxonomy::subscription_label(key)
+            } else {
+                format!("{} subjects", subjects.len())
+            }
+        });
         let subject = label.as_deref().unwrap_or(if area.width < 31 {
             "Subjects"
         } else {
@@ -1312,7 +1327,7 @@ impl InboxView {
                             let mut lines = feed::paper_lines(
                                 state,
                                 event,
-                                self.subject(),
+                                self.subjects.as_ref(),
                                 columns,
                                 usize::from(area.height),
                             );

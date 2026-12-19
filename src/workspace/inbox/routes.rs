@@ -67,7 +67,7 @@ impl Workspace {
             Command::ToggleDay(date) => self.inbox.view.toggle_day(date, &self.inbox.state),
             Command::Subject => {
                 let subjects = self.discovery.followed_subjects();
-                let active = self.inbox.view.subject();
+                let active = self.inbox.view.subjects.as_ref();
                 self.inbox.view.picker = Some(picker::Picker::subjects(subjects, active));
             }
             Command::Jump => {
@@ -152,10 +152,10 @@ impl Workspace {
         match picker.handle(event) {
             picker::Result::Keep => return true,
             picker::Result::Close => {}
-            picker::Result::Choose(picker::Choice::Subject(subject)) => {
-                self.inbox.view.filter_subject(subject, &self.inbox.state);
+            picker::Result::Apply(subjects) => {
+                self.inbox.apply_filter(subjects);
             }
-            picker::Result::Choose(picker::Choice::Date(date)) => {
+            picker::Result::Jump(date) => {
                 self.inbox.view.jump_to(date, &self.inbox.state);
             }
         }

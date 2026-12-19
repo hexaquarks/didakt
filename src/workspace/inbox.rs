@@ -28,6 +28,9 @@ pub struct InboxState {
     last_viewed_arrival: Option<OffsetDateTime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selected_work: Option<String>,
+    // None follows future stars. An explicit selection never grows automatically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subject_filter: Option<BTreeSet<String>>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]

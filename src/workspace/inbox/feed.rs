@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 use ratatui::{
     style::Stylize,
@@ -58,7 +61,11 @@ pub(super) struct Day {
     unread: usize,
 }
 
-pub(super) fn days(state: &InboxState, unread_only: bool, subject: Option<&str>) -> Vec<Day> {
+pub(super) fn days(
+    state: &InboxState,
+    unread_only: bool,
+    subjects: Option<&BTreeSet<String>>,
+) -> Vec<Day> {
     let today = time::OffsetDateTime::now_utc().date();
     let mut events: Vec<_> = state
         .events()
@@ -66,7 +73,7 @@ pub(super) fn days(state: &InboxState, unread_only: bool, subject: Option<&str>)
         .filter(|(_, event)| state.visible_at(event, today))
         .filter(|(_, event)| !unread_only || !event.is_read())
         .filter(|(_, event)| {
-            subject.is_none_or(|code| state.matching_subjects(event).contains(code))
+            subjects.is_none_or(|keys| matching_subject(state, event, keys).is_some())
         })
         .collect();
 
@@ -217,7 +224,7 @@ pub(super) fn day_line(
 pub(super) fn paper_lines(
     state: &InboxState,
     event: &InboxEvent,
-    subject_filter: Option<&str>,
+    subject_filter: Option<&BTreeSet<String>>,
     width: usize,
     height: usize,
 ) -> Vec<Line<'static>> {
@@ -244,9 +251,11 @@ pub(super) fn paper_lines(
         .collect();
 
     if metadata_rows > 0 {
-        let subject = subject_filter
-            .or_else(|| display_subject(state, event))
-            .and_then(|key| BrowseTree::bundled().paper_tag(key));
+        let subject = match subject_filter {
+            Some(keys) => matching_subject(state, event, keys),
+            None => display_subject(state, event),
+        }
+        .and_then(|key| BrowseTree::bundled().paper_tag(key));
         let date = event
             .paper
             .published_at
@@ -270,6 +279,17 @@ pub(super) fn paper_lines(
     }
 
     lines
+}
+
+fn matching_subject<'a>(
+    state: &InboxState,
+    event: &'a InboxEvent,
+    keys: &BTreeSet<String>,
+) -> Option<&'a str> {
+    state
+        .matching_subjects(event)
+        .into_iter()
+        .find(|key| keys.contains(*key))
 }
 
 fn display_subject<'a>(state: &InboxState, event: &'a InboxEvent) -> Option<&'a str> {
