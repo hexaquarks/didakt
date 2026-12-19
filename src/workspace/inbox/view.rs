@@ -1367,7 +1367,7 @@ impl InboxView {
                 feed::Kind::More { .. } | feed::Kind::Fetch(_) => draw_more(
                     frame,
                     bounds,
-                    &self.rows[index].kind,
+                    &self.rows[index],
                     selected,
                     focused,
                     plus_target == Some(index),
@@ -1618,7 +1618,7 @@ fn compact_shortcut(key: &str, label: &str) -> Line<'static> {
 fn draw_more(
     frame: &mut Frame,
     area: Rect,
-    kind: &feed::Kind,
+    row: &feed::Row,
     selected: bool,
     focused: bool,
     show_plus: bool,
@@ -1627,7 +1627,7 @@ fn draw_more(
         draw_selection(frame, area, focused);
     }
 
-    let line = feed::draw_more_line(kind, selected, focused, show_plus);
+    let line = feed::draw_more_line(row, selected, focused, show_plus);
     draw_day_footer(frame, area, line);
 }
 
