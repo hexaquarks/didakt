@@ -1,8 +1,8 @@
 [package]
 name = "didakt"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Terminal workspace for reading, organizing and discussing arXiv papers"
+description = "Terminal workspace for reading, organizing and discussing papers from arXiv and OpenAlex"
 repository = "https://github.com/hexaquarks/didakt"
 homepage = "https://github.com/hexaquarks/didakt"
 license = "MIT"
