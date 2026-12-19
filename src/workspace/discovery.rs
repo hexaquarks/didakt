@@ -335,7 +335,7 @@ impl Discovery {
         // A historical cross-list can differ from the catalog's preferred filter.
         let node = self.tree.node(index);
         let native = node.native_route(code).or_else(|| node.route(Feed::Recent));
-        self.choose_subject(index, native);
+        self.choose_subject(index, native, Pane::Papers);
         self.manually_chosen_unstarred_subject = false;
     }
 
@@ -491,7 +491,11 @@ impl Discovery {
 
         match (key.code, key.modifiers) {
             (KeyCode::Tab, KeyModifiers::NONE | KeyModifiers::SHIFT) | (KeyCode::BackTab, _) => {
-                self.pane = self.pane.other();
+                self.focus_pane(self.pane.other());
+            }
+            (KeyCode::Enter, _) if key.kind != KeyEventKind::Press => {}
+            (KeyCode::Enter, KeyModifiers::NONE) if self.paper_has_focus() => {
+                return self.selected_paper().cloned().map(Action::OpenPaper);
             }
             (KeyCode::Char('v'), _) if key.kind == KeyEventKind::Repeat => {}
             (KeyCode::Char('i'), _) if key.kind != KeyEventKind::Press => {}
@@ -565,11 +569,11 @@ impl Discovery {
             }
             _ if self.input.is_some() => None,
             Target::TogglePane => {
-                self.focus_clicked_pane(self.pane.other());
+                self.focus_pane(self.pane.other());
                 None
             }
             Target::Focus(pane) => {
-                self.focus_clicked_pane(pane);
+                self.focus_pane(pane);
                 None
             }
             Target::Feed => {
@@ -580,7 +584,7 @@ impl Discovery {
             Target::ClearQuery => self.handle_picker_key(KeyCode::Char('x')),
             Target::CategoryList(list) => {
                 if self.pane != Pane::Categories && list == self.tree.list {
-                    self.focus_clicked_pane(Pane::Categories);
+                    self.focus_pane(Pane::Categories);
                 } else {
                     self.show_category_list(list);
                 }
@@ -592,12 +596,11 @@ impl Discovery {
                 self.tree.toggle_branch(index);
                 None
             }
-            Target::OpenPreview => self.handle_results_key(KeyCode::Enter),
             Target::Star(index) => {
                 self.tree
                     .toggle_favorite(self.hits.get_mut().subject_rows[index]);
                 if self.pane != Pane::Categories {
-                    self.focus_clicked_pane(Pane::Categories);
+                    self.focus_pane(Pane::Categories);
                 }
                 None
             }
@@ -606,17 +609,13 @@ impl Discovery {
                 None
             }
             Target::Choice(Pane::Categories, index) => {
-                self.pane = Pane::Categories;
                 self.tree.cursor = Some(self.hits.get_mut().subject_rows[index]);
-                self.hits.get_mut().categories.scroll.reveal_selection();
-                self.handle_picker_key(KeyCode::Enter)
+                self.focus_pane(Pane::Categories);
+                self.handle_tree_key(KeyCode::Enter, Pane::Categories);
+                None
             }
             Target::Choice(Pane::Papers, index) => {
                 self.pane = Pane::Papers;
-                if index == self.result_cursor {
-                    return (true, self.handle_results_key(KeyCode::Enter));
-                }
-
                 self.result_cursor = index;
                 self.approach_end(index + 1);
                 None
@@ -626,7 +625,7 @@ impl Discovery {
         (true, action)
     }
 
-    fn focus_clicked_pane(&mut self, pane: Pane) {
+    fn focus_pane(&mut self, pane: Pane) {
         self.pane = pane;
 
         // Wheel scrolling can leave the next keyboard target offscreen.
@@ -794,10 +793,7 @@ impl Discovery {
                 ) {
                     self.hits.get_mut().categories.scroll.reveal_selection();
                 }
-                if let Some(row) = self.tree.handle_key(key) {
-                    let native = self.tree.requested_route(row);
-                    self.choose_subject(row.index, native);
-                }
+                self.handle_tree_key(key, Pane::Papers);
             }
             _ => return self.handle_results_key(key),
         }
@@ -805,7 +801,14 @@ impl Discovery {
         None
     }
 
-    fn choose_subject(&mut self, index: usize, native: Option<Route>) {
+    fn handle_tree_key(&mut self, key: KeyCode, focus_after_choice: Pane) {
+        if let Some(row) = self.tree.handle_key(key) {
+            let native = self.tree.requested_route(row);
+            self.choose_subject(row.index, native, focus_after_choice);
+        }
+    }
+
+    fn choose_subject(&mut self, index: usize, native: Option<Route>, focus_after_choice: Pane) {
         self.tree.native_route = native;
         self.tree.remember_browsed_subject(index);
         self.subject = Some(index);
@@ -819,7 +822,7 @@ impl Discovery {
             self.feed = Feed::Recent;
         }
 
-        self.pane = Pane::Papers;
+        self.focus_pane(focus_after_choice);
         self.queue_query(false);
     }
 
@@ -870,7 +873,6 @@ impl Discovery {
                     self.result_cursor = next;
                 }
             }
-            KeyCode::Enter => return self.selected_paper().cloned().map(Action::OpenPaper),
             _ => {}
         }
 

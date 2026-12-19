@@ -24,6 +24,7 @@ use crate::workspace::{
     text::{trailing_excerpt, wrapped_excerpt},
 };
 
+const OPEN_PAPER: Option<StatusCommand> = Some(StatusCommand::Key(KeyCode::Enter));
 const CONTROL_GAP: usize = 2;
 const FINDINGS_CONTROL: (StatusCommand, &str, &str) =
     (StatusCommand::Key(KeyCode::Char('i')), "i", "Findings");
@@ -336,7 +337,8 @@ impl PaneFooter {
             controls.push((StatusCommand::Actions, ACTIONS_HINT, "Actions"));
         }
 
-        self.paper_controls("Open", controls, queued, escape_available);
+        // Browse only opens a paper on a keyboard Enter press.
+        self.paper_controls("Open", None, controls, queued, escape_available);
     }
 
     pub(in crate::workspace) fn preview_findings(&mut self, column: u16) {
@@ -358,6 +360,7 @@ impl PaneFooter {
     fn paper_controls(
         &mut self,
         label: &str,
+        open_command: Option<StatusCommand>,
         mut controls: Vec<(StatusCommand, &str, &'static str)>,
         queued: bool,
         escape_available: bool,
@@ -408,16 +411,14 @@ impl PaneFooter {
         let show_labels = room_for_labels && !resume;
         let mut reserved = controls_width(show_labels);
 
-        if keep_enter {
-            self.open_shortcut(label);
+        let primary = if keep_enter && self.fits(&open) {
+            open
+        } else if open_label.width() + reserved > self.width && resume {
+            Line::from(theme::action_label("Open", theme::primary_action()))
         } else {
-            let action = if open_label.width() + reserved > self.width && resume {
-                theme::action_label("Open", theme::primary_action())
-            } else {
-                open_label
-            };
-            self.push(Line::from(action), Some(StatusCommand::Key(KeyCode::Enter)));
-        }
+            Line::from(open_label)
+        };
+        self.push(primary, open_command);
 
         for (command, key, label) in controls {
             reserved -= minimum(command, key, label, show_labels) + self.gap;
@@ -772,7 +773,7 @@ fn saved_controls(workspace: &Workspace, footer: &mut PaneFooter, content: Rect)
 fn queued_saved_controls(footer: &mut PaneFooter, label: &str, show_remove: bool) {
     let actions = (StatusCommand::Actions, ACTIONS_HINT, "Actions");
     if !show_remove {
-        footer.paper_controls(label, vec![actions], true, true);
+        footer.paper_controls(label, OPEN_PAPER, vec![actions], true, true);
         return;
     }
 
@@ -793,7 +794,7 @@ fn queued_saved_controls(footer: &mut PaneFooter, label: &str, show_remove: bool
     let second = remove_link.width() + gap + actions_link.width();
     let pairs_fit = footer.max_rows > 1 && first.max(second) <= footer.width;
     if !pairs_fit || first + gap + second <= footer.width {
-        footer.paper_controls(label, vec![remove, actions], true, true);
+        footer.paper_controls(label, OPEN_PAPER, vec![remove, actions], true, true);
         return;
     }
 
@@ -898,7 +899,7 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
                 ),
                 (StatusCommand::Actions, ACTIONS_HINT, "Actions"),
             ];
-            footer.paper_controls(&open_label, controls, true, true);
+            footer.paper_controls(&open_label, OPEN_PAPER, controls, true, true);
             return;
         }
 

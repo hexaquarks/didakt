@@ -2111,11 +2111,7 @@ fn narrow_browse_keeps_subjects_visible_and_clickable_while_papers_load() {
 
 #[test]
 fn choosing_a_subject_keeps_the_tree_in_place_while_papers_load_and_finish() {
-    for (width, height, split, aligns_headings) in [
-        (160, 44, true, true),
-        (80, 28, true, false),
-        (61, 23, false, false),
-    ] {
+    for (width, height, aligns_headings) in [(160, 44, true), (80, 28, false), (61, 23, false)] {
         let outcomes = [
             (
                 Ok(FeedResults::Papers(parse_feed(PAPERS).unwrap())),
@@ -2157,11 +2153,13 @@ fn choosing_a_subject_keeps_the_tree_in_place_while_papers_load_and_finish() {
                 LEFT_CLICK
             ));
             let request = workspace.take_discovery_update().unwrap();
+            find_label_after_draw(&workspace, &mut terminal, "Choose");
+            press(&mut workspace, KeyCode::Tab);
+            press(&mut workspace, KeyCode::Enter);
             find_label_after_draw(&workspace, &mut terminal, "Loading papers…");
-            if !split {
-                press(&mut workspace, KeyCode::Tab);
-                terminal.draw(|frame| workspace.draw(frame)).unwrap();
-            }
+
+            press(&mut workspace, KeyCode::BackTab);
+            find_label_after_draw(&workspace, &mut terminal, "Choose");
             let loading = tree_positions(&terminal);
             assert_eq!(terminal.backend().buffer()[loading[0]].fg, theme::TEXT);
 
@@ -2174,8 +2172,11 @@ fn choosing_a_subject_keeps_the_tree_in_place_while_papers_load_and_finish() {
                 generation: request.generation,
                 result,
             });
-            if !split {
-                press(&mut workspace, KeyCode::Tab);
+
+            find_label_after_draw(&workspace, &mut terminal, "Choose");
+            press(&mut workspace, KeyCode::Tab);
+            if !loaded_papers {
+                press(&mut workspace, KeyCode::Enter);
             }
             find_label_after_draw(&workspace, &mut terminal, message);
             if aligns_headings {
@@ -2188,11 +2189,9 @@ fn choosing_a_subject_keeps_the_tree_in_place_while_papers_load_and_finish() {
                     assert_eq!(find_label(buffer, "Preview").y, loading[0].y);
                 }
             }
-            if !split {
-                press(&mut workspace, KeyCode::Tab);
-                terminal.draw(|frame| workspace.draw(frame)).unwrap();
-            }
 
+            press(&mut workspace, KeyCode::BackTab);
+            find_label_after_draw(&workspace, &mut terminal, "Choose");
             assert_eq!(before, loading, "{width}x{height}, loading");
             assert_eq!(
                 loading,
@@ -2647,13 +2646,30 @@ fn wrapped_subject_continuation_aligns_and_clicks_the_same_subject() {
 
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[first_line].fg, theme::REFERENCE_TEXT);
     assert_eq!(buffer[continuation].fg, theme::REFERENCE_TEXT);
+    assert!(buffer[first_line].modifier.contains(Modifier::BOLD));
+    assert_eq!(buffer[continuation].bg, theme::SELECTION);
+    find_label(buffer, "Choose");
+
+    press(&mut workspace, KeyCode::Down);
+    let language = find_label_after_draw(&workspace, &mut terminal, "Language");
+    let buffer = terminal.backend().buffer();
+    let code = find_label(buffer, "cs.CL");
+    assert!(language.y > code.y);
+    assert_eq!(buffer[code].bg, theme::HOVER_ROW);
+    assert_eq!(buffer[language].bg, theme::HOVER_ROW);
+    assert!(!buffer[language].modifier.contains(Modifier::UNDERLINED));
     assert_eq!(buffer[continuation].bg, theme::SELECTION);
 
     press(&mut workspace, KeyCode::Tab);
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[language].bg, theme::CANVAS);
+    assert_eq!(buffer[first_line].fg, theme::REFERENCE_TEXT);
+    assert!(!buffer[first_line].modifier.contains(Modifier::BOLD));
     assert_eq!(buffer[first_line].bg, theme::SELECTION);
+    assert_eq!(buffer[continuation].fg, theme::REFERENCE_TEXT);
     assert_eq!(buffer[continuation].bg, theme::SELECTION);
 }
 
@@ -2841,6 +2857,15 @@ fn browse_mouse_activates_subjects_and_navigates_to_saved_in_one_click() {
         assert_eq!(parameter(&request, "search_query"), "cat:astro-ph.GA");
         complete(&mut workspace, request, PAPERS);
 
+        find_label_after_draw(&workspace, &mut terminal, "Choose");
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "Ana Example",
+            LEFT_CLICK
+        ));
+        find_label_after_draw(&workspace, &mut terminal, "Open");
+
         assert!(mouse_at(
             &mut workspace,
             &mut terminal,
@@ -2854,6 +2879,16 @@ fn browse_mouse_activates_subjects_and_navigates_to_saved_in_one_click() {
         press(&mut workspace, KeyCode::Down);
         let selected = workspace.selected_paper().unwrap().id.clone();
         assert_eq!(selected.to_string(), "astro-ph/9901234v2");
+
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "astro.GA",
+            LEFT_CLICK
+        ));
+        find_label_after_draw(&workspace, &mut terminal, "Choose");
+        assert!(workspace.take_discovery_update().is_none());
+        assert_eq!(workspace.selected_paper().unwrap().id, selected);
 
         if width < 100 {
             prefix(&mut workspace, 'r');
@@ -2927,6 +2962,44 @@ fn separators_scroll_the_viewport_but_do_not_select_a_paper() {
 }
 
 #[test]
+fn browse_focus_routes_enter_once_and_preserves_the_selected_paper() {
+    for (width, height) in [(141, 35), (58, 18)] {
+        let mut workspace = Workspace::default();
+        let request = browse_galaxies(&mut workspace);
+        complete(&mut workspace, request, PAPERS);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+
+        press(&mut workspace, KeyCode::Down);
+        let selection = workspace.selected_paper().unwrap().id.clone();
+        for key in [KeyCode::Tab, KeyCode::BackTab] {
+            press(&mut workspace, key);
+            find_label_after_draw(&workspace, &mut terminal, "Choose");
+
+            let reverse = KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT);
+            assert_eq!(workspace.handle_key(reverse), ControlFlow::Continue(()));
+            find_label_after_draw(&workspace, &mut terminal, "Open");
+            assert_eq!(workspace.selected_paper().unwrap().id, selection);
+        }
+
+        press(&mut workspace, KeyCode::BackTab);
+        press(&mut workspace, KeyCode::Enter);
+        find_label_after_draw(&workspace, &mut terminal, "(2/2)");
+        assert!(workspace.take_discovery_update().is_none());
+
+        let repeat =
+            KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
+        assert_eq!(workspace.handle_key(repeat), ControlFlow::Continue(()));
+        find_label_after_draw(&workspace, &mut terminal, "(2/2)");
+
+        press(&mut workspace, KeyCode::Enter);
+        find_label_after_draw(&workspace, &mut terminal, "9901234v2");
+        press(&mut workspace, KeyCode::Esc);
+        find_label_after_draw(&workspace, &mut terminal, "(2/2)");
+        assert_eq!(workspace.selected_paper().unwrap().id, selection);
+    }
+}
+
+#[test]
 fn wide_picker_click_on_a_wrapped_title_previews_before_opening() {
     let original_title = "Historical survey of galaxies";
     let title = concat!(
@@ -2963,7 +3036,18 @@ fn wide_picker_click_on_a_wrapped_title_previews_before_opening() {
     );
     assert!(picker.contains("An earlier study of galaxy"), "{picker}");
 
-    assert!(mouse_at(&mut workspace, &mut terminal, "Open", LEFT_CLICK));
+    for _ in 0..2 {
+        assert!(send_mouse(
+            &mut workspace,
+            buffer.area,
+            continuation,
+            LEFT_CLICK
+        ));
+    }
+    mouse_at(&mut workspace, &mut terminal, "Open", LEFT_CLICK);
+    assert_eq!(render(&workspace, 128, 38), picker);
+
+    press(&mut workspace, KeyCode::Enter);
     let reader = render(&workspace, 128, 38);
     assert!(reader.contains("9901234v2"), "{reader}");
     assert!(!reader.contains("(2/2)"), "{reader}");
@@ -3187,7 +3271,7 @@ fn compact_browse_keeps_search_and_paper_controls_interactive() {
     assert_eq!(first.y, scope.y + 2);
 
     for label in [
-        "Search", "Recent", "Any date", "Open", "Findings", "Abstract", "Actions",
+        "Search", "Recent", "Any date", "Findings", "Abstract", "Actions",
     ] {
         let position = find_label_after_draw(&workspace, &mut terminal, label);
         let buffer = terminal.backend().buffer();
@@ -3404,6 +3488,15 @@ fn browse_keeps_selection_visible_when_subjects_have_focus() {
     assert_eq!(buffer[title].bg, theme::SELECTION);
     assert_eq!(buffer[title].fg, theme::TEXT);
     assert_eq!(find_label(buffer, "Galaxies & their neighbors"), title);
+    find_label(buffer, "Choose");
+
+    let rail = Position::new(marker, title.y);
+    assert!(send_mouse(&mut workspace, buffer.area, rail, LEFT_CLICK));
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[rail].fg, theme::FOCUS);
+    find_label(buffer, "Enter  Open");
+    assert!(!terminal.backend().to_string().contains("Choose"));
 }
 
 #[test]
@@ -3596,6 +3689,12 @@ fn confirming_a_downloaded_thumbnail_opens_the_same_cached_pdf() {
 
     let wide = render(&workspace, 132, 42);
     assert_unlabeled_cover(&wide);
+
+    let mut terminal = Terminal::new(TestBackend::new(132, 42)).unwrap();
+    let pixel = if wide.contains('▀') { "▀" } else { "▄" };
+    assert!(mouse_at(&mut workspace, &mut terminal, pixel, LEFT_CLICK));
+    find_label_after_draw(&workspace, &mut terminal, "(2/2)");
+    assert!(!opened_path.exists());
 
     press(&mut workspace, KeyCode::Enter);
     let deadline = Instant::now() + PDF_FIXTURE_TIMEOUT;
@@ -3806,7 +3905,7 @@ fn favorites_tab_marker_and_label_share_a_hit_target_at_each_width() {
 
 #[test]
 fn favorites_inset_keeps_wrapped_subjects_and_star_clicks_aligned() {
-    for (width, height, shows_both_panes) in [(132, 32, true), (21, 15, false)] {
+    for (width, height) in [(132, 32), (21, 15)] {
         let mut workspace = Workspace::default();
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         open_shortcut(&mut workspace);
@@ -3841,16 +3940,13 @@ fn favorites_inset_keeps_wrapped_subjects_and_star_clicks_aligned() {
         ));
         let request = workspace.take_discovery_update().unwrap();
         assert_eq!(parameter(&request, "search_query"), "cat:cs.AI");
-        if shows_both_panes {
-            terminal.draw(|frame| workspace.draw(frame)).unwrap();
-            let buffer = terminal.backend().buffer();
-            assert_eq!(buffer[star].bg, theme::SELECTION);
-            assert!(buffer[star].modifier.contains(Modifier::BOLD));
-        }
 
-        press(&mut workspace, KeyCode::Tab);
         let favorite = find_label_after_draw(&workspace, &mut terminal, "★ cs.AI");
         let buffer = terminal.backend().buffer();
+        assert_eq!(favorite, star);
+        assert_eq!(buffer[star].bg, theme::SELECTION);
+        assert!(buffer[star].modifier.contains(Modifier::BOLD));
+
         let star_slot = Position::new(favorite.x + 1, favorite.y);
         assert!(send_mouse(
             &mut workspace,
@@ -3934,9 +4030,9 @@ fn opening_followed_subject_reveals_its_tree_row_and_keeps_paper_focus() {
             let focused_label =
                 Position::new(position.x + prefix.chars().count() as u16, position.y);
 
-            assert_eq!(buffer[position].bg, theme::CANVAS);
+            assert_eq!(buffer[position].bg, theme::HOVER_ROW);
             assert!(
-                buffer[focused_label]
+                !buffer[focused_label]
                     .modifier
                     .contains(Modifier::UNDERLINED)
             );
@@ -5232,7 +5328,7 @@ fn browse_active_subject_keeps_its_backdrop_when_hover_and_focus_move() {
         ));
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
         let hovered = terminal.backend().buffer();
-        assert_ne!(hovered[neighbor_label].bg, baseline[neighbor_label].bg);
+        assert_eq!(hovered[neighbor_label].bg, theme::HOVER_ROW);
         assert_eq!(hovered[selected], baseline[selected]);
         assert_eq!(hovered[wrapped], baseline[wrapped]);
 
@@ -5252,13 +5348,10 @@ fn browse_active_subject_keeps_its_backdrop_when_hover_and_focus_move() {
             .expect("Astronomy on the parent row");
 
         for position in [neighbor_label, parent_name] {
-            assert_eq!(focused[position].bg, theme::CANVAS);
+            assert_eq!(focused[position].bg, theme::HOVER_ROW);
             assert_eq!(focused[position].fg, theme::FOCUS);
-            assert!(
-                focused[position]
-                    .modifier
-                    .contains(Modifier::BOLD | Modifier::UNDERLINED)
-            );
+            assert!(focused[position].modifier.contains(Modifier::BOLD));
+            assert!(!focused[position].modifier.contains(Modifier::UNDERLINED));
         }
 
         assert_eq!(focused[selected], baseline[selected]);
@@ -5749,7 +5842,6 @@ fn filtered_stars_on_parent_and_leaf_do_not_open_papers() {
         let query = workspace.take_discovery_update().unwrap().query.unwrap();
         assert_eq!(query.route(), Route::Arxiv(Some("cs.LG")));
 
-        press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Char('s'));
         let remaining = render(&workspace, width, height);
         assert!(!remaining.contains("★ cs.LG"), "{remaining}");
@@ -6388,8 +6480,8 @@ fn blank_browse_clicks_switch_keyboard_focus_without_changing_either_selection()
         press(&mut workspace, KeyCode::Up);
         let parent = find_label_after_draw(&workspace, &mut terminal, "cs.AI");
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[parent].bg, theme::CANVAS);
-        assert!(buffer[parent].modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(buffer[parent].bg, theme::HOVER_ROW);
+        assert!(!buffer[parent].modifier.contains(Modifier::UNDERLINED));
         assert_eq!(buffer[find_label(buffer, "☆ cs.LG")].bg, theme::SELECTION);
 
         assert!(send_mouse(&mut workspace, screen, paper_space, LEFT_CLICK));
@@ -6404,8 +6496,8 @@ fn blank_browse_clicks_switch_keyboard_focus_without_changing_either_selection()
         press(&mut workspace, KeyCode::Tab);
         let parent = find_label_after_draw(&workspace, &mut terminal, "cs.AI");
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[parent].bg, theme::CANVAS);
-        assert!(buffer[parent].modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(buffer[parent].bg, theme::HOVER_ROW);
+        assert!(!buffer[parent].modifier.contains(Modifier::UNDERLINED));
         assert_eq!(buffer[find_label(buffer, "☆ cs.LG")].bg, theme::SELECTION);
         assert!(workspace.take_discovery_update().is_none());
     }
