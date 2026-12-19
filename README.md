@@ -11,11 +11,6 @@
 
 A terminal workspace for finding, reading and organizing research papers from multiple providers.
 
-Currently supported providers
-
-- [arXiv](https://arxiv.org/)
-- [OpenAlex](https://openalex.org/)
-
 <p align="center">
   <img src="assets/didakt-demo.png" width="1000" alt="Didakt showing followed subjects and projects, page one of The Harness Effect, and a sample chat comparing results with PDF citations." />
 </p>
@@ -30,6 +25,11 @@ The screenshot shows a sample paper and a scripted chat with Open questions enab
 - Read PDFs offline, track your progress and organize papers into queues and projects.
 - Ask AI Chat about a paper and jump straight to cited pages.
 - Write Markdown notes and project notebooks with optional Vim controls.
+
+## Currently supported providers
+
+- [arXiv](https://arxiv.org/)
+- [OpenAlex](https://openalex.org/)
 
 ## Install
 
