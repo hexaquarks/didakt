@@ -310,10 +310,14 @@ fn draw_tree(
         };
         body = below_header(body, field.height);
 
+        let error_rows = u16::from(error.is_some());
+        if body.height > MIN_CATEGORY_TAB_ROWS + error_rows {
+            body = below_header(body, 1);
+        }
+
         let before_tabs = body;
         draw_category_tabs(frame, &mut body, tree.list, hits);
-        let reserved_rows = MIN_CATEGORY_ROWS_AFTER_GAP + u16::from(error.is_some());
-        if body != before_tabs && body.height > reserved_rows {
+        if body != before_tabs && body.height > MIN_CATEGORY_ROWS_AFTER_GAP + error_rows {
             body = below_header(body, 1);
         }
 
@@ -1005,16 +1009,21 @@ fn draw_results(
     } else {
         preview
     };
-    // The subject list keeps its own first row when the scope wraps or the preview is absent.
+
+    // A side preview starts at the heading. Only an inline preview competes for list rows.
+    let room_for_gap = content.height > reserved_rows + controls_gap + scope_gap;
+    let field_gap = u16::from(aligned_columns || details_fit || room_for_gap);
+    let body = below_header(content, controls_gap + scope_gap + field_gap);
+
     let column_rows = aligned_columns.then_some(BrowseColumnRows {
         heading: scope_top,
         field_top,
-        list_top: field_top + field_height,
+        list_top: body.y,
     });
-    let body = below_header(content, controls_gap + scope_gap);
+
     if has_papers {
         let focused = focused && discovery.paper_has_focus();
-        let needs_list_gap = has_scope_heading && scope_gap == 0;
+        let needs_list_gap = field_gap == 0;
         let thumbnail = draw_papers(
             frame,
             body,
