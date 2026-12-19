@@ -2630,8 +2630,12 @@ fn note_shortcut_creates_a_note_on_a_blank_saved_or_queued_edition() {
             screen(app)
                 .lines()
                 .enumerate()
-                .filter(|(_, line)| line.contains("Edition "))
-                .map(|(row, line)| (row, line.find("Edition ").unwrap()))
+                .filter_map(|(row, line)| {
+                    // A thumbnail can replace spaces with multibyte glyphs between frames.
+                    let (prefix, _) = line.split_once("Edition ")?;
+                    let column = ratatui::text::Line::raw(prefix).width();
+                    Some((row, column))
+                })
                 .collect::<Vec<_>>()
         };
         let before = paper_rows(&workspace);

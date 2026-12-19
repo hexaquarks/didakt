@@ -3453,8 +3453,16 @@ fn resizing_discover_keeps_the_cached_page_beside_the_selected_title_at_80_colum
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::write(cache.join("2501.01234v3.pdf"), PDF).unwrap();
     let mut workspace = Workspace::with_profile(profile.path().join("library"), cache).unwrap();
+
+    // Keep the second PDF pending even if preloading starts before the first cover is ready.
+    let pending = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!(
+        "http://{}/pdf/astro-ph/9901234v2",
+        pending.local_addr().unwrap()
+    );
+    let feed = PAPERS.replace("https://arxiv.org/pdf/astro-ph/9901234v2", &url);
     let request = browse_galaxies(&mut workspace);
-    complete(&mut workspace, request, PAPERS);
+    complete(&mut workspace, request, &feed);
 
     wait_for_thumbnail(&mut workspace, 132, 42);
     assert!(workspace.active_document().is_none());
