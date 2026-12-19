@@ -675,14 +675,8 @@ impl PageGraphics {
                 .expect("displayed page retained");
 
             if self.occluded {
-                self.backdrop.draw(
-                    frame,
-                    slice_area,
-                    *slice,
-                    &self.backend,
-                    self.rasters.get(&slice.prepared_key.page).map(Arc::as_ref),
-                    image,
-                );
+                self.backdrop
+                    .draw(frame, slice_area, *slice, &self.backend, image);
             } else if slice.prepared_key != slice.key {
                 image.draw_zoom_preview(frame, slice_area, *slice);
             } else {
@@ -807,6 +801,8 @@ impl PageGraphics {
     }
 
     fn retire_page(&mut self, key: PageKey) {
+        self.backdrop.sources.remove(&key);
+
         if let Some(id) = self
             .backdrop
             .pages
@@ -840,6 +836,7 @@ impl PageGraphics {
 
             match output {
                 Ok((raster, prepared)) => {
+                    self.backdrop.sources.insert(job.key, Arc::clone(&raster));
                     self.rasters.insert(job.key.page, raster);
                     self.prepared.put(job.key, prepared);
                 }

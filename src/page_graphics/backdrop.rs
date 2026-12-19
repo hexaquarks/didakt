@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use image::DynamicImage;
 use ratatui::{
@@ -13,6 +13,8 @@ use super::{
 
 #[derive(Default)]
 pub(super) struct Backdrop {
+    // A larger raster can replace the document cache while an older zoom is still displayed.
+    pub(super) sources: HashMap<PageKey, Arc<DynamicImage>>,
     pub(super) pages: HashMap<PageKey, PreparedPage>,
     pub(super) uploads: Vec<String>,
     pub(super) regions: Vec<(PageSlice, Rect)>,
@@ -25,7 +27,6 @@ impl Backdrop {
         area: Rect,
         slice: PageSlice,
         backend: &GraphicsBackend,
-        raster: Option<&DynamicImage>,
         original: &PreparedPage,
     ) {
         let key = slice.prepared_key;
@@ -33,7 +34,7 @@ impl Backdrop {
             backend,
             GraphicsBackend::Kitty(_) | GraphicsBackend::Herdr(_)
         ) && !self.pages.contains_key(&key)
-            && let Some(raster) = raster
+            && let Some(raster) = self.sources.get(&key)
             && let Ok(page) = backend.prepare_backdrop(raster, key.cells)
         {
             self.pages.insert(key, page);
@@ -87,18 +88,25 @@ impl PageGraphics {
 
         for slice in &displayed.slices {
             let area = slice.area(self.displayed_area);
-            for region in visible_regions(frame.buffer_mut(), area) {
+            let regions = visible_regions(frame.buffer_mut(), area);
+            if regions.is_empty() {
+                continue;
+            }
+
+            if let GraphicsBackend::Fixed(picker) = &self.backend {
+                if let Some(source) = self.backdrop.sources.get(&slice.prepared_key) {
+                    terminal::draw_fixed_regions(frame, picker, source, *slice, area, &regions);
+                }
+
+                continue;
+            }
+
+            for region in regions {
                 let mut clipped = *slice;
                 clipped.left += region.x - area.x;
                 clipped.skip += region.y - area.y;
 
-                if let GraphicsBackend::Fixed(picker) = &self.backend {
-                    if let Some(raster) = self.rasters.get(&slice.key.page) {
-                        terminal::draw_fixed_region(frame, picker, raster, clipped, region);
-                    }
-                } else {
-                    self.backdrop.regions.push((clipped, region));
-                }
+                self.backdrop.regions.push((clipped, region));
             }
         }
     }

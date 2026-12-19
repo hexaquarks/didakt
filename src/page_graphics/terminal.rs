@@ -189,13 +189,7 @@ impl GraphicsBackend {
                 prepare_halfblocks(raster, cells, font).map(PreparedPage::Halfblocks)
             }
             Self::Fixed(picker) => {
-                let columns = crop.map_or(cells.width, |crop| crop.width);
-                let visible_cells = Size::new(columns, cells.height);
-                let bounds = (
-                    u32::from(columns) * u32::from(font.width),
-                    u32::from(cells.height) * u32::from(font.height),
-                );
-                let image = fit_bitmap(raster, cells, font, bounds, crop);
+                let (image, visible_cells) = fit_fixed_page(raster, cells, font, crop);
                 let fallback = native_image_fallback(&image, visible_cells)?;
                 let protocol = SlicedProtocol::new(picker, image, Some(visible_cells))
                     .map_err(io::Error::other)?;
@@ -206,36 +200,51 @@ impl GraphicsBackend {
     }
 }
 
-// Fixed protocols paint a rectangle from its top-left cell and cannot be
-// interrupted by dialog text. Encode only the exposed parts of the page.
-pub(super) fn draw_fixed_region(
+fn fit_fixed_page(
+    raster: &DynamicImage,
+    cells: Size,
+    font: FontSize,
+    crop: Option<ColumnCrop>,
+) -> (DynamicImage, Size) {
+    let columns = crop.map_or(cells.width, |crop| crop.width);
+    let visible_cells = Size::new(columns, cells.height);
+    let bounds = (
+        u32::from(columns) * u32::from(font.width),
+        u32::from(cells.height) * u32::from(font.height),
+    );
+
+    (fit_bitmap(raster, cells, font, bounds, crop), visible_cells)
+}
+
+// Fit the same viewport as the unobscured page before cutting out rectangles.
+// Resampling individual strips would shift fine strokes along dialog edges.
+pub(super) fn draw_fixed_regions(
     frame: &mut Frame,
     picker: &Picker,
     raster: &DynamicImage,
     slice: PageSlice,
     area: Rect,
+    regions: &[Rect],
 ) {
     let font = picker.font_size();
-    let cells = slice.key.cells;
-    let crop = ColumnCrop {
-        left: slice.key.crop.map_or(0, |crop| crop.left) + slice.left,
-        width: area.width,
-    };
-    let width = u32::from(area.width) * u32::from(font.width);
-    let height = u32::from(cells.height) * u32::from(font.height);
-    let strip = fit_bitmap(raster, cells, font, (width, height), Some(crop));
-    let top = u32::from(slice.skip) * u32::from(font.height);
-    let visible = strip.crop_imm(
-        0,
-        top,
-        width,
-        u32::from(area.height) * u32::from(font.height),
-    );
+    let key = slice.prepared_key;
+    let (page, _) = fit_fixed_page(raster, key.cells, font, key.crop);
 
-    if let Ok(protocol) =
-        picker.new_protocol(dim_bitmap(visible), area.as_size(), Default::default())
-    {
-        frame.render_widget(Image::new(&protocol), area);
+    for &region in regions {
+        let left = slice.left + (region.x - area.x);
+        let top = slice.skip + (region.y - area.y);
+        let visible = page.crop_imm(
+            u32::from(left) * u32::from(font.width),
+            u32::from(top) * u32::from(font.height),
+            u32::from(region.width) * u32::from(font.width),
+            u32::from(region.height) * u32::from(font.height),
+        );
+
+        if let Ok(protocol) =
+            picker.new_protocol(dim_bitmap(visible), region.as_size(), Default::default())
+        {
+            frame.render_widget(Image::new(&protocol), region);
+        }
     }
 }
 

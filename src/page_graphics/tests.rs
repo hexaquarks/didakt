@@ -661,6 +661,7 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
     settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
 
     let original = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let source = Arc::clone(&graphics.rasters[&original.page]);
     let image = graphics.prepared.peek(&original).unwrap().uploaded_id();
     assert!(image.is_some());
 
@@ -672,6 +673,9 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
         VIEWPORT,
         zoomed,
     );
+
+    assert!(!Arc::ptr_eq(&source, &graphics.rasters[&original.page]));
+    assert!(Arc::ptr_eq(&source, &graphics.backdrop.sources[&original]));
 
     let visible_and_neighbors = 3;
     assert!(graphics.prepared.len() <= visible_and_neighbors + super::PREPARED_HISTORY_PAGES);
