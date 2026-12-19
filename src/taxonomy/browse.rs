@@ -49,6 +49,13 @@ impl BrowseNode {
         }
     }
 
+    pub fn subscription_keys(&self) -> impl Iterator<Item = &'static str> {
+        self.arxiv
+            .iter()
+            .copied()
+            .chain(self.openalex_subscription())
+    }
+
     fn openalex_subscription(&self) -> Option<&'static str> {
         match self.scope {
             Scope::Subject(subject) if !self.domain() => subject.openalex_key,
@@ -268,12 +275,8 @@ impl BrowseTree {
     /// categories on shared arXiv rows so stat.ML never becomes cs.LG.
     pub fn paper_tag(&self, key: &str) -> Option<&'static str> {
         let node = self.lookup(key)?;
-        if let Some(Route::Arxiv(Some(code))) = node.native_route(key) {
-            return Some(if node.arxiv.len() > 1 {
-                code
-            } else {
-                node.code
-            });
+        if let Some(route @ Route::Arxiv(_)) = node.native_route(key) {
+            return Some(node.scope_code(Some(route)));
         }
 
         // Earlier display codes still identify the same tag, even on shared rows.
@@ -429,6 +432,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_codes_keep_native_routes_and_searchable_display_labels() {
+        let tree = BrowseTree::bundled();
+        let subjects = [
+            ("eess.SP", "cs.SP"),
+            ("eess.AS", "cs.AS"),
+            ("q-bio.MN", "mol.MN"),
+            ("stat.TH", "math.TS"),
+            ("nlin.AO", "phys.ASO"),
+            ("q-fin.GN", "econ.GF"),
+            ("hep-ex", "hep.EX"),
+            ("hep-lat", "hep.LAT"),
+            ("hep-ph", "hep.PH"),
+            ("hep-th", "hep.TH"),
+            ("nucl-ex", "nucl.EX"),
+            ("nucl-th", "nucl.TH"),
+            ("gr-qc", "gr.QC"),
+            ("quant-ph", "quant.PH"),
+            ("math-ph", "math.PH"),
+        ];
+
+        for (native, label) in subjects {
+            let index = tree.index(native).unwrap();
+            let node = tree.node(index);
+            let route = Route::Arxiv(Some(native));
+
+            assert_eq!(node.code, label);
+            assert_eq!(node.route(Feed::Recent), Some(route));
+            assert_eq!(node.subscription_key(route), Some(native));
+            assert_eq!(crate::taxonomy::subscription_details(native).0, label);
+            assert_eq!(crate::taxonomy::subscription_label(native), label);
+            assert_eq!(crate::taxonomy::subscription_route(label), None);
+
+            for query in [native, label] {
+                let rows = tree.visible(&HashSet::new(), query);
+                assert_eq!(tree.preferred_match(&rows, query), Some(index));
+                assert_eq!(tree.paper_tag(query), Some(label));
+            }
+        }
+    }
+
+    #[test]
     fn paper_tags_keep_exact_categories_and_use_only_known_catalog_mappings() {
         let tree = BrowseTree::bundled();
         for (key, expected) in [
@@ -448,6 +492,8 @@ mod tests {
             ("subfield:1908", "geo.GPH"),
             ("geo.GEO", "geo.GEO"),
             ("mol.BIO", "mol.BIO"),
+            ("math.MP", "math.MP"),
+            ("q-bio.BM", "mol.BM"),
             ("stat.ML", "stat.ML"),
             ("cs.LG", "cs.LG"),
             ("cs.SY", "cs.SY"),
@@ -469,6 +515,23 @@ mod tests {
             "Computational Theory and Mathematics",
         ] {
             assert_eq!(tree.paper_tag(key), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn every_browsable_code_and_alias_selects_its_own_row() {
+        let tree = BrowseTree::bundled();
+
+        for subject in Catalog::bundled().subjects() {
+            let index = tree.index(subject.id).unwrap();
+            if tree.node(index).domain() {
+                continue;
+            }
+
+            for code in iter::once(&subject.code).chain(&subject.aliases) {
+                let rows = tree.visible(&HashSet::new(), code);
+                assert_eq!(tree.preferred_match(&rows, code), Some(index), "{code}");
+            }
         }
     }
 

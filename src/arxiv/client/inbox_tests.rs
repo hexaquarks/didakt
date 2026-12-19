@@ -348,7 +348,7 @@ fn daily_announcements_reach_the_inbox_with_observation_time_and_limited_coverag
     let before = OffsetDateTime::now_utc();
     assert!(workspace.finish_inbox_coverage(completion));
 
-    let screen = wait_for_announcement(&mut workspace, "Limited coverage for eess.AS");
+    let screen = wait_for_announcement(&mut workspace, "Limited coverage for cs.AS");
     assert!(!screen.contains("✓ Checked"), "{screen}");
     drop(workspace);
 
@@ -367,7 +367,7 @@ fn daily_announcements_reach_the_inbox_with_observation_time_and_limited_coverag
         request,
         result: CoverageResult::Offline("Connection refused".into()),
     }));
-    let screen = wait_for_announcement(&mut restarted, "Offline for eess.AS");
+    let screen = wait_for_announcement(&mut restarted, "Offline for cs.AS");
     assert!(
         screen.contains("▌   A replacement announcement"),
         "{screen}"

@@ -212,6 +212,7 @@ impl Discovery {
 mod tests {
     use std::{num::NonZeroU32, time::Instant};
 
+    use super::super::SubjectRow;
     use super::*;
     use crate::{
         arxiv::parse_feed,
@@ -276,8 +277,8 @@ mod tests {
         let mut browse = Discovery::default();
         let index = browse.tree.index("cs.LG").unwrap();
         browse.open_recent_subject("stat.ML");
-        assert_eq!(browse.tree.cursor, Some(index));
-        browse.tree.toggle_favorite(index);
+        assert_eq!(browse.tree.cursor.unwrap().index, index);
+        browse.tree.toggle_favorite(SubjectRow::catalog(index));
 
         browse.handle_key(KeyCode::Tab.into());
         browse.handle_key(KeyCode::Enter.into());
@@ -289,14 +290,14 @@ mod tests {
         browse.handle_key(KeyCode::Char('s').into());
         assert!(!browse.tree.follows("stat.ML"));
         assert!(!browse.tree.follows("cs.LG"));
-        assert!(!browse.tree.is_favorite(index));
+        assert!(!browse.tree.is_favorite(SubjectRow::catalog(index)));
     }
 
     #[test]
     fn reopening_a_secondary_category_restores_its_native_route() {
         let mut browse = Discovery::default();
         let index = browse.tree.index("cs.LG").unwrap();
-        browse.tree.toggle_favorite(index);
+        browse.tree.toggle_favorite(SubjectRow::catalog(index));
         browse.open_recent_subject("stat.ML");
         let origin = browse.origin();
 

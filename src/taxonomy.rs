@@ -37,7 +37,11 @@ pub(crate) fn subscription_details(key: &str) -> (String, String) {
             (node.code.to_owned(), node.name.to_owned())
         }
         // Multiple arXiv categories on one row need their own codes and names.
-        _ => (
+        Some((node, route @ Route::Arxiv(_))) => (
+            node.scope_code(Some(route)).to_owned(),
+            Taxonomy::bundled().subject_label(key).into_owned(),
+        ),
+        None => (
             key.to_owned(),
             Taxonomy::bundled().subject_label(key).into_owned(),
         ),

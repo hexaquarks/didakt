@@ -8,7 +8,7 @@ const VISIBLE_SUBJECTS: usize = 419;
 const FOLDED_TOPICS: usize = 4516;
 const ARXIV_CATEGORIES: usize = 155;
 const OPENALEX_KEYS: usize = 4796;
-const SEARCHABLE_CODES: usize = 532;
+const SEARCHABLE_CODES: usize = 574;
 const MAX_DEPTH: usize = 4;
 const MAX_CODE_LENGTH: usize = 8;
 
@@ -49,6 +49,70 @@ fn visible_rows_are_unique_parent_first_and_searchable() {
     assert_eq!(codes.len(), SEARCHABLE_CODES);
     for retired in include_str!("../../data/catalog/retired.txt").lines() {
         assert!(catalog.by_code(retired).is_none());
+    }
+}
+
+#[test]
+fn subject_codes_follow_their_local_branch() {
+    let mut prefixes = HashMap::new();
+
+    for subject in Catalog::bundled().subjects() {
+        let namespace = match subject.openalex {
+            Some(OpenAlexFilter::Domain(_) | OpenAlexFilter::Field(_)) => Some(subject.code),
+            Some(OpenAlexFilter::Subfield("3103")) => Some("astro"),
+            Some(OpenAlexFilter::Subfield("3104")) => Some("cm"),
+            _ => None,
+        };
+
+        if let Some(code) = namespace {
+            assert_eq!(subject.code, code);
+            assert!(!code.contains('.'));
+
+            // Psychology uses a shorter prefix to stay within the label width.
+            let prefix = if code == "psych" { "psy" } else { code };
+            prefixes.insert(subject.id, prefix);
+            continue;
+        }
+
+        let prefix = prefixes[subject.parent.unwrap()];
+        prefixes.insert(subject.id, prefix);
+
+        // Standalone physics archives retain their established short labels.
+        let expected = match subject.arxiv.first().copied() {
+            Some("gr-qc") => "gr",
+            Some("hep-ex" | "hep-lat" | "hep-ph" | "hep-th") => "hep",
+            Some("nucl-ex" | "nucl-th") => "nucl",
+            Some("quant-ph") => "quant",
+            _ => prefix,
+        };
+
+        let (actual, suffix) = subject.code.split_once('.').unwrap();
+        assert_eq!(actual, expected, "{}", subject.name);
+        assert!((2..=4).contains(&suffix.len()), "{}", subject.code);
+        assert!(suffix.bytes().all(|byte| byte.is_ascii_uppercase()));
+    }
+}
+
+#[test]
+fn arxiv_names_match_their_subjects() {
+    let catalog = Catalog::bundled();
+
+    for node in Taxonomy::official().nodes() {
+        if node.kind != Kind::Subject {
+            continue;
+        }
+
+        let subject = catalog.by_code(node.code).unwrap();
+        let expected = match node.code {
+            "physics.bio-ph" => "Biophysics",
+            "cond-mat.mtrl-sci" => "Condensed Matter Materials Science",
+            "q-fin.EC" => "Economics in Quantitative Finance",
+            "stat.AP" => "Applied Statistics",
+            "stat.CO" => "Statistical Computation",
+            "stat.ME" => "Statistical Methodology",
+            _ => node.name,
+        };
+        assert_eq!(subject.name, expected, "{}", node.code);
     }
 }
 

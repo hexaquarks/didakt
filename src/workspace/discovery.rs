@@ -34,7 +34,7 @@ use crate::{
 use self::{
     mouse::Target,
     paging::Fetch,
-    tree::{CategoryList, SubjectTree},
+    tree::{CategoryList, SubjectRow, SubjectTree},
 };
 
 use super::keybindings::ABSTRACT_KEY;
@@ -120,7 +120,7 @@ impl Pane {
 
 #[derive(Clone, Copy)]
 struct TreePosition {
-    cursor: Option<usize>,
+    cursor: Option<SubjectRow>,
     top: ListPosition,
 }
 
@@ -519,7 +519,7 @@ impl Discovery {
         if let Some(pane) = self.hits.get_mut().wheel(mouse, screen) {
             if pane == Pane::Papers {
                 let panel = &self.hits.get_mut().papers;
-                let end = panel.scroll.visible_end(panel.items.len());
+                let end = panel.scroll.visible_end(panel.item_count);
                 self.approach_end(end);
             }
 
@@ -533,10 +533,8 @@ impl Discovery {
             if let Scroll::To(window) = scroll {
                 match pane {
                     Pane::Categories => {
-                        let items = &self.hits.get_mut().categories.items;
-                        let selected = items
-                            .iter()
-                            .position(|&index| Some(index) == self.tree.cursor);
+                        let items = &self.hits.get_mut().subject_rows;
+                        let selected = items.iter().position(|&row| Some(row) == self.tree.cursor);
                         let index = clamp_selection(selected.unwrap_or(window.start), &window);
                         self.tree.cursor = items.get(index).copied();
                     }
@@ -589,13 +587,14 @@ impl Discovery {
             }
             Target::Branch(index) => {
                 self.pane = Pane::Categories;
-                self.tree.cursor = Some(index);
+                self.tree.cursor = Some(SubjectRow::catalog(index));
                 self.tree.toggle_branch(index);
                 None
             }
             Target::OpenPreview => self.handle_results_key(KeyCode::Enter),
             Target::Star(index) => {
-                self.tree.toggle_favorite(index);
+                self.tree
+                    .toggle_favorite(self.hits.get_mut().subject_rows[index]);
                 if self.pane != Pane::Categories {
                     self.focus_clicked_pane(Pane::Categories);
                 }
@@ -607,7 +606,7 @@ impl Discovery {
             }
             Target::Choice(Pane::Categories, index) => {
                 self.pane = Pane::Categories;
-                self.tree.cursor = Some(index);
+                self.tree.cursor = Some(self.hits.get_mut().subject_rows[index]);
                 self.hits.get_mut().categories.scroll.reveal_selection();
                 self.handle_picker_key(KeyCode::Enter)
             }
@@ -637,7 +636,7 @@ impl Discovery {
         }
     }
 
-    fn subject_for_star(&self) -> Option<usize> {
+    fn subject_for_star(&self) -> Option<SubjectRow> {
         if self.pane == Pane::Categories {
             self.tree.cursor
         } else {
@@ -748,8 +747,8 @@ impl Discovery {
             KeyCode::Char('f') => self.begin_input(Pane::Categories),
             KeyCode::Char('v') => self.show_category_list(self.tree.list.other()),
             KeyCode::Char('s') => {
-                if let Some(index) = self.subject_for_star() {
-                    self.tree.toggle_favorite(index);
+                if let Some(row) = self.subject_for_star() {
+                    self.tree.toggle_favorite(row);
                 } else {
                     self.cycle_feed();
                 }
@@ -794,9 +793,9 @@ impl Discovery {
                 ) {
                     self.hits.get_mut().categories.scroll.reveal_selection();
                 }
-                if let Some(index) = self.tree.handle_key(key) {
-                    let native = self.tree.requested_route(index);
-                    self.choose_subject(index, native);
+                if let Some(row) = self.tree.handle_key(key) {
+                    let native = self.tree.requested_route(row);
+                    self.choose_subject(row.index, native);
                 }
             }
             _ => return self.handle_results_key(key),
@@ -810,7 +809,10 @@ impl Discovery {
         self.tree.remember_browsed_subject(index);
         self.subject = Some(index);
 
-        self.manually_chosen_unstarred_subject = !self.tree.is_favorite(index);
+        self.manually_chosen_unstarred_subject = !self.tree.is_favorite(SubjectRow {
+            index,
+            favorite: native,
+        });
 
         if !self.route(self.feed).provider().supports(self.feed) {
             self.feed = Feed::Recent;
@@ -821,15 +823,15 @@ impl Discovery {
     }
 
     fn page_categories(&mut self, forward: bool) {
-        let categories = &mut self.hits.get_mut().categories;
-        let selected = categories
-            .items
+        let hits = self.hits.get_mut();
+        let selected = hits
+            .subject_rows
             .iter()
-            .position(|&index| Some(index) == self.tree.cursor)
+            .position(|&row| Some(row) == self.tree.cursor)
             .unwrap_or_default();
 
-        if let Some(next) = categories.scroll.page(selected, forward) {
-            self.tree.cursor = categories.items.get(next).copied();
+        if let Some(next) = hits.categories.scroll.page(selected, forward) {
+            self.tree.cursor = hits.subject_rows.get(next).copied();
         }
     }
 

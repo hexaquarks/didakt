@@ -239,7 +239,7 @@ fn unavailable_sources_keep_stars_and_visible_subject_follows() {
     for (key, subscription) in [("bio.PS", Some("subfield:1110")), ("topic:T12618", None)] {
         browse.open_recent_subject(key);
         let index = browse.subject.unwrap();
-        browse.tree.toggle_favorite(index);
+        browse.tree.toggle_favorite(SubjectRow::catalog(index));
 
         let request = browse.take_update().unwrap();
         let unavailable = client.submit(request).unwrap_err();
@@ -250,7 +250,12 @@ fn unavailable_sources_keep_stars_and_visible_subject_follows() {
     }
 
     browse.show_category_list(CategoryList::Favorites);
-    let visible = browse.tree.visible("");
+    let visible: Vec<_> = browse
+        .tree
+        .visible("")
+        .iter()
+        .map(|row| row.index)
+        .collect();
     assert_eq!(visible.len(), 2);
     assert!(visible.contains(&browse.tree.index("bio.PS").unwrap()));
     assert!(visible.contains(&browse.tree.index("topic:T12618").unwrap()));
