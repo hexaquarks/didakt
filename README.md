@@ -9,7 +9,12 @@
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue" /></a>
 </p>
 
-A terminal workspace for finding, reading and organizing research papers from arXiv and OpenAlex.
+A terminal workspace for finding, reading and organizing research papers from multiple providers.
+
+Currently supported providers
+
+- [arXiv](https://arxiv.org/)
+- [OpenAlex](https://openalex.org/)
 
 <p align="center">
   <img src="assets/didakt-demo.png" width="1000" alt="Didakt showing followed subjects and projects, page one of The Harness Effect, and a sample chat comparing results with PDF citations." />
