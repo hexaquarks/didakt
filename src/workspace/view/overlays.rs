@@ -60,7 +60,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
             }
             Overlay::Inbox => workspace.draw_inbox_overlay(frame),
             Overlay::NotebookCapture(capture) => capture.draw(frame),
-            Overlay::Settings(dialog) => dialog.draw(frame),
+            Overlay::Settings(dialog) => dialog.draw(frame, workspace.inbox.quota),
             Overlay::Shortcuts(help) => help.draw(frame),
             Overlay::Actions(menu) => menu.draw(frame),
             Overlay::Questions => workspace.questions.draw_overlay(frame, frame.area()),

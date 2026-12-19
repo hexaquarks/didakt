@@ -1,0 +1,221 @@
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+
+use super::{Control, PROVIDER_LABEL, SettingsDialog, SettingsLayout};
+use crate::{
+    discovery::{OpenAlexQuota, Provider},
+    scrollbar::ListRows,
+    theme,
+};
+
+// Keep both toggles on screen even when only one provider's details fit.
+const OPENALEX_ROWS: u16 = 3;
+const ARXIV_ROWS: u16 = 2;
+const BOTH_HEIGHT: u16 = OPENALEX_ROWS + ARXIV_ROWS + 3;
+const HEADING_HEIGHT: u16 = BOTH_HEIGHT + 2;
+const SPACIOUS_HEIGHT: u16 = HEADING_HEIGHT + 3;
+const CHECKBOX_WIDTH: u16 = 4;
+const MIN_DETAIL_WIDTH: u16 = 30;
+const MIN_STATUS_WIDTH: u16 = 22;
+const MAX_METER_WIDTH: usize = 24;
+const VALUE_COLUMN: usize = 18;
+
+pub(super) fn options(content: Rect) -> [Rect; 2] {
+    if content.height < 3 {
+        return Layout::horizontal([Constraint::Fill(1); 2])
+            .spacing(1)
+            .areas(Rect {
+                height: 1,
+                ..content
+            });
+    }
+
+    let mut first = Rect {
+        height: 1,
+        ..content
+    };
+    if content.height >= HEADING_HEIGHT {
+        first.y += 2;
+    }
+
+    let mut second = first;
+    second.y += 1;
+    if content.height >= BOTH_HEIGHT {
+        second.y += OPENALEX_ROWS + 1;
+        if content.height >= SPACIOUS_HEIGHT {
+            second.y += 2;
+        }
+    }
+    [first, second]
+}
+
+impl SettingsDialog {
+    pub(super) fn draw_sources(
+        &self,
+        frame: &mut Frame,
+        layout: &SettingsLayout,
+        quota: Option<OpenAlexQuota>,
+    ) {
+        let content = layout.content;
+        let [openalex, arxiv] = layout.options;
+        let expanded = content.height >= BOTH_HEIGHT;
+        let spacious = content.height >= SPACIOUS_HEIGHT;
+
+        if content.height >= HEADING_HEIGHT {
+            frame.render_widget(Line::styled(PROVIDER_LABEL, theme::title(true)), content);
+        }
+
+        self.draw_provider(frame, openalex, Provider::OpenAlex, "OpenAlex", expanded);
+        self.draw_provider(frame, arxiv, Provider::Arxiv, "arXiv", expanded);
+
+        let indent = CHECKBOX_WIDTH.min(content.width.saturating_sub(MIN_DETAIL_WIDTH));
+        let details = |top: u16, bottom: u16| {
+            Rect::new(
+                content.x + indent,
+                top,
+                content.width - indent,
+                bottom.saturating_sub(top),
+            )
+        };
+
+        if expanded {
+            let alex_area = details(openalex.bottom(), arxiv.y - 1);
+            let arxiv_area = details(arxiv.bottom(), content.bottom());
+            let alex_lines = provider_details(Provider::OpenAlex, quota, alex_area.width, spacious);
+            let arxiv_lines = provider_details(Provider::Arxiv, quota, arxiv_area.width, spacious);
+
+            frame.render_widget(Paragraph::new(alex_lines), alex_area);
+            frame.render_widget(Paragraph::new(arxiv_lines), arxiv_area);
+            *self.details_scroll.borrow_mut() = Default::default();
+            return;
+        }
+
+        let gap = u16::from(content.height > OPENALEX_ROWS + 2);
+        let area = details(arxiv.bottom() + gap, content.bottom());
+        let mut lines = provider_details(self.detail, quota, area.width, spacious);
+        let rows = ListRows::single_lines(lines.len(), area.height);
+        let body = rows.body(area);
+        if body.width != area.width {
+            lines = provider_details(self.detail, quota, body.width, spacious);
+        }
+
+        let mut scroll = self.details_scroll.borrow_mut();
+        let visible = scroll.visible(&rows, None);
+        for (line, row) in lines.into_iter().skip(visible.start).zip(body.rows()) {
+            frame.render_widget(line, row);
+        }
+        scroll.draw(frame, area, rows, visible.start, true);
+    }
+
+    fn draw_provider(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        provider: Provider,
+        name: &str,
+        expanded: bool,
+    ) {
+        let enabled = self.draft.sources.allows(provider);
+        let checkbox = if enabled { "[x]" } else { "[ ]" };
+        let style = if self.focus == Control::Source(provider) {
+            theme::selected_control(theme::TEXT)
+        } else if !expanded && self.detail == provider {
+            theme::page_title(true)
+        } else {
+            theme::title(true)
+        };
+        frame.render_widget(
+            Paragraph::new(format!("{checkbox} {name}")).style(style),
+            area,
+        );
+
+        if area.width >= MIN_STATUS_WIDTH {
+            let state = if enabled {
+                Span::styled("Enabled", theme::title(false).fg(theme::GREEN))
+            } else {
+                Span::styled("Disabled", theme::muted())
+            };
+            frame.render_widget(Line::from(state).right_aligned(), area);
+        }
+    }
+}
+
+fn provider_details(
+    provider: Provider,
+    quota: Option<OpenAlexQuota>,
+    width: u16,
+    spacious: bool,
+) -> Vec<Line<'static>> {
+    let coverage = match provider {
+        Provider::OpenAlex => "Papers across all fields",
+        Provider::Arxiv => "Science and math preprints",
+    };
+    let mut lines = vec![Line::styled(coverage, theme::muted())];
+    if spacious {
+        lines.push(Line::default());
+    }
+
+    match provider {
+        Provider::OpenAlex => {
+            if let Some(quota) = quota {
+                let mut label = Line::styled("Daily credits", theme::title(true));
+                if quota.estimated {
+                    label.push_span(Span::styled(" (estimated)", theme::muted()));
+                }
+                lines.push(label);
+                lines.push(credit_meter(quota, width));
+            } else {
+                lines.push(metric("Daily credits", "Unavailable"));
+            }
+        }
+        Provider::Arxiv => lines.push(metric("Request interval", "3 seconds")),
+    }
+    lines
+}
+
+fn metric(label: &str, value: &str) -> Line<'static> {
+    Line::styled(
+        format!("{label:<VALUE_COLUMN$}{value}"),
+        theme::title(false),
+    )
+}
+
+fn credit_meter(quota: OpenAlexQuota, width: u16) -> Line<'static> {
+    let balance = format!("{} / {}", credits(quota.remaining), credits(quota.limit));
+    let cells = usize::from(width)
+        .saturating_sub(balance.len() + 2)
+        .min(MAX_METER_WIDTH);
+    if quota.limit == 0 || cells == 0 {
+        return Line::from(balance);
+    }
+
+    let fraction = f64::from(quota.remaining.min(quota.limit)) / f64::from(quota.limit);
+    let filled = (fraction * cells as f64).round() as usize;
+    Line::from(vec![
+        Span::styled(
+            " ".repeat(filled),
+            theme::title(false).bg(theme::READING_FILL),
+        ),
+        Span::styled(
+            " ".repeat(cells - filled),
+            theme::title(false).bg(theme::READING_TRACK),
+        ),
+        Span::raw(format!("  {balance}")),
+    ])
+}
+
+fn credits(value: u32) -> String {
+    const GROUP_SIZE: usize = 3;
+
+    let mut digits = value.to_string();
+    let mut end = digits.len();
+    while end > GROUP_SIZE {
+        end -= GROUP_SIZE;
+        digits.insert(end, ',');
+    }
+    digits
+}

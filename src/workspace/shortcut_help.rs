@@ -5,7 +5,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Margin, Position, Rect},
     text::{Line, Span},
-    widgets::{Block, Clear, Paragraph},
+    widgets::{Block, BorderType, Clear, Paragraph},
 };
 
 use crate::workspace::view::{dialog_content, draw_footer_rule, shortcut_rows};
@@ -233,6 +233,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
 
 #[derive(Default)]
 pub(super) struct ShortcutHelp {
+    from_settings: bool,
     query: String,
     searching: bool,
     scroll: usize,
@@ -240,6 +241,13 @@ pub(super) struct ShortcutHelp {
 }
 
 impl ShortcutHelp {
+    pub(super) fn new(from_settings: bool) -> Self {
+        Self {
+            from_settings,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn cancel_drag(&mut self) {
         self.scrollbar.get_mut().cancel_drag();
     }
@@ -309,7 +317,11 @@ impl ShortcutHelp {
         lines
     }
 
-    fn shortcut_modal_area(screen: Rect) -> Rect {
+    fn shortcut_modal_area(&self, screen: Rect) -> Rect {
+        if self.from_settings {
+            return super::settings::dialog_area(screen);
+        }
+
         let available = screen.inner(Margin::new(MODAL_MARGIN, MODAL_MARGIN));
         let width = available.width.min(HELP_WIDTH);
         let height = available.height.min(HELP_HEIGHT);
@@ -356,7 +368,7 @@ impl ShortcutHelp {
 
     /// Return whether the event dismissed the help overlay.
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> bool {
-        let modal = Self::shortcut_modal_area(screen);
+        let modal = self.shortcut_modal_area(screen);
         let [_, _, _, _, content, _, _] = Self::shortcut_layout(modal);
         let page = usize::from(content.height.max(1));
         let (_, lines) = self.shortcut_body(content);
@@ -426,8 +438,14 @@ impl ShortcutHelp {
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
-        let area = Self::shortcut_modal_area(frame.area());
+        let area = self.shortcut_modal_area(frame.area());
+        let border = if self.from_settings {
+            BorderType::Rounded
+        } else {
+            BorderType::Plain
+        };
         let block = Block::bordered()
+            .border_type(border)
             .border_style(theme::focus_rail(true))
             .style(theme::dialog());
         let [title, prefix, search, _, content, rule, footer] = Self::shortcut_layout(area);

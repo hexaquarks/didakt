@@ -506,12 +506,12 @@ impl Workspace {
     fn open_settings(&mut self) {
         self.cancel_pending_input();
         self.graphics.get_mut().set_occluded(true);
-        self.settings = Some(SettingsDialog::new(self.editor_input_mode()));
+        self.settings = Some(SettingsDialog::new(self.editor_settings));
     }
 
     pub(super) fn open_shortcut_help(&mut self) {
         self.graphics.get_mut().set_occluded(true);
-        self.shortcuts = Some(ShortcutHelp::default());
+        self.shortcuts = Some(ShortcutHelp::new(self.settings.is_some()));
     }
 
     pub fn cancel_pending_input(&mut self) {

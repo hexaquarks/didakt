@@ -40,6 +40,7 @@ mod graphics_tests;
 use std::cell::{Cell, RefCell};
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -95,6 +96,7 @@ pub struct Workspace {
     project_ui: projects::ProjectUi,
     project_papers: projects::ProjectPapers,
     discovery: discovery::Discovery,
+    client: Option<Rc<crate::discovery::Client>>,
     inbox: inbox::session::Inbox,
     reader: Option<reader::Reader>,
     terminal_focused: bool,
@@ -144,6 +146,7 @@ impl Default for Workspace {
             project_ui: projects::ProjectUi::default(),
             project_papers: projects::ProjectPapers::default(),
             discovery: discovery::Discovery::default(),
+            client: None,
             inbox: inbox::session::Inbox::default(),
             reader: None,
             terminal_focused: true,
@@ -183,10 +186,13 @@ impl Workspace {
         let sizes_path = PaneSizes::path(&library_dir);
         let pane_sizes = workspace_state::load(&sizes_path);
         let settings_path = EditorSettings::path(&library_dir);
-        let editor_settings = workspace_state::load(&settings_path);
+        let editor_settings: EditorSettings = workspace_state::load(&settings_path);
+        discovery.set_sources(editor_settings.sources);
 
         let notebook = notebook::Notebook::in_profile(library_dir.clone());
-        let inbox = inbox::session::Inbox::with_profile(&library_dir, cache.clone())?;
+        let mut inbox = inbox::session::Inbox::with_profile(&library_dir, cache.clone())?;
+        inbox.set_sources(editor_settings.sources);
+
         let dashboard =
             library::Dashboard::new(library_dir, sizes_path, pane_sizes, cache.clone())?;
         dashboard.refresh_note_summaries();
@@ -636,9 +642,16 @@ impl Workspace {
         reader.set_downloading(loads.is_downloading(&reader.paper.id))
     }
 
-    pub fn discovery_client(&self) -> io::Result<crate::discovery::Client> {
+    pub fn discovery_client(&mut self) -> io::Result<Rc<crate::discovery::Client>> {
+        if let Some(client) = &self.client {
+            return Ok(client.clone());
+        }
+
         let cache = self.pdf_loads.as_ref().map(|loads| loads.cache().clone());
-        crate::discovery::Client::start(cache)
+        let client = Rc::new(crate::discovery::Client::start(cache)?);
+        client.set_sources(self.editor_settings.sources);
+        self.client = Some(client.clone());
+        Ok(client)
     }
 
     pub fn take_discovery_update(&mut self) -> Option<Request> {

@@ -1,4 +1,7 @@
+mod providers;
+
 use std::{
+    cell::RefCell,
     io,
     path::{Path, PathBuf},
 };
@@ -8,19 +11,29 @@ use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
     text::Line,
-    widgets::{Block, BorderType, Clear, Paragraph},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 use serde::{Deserialize, Serialize};
 
 use super::{Workspace, workspace_state};
-use crate::theme;
+use crate::{
+    discovery::{OpenAlexQuota, Provider, Sources},
+    scrollbar::ListScroll,
+    theme,
+};
 
-const DIALOG_WIDTH: u16 = 42;
-const DIALOG_HEIGHT: u16 = 11;
-const DIALOG_MARGIN: Margin = Margin::new(2, 1);
-const CONTENT_ROWS_WITH_ERROR: u16 = 6;
-const SPACIOUS_CONTENT_HEIGHT: u16 = 7;
-const BUTTON_PADDING: u16 = 2;
+const DIALOG_WIDTH: u16 = 76;
+const DIALOG_HEIGHT: u16 = 22;
+const SIDEBAR_WIDTH: u16 = 17;
+const STACKED_WIDTH: u16 = 57;
+const PADDED_HEIGHT: u16 = 19;
+const EDITOR_CHOICES_WIDTH: u16 = 31;
+const LAST_PROVIDER: &str = "Keep one provider enabled";
+const STACKED_MENU_GAP_HEIGHT: u16 = 6;
+const PROVIDER_LABEL: &str = "Paper provider";
+const EDITOR_LABEL: &str = "Editor";
+const MENU_ROW_WIDTH: u16 =
+    (EDITOR_LABEL.len() + PROVIDER_LABEL.len() + KEYBINDINGS_LABEL.len() + 2) as u16;
 const CANCEL_LABEL: &str = "Cancel";
 const APPLY_LABEL: &str = "Apply";
 const KEYBINDINGS_LABEL: &str = "Keybindings";
@@ -49,10 +62,12 @@ impl EditorInputMode {
     }
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub(super) struct EditorSettings {
     #[serde(default)]
     pub(super) input_mode: EditorInputMode,
+    #[serde(default)]
+    pub(super) sources: Sources,
 }
 
 impl EditorSettings {
@@ -63,217 +78,359 @@ impl EditorSettings {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Control {
-    InputMode,
+    Editor,
+    Sources,
+    Keybindings,
+    Source(Provider),
     Cancel,
     Apply,
-    Keybindings,
-}
-
-impl Control {
-    fn next(self, reverse: bool) -> Self {
-        use Control::*;
-
-        match (self, reverse) {
-            (InputMode, false) | (Apply, true) => Cancel,
-            (Cancel, false) | (Keybindings, true) => Apply,
-            (Apply, false) | (InputMode, true) => Keybindings,
-            (Keybindings, false) | (Cancel, true) => InputMode,
-        }
-    }
 }
 
 pub(super) struct SettingsDialog {
-    mode: EditorInputMode,
+    draft: EditorSettings,
     focus: Control,
-    save_failed: bool,
+    show_sources: bool,
+    detail: Provider,
+    details_scroll: RefCell<ListScroll>,
+    error: Option<&'static str>,
 }
 
 pub(super) enum SettingsAction {
     Cancel,
-    Apply(EditorInputMode),
+    Apply(EditorSettings),
     Keybindings,
 }
 
 struct SettingsLayout {
     dialog: Rect,
-    editor: Rect,
-    label: Rect,
-    modes: [Rect; 2],
+    sidebar: [Rect; 3],
+    divider: Rect,
+    content: Rect,
+    options: [Rect; 2],
     error: Rect,
     cancel: Rect,
     apply: Rect,
-    keybindings: Rect,
+}
+
+pub(super) fn dialog_area(screen: Rect) -> Rect {
+    let width = screen.width.min(DIALOG_WIDTH);
+    let height = screen.height.min(DIALOG_HEIGHT);
+    Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    )
 }
 
 impl SettingsLayout {
-    fn new(screen: Rect, save_failed: bool) -> Self {
-        let width = screen.width.min(DIALOG_WIDTH);
-        let height = screen.height.min(DIALOG_HEIGHT);
-        let dialog = Rect::new(
-            screen.x + (screen.width - width) / 2,
-            screen.y + (screen.height - height) / 2,
-            width,
-            height,
-        );
-        let inner = dialog.inner(DIALOG_MARGIN);
-
-        let spacious = inner.height >= SPACIOUS_CONTENT_HEIGHT;
-        // Reuse the section heading row before sacrificing a control in a short terminal.
-        let error_replaces_heading = save_failed && inner.height < CONTENT_ROWS_WITH_ERROR;
-        let error_height = u16::from(save_failed && !error_replaces_heading);
-        let gap_height = u16::from(spacious);
-        let keybindings_width = KEYBINDINGS_LABEL.len() as u16 + BUTTON_PADDING;
-        let cancel_width = CANCEL_LABEL.len() as u16 + BUTTON_PADDING;
-        let apply_width = APPLY_LABEL.len() as u16 + BUTTON_PADDING;
-        let button_gaps = 2;
-        let stacked = inner.width < keybindings_width + cancel_width + apply_width + button_gaps;
-
-        let [editor, _, label, modes, _, error, actions, extra_row] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(gap_height),
-            Constraint::Length(1),
-            Constraint::Length(1),
+    fn new(screen: Rect, sources: bool) -> Self {
+        let dialog = dialog_area(screen);
+        let width = dialog.width;
+        let stacked = width < STACKED_WIDTH;
+        let inset = if width < MENU_ROW_WIDTH + 4 { 1 } else { 2 };
+        let inner = dialog.inner(Margin::new(inset, 1));
+        let padded = dialog.height >= PADDED_HEIGHT;
+        let [_, body, actions] = Layout::vertical([
+            Constraint::Length(u16::from(padded)),
             Constraint::Min(0),
-            Constraint::Length(error_height),
             Constraint::Length(1),
-            Constraint::Length(u16::from(stacked)),
         ])
         .areas(inner);
 
-        let modes = Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)])
-            .spacing(1)
-            .areas(modes);
-        let [_, cancel, apply] = Layout::horizontal([
+        let (sidebar, divider, content) = if stacked {
+            let (menu, content) = stacked_menu(body);
+            (menu, Rect::default(), content)
+        } else {
+            let gap = if width >= DIALOG_WIDTH { 2 } else { 1 };
+            let [menu, mut divider, content] = Layout::horizontal([
+                Constraint::Length(SIDEBAR_WIDTH),
+                Constraint::Length(1),
+                Constraint::Min(0),
+            ])
+            .spacing(gap)
+            .areas(body);
+            divider.height += actions.height;
+
+            let [editor, providers, keys, _] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Min(0),
+            ])
+            .areas(menu);
+            ([editor, providers, keys], divider, content)
+        };
+
+        let options = if sources {
+            providers::options(content)
+        } else {
+            let offset = content.height.saturating_sub(1).min(2);
+            let row = Rect::new(
+                content.x,
+                content.y + offset,
+                content.width.min(EDITOR_CHOICES_WIDTH),
+                1,
+            );
+            Layout::horizontal([Constraint::Fill(1); 2])
+                .spacing(1)
+                .areas(row)
+        };
+
+        let footer = if stacked {
+            actions
+        } else {
+            Rect {
+                x: content.x,
+                width: content.width,
+                ..actions
+            }
+        };
+        let [mut error, cancel, apply] = Layout::horizontal([
             Constraint::Min(0),
-            Constraint::Length(cancel_width),
-            Constraint::Length(apply_width),
+            Constraint::Length(CANCEL_LABEL.len() as u16 + 2),
+            Constraint::Length(APPLY_LABEL.len() as u16 + 2),
         ])
         .spacing(1)
-        .areas(actions);
-        let [keybindings, _] =
-            Layout::horizontal([Constraint::Length(keybindings_width), Constraint::Min(0)])
-                .areas(if stacked { extra_row } else { actions });
+        .areas(footer);
 
-        let (editor, error) = if error_replaces_heading {
-            (Rect::default(), editor)
-        } else {
-            (editor, error)
-        };
+        // A very narrow footer needs its full width for the two actions.
+        if error.width < LAST_PROVIDER.len() as u16 {
+            error = Rect::new(inner.x, inner.bottom(), inner.width, 1);
+        }
 
         Self {
             dialog,
-            editor,
-            label,
-            modes,
+            sidebar,
+            divider,
+            content,
+            options,
             error,
             cancel,
             apply,
-            keybindings,
         }
     }
 }
 
+fn stacked_menu(body: Rect) -> ([Rect; 3], Rect) {
+    let single_row = body.width >= MENU_ROW_WIDTH;
+    let [menu, content] = Layout::vertical([
+        Constraint::Length(if single_row { 1 } else { 2 }),
+        Constraint::Min(0),
+    ])
+    .spacing(u16::from(body.height >= STACKED_MENU_GAP_HEIGHT))
+    .areas(body);
+
+    if single_row {
+        let sidebar = Layout::horizontal([
+            Constraint::Length(EDITOR_LABEL.len() as u16),
+            Constraint::Length(PROVIDER_LABEL.len() as u16),
+            Constraint::Length(KEYBINDINGS_LABEL.len() as u16),
+        ])
+        .flex(ratatui::layout::Flex::SpaceBetween)
+        .areas(menu);
+        return (sidebar, content);
+    }
+
+    let [top, bottom] = Layout::vertical([Constraint::Length(1); 2]).areas(menu);
+    let [editor, keys] = Layout::horizontal([Constraint::Length(9), Constraint::Min(0)]).areas(top);
+    ([editor, bottom, keys], content)
+}
+
 impl SettingsDialog {
-    pub(super) fn new(mode: EditorInputMode) -> Self {
+    pub(super) fn new(draft: EditorSettings) -> Self {
         Self {
-            mode,
-            focus: Control::InputMode,
-            save_failed: false,
+            draft,
+            focus: Control::Editor,
+            show_sources: false,
+            detail: Provider::OpenAlex,
+            details_scroll: RefCell::default(),
+            error: None,
         }
     }
 
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<SettingsAction> {
+        if self.show_sources && self.scroll_details(&event) {
+            return None;
+        }
+
         match event {
             Event::Key(key) if key.modifiers == KeyModifiers::SHIFT && key.code == KeyCode::Tab => {
-                self.focus = self.focus.next(true);
+                self.move_focus(KeyCode::BackTab, screen);
             }
             Event::Key(key) if key.modifiers.is_empty() || key.code == KeyCode::BackTab => {
-                return self.handle_key(key.code);
+                match key.code {
+                    KeyCode::Esc => return Some(SettingsAction::Cancel),
+                    KeyCode::Enter | KeyCode::Char(' ') => return self.activate(),
+                    code => self.move_focus(code, screen),
+                }
             }
             Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
                 return self.handle_click(screen, Position::new(mouse.column, mouse.row));
             }
             _ => {}
         }
-
         None
     }
 
-    fn handle_key(&mut self, key: KeyCode) -> Option<SettingsAction> {
-        match key {
-            KeyCode::Esc => return Some(SettingsAction::Cancel),
-            KeyCode::Tab | KeyCode::Down | KeyCode::Char('j') => {
-                self.focus = self.focus.next(false);
+    fn scroll_details(&mut self, event: &Event) -> bool {
+        let scroll = self.details_scroll.get_mut();
+        match event {
+            Event::Key(key) if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) => {
+                scroll.page(scroll.start(), key.code == KeyCode::PageDown);
+                true
             }
-            KeyCode::BackTab | KeyCode::Up | KeyCode::Char('k') => {
-                self.focus = self.focus.next(true);
+            Event::Mouse(mouse) => scroll.wheel(*mouse) || scroll.mouse(*mouse).is_some(),
+            _ => false,
+        }
+    }
+
+    fn select(&mut self, control: Control) {
+        self.focus = control;
+        match control {
+            Control::Editor => {
+                self.error = None;
+                self.show_sources = false;
             }
-            KeyCode::Left | KeyCode::Char('h') if self.focus == Control::InputMode => {
-                self.mode = EditorInputMode::Standard;
+            Control::Sources => self.show_sources = true,
+            Control::Source(provider) if self.detail != provider => {
+                self.detail = provider;
+                *self.details_scroll.get_mut() = ListScroll::default();
             }
-            KeyCode::Right | KeyCode::Char('l') if self.focus == Control::InputMode => {
-                self.mode = EditorInputMode::Vim;
-            }
-            KeyCode::Enter | KeyCode::Char(' ') => return self.activate(),
             _ => {}
         }
+    }
 
-        None
+    fn move_focus(&mut self, key: KeyCode, screen: Rect) {
+        use Control::*;
+        use Provider::*;
+
+        let side_by_side = || {
+            let [first, second] = SettingsLayout::new(screen, true).options;
+            first.y == second.y
+        };
+        let page = if self.show_sources { Sources } else { Editor };
+        let target = match key {
+            KeyCode::Tab => match self.focus {
+                Sources => Source(OpenAlex),
+                Source(OpenAlex) => Source(Arxiv),
+                Cancel => Apply,
+                Apply => page,
+                _ => Cancel,
+            },
+            KeyCode::BackTab => match self.focus {
+                Apply => Cancel,
+                Cancel if self.show_sources => Source(Arxiv),
+                Cancel => page,
+                Source(Arxiv) => Source(OpenAlex),
+                Source(OpenAlex) => Sources,
+                _ => Apply,
+            },
+            KeyCode::Down | KeyCode::Char('j') => match self.focus {
+                Editor => Sources,
+                Sources => Keybindings,
+                Source(OpenAlex) => Source(Arxiv),
+                Cancel | Apply => page,
+                _ => Cancel,
+            },
+            KeyCode::Up | KeyCode::Char('k') => match self.focus {
+                Editor => Apply,
+                Sources => Editor,
+                Keybindings | Source(OpenAlex) => Sources,
+                Source(Arxiv) => Source(OpenAlex),
+                Cancel | Apply => page,
+            },
+            KeyCode::Left | KeyCode::Char('h') => match self.focus {
+                Editor => {
+                    self.draft.input_mode = EditorInputMode::Standard;
+                    return;
+                }
+                Source(Arxiv) if side_by_side() => Source(OpenAlex),
+                Source(_) => Sources,
+                Apply => Cancel,
+                _ => return,
+            },
+            KeyCode::Right | KeyCode::Char('l') => match self.focus {
+                Editor => {
+                    self.draft.input_mode = EditorInputMode::Vim;
+                    return;
+                }
+                Sources => Source(self.detail),
+                Source(OpenAlex) if side_by_side() => Source(Arxiv),
+                Cancel => Apply,
+                _ => return,
+            },
+            _ => return,
+        };
+        self.select(target);
     }
 
     fn handle_click(&mut self, screen: Rect, point: Position) -> Option<SettingsAction> {
-        let layout = SettingsLayout::new(screen, self.save_failed);
-        let [standard, vim] = layout.modes;
+        let layout = SettingsLayout::new(screen, self.show_sources);
+        let [editor, sources, keys] = layout.sidebar;
+        let [first, second] = layout.options;
 
-        if standard.contains(point) {
-            self.focus = Control::InputMode;
-            self.mode = EditorInputMode::Standard;
-        } else if vim.contains(point) {
-            self.focus = Control::InputMode;
-            self.mode = EditorInputMode::Vim;
+        if editor.contains(point) {
+            self.select(Control::Editor);
+        } else if sources.contains(point) {
+            self.select(Control::Sources);
+        } else if keys.contains(point) {
+            self.select(Control::Keybindings);
+            return self.activate();
         } else if layout.cancel.contains(point) {
             return Some(SettingsAction::Cancel);
         } else if layout.apply.contains(point) {
-            self.focus = Control::Apply;
+            self.select(Control::Apply);
             return self.activate();
-        } else if layout.keybindings.contains(point) {
-            self.focus = Control::Keybindings;
-            return self.activate();
-        }
+        } else if first.contains(point) || second.contains(point) {
+            if self.show_sources {
+                let provider = if first.contains(point) {
+                    Provider::OpenAlex
+                } else {
+                    Provider::Arxiv
+                };
+                self.select(Control::Source(provider));
+                return self.activate();
+            }
 
+            self.select(Control::Editor);
+            self.draft.input_mode = if first.contains(point) {
+                EditorInputMode::Standard
+            } else {
+                EditorInputMode::Vim
+            };
+        }
         None
     }
 
     fn activate(&mut self) -> Option<SettingsAction> {
         match self.focus {
-            Control::InputMode => {
-                self.mode = self.mode.toggle();
-                None
+            Control::Editor => self.draft.input_mode = self.draft.input_mode.toggle(),
+            Control::Sources => self.select(Control::Source(self.detail)),
+            Control::Source(provider) => {
+                if let Some(next) = self.draft.sources.toggle(provider) {
+                    self.draft.sources = next;
+                    self.error = None;
+                } else {
+                    self.error = Some(LAST_PROVIDER);
+                }
             }
-            Control::Cancel => Some(SettingsAction::Cancel),
-            Control::Apply => Some(SettingsAction::Apply(self.mode)),
-            Control::Keybindings => Some(SettingsAction::Keybindings),
+            Control::Cancel => return Some(SettingsAction::Cancel),
+            Control::Apply => return Some(SettingsAction::Apply(self.draft)),
+            Control::Keybindings => return Some(SettingsAction::Keybindings),
         }
+        None
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
-        let layout = SettingsLayout::new(frame.area(), self.save_failed);
-        let [standard, vim] = layout.modes;
-        hover.paint_all(
-            frame,
-            [
-                standard,
-                vim,
-                layout.cancel,
-                layout.apply,
-                layout.keybindings,
-            ],
-        );
+        let layout = SettingsLayout::new(frame.area(), self.show_sources);
+        hover.paint_all(frame, layout.sidebar);
+        hover.paint_all(frame, layout.options);
+        hover.paint_all(frame, [layout.cancel, layout.apply]);
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame) {
-        let layout = SettingsLayout::new(frame.area(), self.save_failed);
-
+    pub(super) fn draw(&self, frame: &mut Frame, quota: Option<OpenAlexQuota>) {
+        let layout = SettingsLayout::new(frame.area(), self.show_sources);
         frame.render_widget(Clear, layout.dialog);
         frame.render_widget(
             Block::bordered()
@@ -283,29 +440,42 @@ impl SettingsDialog {
                 .style(theme::dialog()),
             layout.dialog,
         );
-        frame.render_widget(
-            Line::styled("Editor", theme::page_title(true)),
-            layout.editor,
-        );
-        frame.render_widget(
-            Line::styled("Input mode", theme::title(false)),
-            layout.label,
-        );
 
-        for (area, mode) in layout
-            .modes
-            .into_iter()
-            .zip([EditorInputMode::Standard, EditorInputMode::Vim])
-        {
-            let selected = mode == self.mode;
-            let focused = selected && self.focus == Control::InputMode;
-            let label = if selected {
-                format!("[{}]", mode.label())
+        frame.render_widget(
+            Block::new()
+                .borders(Borders::LEFT)
+                .border_style(theme::muted()),
+            layout.divider,
+        );
+        let menu = [
+            (Control::Editor, EDITOR_LABEL, !self.show_sources),
+            (Control::Sources, PROVIDER_LABEL, self.show_sources),
+            (Control::Keybindings, KEYBINDINGS_LABEL, false),
+        ];
+        for (area, (control, label, active)) in layout.sidebar.into_iter().zip(menu) {
+            let focused = self.focus == control;
+            let style = if focused {
+                theme::selected_control(theme::TEXT)
+            } else if active {
+                theme::page_title(true)
             } else {
-                mode.label().to_owned()
+                theme::title(false)
             };
 
-            draw_control(frame, area, &label, focused);
+            let item = if layout.divider.is_empty() {
+                label.to_owned()
+            } else if focused || (active && self.focus != Control::Keybindings) {
+                format!("{} {label}", theme::LIST_POINTER)
+            } else {
+                format!("  {label}")
+            };
+            frame.render_widget(Paragraph::new(item).style(style), area);
+        }
+
+        if self.show_sources {
+            self.draw_sources(frame, &layout, quota);
+        } else {
+            self.draw_editor(frame, &layout);
         }
 
         draw_control(
@@ -320,16 +490,31 @@ impl SettingsDialog {
             APPLY_LABEL,
             self.focus == Control::Apply,
         );
-        draw_control(
-            frame,
-            layout.keybindings,
-            KEYBINDINGS_LABEL,
-            self.focus == Control::Keybindings,
-        );
-
-        if self.save_failed {
+        if let Some(message) = self.error {
             let style = theme::title(false).fg(theme::ERROR);
-            frame.render_widget(Line::styled("Could not save settings", style), layout.error);
+            frame.render_widget(Line::styled(message, style), layout.error);
+        }
+    }
+
+    fn draw_editor(&self, frame: &mut Frame, layout: &SettingsLayout) {
+        frame.render_widget(
+            Line::styled("Input mode", theme::title(true)),
+            layout.content,
+        );
+        let modes = [EditorInputMode::Standard, EditorInputMode::Vim];
+        for (area, mode) in layout.options.into_iter().zip(modes) {
+            let selected = mode == self.draft.input_mode;
+            let label = if selected {
+                format!("[{}]", mode.label())
+            } else {
+                mode.label().to_owned()
+            };
+            let style = if selected {
+                theme::selected_control(theme::TEXT)
+            } else {
+                theme::title(false).bg(theme::SELECTION)
+            };
+            frame.render_widget(Paragraph::new(label).centered().style(style), area);
         }
     }
 }
@@ -354,21 +539,30 @@ impl Workspace {
         self.editor_settings.input_mode
     }
 
-    fn apply_editor_input_mode(&mut self, mode: EditorInputMode) -> io::Result<()> {
-        if mode == self.editor_input_mode() {
+    fn apply_settings(&mut self, settings: EditorSettings) -> io::Result<()> {
+        if settings == self.editor_settings {
             return Ok(());
         }
 
-        let settings = EditorSettings { input_mode: mode };
         if let Some(path) = &self.editor_settings_path {
             workspace_state::save(path, &settings)?;
         }
 
-        self.editor_settings = settings;
-        self.all_notes.editor.reset_input_mode();
-        self.notes.reset_input_mode();
-        self.notebook.set_input_mode(mode);
+        if settings.sources != self.editor_settings.sources {
+            if let Some(client) = &self.client {
+                client.set_sources(settings.sources);
+            }
+            self.discovery.set_sources(settings.sources);
+            self.inbox.set_sources(settings.sources);
+        }
 
+        if settings.input_mode != self.editor_input_mode() {
+            self.all_notes.editor.reset_input_mode();
+            self.notes.reset_input_mode();
+            self.notebook.set_input_mode(settings.input_mode);
+        }
+
+        self.editor_settings = settings;
         Ok(())
     }
 
@@ -379,11 +573,11 @@ impl Workspace {
 
         match dialog.handle(event, screen) {
             Some(SettingsAction::Cancel) => self.settings = None,
-            Some(SettingsAction::Apply(mode)) => {
-                if self.apply_editor_input_mode(mode).is_ok() {
+            Some(SettingsAction::Apply(settings)) => {
+                if self.apply_settings(settings).is_ok() {
                     self.settings = None;
                 } else if let Some(dialog) = &mut self.settings {
-                    dialog.save_failed = true;
+                    dialog.error = Some("Could not save settings");
                 }
             }
             Some(SettingsAction::Keybindings) => self.open_shortcut_help(),
