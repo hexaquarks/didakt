@@ -35,6 +35,7 @@ pub(in crate::workspace) struct Inbox {
     worker: Option<Worker>,
     loading: bool,
     filtered_before_load: bool,
+    explicit_provider: bool,
     // Keep the saved subset intact when its sources are temporarily hidden.
     selected_subjects: Option<BTreeSet<String>>,
     acknowledge_after_load: Option<Sources>,
@@ -55,6 +56,7 @@ pub(in crate::workspace) struct Inbox {
 fn visible_subjects(
     selection: Option<&BTreeSet<String>>,
     sources: Sources,
+    explicit_provider: bool,
 ) -> Option<BTreeSet<String>> {
     let selection = selection?;
     let visible: BTreeSet<_> = selection
@@ -63,8 +65,9 @@ fn visible_subjects(
         .cloned()
         .collect();
 
-    // Show All when every selected subject is paused. An explicitly empty filter stays empty.
-    if visible.is_empty() && !selection.is_empty() {
+    // A local provider filter intersects the subject filter. Only automatic mode
+    // follows Settings by showing all remaining subjects when a subset is paused.
+    if !explicit_provider && visible.is_empty() && !selection.is_empty() {
         return None;
     }
 
@@ -74,7 +77,10 @@ fn visible_subjects(
 #[derive(PartialEq)]
 enum Refresh {
     Automatic,
-    Saved(Sources),
+    Saved {
+        sources: Sources,
+        explicit_provider: bool,
+    },
     All(Sources),
     Selected(BTreeMap<String, Option<Uuid>>),
 }
@@ -85,15 +91,19 @@ impl Refresh {
         sources: Sources,
         follows: &BTreeMap<String, Follow>,
     ) -> Self {
-        let Some(keys) = visible_subjects(keys, sources) else {
+        let Some(keys) = keys else {
             return Self::All(sources);
         };
 
         // A newly selected star may not have a stored follow until the worker replies.
-        let subjects = keys.into_iter().map(|key| {
-            let id = follows.get(&key).map(|follow| follow.id);
-            (key, id)
-        });
+        let subjects = keys
+            .iter()
+            .filter(|key| sources.tracks(key))
+            .cloned()
+            .map(|key| {
+                let id = follows.get(&key).map(|follow| follow.id);
+                (key, id)
+            });
 
         Self::Selected(subjects.collect())
     }
@@ -102,7 +112,7 @@ impl Refresh {
         match self {
             Self::Automatic => true,
             Self::All(sources) => sources.tracks(subject),
-            Self::Saved(_) => false,
+            Self::Saved { .. } => false,
             Self::Selected(subjects) => subjects
                 .get(subject)
                 .is_some_and(|id| id.is_none_or(|id| id == follow.id)),
@@ -206,7 +216,10 @@ impl Inbox {
     // A later Settings change must not expand a manual request while storage is busy.
     fn manual_refresh(&self) -> Refresh {
         if self.loading && !self.filtered_before_load {
-            return Refresh::Saved(self.state.sources);
+            return Refresh::Saved {
+                sources: self.state.sources,
+                explicit_provider: self.explicit_provider,
+            };
         }
 
         Refresh::manual(
@@ -344,8 +357,17 @@ impl Inbox {
                 match data {
                     Ok((state, imported)) => {
                         // The worker reads the saved filter before any later picker edits.
-                        let scope = if let Refresh::Saved(sources) = scope {
-                            Refresh::manual(state.subject_filter.as_ref(), sources, &state.follows)
+                        let scope = if let Refresh::Saved {
+                            sources,
+                            explicit_provider,
+                        } = scope
+                        {
+                            let subjects = visible_subjects(
+                                state.subject_filter.as_ref(),
+                                sources,
+                                explicit_provider,
+                            );
+                            Refresh::manual(subjects.as_ref(), sources, &state.follows)
                         } else {
                             scope
                         };
@@ -462,7 +484,12 @@ impl Inbox {
         }
     }
 
-    pub(in crate::workspace) fn set_sources(&mut self, sources: Sources) {
+    pub(in crate::workspace) fn filter_providers(&mut self, sources: Sources, choice: Sources) {
+        self.explicit_provider = choice != Sources::Both;
+        self.set_sources(sources);
+    }
+
+    fn set_sources(&mut self, sources: Sources) {
         // Disabling a provider can narrow a pending visit. Only a new visit can expand it.
         if let Some(visited) = self.acknowledge_after_load {
             self.acknowledge_after_load = match (visited, sources) {
@@ -547,7 +574,11 @@ impl Inbox {
             });
         }
 
-        self.view.subjects = visible_subjects(self.selected_subjects.as_ref(), state.sources);
+        self.view.subjects = visible_subjects(
+            self.selected_subjects.as_ref(),
+            state.sources,
+            self.explicit_provider,
+        );
 
         self.arrivals.retain_current(&state);
         self.view.checking = self
@@ -960,8 +991,16 @@ impl Inbox {
                 Some(format!("✓ Checked {}", date_and_minute(last)))
             }
         } else {
-            if self.state.follows.is_empty() && status.is_empty() {
-                status.push("No starred subjects".into());
+            if self.state.follows.is_empty()
+                && status.is_empty()
+                && self.state.sources != Sources::Unavailable
+            {
+                let message = if self.state.paused.is_empty() {
+                    "No starred subjects"
+                } else {
+                    "No starred subjects for this provider"
+                };
+                status.push(message.into());
             }
             None
         };
@@ -1288,6 +1327,34 @@ mod tests {
 
         inbox.set_sources(Sources::OpenAlex);
         assert!(!inbox.status().lines.contains(&imported));
+    }
+
+    #[test]
+    fn contextual_provider_never_widens_a_hidden_subject_selection() {
+        let mut inbox = Inbox::default();
+        let mut state = state_with_saved_subset();
+        let saved = state.subject_filter.clone();
+        let at = OffsetDateTime::now_utc();
+        state.follow("field:17", at);
+
+        inbox.loading = true;
+        inbox.filter_providers(Sources::OpenAlex, Sources::OpenAlex);
+        let scope = inbox.manual_refresh();
+        inbox.refresh_pending.push_back(scope);
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        inbox.apply_reply(Reply::Loaded(
+            Ok(serde_json::from_slice(&snapshot).unwrap()),
+        ));
+        assert_eq!(inbox.view.subjects, Some(BTreeSet::new()));
+
+        inbox.apply_reply(Reply::Refreshed {
+            at,
+            data: Ok((state, BTreeSet::new())),
+        });
+        assert!(inbox.arrivals.running().next().is_none());
+
+        inbox.filter_providers(Sources::Both, Sources::Both);
+        assert_eq!(inbox.view.subjects, saved);
     }
 
     #[test]

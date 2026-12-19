@@ -66,7 +66,7 @@ impl Workspace {
         match command {
             Command::ToggleDay(date) => self.inbox.view.toggle_day(date, &self.inbox.state),
             Command::Subject => {
-                let subjects = self.discovery.followed_subjects();
+                let subjects = self.discovery.followed_in(self.inbox.state.sources);
                 let active = self.inbox.view.subjects.as_ref();
                 self.inbox.view.picker = Some(picker::Picker::subjects(subjects, active));
             }

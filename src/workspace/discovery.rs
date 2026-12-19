@@ -266,9 +266,13 @@ impl Discovery {
     }
 
     pub(super) fn followed_subjects(&self) -> Vec<&'static str> {
+        self.followed_in(self.tree.sources)
+    }
+
+    pub(super) fn followed_in(&self, sources: crate::discovery::Sources) -> Vec<&'static str> {
         self.tree
             .followed_codes()
-            .filter(|code| self.tree.sources.tracks(code))
+            .filter(|code| sources.tracks(code))
             .collect()
     }
 

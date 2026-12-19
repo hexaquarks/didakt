@@ -180,11 +180,14 @@ impl Workspace {
         let pane_sizes = workspace_state::load(&sizes_path);
         let settings_path = EditorSettings::path(&library_dir);
         let editor_settings: EditorSettings = workspace_state::load(&settings_path);
-        discovery.set_sources(editor_settings.sources);
+        discovery.set_sources(editor_settings.browse_sources());
 
         let notebook = notebook::Notebook::in_profile(library_dir.clone());
         let mut inbox = inbox::session::Inbox::with_profile(&library_dir, cache.clone())?;
-        inbox.set_sources(editor_settings.sources);
+        inbox.filter_providers(
+            editor_settings.inbox_sources(),
+            editor_settings.inbox_provider,
+        );
 
         let dashboard =
             library::Dashboard::new(library_dir, sizes_path, pane_sizes, cache.clone())?;
