@@ -1136,10 +1136,9 @@ fn fail_note_membership_after_browse_back() -> (Profile, Workspace, Paper) {
     press_control(&mut workspace, 's');
     prefix(&mut workspace, 'p');
     press(&mut workspace, KeyCode::Right);
-    wait_for(&mut workspace, |workspace| {
-        let view = screen(workspace);
-        view.contains("Page 2 / 3") && !workspace.pdf_graphics_pending()
-    });
+
+    // The reader labels the displayed page while neighboring pages can still be rendering.
+    wait_for_reader_page(&mut workspace, 2);
     workspace.record_pdf_presentation();
 
     let record = profile.library_dir().join("astro-ph_0601001v1.json");
