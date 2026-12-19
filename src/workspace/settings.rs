@@ -10,6 +10,7 @@ use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
+    style::{Modifier, Style},
     text::Line,
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
@@ -455,7 +456,7 @@ impl SettingsDialog {
         for (area, (control, label, active)) in layout.sidebar.into_iter().zip(menu) {
             let focused = self.focus == control;
             let style = if focused {
-                theme::selected_control(theme::TEXT)
+                focus_style(theme::selected_control(theme::TEXT))
             } else if active {
                 theme::page_title(true)
             } else {
@@ -519,9 +520,17 @@ impl SettingsDialog {
     }
 }
 
+fn focus_style(style: Style) -> Style {
+    if crossterm::style::Colored::ansi_color_disabled_memoized() {
+        style.add_modifier(Modifier::REVERSED)
+    } else {
+        style
+    }
+}
+
 fn draw_control(frame: &mut Frame, area: Rect, label: &str, focused: bool) {
     let style = if focused {
-        theme::primary_action()
+        focus_style(theme::primary_action())
     } else {
         theme::title(false).bg(theme::SELECTION)
     };

@@ -122,7 +122,7 @@ impl SettingsDialog {
         let enabled = self.draft.sources.allows(provider);
         let checkbox = if enabled { "[x]" } else { "[ ]" };
         let style = if self.focus == Control::Source(provider) {
-            theme::selected_control(theme::TEXT)
+            super::focus_style(theme::selected_control(theme::TEXT))
         } else if !expanded && self.detail == provider {
             theme::page_title(true)
         } else {
