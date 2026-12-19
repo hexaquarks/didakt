@@ -239,7 +239,7 @@ fn unavailable_sources_keep_stars_and_visible_subject_follows() {
     for (key, subscription) in [("bio.PS", Some("subfield:1110")), ("topic:T12618", None)] {
         browse.open_recent_subject(key);
         let index = browse.subject.unwrap();
-        browse.tree.toggle_favorite(index);
+        browse.tree.toggle_favorite(SubjectRow::catalog(index));
 
         let request = browse.take_update().unwrap();
         let unavailable = client.submit(request).unwrap_err();
@@ -250,8 +250,41 @@ fn unavailable_sources_keep_stars_and_visible_subject_follows() {
     }
 
     browse.show_category_list(CategoryList::Favorites);
-    let visible = browse.tree.visible("");
+    let visible: Vec<_> = browse
+        .tree
+        .visible("")
+        .iter()
+        .map(|row| row.index)
+        .collect();
     assert_eq!(visible.len(), 2);
     assert!(visible.contains(&browse.tree.index("bio.PS").unwrap()));
     assert!(visible.contains(&browse.tree.index("topic:T12618").unwrap()));
+}
+
+#[test]
+fn reopening_a_dual_provider_favorite_keeps_the_star_on_the_loaded_route() {
+    let library = tempfile::tempdir().unwrap();
+    let mut tree = SubjectTree::with_profile(library.path());
+    for key in ["subfield:1711", "eess.SP"] {
+        tree.set_filter(key.into());
+        tree.toggle_favorite(tree.cursor.unwrap());
+    }
+    drop(tree);
+
+    let mut browse = Discovery {
+        tree: SubjectTree::with_profile(library.path()),
+        ..Discovery::default()
+    };
+    let key = browse.tree.preferred_favorite().unwrap();
+    browse.open_recent_subject(key);
+    let loaded = browse.take_update().unwrap().query.unwrap().route();
+    assert_eq!(loaded, Route::Arxiv(Some("eess.SP")));
+
+    let row = browse.tree.cursor.unwrap();
+    assert_eq!(browse.tree.requested_route(row), Some(loaded));
+    browse.tree.toggle_favorite(row);
+    drop(browse);
+
+    let tree = SubjectTree::with_profile(library.path());
+    assert_eq!(tree.followed_codes().collect::<Vec<_>>(), ["subfield:1711"]);
 }

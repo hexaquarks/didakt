@@ -8,7 +8,7 @@ const VISIBLE_SUBJECTS: usize = 419;
 const FOLDED_TOPICS: usize = 4516;
 const ARXIV_CATEGORIES: usize = 155;
 const OPENALEX_KEYS: usize = 4796;
-const SEARCHABLE_CODES: usize = 532;
+const SEARCHABLE_CODES: usize = 574;
 const MAX_DEPTH: usize = 4;
 const MAX_CODE_LENGTH: usize = 8;
 
@@ -53,6 +53,80 @@ fn visible_rows_are_unique_parent_first_and_searchable() {
 }
 
 #[test]
+fn subject_codes_follow_their_local_branch() {
+    let mut prefixes = HashMap::new();
+
+    for subject in Catalog::bundled().subjects() {
+        let namespace = match subject.openalex {
+            Some(OpenAlexFilter::Domain(_) | OpenAlexFilter::Field(_)) => Some(subject.code),
+            Some(OpenAlexFilter::Subfield("3103")) => Some("astro"),
+            Some(OpenAlexFilter::Subfield("3104")) => Some("cm"),
+            _ => None,
+        };
+
+        if let Some(code) = namespace {
+            assert_eq!(subject.code, code);
+            assert!(!code.contains('.'));
+
+            // Psychology uses a shorter prefix to stay within the label width.
+            let prefix = if code == "psych" { "psy" } else { code };
+            prefixes.insert(subject.id, prefix);
+            continue;
+        }
+
+        let prefix = prefixes[subject.parent.unwrap()];
+        prefixes.insert(subject.id, prefix);
+
+        // Standalone physics archives retain their established short labels.
+        let expected = match subject.arxiv.first().copied() {
+            Some("gr-qc") => "gr",
+            Some("hep-ex" | "hep-lat" | "hep-ph" | "hep-th") => "hep",
+            Some("nucl-ex" | "nucl-th") => "nucl",
+            Some("quant-ph") => "quant",
+            _ => prefix,
+        };
+
+        let (actual, suffix) = subject.code.split_once('.').unwrap();
+        assert_eq!(actual, expected, "{}", subject.name);
+        assert!((2..=4).contains(&suffix.len()), "{}", subject.code);
+        assert!(suffix.bytes().all(|byte| byte.is_ascii_uppercase()));
+    }
+}
+
+#[test]
+fn arxiv_names_match_their_subjects() {
+    let catalog = Catalog::bundled();
+
+    for node in Taxonomy::official().nodes() {
+        if node.kind != Kind::Subject {
+            continue;
+        }
+
+        let subject = catalog.by_code(node.code).unwrap();
+        let expected = match node.code {
+            "physics.bio-ph" => "Biophysics",
+            "cond-mat.mtrl-sci" => "Condensed Matter Materials Science",
+            "q-fin.EC" => "Economics in Quantitative Finance",
+            "stat.AP" => "Applied Statistics",
+            "stat.CO" => "Statistical Computation",
+            "stat.ME" => "Statistical Methodology",
+            _ => node.name,
+        };
+        assert_eq!(subject.name, expected, "{}", node.code);
+    }
+}
+
+// Pin both the default and secondary scopes independently of the registry order.
+const CROSS_LISTINGS: [(&str, &str, &str); 6] = [
+    ("d004", "cs.LG", "stat.ML"),
+    ("d170", "eess.SY", "cs.SY"),
+    ("d206", "math-ph", "math.MP"),
+    ("d208", "math.NA", "cs.NA"),
+    ("d300", "cs.IT", "math.IT"),
+    ("d350", "stat.TH", "math.ST"),
+];
+
+#[test]
 fn every_arxiv_category_keeps_its_exact_filter_including_secondary_codes() {
     let catalog = Catalog::bundled();
     let official = Taxonomy::official();
@@ -77,17 +151,7 @@ fn every_arxiv_category_keeps_its_exact_filter_including_secondary_codes() {
 
     assert!(remaining.is_empty());
 
-    // Pin both the default and secondary scopes independently of the registry order.
-    let cross_listings = [
-        ("d004", "cs.LG", "stat.ML"),
-        ("d170", "eess.SY", "cs.SY"),
-        ("d206", "math-ph", "math.MP"),
-        ("d208", "math.NA", "cs.NA"),
-        ("d300", "cs.IT", "math.IT"),
-        ("d350", "stat.TH", "math.ST"),
-    ];
-
-    for (id, primary, secondary) in cross_listings {
+    for (id, primary, secondary) in CROSS_LISTINGS {
         let subject = catalog.by_id(id).unwrap();
         assert_eq!(
             subject.route(Feed::Recent),
@@ -217,23 +281,38 @@ fn only_reviewed_pairs_can_switch_in_either_direction() {
 fn disabled_or_unavailable_providers_never_widen_scope() {
     let catalog = Catalog::bundled();
     for subject in catalog.subjects() {
-        for feed in [Feed::Recent, Feed::Popular, Feed::Hot] {
-            let preferred = subject.route(feed);
-            assert_eq!(subject.route_with(feed, |_| false), None);
-
-            let arxiv_only = subject.route_with(feed, |provider| provider == Provider::Arxiv);
-            let openalex_only = subject.route_with(feed, |provider| provider == Provider::OpenAlex);
-            assert_eq!(preferred, arxiv_only.or(openalex_only));
-            assert_eq!(arxiv_only.is_some(), !subject.arxiv.is_empty());
-
-            if feed == Feed::Hot {
-                assert_eq!(openalex_only, None);
-            } else {
-                assert!(preferred.is_some());
-                if subject.arxiv.is_empty() {
-                    assert_eq!(openalex_only, Some(Route::OpenAlex(subject.openalex)));
-                }
+        let arxiv = match subject.arxiv.as_slice() {
+            [] => None,
+            [code] => Some(Route::Arxiv(Some(code))),
+            _ => {
+                let (_, primary, _) = CROSS_LISTINGS
+                    .iter()
+                    .find(|(id, _, _)| *id == subject.id)
+                    .expect("pin the primary code for every cross-listing");
+                Some(Route::Arxiv(Some(primary)))
             }
+        };
+        let openalex = subject
+            .openalex
+            .filter(|_| arxiv.is_none() || subject.interchangeable())
+            .map(|filter| Route::OpenAlex(Some(filter)));
+
+        for feed in [Feed::Recent, Feed::Popular, Feed::Hot] {
+            let expected_openalex = match feed {
+                Feed::Recent | Feed::Popular => openalex,
+                Feed::Hot => None,
+            };
+
+            let arxiv_only = subject.route_with(feed, |provider| match provider {
+                Provider::Arxiv => true,
+                Provider::OpenAlex => false,
+            });
+            let openalex_only = subject.route_with(feed, |provider| provider == Provider::OpenAlex);
+
+            assert_eq!(subject.route_with(feed, |_| false), None);
+            assert_eq!(arxiv_only, arxiv, "{} {feed:?}", subject.id);
+            assert_eq!(openalex_only, expected_openalex, "{} {feed:?}", subject.id);
+            assert_eq!(subject.route(feed), arxiv.or(expected_openalex));
 
             for route in [arxiv_only, openalex_only].into_iter().flatten() {
                 assert_eq!(catalog.by_route(route).unwrap().id, subject.id);

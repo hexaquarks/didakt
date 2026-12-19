@@ -223,7 +223,7 @@ def test_nested_herdr_retains_visible_pdf_pixels(directory):
             herdr("pane", "send-keys", pane, "/", "Ctrl+u")
             herdr("pane", "send-text", pane, "eess.AS")
             herdr("pane", "send-keys", pane, "Enter")
-            expect("eess.AS", PAPER_TITLE)
+            expect("cs.AS", PAPER_TITLE)
 
             def visible_page(label):
                 expect("Page 1 / 2", PAPER_TITLE)

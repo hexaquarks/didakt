@@ -143,7 +143,7 @@ d141	d002	cs.CV	subfield:1707	cs.CV	-	Computer Vision and Pattern Recognition
 d142	d002	cs.AR	subfield:1708	cs.AR	-	Hardware Architecture
 d143	d002	cs.HC	subfield:1709	cs.HC	-	Human-Computer Interaction
 d144	d002	cs.IS	subfield:1710	-	d245	Information Systems
-d145	d002	eess.SP	subfield:1711	eess.SP	-	Signal Processing
+d145	d002	cs.SP	subfield:1711	eess.SP	-	Signal Processing
 d146	d002	cs.SOF	subfield:1712	-	-	Software
 d147	d001	geo	field:19	-	-	Earth & Planetary Sciences
 d148	d147	geo.AS	subfield:1902	-	d378	Atmospheric Science
@@ -168,7 +168,7 @@ d166	d162	eng.BE	subfield:2204	-	-	Biomedical Engineering
 d167	d162	eng.BC	subfield:2215	-	-	Building and Construction
 d168	d162	eng.CSE	subfield:2205	-	-	Civil and Structural Engineering
 d169	d162	eng.CM	subfield:2206	-	-	Computational Mechanics
-d170	d162	eess.SY	subfield:2207	eess.SY,cs.SY	-	Systems and Control
+d170	d162	eng.SY	subfield:2207	eess.SY,cs.SY	-	Systems and Control
 d171	d162	eng.EEE	subfield:2208	-	-	Electrical and Electronic Engineering
 d172	d162	eng.GE	subfield:2200	-	-	General Engineering
 d173	d162	eng.IME	subfield:2209	-	-	Industrial and Manufacturing Engineering
@@ -204,7 +204,7 @@ d202	d200	math.AM	subfield:2604	-	-	Applied Mathematics
 d203	d200	math.CM	subfield:2605	-	-	Computational Mathematics
 d204	d200	math.DMC	subfield:2607	-	d292	Discrete Mathematics and Combinatorics
 d205	d200	math.GEO	subfield:2608	-	-	Geometry and Topology
-d206	d200	math-ph	subfield:2610	math.MP,math-ph	-	Mathematical Physics
+d206	d200	math.PH	subfield:2610	math-ph,math.MP	-	Mathematical Physics
 d207	d200	math.MS	subfield:2611	-	-	Modeling and Simulation
 d208	d200	math.NA	subfield:2612	cs.NA,math.NA	-	Numerical Analysis
 d209	d200	math.SPR	subfield:2613	-	d247,d004	Statistics and Probability
@@ -317,8 +317,8 @@ d315	d002	cs.SI	-	cs.SI	-	Social and Information Networks
 d317	d249	econ.EM	-	econ.EM	-	Econometrics
 d318	d249	econ.GN	-	econ.GN	-	General Economics
 d319	d249	econ.TH	-	econ.TH	-	Theoretical Economics
-d320	d145	eess.AS	-	eess.AS	-	Audio and Speech Processing
-d321	d145	eess.IV	-	eess.IV	-	Image and Video Processing
+d320	d145	cs.AS	-	eess.AS	-	Audio and Speech Processing
+d321	d145	cs.IV	-	eess.IV	-	Image and Video Processing
 d322	d201	math.AC	-	math.AC	-	Commutative Algebra
 d323	d205	math.AG	-	math.AG	-	Algebraic Geometry
 d324	d200	math.AP	-	math.AP	-	Analysis of PDEs
@@ -347,7 +347,7 @@ d346	d201	math.RA	-	math.RA	-	Rings and Algebras
 d347	d201	math.RT	-	math.RT	-	Representation Theory
 d348	d205	math.SG	-	math.SG	-	Symplectic Geometry
 d349	d200	math.SP	-	math.SP	-	Spectral Theory
-d350	d209	stat.TH	-	stat.TH,math.ST	-	Statistics Theory
+d350	d209	math.TS	-	stat.TH,math.ST	-	Statistics Theory
 d351	d012	astro.CO	-	astro-ph.CO	-	Cosmology and Nongalactic Astrophysics
 d352	d012	astro.EP	-	astro-ph.EP	-	Earth and Planetary Astrophysics
 d353	d012	astro.HE	-	astro-ph.HE	-	High Energy Astrophysical Phenomena
@@ -362,18 +362,18 @@ d361	d213	cm.SOFT	-	cond-mat.soft	-	Soft Condensed Matter
 d362	d213	cm.SM	-	cond-mat.stat-mech	-	Statistical Mechanics
 d363	d213	cm.SCE	-	cond-mat.str-el	-	Strongly Correlated Electrons
 d364	d213	cm.SC	-	cond-mat.supr-con	-	Superconductivity
-d365	d011	gr-qc	-	gr-qc	-	General Relativity and Quantum Cosmology
-d366	d215	hep-ex	-	hep-ex	-	High Energy Physics - Experiment
-d367	d215	hep-lat	-	hep-lat	-	High Energy Physics - Lattice
-d368	d215	hep-ph	-	hep-ph	-	High Energy Physics - Phenomenology
-d369	d215	hep-th	-	hep-th	-	High Energy Physics - Theory
-d370	d217	nlin.AO	-	nlin.AO	-	Adaptation and Self-Organizing Systems
-d371	d217	nlin.CD	-	nlin.CD	-	Chaotic Dynamics
-d372	d217	nlin.CG	-	nlin.CG	-	Cellular Automata and Lattice Gases
-d373	d217	nlin.PS	-	nlin.PS	-	Pattern Formation and Solitons
-d374	d217	nlin.SI	-	nlin.SI	-	Exactly Solvable and Integrable Systems
-d375	d215	nucl-ex	-	nucl-ex	-	Nuclear Experiment
-d376	d215	nucl-th	-	nucl-th	-	Nuclear Theory
+d365	d011	gr.QC	-	gr-qc	-	General Relativity and Quantum Cosmology
+d366	d215	hep.EX	-	hep-ex	-	High Energy Physics - Experiment
+d367	d215	hep.LAT	-	hep-lat	-	High Energy Physics - Lattice
+d368	d215	hep.PH	-	hep-ph	-	High Energy Physics - Phenomenology
+d369	d215	hep.TH	-	hep-th	-	High Energy Physics - Theory
+d370	d217	phys.ASO	-	nlin.AO	-	Adaptation and Self-Organizing Systems
+d371	d217	phys.CD	-	nlin.CD	-	Chaotic Dynamics
+d372	d217	phys.CG	-	nlin.CG	-	Cellular Automata and Lattice Gases
+d373	d217	phys.PS	-	nlin.PS	-	Pattern Formation and Solitons
+d374	d217	phys.SI	-	nlin.SI	-	Exactly Solvable and Integrable Systems
+d375	d215	nucl.EX	-	nucl-ex	-	Nuclear Experiment
+d376	d215	nucl.TH	-	nucl-th	-	Nuclear Theory
 d377	d011	phys.ACC	-	physics.acc-ph	-	Accelerator Physics
 d378	d011	phys.AO	-	physics.ao-ph	d148	Atmospheric and Oceanic Physics
 d379	d011	phys.APP	-	physics.app-ph	-	Applied Physics
@@ -394,27 +394,27 @@ d394	d011	phys.PLS	-	physics.plasm-ph	-	Plasma Physics
 d395	d011	phys.POP	-	physics.pop-ph	-	Popular Physics
 d396	d011	phys.SOC	-	physics.soc-ph	-	Physics and Society
 d397	d011	phys.SPC	-	physics.space-ph	-	Space Physics
-d398	d011	quant-ph	-	quant-ph	-	Quantum Physics
-d399	d006	q-bio.BM	-	q-bio.BM	-	Biomolecules
-d400	d095	q-bio.CB	-	q-bio.CB	-	Cell Behavior
-d401	d099	q-bio.GN	-	q-bio.GN	-	Genomics
-d402	d006	q-bio.MN	-	q-bio.MN	-	Molecular Networks
-d403	d110	q-bio.NC	-	q-bio.NC	-	Neurons and Cognition
-d404	d079	q-bio.OT	-	q-bio.OT	-	Other Quantitative Biology
-d405	d083	q-bio.PE	-	q-bio.PE	-	Populations and Evolution
-d406	d079	q-bio.QM	-	q-bio.QM	-	Quantitative Methods
-d407	d095	q-bio.SC	-	q-bio.SC	-	Subcellular Processes
-d408	d079	q-bio.TO	-	q-bio.TO	-	Tissues and Organs
-d409	d250	q-fin.CP	-	q-fin.CP	-	Computational Finance
-d410	d249	q-fin.EC	-	q-fin.EC	d250	Economics in Quantitative Finance
-d411	d250	q-fin.GN	-	q-fin.GN	-	General Finance
-d412	d250	q-fin.MF	-	q-fin.MF	-	Mathematical Finance
-d413	d250	q-fin.PM	-	q-fin.PM	-	Portfolio Management
-d414	d250	q-fin.PR	-	q-fin.PR	-	Pricing of Securities
-d415	d250	q-fin.RM	-	q-fin.RM	-	Risk Management
-d416	d250	q-fin.ST	-	q-fin.ST	-	Statistical Finance
-d417	d250	q-fin.TR	-	q-fin.TR	-	Trading and Market Microstructure
-d418	d209	stat.AP	-	stat.AP	-	Applied Statistics
-d419	d209	stat.CO	-	stat.CO	-	Statistical Computation
-d420	d209	stat.ME	-	stat.ME	-	Statistical Methodology
-d421	d209	stat.OT	-	stat.OT	-	Other Statistics
+d398	d011	quant.PH	-	quant-ph	-	Quantum Physics
+d399	d006	mol.BM	-	q-bio.BM	-	Biomolecules
+d400	d095	mol.CBH	-	q-bio.CB	-	Cell Behavior
+d401	d099	mol.GN	-	q-bio.GN	-	Genomics
+d402	d006	mol.MN	-	q-bio.MN	-	Molecular Networks
+d403	d110	ns.NC	-	q-bio.NC	-	Neurons and Cognition
+d404	d079	bio.OT	-	q-bio.OT	-	Other Quantitative Biology
+d405	d083	bio.PE	-	q-bio.PE	-	Populations and Evolution
+d406	d079	bio.QM	-	q-bio.QM	-	Quantitative Methods
+d407	d095	mol.SC	-	q-bio.SC	-	Subcellular Processes
+d408	d079	bio.TO	-	q-bio.TO	-	Tissues and Organs
+d409	d250	econ.CF	-	q-fin.CP	-	Computational Finance
+d410	d249	econ.QFE	-	q-fin.EC	d250	Economics in Quantitative Finance
+d411	d250	econ.GF	-	q-fin.GN	-	General Finance
+d412	d250	econ.MF	-	q-fin.MF	-	Mathematical Finance
+d413	d250	econ.PM	-	q-fin.PM	-	Portfolio Management
+d414	d250	econ.PR	-	q-fin.PR	-	Pricing of Securities
+d415	d250	econ.RM	-	q-fin.RM	-	Risk Management
+d416	d250	econ.ST	-	q-fin.ST	-	Statistical Finance
+d417	d250	econ.TR	-	q-fin.TR	-	Trading and Market Microstructure
+d418	d209	math.AST	-	stat.AP	-	Applied Statistics
+d419	d209	math.SCO	-	stat.CO	-	Statistical Computation
+d420	d209	math.SME	-	stat.ME	-	Statistical Methodology
+d421	d209	math.OST	-	stat.OT	-	Other Statistics

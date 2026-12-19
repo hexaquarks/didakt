@@ -1472,7 +1472,69 @@ fn search_keeps_the_effective_scope_visible_while_the_draft_scrolls() {
 }
 
 #[test]
-fn compact_search_shows_one_row_for_cross_listed_favorites() {
+fn clearing_favorites_keeps_the_activated_subscription_for_unstar() {
+    for (code, native, sibling, heading) in [
+        (
+            "stat.ML",
+            "stat.ML",
+            "cs.LG",
+            "Machine Learning (Statistics)",
+        ),
+        (
+            "math.PH",
+            "math-ph",
+            "math.MP",
+            "Mathematical Physics (Physics)",
+        ),
+    ] {
+        for (width, height) in [(141, 35), (58, 18)] {
+            let profile = tempfile::tempdir().unwrap();
+            let library = profile.path().join("library");
+            let pdf = profile.path().join("pdf");
+            let settings = library.join("workspace");
+            std::fs::create_dir_all(&settings).unwrap();
+            let follows = ["cs.LG", "stat.ML", "math.MP", "math-ph"];
+            std::fs::write(
+                settings.join("discover-favorites.json"),
+                serde_json::to_vec(&follows).unwrap(),
+            )
+            .unwrap();
+
+            let mut workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
+            open_shortcut(&mut workspace);
+            press(&mut workspace, KeyCode::Char('v'));
+            filter_subjects(&mut workspace, code);
+            press(&mut workspace, KeyCode::Enter);
+
+            let request = workspace.take_discovery_update().unwrap();
+            assert_eq!(
+                request.query.as_ref().unwrap().route(),
+                Route::Arxiv(Some(native))
+            );
+            complete(&mut workspace, request, PAPERS);
+            let papers = render(&workspace, width, height);
+            assert!(papers.contains(heading), "{papers}");
+
+            press(&mut workspace, KeyCode::Tab);
+            press(&mut workspace, KeyCode::Esc);
+            let favorites = render(&workspace, width, height);
+            assert!(favorites.contains(&format!("★ {code}")), "{favorites}");
+            assert!(favorites.contains(&format!("★ {sibling}")), "{favorites}");
+            press(&mut workspace, KeyCode::Char('s'));
+            drop(workspace);
+
+            let mut restarted = Workspace::with_profile(library, pdf).unwrap();
+            open_shortcut(&mut restarted);
+            press(&mut restarted, KeyCode::Char('v'));
+            let remaining = render(&restarted, width, height);
+            assert!(remaining.contains(&format!("★ {sibling}")), "{remaining}");
+            assert!(!remaining.contains(&format!("★ {code}")), "{remaining}");
+        }
+    }
+}
+
+#[test]
+fn compact_search_keeps_both_followed_cross_lists_selectable() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
     let settings = library.join("workspace");
@@ -1489,7 +1551,7 @@ fn compact_search_shows_one_row_for_cross_listed_favorites() {
     let favorites = render(&workspace, 58, 18);
     assert_eq!(
         favorites.matches("Machine Learning").count(),
-        1,
+        2,
         "{favorites}"
     );
 
@@ -1757,11 +1819,15 @@ fn expand_computer_science(workspace: &mut Workspace) {
     press(workspace, KeyCode::Right);
 }
 
-fn filter_subjects(workspace: &mut Workspace, filter: &str) {
+fn draft_subject_filter(workspace: &mut Workspace, filter: &str) {
     press(workspace, KeyCode::Char('f'));
     let clear = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
     let _ = workspace.handle_key(clear);
     type_text(workspace, filter);
+}
+
+fn filter_subjects(workspace: &mut Workspace, filter: &str) {
+    draft_subject_filter(workspace, filter);
     press(workspace, KeyCode::Enter);
 }
 
@@ -5426,7 +5492,7 @@ fn mixed_favorites_keep_their_columns_when_scrolling() {
     let subjects = [
         ("cs.AI", "Artificial"),
         ("astro.CO", "Cosmology"),
-        ("hep-ex", "High Energy"),
+        ("hep.EX", "High Energy"),
         ("cs.CTM", "Computational"),
         ("cs.CGCA", "Computer"),
     ];
@@ -5568,6 +5634,29 @@ fn subject_identity_distinguishes_native_field_and_domain_headings() {
 }
 
 #[test]
+fn live_filter_shows_the_requested_math_scope_before_enter() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    filter_subjects(&mut workspace, "math.MP");
+    press(&mut workspace, KeyCode::Char('s'));
+
+    for (query, expected) in [
+        ("math-ph", "☆ math.PH"),
+        ("math.MP", "★ math.MP"),
+        ("math.PH", "☆ math.PH"),
+    ] {
+        draft_subject_filter(&mut workspace, query);
+
+        for (width, height) in [(141, 35), (58, 18)] {
+            let draft = render(&workspace, width, height);
+            assert!(draft.contains(expected), "{query}: {draft}");
+        }
+
+        press(&mut workspace, KeyCode::Enter);
+    }
+}
+
+#[test]
 fn display_codes_and_native_filters_share_a_row_but_request_distinct_scopes() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
@@ -5578,6 +5667,9 @@ fn display_codes_and_native_filters_share_a_row_but_request_distinct_scopes() {
             "Social Science Disciplines",
             Route::OpenAlex(Some(OpenAlexFilter::Field("33"))),
         ),
+        ("math-ph", "math.PH", Route::Arxiv(Some("math-ph"))),
+        ("math.MP", "math.MP", Route::Arxiv(Some("math.MP"))),
+        ("math.PH", "math.PH", Route::Arxiv(Some("math-ph"))),
         ("phys.BIO", "mol.BP", Route::Arxiv(Some("physics.bio-ph"))),
         ("phys.CHM", "chem.CP", Route::Arxiv(Some("physics.chem-ph"))),
         ("phys.GEO", "geo.GPH", Route::Arxiv(Some("physics.geo-ph"))),
@@ -5593,10 +5685,14 @@ fn display_codes_and_native_filters_share_a_row_but_request_distinct_scopes() {
             "cs.AR",
             Route::OpenAlex(Some(OpenAlexFilter::Subfield("1708"))),
         ),
-        ("eess.SY", "eess.SY", Route::Arxiv(Some("eess.SY"))),
+        ("eess.SP", "cs.SP", Route::Arxiv(Some("eess.SP"))),
+        ("q-bio.MN", "mol.MN", Route::Arxiv(Some("q-bio.MN"))),
+        ("cs.SP", "cs.SP", Route::Arxiv(Some("eess.SP"))),
+        ("mol.MN", "mol.MN", Route::Arxiv(Some("q-bio.MN"))),
+        ("eess.SY", "eng.SY", Route::Arxiv(Some("eess.SY"))),
         (
             "subfield:2207",
-            "eess.SY",
+            "eng.SY",
             Route::OpenAlex(Some(OpenAlexFilter::Subfield("2207"))),
         ),
         ("cs.SY", "cs.SY", Route::Arxiv(Some("cs.SY"))),
@@ -5712,6 +5808,30 @@ fn imported_stars_start_on_the_first_actual_subscription_in_sidebar_order() {
 fn favorites_show_and_open_the_exact_saved_native_scope_after_restart() {
     for (key, display, name, expected) in [
         (
+            "cs.SP",
+            "cs.SP",
+            "Signal Processing",
+            Route::Arxiv(Some("eess.SP")),
+        ),
+        (
+            "q-bio.MN",
+            "mol.MN",
+            "Molecular Networks",
+            Route::Arxiv(Some("q-bio.MN")),
+        ),
+        (
+            "math.PH",
+            "math.PH",
+            "Mathematical Physics",
+            Route::Arxiv(Some("math-ph")),
+        ),
+        (
+            "math.MP",
+            "math.MP",
+            "Mathematical Physics",
+            Route::Arxiv(Some("math.MP")),
+        ),
+        (
             "stat.ML",
             "stat.ML",
             "Machine Learning",
@@ -5776,10 +5896,11 @@ fn favorites_show_and_open_the_exact_saved_native_scope_after_restart() {
 
 #[test]
 fn exact_aliases_toggle_only_the_displayed_route() {
-    for (saved, alternate) in [
-        ("stat.ML", "cs.LG"),
-        ("cs.LG", "stat.ML"),
-        ("eess.SY", "cs.SY"),
+    for (saved, label, alternate) in [
+        ("stat.ML", "stat.ML", "cs.LG"),
+        ("cs.LG", "cs.LG", "stat.ML"),
+        ("eess.SY", "eng.SY", "cs.SY"),
+        ("stat.TH", "math.TS", "math.ST"),
     ] {
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
@@ -5810,7 +5931,7 @@ fn exact_aliases_toggle_only_the_displayed_route() {
 
         filter_subjects(&mut workspace, saved);
         let remaining = render(&workspace, 58, 18);
-        assert!(remaining.contains(&format!("★ {saved}")), "{remaining}");
+        assert!(remaining.contains(&format!("★ {label}")), "{remaining}");
         press(&mut workspace, KeyCode::Enter);
         let request = workspace.take_discovery_update().unwrap();
         assert_eq!(request.query.unwrap().route(), Route::Arxiv(Some(saved)));

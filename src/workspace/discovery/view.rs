@@ -32,7 +32,7 @@ use super::{
     form::{FormLayout, SUBJECT_SCROLLBAR_COLUMNS, SearchControl, draw_rule},
     mouse::{ChoiceHit, HitAreas, Panel},
     preview::{ResultList, Status},
-    tree::{CategoryList, SubjectTree},
+    tree::{CategoryList, SubjectRow, SubjectTree},
 };
 
 const TREE_STEP: usize = 2;
@@ -285,6 +285,14 @@ struct DrawnResults {
     column_rows: Option<BrowseColumnRows>,
 }
 
+// Preview the same subject and star that Enter will select, even on shared rows.
+fn visible_filter(discovery: &Discovery) -> &str {
+    match &discovery.input {
+        Some(Input::Filter { draft, .. }) => draft,
+        _ => &discovery.tree.filter,
+    }
+}
+
 fn draw_tree(
     frame: &mut Frame,
     area: Rect,
@@ -299,10 +307,7 @@ fn draw_tree(
 
     let tree = &discovery.tree;
     let editing = matches!(&discovery.input, Some(Input::Filter { .. }));
-    let filter = match &discovery.input {
-        Some(Input::Filter { draft, .. }) => draft,
-        _ => &tree.filter,
-    };
+    let filter = visible_filter(discovery);
     let active = focused && discovery.pane == Pane::Categories && discovery.input.is_none();
     let error = tree.favorites_error();
     let (heading, mut body) = if let Some(rows) = column_rows.filter(|_| error.is_none()) {
@@ -365,10 +370,10 @@ fn draw_tree(
     let anchor = if editing && filtering {
         visible.first().copied()
     } else {
-        tree.cursor.or(discovery.subject)
+        tree.cursor.or(discovery.subject.map(SubjectRow::catalog))
     };
     let cursor = anchor.and_then(|index| visible.iter().position(|&node| node == index));
-    let siblings = sibling_columns(tree, &visible);
+    let siblings = sibling_columns(tree, &visible, filter);
     let normalized = filter.to_lowercase();
     let words = normalized.split_whitespace().collect::<Vec<_>>();
     let guides = SubjectGuides::new(tree, &visible, words);
@@ -376,14 +381,14 @@ fn draw_tree(
     let items = |area: Rect| {
         visible
             .iter()
-            .map(|&index| {
-                let selected = active && tree.cursor == Some(index);
+            .enumerate()
+            .map(|(position, &row)| {
+                let index = row.index;
+                let selected = active && tree.cursor == Some(row);
                 let disclosure = guides.disclosure(tree, index);
                 let columns = siblings.get(&column_group(tree, index));
-                let lines = tree_item(
-                    discovery, index, disclosure, area, selected, columns, &guides,
-                );
-                Choice::new(index, lines, 0)
+                let lines = tree_item(discovery, row, disclosure, area, selected, columns, &guides);
+                Choice::new(position, lines, 0)
             })
             .collect()
     };
@@ -398,19 +403,21 @@ fn draw_tree(
         active,
     );
 
-    // Once papers are open, reserve the backdrop for their subject.
-    let highlighted = if active {
-        discovery.subject.or(tree.cursor)
-    } else {
-        discovery.subject
-    };
+    // Mouse and scroll targets are positions in the rendered list. Several
+    // Favorites can share a catalog index.
+    hits.subject_rows = visible;
     for hit in &hits.categories.choices {
         let ChoiceHit {
             area: row,
-            index,
+            index: position,
             first_line_visible,
         } = *hit;
-        if highlighted == Some(index) {
+        let subject_row = hits.subject_rows[position];
+        let index = subject_row.index;
+        let highlighted = is_current_subject(discovery, subject_row)
+            || (active && discovery.subject.is_none() && tree.cursor == Some(subject_row));
+
+        if highlighted {
             frame
                 .buffer_mut()
                 .set_style(row, Style::new().bg(theme::SELECTION));
@@ -429,7 +436,7 @@ fn draw_tree(
 
         if first_line_visible && column + STAR_TARGET_COLUMNS <= row.width {
             let star = Rect::new(row.x + column, row.y, STAR_TARGET_COLUMNS, 1);
-            hits.stars.push((star, index));
+            hits.stars.push((star, position));
         }
     }
 }
@@ -530,14 +537,18 @@ fn column_group(tree: &SubjectTree, index: usize) -> Option<usize> {
     }
 }
 
-fn subject_label(tree: &SubjectTree, index: usize) -> (Cow<'static, str>, &'static str) {
-    let node = tree.node(index);
+fn subject_label(
+    tree: &SubjectTree,
+    row: SubjectRow,
+    filter: &str,
+) -> (Cow<'static, str>, &'static str) {
+    let node = tree.node(row.index);
     if node.folded() {
         let code = node.code.strip_prefix("topic:").unwrap_or(node.code);
         return (Cow::Borrowed(code), node.name);
     }
 
-    let native = tree.requested_route(index);
+    let native = tree.route_for_filter(row, filter);
     (node.display_scope_code(native), node.scope_name(native))
 }
 
@@ -545,12 +556,14 @@ fn subject_label(tree: &SubjectTree, index: usize) -> (Cow<'static, str>, &'stat
 // when their saved routes come from different branches or providers.
 fn sibling_columns(
     tree: &SubjectTree,
-    visible: &[usize],
+    visible: &[SubjectRow],
+    filter: &str,
 ) -> HashMap<Option<usize>, SubjectColumns> {
     let mut groups = HashMap::<_, SubjectColumns>::new();
     let mut longest_field_word = 0;
 
-    for &index in visible {
+    for &row in visible {
+        let index = row.index;
         let node = tree.node(index);
         if node.field() {
             if tree.list == CategoryList::Favorites {
@@ -560,7 +573,7 @@ fn sibling_columns(
             continue;
         }
 
-        let (code, name) = subject_label(tree, index);
+        let (code, name) = subject_label(tree, row, filter);
         let columns = SubjectColumns::measure(Span::raw(code).width(), name);
         groups
             .entry(column_group(tree, index))
@@ -607,11 +620,11 @@ struct SubjectGuides<'a> {
 }
 
 impl<'a> SubjectGuides<'a> {
-    fn new(tree: &SubjectTree, visible: &[usize], words: Vec<&'a str>) -> Self {
+    fn new(tree: &SubjectTree, visible: &[SubjectRow], words: Vec<&'a str>) -> Self {
         let mut last_child = HashMap::new();
         if tree.list == CategoryList::All {
             // The last visible child can differ from the last catalog child after filtering.
-            for &index in visible {
+            for &SubjectRow { index, .. } in visible {
                 if let Some(parent) = tree.node(index).parent {
                     last_child.insert(parent, index);
                 }
@@ -652,9 +665,16 @@ impl<'a> SubjectGuides<'a> {
     }
 }
 
+fn is_current_subject(discovery: &Discovery, row: SubjectRow) -> bool {
+    discovery.subject == Some(row.index)
+        && row
+            .favorite
+            .is_none_or(|route| route == discovery.route(discovery.feed))
+}
+
 fn tree_item(
     discovery: &Discovery,
-    index: usize,
+    row: SubjectRow,
     disclosure: Option<&'static str>,
     area: Rect,
     active: bool,
@@ -662,9 +682,11 @@ fn tree_item(
     guides: &SubjectGuides<'_>,
 ) -> Vec<Line<'static>> {
     let tree = &discovery.tree;
+    let index = row.index;
     let node = tree.node(index);
-    let current = discovery.subject == Some(index);
-    let favorite = tree.is_favorite(index);
+    let current = is_current_subject(discovery, row);
+    let filter = visible_filter(discovery);
+    let favorite = tree.is_favorite_for_filter(row, filter);
     let indent = star_column(tree, index);
     let style = if active {
         theme::title(true)
@@ -711,7 +733,7 @@ fn tree_item(
     prefix.spans.push(subject_star(favorite));
     prefix.push_span(" ");
 
-    let (code, name) = subject_label(tree, index);
+    let (code, name) = subject_label(tree, row, filter);
     let mut max_rows = usize::from(area.height).min(MAX_TREE_ITEM_ROWS);
     let mut lines = Vec::new();
     if let Some(columns) = siblings {
@@ -1692,9 +1714,7 @@ fn draw_choices<'a>(
         .filter(|index| visible.contains(index))
         .map(|index| index - visible.start);
     let mut state = ListState::default().with_selected(selection);
-    panel
-        .items
-        .extend(choices_at_width.iter().map(|choice| choice.index));
+    panel.item_count = choices_at_width.len();
 
     // Slice the lines before handing them to Ratatui so its record-based list
     // and the mouse targets agree when the viewport cuts through a record.

@@ -6,7 +6,12 @@ use crate::{
     scrollbar::{ListScroll, Scroll},
 };
 
-use super::{Pane, findings_view::Viewport, form::SubjectSplit, tree::CategoryList};
+use super::{
+    Pane,
+    findings_view::Viewport,
+    form::SubjectSplit,
+    tree::{CategoryList, SubjectRow},
+};
 
 pub(super) enum Target {
     TogglePane,
@@ -31,6 +36,7 @@ pub(super) struct HitAreas {
     subject_drag: Option<(SubjectSplit, u16)>,
     pub(super) search: Rect,
     pub(super) categories: Panel,
+    pub(super) subject_rows: Vec<SubjectRow>,
     pub(super) category_tabs: [(Rect, CategoryList); 2],
     pub(super) preview_bounds: Rect,
     pub(super) branches: Vec<(Rect, usize)>,
@@ -63,6 +69,7 @@ impl HitAreas {
         self.preview_abstract.clear_geometry();
         self.findings.clear_geometry();
         self.categories.clear();
+        self.subject_rows.clear();
         self.category_tabs = [(Rect::default(), CategoryList::All); 2];
         self.preview_bounds = Rect::default();
         self.branches.clear();
@@ -281,7 +288,7 @@ pub(super) struct Panel {
     pub(super) date: Rect,
     pub(super) scroll: ListScroll,
     pub(super) choices: Vec<ChoiceHit>,
-    pub(super) items: Vec<usize>,
+    pub(super) item_count: usize,
 }
 
 impl Panel {
@@ -290,7 +297,7 @@ impl Panel {
         self.feed = Rect::default();
         self.date = Rect::default();
         self.choices.clear();
-        self.items.clear();
+        self.item_count = 0;
         self.scroll.clear_geometry();
     }
 

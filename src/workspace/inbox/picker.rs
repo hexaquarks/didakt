@@ -68,9 +68,18 @@ impl Entry {
         // should still find both subscriptions by the code and name in Browse.
         if let Some(node) = BrowseTree::bundled().lookup(key) {
             let native_name = Taxonomy::bundled().subject_label(key);
-            let codes = node.display_codes().collect::<Vec<_>>().join(" ");
-            let aliases = format!(" {key} {native_name} {} {codes}", node.name);
+            let aliases = format!(" {key} {native_name} {}", node.name);
             entry.searchable.push_str(&aliases.to_lowercase());
+
+            // Don't give math.MP the normalized label of its sibling math-ph.
+            // Keep native shared codes and their existing aliases searchable.
+            let secondary_category = node.arxiv.contains(&key) && entry.code != node.code;
+            if !secondary_category || node.arxiv.contains(&node.code) {
+                for alias in node.display_codes() {
+                    entry.searchable.push(' ');
+                    entry.searchable.push_str(&alias.to_lowercase());
+                }
+            }
         }
 
         entry
@@ -633,7 +642,7 @@ mod tests {
         let (list, _) = picker.hit_area.get();
         assert_row(&wide, list, 0, "[x] All subjects");
         assert_row(&wide, list, 1, "[ ] astro.CO  Cosmology");
-        assert_row(&wide, list, 2, "[ ] hep-ex    High Energy");
+        assert_row(&wide, list, 2, "[ ] hep.EX    High Energy");
         assert_row(
             &wide,
             list,
@@ -748,7 +757,7 @@ mod tests {
 
     #[test]
     fn mixed_picker_finds_both_native_scopes_by_their_shared_browse_name_and_code() {
-        for term in ["eess.SY", "Systems and Control"] {
+        for term in ["eng.SY", "Systems and Control"] {
             let mut picker = Picker::subjects(vec!["eess.SY", "subfield:2207"], None);
             picker.handle(Event::Paste(term.into()));
             assert_eq!(picker.matches.len(), 2);
@@ -765,6 +774,8 @@ mod tests {
     #[test]
     fn subscription_codes_distinguish_providers_and_cross_listed_categories() {
         for (key, code) in [
+            ("eess.SP", "cs.SP"),
+            ("q-bio.MN", "mol.MN"),
             ("physics.bio-ph", "mol.BP"),
             ("subfield:1304", "mol.BP OpenAlex"),
             ("physics.geo-ph", "geo.GPH"),
@@ -776,6 +787,25 @@ mod tests {
             let entry = Entry::subject(key);
             assert_eq!(entry.code, code);
             assert!(matches!(entry.choice, Choice::Subject(Some(native)) if native == key));
+        }
+    }
+
+    #[test]
+    fn mathematical_physics_search_keeps_the_two_arxiv_subscriptions_distinct() {
+        for (query, expected) in [
+            ("math-ph", "math-ph"),
+            ("math.PH", "math-ph"),
+            ("math.MP", "math.MP"),
+        ] {
+            let mut picker = Picker::subjects(vec!["math.MP", "math-ph"], None);
+            picker.handle(Event::Paste(query.into()));
+            assert_eq!(picker.matches.len(), 1, "{query}");
+
+            picker.toggle();
+            assert!(matches!(
+                picker.apply(),
+                Result::Apply(Some(keys)) if keys == BTreeSet::from([expected.into()])
+            ));
         }
     }
 
