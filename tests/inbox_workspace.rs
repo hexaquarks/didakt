@@ -203,9 +203,10 @@ fn subject_search_and_date_jump_find_deduplicated_cross_listings() {
     assert!(cancelled.contains("Recent arrival"), "{cancelled}");
 
     press(&mut workspace, KeyCode::Char('s'), KeyModifiers::NONE);
-    for character in "machine learning".chars() {
+    for character in "learning".chars() {
         press(&mut workspace, KeyCode::Char(character), KeyModifiers::NONE);
     }
+    press(&mut workspace, KeyCode::Char(' '), KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     let filtered = render(&workspace, width, height);
     assert!(filtered.contains("Cross-listed arrival"), "{filtered}");
@@ -214,6 +215,7 @@ fn subject_search_and_date_jump_find_deduplicated_cross_listings() {
 
     press(&mut workspace, KeyCode::Char('s'), KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Home, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Char(' '), KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
     let picker = render(&workspace, width, height);

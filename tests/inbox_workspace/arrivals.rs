@@ -76,6 +76,112 @@ fn key(workspace: &mut Workspace, code: KeyCode) {
 }
 
 #[test]
+fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    subscriptions(root, &["field:11", "field:17", "field:27"]);
+    let favorites = root.join("library/workspace/discover-favorites.json");
+    let original = fs::read(&favorites).unwrap();
+    let mut workspace = launch(root);
+
+    let excluded = next(&mut workspace);
+    assert_eq!(excluded.filter, OpenAlexFilter::Field("11"));
+    deliver(
+        &mut workspace,
+        &excluded,
+        ArrivalBatch {
+            papers: vec![arrival("W1", "Excluded paper")],
+            next: Some(2),
+            ..ArrivalBatch::default()
+        },
+    );
+
+    let computing = next(&mut workspace);
+    assert_eq!(computing.filter, OpenAlexFilter::Field("17"));
+    deliver(
+        &mut workspace,
+        &computing,
+        ArrivalBatch {
+            papers: vec![arrival("W2", "Shared paper")],
+            next: Some(7),
+            ..ArrivalBatch::default()
+        },
+    );
+
+    let medicine = next(&mut workspace);
+    assert_eq!(medicine.filter, OpenAlexFilter::Field("27"));
+    deliver(
+        &mut workspace,
+        &medicine,
+        ArrivalBatch {
+            matched_known: vec!["W2".into()],
+            papers: vec![arrival("W3", "Clinical study")],
+            ..ArrivalBatch::default()
+        },
+    );
+    wait(&mut workspace, |app| {
+        render(app, 141, 35).contains("Clinical study")
+    });
+
+    key(&mut workspace, KeyCode::Char('s'));
+    let picker = render(&workspace, 141, 35);
+    assert!(picker.contains("[x] All subjects"), "{picker}");
+    assert_eq!(picker.matches("[ ]").count(), 3, "{picker}");
+    click_label(&mut workspace, 141, 35, "Computer Science");
+    for letter in "medicine".chars() {
+        key(&mut workspace, KeyCode::Char(letter));
+    }
+    key(&mut workspace, KeyCode::Char(' '));
+    click_label(&mut workspace, 141, 35, "Apply");
+
+    let filtered = render(&workspace, 141, 35);
+    assert!(filtered.contains("2 subjects ▾"), "{filtered}");
+    assert_eq!(filtered.matches("Shared paper").count(), 1, "{filtered}");
+    assert!(filtered.contains("Clinical study"), "{filtered}");
+    assert!(!filtered.contains("Excluded paper"), "{filtered}");
+
+    key(&mut workspace, KeyCode::Char('s'));
+    let reopened = render(&workspace, 58, 18);
+    assert!(reopened.contains("Search by name or code"), "{reopened}");
+    assert!(reopened.contains("[ ] All subjects"), "{reopened}");
+    click_label(&mut workspace, 58, 18, "[ ] All subjects");
+    click_label(&mut workspace, 58, 18, "Cancel");
+    assert!(render(&workspace, 58, 18).contains("2 subjects ▾"));
+
+    key(&mut workspace, KeyCode::End);
+    key(&mut workspace, KeyCode::Enter);
+    let more = next(&mut workspace);
+    assert_eq!(more.filter, computing.filter);
+    assert_eq!(more.start, 7);
+    drop(workspace);
+    assert_eq!(fs::read(&favorites).unwrap(), original);
+
+    subscriptions(root, &["field:11", "field:17", "field:27", "field:31"]);
+    let mut restarted = launch(root);
+    wait(&mut restarted, |app| {
+        render(app, 141, 35).contains("2 subjects ▾")
+    });
+    assert!(!render(&restarted, 141, 35).contains("Excluded paper"));
+    key(&mut restarted, KeyCode::Char('s'));
+    click_label(&mut restarted, 141, 35, "[ ] All subjects");
+    key(&mut restarted, KeyCode::Enter);
+    drop(restarted);
+
+    subscriptions(
+        root,
+        &["field:11", "field:17", "field:27", "field:31", "field:32"],
+    );
+    let mut all = launch(root);
+    wait(&mut all, |app| {
+        render(app, 141, 35).contains("Excluded paper")
+    });
+    key(&mut all, KeyCode::Char('s'));
+    let picker = render(&all, 141, 35);
+    assert!(picker.contains("[x] All subjects"), "{picker}");
+    assert_eq!(picker.matches("[ ]").count(), 5, "{picker}");
+}
+
+#[test]
 fn mixed_checks_reuse_verified_editions_and_keep_selection_and_flags_after_restart() {
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path();
@@ -509,7 +615,7 @@ fn manual_refresh_rotates_after_failures_and_recovers_in_another_workspace() {
 fn last_unread_keeps_feedback_and_requires_explicit_paging_in_both_scopes() {
     for (width, height) in [(141, 35), (58, 18)] {
         check_last_unread(width, height, None);
-        check_last_unread(width, height, Some("Computer Science"));
+        check_last_unread(width, height, Some("Computer"));
     }
 }
 
@@ -561,10 +667,8 @@ fn check_last_unread(width: u16, height: u16, subject: Option<&str>) {
 
     if let Some(label) = subject {
         key(&mut workspace, KeyCode::Char('s'));
-        for letter in label.chars() {
-            key(&mut workspace, KeyCode::Char(letter));
-        }
-        key(&mut workspace, KeyCode::Enter);
+        select_subject_match(&mut workspace, label);
+
         let filtered = render(&workspace, width, height);
         assert!(filtered.contains("Computer Science ▾"), "{filtered}");
     }
@@ -688,6 +792,78 @@ fn check_paging_actions(width: u16, height: u16, mouse: bool) {
 }
 
 #[test]
+fn canceling_a_subject_choice_preserves_all_subjects() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["field:17", "field:27"]);
+    let mut workspace = launch(profile.path());
+    next(&mut workspace);
+
+    key(&mut workspace, KeyCode::Char('s'));
+    click_label(&mut workspace, 58, 18, "Computer Science");
+    key(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace, 141, 35).contains("All subjects ▾"));
+
+    key(&mut workspace, KeyCode::Char('s'));
+    let reopened = render(&workspace, 58, 18);
+    assert!(reopened.contains("[x] All subjects"), "{reopened}");
+    assert_eq!(reopened.matches("[ ]").count(), 2, "{reopened}");
+    key(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace, 141, 35).contains("All subjects ▾"));
+}
+
+#[test]
+fn choosing_the_only_star_keeps_future_stars_unchecked() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    subscriptions(root, &["field:17"]);
+    let mut workspace = launch(root);
+    next(&mut workspace);
+
+    key(&mut workspace, KeyCode::Char('s'));
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Char(' '));
+    key(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace, 141, 35).contains("Computer Science ▾"));
+    drop(workspace);
+
+    subscriptions(root, &["field:17", "field:27"]);
+    let mut restarted = launch(root);
+    wait(&mut restarted, |app| {
+        render(app, 141, 35).contains("Computer Science ▾")
+    });
+    key(&mut restarted, KeyCode::Char('s'));
+    let picker = render(&restarted, 141, 35);
+    assert!(picker.contains("[ ] All subjects"), "{picker}");
+    assert_eq!(picker.matches("[x]").count(), 1, "{picker}");
+}
+
+#[test]
+fn undoing_a_choice_keeps_future_stars_included_after_restart() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    subscriptions(root, &["field:17"]);
+    let mut workspace = launch(root);
+    next(&mut workspace);
+
+    key(&mut workspace, KeyCode::Char('s'));
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Char(' '));
+    key(&mut workspace, KeyCode::Char(' '));
+    key(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace, 141, 35).contains("All subjects ▾"));
+    drop(workspace);
+
+    subscriptions(root, &["field:17", "field:27"]);
+    let mut restarted = launch(root);
+    next(&mut restarted);
+    assert!(render(&restarted, 141, 35).contains("All subjects ▾"));
+    key(&mut restarted, KeyCode::Char('s'));
+    let picker = render(&restarted, 141, 35);
+    assert!(picker.contains("[x] All subjects"), "{picker}");
+    assert_eq!(picker.matches("[ ]").count(), 2, "{picker}");
+}
+
+#[test]
 fn compact_paper_tags_keep_the_subject_filter_descriptive() {
     check_paper_tag(
         "1703",
@@ -732,6 +908,7 @@ fn check_paper_tag(subfield: &'static str, topic: &str, code: &str, name: &str) 
 
     key(&mut workspace, KeyCode::Char('s'));
     key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Char(' '));
     key(&mut workspace, KeyCode::Enter);
     let filtered = render(&workspace, 141, 35);
     assert!(filtered.contains(&format!("{name} ▾")), "{filtered}");
@@ -926,6 +1103,15 @@ fn day_spinners(screen: &str) -> Vec<Option<char>> {
         .collect()
 }
 
+fn select_subject_match(workspace: &mut Workspace, query: &str) {
+    for letter in query.chars() {
+        key(workspace, KeyCode::Char(letter));
+    }
+
+    key(workspace, KeyCode::Char(' '));
+    key(workspace, KeyCode::Enter);
+}
+
 #[test]
 fn mixed_date_can_be_checking_before_its_first_openalex_paper() {
     let profile = tempfile::tempdir().unwrap();
@@ -950,10 +1136,7 @@ fn mixed_date_can_be_checking_before_its_first_openalex_paper() {
     assert!(matches!(day_spinners(&all).as_slice(), [Some(_)]), "{all}");
 
     key(&mut workspace, KeyCode::Char('s'));
-    for letter in "cs.AI".chars() {
-        key(&mut workspace, KeyCode::Char(letter));
-    }
-    key(&mut workspace, KeyCode::Enter);
+    select_subject_match(&mut workspace, "cs.AI");
     let filtered = render(&workspace, 95, 24);
     assert!(filtered.contains("Native paper"), "{filtered}");
     assert_eq!(day_spinners(&filtered), [None], "{filtered}");
@@ -997,19 +1180,24 @@ fn date_counts_follow_the_active_subject_through_filter_changes() {
     let all = render(&workspace, 141, 35);
     assert!(matches!(day_spinners(&all).as_slice(), [Some(_)]), "{all}");
 
-    for (subject, checking) in [("Computer Science", false), ("Medicine", true)] {
-        key(&mut workspace, KeyCode::Char('s'));
-        for letter in subject.chars() {
-            key(&mut workspace, KeyCode::Char(letter));
-        }
-        key(&mut workspace, KeyCode::Enter);
+    key(&mut workspace, KeyCode::Char('s'));
+    select_subject_match(&mut workspace, "Computer");
 
-        let filtered = render(&workspace, 141, 35);
-        assert!(filtered.contains("1 paper"), "{filtered}");
-        let frames = day_spinners(&filtered);
-        assert_eq!(frames.len(), 1, "{filtered}");
-        assert_eq!(frames[0].is_some(), checking, "{filtered}");
-    }
+    let science = render(&workspace, 141, 35);
+    assert!(science.contains("1 paper"), "{science}");
+    assert_eq!(day_spinners(&science), [None], "{science}");
+
+    // Reopening a single selection focuses it. Clear it before switching subjects.
+    key(&mut workspace, KeyCode::Char('s'));
+    key(&mut workspace, KeyCode::Char(' '));
+    select_subject_match(&mut workspace, "Medicine");
+
+    let medicine = render(&workspace, 141, 35);
+    assert!(medicine.contains("1 paper"), "{medicine}");
+    assert!(
+        matches!(day_spinners(&medicine).as_slice(), [Some(_)]),
+        "{medicine}"
+    );
 }
 
 #[test]
