@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     arxiv::{CoverageCompletion, CoverageRequest, CoverageResult},
-    discovery::{ArrivalBatch, ArrivalCompletion, DiscoveryError, OpenAlexQuota},
+    discovery::{ArrivalBatch, ArrivalCompletion, DiscoveryError, OpenAlexQuota, Sources},
     pdf::PdfCache,
     taxonomy::subscription_label,
     workspace::discovery::favorites::Membership,
@@ -55,20 +55,24 @@ pub(in crate::workspace) struct Inbox {
 #[derive(PartialEq)]
 enum Refresh {
     Automatic,
-    Saved,
-    All,
+    Saved(Sources),
+    All(Sources),
     Selected(BTreeMap<String, Option<Uuid>>),
 }
 
 impl Refresh {
-    fn manual(keys: Option<&BTreeSet<String>>, state: &InboxState) -> Self {
+    fn manual(
+        keys: Option<&BTreeSet<String>>,
+        sources: Sources,
+        follows: &BTreeMap<String, Follow>,
+    ) -> Self {
         let Some(keys) = keys else {
-            return Self::All;
+            return Self::All(sources);
         };
 
         // A newly selected star may not have a stored follow until the worker replies.
-        let subjects = keys.iter().map(|key| {
-            let id = state.follows.get(key).map(|follow| follow.id);
+        let subjects = keys.iter().filter(|key| sources.tracks(key)).map(|key| {
+            let id = follows.get(key).map(|follow| follow.id);
             (key.clone(), id)
         });
         Self::Selected(subjects.collect())
@@ -76,8 +80,9 @@ impl Refresh {
 
     fn includes(&self, subject: &str, follow: &Follow) -> bool {
         match self {
-            Self::Automatic | Self::All => true,
-            Self::Saved => false,
+            Self::Automatic => true,
+            Self::All(sources) => sources.tracks(subject),
+            Self::Saved(_) => false,
             Self::Selected(subjects) => subjects
                 .get(subject)
                 .is_some_and(|id| id.is_none_or(|id| id == follow.id)),
@@ -91,7 +96,7 @@ enum Edit {
     Toggle(EventId),
     Remember(String),
     Filter(Option<BTreeSet<String>>),
-    AcknowledgeArrivals(OffsetDateTime, crate::discovery::Sources),
+    AcknowledgeArrivals(OffsetDateTime, Sources),
 }
 
 enum Work {
@@ -156,13 +161,10 @@ impl Inbox {
             return;
         }
 
-        // Snapshot the applied filter before asynchronous membership and filter writes.
-        let scope = if !force {
-            Refresh::Automatic
-        } else if self.loading && !self.filtered_before_load {
-            Refresh::Saved
+        let scope = if force {
+            self.manual_refresh()
         } else {
-            Refresh::manual(self.view.subjects.as_ref(), &self.state)
+            Refresh::Automatic
         };
 
         if self.refresh_pending.contains(&scope) {
@@ -179,6 +181,19 @@ impl Inbox {
         if self.submit(Work::Refresh { at }) {
             self.refresh_pending.push_back(scope);
         }
+    }
+
+    // A later Settings change must not expand a manual request while storage is busy.
+    fn manual_refresh(&self) -> Refresh {
+        if self.loading && !self.filtered_before_load {
+            return Refresh::Saved(self.state.sources);
+        }
+
+        Refresh::manual(
+            self.view.subjects.as_ref(),
+            self.state.sources,
+            &self.state.follows,
+        )
     }
 
     pub fn following_changed(&mut self, subject: String) {
@@ -309,8 +324,8 @@ impl Inbox {
                 match data {
                     Ok((state, imported)) => {
                         // The worker reads the saved filter before any later picker edits.
-                        let scope = if scope == Refresh::Saved {
-                            Refresh::manual(state.subject_filter.as_ref(), &state)
+                        let scope = if let Refresh::Saved(sources) = scope {
+                            Refresh::manual(state.subject_filter.as_ref(), sources, &state.follows)
                         } else {
                             scope
                         };
@@ -422,7 +437,7 @@ impl Inbox {
         }
     }
 
-    pub(in crate::workspace) fn set_sources(&mut self, sources: crate::discovery::Sources) {
+    pub(in crate::workspace) fn set_sources(&mut self, sources: Sources) {
         let mut state = std::mem::take(&mut self.state);
         state.project(sources);
         self.view.picker = None;
@@ -554,7 +569,11 @@ impl Inbox {
             self.view.deferred.retain(|key| !selected.contains_key(key));
             arrivals.len()
         } else {
-            self.view.deferred.clear();
+            if let Refresh::All(sources) = scope {
+                self.view.deferred.retain(|key| !sources.tracks(key));
+            } else {
+                self.view.deferred.clear();
+            }
             CHECKS_PER_VISIT.saturating_sub(self.arrivals.running().count())
         };
 
@@ -1184,7 +1203,7 @@ mod tests {
             "field:13".to_owned(),
             "field:14".to_owned(),
         ]);
-        let scope = Refresh::manual(Some(&selected), &inbox.state);
+        let scope = Refresh::manual(Some(&selected), inbox.state.sources, &inbox.state.follows);
         inbox.queue_refresh(OffsetDateTime::now_utc(), scope);
 
         let requests: Vec<_> = inbox.arrivals.running().map(|job| &job.subject).collect();
@@ -1214,14 +1233,12 @@ mod tests {
         inbox.apply_filter(None);
         assert!(inbox.status().lines.contains(&imported));
 
-        inbox.set_sources(crate::discovery::Sources::OpenAlex);
+        inbox.set_sources(Sources::OpenAlex);
         assert!(!inbox.status().lines.contains(&imported));
     }
 
     #[test]
     fn pausing_a_source_projects_and_restores_mixed_and_exclusive_filters() {
-        use crate::discovery::Sources;
-
         for mixed in [true, false] {
             let mut inbox = Inbox::default();
             let mut state = state_with_saved_subset();
@@ -1243,15 +1260,77 @@ mod tests {
     }
 
     #[test]
-    fn disabling_a_selected_provider_while_refreshing_does_not_expand_the_request() {
-        use crate::discovery::Sources;
+    fn manual_refresh_does_not_expand_to_a_reenabled_provider() {
+        let at = OffsetDateTime::now_utc();
+        let recent = at - Duration::seconds(1);
+        let mut state = InboxState::default();
+        for subject in ["cs.AI", "field:17"] {
+            state.follow(subject, recent);
+            state.follows.get_mut(subject).unwrap().checkpoint = Some(recent);
+        }
 
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        let mut inbox = Inbox::default();
+        inbox.start_with_state(serde_json::from_slice(&snapshot).unwrap());
+        inbox.set_sources(Sources::Arxiv);
+        let scope = inbox.manual_refresh();
+        inbox.refresh_pending.push_back(scope);
+
+        // Re-enable OpenAlex while the worker is reading the subscriptions.
+        inbox.set_sources(Sources::Both);
+        inbox.apply_reply(Reply::Refreshed {
+            at,
+            data: Ok((state, BTreeSet::new())),
+        });
+
+        assert_eq!(inbox.take_request().unwrap().subject, "cs.AI");
+        assert!(inbox.arrivals.running().next().is_none());
+
+        let next = inbox.manual_refresh();
+        inbox.queue_refresh(at, next);
+        assert_eq!(inbox.arrivals.running().next().unwrap().subject, "field:17");
+    }
+
+    #[test]
+    fn refresh_before_load_limits_the_saved_selection_to_the_original_providers() {
+        let mut state = state_with_saved_subset();
+        let recent = OffsetDateTime::now_utc();
+        state.follow("field:17", recent);
+        state.subject_filter = Some(BTreeSet::from(["cs.AI".into(), "field:17".into()]));
+        for follow in state.follows.values_mut() {
+            follow.checkpoint = Some(recent);
+        }
+
+        let at = recent + Duration::seconds(1);
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        let loaded = serde_json::from_slice(&snapshot).unwrap();
+
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        inbox.set_sources(Sources::Arxiv);
+        let scope = inbox.manual_refresh();
+        inbox.refresh_pending.push_back(scope);
+
+        inbox.set_sources(Sources::Both);
+        inbox.apply_reply(Reply::Loaded(Ok(loaded)));
+        inbox.apply_reply(Reply::Refreshed {
+            at,
+            data: Ok((state, BTreeSet::new())),
+        });
+
+        assert_eq!(inbox.take_request().unwrap().subject, "cs.AI");
+        assert!(inbox.take_request().is_none());
+        assert!(inbox.arrivals.running().next().is_none());
+    }
+
+    #[test]
+    fn disabling_a_selected_provider_while_refreshing_does_not_expand_the_request() {
         let mut inbox = Inbox::default();
         let mut state = state_with_saved_subset();
         let at = OffsetDateTime::now_utc();
         state.follow("field:17", at);
         let selection = state.subject_filter.clone();
-        let scope = Refresh::manual(selection.as_ref(), &state);
+        let scope = Refresh::manual(selection.as_ref(), state.sources, &state.follows);
 
         let snapshot = serde_json::to_vec(&state).unwrap();
         inbox.state = serde_json::from_slice(&snapshot).unwrap();
@@ -1275,8 +1354,6 @@ mod tests {
 
     #[test]
     fn a_reenabled_provider_waits_for_the_previous_commit_before_requesting_more() {
-        use crate::discovery::Sources;
-
         let mut inbox = Inbox::default();
         let at = OffsetDateTime::now_utc();
         inbox.state.follow("field:17", at);
