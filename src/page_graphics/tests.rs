@@ -493,6 +493,41 @@ fn citation_preview_only_paints_the_selected_page_even_when_two_fit() {
 }
 
 #[test]
+fn enlarging_the_reader_under_a_dialog_reveals_the_next_page() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let position = ReadingPosition {
+        pdf_scroll_row: 11,
+        ..ReadingPosition::default()
+    };
+
+    let compact = Rect::new(0, 0, VIEWPORT.width, 2);
+    settle_viewport(
+        &mut terminal,
+        &mut graphics,
+        &pdf.document,
+        compact,
+        position,
+    );
+    assert_eq!(graphics.displayed.as_ref().unwrap().slices.len(), 1);
+
+    graphics.set_occluded(true);
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+
+    let bottom = (VIEWPORT.width / 2, VIEWPORT.height - 1);
+    let backdrop = &terminal.backend().buffer()[bottom];
+    assert!(backdrop.symbol().starts_with(PLACEHOLDER));
+    let dimmed_color = backdrop.fg;
+
+    graphics.set_occluded(false);
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+    let restored = &terminal.backend().buffer()[bottom];
+    assert!(restored.symbol().starts_with(PLACEHOLDER));
+    assert_ne!(restored.fg, dimmed_color);
+}
+
+#[test]
 fn overlay_shows_native_pixels_and_restores_the_same_native_images() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();

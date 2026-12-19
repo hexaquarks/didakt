@@ -395,6 +395,10 @@ impl PageGraphics {
         self.occluded
     }
 
+    fn backdrop_view(&self) -> Option<&Viewport> {
+        self.displayed.as_ref().filter(|_| self.occluded)
+    }
+
     /// A citation must never show the previous page under a new reference.
     pub(crate) fn draw_citation(
         &mut self,
@@ -414,7 +418,10 @@ impl PageGraphics {
             self.displayed = None;
         }
         self.set_document(document);
-        if self.occluded {
+        if self
+            .backdrop_view()
+            .is_some_and(|view| view.size == area.as_size())
+        {
             return self.paint_displayed(frame, area);
         }
 
@@ -450,11 +457,17 @@ impl PageGraphics {
             return GraphicsStatus::Pdf;
         }
 
-        // Keep the last displayed pages ready underneath the dialog. The cell
-        // raster can be dimmed without changing Kitty's image-addressing colors.
-        if self.occluded {
-            return self.paint_displayed(frame, area);
-        }
+        // A page turn may still be pending. Resize the page the user can see
+        // without advancing to the requested page behind the dialog.
+        let position = if let Some(displayed) = self.backdrop_view() {
+            if displayed.size == area.as_size() {
+                return self.paint_displayed(frame, area);
+            }
+
+            displayed.requested_position
+        } else {
+            position
+        };
 
         self.update_layout(area, document, position.page);
         self.poll();
@@ -603,6 +616,15 @@ impl PageGraphics {
     }
 
     fn can_present(&mut self, desired: &Viewport) -> bool {
+        // Staging the original tmux upload is paused under a dialog. The
+        // backdrop sends its own dimmed images once all slices are ready.
+        if self.occluded {
+            return desired
+                .slices
+                .iter()
+                .all(|slice| self.prepared.contains(&slice.key));
+        }
+
         if let Some(upload) = &mut self.staged_upload {
             let key = upload.key;
             let visible = desired.slices.iter().any(|slice| slice.key == key);
