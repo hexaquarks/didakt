@@ -502,13 +502,20 @@ impl Inbox {
             }
         }
 
-        if let Some(keys) = &mut self.selected_subjects {
-            keys.retain(|key| state.follows.contains_key(key) || state.paused.contains_key(key));
+        // A star can be selected before its follow loads or finishes saving.
+        // Only remove a choice when storage confirms a previously known follow is gone.
+        if let (Some(previous), Some(keys)) = (&previous, &mut self.selected_subjects) {
+            keys.retain(|key| {
+                let known = previous.contains_key(key) || self.state.paused.contains_key(key);
+                let retained = state.follows.contains_key(key) || state.paused.contains_key(key);
+                !known || retained
+            });
         }
+
         self.view.subjects = self.selected_subjects.clone();
         if let Some(keys) = &mut self.view.subjects {
             let had_selection = !keys.is_empty();
-            keys.retain(|key| state.follows.contains_key(key));
+            keys.retain(|key| state.sources.tracks(key));
             if had_selection && keys.is_empty() {
                 self.view.subjects = None;
             }
@@ -1374,6 +1381,40 @@ mod tests {
         inbox.apply_reply(Reply::Arrivals(Ok((saved, RefreshStatus::Complete))));
         let fresh = inbox.arrivals.take(&inbox.state).unwrap();
         assert_eq!(fresh.filter, crate::discovery::OpenAlexFilter::Field("17"));
+    }
+
+    #[test]
+    fn changing_sources_before_load_preserves_an_explicit_subject_choice() {
+        let mut state = state_with_saved_subset();
+        let recent = OffsetDateTime::now_utc();
+        for follow in state.follows.values_mut() {
+            follow.checkpoint = Some(recent);
+        }
+
+        let mut inbox = Inbox::default();
+        inbox.loading = true;
+        let chosen = Some(BTreeSet::from(["hep-ex".to_owned()]));
+        inbox.apply_filter(chosen.clone());
+        inbox.set_sources(Sources::OpenAlex);
+        assert_eq!(inbox.view.subjects, None);
+
+        inbox.set_sources(Sources::Arxiv);
+        assert_eq!(inbox.view.subjects, chosen);
+        let manual = inbox.manual_refresh();
+
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        inbox.apply_reply(Reply::Loaded(Ok(state)));
+        let mut saved: InboxState = serde_json::from_slice(&snapshot).unwrap();
+        saved.subject_filter.clone_from(&chosen);
+        inbox.apply_reply(Reply::Edited {
+            edit: Edit::Filter(chosen.clone()),
+            data: Ok((saved, ())),
+        });
+        assert_eq!(inbox.view.subjects, chosen);
+
+        inbox.queue_refresh(recent + Duration::seconds(1), manual);
+        assert_eq!(inbox.take_request().unwrap().subject, "hep-ex");
+        assert!(inbox.take_request().is_none());
     }
 
     #[test]
