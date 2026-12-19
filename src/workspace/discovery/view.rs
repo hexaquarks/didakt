@@ -1,3 +1,5 @@
+mod title;
+
 use std::{borrow::Cow, collections::HashMap};
 
 use crossterm::event::KeyCode;
@@ -1629,6 +1631,13 @@ fn draw_papers(
     let previous_tail = hits.loading_tail.take();
     let reserve_tail = loading_more || previous_tail.as_ref() == Some(&tail);
 
+    let terms = discovery
+        .active_query
+        .iter()
+        .flat_map(|query| query.terms())
+        .map(|term| unicase::UniCase::new(term).to_folded_case())
+        .collect::<Vec<_>>();
+
     let items = |area: Rect| {
         papers
             .iter()
@@ -1645,7 +1654,7 @@ fn draw_papers(
                 let selected = index == discovery.result_cursor;
                 Choice::new(
                     index,
-                    paper_item(paper, area, gap, title_limit, selected, focused),
+                    paper_item(paper, area, gap, title_limit, selected, focused, &terms),
                     gap,
                 )
             })
@@ -1991,6 +2000,7 @@ fn paper_item(
     title_limit: usize,
     selected: bool,
     focused: bool,
+    terms: &[String],
 ) -> Vec<Line<'static>> {
     let width = usize::from(area.width).saturating_sub(PAPER_CURSOR_WIDTH);
     let available_rows = usize::from(area.height);
@@ -1999,6 +2009,7 @@ fn paper_item(
         .saturating_sub(metadata_rows)
         .min(title_limit);
     let title_style = theme::title(selected && focused);
+
     // Give every content row the same prefix so clipped records keep the selection bar.
     let prefix = if selected {
         Span::styled(
@@ -2008,11 +2019,12 @@ fn paper_item(
     } else {
         Span::raw(" ".repeat(PAPER_CURSOR_WIDTH))
     };
-    let content_line = |content| Line::from(vec![prefix.clone(), content]);
-    let mut lines: Vec<_> = paper_title_lines(paper, width, title_rows)
-        .into_iter()
-        .map(|title| content_line(Span::styled(title, title_style)))
-        .collect();
+
+    let title = render_prose(&paper.title);
+    let mut lines = title::lines(&title, width, title_rows, terms, title_style);
+    for line in &mut lines {
+        line.spans.insert(0, prefix.clone());
+    }
 
     if metadata_rows > 0 {
         let mut metadata = publication_line(paper, width);

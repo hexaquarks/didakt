@@ -1544,6 +1544,75 @@ fn outside_click_on_global_status_dismisses_search_and_runs_the_command() {
 }
 
 #[test]
+fn title_matches_follow_applied_search_through_navigation_cancel_change_and_clear() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    let mut terminal = Terminal::new(TestBackend::new(136, 31)).unwrap();
+    let title = "Galaxies & their neighbors";
+    let assert_matches =
+        |workspace: &Workspace, terminal: &mut Terminal<TestBackend>, keyword: &str| {
+            let first = find_label_after_draw(workspace, terminal, title);
+            let buffer = terminal.backend().buffer();
+            let start = title.find(keyword).unwrap();
+            let expected = start..start + keyword.len();
+
+            for (index, _) in title.char_indices() {
+                let cell = &buffer[(first.x + index as u16, first.y)];
+                let matched = expected.contains(&index);
+                assert_eq!(cell.fg == theme::ATTENTION, matched, "{keyword} at {index}");
+            }
+        };
+
+    let assert_selection_rail = |terminal: &Terminal<TestBackend>| {
+        let buffer = terminal.backend().buffer();
+        let bar = find_label(buffer, "▌ Galaxies");
+        let metadata = Position::new(bar.x, bar.y + 1);
+        assert_eq!(buffer[bar].modifier, buffer[metadata].modifier);
+    };
+
+    type_text(&mut workspace, "/gALaxies");
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    complete(&mut workspace, request, PAPERS);
+
+    for (width, height) in [(136, 31), (55, 20)] {
+        terminal.backend_mut().resize(width, height);
+        assert_matches(&workspace, &mut terminal, "Galaxies");
+        let buffer = terminal.backend().buffer();
+        assert_selection_rail(&terminal);
+        assert_eq!(buffer[find_label(buffer, title)].bg, theme::SELECTION);
+    }
+
+    press(&mut workspace, KeyCode::Down);
+    assert_matches(&workspace, &mut terminal, "Galaxies");
+    let buffer = terminal.backend().buffer();
+    assert_ne!(buffer[find_label(buffer, title)].bg, theme::SELECTION);
+
+    let replace_search = |workspace: &mut Workspace| {
+        press(workspace, KeyCode::Char('/'));
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        type_text(workspace, "neighbors");
+    };
+
+    replace_search(&mut workspace);
+    assert_matches(&workspace, &mut terminal, "Galaxies");
+    press(&mut workspace, KeyCode::Esc);
+    assert_matches(&workspace, &mut terminal, "Galaxies");
+
+    replace_search(&mut workspace);
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    complete(&mut workspace, request, PAPERS);
+    assert_matches(&workspace, &mut terminal, "neighbors");
+
+    press(&mut workspace, KeyCode::Char('x'));
+    assert_matches(&workspace, &mut terminal, "");
+    assert_selection_rail(&terminal);
+}
+
+#[test]
 fn search_keeps_the_first_result_row_through_resize_apply_and_clear() {
     let mut workspace = Workspace::default();
     let request = browse_galaxies(&mut workspace);
