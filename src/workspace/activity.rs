@@ -60,6 +60,7 @@ pub(super) enum Target {
 pub(super) struct Event {
     id: Uuid,
     at: OffsetDateTime,
+    started_at: Option<OffsetDateTime>,
     action: Action,
     target: Target,
     label: String,
@@ -70,6 +71,7 @@ impl Event {
         Self {
             id: Uuid::new_v4(),
             at: OffsetDateTime::now_utc(),
+            started_at: None,
             action,
             target,
             label: label
@@ -86,8 +88,9 @@ impl Event {
 
     fn merge(&mut self, next: &Self) -> bool {
         use Action::*;
-        let elapsed = next.at - self.at;
-        if self.target != next.target || !(Duration::ZERO..=MERGE_WINDOW).contains(&elapsed) {
+        // A late event can be close to the first edit in a group but far from the last.
+        let next_start = next.started_at.unwrap_or(next.at);
+        if self.target != next.target || self.at > next.at || next_start - self.at > MERGE_WINDOW {
             return false;
         }
 
@@ -98,6 +101,8 @@ impl Event {
                 | (CreatedNotebook | EditedNotebook, EditedNotebook)
         );
         if repeated {
+            let start = self.started_at.unwrap_or(self.at);
+            self.started_at = Some(start.min(next_start));
             self.at = next.at;
         }
         repeated
@@ -192,16 +197,16 @@ impl Activity {
         }
 
         // A delayed write can join two groups. Only the newer group keeps its ID.
-        let newer = events.partition_point(|event| event.at > current.at);
-        let Some(index) = newer.checked_sub(1) else {
-            return 0;
-        };
-        let candidate = &events[index];
-        if candidate.target == current.target && candidate.action == current.action {
-            return index;
-        }
-
-        0
+        events
+            .iter()
+            .position(|event| {
+                event.target == current.target
+                    && event.action == current.action
+                    && event
+                        .started_at
+                        .is_some_and(|start| (start..=event.at).contains(&current.at))
+            })
+            .unwrap_or_default()
     }
 
     pub(super) fn select_newest(&mut self) {

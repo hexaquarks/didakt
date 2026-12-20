@@ -181,7 +181,9 @@ fn insert_event(events: &mut Vec<Event>, mut event: Event) {
 
     if index > 0 && event.merge(&events[index - 1]) {
         // Keep the newer row selected even when an earlier creation arrives late.
-        events[index - 1].action = event.action;
+        let newer = &mut events[index - 1];
+        newer.action = event.action;
+        newer.started_at = event.started_at;
         return;
     }
 
@@ -319,6 +321,38 @@ mod tests {
         assert_eq!(events[0].id, newest.id);
         assert_eq!(events[1].id, later.id);
         assert_eq!(events[1].at, later.at);
+    }
+
+    #[test]
+    fn delayed_creation_joins_the_same_edits_in_any_delivery_order() {
+        let target = Target::Note(super::super::tests::paper().id);
+        let created = Event::new(Action::CreatedNote, target.clone(), "Stars");
+        let mut edited = Event::new(Action::EditedNote, target.clone(), "Stars");
+        edited.at = created.at + time::Duration::minutes(4);
+        let mut latest = Event::new(Action::EditedNote, target, "Stars");
+        latest.at = created.at + time::Duration::minutes(6);
+
+        for order in [
+            [&created, &edited, &latest],
+            [&created, &latest, &edited],
+            [&edited, &created, &latest],
+            [&edited, &latest, &created],
+            [&latest, &created, &edited],
+            [&latest, &edited, &created],
+        ] {
+            let mut events = Vec::new();
+            for event in order {
+                insert_event(&mut events, event.clone());
+            }
+
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].action, Action::CreatedNote);
+            assert_eq!(events[0].at, latest.at);
+            assert_eq!(events[0].started_at, Some(created.at));
+            if order[2].id == created.id {
+                assert_eq!(events[0].id, order[0].id);
+            }
+        }
     }
 
     #[test]
