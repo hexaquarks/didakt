@@ -136,6 +136,18 @@ impl Assistant {
 
         match (key.code, key.modifiers) {
             (KeyCode::Esc, KeyModifiers::NONE) if self.is_pending() => self.cancel(),
+            (KeyCode::Char('c'), KeyModifiers::CONTROL)
+                if !self.is_pending()
+                    && self
+                        .conversation()
+                        .is_some_and(|conversation| !conversation.draft.is_empty()) =>
+            {
+                self.edit(|conversation| {
+                    conversation.draft.clear();
+                    conversation.caret = 0;
+                    conversation.draft_top_row.set(0);
+                });
+            }
             (arrow @ (KeyCode::Left | KeyCode::Right), KeyModifiers::SHIFT) => {
                 self.edit(|conversation| conversation.cycle_level(arrow == KeyCode::Right));
             }

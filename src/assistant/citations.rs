@@ -276,7 +276,7 @@ impl Assistant {
                 let index = citations.focused.take().unwrap();
                 return CitationKey::Open(citations.links[index].page);
             }
-            (KeyCode::Esc, KeyModifiers::NONE) => {
+            (KeyCode::Esc, KeyModifiers::NONE) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
                 self.clear_citation_focus();
                 return CitationKey::Handled;
             }
