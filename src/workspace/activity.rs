@@ -60,7 +60,8 @@ pub(super) enum Target {
 pub(super) struct Event {
     id: Uuid,
     at: OffsetDateTime,
-    started_at: Option<OffsetDateTime>,
+    #[serde(skip)]
+    grouped_ids: Vec<Uuid>,
     action: Action,
     target: Target,
     label: String,
@@ -71,7 +72,7 @@ impl Event {
         Self {
             id: Uuid::new_v4(),
             at: OffsetDateTime::now_utc(),
-            started_at: None,
+            grouped_ids: Vec::new(),
             action,
             target,
             label: label
@@ -88,9 +89,9 @@ impl Event {
 
     fn merge(&mut self, next: &Self) -> bool {
         use Action::*;
-        // A late event can be close to the first edit in a group but far from the last.
-        let next_start = next.started_at.unwrap_or(next.at);
-        if self.target != next.target || self.at > next.at || next_start - self.at > MERGE_WINDOW {
+
+        let elapsed = next.at - self.at;
+        if self.target != next.target || !(Duration::ZERO..=MERGE_WINDOW).contains(&elapsed) {
             return false;
         }
 
@@ -101,8 +102,9 @@ impl Event {
                 | (CreatedNotebook | EditedNotebook, EditedNotebook)
         );
         if repeated {
-            let start = self.started_at.unwrap_or(self.at);
-            self.started_at = Some(start.min(next_start));
+            self.grouped_ids.push(self.id);
+            self.id = next.id;
+            self.label.clone_from(&next.label);
             self.at = next.at;
         }
         repeated
@@ -192,20 +194,11 @@ impl Activity {
         let Some(current) = self.events.get(self.selected) else {
             return 0;
         };
-        if let Some(index) = events.iter().position(|event| event.id == current.id) {
-            return index;
-        }
 
-        // A delayed write can join two groups. Only the newer group keeps its ID.
+        // A new edit can replace the visible row while the user is reading it.
         events
             .iter()
-            .position(|event| {
-                event.target == current.target
-                    && event.action == current.action
-                    && event
-                        .started_at
-                        .is_some_and(|start| (start..=event.at).contains(&current.at))
-            })
+            .position(|event| event.id == current.id || event.grouped_ids.contains(&current.id))
             .unwrap_or_default()
     }
 

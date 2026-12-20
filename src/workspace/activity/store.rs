@@ -156,39 +156,35 @@ fn lock_history(library: &Library) -> io::Result<File> {
 // contention must retry the write instead of hiding the failure with a read.
 fn sync_history(library: &Library, pending: &mut Vec<Event>) -> io::Result<Vec<Event>> {
     if pending.is_empty() {
-        return load(library);
+        return load(library).map(group_events);
     }
 
     let _lock = lock_history(library)?;
     let mut events = load(library)?;
-    for event in pending.iter() {
-        insert_event(&mut events, event.clone());
-    }
+    events.splice(..0, pending.iter().rev().cloned());
+    events.sort_by_key(|event| std::cmp::Reverse(event.at));
+    events.truncate(CAPACITY);
 
+    // A peer may later write a removal between two visits. Keep their original
+    // IDs on disk so a refresh can split the group and reject the earlier visit.
     workspace_state::save(&history_path(library), &events)?;
     pending.clear();
-    Ok(events)
+    Ok(group_events(events))
 }
 
-// Separate windows can acquire the file lock in a different order from the actions.
-fn insert_event(events: &mut Vec<Event>, mut event: Event) {
-    let index = events.partition_point(|existing| existing.at > event.at);
-    if let Some(older) = events.get_mut(index)
-        && older.merge(&event)
-    {
-        event = events.remove(index);
+fn group_events(events: Vec<Event>) -> Vec<Event> {
+    let mut rows: Vec<Event> = Vec::new();
+    for event in events.into_iter().rev() {
+        if let Some(previous) = rows.last_mut()
+            && previous.merge(&event)
+        {
+            continue;
+        }
+        rows.push(event);
     }
 
-    if index > 0 && event.merge(&events[index - 1]) {
-        // Keep the newer row selected even when an earlier creation arrives late.
-        let newer = &mut events[index - 1];
-        newer.action = event.action;
-        newer.started_at = event.started_at;
-        return;
-    }
-
-    events.insert(index, event);
-    events.truncate(CAPACITY);
+    rows.reverse();
+    rows
 }
 
 pub(super) enum Resolution {
@@ -305,6 +301,30 @@ mod tests {
     }
 
     #[test]
+    fn a_late_removal_separates_visits_and_invalidates_only_the_earlier_one() {
+        let paper = super::super::tests::paper();
+        let first = Event::paper(Action::Opened, &paper);
+        let mut removed = Event::paper(Action::Removed, &paper);
+        removed.at = first.at + time::Duration::minutes(2);
+        let mut last = Event::paper(Action::Opened, &paper);
+        last.at = first.at + time::Duration::minutes(4);
+
+        for order in [[&first, &removed, &last], [&first, &last, &removed]] {
+            let root = tempfile::tempdir().unwrap();
+            let library = Library::new(root.path().to_owned());
+            for event in order {
+                sync_history(&library, &mut vec![event.clone()]).unwrap();
+            }
+
+            let rows = sync_history(&library, &mut Vec::new()).unwrap();
+            let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+            assert_eq!(ids, [last.id, removed.id, first.id]);
+            assert!(!live_visit(&library, &first));
+            assert!(live_visit(&library, &last));
+        }
+    }
+
+    #[test]
     fn delayed_writes_merge_without_displacing_newer_events() {
         let paper = super::super::tests::paper();
         let earlier = Event::paper(Action::Opened, &paper);
@@ -313,9 +333,10 @@ mod tests {
         let mut newest = event();
         newest.at = later.at + time::Duration::MINUTE;
 
-        let mut events = vec![newest.clone()];
-        insert_event(&mut events, later.clone());
-        insert_event(&mut events, earlier);
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::new(root.path().to_owned());
+        let mut pending = vec![newest.clone(), later.clone(), earlier];
+        let events = sync_history(&library, &mut pending).unwrap();
 
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].id, newest.id);
@@ -340,18 +361,18 @@ mod tests {
             [&latest, &created, &edited],
             [&latest, &edited, &created],
         ] {
-            let mut events = Vec::new();
+            let root = tempfile::tempdir().unwrap();
+            let library = Library::new(root.path().to_owned());
             for event in order {
-                insert_event(&mut events, event.clone());
+                sync_history(&library, &mut vec![event.clone()]).unwrap();
             }
 
+            let events = sync_history(&library, &mut Vec::new()).unwrap();
             assert_eq!(events.len(), 1);
             assert_eq!(events[0].action, Action::CreatedNote);
             assert_eq!(events[0].at, latest.at);
-            assert_eq!(events[0].started_at, Some(created.at));
-            if order[2].id == created.id {
-                assert_eq!(events[0].id, order[0].id);
-            }
+            assert_eq!(events[0].id, latest.id);
+            assert_eq!(events[0].grouped_ids, [created.id, edited.id]);
         }
     }
 
@@ -383,7 +404,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let library = Library::new(root.path().to_owned());
         let path = history_path(&library);
-        let events: Vec<_> = (0..CAPACITY).map(|_| event()).collect();
+        let mut events: Vec<_> = (0..CAPACITY).map(|_| event()).collect();
+        events.reverse();
         workspace_state::save(&path, &events).unwrap();
         let mut pending = vec![event()];
         let updated = sync_history(&library, &mut pending).unwrap();
