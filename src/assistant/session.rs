@@ -641,7 +641,7 @@ impl Assistant {
             .providers
             .profile
             .as_ref()
-            .map_or(Provider::Codex, |profile| profile.provider);
+            .map_or(Provider::Disconnected, |profile| profile.provider);
         let supplied_page_count = prompt.supplied_pages.len();
         let reply = self.start_answer(ready(Ok(prompt)), None)?;
 
@@ -871,7 +871,7 @@ enum RequestKind {
 
 pub(super) struct PendingReply {
     paper_id: PaperId,
-    provider: Provider,
+    pub(super) provider: Provider,
     kind: RequestKind,
     question: String,
     pub(super) supplied_page_count: usize,

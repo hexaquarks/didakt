@@ -18,11 +18,11 @@ use crate::markdown::{self, wrap_text};
 use crate::theme;
 
 use self::composer::DraftRows;
-use super::Assistant;
 use super::citations::{self, Link};
 use super::prompt::{ExplanationLevel, Turn};
 use super::provider::has_inline_pdf_citation;
 use super::session::{AnswerJob, Conversation, Notice, PendingReply};
+use super::{Assistant, Provider};
 
 const CONTINUATION: &str = "   ";
 const MIN_COMPOSER_ROWS: u16 = 1;
@@ -406,7 +406,14 @@ impl PendingReply {
         let status = match self.reply.thinking_step() {
             Some(step) => {
                 let spinner = thinking_frame(step);
-                let waiting = format!("{spinner} Waiting for AI {elapsed}");
+                let label = match self.provider {
+                    Provider::Codex => "Waiting for Codex",
+                    Provider::OpenAi => "Waiting for OpenAI",
+                    Provider::Anthropic => "Waiting for Claude",
+                    Provider::Disconnected => "Waiting",
+                };
+
+                let waiting = format!("{spinner} {label} {elapsed}");
                 if Line::from(waiting.as_str()).width() <= width {
                     waiting
                 } else {

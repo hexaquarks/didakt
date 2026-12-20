@@ -869,7 +869,7 @@ fn pending_chat_counts_selected_excerpts_independently_of_the_reader_page() {
     let pending = assistant.pending_reply().unwrap();
     assert_eq!(
         pending.activity_label(40),
-        "⠋ Waiting for AI 0s  6 excerpts"
+        "⠋ Waiting for Codex 0s  6 excerpts"
     );
 }
 
@@ -901,10 +901,10 @@ fn a_submitted_question_appears_in_history_and_cancel_restores_the_draft() {
     let pending = terminal.backend().to_string();
     assert!(pending.contains("> q"));
     assert!(!pending.contains("› q"));
-    assert!(pending.contains("Waiting for AI 0s  1 excerpt"));
+    assert!(pending.contains("Waiting for Codex 0s  1 excerpt"));
 
     let activity = assistant.pending_reply().unwrap();
-    assert_eq!(activity.activity_label(20), "⠋ Waiting for AI 0s");
+    assert_eq!(activity.activity_label(22), "⠋ Waiting for Codex 0s");
     assert_eq!(activity.activity_label(14), "⠋ Waiting 0s");
     assert_eq!(activity.activity_label(8), "0s");
 
