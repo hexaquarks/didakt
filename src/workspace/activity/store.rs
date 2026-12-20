@@ -2,6 +2,7 @@ use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use super::{Action, Event, Target};
 use crate::library::Library;
@@ -152,18 +153,18 @@ fn lock_history(library: &Library) -> io::Result<File> {
         .open(path)?;
 
     // Keep a stalled peer from delaying shutdown indefinitely.
-    const LOCK_ATTEMPTS: usize = 50;
-    const LOCK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
-    for attempt in 1..=LOCK_ATTEMPTS {
+    const LOCK_TIMEOUT: Duration = Duration::from_millis(500);
+    const LOCK_INTERVAL: Duration = Duration::from_millis(10);
+    let deadline = Instant::now() + LOCK_TIMEOUT;
+    loop {
         match lock.try_lock() {
-            Ok(()) => break,
-            Err(std::fs::TryLockError::WouldBlock) if attempt < LOCK_ATTEMPTS => {
-                thread::sleep(LOCK_INTERVAL)
+            Ok(()) => return Ok(lock),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(LOCK_INTERVAL);
             }
             Err(error) => return Err(error.into()),
         }
     }
-    Ok(lock)
 }
 
 // Keep unsaved actions until the whole batch is committed. A refresh after
@@ -392,14 +393,16 @@ mod tests {
 
     #[test]
     fn shutdown_shares_one_lock_wait_across_queued_actions() {
-        use std::time::Duration;
-
         for release_lock in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let library = Library::new(root.path().to_owned());
             let lock = lock_history(&library).unwrap();
-            let (recorder, worker) = Worker::start(Library::new(root.path().to_owned())).unwrap();
+            let (sender, requests) = mpsc::channel();
+            let (results, updates) = mpsc::channel();
+            let recorder = Recorder(Some(sender.clone()));
 
+            // Queue the full backlog before starting the worker so the test measures
+            // the number of writes, independent of scheduling on a busy machine.
             let mut ids = Vec::new();
             for _ in 0..20 {
                 let action = event();
@@ -407,24 +410,21 @@ mod tests {
                 recorder.record(action);
                 recorder.refresh();
             }
-
-            let (done, finished) = mpsc::channel();
-            let shutdown = thread::spawn(move || {
-                drop(worker);
-                let _ = done.send(());
-            });
+            sender.send(Request::Stop).unwrap();
 
             if release_lock {
-                thread::sleep(Duration::from_millis(50));
                 drop(lock);
             }
-            finished.recv_timeout(Duration::from_secs(3)).unwrap();
-            shutdown.join().unwrap();
+            run_worker(Library::new(root.path().to_owned()), requests, results);
 
+            // Stop flushes the batch directly, without any intermediate updates.
+            assert_eq!(updates.into_iter().count(), 0);
+            let saved = load(&library).unwrap();
             if release_lock {
-                let saved = load(&library).unwrap();
                 let saved_ids: Vec<_> = saved.iter().rev().map(|row| row.id).collect();
                 assert_eq!(saved_ids, ids);
+            } else {
+                assert!(saved.is_empty());
             }
         }
     }
