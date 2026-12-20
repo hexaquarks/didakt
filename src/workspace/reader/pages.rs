@@ -228,6 +228,7 @@ impl Workspace {
             return;
         }
 
+        reader.toolbar_focus = None;
         reader.cancel_search_field();
         if let Some(anchor) = self
             .graphics
@@ -257,7 +258,8 @@ impl Workspace {
 
         let pages = reader.pages.get_mut();
         if !pages.focused {
-            if key.code == KeyCode::Tab && !pages.area.is_empty() {
+            if key.code == KeyCode::Tab && reader.toolbar_focus.is_none() && !pages.area.is_empty()
+            {
                 pages.focused = true;
                 return true;
             }
@@ -307,6 +309,7 @@ impl Workspace {
             self.toggle_pages();
         } else {
             pages.focused = true;
+            reader.toolbar_focus = None;
             let target = pages
                 .hits
                 .iter()

@@ -167,6 +167,20 @@ impl PageGraphics {
         }))
     }
 
+    #[cfg(test)]
+    pub(crate) fn fail_page_for_test(&mut self, page: usize) {
+        let key = self.layout.as_ref().unwrap().key(page).unwrap();
+        self.prepared.pop(&key);
+        self.rasters.remove(&page);
+        for job in &self.jobs {
+            if job.key == key {
+                job.cancel();
+            }
+        }
+
+        self.failed.insert(key);
+    }
+
     pub(crate) fn thumbnail_renderer(&self) -> ThumbnailRenderer {
         ThumbnailRenderer::new(&self.backend)
     }
@@ -267,8 +281,24 @@ impl PageGraphics {
             .map(Viewport::resume_position)
     }
 
-    pub(crate) fn displayed_percent(&self) -> Option<u16> {
-        self.displayed.as_ref().map(|view| view.percent)
+    /// Acknowledge navigation immediately while the worker prepares new pixels.
+    /// During a swipe or a failed turn, keep tracking the frame on screen.
+    pub(crate) fn toolbar_values(&self, requested: ReadingPosition) -> (usize, Option<u16>) {
+        if (self.wheel_scroll.is_some() || self.can_retry)
+            && let Some(view) = &self.displayed
+        {
+            return (view.position.page, Some(view.percent));
+        }
+
+        let page = requested.page;
+        let percent = self.layout.as_ref().map(|layout| layout.zoom_percent(page));
+        (page, percent)
+    }
+
+    pub(crate) fn can_zoom(&self, page: usize, increase: bool) -> bool {
+        self.layout
+            .as_ref()
+            .is_some_and(|layout| layout.step_zoom(page, increase) != layout.zoom)
     }
 
     pub(crate) fn zoom(
@@ -321,9 +351,14 @@ impl PageGraphics {
         Some(self.layout.as_mut()?.anchor_at(anchor, pointer))
     }
 
-    pub(crate) fn fit_page(&mut self, document: &PdfDocument, page: usize) {
+    pub(crate) fn fit(&mut self, document: &PdfDocument, page: usize, width: bool) {
         if let Some(layout) = &self.layout {
-            self.reflow(document, layout.area, page, Zoom::FitPage);
+            let zoom = if width {
+                Zoom::default()
+            } else {
+                Zoom::FitPage
+            };
+            self.reflow(document, layout.area, page, zoom);
             self.reset_pan();
         }
     }

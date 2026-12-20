@@ -77,7 +77,7 @@ def reader_notes(runner, directory, *, vim):
         if vim:
             screen.expect("VIM NORMAL")
             screen.keys("BTab", "Left")
-            screen.expect("Page 1 / 2")
+            screen.expect("1/2")
             screen.keys("Escape")
 
         screen.expect("Saved papers", "PDF terminal fixture")

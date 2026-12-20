@@ -3,7 +3,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::Style,
-    text::{Line, Span},
+    text::Span,
 };
 use ratatui_textarea::{CursorMove, TextArea};
 
@@ -30,7 +30,7 @@ impl Reader {
         let preview = Search::preview(document, query.clone(), start);
 
         let mut editor = TextArea::new(vec![query]);
-        editor.set_style(theme::text());
+        editor.set_style(theme::text().bg(theme::HOVER_ROW));
         editor.set_cursor_line_style(Style::default());
         editor.set_cursor_style(Style::new().fg(theme::CANVAS).bg(theme::FOCUS));
         editor.move_cursor(CursorMove::End);
@@ -146,9 +146,9 @@ impl Reader {
         }
     }
 
-    pub(super) fn draw_search(&self, frame: &mut Frame, area: Rect, page: &str) -> bool {
+    pub(super) fn draw_search(&self, frame: &mut Frame, area: Rect) {
         if let Some(field) = &self.search_field {
-            let label = Span::styled("Find ", Style::new().fg(theme::FOCUS));
+            let label = Span::styled(" / ", Style::new().fg(theme::FOCUS));
             let [prompt, input] = Layout::horizontal([
                 Constraint::Length(label.width() as u16),
                 Constraint::Fill(1),
@@ -156,19 +156,6 @@ impl Reader {
             .areas(area);
             frame.render_widget(label, prompt);
             frame.render_widget(&field.editor, input);
-            return true;
         }
-
-        let search = self.search.borrow();
-        let Some(search) = search.as_ref() else {
-            return false;
-        };
-        let details = Line::from(vec![
-            Span::styled(search.status(), Style::new().fg(theme::FOCUS)),
-            Span::styled(format!("  {page}  "), Style::new().fg(theme::METADATA)),
-            Span::styled(&search.query, theme::text()),
-        ]);
-        frame.render_widget(details, area);
-        true
     }
 }

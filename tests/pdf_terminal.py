@@ -502,7 +502,7 @@ def test_pdf_selection_copy_and_recovery(binary, profile):
         assert history.read_text().splitlines() == ["F", "FI"]
 
         terminal.send(escape)
-        terminal.wait(lambda data: b"Bookmarked" in data and b"\x1b[<1u" in data)
+        terminal.wait(b"\x1b[<1u")
         paste.unlink()
         terminal.send(shift_down)
         terminal.wait(b"\x1b[>1u")
@@ -528,7 +528,7 @@ def test_pdf_selection_copy_and_recovery(binary, profile):
         failure.unlink()
 
         terminal.send(escape)
-        terminal.wait(b"Bookmarked")
+        terminal.wait(b"\x1b[<1u")
         terminal.send(shift_right * 3 + b"\r")
         terminal.wait_frame(lambda frame: paste.exists() and paste.read_text() == "FIE")
 
@@ -556,7 +556,7 @@ def test_zoom_pan_and_resume_use_the_same_physical_page(binary, profile):
         zoomed, _ = next(graphics(terminal.reader_frame()))
         page_columns = int(zoomed[b"c"])
         page_rows = int(zoomed[b"r"])
-        assert page_columns == round(pane_columns * 1.2)
+        assert page_columns == round(pane_columns * 1.1)
 
         # The old profile only stored a row. Zoom must anchor that row before
         # changing the grid. Both pan directions keep the uploaded image.

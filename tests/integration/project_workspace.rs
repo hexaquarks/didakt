@@ -260,7 +260,7 @@ fn project_papers_show_reading_status_and_resume_from_the_card_list() {
     }
 
     app.click("Resume p. 9", 0);
-    app.wait("9/9  100%");
+    app.wait("9/9");
     app.press(KeyCode::Esc);
     app.wait("Last read p. 9");
 
@@ -320,7 +320,7 @@ fn create_add_unlink_archive_and_restore_keep_saved_paper_and_other_project() {
     app.click("Replication", 0);
     app.wait("Replication / Papers");
     app.press(KeyCode::Enter);
-    app.wait("9/9  100%");
+    app.wait("9/9");
     app.press(KeyCode::Esc);
     app.wait("Replication / Papers");
 
@@ -406,7 +406,7 @@ fn compact_saved_names_the_destination_and_keeps_actions_clickable() {
     app.wait("Add to project");
     app.press(KeyCode::Esc);
     app.press(KeyCode::Enter);
-    app.wait("Page 9 / 9");
+    app.wait("9/9");
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn compact_saved_shows_what_distinguishes_long_project_names() {
     app.wait("Add to project");
     app.press(KeyCode::Esc);
     app.click("Resume", 0);
-    app.wait("Page 9 / 9");
+    app.wait("9/9");
 }
 
 #[test]
@@ -473,7 +473,7 @@ fn tiny_saved_keeps_both_distinct_cohorts_visible_after_direct_add() {
         app.wait("Add to project");
         app.press(KeyCode::Esc);
         app.click("Resume", 0);
-        app.wait("Page 9 / 9");
+        app.wait("9/9");
         app.press(KeyCode::Esc);
         app.wait_until(
             "Saved row and controls after returning from the reader",
@@ -756,7 +756,7 @@ fn browse_reopening_the_current_project_edition_preserves_its_project_origin() {
     app.click("Agent evaluations", 0);
     app.wait("Agent evaluations / Papers");
     app.press(KeyCode::Enter);
-    app.wait("9/9  100%");
+    app.wait("9/9");
 
     let _ = app
         .workspace
@@ -775,11 +775,11 @@ fn browse_reopening_the_current_project_edition_preserves_its_project_origin() {
 
     app.wait("Budget Study");
     app.press(KeyCode::Enter);
-    app.wait("9/9  100%");
+    app.wait("9/9");
     app.press(KeyCode::Esc);
     app.wait("Subjects");
     app.press(KeyCode::Esc);
-    app.wait("9/9  100%");
+    app.wait("9/9");
     app.press(KeyCode::Esc);
     app.wait("Agent evaluations / Papers");
 }
@@ -801,7 +801,7 @@ fn project_reader_actions_ignore_a_suspended_saved_search() {
     app.click("Agent evaluations", 0);
     app.wait("Agent evaluations / Papers");
     app.press(KeyCode::Enter);
-    app.wait("9/9  100%");
+    app.wait("9/9");
     app.actions();
     app.wait("Add to project");
 }
@@ -954,10 +954,10 @@ fn project_add_from_unsaved_reader_keeps_the_resume_page() {
     let paper = app.cached_unsaved_paper("Unsaved reader");
     app.wait("Budget Study");
     app.workspace.open(paper.clone());
-    app.wait("1/9  100%");
+    app.wait("1/9");
     for page in 2..=9 {
         app.press(KeyCode::Right);
-        app.wait(&format!("{page}/9  100%"));
+        app.wait(&format!("{page}/9"));
     }
 
     app.actions();
@@ -980,7 +980,7 @@ fn project_add_from_unsaved_reader_keeps_the_resume_page() {
     app.click("Replication", 0);
     app.wait("Replication / Papers");
     app.press(KeyCode::Enter);
-    app.wait("9/9  100%");
+    app.wait("9/9");
 }
 
 #[test]
@@ -1035,7 +1035,7 @@ fn failed_project_write_reports_when_the_source_was_saved_and_allows_retry() {
     let paper = app.cached_unsaved_paper("Unsaved reader");
     app.wait("Agent evaluations");
     app.workspace.open(paper.clone());
-    app.wait("1/9  100%");
+    app.wait("1/9");
 
     app.actions();
     app.click("Bookmark & add to project", 0);
@@ -1260,7 +1260,7 @@ impl Fixture {
         let deadline = Instant::now() + SCREEN_WAIT;
         loop {
             let screen = self.screen();
-            if matches(&screen) {
+            if matches(&screen) && !self.workspace.pdf_graphics_pending() {
                 return;
             }
             assert!(

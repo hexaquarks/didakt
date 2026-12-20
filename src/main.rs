@@ -9,7 +9,7 @@ use crossterm::{
     cursor::SetCursorStyle,
     event::{
         self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-        EnableFocusChange, EnableMouseCapture, Event, MouseEvent, MouseEventKind,
+        EnableFocusChange, EnableMouseCapture, Event, MouseButton, MouseEvent, MouseEventKind,
     },
     execute,
 };
@@ -24,6 +24,7 @@ use zeroize::Zeroize;
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const GRAPHICS_POLL_INTERVAL: Duration = Duration::from_millis(8);
 const ASSISTANT_REPLY_POLL_INTERVAL: Duration = Duration::from_millis(16);
+const MAX_TOOLBAR_EVENTS: usize = 16;
 const MAX_MOUSE_MOVE_BATCH: usize = 32;
 // Resolve the destination of a swipe and any queued reversal together.
 const MAX_WHEEL_BATCH: usize = 512;
@@ -180,7 +181,7 @@ fn run_events(
             }
             Event::Mouse(mouse) => {
                 let screen = terminal.get_frame().area();
-                redraw |= workspace.handle_mouse(mouse, screen);
+                redraw |= handle_mouse_input(workspace, screen, mouse, &mut pending_event)?;
                 if workspace.quit_confirmed() {
                     break;
                 }
@@ -227,6 +228,43 @@ fn read_input(pending: &mut Option<Event>) -> io::Result<Event> {
     }
 
     Ok(Event::Mouse(mouse))
+}
+
+fn handle_mouse_input(
+    workspace: &mut Workspace,
+    screen: Rect,
+    mouse: MouseEvent,
+    pending: &mut Option<Event>,
+) -> io::Result<bool> {
+    let repeatable = workspace.repeatable_toolbar_press(mouse, screen);
+    let mut redraw = workspace.handle_mouse(mouse, screen);
+    if !repeatable {
+        return Ok(redraw);
+    }
+
+    // Apply queued clicks before asking the renderer for another page or scale.
+    // Never wait for a second click or read past a drag, key or different target.
+    let release = MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..mouse
+    };
+    for _ in 1..MAX_TOOLBAR_EVENTS {
+        if !event::poll(Duration::ZERO)? {
+            break;
+        }
+
+        match event::read()? {
+            Event::Mouse(next) if next == mouse || next == release => {
+                redraw |= workspace.handle_mouse(next, screen);
+            }
+            other => {
+                *pending = Some(other);
+                break;
+            }
+        }
+    }
+
+    Ok(redraw)
 }
 
 fn plain_wheel(mouse: MouseEvent) -> bool {
@@ -488,7 +526,7 @@ fn disable_workspace_input(writer: &mut impl io::Write) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::{KeyModifiers, MouseButton};
+    use crossterm::event::KeyModifiers;
 
     fn wheel_down() -> MouseEvent {
         MouseEvent {

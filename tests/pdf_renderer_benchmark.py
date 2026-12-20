@@ -220,7 +220,7 @@ class Reader:
             frames += 1
             if previously_visible and not placements:
                 hidden += 1
-            if expected_pager is not None and expected_pager in frame:
+            if expected_pager is not None and expected_pager.search(frame):
                 pager_seen = True
             if pager_seen and placements and accept(placements):
                 break
@@ -340,7 +340,8 @@ def cross_seam(reader, first_id, second_id, down, up, name):
 
 
 def resize_and_revisit(reader, wide):
-    page_two = b"Page 2 /"
+    # The toolbar colors the current page separately from the total.
+    page_two = re.compile(rb"2(?:\x1b\[[0-9;]*m)* */ *[0-9]+")
     compact, _ = reader.move(
         "resize_compact", lambda: reader.terminal.resize(*COMPACT),
         lambda view: page_top(view) and int(view[0][b"c"]) > int(wide[0][b"c"]),

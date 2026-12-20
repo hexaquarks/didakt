@@ -10,7 +10,7 @@ pub(super) const MAX_FIT_WIDTH_PIXELS: u32 = 1600;
 
 const FIT_WIDTH_PERCENT: u16 = 100;
 const MAX_ZOOM_PERCENT: u16 = 300;
-const ZOOM_STEP_PERCENT: u16 = 20;
+const ZOOM_STEP_PERCENT: u16 = 10;
 const PAGE_GUTTER_ROWS: u64 = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -304,11 +304,17 @@ impl DocumentLayout {
         &self.pages[number.clamp(1, self.pages.len()) - 1]
     }
 
+    pub(super) fn zoom_percent(&self, page: usize) -> u16 {
+        self.page(page).percent
+    }
+
     pub(super) fn step_zoom(&self, page: usize, increase: bool) -> Zoom {
         let page = self.page(page);
 
+        // Fit page and raster limits can land between steps. Snap in the
+        // direction of travel so the next steps always include 100%.
         if increase {
-            let larger = page.percent.saturating_add(ZOOM_STEP_PERCENT);
+            let larger = (page.percent + 1).next_multiple_of(ZOOM_STEP_PERCENT);
             return Zoom::Percent(larger.min(MAX_ZOOM_PERCENT));
         }
 
@@ -318,7 +324,7 @@ impl DocumentLayout {
             return self.zoom;
         }
 
-        let smaller = page.percent.saturating_sub(ZOOM_STEP_PERCENT);
+        let smaller = (page.percent - 1) / ZOOM_STEP_PERCENT * ZOOM_STEP_PERCENT;
         if smaller <= page.fit_percent {
             Zoom::FitPage
         } else {

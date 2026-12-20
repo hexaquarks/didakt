@@ -157,12 +157,10 @@ fn paper_identity_keeps_project_removal_feedback_out_of_the_remaining_reader() {
     wait_for_document(&mut workspace, &first.id);
     prefix(&mut workspace, 'p');
 
-    // Give the reader its full width to show the long paper ID beside the controls.
-    wait_for_text(&mut workspace, "Pages");
-    press(&mut workspace, KeyCode::Char('p'));
     for (width, height) in [(141, 35), (58, 18)] {
         let reader = screen_at(&workspace, width, height);
-        assert!(reader.contains("0601001v1"), "{reader}");
+        assert!(reader.contains("Cached reading paper"), "{reader}");
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
         assert!(!reader.contains("Removed from"), "{reader}");
     }
 }
@@ -863,7 +861,7 @@ fn reader_actions_follow_the_clicked_pane_and_preserve_editor_keys() {
         let profile = Profile::new();
         let mut workspace = profile.workspace();
         open(&mut workspace, profile.paper(1));
-        wait_for_text(&mut workspace, "Page 1 / 3");
+        wait_for_text(&mut workspace, "1/3");
 
         press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Tab);
@@ -927,7 +925,7 @@ fn reader_actions_preserve_the_source_row_when_bookmarking_after_zoom() {
     let mut workspace = profile.workspace();
     open(&mut workspace, paper.clone());
     press(&mut workspace, KeyCode::Right);
-    wait_for_text(&mut workspace, "Page 2 / 3");
+    wait_for_reader_page(&mut workspace, 2);
 
     press(&mut workspace, KeyCode::Down);
     let anchor = workspace.active_document().unwrap().2;
@@ -935,7 +933,10 @@ fn reader_actions_preserve_the_source_row_when_bookmarking_after_zoom() {
     assert_eq!(anchor.pdf_scroll_row, 1);
 
     press(&mut workspace, KeyCode::Char('+'));
-    wait_for_text(&mut workspace, "120%");
+    // The toolbar reports the requested zoom before the new pixels are displayed.
+    wait_for(&mut workspace, |workspace| {
+        screen(workspace).contains("110%") && !workspace.pdf_graphics_pending()
+    });
 
     press(&mut workspace, KeyCode::Char('a'));
     assert!(screen(&workspace).contains("❯ Bookmark"));
@@ -1006,7 +1007,7 @@ fn first_note_membership_retry_preserves_the_sidecar_and_a_competing_save() {
     wait_for(&mut workspace, |workspace| {
         let view = screen_at(workspace, 160, 28);
         view.lines()
-            .any(|line| line.contains("astro-ph/0601001v1") && line.contains("Bookmarked"))
+            .any(|line| line.contains('') && line.contains("paper"))
             && !view.contains("Note saved locally")
     });
 
@@ -1455,7 +1456,7 @@ fn compact_page_link_click_reveals_the_pdf_and_preserves_a_vim_insert() {
 
     click_label_at(&mut workspace, "p. 2", compact);
     wait_for(&mut workspace, |app| {
-        screen_at(app, compact.width, compact.height).contains("Page 2 / 3")
+        screen_at(app, compact.width, compact.height).contains("2/3")
     });
 
     press_control(&mut workspace, 'j');
@@ -2938,12 +2939,12 @@ fn wait_for_text(workspace: &mut Workspace, text: &str) {
 }
 
 fn shows_reader_page(screen: &str, page: usize) -> bool {
-    screen.contains(&format!("Page {page} / 3")) || screen.contains(&format!("{page}/3  100%"))
+    screen.contains(&format!("{page}/3")) || screen.contains(&format!("{page} / 3"))
 }
 
 fn wait_for_reader_page(workspace: &mut Workspace, page: usize) {
     wait_for(workspace, |workspace| {
-        shows_reader_page(&screen(workspace), page)
+        shows_reader_page(&screen(workspace), page) && !workspace.pdf_graphics_pending()
     });
 }
 

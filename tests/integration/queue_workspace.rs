@@ -358,9 +358,9 @@ fn compact_pdf_keeps_actions_and_returns_to_the_reading_queue() {
     wait(&mut workspace, &paper.title);
     key(&mut workspace, KeyCode::Enter);
 
-    for (width, height, pager) in [(53, 18, "Page 1 / 9"), (43, 13, "1/9  100%")] {
+    for (width, height, pager) in [(53, 18, "1/9"), (43, 13, "1/9")] {
         let reader = wait_at(&mut workspace, pager, width, height);
-        assert!(reader.contains("Bookmarked"), "{reader}");
+        assert!(reader.contains(''), "{reader}");
         assert!(reader.contains("Esc  Back"), "{reader}");
         assert!(reader.contains("a  Actions"), "{reader}");
         assert!(!reader.contains("In reading queue"), "{reader}");
@@ -391,7 +391,7 @@ fn compact_pdf_opened_from_saved_keeps_actions_for_a_queued_paper() {
     prefix(&mut workspace, 'p');
     key(&mut workspace, KeyCode::Enter);
 
-    let reader = wait_at(&mut workspace, "1/9  100%", 43, 13);
+    let reader = wait_at(&mut workspace, "1/9", 43, 13);
     assert!(reader.contains("a  Actions  o "), "{reader}");
 
     key(&mut workspace, KeyCode::Char('p'));
@@ -504,7 +504,7 @@ fn open_queue_follows_the_selected_edition_and_leaves_search_text_alone() {
     key(&mut workspace, KeyCode::Esc);
 
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "1/9  100%");
+    wait(&mut workspace, "1/9");
     key(&mut workspace, KeyCode::Char('o'));
     let queue = wait(&mut workspace, "Continue reading");
     assert!(queue.contains(&paper.title), "{queue}");
@@ -576,7 +576,7 @@ fn compact_saved_queue_result_preserves_actions_and_the_queue_link() {
     assert!(queue.contains("Page 9"), "{queue}");
 
     key(&mut workspace, KeyCode::Enter);
-    let reader = wait_at(&mut workspace, "Page 9 / 9", 55, 13);
+    let reader = wait_at(&mut workspace, "9/9", 55, 13);
     assert!(reader.contains("a  Actions"), "{reader}");
     assert!(!reader.contains("o  Open queue"), "{reader}");
 }
@@ -674,7 +674,7 @@ fn queue_reopens_at_saved_position_and_restores_finish_through_undo() {
     assert!(view.contains("1 to read"), "{view}");
     key(&mut workspace, KeyCode::Enter);
 
-    wait(&mut workspace, "9/9  100%");
+    wait(&mut workspace, "9/9");
     let (_, _, position) = workspace.active_document().unwrap();
     assert_eq!(position.page, 9);
 
@@ -718,7 +718,7 @@ fn failed_open_stays_up_next_and_page_one_retry_starts_reading() {
     fs::create_dir_all(profile.pdf()).unwrap();
     fs::write(profile.pdf().join(format!("{}.pdf", edition.id)), PDF).unwrap();
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "1/9  100%");
+    wait(&mut workspace, "1/9");
     key(&mut workspace, KeyCode::Esc);
 
     let queue = wait(&mut workspace, "Continue reading");
@@ -771,13 +771,13 @@ fn both_failed_ready_updates_remain_retryable_for_their_own_editions() {
     fs::write(&path, b"{broken").unwrap();
 
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "1/9  100%");
+    wait(&mut workspace, "1/9");
     key(&mut workspace, KeyCode::Esc);
     wait(&mut workspace, "Could not record successful open");
 
     key(&mut workspace, KeyCode::Down);
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "1/9  100%");
+    wait(&mut workspace, "1/9");
     key(&mut workspace, KeyCode::Esc);
     wait(&mut workspace, "Up next");
 

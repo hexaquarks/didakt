@@ -69,14 +69,14 @@ def exercise_workspace(screen, save):
     screen.press("Enter")
     screen.expect("f  Astrophysics of Galaxies", "PDF terminal fixture")
     screen.press("Enter")
-    screen.expect("Page 1 / 2", "▀")
+    screen.expect("1/2", "▀")
     save("01-reader")
 
     screen.press("h", "k", "l", "l")
-    screen.expect("Page 2 / 2", "▀")
+    screen.expect("2/2", "▀")
     save("02-page-turn")
     screen.press("h")
-    screen.expect("Page 1 / 2", "▀")
+    screen.expect("1/2", "▀")
 
     screen.press("C-x", "m")
     screen.expect("Ctrl-g  Actions", "Ctrl-s  Save")

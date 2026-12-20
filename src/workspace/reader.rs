@@ -6,9 +6,9 @@ use crossterm::event::KeyCode;
 
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Margin, Position, Rect},
-    style::{Style, Stylize},
-    text::{Line, Span},
+    layout::{Constraint, Layout, Position, Rect},
+    style::Stylize,
+    text::Line,
     widgets::{Paragraph, Wrap},
 };
 
@@ -22,23 +22,22 @@ use crate::theme;
 
 use super::library::{Dashboard, SAVED_STATUS};
 use super::pdf_loading::{PdfLoading, Surface};
-use super::sidebar::Destination;
 use super::view::draw_empty_state;
 
 mod pages;
 mod search;
+mod toolbar;
+
+pub(super) use toolbar::ToolbarInput;
 
 const MIN_COMPACT_PDF_ROWS: u16 = 3;
-const MIN_PDF_ROWS_WITH_HEADER_SPACING: u16 = 6;
 const HEADER_GAP_ROWS: u16 = 1;
-const PAGE_INDICATOR_ROWS: u16 = 1;
+const TOOLBAR_ROWS: u16 = 1;
 const MAX_TITLE_ROWS: u16 = 2;
-const CONTROL_GAP: u16 = 1;
-const SHORTCUT_PADDING_COLUMNS: u16 = 4;
-const BOOKMARKED: &str = "Bookmarked";
 
 pub(super) struct ReaderPresentation {
     pub(super) focused: bool,
+    pub(super) pages_visible: bool,
     pub(super) stacked_above_chat: bool,
 }
 
@@ -53,6 +52,8 @@ pub(super) struct Reader {
     state: LoadState,
     purpose: ReaderPurpose,
     pub(super) pages: RefCell<pages::Pages>,
+    pub(super) toolbar_focus: Option<KeyCode>,
+    toolbar_order: RefCell<Vec<KeyCode>>,
     toolbar_keys: RefCell<Vec<(Rect, KeyCode)>>,
 }
 
@@ -80,6 +81,8 @@ impl Reader {
             search: RefCell::default(),
             search_field: None,
             pages: RefCell::default(),
+            toolbar_focus: None,
+            toolbar_order: RefCell::default(),
             toolbar_keys: RefCell::default(),
             state: LoadState::Loading { downloading: false },
             purpose: ReaderPurpose::Reading,
@@ -184,9 +187,9 @@ impl Reader {
             KeyCode::Char('+' | '=' | '-') => {
                 self.position = graphics.zoom(document, previous, key != KeyCode::Char('-'));
             }
-            KeyCode::Char('0') => {
+            KeyCode::Char('0' | 'w') => {
                 graphics.stop_following_selection();
-                graphics.fit_page(document, previous.page);
+                graphics.fit(document, previous.page, key == KeyCode::Char('w'));
                 self.position = ReadingPosition {
                     page: previous.page,
                     ..ReadingPosition::default()
@@ -248,7 +251,7 @@ impl Reader {
     }
 
     pub(super) fn minimum_compact_height(&self, dashboard: &Dashboard) -> u16 {
-        let header_rows = PAGE_INDICATOR_ROWS + MAX_TITLE_ROWS;
+        let header_rows = HEADER_GAP_ROWS + TOOLBAR_ROWS + MAX_TITLE_ROWS;
         header_rows + self.minimum_compact_body_height(dashboard)
     }
 
@@ -267,52 +270,64 @@ impl Reader {
         loading: &PdfLoading,
     ) -> u16 {
         self.toolbar_keys.borrow_mut().clear();
+        self.toolbar_order.borrow_mut().clear();
         if area.is_empty() {
             return area.y;
         }
 
-        // Shrink the gutters in very narrow panes so the heading still has a cell.
-        let padding = theme::PANEL_PADDING.min(area.width.saturating_sub(1) / 2);
-        let padded = area.inner(Margin::new(padding, 0));
-        let details_rows = u16::from(area.height > 1);
+        let save_status = dashboard.save_status(&self.paper.id);
+        let bookmark = match save_status {
+            Some(SAVED_STATUS) => Line::raw("").fg(theme::PRIMARY_ACTION),
+            Some(message) => Line::styled(message, theme::muted()),
+            None if self.document().is_some() => theme::keycap_action("s", "", theme::text()),
+            None => Line::default(),
+        };
+
+        // Mirror the bookmark gutter unless it would leave less than one gutter for the title.
+        let gutter =
+            (theme::PANEL_PADDING + bookmark.width() as u16).min(area.width.saturating_sub(1));
+        let remaining = area.width - gutter;
+        let left = if remaining >= 2 * gutter { gutter } else { 0 };
+        let title_width = remaining - left;
         let title = Paragraph::new(render_prose(&self.paper.title))
             .style(theme::title(presentation.focused))
             .centered()
             .wrap(Wrap { trim: true });
 
-        // At the shortest split, give the PDF its third row before wrapping the title.
         let body_rows = if presentation.stacked_above_chat {
             self.minimum_compact_body_height(dashboard)
         } else {
             1
         };
-        let title_capacity = area.height.saturating_sub(details_rows + body_rows);
+        let header_space = area.height.saturating_sub(body_rows + TOOLBAR_ROWS);
+        let gap_rows = HEADER_GAP_ROWS.min(header_space.saturating_sub(1));
         let title_rows = title
-            .line_count(padded.width)
-            .min(usize::from(MAX_TITLE_ROWS)) as u16;
-        let title_rows = title_rows.min(title_capacity);
+            .line_count(title_width)
+            .min(usize::from(MAX_TITLE_ROWS.min(header_space - gap_rows)))
+            as u16;
 
-        let notice_rows = u16::from(dashboard.write_error(&self.paper.id).is_some());
-        let pdf_rows = area
-            .height
-            .saturating_sub(title_rows + details_rows + notice_rows);
-        let has_spacing_room = pdf_rows >= MIN_PDF_ROWS_WITH_HEADER_SPACING + 2 * HEADER_GAP_ROWS;
-        let gap_rows = if title_rows > 0 && details_rows > 0 && has_spacing_room {
-            HEADER_GAP_ROWS
-        } else {
-            0
-        };
-
-        let [heading, _, details, _, body] = Layout::vertical([
+        let document_gap = HEADER_GAP_ROWS.min(header_space.saturating_sub(title_rows + gap_rows));
+        let [heading, gap, toolbar, _, body] = Layout::vertical([
             Constraint::Length(title_rows),
             Constraint::Length(gap_rows),
-            Constraint::Length(details_rows),
-            Constraint::Length(gap_rows),
+            Constraint::Length(TOOLBAR_ROWS),
+            Constraint::Length(document_gap),
             Constraint::Fill(1),
         ])
         .areas(area);
 
-        frame.render_widget(title, heading.inner(Margin::new(padding, 0)));
+        let title_area = Rect::new(heading.x + left, heading.y, title_width, heading.height);
+        frame.render_widget(title, title_area);
+        let width = bookmark.width() as u16;
+        if !heading.is_empty() && width > 0 && width <= gutter {
+            let rect = Rect::new(heading.right() - gutter, heading.y, width, 1);
+            frame.render_widget(bookmark, rect);
+            if save_status.is_none() {
+                self.toolbar_keys
+                    .borrow_mut()
+                    .push((rect, KeyCode::Char('s')));
+            }
+        }
 
         let status = match &self.state {
             LoadState::Loading { downloading } => {
@@ -344,189 +359,49 @@ impl Reader {
             }
         };
 
-        self.draw_controls(frame, details, dashboard, graphics, status);
+        let notice_rows = u16::from(dashboard.write_error(&self.paper.id).is_some());
+        let page_top = body.y + notice_rows.min(body.height);
 
-        body.y + notice_rows
-    }
-
-    fn draw_controls(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        dashboard: &Dashboard,
-        graphics: &PageGraphics,
-        status: GraphicsStatus,
-    ) {
-        let mut label = match (&status, self.document()) {
-            (GraphicsStatus::Failed, _) => "PDF failed".to_owned(),
-            (GraphicsStatus::Loading, _) => "PDF".to_owned(),
-            (GraphicsStatus::Pdf, Some(document)) => {
-                let page = graphics.displayed_position().unwrap_or(self.position).page;
-                let count = document.page_count();
-                match graphics.displayed_percent() {
-                    Some(percent) => format!("Page {page} / {count}  {percent}%"),
-                    None => format!("Page {page} / {count}"),
-                }
-            }
-            (GraphicsStatus::Pdf, None) => return,
-        };
-
-        if area.is_empty() {
-            return;
-        }
-
-        if self.search_field.is_none()
-            && let Some((message, _)) = graphics.selection_status()
-        {
-            let mut details = Line::styled(message, theme::title(false));
-            if details.width() + label.len() + 2 <= usize::from(area.width) {
-                details.push_span(Span::styled(format!("  {label}"), theme::muted()));
-            }
-            frame.render_widget(details, area);
-            return;
-        }
-
-        if self.draw_search(frame, area, &label) {
-            return;
-        }
-
-        let save = match dashboard.save_status(&self.paper.id) {
-            Some(SAVED_STATUS) => Some((BOOKMARKED, None)),
-            Some(status) => Some((status, None)),
-            None if self.document().is_some() => Some(("Bookmark", Some(KeyCode::Char('s')))),
-            None => None,
-        };
-        let retry = (self.can_retry() || graphics.can_retry())
-            .then_some(("Retry", Some(KeyCode::Char('r'))));
-        let back = matches!(self.purpose, ReaderPurpose::Pinned(_))
-            .then_some(("Back", Some(KeyCode::Esc)));
-        let pages = self
-            .pages
-            .borrow()
-            .can_toggle()
-            .then_some(("Pages", Some(KeyCode::Char('p'))));
-        // Lay out Pages before the optional Saved icon, but preserve the
-        // Bookmark action when the row cannot fit both controls.
-        let controls = if save == Some((BOOKMARKED, None)) {
-            [retry, back, pages, save]
+        let retry = theme::keycap_action("r", "Retry", theme::primary_action());
+        let retry_visible = self.can_retry() || graphics.can_retry();
+        let (controls, feedback) = if gap.is_empty() && retry_visible {
+            // In short panes Retry shares a row with the controls.
+            let width = toolbar.width.min(retry.width() as u16);
+            let [controls, feedback] =
+                Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(toolbar);
+            (controls, feedback)
         } else {
-            [retry, back, save, pages]
+            (toolbar, gap)
         };
 
-        let context = Span::styled(
-            format!("  {}", self.paper.id),
-            Style::new().fg(theme::METADATA),
-        );
-
-        let controls_width = controls
-            .iter()
-            .flatten()
-            .map(|(name, _)| CONTROL_GAP + Line::raw(*name).width() as u16)
-            .sum::<u16>();
-
-        let shortcut_columns = controls
-            .iter()
-            .flatten()
-            .filter_map(|(_, key)| *key)
-            .map(|key| key.to_string().len() as u16 + SHORTCUT_PADDING_COLUMNS)
-            .sum::<u16>();
-
-        let pager_space = area.width.saturating_sub(controls_width);
-        let full_width = Line::raw(&label).width();
-        let version_space = pager_space.saturating_sub(shortcut_columns + 2 * theme::PANEL_PADDING);
-        let version_hidden = save == Some((BOOKMARKED, None))
-            && full_width + context.width() > usize::from(version_space);
-
-        // Shorten the pager only to keep the controls or recover the paper ID.
-        let needs_compact = full_width > usize::from(pager_space);
-        if (needs_compact || version_hidden)
-            && let Some(page) = label.strip_prefix("Page ")
-        {
-            let compact = page.replace(" / ", "/");
-            if needs_compact
-                || Line::raw(&compact).width() + context.width() <= usize::from(version_space)
-            {
-                label = compact;
-            }
-        }
-
-        let label_width = Line::raw(&label).width() as u16;
-        let minimum_width = label_width + controls_width;
-        let padding = theme::PANEL_PADDING.min(area.width.saturating_sub(minimum_width) / 2);
-        let area = area.inner(Margin::new(padding, 0));
-
-        let show_shortcuts = minimum_width + shortcut_columns <= area.width;
-        let controls_start = area.left().saturating_add(label_width + CONTROL_GAP);
-        let mut right = area.right();
-
-        let primary_key = retry.or(save).and_then(|(_, key)| key);
-        for (name, key) in controls.into_iter().flatten() {
-            let label_style = if key.is_some() && key == primary_key {
-                theme::primary_action()
-            } else if name == BOOKMARKED {
-                Style::new().fg(theme::PRIMARY_ACTION)
-            } else if key.is_some() {
-                theme::title(false)
-            } else {
-                theme::muted()
+        self.draw_toolbar(frame, controls, graphics, presentation.pages_visible);
+        if self.document().is_none() && matches!(self.purpose, ReaderPurpose::Pinned(_)) {
+            let back = theme::keycap_action("Esc", "Back", theme::text());
+            let rect = Rect {
+                width: controls.width.min(back.width() as u16),
+                ..controls
             };
+            frame.render_widget(back, rect);
+            self.toolbar_keys.borrow_mut().push((rect, KeyCode::Esc));
+        }
 
-            let mut control = match key {
-                Some(key) if show_shortcuts => Line::from(vec![
-                    Span::styled(format!(" {name} "), label_style),
-                    theme::keycap(&key.to_string()),
-                ]),
-                _ => Line::styled(name, label_style),
+        // Transient feedback uses the spacer without moving the displayed page.
+        if retry_visible {
+            let rect = Rect {
+                width: feedback.width.min(retry.width() as u16),
+                ..feedback
             };
-            let available = right.saturating_sub(controls_start);
-
-            if name == BOOKMARKED {
-                let space = usize::from(available);
-                let with_version = control.width() + context.width();
-
-                // Keep the paper ID when it fits beside the plain label.
-                let reserved = if with_version <= space {
-                    with_version
-                } else {
-                    control.width()
-                };
-
-                let icon = Destination::Saved.heading_prefix();
-                if control.width() > space {
-                    control = Line::styled(Destination::Saved.icon(), label_style);
-                } else if reserved + icon.width() <= space {
-                    control.spans.insert(0, icon);
-                }
-            }
-
-            let width = control.width() as u16;
-            if width > available {
-                continue;
-            }
-
-            let rect = Rect::new(right - width, area.y, width, 1);
-            if let Some(key) = key {
-                self.toolbar_keys.borrow_mut().push((rect, key));
-            }
-            frame.render_widget(control, rect);
-            right = rect.left().saturating_sub(CONTROL_GAP);
+            frame.render_widget(retry, rect);
+            self.toolbar_keys
+                .borrow_mut()
+                .push((rect, KeyCode::Char('r')));
+        } else if status == GraphicsStatus::Failed {
+            frame.render_widget(Line::raw("PDF failed").fg(theme::ERROR), gap);
+        } else if let Some((message, _)) = graphics.selection_status() {
+            frame.render_widget(Line::styled(message, theme::title(false)), gap);
         }
 
-        let info = Rect {
-            width: right.saturating_sub(area.left()),
-            ..area
-        };
-        let page_style = if status == GraphicsStatus::Failed {
-            Style::new().fg(theme::ERROR)
-        } else {
-            Style::new().fg(theme::METADATA)
-        };
-
-        let mut details = Line::from(Span::styled(label, page_style));
-        if details.width() + context.width() <= usize::from(info.width) {
-            details.push_span(context);
-        }
-        frame.render_widget(details, info);
+        page_top
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {

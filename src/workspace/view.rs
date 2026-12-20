@@ -455,6 +455,7 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             ..pdf
         };
         let presentation = ReaderPresentation {
+            pages_visible: pdf.x != full.x,
             focused: focused && !workspace.overlay_open(),
             stacked_above_chat: !layout.chat.is_empty() && area.bottom() == layout.chat.y,
         };
