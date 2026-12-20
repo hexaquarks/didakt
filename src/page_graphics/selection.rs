@@ -30,7 +30,7 @@ struct Point {
 impl From<PageHit> for Point {
     fn from(hit: PageHit) -> Self {
         let width = f32::from(hit.key.cells.width);
-        let height = f32::from(hit.key.cells.height);
+        let height = hit.image_rows;
         let x = f32::from(hit.cell.x);
         let y = f32::from(hit.cell.y);
 
@@ -40,7 +40,7 @@ impl From<PageHit> for Point {
                 left: x / width,
                 top: y / height,
                 right: (x + 1.0) / width,
-                bottom: (y + 1.0) / height,
+                bottom: ((y + 1.0) / height).min(1.0),
             },
         }
     }
@@ -199,9 +199,7 @@ impl Selection {
 
     fn endpoints(&mut self, request: Request) -> Option<(Cursor, Cursor)> {
         let nearest = |point: Point| {
-            let x = (point.cell.left + point.cell.right) / 2.0;
-            let y = (point.cell.top + point.cell.bottom) / 2.0;
-            let index = self.pages[&point.page].nearest(x, y)?;
+            let index = self.pages[&point.page].nearest(point.cell)?;
             Some(Cursor {
                 page: point.page,
                 index,
@@ -659,6 +657,40 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_line_cannot_mask_the_only_letter_in_a_cell() {
+        let text = Page::parse(
+            r#"<page width="100" height="100">
+                <block>
+                    <line><char quad="40 56 49 56 40 64 49 64" c="A"/></line>
+                    <line><char quad="50.5 45 58 45 50.5 53 58 53" c="B"/></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+        let start = Point {
+            page: 1,
+            cell: Region {
+                left: 0.4,
+                top: 0.4,
+                right: 0.5,
+                bottom: 0.6,
+            },
+        };
+        let end = Point {
+            page: 1,
+            cell: text.region(1),
+        };
+
+        let mut selection = Selection::default();
+        selection.pages.insert(1, text);
+        selection.request(Path::new("unused"), Request::Word(start));
+        assert_eq!(selection.selected_text(), "A");
+
+        selection.request(Path::new("unused"), Request::Drag(start, end));
+        assert_eq!(selection.selected_text(), "A\nB");
+    }
+
+    #[test]
     fn blank_margins_cannot_start_selection_or_trigger_a_queued_copy() {
         let text = Page::parse(
             r#"<page width="100" height="100">
@@ -749,6 +781,63 @@ mod tests {
             Some("second selection")
         );
         assert!(graphics.selection.copy.unwrap().join().unwrap());
+    }
+
+    #[test]
+    fn bottom_padding_does_not_shift_mouse_or_keyboard_selection() {
+        use super::super::layout::{DocumentLayout, Zoom};
+        use crate::pdf::PageDimensions;
+        use ratatui::layout::Rect;
+        use ratatui_image::FontSize;
+
+        // The image fills 20.1 rows. Line A ends before row 19, which contains only B.
+        let area = Rect::new(0, 0, 41, 2);
+        let dimensions = PageDimensions {
+            height_over_width: 402.0 / 410.0,
+        };
+        let position = ReadingPosition {
+            pdf_scroll_row: 19,
+            ..ReadingPosition::default()
+        };
+
+        for mouse in [true, false] {
+            let layout = DocumentLayout::new(
+                area.as_size(),
+                FontSize::new(10, 20),
+                &[dimensions],
+                Zoom::default(),
+                false,
+            );
+            let text = Page::parse(
+                r#"<page width="410" height="402">
+                    <block>
+                        <line><char quad="0 370 10 370 0 376 10 376" c="A"/></line>
+                        <line><char quad="0 386 10 386 0 394 10 394" c="B"/></line>
+                    </block>
+                </page>"#,
+            )
+            .unwrap();
+
+            let mut graphics = PageGraphics {
+                path: Some("unused".into()),
+                painted_area: area,
+                displayed: Some(layout.viewport(position)),
+                layout: Some(layout),
+                ..PageGraphics::default()
+            };
+            graphics.selection.pages.insert(1, text);
+
+            if mouse {
+                graphics.begin_drag(Position::new(0, 0));
+                graphics.end_drag();
+                graphics.begin_drag(Position::new(0, 0));
+            } else {
+                graphics.extend_selection(KeyCode::Right, position);
+            }
+
+            assert_eq!(graphics.selection.selected_text(), "B");
+            assert_eq!(graphics.selection.span(1), Some(Span { first: 1, last: 1 }));
+        }
     }
 
     fn keyboard_reader(page_count: usize, displayed: ReadingPosition) -> PageGraphics {

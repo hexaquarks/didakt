@@ -42,6 +42,8 @@ struct PageLayout {
     content_top: u64,
     display_top: u64,
     size: Size,
+    // The final grid row may include white padding below the page.
+    image_rows: f32,
     percent: u16,
     fit_percent: u16,
 }
@@ -79,12 +81,14 @@ pub(super) struct PageSlice {
     pub(super) skip: u16,
     pub(super) left: u16,
     pub(super) rows: u16,
+    image_rows: f32,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct PageHit {
     pub(super) key: PageKey,
     pub(super) cell: Position,
+    pub(super) image_rows: f32,
 }
 
 impl PageHit {
@@ -124,6 +128,7 @@ impl Viewport {
 
                 return Some(PageHit {
                     key: slice.key,
+                    image_rows: slice.image_rows,
                     cell: Position::new(column, row),
                 });
             }
@@ -217,7 +222,7 @@ impl DocumentLayout {
         let left = middle as i32 - i32::from(self.area.width / 2);
         self.set_left_column(page, left);
 
-        let center = (region.top + region.bottom) * f32::from(size.height) / 2.0;
+        let center = (region.top + region.bottom) * self.page(page).image_rows / 2.0;
         ReadingPosition {
             page,
             pdf_scroll_row: (center as u32).saturating_sub(u32::from(self.area.height / 2)),
@@ -243,6 +248,7 @@ impl DocumentLayout {
             slices.push(PageSlice {
                 key,
                 prepared_key: key,
+                image_rows: page.image_rows,
                 left: if self.crop_in_worker {
                     0
                 } else {
@@ -434,7 +440,7 @@ impl DocumentLayout {
 impl PageSlice {
     pub(super) fn visible_region(self, viewport_width: u16) -> crate::pdf::search::Region {
         let width = self.key.cells.width;
-        let height = f32::from(self.key.cells.height);
+        let height = self.image_rows;
         let left = self.key.crop.map_or(self.left, |crop| crop.left);
         let right = left.saturating_add(viewport_width).min(width);
 
@@ -442,7 +448,7 @@ impl PageSlice {
             left: f32::from(left) / f32::from(width),
             top: f32::from(self.skip) / height,
             right: f32::from(right) / f32::from(width),
-            bottom: f32::from(self.skip + self.rows) / height,
+            bottom: (f32::from(self.skip + self.rows) / height).min(1.0),
         }
     }
 
@@ -516,12 +522,14 @@ impl PageLayout {
         } else {
             grid_limit
         };
-        let height = ((f64::from(width) * rows_per_column).ceil() as u16).clamp(1, max_rows);
+        let image_rows = f64::from(width) * rows_per_column;
+        let height = (image_rows.ceil() as u16).clamp(1, max_rows);
 
         Self {
             content_top,
             display_top,
             size: Size::new(width, height),
+            image_rows: (image_rows as f32).min(f32::from(height)),
             percent,
             fit_percent,
         }

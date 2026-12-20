@@ -96,7 +96,10 @@ impl Page {
         self.glyphs[index].region
     }
 
-    pub fn nearest(&self, x: f32, y: f32) -> Option<usize> {
+    pub fn nearest(&self, cell: Region) -> Option<usize> {
+        let x = (cell.left + cell.right) / 2.0;
+        let y = (cell.top + cell.bottom) / 2.0;
+
         // Measure distance to the box, not just its baseline. A line at the
         // same height in another column should lose to the one under the mouse.
         let distance = |glyph: &Glyph| {
@@ -112,6 +115,13 @@ impl Page {
             .iter()
             .enumerate()
             .min_by(|(_, a), (_, b)| {
+                // An adjacent line can be closer to the center without touching the cell.
+                let inside_a = cell.intersects(a.region);
+                let inside_b = cell.intersects(b.region);
+                if inside_a != inside_b {
+                    return inside_b.cmp(&inside_a);
+                }
+
                 let (left, left_center) = distance(a);
                 let (right, right_center) = distance(b);
                 left.total_cmp(&right)
@@ -219,7 +229,7 @@ mod tests {
 
         assert_eq!(page.len(), 4);
         assert_eq!(page.text(page.word(1)), "Ée\u{301}");
-        assert_eq!(page.nearest(0.85, 0.05), Some(3));
+        assert_eq!(page.nearest(page.region(3)), Some(3));
         assert_eq!(page.step(1, KeyCode::Down), Some(2));
         assert_eq!(page.step(2, KeyCode::Up), Some(0));
         assert_eq!(page.step(0, KeyCode::Left), None);
