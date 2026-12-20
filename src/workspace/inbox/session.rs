@@ -518,6 +518,10 @@ impl Inbox {
     fn install_state(&mut self, state: InboxState) {
         let previous = std::mem::take(&mut self.state.follows);
         self.reconcile(state, Some(previous));
+
+        if self.retriable_edits.is_empty() {
+            self.storage_error = None;
+        }
     }
 
     // Changing visibility preserves follow identities. Only storage replies can replace them.
@@ -587,9 +591,6 @@ impl Inbox {
             .collect();
         self.state = state;
         self.view.update(&self.state);
-        if self.retriable_edits.is_empty() {
-            self.storage_error = None;
-        }
     }
 
     fn queue_refresh(&mut self, at: OffsetDateTime, scope: Refresh) {
@@ -1326,6 +1327,21 @@ mod tests {
 
         inbox.set_sources(Sources::OpenAlex);
         assert!(!inbox.status().lines.contains(&imported));
+    }
+
+    #[test]
+    fn changing_providers_keeps_retry_visible_until_inbox_storage_recovers() {
+        let mut inbox = Inbox::default();
+        inbox.apply_reply(Reply::Loaded(Err(io::Error::other("read failed"))));
+        assert!(inbox.status().retry);
+
+        inbox.filter_providers(Sources::Arxiv, Sources::Arxiv);
+        let status = inbox.status();
+        assert!(status.retry);
+        assert_eq!(status.errors, ["Inbox storage: read failed"]);
+
+        inbox.apply_reply(Reply::Loaded(Ok(InboxState::default())));
+        assert!(!inbox.status().retry);
     }
 
     #[test]
