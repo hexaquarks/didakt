@@ -166,6 +166,8 @@ impl Workspace {
         if scroll.mouse(mouse).is_some() || scroll.wheel(mouse) {
             let visible = scroll.start()..scroll.visible_end(activity.events.len());
             activity.selected = clamp_selection(activity.selected, &visible);
+            // The selection follows the viewport, so keep it visible on later resizes.
+            scroll.reveal_selection();
             activity.cancel_open();
             return true;
         }

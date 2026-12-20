@@ -254,6 +254,43 @@ fn mouse_and_keyboard_use_the_same_single_line_rows_after_scrolling() {
 }
 
 #[test]
+fn shrinking_after_wheel_and_click_keeps_the_selected_activity_visible() {
+    let mut workspace = Workspace::default();
+    workspace.show_activity();
+    let paper = paper();
+    workspace.activity.events = (0..40)
+        .map(|_| Event::paper(Action::Opened, &paper))
+        .collect();
+
+    let mut wide = Terminal::new(TestBackend::new(120, 28)).unwrap();
+    wide.draw(|frame| workspace.draw(frame)).unwrap();
+    let area = wide.backend().buffer().area;
+    let body = workspace.activity.body.get();
+    let wheel = MouseEvent {
+        column: body.left() + 2,
+        row: body.bottom() - 1,
+        kind: MouseEventKind::ScrollDown,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(wheel, area));
+    wide.draw(|frame| workspace.draw(frame)).unwrap();
+
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        ..wheel
+    };
+    assert!(workspace.handle_mouse(click, area));
+    let selected = workspace.activity.selected;
+
+    let mut short = Terminal::new(TestBackend::new(120, 18)).unwrap();
+    short.draw(|frame| workspace.draw(frame)).unwrap();
+    assert_eq!(workspace.activity.selected, selected);
+    let scroll = workspace.activity.scroll.borrow();
+    let visible = scroll.start()..scroll.visible_end(workspace.activity.events.len());
+    assert!(visible.contains(&selected));
+}
+
+#[test]
 fn returning_from_a_renamed_project_keeps_the_row_and_archiving_blocks_reentry() {
     let root = tempfile::tempdir().unwrap();
     let library = root.path().join("library");
