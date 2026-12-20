@@ -362,6 +362,15 @@ fn a_peer_removal_invalidates_an_open_browse_visit_without_a_refresh() {
     let result = workspace.activity.recorder.resolve(visit.clone());
     assert!(matches!(result.recv().unwrap(), Some(Resolution::Browse(id)) if id == paper.id));
 
+    press(&mut workspace, KeyCode::Enter);
+    wait(&mut workspace, |workspace| {
+        workspace.activity.open_error.is_some()
+    });
+    assert_eq!(workspace.activity.open_error, Some("Target unavailable"));
+    assert!(workspace.reader.is_none());
+    press(&mut workspace, KeyCode::Home);
+    assert!(workspace.activity.open_error.is_none());
+
     let peer = Activity::new(&library);
     peer.recorder.record(Event::paper(Action::Removed, &paper));
     drop(peer);
@@ -376,6 +385,84 @@ fn a_peer_removal_invalidates_an_open_browse_visit_without_a_refresh() {
     });
     assert_eq!(workspace.activity.open_error, Some("Target unavailable"));
     assert!(workspace.reader.is_none());
+}
+
+#[test]
+fn notebook_history_returns_to_activity_and_rejects_cleared_content() {
+    use crate::workspace::notebook_store;
+
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let id = ResearchStore::new(library.clone())
+        .apply_project(ProjectCommand::Create {
+            name: "Spectra".into(),
+            papers: Vec::new(),
+        })
+        .unwrap()
+        .id;
+    let path = notebook_store::path(&library, id);
+    notebook_store::save(&path, None, "Stars").unwrap();
+
+    let mut workspace = Workspace::with_profile(library, root.path().join("pdf")).unwrap();
+    workspace
+        .activity
+        .recorder
+        .document(Target::Notebook(id), "Spectra", None, "Stars");
+    workspace.show_activity();
+    wait(&mut workspace, |workspace| {
+        workspace.notebook_target(id).is_some() && !workspace.activity.events.is_empty()
+    });
+
+    press(&mut workspace, KeyCode::Enter);
+    wait(&mut workspace, |workspace| {
+        workspace.destination == Destination::ProjectNotebook(id)
+    });
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.activity_screen());
+
+    notebook_store::save(&path, Some("Stars"), "").unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    wait(&mut workspace, |workspace| {
+        workspace.activity.open_error.is_some()
+    });
+    assert_eq!(workspace.activity.open_error, Some("Target unavailable"));
+    assert!(workspace.activity_screen());
+}
+
+#[test]
+fn enter_opens_the_saved_edition_and_escape_returns_to_the_same_event() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let cache = root.path().join("pdf");
+    fs::create_dir(&cache).unwrap();
+    fs::write(
+        cache.join("2501.01234v3.pdf"),
+        include_bytes!("../../../tests/fixtures/physical-pages.pdf"),
+    )
+    .unwrap();
+
+    let mut workspace = Workspace::with_profile(library.clone(), cache).unwrap();
+    let paper = paper();
+    Library::new(library)
+        .save(paper.clone(), ReadingPosition::default())
+        .unwrap();
+
+    let saved = Event::paper(Action::Saved, &paper);
+    let event_id = saved.id;
+    workspace.activity.recorder.record(saved);
+    workspace.show_activity();
+    wait(&mut workspace, |workspace| {
+        workspace.activity.selected_id() == Some(event_id)
+    });
+
+    press(&mut workspace, KeyCode::Enter);
+    wait(&mut workspace, |workspace| workspace.reader.is_some());
+    assert_eq!(workspace.reader.as_ref().unwrap().paper.id, paper.id);
+
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.activity_screen());
+    assert_eq!(workspace.activity.selected_id(), Some(event_id));
+    assert!(workspace.focus.get() == Focus::Content);
 }
 
 #[test]

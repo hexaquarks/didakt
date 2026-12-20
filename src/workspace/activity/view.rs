@@ -195,25 +195,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn short_and_long_actions_keep_titles_aligned() {
-        let paper = super::super::tests::paper();
-        let mut event = Event::paper(Action::Saved, &paper);
+    fn every_action_keeps_its_icon_and_title_aligned() {
+        let actions = [
+            (Action::Opened, "Opened"),
+            (Action::Saved, "Saved"),
+            (Action::Removed, "Removed"),
+            (Action::CreatedNote, "Wrote note"),
+            (Action::EditedNote, "Edited note"),
+            (Action::ClearedNote, "Cleared note"),
+            (Action::Queued, "Queued"),
+            (Action::Dequeued, "Dequeued"),
+            (Action::Finished, "Finished"),
+            (Action::RestoredQueue, "Restored to queue"),
+            (Action::CreatedProject, "Created project"),
+            (Action::RenamedProject, "Renamed project"),
+            (Action::ArchivedProject, "Archived project"),
+            (Action::RestoredProject, "Restored project"),
+            (Action::AddedToProject, "Added to"),
+            (Action::RemovedFromProject, "Removed from"),
+            (Action::CreatedNotebook, "Wrote notebook"),
+            (Action::EditedNotebook, "Edited notebook"),
+            (Action::ClearedNotebook, "Cleared notebook"),
+            (Action::Starred, "Favorited"),
+            (Action::Unstarred, "Unfavorited"),
+        ];
+        let mut event = Event::paper(Action::Saved, &super::super::tests::paper());
         event.label = "Atlas".into();
 
         for width in [28, 48, 96] {
-            event.action = Action::Saved;
-            let saved = event.line(width);
-            event.action = Action::RestoredQueue;
-            let restored = event.line(width);
+            let mut title_column = None;
+            for (action, expected) in actions {
+                event.action = action;
+                let (icon, verb) = action.presentation();
+                assert_eq!(Span::raw(icon).width(), 1);
+                assert_eq!(verb, expected);
 
-            assert_eq!(saved.width(), width);
-            assert_eq!(restored.width(), width);
-            let title_column = |line: Line| {
+                let line = event.line(width);
+                assert_eq!(line.width(), width);
                 let text = line.to_string();
                 let (prefix, _) = text.split_once("Atlas").unwrap();
-                Span::raw(prefix).width()
-            };
-            assert_eq!(title_column(saved), title_column(restored));
+                let column = Span::raw(prefix).width();
+                assert_eq!(column, *title_column.get_or_insert(column));
+            }
         }
+
+        let narrow = event.line(14);
+        assert_eq!(narrow.width(), 14);
+        assert!(!narrow.to_string().contains(':'));
+    }
+
+    #[test]
+    fn storage_errors_replace_the_empty_message_and_clear_on_recovery() {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 16)).unwrap();
+        let mut render = |activity: &Activity| {
+            terminal
+                .draw(|frame| activity.draw(frame, frame.area(), true))
+                .unwrap();
+            terminal.backend().to_string()
+        };
+
+        let mut activity = Activity::default();
+        assert!(render(&activity).contains("No activity yet"));
+
+        activity.error = Some("Could not read or save activity");
+        let failed = render(&activity);
+        assert!(failed.contains("Could not read or save activity"));
+        assert!(!failed.contains("No activity yet"));
+
+        activity.error = None;
+        let recovered = render(&activity);
+        assert!(recovered.contains("No activity yet"));
+        assert!(recovered.contains("UTC"));
     }
 }
