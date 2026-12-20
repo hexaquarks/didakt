@@ -46,6 +46,7 @@ struct PageLayout {
     image_rows: f32,
     percent: u16,
     fit_percent: u16,
+    at_grid_limit: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -311,6 +312,11 @@ impl DocumentLayout {
     pub(super) fn step_zoom(&self, page: usize, increase: bool) -> Zoom {
         let page = self.page(page);
 
+        // A tall page can reach the grid limit below the scale used on other pages.
+        if increase && page.at_grid_limit {
+            return self.zoom;
+        }
+
         // Fit page and raster limits can land between steps. Snap in the
         // direction of travel so the next steps always include 100%.
         if increase {
@@ -538,6 +544,7 @@ impl PageLayout {
             image_rows: (image_rows as f32).min(f32::from(height)),
             percent,
             fit_percent,
+            at_grid_limit: width == max_width,
         }
     }
 }

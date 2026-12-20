@@ -422,6 +422,44 @@ fn zoom_steps_return_to_fit_width_from_an_uneven_page_fit() {
 }
 
 #[test]
+fn zoom_in_at_the_grid_limit_preserves_the_scale_on_other_pages() {
+    use crate::pdf::PageDimensions;
+
+    let cell = FontSize::new(10, 20);
+    let pages = [
+        PageDimensions {
+            height_over_width: 0.5,
+        },
+        PageDimensions {
+            height_over_width: 4.0,
+        },
+    ];
+    let requested = Zoom::Percent(290);
+    let area = Size::new(100, 25);
+    let layout = DocumentLayout::new(area, cell, &pages, requested, false);
+
+    assert_eq!(layout.zoom_percent(1), 290);
+    assert!(layout.zoom_percent(2) < layout.zoom_percent(1));
+    assert!(layout.step_zoom(2, true) == requested);
+
+    let mut graphics = PageGraphics::for_test();
+    graphics.layout = Some(layout);
+    assert!(graphics.can_zoom(1, true));
+    assert!(!graphics.can_zoom(2, true));
+    assert!(graphics.can_zoom(2, false));
+
+    let wide = Size::new(135, 25);
+    graphics.layout = Some(DocumentLayout::new(
+        wide,
+        cell,
+        &pages,
+        Zoom::Percent(220),
+        false,
+    ));
+    assert!(!graphics.can_zoom(1, true));
+}
+
+#[test]
 fn zoom_out_uses_the_visible_scale_and_never_enlarges_a_landscape_page() {
     use crate::pdf::PageDimensions;
 
