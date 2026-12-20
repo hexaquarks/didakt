@@ -182,7 +182,7 @@ fn discovery_opens_pdf_graphics_and_restores_the_selected_result() {
     press(&mut workspace, KeyCode::Esc);
     assert!(wait_for_pdf(&mut workspace).contains("Page 2 / 2"));
 
-    for key in ['v', 'p'] {
+    for key in ['v', 'p', 'p'] {
         press(&mut workspace, KeyCode::Char(key));
         let frame = render(&workspace);
         assert!(frame.contains(IMAGE_CELL));
@@ -191,6 +191,8 @@ fn discovery_opens_pdf_graphics_and_restores_the_selected_result() {
         assert!(!frame.contains("Cached PDF"));
     }
 
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.active_document().is_some());
     press(&mut workspace, KeyCode::Esc);
     let results = render(&workspace);
     assert!(!results.contains(IMAGE_CELL));
@@ -309,6 +311,313 @@ fn finishing_a_reader_swipe_keeps_the_full_wheel_distance_for_the_next_input() {
     assert!(workspace.finish_reader_scroll());
     assert!(!workspace.finish_reader_scroll());
     assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 3);
+}
+
+fn toolbar_control(workspace: &Workspace, key: KeyCode) -> Option<Position> {
+    let reader = workspace.reader.as_ref().unwrap();
+    let pane = workspace
+        .workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT))
+        .paper;
+    pane.positions()
+        .find(|&point| reader.toolbar_key(point) == Some(key))
+}
+
+fn click_toolbar(workspace: &mut Workspace, key: KeyCode) {
+    let point = toolbar_control(workspace, key).expect("enabled toolbar control");
+    mouse(
+        workspace,
+        point,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+}
+
+fn reader_symbol(workspace: &Workspace, symbol: &str) -> Position {
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    buffer
+        .area
+        .positions()
+        .find(|&point| buffer[point].symbol() == symbol)
+        .unwrap()
+}
+
+#[test]
+fn pages_click_moves_the_backdrop_and_leaves_the_heading_plain() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+    let inner = super::view::pane_content(layout.paper);
+    let pdf = workspace.pdf_content(inner);
+    let center = (inner.x + pdf.x - 2) / 2;
+    let heading = Position::new(center, inner.y);
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[heading].symbol(), "g");
+    let title_style = buffer[heading].style();
+
+    let second = inner
+        .rows()
+        .find_map(|row| {
+            let point = Position::new(center, row.y);
+            (buffer[point].symbol() == "2").then_some(point)
+        })
+        .expect("second thumbnail label");
+    let click = Position::new(center, second.y - 1);
+    mouse(
+        &mut workspace,
+        click,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    wait_for_frame(&mut workspace, |frame| frame.contains("Page 2 / 2"));
+
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[heading].style(), title_style);
+    assert_eq!(buffer[second].fg, crate::theme::ACCENT);
+    assert_ne!(buffer[second].bg, buffer[heading].bg);
+    for x in [inner.x, pdf.x - 3] {
+        assert_eq!(buffer[(x, click.y)].bg, buffer[second].bg);
+    }
+
+    let footer = inner.bottom() - 1;
+    assert!(
+        inner
+            .rows()
+            .all(|row| buffer[(center, row.y)].symbol() != "─")
+    );
+    let at_footer = Position::new(center, footer);
+    assert!(super::view::status_command(&mut layout, &workspace, at_footer).is_none());
+}
+
+#[test]
+fn pages_wheel_detaches_until_reader_navigation() {
+    let pdf = include_bytes!("../../tests/fixtures/notebook-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    press(&mut workspace, KeyCode::Char('p'));
+    let collapsed = reader_symbol(&workspace, "»");
+    let click = MouseEventKind::Down(MouseButton::Left);
+    mouse(&mut workspace, collapsed, click, KeyModifiers::NONE);
+    let expanded = reader_symbol(&workspace, "«");
+    let anchor = workspace.active_document().unwrap().2;
+
+    for _ in 0..12 {
+        mouse(
+            &mut workspace,
+            expanded,
+            MouseEventKind::ScrollDown,
+            KeyModifiers::NONE,
+        );
+    }
+    let last = Position::new(expanded.x - 6, expanded.y + 3);
+    for _ in 0..3 {
+        workspace.poll();
+        render(&workspace);
+        assert_eq!(workspace.active_document().unwrap().2, anchor);
+    }
+
+    mouse(&mut workspace, last, click, KeyModifiers::NONE);
+    assert_eq!(workspace.active_document().unwrap().2.page, 12);
+    press(&mut workspace, KeyCode::Down);
+    assert_eq!(workspace.active_document().unwrap().2.page, 12);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Page 12 / 12"));
+
+    for _ in 0..12 {
+        mouse(
+            &mut workspace,
+            expanded,
+            MouseEventKind::ScrollUp,
+            KeyModifiers::NONE,
+        );
+    }
+    render(&workspace);
+    press(&mut workspace, KeyCode::Up);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Page 11 / 12"));
+    mouse(&mut workspace, last, click, KeyModifiers::NONE);
+    assert!(workspace.active_document().unwrap().2.page >= 11);
+}
+
+#[test]
+fn pages_ignore_late_scrollbar_release_after_navigation_or_focus_loss() {
+    let pdf = include_bytes!("../../tests/fixtures/notebook-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+    let thumb = reader_symbol(&workspace, "▐");
+    let grab = MouseEventKind::Down(MouseButton::Left);
+    let release = MouseEventKind::Up(MouseButton::Left);
+    let bottom = Position::new(thumb.x, HEIGHT - 1);
+
+    mouse(&mut workspace, thumb, grab, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Down);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Page 2 / 12"));
+    let after_turn = reader_symbol(&workspace, "▐");
+    mouse(&mut workspace, bottom, release, KeyModifiers::NONE);
+    assert_eq!(reader_symbol(&workspace, "▐"), after_turn);
+
+    mouse(&mut workspace, after_turn, grab, KeyModifiers::NONE);
+    workspace.cancel_pending_input();
+    mouse(&mut workspace, bottom, release, KeyModifiers::NONE);
+    assert_eq!(reader_symbol(&workspace, "▐"), after_turn);
+}
+
+#[test]
+fn pages_divider_ignores_clicks_until_the_document_is_ready() {
+    for visible in [true, false] {
+        let (_profile, mut workspace, _) = open_graphics_fixture();
+        wait_for_pdf(&mut workspace);
+        workspace.pane_sizes.pages_visible = visible;
+        let symbol = if visible { "«" } else { "»" };
+        let divider = reader_symbol(&workspace, symbol);
+
+        let reader = workspace.reader.as_mut().unwrap();
+        let document = reader.document().unwrap().clone();
+        reader.finish_open(
+            Err(std::io::Error::other("Unavailable PDF")),
+            ReadingPosition::default(),
+        );
+
+        let click_missing_divider = |workspace: &mut Workspace| {
+            assert!(!render(workspace).contains(symbol));
+            mouse(
+                workspace,
+                divider,
+                MouseEventKind::Down(MouseButton::Left),
+                KeyModifiers::NONE,
+            );
+            assert_eq!(workspace.pane_sizes.pages_visible, visible);
+        };
+
+        click_missing_divider(&mut workspace);
+        workspace.reader.as_mut().unwrap().begin_retry();
+        click_missing_divider(&mut workspace);
+
+        let reader = workspace.reader.as_mut().unwrap();
+        reader.finish_open(Ok(document), ReadingPosition::default());
+        assert_eq!(reader_symbol(&workspace, symbol), divider);
+    }
+}
+
+#[test]
+fn pages_toggle_preserves_the_preference_when_the_strip_cannot_fit() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    let mut narrow = Terminal::new(TestBackend::new(28, 18)).unwrap();
+    let toggle = KeyCode::Char('p');
+
+    for visible in [true, false] {
+        narrow.draw(|frame| workspace.draw(frame)).unwrap();
+        let reader = workspace.reader.as_ref().unwrap();
+        let area = narrow.backend().buffer().area;
+        let toggle_enabled = area
+            .positions()
+            .any(|point| reader.toolbar_key(point) == Some(toggle));
+        assert!(!toggle_enabled);
+
+        press(&mut workspace, toggle);
+        assert_eq!(workspace.pane_sizes.pages_visible, visible);
+
+        let restored = render(&workspace);
+        assert!(restored.contains(if visible { '«' } else { '»' }));
+        press(&mut workspace, toggle);
+    }
+}
+
+#[test]
+fn pages_controls_navigate_immediately_and_persist_visibility() {
+    let (profile, mut workspace, _) = open_graphics_fixture();
+    assert!(wait_for_pdf(&mut workspace).contains('«'));
+
+    click_toolbar(&mut workspace, KeyCode::Char('p'));
+    assert!(render(&workspace).contains('»'));
+    click_toolbar(&mut workspace, KeyCode::Char('p'));
+    assert!(render(&workspace).contains('«'));
+
+    for (key, page) in [
+        (KeyCode::Up, 1),
+        (KeyCode::Char('j'), 2),
+        (KeyCode::Down, 2),
+        (KeyCode::Char('k'), 1),
+        (KeyCode::Down, 2),
+        (KeyCode::Up, 1),
+    ] {
+        press(&mut workspace, key);
+        assert_eq!(workspace.active_document().unwrap().2.page, page);
+    }
+
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Down);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Page 2 / 2"));
+
+    let divider = reader_symbol(&workspace, "«");
+    let first_page = Position::new(divider.x - 6, divider.y - 4);
+    let click = MouseEventKind::Down(MouseButton::Left);
+    mouse(&mut workspace, first_page, click, KeyModifiers::NONE);
+    assert_eq!(workspace.active_document().unwrap().2.page, 1);
+
+    mouse(&mut workspace, divider, click, KeyModifiers::NONE);
+    assert!(render(&workspace).contains('»'));
+    workspace.reset_pane_sizes();
+    drop(workspace);
+
+    let restored =
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf"))
+            .unwrap();
+    assert!(!restored.pane_sizes.pages_visible);
+}
+
+#[test]
+fn pages_leave_find_input_with_the_reader_across_papers() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Char('/'));
+    for letter in "pjk".chars() {
+        press(&mut workspace, KeyCode::Char(letter));
+    }
+    assert!(render(&workspace).contains("Find pjk"));
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.active_document().is_none());
+
+    let other_id = PaperId::new("2501.02345", NonZeroU32::MIN);
+    let path = profile.path().join("pdf").join(format!("{other_id}.pdf"));
+    fs::write(
+        path,
+        include_bytes!("../../tests/fixtures/notebook-pages.pdf"),
+    )
+    .unwrap();
+    open_discovery_result(&mut workspace, test_paper(other_id));
+    let second = wait_for_frame(&mut workspace, |frame| frame.contains("Page 1 / 12"));
+    assert!(second.contains('«'));
+}
+
+#[test]
+fn pages_preserve_the_zoomed_scroll_anchor_across_reflow() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('+'));
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Down);
+    let anchor = workspace.active_document().unwrap().2;
+    assert!(anchor.pdf_scroll_row > 0);
+
+    for width in [58, WIDTH, 48, WIDTH] {
+        press(&mut workspace, KeyCode::Char('p'));
+        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert_eq!(workspace.active_document().unwrap().2, anchor);
+    }
 }
 
 #[test]
@@ -500,7 +809,8 @@ fn render(workspace: &Workspace) -> String {
 fn raster_cells(workspace: &Workspace) -> Vec<Cell> {
     let layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
     // The fixture reader has one title row and one page-controls row above the raster.
-    let pdf = super::view::below_header(super::view::pane_content(layout.paper), 2);
+    let content = workspace.pdf_content(super::view::pane_content(layout.paper));
+    let pdf = super::view::below_header(content, 2);
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();

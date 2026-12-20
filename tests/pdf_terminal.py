@@ -127,7 +127,10 @@ def with_offline_browse(source):
 
 
 def create_profile(directory, page=1, source="graphics-pages.pdf", scroll_row=0):
-    (directory / "library").mkdir(parents=True)
+    # Seam offsets, image coordinates and raster counts use the full PDF viewport.
+    workspace = directory / "library" / "workspace"
+    workspace.mkdir(parents=True)
+    (workspace / "pane-sizes.json").write_text(json.dumps({"pages_visible": False}))
     (directory / "pdf").mkdir()
     record = directory / "library" / f"{PAPER_ID}.json"
     record.write_text(json.dumps({
@@ -340,6 +343,56 @@ def test_missing_mutool_offers_retry(binary, profile):
             failure = terminal.wait(lambda data: b"Retry" in data and FRAME_END in data)
             assert b"mutool" in failure
             terminal.quit()
+
+
+def test_retry_restores_visible_page_thumbnails(binary, profile):
+    create_profile(profile, source="pixel-smoke.pdf")
+    (profile / "library/workspace/pane-sizes.json").unlink()
+    shim = profile / "shim"
+    shim.mkdir()
+    failed = shim / "second-thumbnail"
+    restored = shim / "restored"
+
+    # Thumbnail requests use square bounds. Wait for the second one so the
+    # first failure has reached the cache before Retry becomes possible.
+    wrap_mutool(
+        shim,
+        f'if [ -f {shlex.quote(str(restored))} ]; then exec "$mutool" "$@"; fi\n'
+        'for argument in "$@"; do\n'
+        '  case "$previous" in\n'
+        '    -w) width=$argument ;;\n'
+        '    -h) height=$argument ;;\n'
+        '  esac\n'
+        '  previous=$argument\n'
+        'done\n'
+        'if [ "$page" = 2 ] && [ -n "$width" ] && [ "$width" = "$height" ]; then\n'
+        f'  touch {shlex.quote(str(failed))}\n'
+        'fi\n'
+        'exit 29\n',
+    )
+
+    def reader_and_thumbnails(data):
+        thumbnails = set()
+        reader = False
+        for header, _ in graphics(data):
+            if int(header[b"c"]) >= MIN_READER_COLUMNS:
+                reader = True
+            else:
+                thumbnails.add(header[b"i"])
+
+        return reader and len(thumbnails) == 2
+
+    with launch(binary, profile, rows=28, columns=120, shim=shim) as terminal:
+        terminal.wait(lambda data: b"Retry" in data and FRAME_END in data)
+        deadline = time.monotonic() + TIMEOUT
+        while not failed.exists():
+            assert time.monotonic() < deadline, "Second thumbnail never requested"
+            time.sleep(0.01)
+
+        restored.touch()
+        terminal.send(b"r")
+        terminal.wait(reader_and_thumbnails)
+        terminal.quit()
 
 
 def test_retry(binary, profile):
@@ -1455,6 +1508,7 @@ if __name__ == "__main__":
         )
         tests = (
             test_retry,
+            test_retry_restores_visible_page_thumbnails,
             test_missing_mutool_offers_retry,
             test_resume,
             test_zoom_pan_and_resume_use_the_same_physical_page,

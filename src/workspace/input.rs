@@ -256,6 +256,14 @@ impl Workspace {
         if self.focus.get() == Focus::Content
             && self.browse.is_none()
             && !self.overlay_open()
+            && self.pages_key(key)
+        {
+            return ControlFlow::Continue(());
+        }
+
+        if self.focus.get() == Focus::Content
+            && self.browse.is_none()
+            && !self.overlay_open()
             && let Some(reader) = &mut self.reader
             && reader.document().is_some()
             && reader.search_key(key, self.graphics.get_mut())
@@ -549,6 +557,11 @@ impl Workspace {
         self.inbox.view.cancel_drag();
         self.assistant.cancel_list_drag();
         self.notebook.cancel_drag();
+
+        if let Some(reader) = &mut self.reader {
+            reader.pages.get_mut().cancel_drag();
+        }
+
         if let Some(help) = &mut self.shortcuts {
             help.cancel_drag();
         }
@@ -568,6 +581,10 @@ impl Workspace {
             && !self.overlay_open()
             && self.screen.get() == screen
             && self.reader_pane.get().contains(point)
+            && !self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.pages.borrow().contains(point))
     }
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
@@ -667,6 +684,15 @@ impl Workspace {
         if self.browse.is_some() && is_wheel(mouse) && self.pane_drag.is_none() {
             return self.screen.get() == screen
                 && (self.sidebar.wheel(mouse) || self.handle_discovery_mouse(mouse, screen));
+        }
+
+        if self.browse.is_none()
+            && self.screen.get() == screen
+            && !self.reader_pane.get().is_empty()
+            && self.pane_drag.is_none()
+            && self.pages_mouse(mouse)
+        {
+            return true;
         }
 
         let filter_focused = self.library_field_has_focus();
@@ -1047,7 +1073,9 @@ impl Workspace {
                     return;
                 };
 
+                reader.pages.borrow_mut().focused = false;
                 match reader.toolbar_key(point) {
+                    Some(KeyCode::Char('p')) => self.toggle_pages(),
                     Some(KeyCode::Esc) => self.return_from_paper(),
                     Some(key) => self.handle_content_key(key),
                     None => {

@@ -44,8 +44,9 @@ fn queue_shortcut_does_not_capture_text_in_chat_notes_or_notebook() {
     let mut workspace = profile.workspace();
     open(&mut workspace, paper);
     wait_for(&mut workspace, |workspace| {
-        screen(workspace).contains("o  Open queue")
+        screen_at(workspace, 160, 28).contains("o  Open queue")
     });
+    press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Tab);
     type_text(&mut workspace, "look");
     assert!(screen(&workspace).contains("look"));
@@ -53,7 +54,7 @@ fn queue_shortcut_does_not_capture_text_in_chat_notes_or_notebook() {
     toggle_notes(&mut workspace);
     type_text(&mut workspace, "notes");
     assert!(screen(&workspace).contains("notes"));
-    assert!(screen(&workspace).contains("o  Open queue"));
+    assert!(screen_at(&workspace, 160, 28).contains("o  Open queue"));
 
     let mut notebook = profile.workspace();
     open_notebook(&mut notebook);
@@ -156,6 +157,9 @@ fn paper_identity_keeps_project_removal_feedback_out_of_the_remaining_reader() {
     wait_for_document(&mut workspace, &first.id);
     prefix(&mut workspace, 'p');
 
+    // Give the reader its full width to show the long paper ID beside the controls.
+    wait_for_text(&mut workspace, "Pages");
+    press(&mut workspace, KeyCode::Char('p'));
     for (width, height) in [(141, 35), (58, 18)] {
         let reader = screen_at(&workspace, width, height);
         assert!(reader.contains("0601001v1"), "{reader}");
@@ -862,6 +866,7 @@ fn reader_actions_follow_the_clicked_pane_and_preserve_editor_keys() {
         wait_for_text(&mut workspace, "Page 1 / 3");
 
         press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Tab);
         type_text(&mut workspace, "a draft");
         press_control(&mut workspace, 'g');
         assert!(screen(&workspace).contains("Add to queue"));
@@ -999,7 +1004,7 @@ fn first_note_membership_retry_preserves_the_sidecar_and_a_competing_save() {
     assert!(screen(&workspace).contains("Retry adding paper to library"));
     press(&mut workspace, KeyCode::Enter);
     wait_for(&mut workspace, |workspace| {
-        let view = screen(workspace);
+        let view = screen_at(workspace, 160, 28);
         view.lines()
             .any(|line| line.contains("astro-ph/0601001v1") && line.contains("Bookmarked"))
             && !view.contains("Note saved locally")

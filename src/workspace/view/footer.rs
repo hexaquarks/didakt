@@ -954,8 +954,14 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
 
 fn workspace_feedback(workspace: &Workspace, footer: &mut PaneFooter) {
     if workspace.dashboard.pane_save_failed {
-        footer.notice("Could not save pane sizes", true);
+        let message = "Could not save pane sizes";
+        if workspace.reader.is_none() || message.len() <= footer.width {
+            footer.notice(message, true);
+        } else {
+            footer.notice("Layout unsaved", true);
+        }
     }
+
     if workspace.notebook.appended.is_some() {
         footer.shortcut(
             StatusCommand::OpenNotebook,
@@ -1004,7 +1010,7 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         layout.footer = retry;
     }
 
-    let pdf = footer_content(pane_content(layout.paper));
+    let pdf = footer_content(workspace.pdf_content(pane_content(layout.paper)));
     let side = footer_content(pane_content(layout.chat));
     if pdf.is_empty() && side.is_empty() {
         return;

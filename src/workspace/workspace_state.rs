@@ -8,11 +8,24 @@ use tempfile::NamedTempFile;
 
 const SAVE_DELAY: Duration = Duration::from_millis(250);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
 pub(super) struct PaneSizes {
+    pub(super) pages_visible: bool,
     pub(super) sidebar: Option<u16>,
     pub(super) chat: Option<u16>,
     pub(super) upper: Option<u16>,
+}
+
+impl Default for PaneSizes {
+    fn default() -> Self {
+        Self {
+            pages_visible: true,
+            sidebar: None,
+            chat: None,
+            upper: None,
+        }
+    }
 }
 
 impl PaneSizes {
@@ -92,6 +105,13 @@ impl<T: Clone + PartialEq> WorkspaceSave<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_open_when_only_pane_widths_have_been_saved() {
+        let sizes: PaneSizes = serde_json::from_str(r#"{"sidebar":34}"#).unwrap();
+        assert_eq!(sizes.sidebar, Some(34));
+        assert!(sizes.pages_visible);
+    }
 
     #[test]
     fn only_the_last_changed_size_in_a_burst_becomes_due() {

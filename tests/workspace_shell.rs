@@ -659,7 +659,7 @@ fn shutdown_retries_the_latest_divider_after_a_temporary_save_failure() {
     prefix(&mut workspace, 'r');
     prefix(&mut workspace, 'L');
     wait_for_worker(&mut workspace, |workspace| {
-        text(&draw(workspace, COLUMNS, ROWS)).contains("Could not save pane sizes")
+        text(&draw(workspace, COLUMNS, ROWS)).contains("Layout unsaved")
     });
 
     std::fs::remove_file(blocker).unwrap();
@@ -739,8 +739,9 @@ fn assert_readable_paper(screen: &Buffer) {
 
     // The fixture's white page margin extends through every rendered PDF row.
     let white = ratatui::style::Color::Rgb(255, 255, 255);
+    let raster_column = label_location(screen, "«").0 + 1;
     let raster_rows = (1..upper_pane_height(screen))
-        .filter(|&row| screen[(1, row)].bg == white)
+        .filter(|&row| screen[(raster_column, row)].bg == white)
         .count();
     assert!(raster_rows >= 3, "only {raster_rows} rendered PDF rows");
 }
@@ -1172,8 +1173,9 @@ fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
     });
 
     let screen = draw(&workspace, COLUMNS, ROWS);
+    let divider = label_location(&screen, "«").0;
     let paper_row = |row| {
-        (SIDEBAR_WIDTH + 1..CHAT_LEFT - 1)
+        (divider + 1..CHAT_LEFT - 1)
             .map(|column| screen[(column, row)].symbol())
             .collect::<String>()
     };
@@ -1269,29 +1271,46 @@ fn local_shortcuts_align_with_one_inset_rule_in_the_reader_and_help() {
 
     for (width, height) in [(COLUMNS, ROWS), (COMPACT_COLUMNS, 18)] {
         let reader = draw(&workspace, width, height);
-        assert_shortcut_rule(&reader, "Esc  Back");
+        let inset = if width == COLUMNS {
+            0
+        } else {
+            theme::PANEL_PADDING
+        };
+        assert_shortcut_rule(&reader, "Esc  Back", inset);
 
         prefix(&mut workspace, '?');
         let help = draw(&workspace, width, height);
-        assert_shortcut_rule(&help, "/  Search");
+        assert_shortcut_rule(&help, "/  Search", theme::PANEL_PADDING);
 
         press(&mut workspace, KeyCode::Esc);
     }
 }
 
-fn assert_shortcut_rule(screen: &Buffer, label: &str) {
-    let (key, row) = label_location(screen, label);
+fn assert_shortcut_rule(screen: &Buffer, label: &str, inset: u16) {
+    // Back also appears above the PDF. Check the footer nearest the bottom.
+    let screenshot = text(screen);
+    let (key, row) = screenshot
+        .lines()
+        .enumerate()
+        .filter_map(|(row, line)| {
+            let byte = line.find(label)?;
+            Some((line[..byte].chars().count() as u16, row as u16))
+        })
+        .last()
+        .expect("footer shortcut");
     let left = key - 1;
-    let border = left - theme::PANEL_PADDING - 1;
+    let border = left - inset - 1;
     assert_eq!(screen[(border, row)].symbol(), "│");
 
     let right = (key..screen.area.right())
         .find(|&column| screen[(column, row)].symbol() == "│")
         .expect("right border of shortcut row");
-    let end = right - theme::PANEL_PADDING;
+    let end = right - inset;
 
-    assert_eq!(screen[(left - 1, row - 1)].symbol(), " ");
-    assert_eq!(screen[(end, row - 1)].symbol(), " ");
+    if inset > 0 {
+        assert_eq!(screen[(left - 1, row - 1)].symbol(), " ");
+        assert_eq!(screen[(end, row - 1)].symbol(), " ");
+    }
     for column in left..end {
         let cell = &screen[(column, row - 1)];
         assert_eq!(cell.symbol(), "─");
@@ -1309,12 +1328,28 @@ fn roomy_reader_separates_the_title_controls_and_raster() {
     let white = ratatui::style::Color::Rgb(255, 255, 255);
 
     for (width, height) in [(COLUMNS, ROWS), (COMPACT_COLUMNS, 32)] {
-        let paper_left = if width == COLUMNS { SIDEBAR_WIDTH } else { 0 };
-        let raster_column = paper_left + 1;
+        let reader = draw(&workspace, width, height);
+        let raster_column = label_location(&reader, "«").0 + 1;
+        let thumbnail_column = label_location(&reader, "Pages").0 + 2;
+        let left_inset = if width == COLUMNS {
+            SIDEBAR_WIDTH + 1
+        } else {
+            1
+        };
+
+        // Compare the rendered page to its inset, including the selected backdrop.
+        let has_pixels = |screen: &Buffer, row| {
+            screen[(thumbnail_column, row)].bg != screen[(left_inset, row)].bg
+        };
+        let first_label = (1..height)
+            .find(|&row| reader[(thumbnail_column, row)].symbol() == "1")
+            .expect("first thumbnail label");
 
         wait_for_worker(&mut workspace, |workspace| {
             let screen = draw(workspace, width, height);
             (1..height).any(|row| screen[(raster_column, row)].bg == white)
+                && (1..first_label).any(|row| has_pixels(&screen, row))
+                && has_pixels(&screen, first_label + 2)
         });
 
         let screen = draw(&workspace, width, height);
@@ -1326,6 +1361,14 @@ fn roomy_reader_separates_the_title_controls_and_raster() {
 
         assert_eq!(controls_row, title_row + 2);
         assert_eq!(first_pdf_row, controls_row + 2);
+
+        let first_thumbnail_row = (1..height)
+            .find(|&row| has_pixels(&screen, row))
+            .expect("first thumbnail has rendered");
+        assert_eq!(first_thumbnail_row, first_pdf_row);
+
+        // The landscape page starts directly after its one-row top inset.
+        assert!(has_pixels(&screen, first_label + 2));
     }
 }
 

@@ -25,6 +25,7 @@ use super::pdf_loading::{PdfLoading, Surface};
 use super::sidebar::Destination;
 use super::view::draw_empty_state;
 
+mod pages;
 mod search;
 
 const MIN_COMPACT_PDF_ROWS: u16 = 3;
@@ -51,6 +52,7 @@ pub(super) struct Reader {
     pub(super) opened_at: Option<time::OffsetDateTime>,
     state: LoadState,
     purpose: ReaderPurpose,
+    pub(super) pages: RefCell<pages::Pages>,
     toolbar_keys: RefCell<Vec<(Rect, KeyCode)>>,
 }
 
@@ -68,6 +70,7 @@ enum LoadState {
 pub(super) enum Action {
     Save,
     Retry,
+    RetryGraphics,
 }
 
 impl Reader {
@@ -76,6 +79,7 @@ impl Reader {
             paper,
             search: RefCell::default(),
             search_field: None,
+            pages: RefCell::default(),
             toolbar_keys: RefCell::default(),
             state: LoadState::Loading { downloading: false },
             purpose: ReaderPurpose::Reading,
@@ -190,7 +194,7 @@ impl Reader {
             KeyCode::Char('[') => graphics.pan(previous.page, false),
             KeyCode::Char(']') => graphics.pan(previous.page, true),
             KeyCode::Char('s') => return Some(Action::Save),
-            KeyCode::Char('r') => graphics.retry(),
+            KeyCode::Char('r') => return Some(Action::RetryGraphics),
             KeyCode::Left | KeyCode::PageUp | KeyCode::Char('h') if previous.page > 1 => {
                 self.turn_to_page(previous.page - 1, graphics);
             }
@@ -258,10 +262,10 @@ impl Reader {
         dashboard: &Dashboard,
         graphics: &mut PageGraphics,
         loading: &PdfLoading,
-    ) {
+    ) -> u16 {
         self.toolbar_keys.borrow_mut().clear();
         if area.is_empty() {
-            return;
+            return area.y;
         }
 
         // Shrink the gutters in very narrow panes so the heading still has a cell.
@@ -338,6 +342,8 @@ impl Reader {
         };
 
         self.draw_controls(frame, details, dashboard, graphics, status);
+
+        body.y + notice_rows
     }
 
     fn draw_controls(
@@ -380,7 +386,18 @@ impl Reader {
             .then_some(("Retry", Some(KeyCode::Char('r'))));
         let back = matches!(self.purpose, ReaderPurpose::Pinned(_))
             .then_some(("Back", Some(KeyCode::Esc)));
-        let controls = [retry, back, save];
+        let pages = self
+            .pages
+            .borrow()
+            .can_toggle()
+            .then_some(("Pages", Some(KeyCode::Char('p'))));
+        // Lay out Pages before the optional Saved icon, but preserve the
+        // Bookmark action when the row cannot fit both controls.
+        let controls = if save == Some((BOOKMARKED, None)) {
+            [retry, back, pages, save]
+        } else {
+            [retry, back, save, pages]
+        };
 
         let context = Span::styled(
             format!("  {}", self.paper.id),
