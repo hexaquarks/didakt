@@ -1,13 +1,12 @@
-use std::{collections::HashSet, fmt};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt,
+};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::paper::PaperId;
-use crate::project_questions::{ProjectQuestion, QuestionState};
-use crate::workspace::questions::{QuestionMutation, QuestionTarget};
-use std::io;
-use time::OffsetDateTime;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(transparent)]
@@ -25,8 +24,9 @@ pub struct Project {
     name: String,
     archived: bool,
     papers: Vec<PaperId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    questions: Vec<ProjectQuestion>,
+    // Preserve unrecognized project data when rewriting the shared research file.
+    #[serde(flatten)]
+    extra_fields: BTreeMap<String, serde_json::Value>,
 }
 
 impl Project {
@@ -40,17 +40,6 @@ impl Project {
 
     pub fn is_archived(&self) -> bool {
         self.archived
-    }
-
-    pub fn questions(&self) -> &[ProjectQuestion] {
-        &self.questions
-    }
-
-    pub(crate) fn open_question_count(&self) -> usize {
-        self.questions()
-            .iter()
-            .filter(|question| question.state() == QuestionState::Open)
-            .count()
     }
 
     pub fn papers(&self) -> &[PaperId] {
@@ -206,37 +195,6 @@ impl Projects {
         changed
     }
 
-    pub fn apply_question(
-        &mut self,
-        mutation: &QuestionMutation<ProjectId>,
-    ) -> io::Result<(ProjectId, bool)> {
-        let id = match mutation.target() {
-            QuestionTarget::Existing(id) => id,
-            QuestionTarget::New(name) => {
-                let question_id = mutation.question_id();
-                if let Some(project) = self.records.iter().find(|project| {
-                    project
-                        .questions
-                        .iter()
-                        .any(|question| question.id() == question_id)
-                }) {
-                    return Ok((project.id(), false));
-                }
-                self.create(&name).map_err(io::Error::other)?
-            }
-        };
-
-        let index = self.active_index(id).map_err(io::Error::other)?;
-        let changed = mutation
-            .apply(
-                &mut self.records[index].questions,
-                OffsetDateTime::now_utc(),
-            )
-            .map_err(io::Error::other)?;
-
-        Ok((id, changed))
-    }
-
     pub fn records(&self) -> &[Project] {
         &self.records
     }
@@ -261,7 +219,7 @@ impl Projects {
             name,
             archived: false,
             papers: Vec::new(),
-            questions: Vec::new(),
+            extra_fields: BTreeMap::new(),
         };
         project.extend_papers(papers);
 

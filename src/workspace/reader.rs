@@ -3,7 +3,6 @@
 use std::{cell::RefCell, io};
 
 use crossterm::event::KeyCode;
-use uuid::Uuid;
 
 use ratatui::{
     Frame,
@@ -19,7 +18,6 @@ use crate::page_graphics::{GraphicsStatus, PageGraphics};
 use crate::paper::Paper;
 use crate::paper_source::PaperSource;
 use crate::pdf::PdfDocument;
-use crate::projects::ProjectId;
 use crate::theme;
 
 use super::library::{Dashboard, SAVED_STATUS};
@@ -52,16 +50,9 @@ pub(super) struct Reader {
     toolbar_keys: RefCell<Vec<(Rect, KeyCode)>>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct EvidenceTarget {
-    pub(super) project: ProjectId,
-    pub(super) question: Uuid,
-}
-
 enum ReaderPurpose {
     Reading,
     Pinned(PaperSource),
-    Evidence(EvidenceTarget),
 }
 
 enum LoadState {
@@ -95,22 +86,8 @@ impl Reader {
         reader
     }
 
-    pub(super) fn for_evidence(paper: Paper, target: EvidenceTarget) -> Self {
-        let mut reader = Self::new(paper);
-        reader.purpose = ReaderPurpose::Evidence(target);
-        reader
-    }
-
     pub(super) fn tracks_reading_position(&self) -> bool {
         matches!(self.purpose, ReaderPurpose::Reading)
-    }
-
-    pub(super) fn evidence_target(&self) -> Option<EvidenceTarget> {
-        if let ReaderPurpose::Evidence(target) = self.purpose {
-            Some(target)
-        } else {
-            None
-        }
     }
 
     pub(super) fn is_loading(&self) -> bool {
@@ -385,12 +362,10 @@ impl Reader {
             .then_some(("Back", Some(KeyCode::Esc)));
         let controls = [retry, back, save];
 
-        let context = if matches!(self.purpose, ReaderPurpose::Evidence(_)) {
-            "Choose evidence page".to_owned()
-        } else {
-            self.paper.id.to_string()
-        };
-        let context = Span::styled(format!("  {context}"), Style::new().fg(theme::METADATA));
+        let context = Span::styled(
+            format!("  {}", self.paper.id),
+            Style::new().fg(theme::METADATA),
+        );
 
         let controls_width = controls
             .iter()

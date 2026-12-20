@@ -330,8 +330,6 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
         dialog.hover_actions(frame, &hover);
     } else if workspace.assistant.provider_dialog_open() {
         workspace.assistant.hover_provider_actions(frame, &hover);
-    } else if workspace.questions.overlay_open() {
-        workspace.questions.hover_overlay_actions(frame, &hover);
     } else if workspace.project_ui.has_dialog() {
         workspace.project_ui.hover_dialog_actions(frame, &hover);
     } else if let Some(capture) = &workspace.notebook.capture {
@@ -401,17 +399,6 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
     }
 
     let focused = workspace.focus.get() == Focus::Content;
-    if workspace.question_screen() {
-        workspace.dashboard.hide();
-        workspace.draw_question_screen(frame, layout.content_pane(area), focused);
-        if !workspace.overlay_open() {
-            workspace
-                .questions
-                .hover_actions(frame, &workspace.hover.borrow());
-        }
-        return;
-    }
-
     draw_pane_border(frame, area, focused && !workspace.overlay_open());
     let inner = pane_content(layout.content_pane(area));
     let allow_hover = !workspace.overlay_open();

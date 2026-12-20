@@ -40,12 +40,10 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Run release tests
-        run: |
-          cargo test --locked --release
-          cargo test --locked --release --all-features
+        run: cargo test --locked --release
 
       - name: Verify the locked source installation
         run: |

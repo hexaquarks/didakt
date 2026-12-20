@@ -1,0 +1,490 @@
+use std::{
+    fs,
+    net::TcpListener,
+    num::NonZeroU32,
+    ops::ControlFlow,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use didakt::{
+    discovery::{Completion, FeedResults},
+    library::{Library, ReadingPosition},
+    paper::{Paper, PaperId},
+    projects::{ProjectCommand, ProjectId},
+    workspace::{Workspace, research::ResearchStore},
+};
+use ratatui::{Terminal, backend::TestBackend, layout::Rect, text::Line};
+use tempfile::TempDir;
+
+const CASE_TIMEOUT: Duration = Duration::from_secs(5);
+const PROFILE_PDF: &[u8] = include_bytes!("../fixtures/physical-pages.pdf");
+const PROJECT: &str = "Agent evaluations";
+const SIDEBAR_WIDTH: usize = 32;
+const WIDE: Rect = Rect::new(0, 0, 160, 44);
+
+#[test]
+fn notebook_links_open_the_cached_page_after_unlinking_a_saved_paper() {
+    let fixture = Fixture::new();
+    fixture.store.unlink_saved(&fixture.b.id).unwrap();
+    fixture.write_notebook("[Replication notes](didakt://arxiv/2610.90002/v1?p=3)");
+
+    let mut workspace = fixture.workspace();
+    open_notebook(&mut workspace);
+    click(&mut workspace, "Replication notes");
+    wait_for_page(&mut workspace, 3);
+    assert_eq!(workspace.active_document().unwrap().0.id, fixture.b.id);
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Replication notes");
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Agent evaluations / Papers");
+}
+
+#[test]
+fn reader_actions_capture_the_displayed_page_and_restore_the_reader_after_opening_notebook() {
+    let fixture = Fixture::new();
+    let mut workspace = fixture.workspace();
+    workspace.open(fixture.a.clone());
+    wait_for_page(&mut workspace, 2);
+    open_reader_action(&mut workspace, "Send this page to notebook");
+
+    wait_for_text(&mut workspace, "Excerpt from p. 2");
+    assert!(workspace.handle_paste("Both trials used the same budget.".into()));
+    key(&mut workspace, KeyCode::Tab);
+    key(&mut workspace, KeyCode::Enter);
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "To Agent evaluations");
+    click(&mut workspace, "Append");
+    wait_for_text(&mut workspace, "Open notebook");
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+
+    control(&mut workspace, 'o');
+    wait_for_text(&mut workspace, "Both trials used the same budget.");
+    let path = fixture
+        .library
+        .join("workspace/projects")
+        .join(fixture.project.to_string())
+        .join("notebook.md");
+    assert!(
+        fs::read_to_string(path)
+            .unwrap()
+            .contains("didakt://arxiv/2610.90001/v1?p=2")
+    );
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_page(&mut workspace, 2);
+    assert_eq!(workspace.active_document().unwrap().0.id, fixture.a.id);
+}
+
+#[test]
+fn paper_only_notebook_link_uses_the_saved_position_and_keeps_preview_offset() {
+    let fixture = Fixture::new();
+    let path = fixture
+        .library
+        .join("workspace/projects")
+        .join(fixture.project.to_string())
+        .join("notebook.md");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+    let mut markdown = String::from("# Beginning of notebook\n\n");
+    for index in 1..=48 {
+        markdown.push_str(&format!("Finding {index}\n\n"));
+    }
+    markdown.push_str("[Continue reading B](didakt://arxiv/2610.90002/v1)\n");
+    fs::write(path, markdown).unwrap();
+
+    let mut workspace = fixture.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Beginning of notebook");
+    key(&mut workspace, KeyCode::End);
+    let scrolled = wait_for_text(&mut workspace, "Continue reading B");
+    assert!(!scrolled.contains("Beginning of notebook"));
+
+    click(&mut workspace, "Continue reading B");
+    wait_for_page(&mut workspace, 3);
+    assert_eq!(workspace.active_document().unwrap().0.id, fixture.b.id);
+    key(&mut workspace, KeyCode::Esc);
+
+    let restored = wait_for_text(&mut workspace, "Continue reading B");
+    assert!(!restored.contains("Beginning of notebook"));
+}
+
+#[test]
+fn same_edition_browse_detour_keeps_the_notebook_source_picker() {
+    let fixture = Fixture::new();
+    fixture.write_notebook("[Budget result](didakt://arxiv/2610.90001/v1?p=2)");
+    let mut workspace = fixture.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Budget result");
+    key(&mut workspace, KeyCode::Char('g'));
+    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_page(&mut workspace, 2);
+
+    open_browse_result(&mut workspace, &fixture.a);
+    wait_for_page(&mut workspace, 2);
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Subjects");
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_page(&mut workspace, 2);
+
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Budget result");
+}
+
+#[test]
+fn following_a_link_from_edit_preview_cannot_restore_stale_editable_text() {
+    let fixture = Fixture::new();
+    fixture.write_notebook("[Budget result](didakt://arxiv/2610.90001/v1?p=2)");
+    let mut workspace = fixture.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Budget result");
+    key(&mut workspace, KeyCode::Char('e'));
+    control(&mut workspace, 'l');
+    click(&mut workspace, "Budget result");
+    wait_for_page(&mut workspace, 2);
+
+    let external = "A newer finding was added while the source was open.";
+    fixture.write_notebook(external);
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, external);
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Agent evaluations / Papers");
+    assert_eq!(
+        fs::read_to_string(fixture.notebook_path()).unwrap(),
+        external
+    );
+}
+
+#[test]
+fn another_project_notebook_does_not_replace_the_sources_return_document() {
+    let fixture = Fixture::new();
+    fixture.write_notebook("[Budget result](didakt://arxiv/2610.90001/v1?p=2)");
+    let other_project = "Replication group";
+    fixture
+        .store
+        .apply_project(ProjectCommand::Create {
+            name: other_project.into(),
+            papers: Vec::new(),
+        })
+        .unwrap();
+    let mut workspace = fixture.workspace();
+    open_notebook(&mut workspace);
+    click(&mut workspace, "Budget result");
+    wait_for_page(&mut workspace, 2);
+
+    start_notebook_excerpt(&mut workspace);
+    click(&mut workspace, other_project);
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "To Replication group");
+    click(&mut workspace, "Append");
+    wait_for_text(&mut workspace, "Open notebook");
+    control(&mut workspace, 'o');
+    wait_for_text(&mut workspace, "Replication group / Notebook");
+    wait_for_text(&mut workspace, "Notes on a replication.");
+
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_page(&mut workspace, 2);
+    key(&mut workspace, KeyCode::Esc);
+    let notebook = wait_for_text(&mut workspace, "Budget result");
+    assert!(
+        notebook.contains("Agent evaluations / Notebook"),
+        "{notebook}"
+    );
+    assert!(!notebook.contains("Notes on a replication."), "{notebook}");
+}
+
+#[test]
+fn opening_the_same_notebook_after_appending_returns_to_its_existing_view() {
+    let fixture = Fixture::new();
+    let mut workspace = append_from_notebook_source(&fixture);
+    control(&mut workspace, 'o');
+    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Notes on a replication.");
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Agent evaluations / Papers");
+    assert!(workspace.active_document().is_none());
+}
+
+#[test]
+fn opening_the_appended_source_notebook_closes_the_shortcut_browse_visit() {
+    let fixture = Fixture::new();
+    let mut workspace = append_from_notebook_source(&fixture);
+    prefix(&mut workspace, 'n');
+    wait_for_text(&mut workspace, "Subjects");
+
+    control(&mut workspace, 'o');
+    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Notes on a replication.");
+}
+
+fn append_from_notebook_source(fixture: &Fixture) -> Workspace {
+    fixture.write_notebook("[Budget result](didakt://arxiv/2610.90001/v1?p=2)");
+    let mut workspace = fixture.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Budget result");
+    key(&mut workspace, KeyCode::Char('g'));
+    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_page(&mut workspace, 2);
+
+    start_notebook_excerpt(&mut workspace);
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "To Agent evaluations");
+    click(&mut workspace, "Append");
+    wait_for_text(&mut workspace, "Open notebook");
+    workspace
+}
+
+#[test]
+fn notebook_capture_rechecks_a_project_archived_while_preview_is_open() {
+    let fixture = Fixture::new();
+    let mut workspace = fixture.workspace();
+    workspace.open(fixture.a.clone());
+    wait_for_page(&mut workspace, 2);
+    start_notebook_excerpt(&mut workspace);
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "To Agent evaluations");
+
+    fixture
+        .store
+        .apply_project(ProjectCommand::Archive(fixture.project))
+        .unwrap();
+    click(&mut workspace, "Append");
+    let failed = wait_for_text(&mut workspace, "This project is no longer available");
+    assert!(failed.contains("Notes on a replication."));
+    assert!(!fixture.notebook_path().exists());
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_page(&mut workspace, 2);
+}
+
+fn start_notebook_excerpt(workspace: &mut Workspace) {
+    open_reader_action(workspace, "Send this page to notebook");
+    wait_for_text(workspace, "Excerpt from p. 2");
+    assert!(workspace.handle_paste("Notes on a replication.".into()));
+    key(workspace, KeyCode::Tab);
+    key(workspace, KeyCode::Enter);
+}
+
+struct Fixture {
+    _profile: TempDir,
+    library: PathBuf,
+    cache: PathBuf,
+    store: ResearchStore,
+    project: ProjectId,
+    a: Paper,
+    b: Paper,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let profile = tempfile::tempdir().unwrap();
+        let library = profile.path().join("library");
+        let cache = profile.path().join("pdf");
+        let unavailable = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        fs::create_dir(&cache).unwrap();
+
+        let saved = Library::new(library.clone());
+        let a = fixture_paper("2610.90001", "Inference budget across agents", unavailable);
+        let b = fixture_paper(
+            "2610.90002",
+            "Measuring inference under constraints",
+            unavailable,
+        );
+        for (paper, page) in [(&a, 2), (&b, 3)] {
+            fs::write(cache.join(format!("{}.pdf", paper.id)), PROFILE_PDF).unwrap();
+            saved
+                .save(
+                    paper.clone(),
+                    ReadingPosition {
+                        page,
+                        ..ReadingPosition::default()
+                    },
+                )
+                .unwrap();
+        }
+        let store = ResearchStore::new(library.clone());
+        let project = store
+            .apply_project(ProjectCommand::Create {
+                name: PROJECT.into(),
+                papers: vec![a.id.clone(), b.id.clone()],
+            })
+            .unwrap()
+            .id;
+        fs::write(
+            library.join("workspace/pane-sizes.json"),
+            format!(r#"{{"sidebar":{SIDEBAR_WIDTH}}}"#),
+        )
+        .unwrap();
+
+        Self {
+            _profile: profile,
+            library,
+            cache,
+            store,
+            project,
+            a,
+            b,
+        }
+    }
+
+    fn workspace(&self) -> Workspace {
+        Workspace::with_profile(self.library.clone(), self.cache.clone()).unwrap()
+    }
+
+    fn notebook_path(&self) -> PathBuf {
+        self.library
+            .join("workspace/projects")
+            .join(self.project.to_string())
+            .join("notebook.md")
+    }
+
+    fn write_notebook(&self, markdown: &str) {
+        let path = self.notebook_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, markdown).unwrap();
+    }
+}
+
+fn fixture_paper(id: &str, title: &str, unavailable: std::net::SocketAddr) -> Paper {
+    Paper {
+        id: PaperId::new(id, NonZeroU32::MIN),
+        title: title.into(),
+        authors: Vec::new(),
+        summary: String::new(),
+        categories: Vec::new(),
+        pdf_url: format!("http://{unavailable}/pdf/{id}v1"),
+        published_at: None,
+    }
+}
+
+fn wait_for_page(workspace: &mut Workspace, page: usize) {
+    let deadline = Instant::now() + CASE_TIMEOUT;
+    loop {
+        workspace.poll();
+        if workspace
+            .active_document()
+            .is_some_and(|(_, _, position)| position.page == page)
+        {
+            wait_for_text(workspace, "Actions");
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Reader never reached physical page {page}"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn open_browse_result(workspace: &mut Workspace, paper: &Paper) {
+    prefix(workspace, 'n');
+    wait_for_text(workspace, "Subjects");
+    key(workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("inference".into()));
+    key(workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    workspace.finish_discovery(Completion {
+        generation: request.generation,
+        result: Ok(FeedResults::Papers(vec![paper.clone()])),
+    });
+    wait_for_text(workspace, &paper.title);
+    key(workspace, KeyCode::Enter);
+}
+
+fn open_reader_action(workspace: &mut Workspace, action: &str) {
+    key(workspace, KeyCode::Char('a'));
+    click(workspace, action);
+}
+
+fn expand_project(workspace: &mut Workspace) {
+    wait_for_text(workspace, PROJECT);
+    click(workspace, PROJECT);
+    prefix(workspace, 'r');
+    key(workspace, KeyCode::Right);
+}
+
+fn open_notebook(workspace: &mut Workspace) {
+    expand_project(workspace);
+    click(workspace, "Notebook");
+    wait_for_text(workspace, "Agent evaluations / Notebook");
+}
+
+fn control(workspace: &mut Workspace, command: char) {
+    let event = KeyEvent::new(KeyCode::Char(command), KeyModifiers::CONTROL);
+    assert_eq!(workspace.handle_key(event), ControlFlow::Continue(()));
+}
+
+fn prefix(workspace: &mut Workspace, command: char) {
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    key(workspace, KeyCode::Char(command));
+}
+
+fn key(workspace: &mut Workspace, code: KeyCode) {
+    let _ = workspace.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn click(workspace: &mut Workspace, label: &str) {
+    let frame = wait_for_text(workspace, label);
+    let (row, column) = frame
+        .lines()
+        .enumerate()
+        .filter_map(|(row, line)| {
+            line.find(label)
+                .map(|byte| (row, Line::raw(&line[..byte]).width()))
+        })
+        .min_by_key(|(row, column)| {
+            row.abs_diff(usize::from(WIDE.height / 2))
+                + column.abs_diff(usize::from(WIDE.width / 2))
+        })
+        .unwrap();
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: column as u16,
+        row: row as u16,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    assert!(
+        workspace.handle_mouse(mouse, WIDE),
+        "No mouse target for {label:?}"
+    );
+}
+
+fn wait_for_text(workspace: &mut Workspace, needle: &str) -> String {
+    let deadline = Instant::now() + CASE_TIMEOUT;
+    loop {
+        workspace.poll();
+        let frame = draw(workspace, WIDE);
+        if frame.contains(needle) {
+            return frame;
+        }
+
+        assert!(Instant::now() < deadline, "{needle:?} was absent:\n{frame}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn draw(workspace: &Workspace, area: Rect) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+
+    (0..area.height)
+        .map(|row| {
+            (0..area.width)
+                .map(|column| buffer[(column, row)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

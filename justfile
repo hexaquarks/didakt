@@ -19,26 +19,25 @@ taxonomy:
 fmt:
     cargo fmt --all
 
-# Check the app and test targets, including project questions.
+# Check the app and test targets.
 [group('Quality')]
 check:
-    cargo check --locked --all-targets --all-features
+    cargo check --locked --all-targets
 
 # Lint the app and test targets.
 [group('Quality')]
 lint:
-    cargo clippy --locked --all-targets --all-features
+    cargo clippy --locked --all-targets
 
 # Check for unused Rust dependencies with cargo-machete.
 [group('Quality')]
 machete:
     cargo machete
 
-# Test both the default app and the build with project questions.
+# Run the test suite.
 [group('Verification')]
 test:
     cargo test --locked
-    cargo test --locked --all-features
 
 # Run offline release tests with two threads only for isolated arXiv fixtures.
 [group('Verification')]

@@ -14,7 +14,6 @@ enum Overlay<'a> {
     Settings(&'a SettingsDialog),
     Shortcuts(&'a ShortcutHelp),
     Actions(&'a Menu),
-    Questions,
     Project,
     Confirmation(&'a Confirmation),
 }
@@ -34,7 +33,6 @@ impl Workspace {
             self.settings.as_ref().map(Overlay::Settings),
             self.shortcuts.as_ref().map(Overlay::Shortcuts),
             self.actions.as_ref().map(Overlay::Actions),
-            self.questions.overlay_open().then_some(Overlay::Questions),
             self.project_ui.has_dialog().then_some(Overlay::Project),
             self.confirmation.as_ref().map(Overlay::Confirmation),
         ]
@@ -63,7 +61,6 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
             Overlay::Settings(dialog) => dialog.draw(frame, workspace.inbox.quota),
             Overlay::Shortcuts(help) => help.draw(frame),
             Overlay::Actions(menu) => menu.draw(frame),
-            Overlay::Questions => workspace.questions.draw_overlay(frame, frame.area()),
             Overlay::Project => workspace
                 .project_ui
                 .draw_dialog(frame, workspace.dashboard.saved()),

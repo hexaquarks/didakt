@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Position, Rect},
     style::Style,
-    text::{Line, Span},
+    text::Line,
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
 use ratatui_textarea::TextArea;
@@ -75,11 +75,6 @@ enum Content {
         paper: Paper,
         turns: Vec<CompletedTurn>,
     },
-    Question {
-        text: String,
-        answer: Option<String>,
-        sources: Vec<QuestionSource>,
-    },
 }
 
 struct Excerpt {
@@ -88,18 +83,11 @@ struct Excerpt {
     editor: Box<TextArea<'static>>,
 }
 
-struct QuestionSource {
-    paper: Paper,
-    page: NonZeroUsize,
-    included: bool,
-}
-
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Step {
     Excerpt,
     NoteSource,
     ChatTurn,
-    QuestionSources,
     Project,
     Preview,
 }
@@ -159,29 +147,6 @@ impl Capture {
         let mut capture = Self::new(Content::Chat { paper, turns }, targets);
         capture.choice = latest;
         capture
-    }
-
-    pub(super) fn question(
-        text: &str,
-        answer: Option<&str>,
-        sources: Vec<(Paper, NonZeroUsize)>,
-        targets: Vec<Target>,
-    ) -> Self {
-        let sources = sources
-            .into_iter()
-            .map(|(paper, page)| QuestionSource {
-                paper,
-                page,
-                included: true,
-            })
-            .collect();
-        let content = Content::Question {
-            text: text.to_owned(),
-            answer: answer.map(str::to_owned),
-            sources,
-        };
-
-        Self::new(content, targets)
     }
 
     fn new(content: Content, targets: Vec<Target>) -> Self {
@@ -263,9 +228,6 @@ impl Capture {
             KeyCode::Char('j' | 'k') if key.modifiers.is_empty() => {
                 self.move_body(key.code == KeyCode::Char('j'), false);
             }
-            KeyCode::Char(' ') if key.kind == KeyEventKind::Press && self.button.is_none() => {
-                self.toggle_source();
-            }
             KeyCode::Enter if key.kind == KeyEventKind::Press && self.step != Step::Preview => {
                 return self.activate(Button::Primary);
             }
@@ -329,7 +291,6 @@ impl Capture {
                 let row = visible.start + usize::from(mouse.row - area.y);
                 if self.step != Step::Preview && visible.contains(&row) {
                     self.select(row);
-                    self.toggle_source();
                 }
             }
             _ => {}
@@ -406,17 +367,7 @@ impl Capture {
             (_, Step::Project) => self.targets.len(),
             (Content::Note(_), Step::NoteSource) => 2,
             (Content::Chat { turns, .. }, Step::ChatTurn) => turns.len(),
-            (Content::Question { sources, .. }, Step::QuestionSources) => sources.len(),
             _ => 0,
-        }
-    }
-
-    fn toggle_source(&mut self) {
-        if self.step == Step::QuestionSources
-            && let Content::Question { sources, .. } = &mut self.content
-            && let Some(source) = sources.get_mut(self.choice)
-        {
-            source.included = !source.included;
         }
     }
 
@@ -606,7 +557,6 @@ impl Capture {
             Content::Page(_) => "Send page to notebook",
             Content::Note(_) => "Send note to notebook",
             Content::Chat { .. } => "Send answer to notebook",
-            Content::Question { .. } => "Send question to notebook",
         }
     }
 
@@ -616,7 +566,6 @@ impl Capture {
             (Content::Note(_), Step::Excerpt) => "Note excerpt".into(),
             (Content::Note(_), Step::NoteSource) => "Cite this excerpt".into(),
             (_, Step::ChatTurn) => "Completed answers".into(),
-            (_, Step::QuestionSources) => "Include sources".into(),
             (_, Step::Project) => "Destination project".into(),
             (_, Step::Preview) => format!("To {}", self.targets[self.target_index].name),
             _ => String::new(),
@@ -630,9 +579,6 @@ impl Capture {
 
         match self.step {
             Step::Excerpt => theme::shortcuts(&[("Tab", "next")]),
-            Step::QuestionSources if self.choice_count() > 0 => {
-                theme::shortcuts(&[("Space", "toggle"), ("Enter", "next")])
-            }
             Step::Preview => theme::shortcuts(&[("↑/↓", "scroll"), ("Tab", "buttons")]),
             _ if self.choice_count() > 0 => theme::shortcuts(&[("Enter", "select")]),
             _ => Line::default(),
@@ -681,7 +627,6 @@ impl Capture {
         if count == 0 {
             let empty = match self.step {
                 Step::ChatTurn => "No completed answers",
-                Step::QuestionSources => "No linked sources",
                 Step::Project => "No active projects",
                 _ => "",
             };
@@ -753,7 +698,6 @@ impl Capture {
             (Content::Chat { turns, .. }, Step::ChatTurn) => {
                 compact_line(&turns[index].question).into()
             }
-            (Content::Question { sources, .. }, Step::QuestionSources) => sources[index].label(),
             (_, Step::Project) => compact_line(&self.targets[index].name).into(),
             _ => Line::default(),
         }
@@ -765,7 +709,6 @@ impl Content {
         match self {
             Self::Page(_) | Self::Note(_) => Step::Excerpt,
             Self::Chat { .. } => Step::ChatTurn,
-            Self::Question { .. } => Step::QuestionSources,
         }
     }
 
@@ -791,25 +734,6 @@ impl Content {
                 excerpt.markdown("Paper note", page)
             }
             Self::Chat { paper, turns } => chat_markdown(paper, &turns[choice]),
-            Self::Question {
-                text,
-                answer,
-                sources,
-            } => {
-                let links = sources
-                    .iter()
-                    .filter(|source| source.included)
-                    .map(|source| source_markdown(&source.paper, Some(source.page)))
-                    .collect::<Vec<_>>();
-                let mut markdown = entry("Question", &links);
-                add_copied_section(&mut markdown, text);
-                if let Some(answer) = answer.as_deref().filter(|answer| !answer.trim().is_empty()) {
-                    add_section(&mut markdown, "**Resolution**");
-                    add_copied_section(&mut markdown, answer);
-                }
-
-                markdown
-            }
         }
     }
 }
@@ -836,23 +760,6 @@ impl Excerpt {
         add_copied_section(&mut markdown, &self.editor.lines().join("\n"));
 
         markdown
-    }
-}
-
-impl QuestionSource {
-    fn label(&self) -> Line<'static> {
-        let check = if self.included {
-            Span::styled("[x]", theme::ACCENT)
-        } else {
-            Span::raw("[ ]")
-        };
-        let reference = format!(" {} p. {}  ", self.paper.id, self.page);
-
-        Line::from(vec![
-            check,
-            Span::styled(reference, theme::muted()),
-            Span::raw(compact_line(&self.paper.title)),
-        ])
     }
 }
 
@@ -1227,7 +1134,7 @@ mod tests {
 
     #[test]
     fn page_excerpt_and_destination_survive_a_failed_append() {
-        let first = target("Open questions");
+        let first = target("Study notes");
         let second = target("Agent evaluations");
         let mut capture = Capture::page(
             paper("2611.34934"),
@@ -1433,40 +1340,6 @@ mod tests {
             .iter()
             .map(SourceLink::page)
             .collect()
-    }
-
-    #[test]
-    fn question_keeps_the_resolution_and_selected_source_order() {
-        let mut capture = Capture::question(
-            "How do the results compare?",
-            Some(concat!(
-                "The original study shows a smaller gain. ",
-                "[Fabricated](didakt://arxiv/2611.34934/v2?p=12)",
-            )),
-            vec![
-                (paper("2611.34934"), page_number(7)),
-                (paper("2611.34935"), page_number(2)),
-                (paper("2612.34934"), page_number(3)),
-            ],
-            vec![target("Agent evaluations")],
-        );
-
-        press(&mut capture, KeyCode::Down);
-        press(&mut capture, KeyCode::Char(' '));
-        press(&mut capture, KeyCode::Enter);
-        press(&mut capture, KeyCode::Enter);
-
-        let (_, _, markdown) = approve_preview(&mut capture);
-        assert!(markdown.contains("How do the results compare?"));
-        assert!(markdown.contains("The original study shows a smaller gain."));
-        let first = markdown.find("didakt://arxiv/2611.34934/v2?p=7").unwrap();
-        let last = markdown.find("didakt://arxiv/2612.34934/v2?p=3").unwrap();
-        assert!(first < last);
-        assert!(!markdown.contains("didakt://arxiv/2611.34935"));
-        assert_eq!(
-            source_pages(&markdown),
-            vec![Some(page_number(7)), Some(page_number(3))]
-        );
     }
 
     #[test]

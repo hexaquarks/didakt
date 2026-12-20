@@ -13,7 +13,6 @@ mod paper_files;
 pub mod paper_notes;
 pub mod paper_source;
 pub mod pdf;
-pub mod project_questions;
 pub mod projects;
 mod scrollbar;
 pub mod taxonomy;

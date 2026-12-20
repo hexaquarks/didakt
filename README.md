@@ -15,7 +15,7 @@ A terminal workspace for finding, reading and organizing research papers from mu
   <img src="assets/didakt-demo.png" width="1000" alt="Didakt showing followed subjects and projects, page one of The Harness Effect, and a sample chat comparing results with PDF citations." />
 </p>
 
-The screenshot shows a sample paper and a scripted chat with Open questions enabled.
+The screenshot shows a sample paper and a scripted chat.
 
 ## Features
 

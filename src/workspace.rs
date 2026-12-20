@@ -19,8 +19,6 @@ mod paper_side;
 mod pdf_loading;
 mod pdf_loads;
 mod projects;
-mod question_routes;
-pub mod questions;
 mod queue;
 mod queue_worker;
 mod reader;
@@ -65,9 +63,6 @@ use shortcut_help::ShortcutHelp;
 use sidebar::{Destination, Sidebar};
 use workspace_state::PaneSizes;
 
-// Only gate the workspace UI. Projects and notebook citations always retain their sources.
-const PROJECT_QUESTIONS_ENABLED: bool = cfg!(feature = "project-questions");
-
 pub struct Workspace {
     sidebar: Sidebar,
     wide_tree_visible: bool,
@@ -92,7 +87,6 @@ pub struct Workspace {
     focus: Cell<Focus>,
     last_work_pane: Focus,
     dashboard: library::Dashboard,
-    questions: questions::QuestionWorkspace<crate::projects::ProjectId>,
     project_ui: projects::ProjectUi,
     project_papers: projects::ProjectPapers,
     discovery: discovery::Discovery,
@@ -142,7 +136,6 @@ impl Default for Workspace {
             focus: Cell::default(),
             last_work_pane: Focus::Content,
             dashboard: library::Dashboard::default(),
-            questions: questions::QuestionWorkspace::default(),
             project_ui: projects::ProjectUi::default(),
             project_papers: projects::ProjectPapers::default(),
             discovery: discovery::Discovery::default(),
@@ -817,9 +810,7 @@ impl Workspace {
             self.apply_queue_action(action);
             return;
         }
-        if self.handle_question_key(KeyEvent::from(key))
-            || self.handle_project_key(KeyEvent::from(key))
-        {
+        if self.handle_project_key(KeyEvent::from(key)) {
             return;
         }
 

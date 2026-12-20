@@ -57,13 +57,9 @@ SEAM_ROW = 78
 FOCUS_PDF = b"\x18p"
 
 
-def build_fixture_runner(directory, discovery_feed=None, *, source_root=ROOT, target=None, project_questions=False):
+def build_fixture_runner(directory, discovery_feed=None, *, source_root=ROOT, target=None):
     # Run the production event loop with an isolated library and PDF cache.
     name = "didakt-pdf-terminal-fixture"
-    features = []
-    if project_questions:
-        name = "didakt-questions-terminal-fixture"
-        features.append("project-questions")
 
     source = (source_root / "src/main.rs").read_text()
     local = "let mut workspace = Workspace::local()?;"
@@ -88,7 +84,7 @@ name = "{name}"
 path = "main.rs"
 
 [dependencies]
-didakt = {{ path = {json.dumps(str(source_root))}, features = {json.dumps(features)} }}
+didakt = {{ path = {json.dumps(str(source_root))} }}
 crossterm = "0.29"
 ratatui = {{ version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }}
 signal-hook = {{ version = "0.3", default-features = false }}
@@ -598,70 +594,6 @@ def test_resume_tracks_the_presented_page_during_a_pending_turn(binary, profile)
     with launch(binary, profile) as terminal:
         assert terminal.image() == page_three
         terminal.quit()
-
-
-def test_question_capture_keeps_the_presented_page_during_a_pending_turn(binary, profile):
-    shown_page = 2
-    requested_page = 3
-    create_profile(profile, page=shown_page, source="continuous-pages.pdf")
-    shim = profile / "shim"
-    shim.mkdir()
-    pending = shim / "page-started"
-    release = shim / "release-page"
-    finished = shim / "page-finished"
-
-    wrap_mutool(
-        shim,
-        f'if [ "$page" != {requested_page} ]; then\n'
-        '  exec "$mutool" "$@"\n'
-        "fi\n"
-        f"touch {shlex.quote(str(pending))}\n"
-        f"while [ ! -e {shlex.quote(str(release))} ]; do sleep 0.01; done\n"
-        '"$mutool" "$@" || exit $?\n'
-        f"touch {shlex.quote(str(finished))}\n",
-    )
-
-    def wait_for_file(file):
-        deadline = time.monotonic() + TIMEOUT
-        while not file.exists():
-            assert time.monotonic() < deadline, f"Expected {file.name}"
-            time.sleep(0.01)
-
-    state = profile / "library" / "workspace" / "research.json"
-    question = "Did the evidence survive a pending page turn?"
-    with launch(binary, profile, shim=shim) as terminal:
-        try:
-            terminal.image()
-            terminal.send(RIGHT)
-            wait_for_file(pending)
-
-            terminal.send(b"a")
-            terminal.wait(b"Capture project question")
-            terminal.send(DOWN + DOWN + b"\r")
-            terminal.wait(b"Choose project")
-            terminal.send(b"\r")
-            terminal.wait(b"Continue")
-            terminal.send(b"Held-raster project\r")
-            form = terminal.wait(lambda data: PAPER_ID.encode() in data and b"p." in data)
-            assert f"p.{shown_page}".encode() in form, form
-        finally:
-            release.touch()
-
-        wait_for_file(finished)
-        terminal.send(b"\x1b[200~" + question.encode() + b"\x1b[201~")
-        terminal.wait(question.encode())
-        terminal.send(b"\t")
-        terminal.wait(lambda data: FRAME_END in data)
-        terminal.send(b"\r")
-        wait_for_file(state)
-        terminal.wait(b"Actions")
-        terminal.quit()
-
-    projects = json.loads(state.read_text())["projects"]
-    assert len(projects) == 1
-    saved, = projects[0]["questions"]
-    assert saved["text"] == question
-    assert saved["origin"]["page"] == shown_page
 
 
 def test_native_seam_contains_both_image_only_pages(binary, profile):
@@ -1461,7 +1393,6 @@ if __name__ == "__main__":
             test_trackpad_pans_both_axes_without_changing_zoom,
             test_zoom_reversal_keeps_the_original_row_on_reopen,
             test_resume_tracks_the_presented_page_during_a_pending_turn,
-            test_question_capture_keeps_the_presented_page_during_a_pending_turn,
             test_native_seam_contains_both_image_only_pages,
             test_wheel_advances_and_reverses_the_original_page,
             test_rapid_reader_ticks_move_one_row_each_even_with_pointer_drift,
@@ -1503,9 +1434,6 @@ if __name__ == "__main__":
                     continue
 
                 test(directory / "nested")
-            elif test is test_question_capture_keeps_the_presented_page_during_a_pending_turn:
-                questions_runner = build_fixture_runner(directory, project_questions=True)
-                test(questions_runner, directory / test.__name__)
             else:
                 if runner is None:
                     runner = build_fixture_runner(directory)

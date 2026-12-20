@@ -13,9 +13,8 @@ use super::{
     all_notes::NOTE_KEY,
     confirmation::{Confirmation, ConfirmedAction, DialogAction},
     keybindings::{
-        ACTIONS_KEY, ATTACH_EVIDENCE_KEY, CLEAR_SAVED_FILTERS_KEY, EDITOR_ACTIONS_KEY,
-        KEYBINDINGS_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY,
-        SETTINGS_KEY,
+        ACTIONS_KEY, CLEAR_SAVED_FILTERS_KEY, EDITOR_ACTIONS_KEY, KEYBINDINGS_KEY,
+        OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
     paper_side,
     research::SavedMemberships,
@@ -54,9 +53,6 @@ impl Workspace {
 
     pub fn accepts_paste(&self) -> bool {
         if self.notes_screen() || self.notebook_screen() || self.notebook.capture.is_some() {
-            return true;
-        }
-        if self.questions.overlay_open() {
             return true;
         }
         if self.project_ui.has_dialog() {
@@ -110,9 +106,6 @@ impl Workspace {
         if self.notebook_screen() && self.focus.get() == Focus::Content && !self.overlay_open() {
             self.prefix.cancel();
             return self.notebook.paste(&text);
-        }
-        if self.questions.overlay_open() {
-            return self.questions.paste(&text);
         }
         if self.project_ui.has_dialog() {
             return self.project_ui.paste(&text);
@@ -186,10 +179,6 @@ impl Workspace {
             } else {
                 ControlFlow::Continue(())
             };
-        }
-        if self.questions.overlay_open() {
-            self.handle_question_key(key);
-            return ControlFlow::Continue(());
         }
         if self.project_ui.has_dialog() {
             self.handle_project_key(key);
@@ -331,11 +320,6 @@ impl Workspace {
             {
                 self.open_actions();
             }
-            (KeyCode::Char(ATTACH_EVIDENCE_KEY), KeyModifiers::NONE)
-                if self.focus.get() == Focus::Content && self.evidence_target().is_some() =>
-            {
-                self.begin_evidence_attachment();
-            }
             (KeyCode::Char('t'), KeyModifiers::CONTROL) => self.toggle_treeview(self.screen.get()),
             (KeyCode::Char('j'), KeyModifiers::CONTROL) if self.focus.get() != Focus::Assistant => {
                 self.focus_pane(Focus::Assistant);
@@ -353,11 +337,6 @@ impl Workspace {
                 if self.queue_has_focus() =>
             {
                 self.handle_content_key(KeyCode::Char('F'))
-            }
-            (KeyCode::Tab, KeyModifiers::NONE)
-                if self.focus.get() == Focus::Content && self.question_screen() =>
-            {
-                self.handle_question_key(key);
             }
             (KeyCode::Tab, KeyModifiers::NONE) => self.cycle_pane(false),
             (KeyCode::BackTab, _) | (KeyCode::Tab, KeyModifiers::SHIFT) => self.cycle_pane(true),
@@ -399,7 +378,7 @@ impl Workspace {
     }
 
     pub(super) fn selected_library_paper(&self) -> Option<&Paper> {
-        if self.project_screen() || self.question_screen() || self.notebook_screen() {
+        if self.project_screen() || self.notebook_screen() {
             return None;
         }
         match self.focus.get() {
@@ -603,9 +582,6 @@ impl Workspace {
         if self.assistant.handle_provider_dialog(Event::Mouse(mouse)) {
             return true;
         }
-        if self.questions.overlay_open() {
-            return self.handle_question_mouse(mouse, screen);
-        }
         if self.project_ui.has_dialog() {
             return self.handle_project_mouse(mouse, screen);
         }
@@ -692,7 +668,7 @@ impl Workspace {
             return true;
         }
         let content = layout.content_pane(layout.paper);
-        if self.handle_question_mouse(mouse, content) || self.handle_project_mouse(mouse, content) {
+        if self.handle_project_mouse(mouse, content) {
             return true;
         }
 
@@ -944,10 +920,6 @@ impl Workspace {
             }
             Some(view::StatusCommand::FocusPdf) => self.focus_pane(Focus::Content),
             Some(view::StatusCommand::OpenNotebook) => self.open_appended_notebook(),
-            Some(view::StatusCommand::AttachEvidence) => {
-                self.begin_evidence_attachment();
-            }
-            Some(view::StatusCommand::CancelEvidence) => self.finish_evidence_page_choice(),
             Some(view::StatusCommand::Key(key)) if self.browse.is_some() => {
                 self.focus_pane(Focus::Content);
                 self.handle_browse_key(KeyEvent::from(key));

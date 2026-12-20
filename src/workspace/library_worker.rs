@@ -3,8 +3,6 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
-use super::questions::{QuestionMutation, QuestionWriteError};
-use super::research::ProjectUpdate;
 use crate::conversation_storage::{CompletedTurn, ConversationStorage};
 use crate::library::{
     Library, ReadingPosition, ReadingProgress, SaveOutcome, SavedPaper, SavedPapers,
@@ -12,8 +10,7 @@ use crate::library::{
 use crate::paper::{Paper, PaperId};
 use crate::paper_notes::NoteSummary;
 use crate::pdf::PdfCache;
-use crate::projects::{ProjectCommand, ProjectId, Projects};
-use uuid::Uuid;
+use crate::projects::{ProjectCommand, Projects};
 
 use super::library::browser::Bookmark;
 use super::projects::ProjectWrite;
@@ -35,7 +32,6 @@ pub(super) enum Request {
     Notes(Sender<super::all_notes::Catalog>),
     LoadProjects,
     WriteProject(ProjectWrite),
-    WriteQuestion(QuestionMutation<ProjectId>),
     Save {
         paper: Paper,
         /// None creates membership while preserving an existing position.
@@ -81,8 +77,6 @@ pub(super) enum Reply {
 pub(super) enum ProjectReply {
     Loaded(io::Result<Projects>),
     Written(Result<(Projects, String), ProjectWriteFailure>),
-    QuestionWritten(io::Result<ProjectUpdate>),
-    QuestionConflict { question: Uuid, projects: Projects },
 }
 
 pub(super) struct ProjectWriteFailure {
@@ -179,7 +173,6 @@ fn run(
                 continue;
             }
             Request::LoadProjects => Reply::Project(ProjectReply::Loaded(research.load_projects())),
-            Request::WriteQuestion(mutation) => Reply::Project(write_question(&research, mutation)),
             Request::WriteProject(write) => {
                 let result = apply_project(write, &research, &replies);
                 Reply::Project(ProjectReply::Written(result))
@@ -281,23 +274,6 @@ fn queue_reply(
     checks: &mut QueuePdfChecks,
 ) -> Reply {
     Reply::Queue(Box::new(job.run(library, research, cache, checks)))
-}
-
-fn write_question(research: &ResearchStore, mutation: QuestionMutation<ProjectId>) -> ProjectReply {
-    let question = mutation.question_id();
-    let result = research.try_apply_question(mutation);
-    let changed = result
-        .as_ref()
-        .err()
-        .and_then(io::Error::get_ref)
-        .and_then(|error| error.downcast_ref::<QuestionWriteError>())
-        .is_some_and(|error| *error == QuestionWriteError::Changed);
-
-    if changed && let Ok(projects) = research.load_projects() {
-        return ProjectReply::QuestionConflict { question, projects };
-    }
-
-    ProjectReply::QuestionWritten(result)
 }
 
 fn apply_project(

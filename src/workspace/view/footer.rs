@@ -15,11 +15,9 @@ use crate::workspace::{
     actions::{Command, Source},
     keybindings::{
         ABSTRACT_HINT, ABSTRACT_KEY, ACTIONS_HINT, ADD_PAPERS_HINT, ADD_PAPERS_KEY,
-        ATTACH_EVIDENCE_HINT, EDITOR_ACTIONS_HINT, EDITOR_SAVE_HINT, KEYBINDINGS_KEY,
-        OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY,
-        SETTINGS_KEY,
+        EDITOR_ACTIONS_HINT, EDITOR_SAVE_HINT, KEYBINDINGS_KEY, OPEN_NOTEBOOK_HINT,
+        OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
-    navigation::ReaderOrigin,
     sidebar::Destination,
     text::{trailing_excerpt, wrapped_excerpt},
 };
@@ -86,8 +84,6 @@ pub(in crate::workspace) enum StatusCommand {
     FocusPdf,
     EditorControl(char),
     OpenNotebook,
-    AttachEvidence,
-    CancelEvidence,
     Key(KeyCode),
     RetryNoteMembership,
     OpenQueue,
@@ -590,7 +586,7 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     footer.place(pane, content, min_body_rows);
 
     // These views draw their own shortcuts immediately above any route feedback.
-    if workspace.inbox_screen() || workspace.notebook_screen() || workspace.question_screen() {
+    if workspace.inbox_screen() || workspace.notebook_screen() {
         footer.rule = Rect::default();
     }
 
@@ -703,7 +699,6 @@ impl Workspace {
             && self.browse.is_none()
             && self.reader.is_none()
             && !self.notebook_screen()
-            && !self.question_screen()
     }
 }
 
@@ -1022,9 +1017,7 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     let queued = workspace.content_queue_target().is_some();
     let ready = workspace.active_document().is_some();
 
-    if workspace.evidence_target().is_some() {
-        evidence_controls(workspace, footer);
-    } else if ready {
+    if ready {
         pdf_back_control(footer, queued);
     } else {
         footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Back");
@@ -1155,29 +1148,6 @@ fn reader_feedback(workspace: &Workspace, layout: &WorkspaceLayout, footer: &mut
     }
 
     paper_feedback(workspace, footer, id, Source::ReaderPdf);
-}
-
-fn evidence_controls(workspace: &Workspace, footer: &mut PaneFooter) {
-    const ATTACH: &str = "Attach this page";
-    const CANCEL: &str = "Cancel";
-    let ready = workspace.active_document().is_some();
-    let returning_to_browse = matches!(workspace.reader_origin, Some(ReaderOrigin::Browse(_)));
-
-    let full = theme::shortcuts(&[(ATTACH_EVIDENCE_HINT, ATTACH), ("Esc", CANCEL)]);
-    if ready && full.width() > footer.width {
-        footer.link(StatusCommand::AttachEvidence, ATTACH);
-        footer.link(StatusCommand::CancelEvidence, CANCEL);
-        return;
-    }
-
-    if ready {
-        footer.shortcut(StatusCommand::AttachEvidence, ATTACH_EVIDENCE_HINT, ATTACH);
-    }
-    if returning_to_browse {
-        footer.link(StatusCommand::CancelEvidence, CANCEL);
-    } else {
-        footer.shortcut(StatusCommand::CancelEvidence, "Esc", CANCEL);
-    }
 }
 
 fn paper_feedback(
