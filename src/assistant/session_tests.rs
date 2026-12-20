@@ -8,7 +8,6 @@ use tokio::sync::oneshot;
 
 use crate::paper::PaperId;
 
-use super::prompt::MAX_QUESTION_BYTES;
 use super::{
     Answer, AnswerFuture, AnswerProgress, Assistant, AssistantError, AssistantPrompt,
     AssistantTransport, PaperEvidence, Passage, Provider, ReplyUpdate,
@@ -80,18 +79,147 @@ fn pasted_question_preserves_whitespace_and_normalizes_terminal_line_breaks() {
 }
 
 #[test]
-fn rejecting_an_oversized_paste_leaves_the_chat_draft_and_caret_intact() {
-    let (mut assistant, _) = fake_assistant();
+fn long_draft_expands_only_surviving_pastes_and_keeps_literal_markers() {
+    let (mut assistant, requests) = fake_assistant();
     let id = version(1);
+    let pages = ["A telescope detected photons.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
     assistant.select_paper(Some(&id));
 
-    let draft = "λ";
-    assistant.paste_into_draft(draft);
-    assistant.paste_into_draft(&"x".repeat(MAX_QUESTION_BYTES));
+    let inline = "🌞".repeat(1_000);
+    assistant.paste_into_draft(&inline);
+    assert_eq!(assistant.conversation().unwrap().draft, inline);
 
-    let conversation = assistant.conversation().unwrap();
-    assert_eq!(conversation.draft, draft);
-    assert_eq!(conversation.caret, draft.len());
+    let marker = "[Pasted Content 1001 chars]";
+    let first = format!("{}\n", "e\u{301}".repeat(500));
+    let second = format!("{}β", "界\n".repeat(500));
+    assistant.paste_into_draft(&first);
+    assistant.paste_into_draft(&second);
+    assert_eq!(
+        assistant.conversation().unwrap().draft,
+        format!("{inline}{marker}{marker} #2")
+    );
+
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+    for character in marker.chars() {
+        key(
+            &mut assistant,
+            paper,
+            KeyCode::Char(character),
+            KeyModifiers::NONE,
+        );
+    }
+    assistant.paste_into_draft(&first);
+    key(&mut assistant, paper, KeyCode::Right, KeyModifiers::NONE);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('?'),
+        KeyModifiers::NONE,
+    );
+
+    let expected = format!("{inline}{marker}{first}{second}?");
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], expected);
+
+    key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
+    assistant.select_paper(Some(&version(2)));
+    assert!(assistant.conversation().unwrap().draft.is_empty());
+    assistant.select_paper(Some(&id));
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let retried = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(retried.input["question"], expected);
+
+    key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    );
+    assistant.paste_into_draft(marker);
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let literal = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(literal.input["question"], marker);
+}
+
+#[test]
+fn long_typed_text_and_combining_marks_are_separate_from_atomic_pastes() {
+    let (mut assistant, _) = fake_assistant();
+    let id = version(1);
+    let pages = ["Evidence".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    let typed = "界".repeat(1_001);
+
+    for character in typed.chars() {
+        key(
+            &mut assistant,
+            paper,
+            KeyCode::Char(character),
+            KeyModifiers::NONE,
+        );
+    }
+    assert_eq!(assistant.conversation().unwrap().draft, typed);
+
+    assistant.paste_into_draft(&typed);
+    assistant.paste_into_draft("\u{301}");
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+    assert!(
+        assistant
+            .conversation()
+            .unwrap()
+            .draft
+            .ends_with("[Pasted Content 1001 chars]")
+    );
+
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    key(&mut assistant, paper, KeyCode::Delete, KeyModifiers::NONE);
+    assert_eq!(assistant.conversation().unwrap().draft, typed);
+}
+
+#[test]
+fn long_draft_over_budget_can_be_edited_and_sent_again() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Evidence".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+
+    assistant.paste_into_draft("Keep this");
+    assistant.paste_into_draft(&"界".repeat(30_000));
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(!assistant.is_pending());
+    assert!(requests.try_recv().is_err());
+    assert!(
+        assistant
+            .notice()
+            .unwrap()
+            .to_string()
+            .contains("context limit")
+    );
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], "Keep this");
 }
 
 #[test]
@@ -707,6 +835,30 @@ fn transcript_reaches_the_composer_without_coaching_rows() {
         key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
         assert_eq!(draw(&mut terminal, &assistant), screen);
     }
+}
+
+#[test]
+fn long_draft_moves_by_wrapped_rows_and_keeps_its_column_across_short_lines() {
+    let (mut assistant, _) = fake_assistant();
+    let id = version(1);
+    let pages = ["A telescope detected photons.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("abcdefghi\nx\n123");
+
+    let width = &assistant.conversation().unwrap().draft_width;
+    width.set(5);
+    for expected in ["abcdefghi\nx", "abcdefgh", "abc"] {
+        key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(assistant.conversation().unwrap().caret, expected.len());
+    }
+
+    assistant.conversation().unwrap().draft_width.set(9);
+    key(&mut assistant, paper, KeyCode::Down, KeyModifiers::NONE);
+    assert_eq!(
+        assistant.conversation().unwrap().caret,
+        "abcdefghi\nx".len()
+    );
 }
 
 #[test]

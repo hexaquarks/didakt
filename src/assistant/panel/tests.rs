@@ -519,7 +519,7 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     conversation.draft = "zero\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine".into();
     conversation.caret = conversation.draft.len();
 
-    let inner = Rect::new(7, 4, 56, 15);
+    let inner = Rect::new(7, 4, 56, 11);
     let layout = ChatLayout::new(inner, 0, &conversation, false);
     let content = composer::input_block(layout.padding).inner(layout.input);
     let click = Position::new(content.x + 1, content.y);
@@ -565,10 +565,10 @@ fn wrapped_clicks_map_terminal_cells_to_the_original_unicode_bytes() {
 #[test]
 fn draft_height_leaves_history_visible_at_compact_and_large_sizes() {
     let mut conversation = Conversation::default();
-    conversation.draft = "long draft ".repeat(180);
+    conversation.draft = "long draft ".repeat(400);
     conversation.caret = conversation.draft.len();
 
-    for (area, expected_rows) in [(Rect::new(0, 0, 58, 17), 4), (Rect::new(71, 0, 90, 42), 6)] {
+    for (area, expected_rows) in [(Rect::new(0, 0, 58, 17), 9), (Rect::new(71, 0, 90, 42), 34)] {
         let layout = ChatLayout::new(theme::paper_side_content(area), 0, &conversation, false);
         let content = composer::input_block(layout.padding).inner(layout.input);
         assert_eq!(content.height, expected_rows);

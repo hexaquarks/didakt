@@ -28,7 +28,7 @@ pub(super) fn input_block(padding: u16) -> Block<'static> {
     ))
 }
 
-pub(super) struct DraftRows<'a> {
+pub(in crate::assistant) struct DraftRows<'a> {
     text: &'a str,
     rows: Vec<Range<usize>>,
     caret_row: usize,
@@ -37,7 +37,7 @@ pub(super) struct DraftRows<'a> {
 }
 
 impl<'a> DraftRows<'a> {
-    pub(super) fn new(text: &'a str, caret: usize, width: u16) -> Self {
+    pub(in crate::assistant) fn new(text: &'a str, caret: usize, width: u16) -> Self {
         let mut rows = Vec::new();
         let mut line_start = 0;
 
@@ -84,8 +84,40 @@ impl<'a> DraftRows<'a> {
         }
 
         let visual_row = self.first_visible + usize::from(point.y - content.y);
+        self.byte_in_row(visual_row, point.x.saturating_sub(content.x))
+    }
+
+    pub(in crate::assistant) fn vertical_target(
+        &self,
+        down: bool,
+        preferred_column: &mut Option<u16>,
+    ) -> Option<usize> {
+        let row = if down {
+            self.caret_row + 1
+        } else {
+            self.caret_row.checked_sub(1)?
+        };
+        let column = *preferred_column.get_or_insert(self.caret_column);
+        let byte = self.byte_in_row(row, column)?;
+
+        // A soft wrap shares its end byte with the start of the following row.
+        if self
+            .rows
+            .get(row + 1)
+            .is_some_and(|next| next.start == byte)
+        {
+            let line = &self.text[self.rows[row].clone()];
+            return line
+                .graphemes(true)
+                .next_back()
+                .map(|last| byte - last.len());
+        }
+
+        Some(byte)
+    }
+
+    fn byte_in_row(&self, visual_row: usize, click_column: u16) -> Option<usize> {
         let row = self.rows.get(visual_row)?;
-        let click_column = point.x.saturating_sub(content.x);
         let mut column = 0;
 
         for (offset, grapheme) in self.text[row.clone()].grapheme_indices(true) {

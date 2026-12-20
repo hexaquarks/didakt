@@ -9,7 +9,6 @@ const MAX_EXCERPTS: usize = 6;
 const MAX_EXCERPT_BYTES: usize = 2_400;
 const MAX_TITLE_BYTES: usize = 512;
 const MAX_ABSTRACT_BYTES: usize = 6_000;
-pub(super) const MAX_QUESTION_BYTES: usize = 2_048;
 const MAX_HISTORY_TURNS: usize = 3;
 const MAX_HISTORY_FIELD_BYTES: usize = 1_200;
 const MIN_KEYWORD_CHARS: usize = 3;
@@ -312,9 +311,7 @@ pub(super) fn build_prompt(
 ) -> Option<AssistantPrompt> {
     let (task, question) = match action {
         Action::Explain => ("explain_current_page", None),
-        Action::Question(question) => {
-            ("answer_question", Some(limit(question, MAX_QUESTION_BYTES)))
-        }
+        Action::Question(question) => ("answer_question", Some(question)),
     };
     let requested_pages = requested_pages(question.unwrap_or_default());
     let excerpts = select_excerpts(paper, question, &requested_pages, history);

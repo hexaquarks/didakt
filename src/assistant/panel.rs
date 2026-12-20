@@ -17,7 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::markdown::{self, wrap_text};
 use crate::theme;
 
-use self::composer::DraftRows;
+pub(super) use self::composer::DraftRows;
 use super::citations::{self, Link};
 use super::prompt::{ExplanationLevel, Turn};
 use super::provider::has_inline_pdf_citation;
@@ -27,11 +27,11 @@ use super::{Assistant, Provider};
 const CONTINUATION: &str = "   ";
 const MIN_COMPOSER_ROWS: u16 = 1;
 const HEADING_AND_STATUS_ROWS: u16 = 2;
-const MAX_COMPOSER_ROWS: u16 = 6;
 const INPUT_VERTICAL_PADDING: u16 = 1;
-const MIN_DRAFT_ROWS_BEFORE_HEADER_GAP: u16 = 3;
+const MIN_SPARE_ROWS_FOR_HEADER_GAP: u16 = 11;
 const MIN_PADDED_COMPOSER_WIDTH: u16 = 38;
-const MIN_HISTORY_ROWS: u16 = 6;
+const HISTORY_ROWS_BEFORE_PADDING: u16 = 6;
+const MIN_HISTORY_ROWS: u16 = 1;
 const CHAT_TAB_SPACES: &str = "    ";
 // Reserve a separator, an answer heading, its blank line, and the first body row.
 const PENDING_REPLY_ROWS: usize = 4;
@@ -135,7 +135,7 @@ impl Assistant {
 
         let layout = ChatLayout::new(inner, feedback_height, conversation, false);
         if let Some(byte) = layout.draft.byte_at(layout.input, layout.padding, point) {
-            conversation.caret = byte;
+            conversation.snap_caret(byte);
         }
     }
 
@@ -207,21 +207,24 @@ impl<'a> ChatLayout<'a> {
         let heading_height = u16::from(heading_fits(inner, feedback_height));
         let status_height = u16::from(remaining > 0);
         let spare_rows = remaining.saturating_sub(heading_height + status_height);
-        let padded = inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows > MIN_HISTORY_ROWS;
+        let padded =
+            inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows > HISTORY_ROWS_BEFORE_PADDING;
 
-        let padding = if padded && spare_rows >= MIN_HISTORY_ROWS + INPUT_VERTICAL_PADDING * 2 {
-            INPUT_VERTICAL_PADDING
-        } else {
-            0
-        };
+        let padding =
+            if padded && spare_rows >= HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2 {
+                INPUT_VERTICAL_PADDING
+            } else {
+                0
+            };
 
         // Give wrapped questions room before adding a blank line under the chat tabs.
         let extra_rows = spare_rows.saturating_sub(MIN_HISTORY_ROWS + padding * 2);
         let draft_rows = MIN_COMPOSER_ROWS + extra_rows;
-        let header_gap = u16::from(padded && draft_rows > MIN_DRAFT_ROWS_BEFORE_HEADER_GAP);
-        let capacity = (draft_rows - header_gap).min(MAX_COMPOSER_ROWS);
+        let header_gap = u16::from(padded && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP);
+        let capacity = draft_rows - header_gap;
 
         let width = composer::input_block(padding).inner(inner).width;
+        conversation.draft_width.set(width);
         let draft = DraftRows::new(&conversation.draft, conversation.caret, width);
         let composer_rows = if question_pending {
             MIN_COMPOSER_ROWS
@@ -254,7 +257,7 @@ impl<'a> ChatLayout<'a> {
             input,
             status,
             padding,
-            compact: !padded,
+            compact: padding == 0,
             draft,
         }
     }
