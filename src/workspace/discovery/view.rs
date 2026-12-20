@@ -39,7 +39,8 @@ use super::{
 
 const TREE_STEP: usize = 2;
 const TREE_NAME_OFFSET: usize = 9;
-const DISCLOSURE_COLUMNS: usize = 2; // Arrow and the space before the star.
+// Both cells before the star accept disclosure clicks.
+const DISCLOSURE_COLUMNS: usize = 2;
 const FAVORITE_ROW_INSET: usize = 1;
 const STAR_TARGET_COLUMNS: u16 = 2;
 const MIN_SUBJECT_CODE_COLUMNS: usize = 5;
@@ -596,11 +597,11 @@ fn star_column(tree: &SubjectTree, index: usize) -> usize {
         return FAVORITE_ROW_INSET;
     }
 
-    // A nested arrow replaces the final stroke of the guide.
     let depth = tree.depth(index);
     if depth == 0 {
         DISCLOSURE_COLUMNS
     } else {
+        // Reserve one cell after the guide for the nested arrow.
         depth * TREE_STEP + 1
     }
 }
@@ -663,7 +664,14 @@ impl<'a> SubjectGuides<'a> {
         }
 
         segments.reverse();
-        segments.concat()
+        let mut prefix = segments.concat();
+
+        // On wrapped nested rows, the empty disclosure cell lines up with the child guide.
+        if !title && tree.node(index).parent.is_some() && self.last_child.contains_key(&index) {
+            prefix.push('│');
+        }
+
+        prefix
     }
 }
 
@@ -715,14 +723,10 @@ fn tree_item(
     let line_start = |width: usize, title: bool| {
         let mut line = Line::default().style(style);
         if in_tree {
-            let mut guide = guides.prefix(tree, index, title);
-            let arrow = disclosure.filter(|_| title);
-            if arrow.is_some() && guide.ends_with('─') {
-                guide.pop();
-            }
-
+            let guide = guides.prefix(tree, index, title);
             line.push_span(Span::styled(guide, guide_style()));
-            if let Some(arrow) = arrow {
+
+            if let Some(arrow) = disclosure.filter(|_| title) {
                 line.push_span(arrow);
             }
         }
