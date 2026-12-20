@@ -14,6 +14,7 @@ use super::{
 };
 
 pub(super) enum Target {
+    Providers,
     TogglePane,
     Focus(Pane),
     Feed,
@@ -43,6 +44,7 @@ pub(super) struct HitAreas {
     pub(super) papers: Panel,
     pub(super) paper_capacity: usize,
     pub(super) loading_tail: Option<super::view::LoadingTail>,
+    pub(super) providers: Rect,
     pub(super) pane_toggle: Rect,
     pub(super) clear_query: Rect,
     pub(super) abstract_body: Rect,
@@ -62,6 +64,7 @@ impl HitAreas {
         self.screen = screen;
         self.preview_column = None;
         self.subject_split = None;
+        self.providers = Rect::default();
         self.pane_toggle = Rect::default();
         self.clear_query = Rect::default();
         self.abstract_body = Rect::default();
@@ -78,6 +81,7 @@ impl HitAreas {
 
     pub(super) fn hover_actions(&self, frame: &mut ratatui::Frame, hover: &crate::theme::Hover) {
         let controls = [
+            self.providers,
             self.pane_toggle,
             self.categories.field,
             self.clear_query,
@@ -223,6 +227,9 @@ impl HitAreas {
     }
 
     pub(super) fn click(&self, position: Position) -> Option<Target> {
+        if self.providers.contains(position) {
+            return Some(Target::Providers);
+        }
         if self.pane_toggle.contains(position) {
             return Some(Target::TogglePane);
         }

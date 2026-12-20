@@ -68,9 +68,21 @@ pub(super) struct EditorSettings {
     pub(super) input_mode: EditorInputMode,
     #[serde(default)]
     pub(super) sources: Sources,
+    #[serde(default)]
+    pub(super) browse_provider: Sources,
+    #[serde(default)]
+    pub(super) inbox_provider: Sources,
 }
 
 impl EditorSettings {
+    pub(super) fn browse_sources(self) -> Sources {
+        self.browse_provider.intersect(self.sources)
+    }
+
+    pub(super) fn inbox_sources(self) -> Sources {
+        self.inbox_provider.intersect(self.sources)
+    }
+
     pub(super) fn path(library: &Path) -> PathBuf {
         workspace_state::profile_path(library, "editor-settings.json")
     }
@@ -570,7 +582,7 @@ impl Workspace {
         self.editor_settings.input_mode
     }
 
-    fn apply_settings(&mut self, settings: EditorSettings) -> io::Result<()> {
+    pub(super) fn apply_settings(&mut self, settings: EditorSettings) -> io::Result<()> {
         if settings == self.editor_settings {
             return Ok(());
         }
@@ -579,12 +591,18 @@ impl Workspace {
             workspace_state::save(path, &settings)?;
         }
 
-        if settings.sources != self.editor_settings.sources {
-            if let Some(client) = &self.client {
-                client.set_sources(settings.sources);
-            }
-            self.discovery.set_sources(settings.sources);
-            self.inbox.set_sources(settings.sources);
+        if settings.sources != self.editor_settings.sources
+            && let Some(client) = &self.client
+        {
+            client.set_sources(settings.sources);
+        }
+
+        self.discovery.set_sources(settings.browse_sources());
+        if settings.inbox_sources() != self.editor_settings.inbox_sources()
+            || settings.inbox_provider != self.editor_settings.inbox_provider
+        {
+            self.inbox
+                .filter_providers(settings.inbox_sources(), settings.inbox_provider);
         }
 
         if settings.input_mode != self.editor_input_mode() {
@@ -616,5 +634,40 @@ impl Workspace {
         }
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contextual_provider_choices_intersect_settings_independently() {
+        use Sources::{Arxiv, Both, OpenAlex, Unavailable};
+
+        let choices = [Both, Arxiv, OpenAlex];
+        let cases = [
+            (Both, [Both, Arxiv, OpenAlex]),
+            (Arxiv, [Arxiv, Arxiv, Unavailable]),
+            (OpenAlex, [OpenAlex, Unavailable, OpenAlex]),
+        ];
+
+        for (sources, expected) in cases {
+            for (browse_provider, browse) in choices.into_iter().zip(expected) {
+                for (inbox_provider, inbox) in choices.into_iter().zip(expected) {
+                    let settings = EditorSettings {
+                        sources,
+                        browse_provider,
+                        inbox_provider,
+                        ..EditorSettings::default()
+                    };
+
+                    let saved = serde_json::to_vec(&settings).unwrap();
+                    let restored: EditorSettings = serde_json::from_slice(&saved).unwrap();
+                    assert_eq!(restored.browse_sources(), browse);
+                    assert_eq!(restored.inbox_sources(), inbox);
+                }
+            }
+        }
     }
 }

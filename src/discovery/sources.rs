@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::{Feed, Provider, Route};
 use crate::catalog::Catalog;
 
-/// There must always be a discovery route for a global search.
+/// Settings always enables a provider. A screen can narrow that set to none.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Sources {
@@ -11,12 +11,25 @@ pub(crate) enum Sources {
     Both,
     Arxiv,
     OpenAlex,
+    // A saved explicit choice can be paused by Settings, but never saved as empty.
+    #[serde(skip)]
+    Unavailable,
 }
 
 impl Sources {
+    pub(crate) fn intersect(self, enabled: Self) -> Self {
+        match self {
+            Self::Both => enabled,
+            Self::Arxiv if enabled.allows(Provider::Arxiv) => self,
+            Self::OpenAlex if enabled.allows(Provider::OpenAlex) => self,
+            _ => Self::Unavailable,
+        }
+    }
+
     pub(crate) fn allows(self, provider: Provider) -> bool {
         match self {
             Self::Both => true,
+            Self::Unavailable => false,
             Self::Arxiv => provider == Provider::Arxiv,
             Self::OpenAlex => provider == Provider::OpenAlex,
         }

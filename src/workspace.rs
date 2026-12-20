@@ -19,6 +19,7 @@ mod paper_side;
 mod pdf_loading;
 mod pdf_loads;
 mod projects;
+mod provider_picker;
 mod queue;
 mod queue_worker;
 mod reader;
@@ -73,6 +74,7 @@ pub struct Workspace {
     pane_drag: Option<PaneDrag>,
     zoom: Option<Focus>,
     prefix: Prefix,
+    provider_picker: Option<provider_picker::Picker>,
     settings: Option<SettingsDialog>,
     editor_settings: EditorSettings,
     editor_settings_path: Option<PathBuf>,
@@ -122,6 +124,7 @@ impl Default for Workspace {
             pane_drag: None,
             zoom: None,
             prefix: Prefix::default(),
+            provider_picker: None,
             settings: None,
             editor_settings: EditorSettings::default(),
             editor_settings_path: None,
@@ -180,11 +183,14 @@ impl Workspace {
         let pane_sizes = workspace_state::load(&sizes_path);
         let settings_path = EditorSettings::path(&library_dir);
         let editor_settings: EditorSettings = workspace_state::load(&settings_path);
-        discovery.set_sources(editor_settings.sources);
+        discovery.set_sources(editor_settings.browse_sources());
 
         let notebook = notebook::Notebook::in_profile(library_dir.clone());
         let mut inbox = inbox::session::Inbox::with_profile(&library_dir, cache.clone())?;
-        inbox.set_sources(editor_settings.sources);
+        inbox.filter_providers(
+            editor_settings.inbox_sources(),
+            editor_settings.inbox_provider,
+        );
 
         let dashboard =
             library::Dashboard::new(library_dir, sizes_path, pane_sizes, cache.clone())?;
@@ -779,6 +785,7 @@ impl Workspace {
     fn apply_discovery_action(&mut self, action: Option<discovery::Action>) {
         self.discovery.discard_mismatched_findings();
         match action {
+            Some(discovery::Action::Providers) => self.open_provider_picker(),
             Some(discovery::Action::Dismiss) => self.back_from_browse(),
             Some(discovery::Action::OpenPaper(paper)) => self.open_discovery_result(paper),
             Some(discovery::Action::RequestFindings(paper)) => self.request_findings(paper),

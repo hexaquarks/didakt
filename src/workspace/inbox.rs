@@ -248,6 +248,7 @@ impl InboxState {
     ) {
         use crate::discovery::Sources;
         let checkpoint = match sources {
+            Sources::Unavailable => return,
             Sources::Both => &mut self.last_viewed_arrival,
             Sources::OpenAlex => &mut self.viewed_openalex,
             Sources::Arxiv => &mut self.viewed_arxiv,

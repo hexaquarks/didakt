@@ -33,8 +33,10 @@ pub(in crate::workspace) struct Inbox {
     pub(super) arrivals: Checks,
     pub(in crate::workspace) quota: Option<OpenAlexQuota>,
     worker: Option<Worker>,
-    loading: bool,
+    // Retry can deliver the first saved state after the initial read failed.
+    awaiting_initial_state: bool,
     filtered_before_load: bool,
+    explicit_provider: bool,
     // Keep the saved subset intact when its sources are temporarily hidden.
     selected_subjects: Option<BTreeSet<String>>,
     acknowledge_after_load: Option<Sources>,
@@ -55,6 +57,7 @@ pub(in crate::workspace) struct Inbox {
 fn visible_subjects(
     selection: Option<&BTreeSet<String>>,
     sources: Sources,
+    explicit_provider: bool,
 ) -> Option<BTreeSet<String>> {
     let selection = selection?;
     let visible: BTreeSet<_> = selection
@@ -63,8 +66,9 @@ fn visible_subjects(
         .cloned()
         .collect();
 
-    // Show All when every selected subject is paused. An explicitly empty filter stays empty.
-    if visible.is_empty() && !selection.is_empty() {
+    // A local provider filter intersects the subject filter. Only automatic mode
+    // follows Settings by showing all remaining subjects when a subset is paused.
+    if !explicit_provider && visible.is_empty() && !selection.is_empty() {
         return None;
     }
 
@@ -74,7 +78,10 @@ fn visible_subjects(
 #[derive(PartialEq)]
 enum Refresh {
     Automatic,
-    Saved(Sources),
+    Saved {
+        sources: Sources,
+        explicit_provider: bool,
+    },
     All(Sources),
     Selected(BTreeMap<String, Option<Uuid>>),
 }
@@ -85,15 +92,19 @@ impl Refresh {
         sources: Sources,
         follows: &BTreeMap<String, Follow>,
     ) -> Self {
-        let Some(keys) = visible_subjects(keys, sources) else {
+        let Some(keys) = keys else {
             return Self::All(sources);
         };
 
         // A newly selected star may not have a stored follow until the worker replies.
-        let subjects = keys.into_iter().map(|key| {
-            let id = follows.get(&key).map(|follow| follow.id);
-            (key, id)
-        });
+        let subjects = keys
+            .iter()
+            .filter(|key| sources.tracks(key))
+            .cloned()
+            .map(|key| {
+                let id = follows.get(&key).map(|follow| follow.id);
+                (key, id)
+            });
 
         Self::Selected(subjects.collect())
     }
@@ -102,7 +113,7 @@ impl Refresh {
         match self {
             Self::Automatic => true,
             Self::All(sources) => sources.tracks(subject),
-            Self::Saved(_) => false,
+            Self::Saved { .. } => false,
             Self::Selected(subjects) => subjects
                 .get(subject)
                 .is_some_and(|id| id.is_none_or(|id| id == follow.id)),
@@ -172,7 +183,7 @@ impl Inbox {
         worker.submit(Work::Load)?;
 
         inbox.worker = Some(worker);
-        inbox.loading = true;
+        inbox.awaiting_initial_state = true;
         Ok(inbox)
     }
 
@@ -205,8 +216,11 @@ impl Inbox {
 
     // A later Settings change must not expand a manual request while storage is busy.
     fn manual_refresh(&self) -> Refresh {
-        if self.loading && !self.filtered_before_load {
-            return Refresh::Saved(self.state.sources);
+        if self.awaiting_initial_state && !self.filtered_before_load {
+            return Refresh::Saved {
+                sources: self.state.sources,
+                explicit_provider: self.explicit_provider,
+            };
         }
 
         Refresh::manual(
@@ -225,7 +239,7 @@ impl Inbox {
     }
 
     pub fn acknowledge_visible_arrivals(&mut self) {
-        if self.loading {
+        if self.awaiting_initial_state {
             self.acknowledge_after_load = Some(self.state.sources);
             return;
         }
@@ -238,11 +252,11 @@ impl Inbox {
 
     pub(super) fn apply_filter(&mut self, subjects: Option<BTreeSet<String>>) {
         // During startup the view can still show All while a saved subset loads.
-        if !self.loading && self.selected_subjects == subjects {
+        if !self.awaiting_initial_state && self.selected_subjects == subjects {
             return;
         }
 
-        self.filtered_before_load = self.loading;
+        self.filtered_before_load = self.awaiting_initial_state;
         self.retriable_edits
             .retain(|edit| !matches!(edit, Edit::Filter(_)));
         self.selected_subjects.clone_from(&subjects);
@@ -332,20 +346,26 @@ impl Inbox {
 
     fn apply_reply(&mut self, reply: Reply) {
         match reply {
-            Reply::Loaded(result) => {
-                self.loading = false;
-                match result {
-                    Ok(state) => self.start_with_state(state),
-                    Err(error) => self.report_storage(error),
-                }
-            }
+            Reply::Loaded(result) => match result {
+                Ok(state) => self.start_with_state(state),
+                Err(error) => self.report_storage(error),
+            },
             Reply::Refreshed { at, data } => {
                 let scope = self.refresh_pending.pop_front().expect("pending refresh");
                 match data {
                     Ok((state, imported)) => {
                         // The worker reads the saved filter before any later picker edits.
-                        let scope = if let Refresh::Saved(sources) = scope {
-                            Refresh::manual(state.subject_filter.as_ref(), sources, &state.follows)
+                        let scope = if let Refresh::Saved {
+                            sources,
+                            explicit_provider,
+                        } = scope
+                        {
+                            let subjects = visible_subjects(
+                                state.subject_filter.as_ref(),
+                                sources,
+                                explicit_provider,
+                            );
+                            Refresh::manual(subjects.as_ref(), sources, &state.follows)
                         } else {
                             scope
                         };
@@ -402,10 +422,6 @@ impl Inbox {
     }
 
     fn start_with_state(&mut self, mut state: InboxState) {
-        if !self.filtered_before_load {
-            self.selected_subjects.clone_from(&state.subject_filter);
-        }
-
         // The user may have left What's New and enabled another provider during startup.
         // Acknowledge only the visit's editions before restoring the current Settings view.
         if let Some(visited) = self.acknowledge_after_load.take() {
@@ -416,11 +432,6 @@ impl Inbox {
         }
 
         self.replace_state(state);
-        if !self.filtered_before_load
-            && let Some(picker) = &mut self.view.picker
-        {
-            picker.restore_subjects(self.view.subjects.as_ref());
-        }
 
         let pending: Vec<_> = self
             .state
@@ -462,7 +473,12 @@ impl Inbox {
         }
     }
 
-    pub(in crate::workspace) fn set_sources(&mut self, sources: Sources) {
+    pub(in crate::workspace) fn filter_providers(&mut self, sources: Sources, choice: Sources) {
+        self.explicit_provider = choice != Sources::Both;
+        self.set_sources(sources);
+    }
+
+    fn set_sources(&mut self, sources: Sources) {
         // Disabling a provider can narrow a pending visit. Only a new visit can expand it.
         if let Some(visited) = self.acknowledge_after_load {
             self.acknowledge_after_load = match (visited, sources) {
@@ -475,11 +491,10 @@ impl Inbox {
 
         let mut state = std::mem::take(&mut self.state);
         state.project(sources);
-        self.view.picker = None;
-        self.view.preview_dialog = None;
+        self.view.provider_changed();
         self.reconcile(state, None);
 
-        if !self.loading && !self.state.follows.is_empty() {
+        if !self.awaiting_initial_state && !self.state.follows.is_empty() {
             self.refresh(false);
         }
     }
@@ -490,8 +505,23 @@ impl Inbox {
     }
 
     fn install_state(&mut self, state: InboxState) {
+        let restore_filter = self.awaiting_initial_state && !self.filtered_before_load;
+        self.awaiting_initial_state = false;
+
+        if restore_filter {
+            self.selected_subjects.clone_from(&state.subject_filter);
+        }
+
         let previous = std::mem::take(&mut self.state.follows);
         self.reconcile(state, Some(previous));
+
+        if restore_filter && let Some(picker) = &mut self.view.picker {
+            picker.restore_subjects(self.view.subjects.as_ref());
+        }
+
+        if self.retriable_edits.is_empty() {
+            self.storage_error = None;
+        }
     }
 
     // Changing visibility preserves follow identities. Only storage replies can replace them.
@@ -547,7 +577,11 @@ impl Inbox {
             });
         }
 
-        self.view.subjects = visible_subjects(self.selected_subjects.as_ref(), state.sources);
+        self.view.subjects = visible_subjects(
+            self.selected_subjects.as_ref(),
+            state.sources,
+            self.explicit_provider,
+        );
 
         self.arrivals.retain_current(&state);
         self.view.checking = self
@@ -557,9 +591,6 @@ impl Inbox {
             .collect();
         self.state = state;
         self.view.update(&self.state);
-        if self.retriable_edits.is_empty() {
-            self.storage_error = None;
-        }
     }
 
     fn queue_refresh(&mut self, at: OffsetDateTime, scope: Refresh) {
@@ -814,7 +845,7 @@ impl Inbox {
     }
 
     pub fn status(&self) -> Status {
-        if self.loading {
+        if self.awaiting_initial_state && self.storage_error.is_none() {
             return Status {
                 lines: vec!["Loading inbox…".into()],
                 ..Status::default()
@@ -960,8 +991,16 @@ impl Inbox {
                 Some(format!("✓ Checked {}", date_and_minute(last)))
             }
         } else {
-            if self.state.follows.is_empty() && status.is_empty() {
-                status.push("No starred subjects".into());
+            if self.state.follows.is_empty()
+                && status.is_empty()
+                && self.state.sources != Sources::Unavailable
+            {
+                let message = if self.state.paused.is_empty() {
+                    "No starred subjects"
+                } else {
+                    "No starred subjects for this provider"
+                };
+                status.push(message.into());
             }
             None
         };
@@ -1223,7 +1262,7 @@ mod tests {
     #[test]
     fn only_another_visit_can_expand_a_pending_badge_acknowledgment() {
         let mut inbox = Inbox::default();
-        inbox.loading = true;
+        inbox.awaiting_initial_state = true;
         inbox.acknowledge_visible_arrivals();
 
         inbox.set_sources(Sources::Arxiv);
@@ -1291,6 +1330,65 @@ mod tests {
     }
 
     #[test]
+    fn changing_providers_keeps_retry_visible_until_inbox_storage_recovers() {
+        let mut inbox = Inbox::default();
+        inbox.awaiting_initial_state = true;
+        inbox.apply_reply(Reply::Loaded(Err(io::Error::other("read failed"))));
+        assert!(inbox.status().retry);
+
+        inbox.filter_providers(Sources::Arxiv, Sources::Arxiv);
+        let status = inbox.status();
+        assert!(status.retry);
+        assert_eq!(status.errors, ["Inbox storage: read failed"]);
+
+        let at = OffsetDateTime::now_utc();
+        let mut state = state_with_saved_subset();
+        for follow in state.follows.values_mut() {
+            follow.checkpoint = Some(at);
+        }
+
+        let saved = state.subject_filter.clone();
+        inbox.refresh_pending.push_back(inbox.manual_refresh());
+        inbox.apply_reply(Reply::Refreshed {
+            at: at + Duration::seconds(1),
+            data: Ok((state, BTreeSet::new())),
+        });
+
+        assert!(!inbox.status().retry);
+        assert_eq!(inbox.view.subjects, saved);
+        assert_eq!(inbox.take_request().unwrap().subject, "cs.AI");
+        assert!(inbox.take_request().is_none());
+    }
+
+    #[test]
+    fn contextual_provider_never_widens_a_hidden_subject_selection() {
+        let mut inbox = Inbox::default();
+        let mut state = state_with_saved_subset();
+        let saved = state.subject_filter.clone();
+        let at = OffsetDateTime::now_utc();
+        state.follow("field:17", at);
+
+        inbox.awaiting_initial_state = true;
+        inbox.filter_providers(Sources::OpenAlex, Sources::OpenAlex);
+        let scope = inbox.manual_refresh();
+        inbox.refresh_pending.push_back(scope);
+        let snapshot = serde_json::to_vec(&state).unwrap();
+        inbox.apply_reply(Reply::Loaded(
+            Ok(serde_json::from_slice(&snapshot).unwrap()),
+        ));
+        assert_eq!(inbox.view.subjects, Some(BTreeSet::new()));
+
+        inbox.apply_reply(Reply::Refreshed {
+            at,
+            data: Ok((state, BTreeSet::new())),
+        });
+        assert!(inbox.arrivals.running().next().is_none());
+
+        inbox.filter_providers(Sources::Both, Sources::Both);
+        assert_eq!(inbox.view.subjects, saved);
+    }
+
+    #[test]
     fn pausing_a_source_projects_and_restores_mixed_and_exclusive_filters() {
         for mixed in [true, false] {
             let mut inbox = Inbox::default();
@@ -1301,6 +1399,7 @@ mod tests {
                 selected.insert("cs.AI".to_owned());
             }
             state.subject_filter = Some(selected.clone());
+            inbox.awaiting_initial_state = true;
             inbox.start_with_state(state);
 
             inbox.set_sources(Sources::Arxiv);
@@ -1324,6 +1423,7 @@ mod tests {
 
         let snapshot = serde_json::to_vec(&state).unwrap();
         let mut inbox = Inbox::default();
+        inbox.awaiting_initial_state = true;
         inbox.start_with_state(serde_json::from_slice(&snapshot).unwrap());
         inbox.set_sources(Sources::Arxiv);
         let scope = inbox.manual_refresh();
@@ -1361,7 +1461,7 @@ mod tests {
         let snapshot = serde_json::to_vec(&state).unwrap();
 
         let mut inbox = Inbox::default();
-        inbox.loading = true;
+        inbox.awaiting_initial_state = true;
         inbox.set_sources(sources);
 
         if before_load {
@@ -1419,7 +1519,7 @@ mod tests {
         let loaded = serde_json::from_slice(&snapshot).unwrap();
 
         let mut inbox = Inbox::default();
-        inbox.loading = true;
+        inbox.awaiting_initial_state = true;
         inbox.set_sources(Sources::Arxiv);
         let scope = inbox.manual_refresh();
         inbox.refresh_pending.push_back(scope);
@@ -1498,7 +1598,7 @@ mod tests {
         }
 
         let mut inbox = Inbox::default();
-        inbox.loading = true;
+        inbox.awaiting_initial_state = true;
         let chosen = Some(BTreeSet::from(["hep-ex".to_owned()]));
         inbox.apply_filter(chosen.clone());
         inbox.set_sources(Sources::OpenAlex);
@@ -1526,7 +1626,7 @@ mod tests {
     #[test]
     fn explicitly_choosing_all_before_load_overrides_a_saved_subset() {
         let mut inbox = Inbox::default();
-        inbox.loading = true;
+        inbox.awaiting_initial_state = true;
         let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
 
         picker.handle(Event::Key(KeyCode::Char(' ').into()));
@@ -1550,7 +1650,7 @@ mod tests {
     fn closing_an_untouched_picker_before_load_preserves_a_saved_subset() {
         for key in [KeyCode::Enter, KeyCode::Esc] {
             let mut inbox = Inbox::default();
-            inbox.loading = true;
+            inbox.awaiting_initial_state = true;
             let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
             assert!(matches!(
                 picker.handle(Event::Key(key.into())),
@@ -1569,7 +1669,7 @@ mod tests {
     #[test]
     fn opening_the_picker_during_startup_preserves_the_saved_selection() {
         let mut inbox = Inbox::default();
-        inbox.loading = true;
+        inbox.awaiting_initial_state = true;
         inbox.view.picker = Some(Picker::subjects(vec!["cs.AI", "hep-ex"], None));
 
         let state = state_with_saved_subset();

@@ -157,7 +157,7 @@ pub(in crate::workspace) fn draw(
     let rows_per_paper = LIST_TITLE_ROWS + 2;
     hits.paper_capacity = usize::from(layout.body.height).div_ceil(rows_per_paper);
 
-    layout.draw_heading(frame, workspace.destination, focused, toggle, &mut hits);
+    layout.draw_heading(frame, workspace, focused, toggle, &mut hits);
 
     if let Some(scroll) = discovery.abstract_scroll.get()
         && let Some(paper) = discovery.selected_paper()
@@ -342,6 +342,14 @@ fn draw_tree(
             message,
         );
         body = remaining;
+    }
+
+    if tree.sources == crate::discovery::Sources::Unavailable {
+        // The papers pane already shows the reason in a split layout.
+        if hits.subject_split.is_none() {
+            draw_empty_state(frame, body, "Provider disabled in Settings");
+        }
+        return;
     }
 
     let visible = tree.visible(filter);
@@ -1059,7 +1067,9 @@ fn draw_results(
 
     match &discovery.results {
         Results::Idle => {
-            if discovery.eligible_route().is_none() {
+            if discovery.tree.sources == crate::discovery::Sources::Unavailable {
+                draw_empty_state(frame, body, "Provider disabled in Settings");
+            } else if discovery.eligible_route().is_none() {
                 draw_empty_state(frame, body, "Subject unavailable with enabled sources");
             } else if !matches!(discovery.input, Some(Input::Search(_))) {
                 draw_empty_state(frame, body, "Choose a subject or search papers");

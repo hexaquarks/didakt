@@ -42,6 +42,37 @@ pub(super) fn footer_content(area: Rect) -> Rect {
     area.inner(Margin::new(inset, 0))
 }
 
+pub(in crate::workspace) const CHECKLIST_WIDTH: u16 = 65;
+
+pub(in crate::workspace) fn draw_checklist_actions(frame: &mut Frame, area: Rect) -> [Rect; 3] {
+    let mut actions = [Rect::default(); 3];
+    let mut x = area.x;
+    let bindings = [("↵", "Apply"), ("Esc", "Cancel"), ("Space", "Toggle")];
+
+    let compact = theme::shortcuts(&bindings).width() > usize::from(area.width);
+    for (target, (key, label)) in actions.iter_mut().zip(bindings) {
+        let line = if compact {
+            Line::from(vec![
+                Span::styled(key, theme::keycap(key).style),
+                Span::styled(format!(" {label}"), theme::muted()),
+            ])
+        } else {
+            theme::shortcuts(&[(key, label)])
+        };
+
+        let width = line.width() as u16;
+        if width > area.right().saturating_sub(x) {
+            break;
+        }
+
+        *target = Rect::new(x, area.y, width, 1);
+        frame.render_widget(line, *target);
+        x += width + CONTROL_GAP as u16;
+    }
+
+    actions
+}
+
 pub(in crate::workspace) fn dialog_content(area: Rect) -> Rect {
     footer_content(Block::bordered().inner(area))
 }

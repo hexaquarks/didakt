@@ -2,7 +2,8 @@ mod footer;
 mod overlays;
 
 pub(super) use footer::{
-    PaneFooter, StatusCommand, dialog_content, draw_footer_rule, shortcut_rows,
+    CHECKLIST_WIDTH, PaneFooter, StatusCommand, dialog_content, draw_checklist_actions,
+    draw_footer_rule, shortcut_rows,
 };
 
 use ratatui::{
@@ -336,6 +337,8 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
         capture.hover_actions(frame, &hover);
     } else if let Some(menu) = &workspace.actions {
         menu.hover_actions(frame, &hover);
+    } else if let Some(dialog) = &workspace.provider_picker {
+        dialog.hover_actions(frame, &hover);
     } else if workspace.shortcuts.is_none()
         && let Some(dialog) = &workspace.settings
     {
@@ -461,6 +464,7 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             &workspace.inbox.state,
             &workspace.inbox.status(),
             super::inbox::view::Controls {
+                provider: workspace.editor_settings.inbox_provider,
                 icon: workspace.sidebar.inbox_icon(),
                 focused,
                 actions_available,

@@ -2273,7 +2273,7 @@ fn wide_browse_fills_the_content_area_beside_the_sidebar() {
     let sort = find_label(buffer, "Newest");
     let date = find_label(buffer, "Any date");
     let preview = find_heading(buffer, "Preview", &[""]);
-    let all = find_label(buffer, "All");
+    let all = find_label(buffer, "All   ★ Favorites");
     let favorites = find_label(buffer, "Favorites");
     let open = find_label(buffer, "Open");
 
@@ -3105,7 +3105,7 @@ fn discover_leaves_a_blank_row_after_standalone_headings() {
 
     press(&mut workspace, KeyCode::Tab);
     let categories = find_label_after_draw(&workspace, &mut compact, "Subjects");
-    let all = find_label_after_draw(&workspace, &mut compact, "All");
+    let all = find_label_after_draw(&workspace, &mut compact, "All   ★ Favorites");
     assert_eq!(all.y, categories.y + 4);
 }
 
@@ -7468,4 +7468,49 @@ fn clicking_a_star_after_scrolling_stars_that_row_and_reveals_the_keyboard_curso
     press(&mut workspace, KeyCode::Char('v'));
     let favorites = render(&workspace, 141, 25);
     assert!(favorites.contains("★ Veterinary"), "{favorites}");
+}
+
+#[test]
+fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_results() {
+    for (width, height) in [(120, 28), (58, 18)] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        press(&mut workspace, KeyCode::Char('/'));
+        type_text(&mut workspace, "quantum");
+        press(&mut workspace, KeyCode::Enter);
+        let original = workspace.take_discovery_update().unwrap();
+        assert_eq!(
+            original.query.as_ref().unwrap().route(),
+            Route::OpenAlex(None)
+        );
+
+        press(&mut workspace, KeyCode::Char('u'));
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Char(' '));
+        assert!(render(&workspace, width, height).contains("arXiv"));
+        press(&mut workspace, KeyCode::Enter);
+        let native = workspace.take_discovery_update().unwrap();
+        let query = native.query.as_ref().unwrap();
+        assert_eq!(query.route(), Route::Arxiv(None));
+        assert_eq!(query.terms(), ["quantum"]);
+        complete(&mut workspace, original, PAPERS);
+        assert!(workspace.selected_paper().is_none());
+
+        complete(&mut workspace, native, PAPERS);
+        let selected = workspace.selected_paper().unwrap().clone();
+        press(&mut workspace, KeyCode::Char('u'));
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Char(' '));
+        press(&mut workspace, KeyCode::Esc);
+        assert_eq!(workspace.selected_paper(), Some(&selected));
+
+        for direction in [KeyCode::Down, KeyCode::Up] {
+            press(&mut workspace, KeyCode::Char('u'));
+            press(&mut workspace, direction);
+            press(&mut workspace, KeyCode::Char(' '));
+            press(&mut workspace, KeyCode::Enter);
+        }
+        assert_eq!(workspace.selected_paper(), Some(&selected));
+        assert!(render(&workspace, width, height).contains("quantum"));
+    }
 }

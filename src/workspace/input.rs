@@ -70,6 +70,7 @@ impl Workspace {
 
         // Bracket pastes on lists too, so clipboard text cannot trigger local shortcuts.
         self.shortcuts.is_some()
+            || self.provider_picker.is_some()
             || self.settings.is_some()
             || self.actions.is_some()
             || self.inbox_overlay_open()
@@ -101,7 +102,7 @@ impl Workspace {
             return handled;
         }
 
-        if self.settings.is_some() {
+        if self.provider_picker.is_some() || self.settings.is_some() {
             text.zeroize();
             return false;
         }
@@ -223,7 +224,9 @@ impl Workspace {
             }
             return ControlFlow::Continue(());
         }
-        if self.handle_settings(Event::Key(key), self.screen.get()) {
+        if self.handle_provider_picker(Event::Key(key))
+            || self.handle_settings(Event::Key(key), self.screen.get())
+        {
             return ControlFlow::Continue(());
         }
         if self.handle_inbox_overlay(Event::Key(key)) {
@@ -627,7 +630,9 @@ impl Workspace {
             }
             return true;
         }
-        if self.handle_settings(Event::Mouse(mouse), screen) {
+        if self.handle_provider_picker(Event::Mouse(mouse))
+            || self.handle_settings(Event::Mouse(mouse), screen)
+        {
             return true;
         }
         if self.handle_inbox_overlay(Event::Mouse(mouse)) {

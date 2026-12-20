@@ -17,7 +17,9 @@ use ratatui_textarea::TextArea;
 use time::Date;
 
 use crate::workspace::terminal_icons;
-use crate::workspace::view::{dialog_content, draw_footer_rule, shortcut_rows};
+use crate::workspace::view::{
+    CHECKLIST_WIDTH, dialog_content, draw_checklist_actions, draw_footer_rule, shortcut_rows,
+};
 use crate::{
     scrollbar::{ListRows, ListScroll, Scroll, clamp_selection},
     taxonomy::{BrowseTree, Taxonomy, subscription_details},
@@ -30,7 +32,6 @@ use super::feed;
 const COLUMN_GAP: usize = 2;
 const COMPACT_COLUMN_GAP: usize = 1;
 const DATE_WIDTH: u16 = 61;
-const SUBJECT_WIDTH: u16 = 65;
 const MAX_ROWS: u16 = 15;
 const CHROME_ROWS: u16 = 8;
 const SEARCH_BOX_HEIGHT: u16 = 3;
@@ -458,7 +459,7 @@ impl Picker {
             .clamp(1, MAX_ROWS)
             + CHROME_ROWS;
         let width = if self.is_checklist() {
-            SUBJECT_WIDTH
+            CHECKLIST_WIDTH
         } else {
             DATE_WIDTH
         };
@@ -513,7 +514,7 @@ impl Picker {
             let [list, rule, footer] = shortcut_rows(body, 1, min_rows);
             body = list;
             draw_footer_rule(frame, rule);
-            self.draw_actions(frame, footer);
+            self.actions.set(draw_checklist_actions(frame, footer));
         } else if !compact {
             let [list, rule, footer] = shortcut_rows(body, 1, 1);
             body = list;
@@ -529,24 +530,6 @@ impl Picker {
             body.width = area.width.saturating_sub(2);
         }
         self.draw_matches(frame, body, area.width < width);
-    }
-
-    fn draw_actions(&self, frame: &mut Frame, area: Rect) {
-        let mut actions = [Rect::default(); 3];
-        let mut x = area.x;
-        let bindings = [("↵", "Apply"), ("Esc", "Cancel"), ("Space", "Toggle")];
-        for (target, binding) in actions.iter_mut().zip(bindings) {
-            let line = theme::shortcuts(&[binding]);
-            let width = line.width() as u16;
-            if width > area.right().saturating_sub(x) {
-                break;
-            }
-
-            *target = Rect::new(x, area.y, width, 1);
-            frame.render_widget(line, *target);
-            x += width + COLUMN_GAP as u16;
-        }
-        self.actions.set(actions);
     }
 
     fn draw_search(&self, frame: &mut Frame, area: Rect) {
