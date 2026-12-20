@@ -167,14 +167,7 @@ impl Activity {
             match result {
                 Ok(events) => {
                     let current = self.selected_id();
-                    self.selected = if self.follow_newest {
-                        0
-                    } else {
-                        events
-                            .iter()
-                            .position(|event| Some(event.id) == current)
-                            .unwrap_or_default()
-                    };
+                    self.selected = self.selection_after_refresh(&events);
                     if events.get(self.selected).map(|event| event.id) != current {
                         self.open_error = None;
                     }
@@ -185,6 +178,30 @@ impl Activity {
             }
         }
         changed
+    }
+
+    fn selection_after_refresh(&self, events: &[Event]) -> usize {
+        if self.follow_newest {
+            return 0;
+        }
+        let Some(current) = self.events.get(self.selected) else {
+            return 0;
+        };
+        if let Some(index) = events.iter().position(|event| event.id == current.id) {
+            return index;
+        }
+
+        // A delayed write can join two groups. Only the newer group keeps its ID.
+        let newer = events.partition_point(|event| event.at > current.at);
+        let Some(index) = newer.checked_sub(1) else {
+            return 0;
+        };
+        let candidate = &events[index];
+        if candidate.target == current.target && candidate.action == current.action {
+            return index;
+        }
+
+        0
     }
 
     pub(super) fn select_newest(&mut self) {

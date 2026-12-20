@@ -142,6 +142,39 @@ fn queue_and_project_changes_ignore_failures_duplicates_and_unlink_cascades() {
 }
 
 #[test]
+fn a_delayed_visit_keeps_selection_on_the_surviving_group() {
+    let root = tempfile::tempdir().unwrap();
+    let mut workspace =
+        Workspace::with_profile(root.path().join("library"), root.path().join("pdf")).unwrap();
+    let paper = paper();
+    let first = Event::paper(Action::Opened, &paper);
+    let mut delayed = Event::paper(Action::Opened, &paper);
+    delayed.at = first.at + Duration::minutes(3);
+    let mut later = Event::paper(Action::Opened, &paper);
+    later.at = first.at + Duration::minutes(6);
+    let surviving_id = later.id;
+    let mut unrelated = Event::paper(Action::Queued, &paper);
+    unrelated.at = later.at + Duration::MINUTE;
+
+    let recorder = workspace.activity.recorder.clone();
+    recorder.record(first);
+    recorder.record(later);
+    recorder.record(unrelated);
+    workspace.show_activity();
+    wait(&mut workspace, |workspace| {
+        workspace.activity.events.len() == 3
+    });
+    press(&mut workspace, KeyCode::End);
+    assert_eq!(workspace.activity.selected, 2);
+
+    recorder.record(delayed);
+    wait(&mut workspace, |workspace| {
+        workspace.activity.events.len() == 2
+    });
+    assert_eq!(workspace.activity.selected_id(), Some(surviving_id));
+}
+
+#[test]
 fn sidebar_refresh_follows_newest_until_the_user_moves() {
     let root = tempfile::tempdir().unwrap();
     let library = root.path().join("library");
