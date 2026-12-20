@@ -13,36 +13,57 @@ pub(super) fn normalize(text: &str) -> String {
         .collect()
 }
 
-pub(super) fn matches(xml: &str, query: &str) -> io::Result<PageMatches> {
-    let document = Document::parse(xml).map_err(io::Error::other)?;
-    let page = document
-        .descendants()
-        .find(|node| node.has_tag_name("page"))
-        .ok_or_else(invalid_geometry)?;
-    let width = dimension(page, "width")?;
-    let height = dimension(page, "height")?;
-    let mut result = PageMatches::default();
+pub(super) struct PageText {
+    blocks: Vec<Block>,
+}
 
-    for block in page.descendants().filter(|node| node.has_tag_name("block")) {
-        let mut text = Block::default();
-        for (index, line) in block
-            .children()
-            .filter(|node| node.has_tag_name("line"))
-            .enumerate()
-        {
-            text.space();
-            for glyph in line.descendants().filter(|node| node.has_tag_name("char")) {
-                let value = glyph.attribute("c").ok_or_else(invalid_geometry)?;
-                let region = glyph_region(glyph, width, height)?;
-                text.push(value, index, region);
+impl PageText {
+    pub fn parse(xml: &str) -> io::Result<Self> {
+        let document = Document::parse(xml).map_err(io::Error::other)?;
+        let page = document
+            .descendants()
+            .find(|node| node.has_tag_name("page"))
+            .ok_or_else(invalid_geometry)?;
+        let width = dimension(page, "width")?;
+        let height = dimension(page, "height")?;
+        let mut blocks = Vec::new();
+
+        for block in page.descendants().filter(|node| node.has_tag_name("block")) {
+            let mut text = Block::default();
+            for (index, line) in block
+                .children()
+                .filter(|node| node.has_tag_name("line"))
+                .enumerate()
+            {
+                text.space();
+                for glyph in line.descendants().filter(|node| node.has_tag_name("char")) {
+                    let value = glyph.attribute("c").ok_or_else(invalid_geometry)?;
+                    let region = glyph_region(glyph, width, height)?;
+                    text.push(value, index, region);
+                }
+            }
+
+            if !text.value.is_empty() {
+                blocks.push(text);
             }
         }
 
-        result.has_text |= !text.value.is_empty();
-        text.find(query, &mut result.hits);
+        Ok(Self { blocks })
     }
 
-    Ok(result)
+    pub fn matches(&self, query: &str) -> PageMatches {
+        let mut hits = Vec::new();
+        if !query.is_empty() {
+            for block in &self.blocks {
+                block.find(query, &mut hits);
+            }
+        }
+
+        PageMatches {
+            has_text: !self.blocks.is_empty(),
+            hits,
+        }
+    }
 }
 
 fn invalid_geometry() -> io::Error {

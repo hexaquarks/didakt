@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{PageMatches, text};
+use super::{PageMatches, text::PageText};
 
 // Structured text includes several attributes per glyph. Limit the XML
 // before building its DOM, even for a corrupt or unusually dense page.
@@ -19,15 +19,20 @@ const MAX_XML_BYTES: u64 = 12 * 1024 * 1024;
 const EXTRACTION_TIMEOUT: Duration = Duration::from_secs(12);
 const CANCEL_INTERVAL: Duration = Duration::from_millis(10);
 
+pub(super) enum Output {
+    Text(PageText),
+    Matches(PageMatches),
+}
+
 pub(super) struct Batch {
     pub pages: Vec<usize>,
     stop: Arc<AtomicBool>,
-    receiver: Receiver<io::Result<Vec<PageMatches>>>,
+    receiver: Receiver<io::Result<Vec<Output>>>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl Batch {
-    pub fn start(path: PathBuf, pages: Vec<usize>, query: String) -> io::Result<Self> {
+    pub fn start(path: PathBuf, pages: Vec<usize>, query: Option<String>) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let cancelled = Arc::clone(&stop);
         let (send, receiver) = mpsc::channel();
@@ -36,7 +41,7 @@ impl Batch {
         let handle = thread::Builder::new()
             .name("pdf-search".into())
             .spawn(move || {
-                let result = extract(&path, &requested, &query, &cancelled);
+                let result = extract(&path, &requested, query.as_deref(), &cancelled);
                 let _ = send.send(result);
             })?;
 
@@ -48,7 +53,7 @@ impl Batch {
         })
     }
 
-    pub fn poll(&self) -> Option<io::Result<Vec<PageMatches>>> {
+    pub fn poll(&self) -> Option<io::Result<Vec<Output>>> {
         match self.receiver.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
@@ -72,9 +77,9 @@ impl Drop for Batch {
 fn extract(
     path: &Path,
     pages: &[usize],
-    query: &str,
+    query: Option<&str>,
     cancelled: &AtomicBool,
-) -> io::Result<Vec<PageMatches>> {
+) -> io::Result<Vec<Output>> {
     let directory = tempfile::tempdir()?;
     let paths: Vec<_> = pages
         .iter()
@@ -136,7 +141,11 @@ fn extract(
             ));
         }
         let xml = fs::read_to_string(path)?;
-        results.push(text::matches(&xml, query)?);
+        let text = PageText::parse(&xml)?;
+        results.push(match query {
+            Some(query) => Output::Matches(text.matches(query)),
+            None => Output::Text(text),
+        });
     }
     Ok(results)
 }

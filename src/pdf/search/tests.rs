@@ -1,12 +1,23 @@
 use super::*;
 use crate::pdf::PageDimensions;
 
-fn search(pages: usize) -> Search {
+fn document(pages: usize) -> PdfDocument {
     let size = PageDimensions {
         height_over_width: 1.0,
     };
-    let document = PdfDocument::new(PathBuf::new(), vec![size; pages]);
-    Search::new(&document, "test".to_owned(), ReadingPosition::default())
+    PdfDocument::new(PathBuf::new(), vec![size; pages])
+}
+
+fn search(pages: usize) -> Search {
+    Search::new(
+        &document(pages),
+        "test".to_owned(),
+        ReadingPosition::default(),
+    )
+}
+
+fn preview(pages: usize) -> Search {
+    Search::preview(&document(pages), String::new(), ReadingPosition::default())
 }
 
 fn one_match() -> PageMatches {
@@ -123,7 +134,8 @@ fn normalized_text_uses_rotated_quads_and_separate_line_bounds() {
         <block><line><char c="x" quad="5 5 10 5 5 10 10 10"/></line></block>
     </page>"#;
     let query = text::normalize("  é  \n İ ");
-    let result = text::matches(xml, &query).unwrap();
+    let page = text::PageText::parse(xml).unwrap();
+    let result = page.matches(&query);
     assert_eq!(result.hits.len(), 1);
     let lines = &result.hits[0].lines;
     assert_eq!(lines.len(), 2);
@@ -131,8 +143,8 @@ fn normalized_text_uses_rotated_quads_and_separate_line_bounds() {
     assert_eq!((lines[1].right, lines[1].top), (0.3, 0.15));
 
     let across_columns = text::normalize("İ x");
-    assert!(text::matches(xml, &across_columns).unwrap().hits.is_empty());
-    assert!(text::matches(&xml.replace("60 20", "NaN 20"), &query).is_err());
+    assert!(page.matches(&across_columns).hits.is_empty());
+    assert!(text::PageText::parse(&xml.replace("60 20", "NaN 20")).is_err());
 }
 
 #[test]
@@ -140,7 +152,9 @@ fn dense_pages_keep_all_non_overlapping_literal_matches() {
     let glyph = r#"<char c="." quad="1 2 3 2 1 4 3 4"/>"#;
     let chars = glyph.repeat(1201);
     let xml = format!(r#"<page width="5" height="5"><block><line>{chars}</line></block></page>"#);
-    assert_eq!(text::matches(&xml, "..").unwrap().hits.len(), 600);
+    let page = text::PageText::parse(&xml).unwrap();
+
+    assert_eq!(page.matches("..").hits.len(), 600);
 }
 
 #[test]
@@ -185,4 +199,81 @@ fn uncached_navigation_does_not_reveal_the_old_hit_after_manual_scrolling() {
     search.record(2, Some(one_match()));
     search.resolve();
     assert_eq!(search.reveal().unwrap().0, 2);
+}
+
+fn preview_text() -> worker::Output {
+    let xml = r#"<page width="10" height="10">
+        <block><line>
+            <char c="a" quad="1 1 2 1 1 2 2 2"/>
+            <char c="b" quad="2 1 3 1 2 2 3 2"/>
+            <char c="a" quad="3 1 4 1 3 2 4 2"/>
+        </line></block>
+    </page>"#;
+    worker::Output::Text(text::PageText::parse(xml).unwrap())
+}
+
+#[test]
+fn preview_matches_the_latest_edit_without_scanning_or_revealing_other_pages() {
+    let mut search = preview(400);
+    assert_eq!(search.schedule(), [1]);
+
+    search.edit("old");
+    search.edit("a");
+    search.receive(1, preview_text());
+    let (first, matches) = search.highlight(1).unwrap();
+    assert_eq!(first.current, None);
+    assert_eq!(matches.hits.len(), 2);
+    assert!(!search.pending());
+
+    search.edit("ab");
+    let (second, matches) = search.highlight(1).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(matches.hits.len(), 1);
+    assert!(search.reveal().is_none());
+    assert!(search.schedule().is_empty());
+
+    search.edit("missing");
+    assert!(search.highlight(1).is_none());
+    search.edit("a");
+    assert_eq!(search.highlight(1).unwrap().1.hits.len(), 2);
+    search.edit("  ");
+    assert!(search.highlight(1).is_none());
+    assert!(!search.pending());
+
+    search.edit("aba");
+    search.submit(ReadingPosition::default());
+    assert!(search.preview.is_none());
+    assert_eq!(search.highlight(1).unwrap().0.current, Some(0));
+    assert_eq!(search.reveal().unwrap().0, 1);
+    assert_eq!(search.schedule(), [2, 3, 4, 5]);
+    assert_eq!(search.total, 1);
+}
+
+#[test]
+fn preview_discards_offscreen_text_and_promotes_in_flight_work_on_enter() {
+    let mut search = preview(3);
+    search.visible_pages(1..=2);
+    search.edit("a");
+    search.receive(1, preview_text());
+    assert_eq!(search.schedule(), [2]);
+
+    search.visible_pages(3..=3);
+    search.receive(2, preview_text());
+    assert!(search.preview.as_ref().unwrap().is_empty());
+    assert!(search.highlight(1).is_none());
+    assert!(search.highlight(2).is_none());
+    assert_eq!(search.total, 0);
+    assert_eq!(search.schedule(), [3]);
+
+    let start = ReadingPosition {
+        page: 3,
+        ..ReadingPosition::default()
+    };
+    search.edit("b");
+    search.submit(start);
+    search.receive(3, preview_text());
+    search.resolve();
+    assert_eq!(search.reveal().unwrap().0, 3);
+    assert_eq!(search.total, 1);
+    assert_eq!(search.schedule(), [1, 2]);
 }

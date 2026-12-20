@@ -1,5 +1,10 @@
 //! Search owns its extraction jobs and geometry independently of chat text and page rasters.
-use std::{collections::VecDeque, num::NonZeroUsize, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
+    path::PathBuf,
+    sync::Arc,
+};
 
 use lru::LruCache;
 use uuid::Uuid;
@@ -88,6 +93,8 @@ pub(crate) struct Search {
     visible: Vec<usize>,
     retry_singly: VecDeque<usize>,
     batch: Option<worker::Batch>,
+    // During editing only visible pages have text. Their extraction survives query edits.
+    preview: Option<HashMap<usize, text::PageText>>,
     request: Option<Request>,
     current: Option<Occurrence>,
     anchored: bool,
@@ -112,6 +119,7 @@ impl Search {
             visible: vec![start.page],
             retry_singly: VecDeque::new(),
             batch: None,
+            preview: None,
             request: Some(Request::FromTop(start)),
             current: None,
             anchored: false,
@@ -119,8 +127,49 @@ impl Search {
         }
     }
 
+    pub fn preview(document: &PdfDocument, query: String, start: ReadingPosition) -> Self {
+        let mut search = Self::new(document, query, start);
+        search.request = None;
+        search.preview = Some(HashMap::new());
+        search
+    }
+
+    pub fn edit(&mut self, query: &str) {
+        let query = query.trim();
+        if self.query == query {
+            return;
+        }
+
+        let Some(preview) = self.preview.take() else {
+            return;
+        };
+
+        self.query = query.to_owned();
+        self.generation = Uuid::new_v4();
+        let normalized = text::normalize(query);
+        for (page, text) in &preview {
+            self.record(*page, Some(text.matches(&normalized)));
+        }
+        self.preview = Some(preview);
+    }
+
+    pub fn submit(&mut self, start: ReadingPosition) {
+        // Keep visible matches and any in-flight extraction for the first reveal.
+        self.preview = None;
+        self.next_page = start.page;
+        self.request = Some(Request::FromTop(start));
+        self.resolve();
+    }
+
     pub fn pending(&self) -> bool {
-        self.batch.is_some() || self.remaining > 0
+        if self.batch.is_some() {
+            return true;
+        }
+
+        if self.preview.is_some() {
+            return self.needed_page().is_some();
+        }
+        self.remaining > 0
     }
 
     pub fn poll(&mut self) -> bool {
@@ -133,7 +182,7 @@ impl Search {
             match result {
                 Ok(results) => {
                     for (page, result) in batch.pages.iter().copied().zip(results) {
-                        self.record(page, Some(result));
+                        self.receive(page, result);
                     }
                 }
                 // A damaged page must not hide valid neighbors in the same batch.
@@ -147,7 +196,7 @@ impl Search {
         self.resolve();
         let pages = self.schedule();
         if !pages.is_empty() {
-            let query = text::normalize(&self.query);
+            let query = self.preview.is_none().then(|| text::normalize(&self.query));
             match worker::Batch::start(self.path.clone(), pages.clone(), query) {
                 Ok(batch) => self.batch = Some(batch),
                 Err(_) => {
@@ -161,7 +210,29 @@ impl Search {
         true
     }
 
+    fn receive(&mut self, page: usize, output: worker::Output) {
+        let matches = match output {
+            worker::Output::Matches(matches) => matches,
+            worker::Output::Text(text) => {
+                if self.preview.is_some() && !self.visible.contains(&page) {
+                    return;
+                }
+
+                let matches = text.matches(&text::normalize(&self.query));
+                if let Some(preview) = &mut self.preview {
+                    preview.insert(page, text);
+                }
+                matches
+            }
+        };
+        self.record(page, Some(matches));
+    }
+
     fn schedule(&mut self) -> Vec<usize> {
+        if self.preview.is_some() {
+            return self.needed_page().into_iter().collect();
+        }
+
         if let Some(page) = self.retry_singly.pop_front() {
             return vec![page];
         }
@@ -208,13 +279,22 @@ impl Search {
             })
     }
 
-    fn record(&mut self, page: usize, result: Option<PageMatches>) {
+    fn forget(&mut self, page: usize) {
+        self.pages.pop(&page);
         let count = &mut self.counts[page - 1];
         match *count {
-            Count::Unknown => self.remaining -= 1,
+            Count::Unknown => return,
             Count::Known(previous) => self.total -= previous,
             Count::Failed => self.failed -= 1,
         }
+        *count = Count::Unknown;
+        self.remaining += 1;
+    }
+
+    fn record(&mut self, page: usize, result: Option<PageMatches>) {
+        self.forget(page);
+        self.remaining -= 1;
+        let count = &mut self.counts[page - 1];
 
         if let Some(matches) = result {
             self.has_text |= matches.has_text;
@@ -371,8 +451,21 @@ impl Search {
     }
 
     pub fn visible_pages(&mut self, pages: impl Iterator<Item = usize>) {
-        self.visible.clear();
-        self.visible.extend(pages);
+        if let Some(preview) = &mut self.preview {
+            let previous = std::mem::take(&mut self.visible);
+            self.visible.extend(pages);
+            preview.retain(|page, _| self.visible.contains(page));
+
+            // A later edit can no longer update these counts. Scan them on submit.
+            for page in previous {
+                if !self.visible.contains(&page) {
+                    self.forget(page);
+                }
+            }
+        } else {
+            self.visible.clear();
+            self.visible.extend(pages);
+        }
 
         // A tall viewport can contain more pages than the offscreen cache.
         // Promote its pages before shrinking the cache on resize.

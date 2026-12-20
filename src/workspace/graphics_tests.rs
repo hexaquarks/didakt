@@ -576,6 +576,59 @@ fn pdf_search_reveals_physical_pages_and_clears_without_closing_the_reader() {
 }
 
 #[test]
+fn pdf_search_updates_highlights_while_typing_pasting_and_deleting_before_enter() {
+    let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(bytes);
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('t'));
+
+    let highlight = |workspace: &Workspace| {
+        let reader = workspace.reader.as_ref().unwrap();
+        let search = reader.search.borrow();
+        search.as_ref().unwrap().highlight(1)
+    };
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while highlight(&workspace).is_none() {
+        assert!(Instant::now() < deadline, "Missing live PDF highlights");
+        workspace.poll();
+        render(&workspace);
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+    let (first, _) = highlight(&workspace).unwrap();
+    assert_eq!(first.current, None);
+
+    assert!(workspace.handle_paste("he".to_owned()));
+    let (pasted, matches) = highlight(&workspace).unwrap();
+    assert_ne!(pasted, first);
+    assert_eq!(matches.hits.len(), 1);
+
+    press(&mut workspace, KeyCode::Char('x'));
+    assert!(highlight(&workspace).is_none());
+    press(&mut workspace, KeyCode::Backspace);
+    assert!(highlight(&workspace).is_some());
+    press(&mut workspace, KeyCode::Home);
+    for _ in "the".chars() {
+        press(&mut workspace, KeyCode::Delete);
+    }
+    assert!(highlight(&workspace).is_none());
+
+    workspace.handle_paste("the".to_owned());
+    let (preview, _) = highlight(&workspace).unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    let (selected, _) = highlight(&workspace).unwrap();
+    assert_eq!(selected.query, preview.query);
+    assert_eq!(selected.current, Some(0));
+    wait_for_frame(&mut workspace, |frame| frame.contains("1/2  Page 1"));
+
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('x'));
+    assert!(highlight(&workspace).is_none());
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(highlight(&workspace).unwrap().0, selected);
+}
+
+#[test]
 fn pdf_search_replacement_and_empty_submission_discard_old_jobs() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);

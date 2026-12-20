@@ -132,13 +132,11 @@ impl Workspace {
         if self.focus.get() == Focus::Content
             && self.browse.is_none()
             && !self.overlay_open()
-            && let Some(field) = self
-                .reader
-                .as_mut()
-                .and_then(|reader| reader.search_field.as_mut())
+            && let Some(reader) = &mut self.reader
+            && reader.search_field.is_some()
         {
             self.prefix.cancel();
-            return field.insert_str(text.lines().collect::<Vec<_>>().join(" "));
+            return reader.paste_search(&text);
         }
 
         if self.discovery_has_focus() && self.discovery.handle_paste(&text) {

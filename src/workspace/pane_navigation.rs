@@ -48,7 +48,7 @@ impl Workspace {
         if previous == Focus::Content
             && let Some(reader) = &mut self.reader
         {
-            reader.search_field = None;
+            reader.cancel_search_field();
         }
 
         if previous == Focus::Assistant {

@@ -43,7 +43,7 @@ pub(super) struct ReaderPresentation {
 
 pub(super) struct Reader {
     pub(super) search: RefCell<Option<crate::pdf::search::Search>>,
-    pub(super) search_field: Option<ratatui_textarea::TextArea<'static>>,
+    pub(super) search_field: Option<search::SearchField>,
     pub paper: Paper,
     pub position: ReadingPosition,
     pub last_presented_request: ReadingPosition,
