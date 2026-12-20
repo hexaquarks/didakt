@@ -436,6 +436,9 @@ fn notebook_history_returns_to_activity_and_rejects_cleared_content() {
     let path = notebook_store::path(&library, id);
     notebook_store::save(&path, None, "Stars").unwrap();
 
+    let peer = ResearchStore::new(library.clone());
+    peer.apply_project(ProjectCommand::Archive(id)).unwrap();
+
     let mut workspace = Workspace::with_profile(library, root.path().join("pdf")).unwrap();
     workspace
         .activity
@@ -443,13 +446,20 @@ fn notebook_history_returns_to_activity_and_rejects_cleared_content() {
         .document(Target::Notebook(id), "Spectra", None, "Stars");
     workspace.show_activity();
     wait(&mut workspace, |workspace| {
-        workspace.notebook_target(id).is_some() && !workspace.activity.events.is_empty()
+        workspace
+            .project_ui
+            .projects()
+            .get(id)
+            .is_some_and(|project| project.is_archived())
+            && !workspace.activity.events.is_empty()
     });
 
+    peer.apply_project(ProjectCommand::Restore(id)).unwrap();
     press(&mut workspace, KeyCode::Enter);
     wait(&mut workspace, |workspace| {
-        workspace.destination == Destination::ProjectNotebook(id)
+        workspace.activity.pending.is_none()
     });
+    assert!(workspace.destination == Destination::ProjectNotebook(id));
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.activity_screen());
 

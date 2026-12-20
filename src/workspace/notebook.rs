@@ -659,7 +659,7 @@ impl Notebook {
                 );
             };
             // Hold the shared project lock through the notebook write so Archive cannot race it.
-            let result = research.with_active_project(target.id, || {
+            let result = research.with_active_project(target.id, |_| {
                 let Some((text, baseline)) = &draft else {
                     return store::append_recording(&path, transfer, &markdown, record);
                 };

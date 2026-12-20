@@ -11,7 +11,7 @@ use tempfile::NamedTempFile;
 
 use crate::library::{Library, ReadingPosition, SaveOutcome, SavedPaper};
 use crate::paper::{Paper, PaperId};
-use crate::projects::{ProjectCommand, ProjectId, ProjectMemberships, Projects};
+use crate::projects::{Project, ProjectCommand, ProjectId, ProjectMemberships, Projects};
 
 pub use queue::{
     MoveDirection, QueueCommand, QueueOutcome, QueueUndo, QueuedPaper, ReadingQueue, StartedPaper,
@@ -222,22 +222,22 @@ impl ResearchStore {
     pub(super) fn with_active_project<T>(
         &self,
         project: ProjectId,
-        write: impl FnOnce() -> io::Result<T>,
+        operation: impl FnOnce(&Project) -> io::Result<T>,
     ) -> io::Result<T> {
         let _lock = self.library.try_lock_writes()?;
         let state = self.read_and_recover()?;
-        if !state
+        let Some(active) = state
             .projects
             .get(project)
-            .is_some_and(|record| !record.is_archived())
-        {
+            .filter(|record| !record.is_archived())
+        else {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "This project is no longer available",
             ));
-        }
+        };
 
-        write()
+        operation(active)
     }
 
     pub fn apply_project(&self, command: ProjectCommand) -> io::Result<ProjectUpdate> {

@@ -304,8 +304,8 @@ impl Workspace {
                 self.show_project_destination(Destination::ProjectPapers(id));
                 self.activity.project_origin = Some(id);
             }
-            Some(Resolution::Notebook(id)) => {
-                self.show_project_notebook(id, true);
+            Some(Resolution::Notebook(target)) => {
+                self.open_notebook_target(target, true);
                 if self.activity_screen() {
                     self.activity.open_error = Some("Target unavailable");
                 }

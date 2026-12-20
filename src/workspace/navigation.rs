@@ -5,6 +5,7 @@ use crate::projects::ProjectId;
 use super::{
     Focus, Workspace, discovery, library,
     notebook::Document as NotebookDocument,
+    notebook_capture::Target as NotebookTarget,
     notes::Notes,
     pdf_loads::LoadMode,
     reader::Reader,
@@ -463,6 +464,11 @@ impl Workspace {
         let Some(target) = self.notebook_target(id) else {
             return;
         };
+        self.open_notebook_target(target, remember_origin);
+    }
+
+    pub(super) fn open_notebook_target(&mut self, target: NotebookTarget, remember_origin: bool) {
+        let id = target.id;
         if !self.flush_notes_before_leaving() || !self.notebook.open(target) {
             return;
         }

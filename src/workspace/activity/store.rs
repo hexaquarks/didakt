@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::{Action, Event, Target};
 use crate::library::Library;
+use crate::workspace::notebook_capture::Target as NotebookTarget;
 use crate::workspace::{notebook_store, research::ResearchStore, workspace_state};
 use crate::{
     paper::{Paper, PaperId},
@@ -207,7 +208,7 @@ pub(super) enum Resolution {
     Browse(PaperId),
     Note(Paper),
     Project(ProjectId),
-    Notebook(ProjectId),
+    Notebook(NotebookTarget),
     LibraryBusy,
 }
 
@@ -261,16 +262,22 @@ fn resolve(library: &Library, event: Event) -> Option<Resolution> {
         }
         Target::Project(id) | Target::Notebook(id) => {
             let store = ResearchStore::new(library.directory().to_owned());
-            if let Err(error) = store.with_active_project(id, || Ok(())) {
-                return (error.kind() == ErrorKind::WouldBlock).then_some(Resolution::LibraryBusy);
-            }
+            // A peer can restore or rename a notebook's project while Activity is open.
+            let name = match store.with_active_project(id, |project| Ok(project.name().to_owned()))
+            {
+                Ok(name) => name,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    return Some(Resolution::LibraryBusy);
+                }
+                Err(_) => return None,
+            };
 
             if matches!(event.target, Target::Project(_)) {
                 return Some(Resolution::Project(id));
             }
             let path = notebook_store::path(library.directory(), id);
             let text = notebook_store::load(&path).ok()??;
-            (!text.trim().is_empty()).then_some(Resolution::Notebook(id))
+            (!text.trim().is_empty()).then_some(Resolution::Notebook(NotebookTarget { id, name }))
         }
         Target::Subject { .. } => None,
     }
