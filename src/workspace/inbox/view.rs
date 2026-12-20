@@ -22,6 +22,7 @@ use crate::{
         input::{is_list_navigation, move_list_selection},
         keybindings::{ACTIONS_HINT, OPEN_QUEUE_HINT},
         pdf_loading::{PdfLoading, Surface},
+        provider_picker,
         text::truncate,
         view::below_header,
     },
@@ -46,6 +47,7 @@ const MIN_ERROR_COLUMNS_DURING_RETRY: usize = 18;
 const SPINNER_COLUMNS: usize = 2; // One glyph and one separating space.
 
 pub(in crate::workspace) struct Controls<'a> {
+    pub provider: crate::discovery::Sources,
     pub icon: &'static str,
     pub focused: bool,
     pub actions_available: bool,
@@ -149,6 +151,7 @@ impl Status {
 pub(in crate::workspace) enum Command {
     Open,
     Filter,
+    Providers,
     Subject,
     Jump,
     Preview,
@@ -692,6 +695,12 @@ impl InboxView {
         self.scroll.get_mut().reveal_selection();
     }
 
+    pub(super) fn provider_changed(&mut self) {
+        self.picker = None;
+        self.preview_dialog = None;
+        self.marked_last = false;
+    }
+
     pub(super) fn filter_subjects(
         &mut self,
         subjects: Option<BTreeSet<String>>,
@@ -746,6 +755,7 @@ impl InboxView {
                 Command::ToggleDay(self.rows[self.selected].date)
             }
             KeyCode::Char('f') => Command::Filter,
+            KeyCode::Char('u') => Command::Providers,
             KeyCode::Char('s') => Command::Subject,
             KeyCode::Char('g') => Command::Jump,
             KeyCode::Char('p') if !self.hits.get_mut().inline_preview => Command::Preview,
@@ -879,7 +889,8 @@ impl InboxView {
             return;
         }
 
-        let content = self.draw_header(frame, area, status, &controls, &mut hits);
+        let can_refresh = state.sources != crate::discovery::Sources::Unavailable;
+        let content = self.draw_header(frame, area, status, &controls, can_refresh, &mut hits);
 
         // Keep a paper and its neighboring row visible while scrolling tiny feeds.
         const MIN_FEED_ROWS: u16 = 2;
@@ -960,6 +971,9 @@ impl InboxView {
         if !self.rows.is_empty() {
             return None;
         }
+        if state.sources == crate::discovery::Sources::Unavailable {
+            return Some("Provider disabled in Settings");
+        }
         if self.marked_last {
             return Some("Marked read");
         }
@@ -1000,6 +1014,7 @@ impl InboxView {
         area: Rect,
         status: &Status,
         controls: &Controls<'_>,
+        can_refresh: bool,
         hits: &mut HitTargets,
     ) -> Rect {
         let title = Line::styled(
@@ -1016,6 +1031,23 @@ impl InboxView {
             0
         };
         let mut tools_row = line_at(area, controls_offset);
+        let available = area.width.saturating_sub(title_width + CONTROL_GAP);
+        // Short layouts share the title row with status text and its actions.
+        let button = if filters {
+            provider_picker::button(controls.provider, available)
+        } else {
+            provider_picker::compact_button(controls.provider)
+        };
+        let width = button.width() as u16;
+        if width <= available {
+            let bounds = Rect::new(area.right() - width, area.y, width, 1);
+            frame.render_widget(button, bounds);
+            hits.commands.push((Command::Providers, bounds));
+            if !filters {
+                tools_row.width = tools_row.width.saturating_sub(width + CONTROL_GAP);
+            }
+        }
+
         let reserved = if filters {
             MIN_COLUMNS_FOR_FILTER
         } else {
@@ -1053,7 +1085,13 @@ impl InboxView {
                 tools_row.right() - status_start,
                 1,
             );
-            status_start = self.draw_navigation(frame, tools, status.retry, true, hits);
+            status_start = self.draw_navigation(
+                frame,
+                tools,
+                status.retry,
+                can_refresh || status.retry,
+                hits,
+            );
         }
 
         let mut used = controls_offset + 1;
@@ -1148,7 +1186,7 @@ impl InboxView {
         frame: &mut Frame,
         area: Rect,
         retry: bool,
-        full: bool,
+        show_refresh: bool,
         hits: &mut HitTargets,
     ) -> u16 {
         let label = self.subjects.as_ref().map(|subjects| {
@@ -1173,7 +1211,7 @@ impl InboxView {
         let mut reserved = picker_width
             + theme::shortcuts(&[("g", date_label)]).width()
             + usize::from(CONTROL_GAP);
-        if full {
+        if show_refresh {
             reserved +=
                 theme::shortcuts(&[("r", refresh_label)]).width() + usize::from(CONTROL_GAP);
         }
@@ -1188,7 +1226,7 @@ impl InboxView {
         ];
         for (command, line) in actions {
             let width = line.width() as u16;
-            if (full || !matches!(command, Command::Refresh))
+            if (show_refresh || !matches!(command, Command::Refresh))
                 && width <= area.right().saturating_sub(x)
             {
                 let bounds = Rect::new(x, area.y, width, 1);
@@ -1531,7 +1569,10 @@ impl InboxView {
             controls.push(("b", browse, Command::Browse));
         }
 
-        if !is_drawn(Command::Refresh) && !retry {
+        if !retry
+            && state.sources != crate::discovery::Sources::Unavailable
+            && !is_drawn(Command::Refresh)
+        {
             controls.push(("r", refresh, Command::Refresh));
         }
         if !is_drawn(Command::Subject) {

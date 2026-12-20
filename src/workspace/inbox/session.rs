@@ -502,8 +502,7 @@ impl Inbox {
 
         let mut state = std::mem::take(&mut self.state);
         state.project(sources);
-        self.view.picker = None;
-        self.view.preview_dialog = None;
+        self.view.provider_changed();
         self.reconcile(state, None);
 
         if !self.loading && !self.state.follows.is_empty() {

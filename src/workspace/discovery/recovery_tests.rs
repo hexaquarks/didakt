@@ -442,3 +442,22 @@ fn disabling_the_fallback_invalidates_its_results_and_mouse_targets() {
     assert!(hits.subject_rows.is_empty());
     assert!(!hits.papers.sort_enabled);
 }
+
+#[test]
+fn clearing_a_filter_after_switching_providers_keeps_the_cursor_visible() {
+    use crate::discovery::Sources;
+
+    let mut browse = Discovery::default();
+    browse.set_sources(Sources::OpenAlex);
+    let arts = SubjectRow::catalog(browse.tree.index("field:12").unwrap());
+    assert!(browse.tree.visible("").contains(&arts));
+    browse.tree.cursor = Some(arts);
+
+    browse.apply_filter("Chemistry".into(), ListPosition::default());
+    browse.set_sources(Sources::Arxiv);
+    browse.apply_filter(String::new(), ListPosition::default());
+
+    let visible = browse.tree.visible("");
+    assert!(!visible.contains(&arts));
+    assert!(visible.contains(&browse.tree.cursor.unwrap()));
+}

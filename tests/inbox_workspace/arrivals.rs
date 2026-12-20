@@ -1666,3 +1666,143 @@ fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
         assert!(reopened.take_inbox_request().is_none());
     }
 }
+
+fn choose_provider(workspace: &mut Workspace, name: &str, width: u16, height: u16) {
+    key(workspace, KeyCode::Char('u'));
+    click_label(workspace, width, height, name);
+    click_label(workspace, width, height, "Apply");
+}
+
+#[test]
+fn contextual_providers_cancel_in_flight_work_and_remain_independent_after_restart() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    subscriptions(root, &["field:17", "cs.AI"]);
+    let mut workspace = launch(root);
+    let native = next_request(&mut workspace);
+    let arrival = next(&mut workspace);
+
+    click_label(&mut workspace, 120, 28, "All providers");
+    click_label(&mut workspace, 120, 28, "☐ arXiv");
+    click_label(&mut workspace, 120, 28, "Apply");
+    assert!(workspace.take_arrival_cancellation());
+    assert!(workspace.take_arrival_request().is_none());
+
+    choose_provider(&mut workspace, "☐ OpenAlex", 58, 18);
+    assert!(workspace.take_inbox_cancellation().is_some());
+    assert!(!workspace.finish_inbox_coverage(CoverageCompletion {
+        request: native,
+        result: CoverageResult::Complete(vec![sample_paper()]),
+    }));
+    assert!(!workspace.finish_arrivals(ArrivalCompletion {
+        generation: arrival.generation,
+        result: Ok(ArrivalBatch::default()),
+    }));
+    next(&mut workspace);
+
+    press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
+    assert!(render(&workspace, 58, 18).contains("All providers"));
+    choose_provider(&mut workspace, "☐ arXiv", 58, 18);
+    drop(workspace);
+
+    let mut reopened = launch(root);
+    next(&mut reopened);
+    assert!(reopened.take_inbox_request().is_none());
+    assert!(render(&reopened, 58, 18).contains("OpenAlex"));
+    key(&mut reopened, KeyCode::Char('s'));
+    assert!(render(&reopened, 120, 28).contains("Computer Science"));
+    key(&mut reopened, KeyCode::Esc);
+
+    toggle_source(&mut reopened, "☑ OpenAlex");
+    assert!(reopened.take_arrival_cancellation());
+    for (width, height) in [(120, 28), (58, 18)] {
+        let paused = render(&reopened, width, height);
+        assert!(paused.contains("Provider disabled in Settings"), "{paused}");
+        assert!(!paused.contains("Refresh"), "{paused}");
+    }
+
+    key(&mut reopened, KeyCode::Char('u'));
+    let short = render(&reopened, 36, 7);
+    for action in ["Apply", "Esc", "Cancel", "Space", "Toggle"] {
+        assert!(short.contains(action), "{short}");
+    }
+
+    let disabled = render(&reopened, 58, 18);
+    assert!(disabled.contains("☑ OpenAlex"));
+    assert!(disabled.contains("Disabled"));
+    key(&mut reopened, KeyCode::Esc);
+
+    toggle_source(&mut reopened, "☐ OpenAlex");
+    next(&mut reopened);
+    press(&mut reopened, KeyCode::Char('d'), KeyModifiers::CONTROL);
+    assert!(render(&reopened, 58, 18).contains("arXiv"));
+
+    toggle_source(&mut reopened, "☑ arXiv");
+    for (width, height) in [(120, 28), (58, 18)] {
+        let paused = render(&reopened, width, height);
+        assert_eq!(
+            paused.matches("Provider disabled in Settings").count(),
+            1,
+            "{paused}"
+        );
+    }
+}
+
+#[test]
+fn contextual_provider_change_clears_read_feedback_only_after_apply() {
+    use didakt::workspace::inbox::EventId;
+
+    let profile = tempfile::tempdir().unwrap();
+    seed_unseen_editions(profile.path());
+    let store = InboxStore::new(&profile.path().join("library"));
+    store
+        .update(|state| {
+            assert!(state.set_read(&EventId::NewPaper("2501.00001".into()), true));
+            assert!(state.set_read(&EventId::NewPaper("W123".into()), false));
+        })
+        .unwrap();
+
+    let mut workspace = launch(profile.path());
+    wait(&mut workspace, |app| {
+        render(app, 120, 28).contains("Field survey")
+    });
+
+    choose_provider(&mut workspace, "☐ OpenAlex", 120, 28);
+    key(&mut workspace, KeyCode::Char('f'));
+    key(&mut workspace, KeyCode::Char('m'));
+    wait(&mut workspace, |app| {
+        render(app, 120, 28).contains("Marked read")
+    });
+
+    key(&mut workspace, KeyCode::Char('u'));
+    key(&mut workspace, KeyCode::Up);
+    key(&mut workspace, KeyCode::Char(' '));
+    key(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace, 120, 28).contains("Marked read"));
+
+    choose_provider(&mut workspace, "☐ arXiv", 120, 28);
+    let switched = render(&workspace, 120, 28);
+    assert!(!switched.contains("Marked read"), "{switched}");
+    assert!(switched.contains("No unread papers"), "{switched}");
+}
+
+#[test]
+fn contextual_provider_save_failure_keeps_the_draft_and_allows_retry() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = launch(profile.path());
+    let path = profile
+        .path()
+        .join("library/workspace/editor-settings.json");
+    fs::create_dir_all(&path).unwrap();
+
+    choose_provider(&mut workspace, "☐ arXiv", 96, 24);
+    let error = render(&workspace, 96, 24);
+    assert!(error.contains("Could not save settings"));
+    assert!(error.contains("☑ arXiv"));
+    assert!(error.contains("All providers ▾"));
+
+    fs::remove_dir(&path).unwrap();
+    click_label(&mut workspace, 96, 24, "Apply");
+    assert!(render(&workspace, 96, 24).contains("arXiv ▾"));
+    assert!(path.is_file());
+}

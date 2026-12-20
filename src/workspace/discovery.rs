@@ -71,6 +71,7 @@ pub(super) struct Discovery {
 }
 
 pub(super) enum Action {
+    Providers,
     Dismiss,
     OpenPaper(Paper),
     RequestFindings(Paper),
@@ -505,12 +506,15 @@ impl Discovery {
         let scroll = &mut self.hits.get_mut().categories.scroll;
         *scroll = ListScroll::default();
 
-        // A filter can be changed or cleared in Favorites before returning to All.
+        // Changing providers while filtering or viewing Favorites can hide the saved row.
+        // In that case keep the visible cursor chosen by the tree.
         if self.tree.list == CategoryList::All
             && self.tree.filter.is_empty()
             && let Some(saved) = self.unfiltered_all.take()
+            && let Some(cursor) = saved.cursor
+            && self.tree.visible("").contains(&cursor)
         {
-            self.tree.cursor = saved.cursor;
+            self.tree.cursor = Some(cursor);
             *scroll = ListScroll::at(saved.top);
         }
     }
@@ -637,6 +641,7 @@ impl Discovery {
                 self.handle_abstract_key(KeyEvent::new(direction, KeyModifiers::NONE));
                 None
             }
+            Target::Providers => Some(Action::Providers),
             Target::Field(pane) => {
                 self.begin_input(pane);
                 None
@@ -873,6 +878,7 @@ impl Discovery {
                 self.apply_filter(String::new(), ListPosition::default());
             }
             KeyCode::Esc => return Some(Action::Dismiss),
+            KeyCode::Char('u') => return Some(Action::Providers),
             KeyCode::Char('/') => self.begin_input(Pane::Papers),
             KeyCode::Char('f') => self.begin_input(Pane::Categories),
             KeyCode::Char('v') => self.show_category_list(self.tree.list.other()),

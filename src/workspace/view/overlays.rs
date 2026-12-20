@@ -10,6 +10,7 @@ use crate::workspace::{
 enum Overlay<'a> {
     Provider,
     Inbox,
+    Providers(&'a super::super::provider_picker::Picker),
     NotebookCapture(&'a Capture),
     Settings(&'a SettingsDialog),
     Shortcuts(&'a ShortcutHelp),
@@ -30,6 +31,7 @@ impl Workspace {
                 .then_some(Overlay::Provider),
             self.notebook.capture.as_ref().map(Overlay::NotebookCapture),
             self.inbox_overlay_open().then_some(Overlay::Inbox),
+            self.provider_picker.as_ref().map(Overlay::Providers),
             self.settings.as_ref().map(Overlay::Settings),
             self.shortcuts.as_ref().map(Overlay::Shortcuts),
             self.actions.as_ref().map(Overlay::Actions),
@@ -56,6 +58,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
                 let chat = super::chat_pane_content(workspace, pane);
                 workspace.assistant.draw_provider_dialog(frame, chat);
             }
+            Overlay::Providers(dialog) => dialog.draw(frame),
             Overlay::Inbox => workspace.draw_inbox_overlay(frame),
             Overlay::NotebookCapture(capture) => capture.draw(frame),
             Overlay::Settings(dialog) => dialog.draw(frame, workspace.inbox.quota),

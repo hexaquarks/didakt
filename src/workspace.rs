@@ -19,6 +19,7 @@ mod paper_side;
 mod pdf_loading;
 mod pdf_loads;
 mod projects;
+mod provider_picker;
 mod queue;
 mod queue_worker;
 mod reader;
@@ -73,6 +74,7 @@ pub struct Workspace {
     pane_drag: Option<PaneDrag>,
     zoom: Option<Focus>,
     prefix: Prefix,
+    provider_picker: Option<provider_picker::Picker>,
     settings: Option<SettingsDialog>,
     editor_settings: EditorSettings,
     editor_settings_path: Option<PathBuf>,
@@ -122,6 +124,7 @@ impl Default for Workspace {
             pane_drag: None,
             zoom: None,
             prefix: Prefix::default(),
+            provider_picker: None,
             settings: None,
             editor_settings: EditorSettings::default(),
             editor_settings_path: None,
@@ -761,6 +764,7 @@ impl Workspace {
     fn apply_discovery_action(&mut self, action: Option<discovery::Action>) {
         self.discovery.discard_mismatched_findings();
         match action {
+            Some(discovery::Action::Providers) => self.open_provider_picker(),
             Some(discovery::Action::Dismiss) => self.back_from_browse(),
             Some(discovery::Action::OpenPaper(paper)) => self.open_discovery_result(paper),
             Some(discovery::Action::RequestFindings(paper)) => self.request_findings(paper),

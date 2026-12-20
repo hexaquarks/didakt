@@ -6,9 +6,7 @@ use ratatui::{
 
 use crate::{
     theme,
-    workspace::{
-        pane_navigation::clamp_split_size, sidebar::Destination, view::pane_with_shortcuts,
-    },
+    workspace::{Workspace, pane_navigation::clamp_split_size, view::pane_with_shortcuts},
 };
 
 use super::{
@@ -120,7 +118,7 @@ impl FormLayout {
     pub(super) fn draw_heading(
         &self,
         frame: &mut Frame,
-        destination: Destination,
+        workspace: &Workspace,
         focused: bool,
         toggle: Option<Pane>,
         hits: &mut HitAreas,
@@ -131,6 +129,20 @@ impl FormLayout {
         }
 
         let title_width = Line::raw(BROWSE_TITLE).width() as u16;
+        if workspace.discovery.abstract_scroll.get().is_none() {
+            let reserved = title_width
+                + HEADER_GAP
+                + toggle.map_or(0, |pane| pane.label().len() as u16 + HEADER_GAP);
+            let available = heading.width.saturating_sub(reserved);
+            let button = crate::workspace::provider_picker::button(
+                workspace.editor_settings.browse_provider,
+                available,
+            );
+            if button.width() <= usize::from(available) {
+                hits.providers = draw_header_control(frame, &mut heading, button);
+            }
+        }
+
         if let Some(pane) = toggle {
             let label = pane.label();
             let mut control = theme::shortcuts(&[("Tab", label)]);
@@ -143,7 +155,7 @@ impl FormLayout {
 
         if heading.width >= title_width {
             let title = Line::from(Span::styled(BROWSE_TITLE, theme::page_title(focused)));
-            frame.render_widget(destination.heading(title, heading.width), heading);
+            frame.render_widget(workspace.destination.heading(title, heading.width), heading);
         }
     }
 }
