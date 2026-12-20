@@ -19,34 +19,12 @@ pub(super) struct PageText {
 
 impl PageText {
     pub fn parse(xml: &str) -> io::Result<Self> {
-        let document = Document::parse(xml).map_err(io::Error::other)?;
-        let page = document
-            .descendants()
-            .find(|node| node.has_tag_name("page"))
-            .ok_or_else(invalid_geometry)?;
-        let width = dimension(page, "width")?;
-        let height = dimension(page, "height")?;
         let mut blocks = Vec::new();
-
-        for block in page.descendants().filter(|node| node.has_tag_name("block")) {
-            let mut text = Block::default();
-            for (index, line) in block
-                .children()
-                .filter(|node| node.has_tag_name("line"))
-                .enumerate()
-            {
-                text.space();
-                for glyph in line.descendants().filter(|node| node.has_tag_name("char")) {
-                    let value = glyph.attribute("c").ok_or_else(invalid_geometry)?;
-                    let region = glyph_region(glyph, width, height)?;
-                    text.push(value, index, region);
-                }
-            }
-
+        visit_blocks(xml, |text: Block| {
             if !text.value.is_empty() {
                 blocks.push(text);
             }
-        }
+        })?;
 
         Ok(Self { blocks })
     }
@@ -117,9 +95,9 @@ struct Glyph {
     region: Region,
 }
 
-impl Block {
-    fn space(&mut self) {
-        self.pending_space = !self.value.is_empty();
+impl TextBlock for Block {
+    fn line_break(&mut self) {
+        self.space();
     }
 
     fn push(&mut self, value: &str, line: usize, region: Region) {
@@ -145,6 +123,12 @@ impl Block {
                 self.value.push(lower);
             }
         }
+    }
+}
+
+impl Block {
+    fn space(&mut self) {
+        self.pending_space = !self.value.is_empty();
     }
 
     fn find(&self, query: &str, hits: &mut Vec<Hit>) {
@@ -172,4 +156,41 @@ impl Block {
             }
         }
     }
+}
+
+pub(super) trait TextBlock: Default {
+    fn line_break(&mut self);
+    fn push(&mut self, value: &str, line: usize, region: Region);
+}
+
+pub(super) fn visit_blocks<B: TextBlock>(xml: &str, mut visit: impl FnMut(B)) -> io::Result<()> {
+    let document = Document::parse(xml).map_err(io::Error::other)?;
+    let page = document
+        .descendants()
+        .find(|node| node.has_tag_name("page"))
+        .ok_or_else(invalid_geometry)?;
+    let width = dimension(page, "width")?;
+    let height = dimension(page, "height")?;
+
+    for block in page.descendants().filter(|node| node.has_tag_name("block")) {
+        let mut text = B::default();
+
+        for (index, line) in block
+            .children()
+            .filter(|node| node.has_tag_name("line"))
+            .enumerate()
+        {
+            text.line_break();
+
+            for glyph in line.descendants().filter(|node| node.has_tag_name("char")) {
+                let value = glyph.attribute("c").ok_or_else(invalid_geometry)?;
+                let region = glyph_region(glyph, width, height)?;
+                text.push(value, index, region);
+            }
+        }
+
+        visit(text);
+    }
+
+    Ok(())
 }

@@ -24,15 +24,32 @@ pub(super) enum Output {
     Matches(PageMatches),
 }
 
-pub(super) struct Batch {
+pub(crate) struct Batch<T> {
     pub pages: Vec<usize>,
     stop: Arc<AtomicBool>,
-    receiver: Receiver<io::Result<Vec<Output>>>,
+    receiver: Receiver<io::Result<Vec<T>>>,
     handle: Option<JoinHandle<()>>,
 }
 
-impl Batch {
+impl Batch<Output> {
     pub fn start(path: PathBuf, pages: Vec<usize>, query: Option<String>) -> io::Result<Self> {
+        Self::read(path, pages, move |xml| {
+            let text = PageText::parse(xml)?;
+
+            Ok(match &query {
+                Some(query) => Output::Matches(text.matches(query)),
+                None => Output::Text(text),
+            })
+        })
+    }
+}
+
+impl<T: Send + 'static> Batch<T> {
+    pub fn read(
+        path: PathBuf,
+        pages: Vec<usize>,
+        parse: impl Fn(&str) -> io::Result<T> + Send + 'static,
+    ) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let cancelled = Arc::clone(&stop);
         let (send, receiver) = mpsc::channel();
@@ -41,7 +58,7 @@ impl Batch {
         let handle = thread::Builder::new()
             .name("pdf-search".into())
             .spawn(move || {
-                let result = extract(&path, &requested, query.as_deref(), &cancelled);
+                let result = extract(&path, &requested, parse, &cancelled);
                 let _ = send.send(result);
             })?;
 
@@ -53,7 +70,7 @@ impl Batch {
         })
     }
 
-    pub fn poll(&self) -> Option<io::Result<Vec<Output>>> {
+    pub fn poll(&self) -> Option<io::Result<Vec<T>>> {
         match self.receiver.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
@@ -64,7 +81,7 @@ impl Batch {
     }
 }
 
-impl Drop for Batch {
+impl<T> Drop for Batch<T> {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(handle) = self.handle.take() {
@@ -74,12 +91,12 @@ impl Drop for Batch {
     }
 }
 
-fn extract(
+fn extract<T>(
     path: &Path,
     pages: &[usize],
-    query: Option<&str>,
+    parse: impl Fn(&str) -> io::Result<T>,
     cancelled: &AtomicBool,
-) -> io::Result<Vec<Output>> {
+) -> io::Result<Vec<T>> {
     let directory = tempfile::tempdir()?;
     let paths: Vec<_> = pages
         .iter()
@@ -140,12 +157,9 @@ fn extract(
                 "PDF search interrupted or exceeded its limits",
             ));
         }
+
         let xml = fs::read_to_string(path)?;
-        let text = PageText::parse(&xml)?;
-        results.push(match query {
-            Some(query) => Output::Matches(text.matches(query)),
-            None => Output::Text(text),
-        });
+        results.push(parse(&xml)?);
     }
     Ok(results)
 }

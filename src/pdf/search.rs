@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::PdfDocument;
 use crate::library::ReadingPosition;
 
+pub(crate) mod selection;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -92,7 +93,7 @@ pub(crate) struct Search {
     pages: LruCache<usize, Arc<PageMatches>>,
     visible: Vec<usize>,
     retry_singly: VecDeque<usize>,
-    batch: Option<worker::Batch>,
+    batch: Option<worker::Batch<worker::Output>>,
     // During editing only visible pages have text. Their extraction survives query edits.
     preview: Option<HashMap<usize, text::PageText>>,
     request: Option<Request>,
