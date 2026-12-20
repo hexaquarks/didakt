@@ -141,7 +141,7 @@ fn a_pending_delta_renders_before_completion_and_disappears_on_switch() {
     let screen = terminal.backend().to_string();
     assert!(screen.contains("A telescope saw 10 photons"), "{screen}");
     assert!(
-        screen.contains(&format!("Writing {seconds}s  Context from 1 page")),
+        screen.contains(&format!("Writing {seconds}s  1 excerpt")),
         "{screen}"
     );
     assert!(!screen.contains("Esc"), "{screen}");
@@ -847,6 +847,33 @@ fn the_chat_edits_graphemes_in_place() {
 }
 
 #[test]
+fn pending_chat_counts_selected_excerpts_independently_of_the_reader_page() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = vec!["E is the energy of a photon.".to_owned(); 40];
+    let paper = evidence(&id, &pages, 7);
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('E'),
+        KeyModifiers::SHIFT,
+    );
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], "E");
+    assert_eq!(request.input["current_pdf_page"], 7);
+    assert_eq!(request.input["excerpts"].as_array().unwrap().len(), 6);
+
+    let pending = assistant.pending_reply().unwrap();
+    assert_eq!(
+        pending.activity_label(40),
+        "⠋ Waiting for AI 0s  6 excerpts"
+    );
+}
+
+#[test]
 fn a_submitted_question_appears_in_history_and_cancel_restores_the_draft() {
     use ratatui::{Terminal, backend::TestBackend, style::Color};
 
@@ -874,10 +901,11 @@ fn a_submitted_question_appears_in_history_and_cancel_restores_the_draft() {
     let pending = terminal.backend().to_string();
     assert!(pending.contains("> q"));
     assert!(!pending.contains("› q"));
-    assert!(pending.contains("Waiting 0s  Context from 1 page"));
+    assert!(pending.contains("Waiting for AI 0s  1 excerpt"));
 
     let activity = assistant.pending_reply().unwrap();
-    assert_eq!(activity.activity_label(20), "⠋ Waiting 0s");
+    assert_eq!(activity.activity_label(20), "⠋ Waiting for AI 0s");
+    assert_eq!(activity.activity_label(14), "⠋ Waiting 0s");
     assert_eq!(activity.activity_label(8), "0s");
 
     key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);

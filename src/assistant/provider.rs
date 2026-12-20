@@ -292,7 +292,7 @@ impl Codex {
 
         let workspace = tempfile::tempdir().map_err(|_| AssistantError::Unavailable)?;
         self.check_login(workspace.path()).await?;
-        let command = self.app_server_command(workspace.path(), prompt.kind);
+        let command = self.app_server_command(workspace.path());
         let server = {
             let _profile_guard = admit()?;
             codex_stream::AppServer::spawn(command)?
@@ -337,8 +337,11 @@ impl Codex {
             .map_err(|_| AssistantError::LoginRequired)?
     }
 
-    fn app_server_command(&self, workspace: &Path, kind: PromptKind) -> Command {
+    fn app_server_command(&self, workspace: &Path) -> Command {
         let mut command = self.command(workspace);
+
+        // Keep logs temporary but reuse the Codex index. A fresh sqlite_home makes startup
+        // scan every past session before it can accept a request.
         command.args([
             "-c",
             r#"approval_policy="never""#,
@@ -372,15 +375,6 @@ impl Codex {
             "--enable",
             "skip_host_skill_discovery",
         ]);
-
-        // A fresh SQLite directory makes Codex index every past session before initialization.
-        // Findings uses the existing index and verifies its new thread is ephemeral before sending evidence.
-        if kind == PromptKind::Chat {
-            command.args([
-                "-c",
-                &format!("sqlite_home={}", json!(workspace.join("state"))),
-            ]);
-        }
 
         for feature in DISABLED_FEATURES {
             command.args(["--disable", feature]);

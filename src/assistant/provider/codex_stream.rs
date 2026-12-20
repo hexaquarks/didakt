@@ -126,8 +126,10 @@ impl AppServer {
             .await?;
 
         let thread = &response["thread"];
+
+        // Withhold paper evidence until Codex confirms this thread has no saved session.
         let ephemeral = thread["ephemeral"] == true && thread.get("path") == Some(&Value::Null);
-        if prompt.kind == PromptKind::Findings && !ephemeral {
+        if !ephemeral {
             return Err(AssistantError::CodexFailed);
         }
 

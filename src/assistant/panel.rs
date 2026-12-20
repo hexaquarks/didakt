@@ -403,19 +403,26 @@ enum Reply<'a> {
 impl PendingReply {
     pub(super) fn activity_label(&self, width: usize) -> String {
         let elapsed = format!("{}s", self.reply.elapsed_seconds());
-        let activity = match self.reply.thinking_step() {
-            Some(step) => format!("{} Waiting", thinking_frame(step)),
-            None => "  Writing".to_owned(),
+        let status = match self.reply.thinking_step() {
+            Some(step) => {
+                let spinner = thinking_frame(step);
+                let waiting = format!("{spinner} Waiting for AI {elapsed}");
+                if Line::from(waiting.as_str()).width() <= width {
+                    waiting
+                } else {
+                    format!("{spinner} Waiting {elapsed}")
+                }
+            }
+            None => format!("  Writing {elapsed}"),
         };
 
-        let status = format!("{activity} {elapsed}");
         if Line::from(status.as_str()).width() > width {
             return elapsed;
         }
 
-        let pages = self.supplied_page_count;
-        let unit = if pages == 1 { "page" } else { "pages" };
-        let detail = format!("{status}  Context from {pages} {unit}");
+        let count = self.supplied_page_count;
+        let unit = if count == 1 { "excerpt" } else { "excerpts" };
+        let detail = format!("{status}  {count} {unit}");
 
         if Line::from(detail.as_str()).width() <= width {
             return detail;
