@@ -12,7 +12,7 @@ use std::{
 
 use image::DynamicImage;
 
-use crate::pdf::PdfDocument;
+use crate::pdf::{PdfDocument, search::PageMatches};
 
 use super::{
     layout::PageKey,
@@ -27,7 +27,7 @@ pub(super) struct PageSource {
     pub(super) page: NonZeroUsize,
 }
 
-type PreparedRaster = io::Result<(Arc<DynamicImage>, PreparedPage)>;
+type PreparedRaster = io::Result<(Arc<DynamicImage>, Arc<DynamicImage>, PreparedPage)>;
 
 pub(super) struct RasterJob {
     pub(super) key: PageKey,
@@ -42,6 +42,7 @@ impl RasterJob {
         key: PageKey,
         backend: GraphicsBackend,
         cached: Option<Arc<DynamicImage>>,
+        matches: Option<Arc<PageMatches>>,
     ) -> io::Result<Self> {
         let source = PageSource {
             pdf_path: document.path().to_owned(),
@@ -53,7 +54,7 @@ impl RasterJob {
         let worker = thread::Builder::new()
             .name("pdf-graphics".into())
             .spawn(move || {
-                let output = prepare_page(&source, key, &backend, cached, &cancellation);
+                let output = prepare_page(&source, key, &backend, cached, matches, &cancellation);
                 let _ = send.send(output);
             })?;
 
@@ -99,6 +100,7 @@ fn prepare_page(
     key: PageKey,
     backend: &GraphicsBackend,
     cached: Option<Arc<DynamicImage>>,
+    matches: Option<Arc<PageMatches>>,
     cancelled: &AtomicBool,
 ) -> PreparedRaster {
     let bounds = backend.reader_bounds(key.cells);
@@ -106,13 +108,21 @@ fn prepare_page(
 
     raster::check_cancelled(cancelled)?;
 
-    let page = backend.prepare_region(&raster, key.cells, key.crop, bounds)?;
+    let pixels = match (key.highlight, matches) {
+        (Some(key), Some(matches)) => Arc::new(super::highlights::marked_page(
+            &raster,
+            &matches,
+            key.current,
+        )),
+        _ => Arc::clone(&raster),
+    };
+    let page = backend.prepare_region(&pixels, key.cells, key.crop, bounds)?;
 
     // A resize can invalidate a page while the terminal upload is being encoded.
     // Drop those buffers here instead of queuing them for the next UI poll.
     raster::check_cancelled(cancelled)?;
 
-    Ok((raster, page))
+    Ok((raster, pixels, page))
 }
 
 fn page_raster(

@@ -14,10 +14,14 @@ use ratatui::{
     layout::{Position, Rect, Size},
 };
 
-use crate::{library::ReadingPosition, pdf::PdfDocument};
+use crate::{
+    library::ReadingPosition,
+    pdf::{PdfDocument, search::Search},
+};
 
 mod backdrop;
 mod herdr;
+mod highlights;
 mod layout;
 mod raster;
 mod terminal;
@@ -437,16 +441,28 @@ impl PageGraphics {
         // The continuous reader can fit part of the next page below a short page.
         desired.slices.truncate(1);
         let candidates = [desired.slices[0].key];
-        self.draw_viewport(frame, area, document, desired, &candidates)
+        self.draw_viewport(frame, area, document, desired, &candidates, None)
     }
 
-    /// Draw all visible page slices together. A cold page never partially replaces a frame.
+    #[cfg(test)]
     pub(crate) fn draw(
         &mut self,
         frame: &mut Frame,
         area: Rect,
         document: &PdfDocument,
         position: ReadingPosition,
+    ) -> GraphicsStatus {
+        self.draw_reader(frame, area, document, position, None)
+    }
+
+    /// Draw all visible page slices together. A cold page never partially replaces a frame.
+    pub(crate) fn draw_reader(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        document: &PdfDocument,
+        position: ReadingPosition,
+        mut search: Option<&mut Search>,
     ) -> GraphicsStatus {
         if area != self.painted_area {
             self.end_drag();
@@ -472,10 +488,57 @@ impl PageGraphics {
         self.update_layout(area, document, position.page);
         self.poll();
 
-        let layout = self.layout.as_ref().expect("layout for the visible pane");
-        let desired = layout.viewport(position);
+        let layout = self.layout.as_mut().expect("layout for the visible pane");
+        let previous_pan = layout.left_fraction;
+        let reveal = search
+            .as_deref()
+            .filter(|_| !self.occluded)
+            .and_then(Search::reveal);
+        let requested = reveal.map_or(position, |(page, region)| layout.reveal(page, region));
+        let mut desired = layout.viewport(requested);
+        if let Some(search) = search.as_deref_mut() {
+            search.visible_pages(desired.slices.iter().map(|slice| slice.key.page));
+            for slice in &mut desired.slices {
+                slice.key.highlight = search.highlight(slice.key.page).map(|(key, _)| key);
+                slice.prepared_key = slice.key;
+            }
+        }
+
         let candidates = self.candidate_pages(&desired);
-        self.draw_viewport(frame, area, document, desired, &candidates)
+        let visible = desired.slices.len();
+        let status = self.draw_viewport(
+            frame,
+            area,
+            document,
+            desired,
+            &candidates,
+            search.as_deref(),
+        );
+
+        // A cold or failed jump must leave both axes and the ordinal on the previous frame.
+        if let Some(search) = search
+            && reveal.is_some()
+        {
+            let presented = self.displayed.as_ref().is_some_and(|view| {
+                view.requested_position == requested
+                    && view.size == area.as_size()
+                    && view
+                        .slices
+                        .iter()
+                        .map(|slice| slice.key)
+                        .eq(candidates[..visible].iter().copied())
+            });
+            if presented && status == GraphicsStatus::Pdf {
+                search.finish_reveal(true);
+                search.presented = Some(requested);
+            } else {
+                self.layout.as_mut().unwrap().left_fraction = previous_pan;
+                if status == GraphicsStatus::Failed {
+                    search.finish_reveal(false);
+                }
+            }
+        }
+        status
     }
 
     fn draw_viewport(
@@ -485,8 +548,9 @@ impl PageGraphics {
         document: &PdfDocument,
         desired: Viewport,
         candidates: &[PageKey],
+        search: Option<&Search>,
     ) -> GraphicsStatus {
-        self.start_job(document, &desired, candidates);
+        self.start_job(document, &desired, candidates, search);
 
         self.can_retry = desired
             .slices
@@ -564,7 +628,11 @@ impl PageGraphics {
             let (key, _) = self
                 .prepared
                 .iter()
-                .filter(|(key, page)| key.page == slice.key.page && page.uploaded_id().is_some())
+                .filter(|(key, page)| {
+                    key.page == slice.key.page
+                        && key.highlight == slice.key.highlight
+                        && page.uploaded_id().is_some()
+                })
                 .max_by_key(|(key, _)| key.cells.width)?;
 
             slice.prepared_key = *key;
@@ -866,8 +934,8 @@ impl PageGraphics {
             }
 
             match output {
-                Ok((raster, prepared)) => {
-                    self.backdrop.sources.insert(job.key, Arc::clone(&raster));
+                Ok((raster, pixels, prepared)) => {
+                    self.backdrop.sources.insert(job.key, pixels);
                     self.rasters.insert(job.key.page, raster);
                     self.prepared.put(job.key, prepared);
                 }
@@ -882,7 +950,13 @@ impl PageGraphics {
         upload_due || self.jobs.len() != outstanding
     }
 
-    fn start_job(&mut self, document: &PdfDocument, desired: &Viewport, candidates: &[PageKey]) {
+    fn start_job(
+        &mut self,
+        document: &PdfDocument,
+        desired: &Viewport,
+        candidates: &[PageKey],
+        search: Option<&Search>,
+    ) {
         let needs_page = |key: &PageKey| !self.prepared.contains(key) && !self.failed.contains(key);
         let Some(&key) = candidates.iter().find(|key| needs_page(key)) else {
             // A brief return to fully cached pages should not restart prefetch
@@ -914,7 +988,10 @@ impl PageGraphics {
         }
 
         let raster = self.rasters.get(&key.page).cloned();
-        match RasterJob::start(document, key, self.backend.clone(), raster) {
+        let matches = key
+            .highlight
+            .and_then(|_| search?.highlight(key.page).map(|(_, hits)| hits));
+        match RasterJob::start(document, key, self.backend.clone(), raster, matches) {
             Ok(job) => self.jobs.push(job),
             Err(_) => {
                 self.failed.insert(key);

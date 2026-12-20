@@ -15,6 +15,7 @@ use crate::paper_files;
 mod external;
 mod inbox;
 mod preview;
+pub(crate) mod search;
 pub(crate) use external::{check_edition, external_url};
 pub(crate) use preview::PreviewPdf;
 

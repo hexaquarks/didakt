@@ -51,6 +51,15 @@ impl Workspace {
         self.notes.visible && self.notes.vim_inserting() && self.paper_side_has_focus()
     }
 
+    fn editing_pdf_search(&self) -> bool {
+        self.focus.get() == Focus::Content
+            && self.browse.is_none()
+            && self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.search_field.is_some())
+    }
+
     pub fn accepts_paste(&self) -> bool {
         if self.notes_screen() || self.notebook_screen() || self.notebook.capture.is_some() {
             return true;
@@ -65,6 +74,7 @@ impl Workspace {
             || self.actions.is_some()
             || self.inbox_overlay_open()
             || self.accepts_provider_paste()
+            || self.editing_pdf_search()
             || self.discovery_has_focus()
             || self.confirmation.is_some()
             || self.selected_library_paper().is_some()
@@ -117,6 +127,16 @@ impl Workspace {
 
         if self.accepts_provider_paste() {
             return self.assistant.handle_provider_dialog(Event::Paste(text));
+        }
+
+        if self.focus.get() == Focus::Content
+            && self.browse.is_none()
+            && !self.overlay_open()
+            && let Some(reader) = &mut self.reader
+            && reader.search_field.is_some()
+        {
+            self.prefix.cancel();
+            return reader.paste_search(&text);
         }
 
         if self.discovery_has_focus() && self.discovery.handle_paste(&text) {
@@ -227,6 +247,16 @@ impl Workspace {
 
         if self.notes_focused() && self.all_notes.typing() {
             self.notes_key(key);
+            return ControlFlow::Continue(());
+        }
+
+        if self.focus.get() == Focus::Content
+            && self.browse.is_none()
+            && !self.overlay_open()
+            && let Some(reader) = &mut self.reader
+            && reader.document().is_some()
+            && reader.search_key(key, self.graphics.get_mut())
+        {
             return ControlFlow::Continue(());
         }
 
@@ -838,6 +868,7 @@ impl Workspace {
         }
 
         if let Some(position) = position {
+            reader.manual_move();
             reader.position = position;
             return true;
         }
@@ -912,6 +943,13 @@ impl Workspace {
         if self.browse.is_none() && self.reader.is_some() {
             if layout.paper.contains(point) {
                 self.focus_pane(Focus::Content);
+
+                if matches!(command, view::StatusCommand::Key(KeyCode::Esc))
+                    && let Some(reader) = &mut self.reader
+                    && reader.search_key(KeyCode::Esc.into(), self.graphics.get_mut())
+                {
+                    return;
+                }
             } else if layout.chat.contains(point) {
                 self.focus_pane(Focus::Assistant);
             }
@@ -1050,6 +1088,10 @@ impl Workspace {
         if (key.code, key.modifiers) == (KeyCode::Char('q'), KeyModifiers::CONTROL) {
             return true;
         }
+        if key.code == KeyCode::Char('q') && self.editing_pdf_search() {
+            return false;
+        }
+
         if self.overlay_open()
             || self.browse.is_some()
             || self.library_field_has_focus()

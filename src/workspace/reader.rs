@@ -25,6 +25,8 @@ use super::pdf_loading::{PdfLoading, Surface};
 use super::sidebar::Destination;
 use super::view::draw_empty_state;
 
+mod search;
+
 const MIN_COMPACT_PDF_ROWS: u16 = 3;
 const MIN_PDF_ROWS_WITH_HEADER_SPACING: u16 = 6;
 const HEADER_GAP_ROWS: u16 = 1;
@@ -40,6 +42,8 @@ pub(super) struct ReaderPresentation {
 }
 
 pub(super) struct Reader {
+    pub(super) search: RefCell<Option<crate::pdf::search::Search>>,
+    pub(super) search_field: Option<search::SearchField>,
     pub paper: Paper,
     pub position: ReadingPosition,
     pub last_presented_request: ReadingPosition,
@@ -70,6 +74,8 @@ impl Reader {
     pub(super) fn new(paper: Paper) -> Self {
         Self {
             paper,
+            search: RefCell::default(),
+            search_field: None,
             toolbar_keys: RefCell::default(),
             state: LoadState::Loading { downloading: false },
             purpose: ReaderPurpose::Reading,
@@ -95,6 +101,8 @@ impl Reader {
     }
 
     pub(super) fn begin_retry(&mut self) {
+        self.search_field = None;
+        self.search.replace(None);
         self.state = LoadState::Loading { downloading: false };
     }
 
@@ -109,6 +117,8 @@ impl Reader {
     }
 
     pub(super) fn finish_open(&mut self, result: io::Result<PdfDocument>, resume: ReadingPosition) {
+        self.search_field = None;
+        self.search.replace(None);
         let result = match &self.purpose {
             ReaderPurpose::Pinned(source) => result
                 .map_err(|error| io::Error::new(error.kind(), format!("{source}: {error}")))
@@ -158,6 +168,10 @@ impl Reader {
             return Some(Action::Retry);
         }
 
+        if matches!(key, KeyCode::Char('[' | ']')) {
+            self.manual_move();
+        }
+
         let document = self.document()?;
         let previous = self.position;
         let page_count = document.page_count();
@@ -186,6 +200,7 @@ impl Reader {
                 self.turn_to_page(previous.page + 1, graphics);
             }
             KeyCode::Down | KeyCode::Up | KeyCode::Char('j' | 'k') => {
+                self.manual_move();
                 let rows = if matches!(key, KeyCode::Down | KeyCode::Char('j')) {
                     1
                 } else {
@@ -200,6 +215,7 @@ impl Reader {
     }
 
     pub(super) fn turn_to_page(&mut self, page: usize, graphics: &mut PageGraphics) {
+        self.manual_move();
         graphics.reset_pan();
         self.position = ReadingPosition {
             page,
@@ -347,6 +363,10 @@ impl Reader {
         };
 
         if area.is_empty() {
+            return;
+        }
+
+        if self.draw_search(frame, area, &label) {
             return;
         }
 
@@ -509,7 +529,13 @@ impl Reader {
             area
         };
 
-        let status = graphics.draw(frame, page_area, document, self.position);
+        let status = graphics.draw_reader(
+            frame,
+            page_area,
+            document,
+            self.position,
+            self.search.borrow_mut().as_mut(),
+        );
         match status {
             GraphicsStatus::Loading if !graphics.is_occluded() => {
                 loading.draw(
