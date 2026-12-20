@@ -878,6 +878,127 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_selection_crosses_a_page_and_reverses() {
+        let position = ReadingPosition::default();
+        let mut graphics = keyboard_reader(2, position);
+        graphics.selection.pages.insert(1, page("A"));
+        graphics.extend_selection(KeyCode::Down, position);
+        assert_eq!(graphics.selection.selected_text(), "A");
+
+        graphics.selection.pages.insert(2, page("B"));
+        graphics.extend_selection(KeyCode::Right, position);
+        assert_eq!(graphics.selection.selected_text(), "A\nB");
+
+        graphics.extend_selection(KeyCode::Left, position);
+        assert_eq!(graphics.selection.selected_text(), "A");
+    }
+
+    #[test]
+    fn edge_scroll_waits_for_the_painted_page_and_stops_on_release() {
+        let position = ReadingPosition::default();
+        let mut graphics = keyboard_reader(2, position);
+        graphics.selection.pages.insert(1, page("A"));
+        graphics.begin_drag(Position::new(1, 1));
+
+        let middle = Position::new(2, 2);
+        assert!(graphics.drag_to(middle));
+        assert!(graphics.selection_scroll(position).is_none());
+
+        let bottom = Position::new(2, graphics.painted_area.bottom());
+        assert!(graphics.drag_to(bottom));
+        graphics.selection.drag.as_mut().unwrap().next_scroll = Instant::now();
+        let next = graphics.selection_scroll(position).unwrap();
+        assert!(next.pdf_scroll_row > position.pdf_scroll_row);
+        assert!(graphics.selection_scroll(next).is_none());
+
+        graphics.displayed = Some(graphics.layout.as_ref().unwrap().viewport(next));
+        assert!(graphics.drag_to(Position::new(2, 0)));
+        graphics.selection.drag.as_mut().unwrap().next_scroll = Instant::now();
+        let previous = graphics.selection_scroll(next).unwrap();
+        assert_eq!(previous.page, position.page);
+        assert_eq!(previous.pdf_scroll_row, position.pdf_scroll_row);
+
+        graphics.end_drag();
+        assert!(graphics.selection_scroll(position).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clipboard_reports_failure_recovers_and_finishes_on_quit() {
+        use std::{env, fs, process::Command};
+
+        // Only the child sees our private clipboard commands, even under parallel tests.
+        let Some(directory) = env::var_os("DIDAKT_TEST_CLIPBOARD_DIR") else {
+            let directory = tempfile::tempdir().unwrap();
+            let status = Command::new(env::current_exe().unwrap())
+                .arg("clipboard_reports_failure_recovers_and_finishes_on_quit")
+                .env("DIDAKT_TEST_CLIPBOARD_DIR", directory.path())
+                .env("PATH", directory.path())
+                .env("WAYLAND_DISPLAY", "test")
+                .env("DISPLAY", "test")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        };
+
+        let directory = Path::new(&directory);
+        assert_eq!(env::var_os("PATH").unwrap(), directory);
+        let paste = directory.join("paste");
+        let mut graphics = keyboard_reader(2, ReadingPosition::default());
+        graphics.copy_selection();
+        assert_eq!(graphics.selection.message, Some("No selectable text"));
+
+        graphics.selection.pages.insert(1, page("α"));
+        graphics.extend_selection(KeyCode::Right, ReadingPosition::default());
+        graphics.copy_selection();
+        wait_for_clipboard(&mut graphics);
+        assert_eq!(graphics.selection.message, Some("Copy failed"));
+        assert!(!graphics.show_copy_confirmation());
+
+        let helper = directory.join(if cfg!(target_os = "macos") {
+            "pbcopy"
+        } else {
+            "wl-copy"
+        });
+        fs::write(
+            &helper,
+            "#!/bin/sh\n/bin/cat > \"$DIDAKT_TEST_CLIPBOARD_DIR/paste\"\n",
+        )
+        .unwrap();
+
+        let executable = fs::metadata("/bin/sh").unwrap().permissions();
+        fs::set_permissions(&helper, executable).unwrap();
+
+        graphics.copy_selection();
+        graphics.selection.pages.insert(2, page("β"));
+        graphics.extend_selection(KeyCode::Right, ReadingPosition::default());
+        graphics.copy_selection();
+        wait_for_clipboard(&mut graphics);
+        assert_eq!(fs::read_to_string(&paste).unwrap(), "α\nβ");
+        assert!(graphics.show_copy_confirmation());
+
+        graphics.copy_selection();
+        graphics.extend_selection(KeyCode::Left, ReadingPosition::default());
+        graphics.copy_selection();
+        graphics.shutdown(&mut std::io::sink()).unwrap();
+        assert_eq!(fs::read_to_string(paste).unwrap(), "α");
+    }
+
+    #[cfg(unix)]
+    fn wait_for_clipboard(graphics: &mut PageGraphics) {
+        const TIMEOUT: Duration = Duration::from_secs(10);
+        const POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+        let deadline = Instant::now() + TIMEOUT;
+        while graphics.selection.copy.is_some() {
+            assert!(Instant::now() < deadline, "clipboard worker stalled");
+            graphics.selection.poll(None);
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    #[test]
     fn keyboard_selection_starts_on_the_requested_page_even_before_redraw() {
         let destination = ReadingPosition {
             page: 2,
