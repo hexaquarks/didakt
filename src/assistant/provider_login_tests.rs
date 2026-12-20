@@ -916,9 +916,9 @@ fn assert_grounded(input: &str) {
 
 #[test]
 fn native_http_streams_show_text_while_the_completion_is_held() {
-    for (provider, model) in [
-        (Provider::OpenAi, OPENAI_MODEL),
-        (Provider::Anthropic, ANTHROPIC_MODEL),
+    for (provider, model, waiting) in [
+        (Provider::OpenAi, OPENAI_MODEL, "Waiting for OpenAI"),
+        (Provider::Anthropic, ANTHROPIC_MODEL, "Waiting for Claude"),
     ] {
         let profile = tempfile::tempdir().unwrap();
         let path = stream_profile(profile.path(), provider, model);
@@ -928,6 +928,9 @@ fn native_http_streams_show_text_while_the_completion_is_held() {
         let (endpoint, requests) = http_fixture(vec![response]);
         let mut assistant = local(&path, &endpoint, &Arc::new(MemoryStore::default()));
         submit_paper_question(&mut assistant);
+
+        let pending = assistant.pending_reply().unwrap();
+        assert!(pending.activity_label(40).contains(waiting));
 
         let request = requests.recv_timeout(DEADLINE).unwrap();
         assert_eq!(request.body["stream"], true, "{provider:?}");

@@ -25,7 +25,6 @@ fn codex_receives_structured_paper_evidence_and_runs_with_read_only_flags() {
     assert_eq!(answer, "The fixture reports ten photons.\n[PDF p. 3]");
     assert_eq!(pages, [3]);
     assert_cli_restrictions(&fixture);
-    assert!(fixture.read("arguments").contains("sqlite_home="));
     assert_eq!(fixture.turn()["effort"], "medium");
 
     let evidence = fixture.read("prompt");
@@ -49,7 +48,6 @@ fn quick_findings_reuse_the_codex_index_with_temporary_logs_and_an_ephemeral_thr
         .unwrap();
 
     assert_cli_restrictions(&fixture);
-    assert!(!fixture.read("arguments").contains("sqlite_home="));
     assert_eq!(fixture.turn()["effort"], "low");
 }
 
@@ -77,26 +75,27 @@ fn codex_uses_the_saved_model_for_chat_and_findings() {
 }
 
 #[test]
-fn findings_withhold_evidence_unless_codex_confirms_an_ephemeral_thread() {
-    let mut request = prompt();
-    request.kind = PromptKind::Findings;
+fn codex_withholds_evidence_unless_the_thread_is_confirmed_ephemeral() {
+    for kind in [PromptKind::Chat, PromptKind::Findings] {
+        let request = AssistantPrompt { kind, ..prompt() };
 
-    for properties in [
-        r#"{"ephemeral":false,"path":null}"#,
-        r#"{"ephemeral":true,"path":"saved.jsonl"}"#,
-        r#"{"ephemeral":true}"#,
-        r#"{"path":null}"#,
-    ] {
-        let fixture = CliFixture::app_server();
-        fs::write(fixture.path.join("thread-properties"), properties).unwrap();
+        for properties in [
+            r#"{"ephemeral":false,"path":null}"#,
+            r#"{"ephemeral":true,"path":"saved.jsonl"}"#,
+            r#"{"ephemeral":true}"#,
+            r#"{"path":null}"#,
+        ] {
+            let fixture = CliFixture::app_server();
+            fs::write(fixture.path.join("thread-properties"), properties).unwrap();
 
-        let error = runtime()
-            .block_on(fixture.codex().answer(&request))
-            .unwrap_err();
+            let error = runtime()
+                .block_on(fixture.codex().answer(&request))
+                .unwrap_err();
 
-        assert_eq!(error, AssistantError::CodexFailed);
-        assert!(fixture.path.join("thread").exists());
-        assert!(!fixture.path.join("prompt").exists());
+            assert_eq!(error, AssistantError::CodexFailed);
+            assert!(fixture.path.join("thread").exists());
+            assert!(!fixture.path.join("prompt").exists());
+        }
     }
 }
 
@@ -401,6 +400,8 @@ fn prompt() -> AssistantPrompt {
 
 fn assert_cli_restrictions(fixture: &CliFixture) {
     let args = fixture.read("arguments");
+    assert!(!args.contains("sqlite_home="));
+
     let expected = [
         "log_dir=",
         r#"model_provider="openai""#,

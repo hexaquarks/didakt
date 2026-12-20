@@ -39,7 +39,7 @@ PARTIAL = "The fixture reports ten photons"
 CITATION = "[p. 1]"
 WAITING = "Waiting"
 WRITING = "Writing"
-CONTEXT = "Context from 2 pages"
+CONTEXT = "2 excerpts"
 NAVIGATION_QUESTION = "Can I browse while this is pending?"
 BRAILLE_GLYPH = re.compile(r"[\u2801-\u28ff]")
 MIN_SPINNER_UPDATES = 4
@@ -301,9 +301,10 @@ def thinking_keeps_the_pdf_pixels_steady(binary, directory, capture_directory):
         print(f"Kitty PTY: {len(glyphs)} spinner updates, {len(updates)} bytes, no PDF updates")
 
         terminal.send(b"\x1b")
-        # The terminal can move the cursor across the space between the two words.
-        cancellation = terminal.wait(b"cancelled.")
-        assert b"Request" in cancellation
+        # The renderer can skip unchanged letters within “cancelled.” The tmux
+        # check verifies the full message. Here we check the restored draft.
+        cancellation = terminal.wait_frame(lambda frame: b"Request" in frame)
+        assert QUESTION.encode() in cancellation
 
         terminal.send(FOCUS_PDF + b"q")
         terminal.wait(b"Quit & discard")
