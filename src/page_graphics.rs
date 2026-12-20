@@ -470,7 +470,7 @@ impl PageGraphics {
         }
 
         self.reflow(document, area.as_size(), page, Zoom::FitPage);
-        self.poll();
+        self.poll_rasters();
 
         let position = ReadingPosition {
             page,
@@ -526,7 +526,7 @@ impl PageGraphics {
         };
 
         self.update_layout(area, document, position.page);
-        self.poll();
+        self.poll_rasters();
 
         let position = self.wheel_frame(position);
         let layout = self.layout.as_mut().expect("layout for the visible pane");
@@ -988,6 +988,13 @@ impl PageGraphics {
     }
 
     pub fn poll(&mut self) -> bool {
+        // The footer reads selection state before the page paints. Advancing
+        // it during paint could consume a copy confirmation without a redraw.
+        let selection_changed = self.selection.poll(self.path.as_deref());
+        self.poll_rasters() || selection_changed
+    }
+
+    fn poll_rasters(&mut self) -> bool {
         // A completed raster may be waiting only for the last key repeat.
         let upload_due = self
             .zoom_preview_until
@@ -1023,10 +1030,7 @@ impl PageGraphics {
         self.wheel_scroll
             .take_if(|scroll| scroll.started.elapsed() >= MAX_WHEEL_DURATION);
 
-        self.selection.poll(self.path.as_deref())
-            || upload_due
-            || scrolling
-            || self.jobs.len() != outstanding
+        upload_due || scrolling || self.jobs.len() != outstanding
     }
 
     fn start_job(

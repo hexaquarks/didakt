@@ -158,12 +158,9 @@ impl Page {
     }
 
     pub fn visible_start(&self, bounds: Region) -> Option<usize> {
-        self.glyphs.iter().position(|glyph| {
-            glyph.region.right > bounds.left
-                && glyph.region.bottom > bounds.top
-                && glyph.region.left < bounds.right
-                && glyph.region.top < bounds.bottom
-        })
+        self.glyphs
+            .iter()
+            .position(|glyph| glyph.region.intersects(bounds))
     }
 
     pub fn line_end(&self, index: usize) -> usize {

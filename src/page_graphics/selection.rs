@@ -24,17 +24,24 @@ const EDGE_INTERVAL: Duration = Duration::from_millis(90);
 #[derive(Clone, Copy, PartialEq)]
 struct Point {
     page: usize,
-    x: f32,
-    y: f32,
+    cell: Region,
 }
 
 impl From<PageHit> for Point {
     fn from(hit: PageHit) -> Self {
-        let cells = hit.key.cells;
+        let width = f32::from(hit.key.cells.width);
+        let height = f32::from(hit.key.cells.height);
+        let x = f32::from(hit.cell.x);
+        let y = f32::from(hit.cell.y);
+
         Self {
             page: hit.key.page,
-            x: (f32::from(hit.cell.x) + 0.5) / f32::from(cells.width),
-            y: (f32::from(hit.cell.y) + 0.5) / f32::from(cells.height),
+            cell: Region {
+                left: x / width,
+                top: y / height,
+                right: (x + 1.0) / width,
+                bottom: (y + 1.0) / height,
+            },
         }
     }
 }
@@ -192,16 +199,25 @@ impl Selection {
 
     fn endpoints(&mut self, request: Request) -> Option<(Cursor, Cursor)> {
         let nearest = |point: Point| {
-            let index = self.pages[&point.page].nearest(point.x, point.y)?;
+            let x = (point.cell.left + point.cell.right) / 2.0;
+            let y = (point.cell.top + point.cell.bottom) / 2.0;
+            let index = self.pages[&point.page].nearest(x, y)?;
             Some(Cursor {
                 page: point.page,
                 index,
             })
         };
 
+        // Only the moving end can extend into a blank margin.
+        let hit = |point: Point| {
+            let cursor = nearest(point)?;
+            let glyph = self.pages[&point.page].region(cursor.index);
+            point.cell.intersects(glyph).then_some(cursor)
+        };
+
         match request {
             Request::Drag(start, end) => {
-                let anchor = nearest(start)?;
+                let anchor = hit(start)?;
                 // Crossing a scanned page still selects all preceding text.
                 let head = nearest(end).or_else(|| {
                     if end.page > start.page {
@@ -221,7 +237,7 @@ impl Selection {
                 Some((anchor, head))
             }
             Request::Word(point) => {
-                let cursor = nearest(point)?;
+                let cursor = hit(point)?;
                 let word = self.pages[&point.page].word(cursor.index);
                 Some((
                     Cursor {
@@ -656,6 +672,43 @@ mod tests {
     }
 
     #[test]
+    fn blank_margins_cannot_start_selection_or_trigger_a_queued_copy() {
+        let text = Page::parse(
+            r#"<page width="100" height="100">
+            <block><line><char quad="0 0 10 0 0 10 10 10" c="A"/></line></block>
+        </page>"#,
+        )
+        .unwrap();
+        let letter = Point {
+            page: 1,
+            cell: text.region(0),
+        };
+        let blank = Point {
+            page: 1,
+            cell: Region {
+                left: 0.9,
+                top: 0.9,
+                right: 1.0,
+                bottom: 1.0,
+            },
+        };
+        let mut selection = Selection::default();
+        selection.pages.insert(1, text);
+
+        for request in [Request::Word(blank), Request::Drag(blank, letter)] {
+            selection.actions.push_back(SelectionAction::Copy);
+            selection.request(Path::new("unused"), request);
+
+            assert!(selection.range.is_none());
+            assert!(selection.actions.is_empty());
+            assert_eq!(selection.message, Some("No selectable text"));
+        }
+
+        selection.request(Path::new("unused"), Request::Drag(letter, blank));
+        assert_eq!(selection.selected_text(), "A");
+    }
+
+    #[test]
     fn mouse_copy_ignores_plain_clicks_and_waits_for_word_extraction() {
         let mut graphics = PageGraphics::default();
         graphics.copy_mouse_selection();
@@ -663,8 +716,12 @@ mod tests {
 
         graphics.selection.request = Some(Request::Word(Point {
             page: 1,
-            x: 0.5,
-            y: 0.5,
+            cell: Region {
+                left: 0.4,
+                top: 0.4,
+                right: 0.6,
+                bottom: 0.6,
+            },
         }));
         graphics.copy_mouse_selection();
         assert!(matches!(
@@ -683,6 +740,7 @@ mod tests {
         graphics.selection.range = Some((cursor, cursor));
         graphics.selection.copied_until = Some(Instant::now());
 
+        graphics.poll_rasters();
         assert!(graphics.show_copy_confirmation());
         assert!(graphics.poll());
 
@@ -776,8 +834,12 @@ mod tests {
 
         let first = Point {
             page: 1,
-            x: 0.5,
-            y: 0.5,
+            cell: Region {
+                left: 0.4,
+                top: 0.4,
+                right: 0.6,
+                bottom: 0.6,
+            },
         };
         let last = Point { page: 3, ..first };
         for drag in [Request::Drag(first, last), Request::Drag(last, first)] {

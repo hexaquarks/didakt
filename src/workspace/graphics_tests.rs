@@ -583,6 +583,12 @@ fn pages_leave_selection_and_find_input_with_the_reader_across_papers() {
     press(&mut workspace, KeyCode::Tab);
     let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
     let _ = workspace.handle_key(select);
+
+    // Enter must leave Pages even while the reader is extracting the selection.
+    assert!(workspace.reader.as_ref().unwrap().pages.borrow().focused);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(!workspace.reader.as_ref().unwrap().pages.borrow().focused);
+
     wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.graphics.get_mut().selection_status().is_none());

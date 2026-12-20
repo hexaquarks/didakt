@@ -963,7 +963,13 @@ impl Workspace {
                     || key.modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
             }
             KeyCode::Insert => key.modifiers == KeyModifiers::CONTROL,
-            KeyCode::Enter => key.modifiers.is_empty(),
+            KeyCode::Enter => {
+                key.modifiers.is_empty()
+                    && self
+                        .reader
+                        .as_ref()
+                        .is_some_and(|reader| !reader.pages.borrow().focused)
+            }
             _ => false,
         };
 

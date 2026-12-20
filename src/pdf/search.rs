@@ -21,7 +21,7 @@ mod worker;
 const BATCH_PAGES: usize = 4;
 const GEOMETRY_PAGES: usize = 12;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Region {
     pub left: f32,
     pub top: f32,
@@ -30,6 +30,13 @@ pub(crate) struct Region {
 }
 
 impl Region {
+    pub(crate) fn intersects(self, other: Self) -> bool {
+        self.right > other.left
+            && self.bottom > other.top
+            && self.left < other.right
+            && self.top < other.bottom
+    }
+
     fn include(&mut self, x: f32, y: f32) {
         self.left = self.left.min(x);
         self.top = self.top.min(y);
