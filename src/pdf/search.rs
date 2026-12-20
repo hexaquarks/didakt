@@ -96,6 +96,7 @@ pub(crate) struct Search {
     // During editing only visible pages have text. Their extraction survives query edits.
     preview: Option<HashMap<usize, text::PageText>>,
     request: Option<Request>,
+    queued_steps: isize,
     current: Option<Occurrence>,
     anchored: bool,
     failed_target: Option<Occurrence>,
@@ -121,6 +122,7 @@ impl Search {
             batch: None,
             preview: None,
             request: Some(Request::FromTop(start)),
+            queued_steps: 0,
             current: None,
             anchored: false,
             failed_target: None,
@@ -311,6 +313,16 @@ impl Search {
     }
 
     pub fn navigate(&mut self, forward: bool) {
+        // Until extraction locates the pending hit, count keypresses relative
+        // to that hit. Opposite directions cancel without growing a queue.
+        if matches!(
+            self.request,
+            Some(Request::FromTop(_) | Request::Step { .. })
+        ) {
+            self.queued_steps += if forward { 1 } else { -1 };
+            return;
+        }
+
         // A failed jump leaves the ordinal untouched. A subsequent step can
         // still pass the unreadable page, even if it was the very first hit.
         let origin = match self.request {
@@ -390,15 +402,7 @@ impl Search {
             });
         }
 
-        if let Some(Request::Step {
-            page,
-            index,
-            forward,
-        }) = self.request
-            && let Ok(next) = self.next_hit(page, index, forward)
-        {
-            self.request = next.map(Request::Reveal);
-        }
+        self.resolve_steps();
 
         if let Some(Request::Reveal(hit)) = self.request
             && !matches!(self.counts[hit.page - 1], Count::Known(count) if hit.index < count)
@@ -407,10 +411,41 @@ impl Search {
         }
     }
 
+    fn resolve_steps(&mut self) {
+        loop {
+            match self.request {
+                Some(Request::Step {
+                    page,
+                    index,
+                    forward,
+                }) => {
+                    let Ok(next) = self.next_hit(page, index, forward) else {
+                        return;
+                    };
+                    self.request = next.map(Request::Reveal);
+                }
+                Some(Request::Reveal(hit)) if self.queued_steps != 0 => {
+                    let forward = self.queued_steps > 0;
+                    self.queued_steps -= self.queued_steps.signum();
+                    self.request = Some(Request::Step {
+                        page: hit.page,
+                        index: Some(hit.index),
+                        forward,
+                    });
+                }
+                _ => {
+                    self.queued_steps = 0;
+                    return;
+                }
+            }
+        }
+    }
+
     pub fn manual_move(&mut self) {
         self.presented = None;
         self.anchored = false;
         self.request = None;
+        self.queued_steps = 0;
         self.failed_target = None;
     }
 

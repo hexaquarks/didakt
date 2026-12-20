@@ -277,3 +277,61 @@ fn preview_discards_offscreen_text_and_promotes_in_flight_work_on_enter() {
     assert_eq!(search.total, 1);
     assert_eq!(search.schedule(), [1, 2]);
 }
+
+#[test]
+fn early_navigation_steps_from_the_submitted_page_in_both_directions() {
+    let start = ReadingPosition {
+        page: 2,
+        ..ReadingPosition::default()
+    };
+
+    for (forward, ordinal) in [(true, "4/6"), (false, "2/6")] {
+        let mut search = preview(3);
+        search.visible_pages(2..=2);
+        search.edit("a");
+        search.submit(start);
+        search.navigate(forward);
+        assert_eq!(search.needed_page(), Some(2));
+
+        for page in [2, 3, 1] {
+            search.receive(page, preview_text());
+            search.resolve();
+        }
+        search.finish_reveal(true);
+        assert_eq!(search.status(), ordinal);
+    }
+}
+
+#[test]
+fn steps_waiting_on_a_failed_page_accumulate_until_manual_movement() {
+    let mut search = search(4);
+    for page in [1, 3, 4] {
+        search.record(page, Some(one_match()));
+    }
+    search.resolve();
+    search.finish_reveal(true);
+
+    search.navigate(true);
+    search.navigate(true);
+    search.navigate(false);
+    search.navigate(true);
+    assert_eq!(search.needed_page(), Some(2));
+
+    search.record(2, None);
+    search.resolve();
+    search.finish_reveal(true);
+    assert_eq!(search.status(), "3/3 (incomplete)");
+
+    search.forget(2);
+    search.navigate(false);
+    search.navigate(false);
+    search.navigate(false);
+    search.manual_move();
+    search.record(2, Some(one_match()));
+    search.resolve();
+    assert!(search.reveal().is_none());
+
+    search.navigate(true);
+    search.finish_reveal(true);
+    assert_eq!(search.status(), "1/4");
+}
