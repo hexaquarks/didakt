@@ -59,32 +59,7 @@ impl Worker {
 
         let thread = thread::Builder::new()
             .name("activity-history".into())
-            .spawn(move || {
-                let mut pending = Vec::new();
-                for request in requests {
-                    match request {
-                        Request::Stop => {
-                            if !pending.is_empty() {
-                                let _ = sync_history(&library, &mut pending);
-                            }
-                            break;
-                        }
-                        Request::Resolve(event, reply) => {
-                            let _ = reply.send(resolve(&library, event));
-                            continue;
-                        }
-                        Request::Refresh => {}
-                        Request::Record(event) => {
-                            if pending.len() == CAPACITY {
-                                pending.remove(0);
-                            }
-                            pending.push(event);
-                        }
-                    }
-
-                    let _ = results.send(sync_history(&library, &mut pending));
-                }
-            })?;
+            .spawn(move || run_worker(library, requests, results))?;
 
         Ok((
             Recorder(Some(sender.clone())),
@@ -94,6 +69,45 @@ impl Worker {
                 thread: Some(thread),
             },
         ))
+    }
+}
+
+fn run_worker(
+    library: Library,
+    requests: Receiver<Request>,
+    results: Sender<io::Result<Vec<Event>>>,
+) {
+    let mut pending = Vec::new();
+    while let Ok(first) = requests.recv() {
+        // A stalled peer should cost one lock wait per batch, even during shutdown.
+        let mut refresh = false;
+        let mut lookups = Vec::new();
+        for request in std::iter::once(first).chain(requests.try_iter()) {
+            match request {
+                Request::Stop => {
+                    if !pending.is_empty() {
+                        let _ = sync_history(&library, &mut pending);
+                    }
+                    return;
+                }
+                Request::Resolve(event, reply) => lookups.push((event, reply)),
+                Request::Refresh => refresh = true,
+                Request::Record(event) => {
+                    if pending.len() == CAPACITY {
+                        pending.remove(0);
+                    }
+                    pending.push(event);
+                }
+            }
+        }
+
+        if refresh || !pending.is_empty() {
+            let _ = results.send(sync_history(&library, &mut pending));
+        }
+
+        for (event, reply) in lookups {
+            let _ = reply.send(resolve(&library, event));
+        }
     }
 }
 
@@ -373,6 +387,45 @@ mod tests {
             assert_eq!(events[0].at, latest.at);
             assert_eq!(events[0].id, latest.id);
             assert_eq!(events[0].grouped_ids, [created.id, edited.id]);
+        }
+    }
+
+    #[test]
+    fn shutdown_shares_one_lock_wait_across_queued_actions() {
+        use std::time::Duration;
+
+        for release_lock in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let library = Library::new(root.path().to_owned());
+            let lock = lock_history(&library).unwrap();
+            let (recorder, worker) = Worker::start(Library::new(root.path().to_owned())).unwrap();
+
+            let mut ids = Vec::new();
+            for _ in 0..20 {
+                let action = event();
+                ids.push(action.id);
+                recorder.record(action);
+                recorder.refresh();
+            }
+
+            let (done, finished) = mpsc::channel();
+            let shutdown = thread::spawn(move || {
+                drop(worker);
+                let _ = done.send(());
+            });
+
+            if release_lock {
+                thread::sleep(Duration::from_millis(50));
+                drop(lock);
+            }
+            finished.recv_timeout(Duration::from_secs(3)).unwrap();
+            shutdown.join().unwrap();
+
+            if release_lock {
+                let saved = load(&library).unwrap();
+                let saved_ids: Vec<_> = saved.iter().rev().map(|row| row.id).collect();
+                assert_eq!(saved_ids, ids);
+            }
         }
     }
 
