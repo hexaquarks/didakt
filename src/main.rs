@@ -181,7 +181,15 @@ fn run_events(
             }
             Event::Mouse(mouse) => {
                 let screen = terminal.get_frame().area();
-                redraw |= handle_mouse_input(workspace, screen, mouse, &mut pending_event)?;
+                let repeatable = workspace.repeatable_toolbar_press(mouse, screen);
+                redraw |= workspace.handle_mouse(mouse, screen);
+                if repeatable {
+                    redraw |=
+                        drain_toolbar_clicks(mouse, &mut pending_event, ready_event, |next| {
+                            workspace.handle_mouse(next, screen)
+                        })?;
+                }
+
                 if workspace.quit_confirmed() {
                     break;
                 }
@@ -230,17 +238,21 @@ fn read_input(pending: &mut Option<Event>) -> io::Result<Event> {
     Ok(Event::Mouse(mouse))
 }
 
-fn handle_mouse_input(
-    workspace: &mut Workspace,
-    screen: Rect,
+fn ready_event() -> io::Result<Option<Event>> {
+    if event::poll(Duration::ZERO)? {
+        return event::read().map(Some);
+    }
+
+    Ok(None)
+}
+
+fn drain_toolbar_clicks(
     mouse: MouseEvent,
     pending: &mut Option<Event>,
+    mut read_ready: impl FnMut() -> io::Result<Option<Event>>,
+    mut handle: impl FnMut(MouseEvent) -> bool,
 ) -> io::Result<bool> {
-    let repeatable = workspace.repeatable_toolbar_press(mouse, screen);
-    let mut redraw = workspace.handle_mouse(mouse, screen);
-    if !repeatable {
-        return Ok(redraw);
-    }
+    let mut redraw = false;
 
     // Apply queued clicks before asking the renderer for another page or scale.
     // Never wait for a second click or read past a drag, key or different target.
@@ -248,14 +260,15 @@ fn handle_mouse_input(
         kind: MouseEventKind::Up(MouseButton::Left),
         ..mouse
     };
-    for _ in 1..MAX_TOOLBAR_EVENTS {
-        if !event::poll(Duration::ZERO)? {
-            break;
-        }
 
-        match event::read()? {
+    for _ in 1..MAX_TOOLBAR_EVENTS {
+        let Some(event) = read_ready()? else {
+            break;
+        };
+
+        match event {
             Event::Mouse(next) if next == mouse || next == release => {
-                redraw |= workspace.handle_mouse(next, screen);
+                redraw |= handle(next);
             }
             other => {
                 *pending = Some(other);
@@ -534,6 +547,58 @@ mod tests {
             column: 20,
             row: 8,
             modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn repeated_toolbar_clicks_leave_the_next_input_in_order() {
+        let press = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 20,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        };
+        let release = MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..press
+        };
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            ..press
+        };
+        let other_target = MouseEvent {
+            column: press.column + 1,
+            ..press
+        };
+        let minus = Event::Key(event::KeyCode::Char('-').into());
+
+        for boundary in [minus, Event::Mouse(drag), Event::Mouse(other_target)] {
+            let mut queued = [
+                Event::Mouse(release),
+                Event::Mouse(press),
+                Event::Mouse(release),
+                boundary.clone(),
+                Event::Mouse(other_target),
+            ]
+            .into_iter();
+            let mut pending = None;
+            let mut handled = Vec::new();
+
+            let redraw = drain_toolbar_clicks(
+                press,
+                &mut pending,
+                || Ok(queued.next()),
+                |mouse| {
+                    handled.push(mouse);
+                    mouse == press
+                },
+            )
+            .unwrap();
+
+            assert!(redraw);
+            assert_eq!(handled, [release, press, release]);
+            assert_eq!(pending, Some(boundary));
+            assert_eq!(queued.next(), Some(Event::Mouse(other_target)));
         }
     }
 

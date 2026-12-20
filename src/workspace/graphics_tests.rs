@@ -743,6 +743,37 @@ fn pdf_toolbar_can_reverse_a_failed_turn_while_the_first_page_is_still_visible()
 }
 
 #[test]
+fn only_plain_page_and_zoom_presses_repeat_on_the_current_toolbar() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    let screen = Rect::new(0, 0, WIDTH, HEIGHT);
+    let press = |key| {
+        let point = toolbar_control(&workspace, key).unwrap();
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: point.x,
+            row: point.y,
+            modifiers: KeyModifiers::NONE,
+        }
+    };
+
+    let zoom = press(KeyCode::Char('+'));
+    assert!(workspace.repeatable_toolbar_press(zoom, screen));
+    assert!(workspace.repeatable_toolbar_press(press(KeyCode::Right), screen));
+    assert!(!workspace.repeatable_toolbar_press(press(KeyCode::Char('/')), screen));
+    assert!(!workspace.repeatable_toolbar_press(zoom, Rect::default()));
+
+    let mut modified = zoom;
+    modified.modifiers = KeyModifiers::SHIFT;
+    assert!(!workspace.repeatable_toolbar_press(modified, screen));
+
+    let mut drag = zoom;
+    drag.kind = MouseEventKind::Drag(MouseButton::Left);
+    assert!(!workspace.repeatable_toolbar_press(drag, screen));
+}
+
+#[test]
 fn pdf_toolbar_clicks_use_the_painted_controls_and_respect_limits() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);
@@ -1061,6 +1092,11 @@ fn pdf_search_reveals_physical_pages_and_clears_without_closing_the_reader() {
     workspace.record_pdf_presentation();
     assert_eq!(workspace.reader.as_ref().unwrap().position.page, 3);
     assert!(toolbar_control(&workspace, KeyCode::Char('N')).is_some());
+
+    click_toolbar(&mut workspace, KeyCode::Char('N'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("1 / 2"));
+    click_toolbar(&mut workspace, KeyCode::Char('n'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("2 / 2"));
 
     let previous = KeyEvent::new(KeyCode::Char('N'), KeyModifiers::SHIFT);
     let _ = workspace.handle_key(previous);
