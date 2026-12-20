@@ -1,0 +1,243 @@
+//! Keep the source text and its geometry together. Search offsets refer to
+//! lowercase text and cannot safely index a selection in the original PDF.
+use std::{io, ops::Range, path::Path};
+
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::{Region, text, worker};
+
+pub(crate) type Extraction = worker::Batch<Page>;
+
+pub(crate) fn extract(path: &Path, page: usize) -> io::Result<Extraction> {
+    Extraction::read(path.to_owned(), vec![page], Page::parse)
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct Span {
+    pub first: usize,
+    pub last: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct Page {
+    value: String,
+    glyphs: Vec<Glyph>,
+}
+
+struct Glyph {
+    bytes: Range<usize>,
+    line_start: usize,
+    region: Region,
+}
+
+#[derive(Default)]
+struct Block {
+    lines: Vec<(String, Vec<Region>)>,
+}
+
+impl text::TextBlock for Block {
+    fn line_break(&mut self) {
+        self.lines.push(Default::default());
+    }
+
+    fn push(&mut self, value: &str, _: usize, region: Region) {
+        let (line, bounds) = self.lines.last_mut().expect("line before glyph");
+        line.push_str(value);
+        bounds.extend(value.chars().map(|_| region));
+    }
+}
+
+impl Page {
+    pub(crate) fn parse(xml: &str) -> io::Result<Self> {
+        let mut page = Self::default();
+        text::visit_blocks(xml, |block: Block| {
+            for (line, bounds) in block.lines {
+                page.append_line(&line, bounds);
+            }
+        })?;
+
+        Ok(page)
+    }
+
+    fn append_line(&mut self, line: &str, bounds: Vec<Region>) {
+        if line.trim().is_empty() {
+            return;
+        }
+
+        let line_start = self.glyphs.len();
+        if !self.value.is_empty() {
+            self.value.push('\n');
+        }
+
+        let mut bounds = bounds.into_iter();
+        for cluster in line.graphemes(true) {
+            let mut region = bounds.next().expect("one box per character");
+            for _ in cluster.chars().skip(1) {
+                let extra = bounds.next().expect("combining character box");
+                region.include(extra.left, extra.top);
+                region.include(extra.right, extra.bottom);
+            }
+
+            let start = self.value.len();
+            self.value.push_str(cluster);
+            self.glyphs.push(Glyph {
+                bytes: start..self.value.len(),
+                line_start,
+                region,
+            });
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.glyphs.len()
+    }
+
+    pub fn region(&self, index: usize) -> Region {
+        self.glyphs[index].region
+    }
+
+    pub fn nearest(&self, cell: Region) -> Option<usize> {
+        let x = (cell.left + cell.right) / 2.0;
+        let y = (cell.top + cell.bottom) / 2.0;
+
+        // Measure distance to the box, not just its baseline. A line at the
+        // same height in another column should lose to the one under the mouse.
+        let distance = |glyph: &Glyph| {
+            let r = glyph.region;
+            let dx = x - x.clamp(r.left, r.right);
+            let dy = y - y.clamp(r.top, r.bottom);
+            let center =
+                (x - (r.left + r.right) / 2.0).abs() + (y - (r.top + r.bottom) / 2.0).abs();
+            (dx * dx + dy * dy, center)
+        };
+
+        self.glyphs
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                // An adjacent line can be closer to the center without touching the cell.
+                let inside_a = cell.intersects(a.region);
+                let inside_b = cell.intersects(b.region);
+                if inside_a != inside_b {
+                    return inside_b.cmp(&inside_a);
+                }
+
+                let (left, left_center) = distance(a);
+                let (right, right_center) = distance(b);
+                left.total_cmp(&right)
+                    .then_with(|| left_center.total_cmp(&right_center))
+            })
+            .map(|(index, _)| index)
+    }
+
+    pub fn word(&self, index: usize) -> Span {
+        let offset = self.glyphs[index].bytes.start;
+        let (start, word) = self
+            .value
+            .split_word_bound_indices()
+            .find(|(start, word)| start + word.len() > offset)
+            .expect("glyph in text");
+
+        Span {
+            first: self
+                .glyphs
+                .partition_point(|glyph| glyph.bytes.end <= start),
+            last: self
+                .glyphs
+                .partition_point(|glyph| glyph.bytes.start < start + word.len())
+                - 1,
+        }
+    }
+
+    pub fn text(&self, span: Span) -> &str {
+        &self.value[self.glyphs[span.first].bytes.start..self.glyphs[span.last].bytes.end]
+    }
+
+    pub fn highlights(&self, span: Span) -> Vec<Region> {
+        self.glyphs[span.first..=span.last]
+            .chunk_by(|a, b| a.line_start == b.line_start)
+            .map(|line| {
+                let mut region = line[0].region;
+                for glyph in &line[1..] {
+                    region.include(glyph.region.left, glyph.region.top);
+                    region.include(glyph.region.right, glyph.region.bottom);
+                }
+                region
+            })
+            .collect()
+    }
+
+    pub fn visible_start(&self, bounds: Region) -> Option<usize> {
+        self.glyphs
+            .iter()
+            .position(|glyph| glyph.region.intersects(bounds))
+    }
+
+    pub fn line_end(&self, index: usize) -> usize {
+        let line = self.glyphs[index].line_start;
+        self.glyphs
+            .partition_point(|glyph| glyph.line_start <= line)
+            - 1
+    }
+
+    pub fn step(&self, index: usize, key: crossterm::event::KeyCode) -> Option<usize> {
+        use crossterm::event::KeyCode;
+
+        let next = match key {
+            KeyCode::Left => index.checked_sub(1)?,
+            KeyCode::Right => index + 1,
+            KeyCode::Down => self.line_end(index) + 1,
+            KeyCode::Up => self.glyphs[index].line_start.checked_sub(1)?,
+            _ => return None,
+        };
+        let line = self.glyphs.get(next)?.line_start;
+        if matches!(key, KeyCode::Left | KeyCode::Right) {
+            return Some(next);
+        }
+
+        let x = self.region(index).left;
+        (line..=self.line_end(next)).min_by(|&a, &b| {
+            let distance = |i| (self.region(i).left - x).abs();
+            distance(a).total_cmp(&distance(b))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyCode;
+
+    #[test]
+    fn selection_preserves_combining_marks_case_and_separate_columns() {
+        let page = Page::parse(
+            r#"<page width="100" height="100">
+                <block>
+                    <line>
+                        <char quad="0 0 10 0 0 10 10 10" c="É"/>
+                        <char quad="10 0 20 0 10 10 20 10" c="e"/>
+                        <char quad="10 0 20 0 10 10 20 10" c="&#x301;"/>
+                    </line>
+                    <line><char quad="0 20 10 20 0 30 10 30" c="界"/></line>
+                </block>
+                <block>
+                    <line><char quad="80 0 90 0 80 10 90 10" c="Ω"/></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+
+        assert_eq!(page.len(), 4);
+        assert_eq!(page.text(page.word(1)), "Ée\u{301}");
+        assert_eq!(page.nearest(page.region(3)), Some(3));
+        assert_eq!(page.step(1, KeyCode::Down), Some(2));
+        assert_eq!(page.step(2, KeyCode::Up), Some(0));
+        assert_eq!(page.step(0, KeyCode::Left), None);
+
+        let range = Span { first: 1, last: 3 };
+        assert_eq!(page.text(range), "e\u{301}\n界\nΩ");
+        let marks = page.highlights(range);
+        assert_eq!(marks.len(), 3);
+        assert!(marks[0].right < marks[2].left);
+    }
+}

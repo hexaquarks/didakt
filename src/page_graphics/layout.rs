@@ -1,5 +1,3 @@
-use std::ops::RangeInclusive;
-
 use ratatui::layout::{Position, Rect, Size};
 use ratatui_image::FontSize;
 
@@ -44,12 +42,15 @@ struct PageLayout {
     content_top: u64,
     display_top: u64,
     size: Size,
+    // The final grid row may include white padding below the page.
+    image_rows: f32,
     percent: u16,
     fit_percent: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct PageKey {
+    pub(super) selection: Option<crate::pdf::search::selection::Span>,
     pub(super) highlight: Option<crate::pdf::search::HighlightKey>,
     pub(super) page: usize,
     pub(super) cells: Size,
@@ -80,20 +81,14 @@ pub(super) struct PageSlice {
     pub(super) skip: u16,
     pub(super) left: u16,
     pub(super) rows: u16,
+    image_rows: f32,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct PageHit {
     pub(super) key: PageKey,
-    cell: Position,
-}
-
-pub(super) struct PageDrag {
-    page: usize,
-    pointer: Position,
-    left: i32,
-    top: u64,
-    vertical_bounds: RangeInclusive<u64>,
+    pub(super) cell: Position,
+    pub(super) image_rows: f32,
 }
 
 impl PageHit {
@@ -133,6 +128,7 @@ impl Viewport {
 
                 return Some(PageHit {
                     key: slice.key,
+                    image_rows: slice.image_rows,
                     cell: Position::new(column, row),
                 });
             }
@@ -226,7 +222,7 @@ impl DocumentLayout {
         let left = middle as i32 - i32::from(self.area.width / 2);
         self.set_left_column(page, left);
 
-        let center = (region.top + region.bottom) * f32::from(size.height) / 2.0;
+        let center = (region.top + region.bottom) * self.page(page).image_rows / 2.0;
         ReadingPosition {
             page,
             pdf_scroll_row: (center as u32).saturating_sub(u32::from(self.area.height / 2)),
@@ -252,6 +248,7 @@ impl DocumentLayout {
             slices.push(PageSlice {
                 key,
                 prepared_key: key,
+                image_rows: page.image_rows,
                 left: if self.crop_in_worker {
                     0
                 } else {
@@ -272,6 +269,10 @@ impl DocumentLayout {
         }
     }
 
+    pub(super) fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
     pub(super) fn key(&self, page: usize) -> Option<PageKey> {
         let index = page.checked_sub(1)?;
         Some(self.page_key(index, self.pages.get(index)?))
@@ -286,6 +287,7 @@ impl DocumentLayout {
         });
 
         PageKey {
+            selection: None,
             highlight: None,
             page: index + 1,
             cells: page.size,
@@ -338,57 +340,6 @@ impl DocumentLayout {
         let (left, top) = self.anchored_offsets(hit, pointer);
         self.set_left_column(hit.key.page, left);
         self.position_at(top, |page| page.display_top)
-    }
-
-    pub(super) fn begin_drag(&self, hit: PageHit, area: Rect, point: Position) -> Option<PageDrag> {
-        let cells = hit.key.cells;
-        if cells.width <= area.width && cells.height <= area.height {
-            return None;
-        }
-
-        let pointer = Position::new(point.x - area.x, point.y - area.y);
-        let (left, top) = self.anchored_offsets(hit, pointer);
-        let page = self.page(hit.key.page);
-
-        // Include the starting seam so reversing a drag can bring it back.
-        // Within a single page, stop when its near or far edge reaches the viewport.
-        let vertical_bounds = if page.size.height > self.area.height {
-            let last = page.display_top + u64::from(page.size.height - self.area.height);
-            page.display_top.min(top)..=last.max(top)
-        } else {
-            top..=top
-        };
-
-        Some(PageDrag {
-            page: hit.key.page,
-            pointer: point,
-            left,
-            top,
-            vertical_bounds,
-        })
-    }
-
-    pub(super) fn drag_to(
-        &mut self,
-        drag: &mut PageDrag,
-        point: Position,
-    ) -> Option<ReadingPosition> {
-        if drag.pointer == point {
-            return None;
-        }
-
-        self.scroll_origin = None;
-
-        let columns = i32::from(drag.pointer.x) - i32::from(point.x);
-        let rows = i64::from(drag.pointer.y) - i64::from(point.y);
-        drag.pointer = point;
-
-        drag.left = self.set_left_column(drag.page, drag.left + columns);
-        drag.top = drag
-            .top
-            .saturating_add_signed(rows)
-            .clamp(*drag.vertical_bounds.start(), *drag.vertical_bounds.end());
-        Some(self.position_at(drag.top, |page| page.display_top))
     }
 
     pub(super) fn pan(&mut self, page_number: usize, columns: i32) {
@@ -487,6 +438,20 @@ impl DocumentLayout {
 }
 
 impl PageSlice {
+    pub(super) fn visible_region(self, viewport_width: u16) -> crate::pdf::search::Region {
+        let width = self.key.cells.width;
+        let height = self.image_rows;
+        let left = self.key.crop.map_or(self.left, |crop| crop.left);
+        let right = left.saturating_add(viewport_width).min(width);
+
+        crate::pdf::search::Region {
+            left: f32::from(left) / f32::from(width),
+            top: f32::from(self.skip) / height,
+            right: f32::from(right) / f32::from(width),
+            bottom: (f32::from(self.skip + self.rows) / height).min(1.0),
+        }
+    }
+
     // Both axes scale with page width. Scaling by the rounded row counts
     // instead would stretch the bottom padding and move text as zoom settles.
     pub(super) fn source_row(self, row: u16, bitmap_height: u32) -> u32 {
@@ -557,12 +522,14 @@ impl PageLayout {
         } else {
             grid_limit
         };
-        let height = ((f64::from(width) * rows_per_column).ceil() as u16).clamp(1, max_rows);
+        let image_rows = f64::from(width) * rows_per_column;
+        let height = (image_rows.ceil() as u16).clamp(1, max_rows);
 
         Self {
             content_top,
             display_top,
             size: Size::new(width, height),
+            image_rows: (image_rows as f32).min(f32::from(height)),
             percent,
             fit_percent,
         }

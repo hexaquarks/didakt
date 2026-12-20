@@ -20,16 +20,18 @@ use crate::{
 };
 
 mod backdrop;
+mod clipboard;
 mod herdr;
 mod highlights;
 mod layout;
 mod raster;
+mod selection;
 mod terminal;
 mod thumbnail;
 mod worker;
 
 use herdr::HerdrPlacement;
-use layout::{DocumentLayout, PageDrag, PageHit, PageKey, Viewport, Zoom};
+use layout::{DocumentLayout, PageHit, PageKey, Viewport, Zoom};
 use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough, UploadCheck};
 pub(crate) use terminal::{KITTY_PLACEHOLDER, sync_frame};
 pub(crate) use thumbnail::{PdfRevision, Thumbnail, ThumbnailRenderer};
@@ -91,7 +93,7 @@ pub struct PageGraphics {
     zoom_preview_until: Option<Instant>,
     displayed_area: Rect,
     painted_area: Rect,
-    drag: Option<PageDrag>,
+    selection: selection::Selection,
     wheel_anchor: Option<(Position, PageHit)>,
     rasters: HashMap<usize, Arc<DynamicImage>>,
     prepared: LruCache<PageKey, PreparedPage>,
@@ -137,7 +139,7 @@ impl PageGraphics {
             zoom_preview_until: None,
             displayed_area: Rect::ZERO,
             painted_area: Rect::ZERO,
-            drag: None,
+            selection: selection::Selection::default(),
             wheel_anchor: None,
             rasters: HashMap::new(),
             prepared: LruCache::unbounded(),
@@ -183,6 +185,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn scroll(&mut self, position: ReadingPosition, rows: i32) -> ReadingPosition {
+        self.stop_following_selection();
         self.layout
             .as_mut()
             .map_or(position, |layout| layout.scroll(position, rows))
@@ -274,6 +277,7 @@ impl PageGraphics {
         position: ReadingPosition,
         increase: bool,
     ) -> ReadingPosition {
+        self.stop_following_selection();
         let Some(layout) = &self.layout else {
             return position;
         };
@@ -317,37 +321,6 @@ impl PageGraphics {
         Some(self.layout.as_mut()?.anchor_at(anchor, pointer))
     }
 
-    pub(crate) fn begin_drag(&mut self, point: Position) {
-        let (Some(view), Some(layout)) = (&self.displayed, &self.layout) else {
-            return;
-        };
-
-        // Capture the painted slice even while a new scale is preparing. A click
-        // only takes ownership. The reading position changes on the first motion.
-        self.drag = view
-            .hit(self.painted_area, point)
-            .and_then(|hit| layout.begin_drag(hit, self.painted_area, point));
-    }
-
-    pub(crate) fn drag_to(&mut self, point: Position) -> Option<ReadingPosition> {
-        let layout = self.layout.as_mut()?;
-        let position = layout.drag_to(self.drag.as_mut()?, point)?;
-
-        // A horizontal drag should keep the same source row as keyboard pan,
-        // even when the displayed frame was rounded to a different grid.
-        if let Some(view) = &self.displayed
-            && layout.position(view.resume_position()) == position
-        {
-            return Some(view.resume_position());
-        }
-
-        Some(position)
-    }
-
-    pub(crate) fn end_drag(&mut self) {
-        self.drag = None;
-    }
-
     pub(crate) fn fit_page(&mut self, document: &PdfDocument, page: usize) {
         if let Some(layout) = &self.layout {
             self.reflow(document, layout.area, page, Zoom::FitPage);
@@ -356,6 +329,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn pan(&mut self, page: usize, right: bool) {
+        self.stop_following_selection();
         if let Some(layout) = &mut self.layout {
             let columns = if right {
                 PAN_STEP_COLUMNS
@@ -373,7 +347,8 @@ impl PageGraphics {
     }
 
     pub fn is_pending(&self) -> bool {
-        !self.jobs.is_empty()
+        self.selection.pending()
+            || !self.jobs.is_empty()
             || self.wheel_scroll.is_some()
             || self.zoom_preview_until.is_some()
             || (self.staged_upload.is_some() && !self.occluded && !self.displayed_area.is_empty())
@@ -402,7 +377,7 @@ impl PageGraphics {
         self.displayed_area = Rect::ZERO;
         self.staged_upload = None;
         self.failed_prefetch = None;
-        self.end_drag();
+        self.clear_selection();
         self.retry();
         self.rasters.clear();
 
@@ -495,7 +470,7 @@ impl PageGraphics {
         }
 
         self.reflow(document, area.as_size(), page, Zoom::FitPage);
-        self.poll();
+        self.poll_rasters();
 
         let position = ReadingPosition {
             page,
@@ -551,7 +526,7 @@ impl PageGraphics {
         };
 
         self.update_layout(area, document, position.page);
-        self.poll();
+        self.poll_rasters();
 
         let position = self.wheel_frame(position);
         let layout = self.layout.as_mut().expect("layout for the visible pane");
@@ -568,6 +543,11 @@ impl PageGraphics {
                 slice.key.highlight = search.highlight(slice.key.page).map(|(key, _)| key);
                 slice.prepared_key = slice.key;
             }
+        }
+
+        for slice in &mut desired.slices {
+            slice.key.selection = self.selection.span(slice.key.page);
+            slice.prepared_key = slice.key;
         }
 
         let candidates = self.candidate_pages(&desired);
@@ -697,6 +677,7 @@ impl PageGraphics {
                 .filter(|(key, page)| {
                     key.page == slice.key.page
                         && key.highlight == slice.key.highlight
+                        && key.selection == slice.key.selection
                         && page.uploaded_id().is_some()
                 })
                 .max_by_key(|(key, _)| key.cells.width)?;
@@ -1007,6 +988,13 @@ impl PageGraphics {
     }
 
     pub fn poll(&mut self) -> bool {
+        // The footer reads selection state before the page paints. Advancing
+        // it during paint could consume a copy confirmation without a redraw.
+        let selection_changed = self.selection.poll(self.path.as_deref());
+        self.poll_rasters() || selection_changed
+    }
+
+    fn poll_rasters(&mut self) -> bool {
         // A completed raster may be waiting only for the last key repeat.
         let upload_due = self
             .zoom_preview_until
@@ -1086,7 +1074,12 @@ impl PageGraphics {
         let matches = key
             .highlight
             .and_then(|_| search?.highlight(key.page).map(|(_, hits)| hits));
-        match RasterJob::start(document, key, self.backend.clone(), raster, matches) {
+        let marks = highlights::Marks {
+            matches,
+            selection: self.selection.highlights(key),
+        };
+
+        match RasterJob::start(document, key, self.backend.clone(), raster, marks) {
             Ok(job) => self.jobs.push(job),
             Err(_) => {
                 self.failed.insert(key);
@@ -1237,6 +1230,7 @@ impl PageGraphics {
     }
 
     pub fn shutdown(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.selection.finish_copy();
         self.clear();
         self.jobs.clear();
         self.flush(writer)

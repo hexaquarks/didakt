@@ -185,6 +185,7 @@ impl Reader {
                 self.position = graphics.zoom(document, previous, key != KeyCode::Char('-'));
             }
             KeyCode::Char('0') => {
+                graphics.stop_following_selection();
                 graphics.fit_page(document, previous.page);
                 self.position = ReadingPosition {
                     page: previous.page,
@@ -220,6 +221,7 @@ impl Reader {
 
     pub(super) fn turn_to_page(&mut self, page: usize, graphics: &mut PageGraphics) {
         self.manual_move();
+        graphics.stop_following_selection();
         graphics.reset_pan();
         self.position = ReadingPosition {
             page,
@@ -240,6 +242,7 @@ impl Reader {
             return false;
         };
 
+        graphics.stop_following_selection();
         self.position = position;
         true
     }
@@ -369,6 +372,17 @@ impl Reader {
         };
 
         if area.is_empty() {
+            return;
+        }
+
+        if self.search_field.is_none()
+            && let Some((message, _)) = graphics.selection_status()
+        {
+            let mut details = Line::styled(message, theme::title(false));
+            if details.width() + label.len() + 2 <= usize::from(area.width) {
+                details.push_span(Span::styled(format!("  {label}"), theme::muted()));
+            }
+            frame.render_widget(details, area);
             return;
         }
 

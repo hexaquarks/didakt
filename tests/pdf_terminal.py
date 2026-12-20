@@ -248,8 +248,10 @@ def terminal_environment(term):
 
 
 @contextmanager
-def launch(binary, profile, rows=17, columns=108, herdr=False, shim=None, reply=KITTY_REPLY):
+def launch(binary, profile, rows=17, columns=108, herdr=False, shim=None, reply=KITTY_REPLY, wayland=False):
     environment = terminal_environment("xterm-kitty")
+    if wayland:
+        environment["WAYLAND_DISPLAY"] = "fixture"
     if herdr:
         environment.update(HERDR_PANE_ID="test:p1", TERM="xterm-256color", TERM_PROGRAM="herdr")
     if shim:
@@ -458,6 +460,90 @@ def test_resume(binary, profile):
         terminal.quit()
 
 
+def test_pdf_selection_copy_and_recovery(binary, profile):
+    create_profile(profile, source="pixel-smoke.pdf")
+    tools = profile / "tools"
+    tools.mkdir()
+    paste = profile / "paste"
+    failure = profile / "fail"
+    delay = profile / "delay"
+    history = profile / "history"
+
+    # Keep the first selection pending while the next commands arrive.
+    wrapper = tools / "mutool"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *stext*) sleep 0.25;; esac\n'
+        f'exec {shlex.quote(shutil.which("mutool"))} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+
+    # Never send fixture text to the user's actual clipboard.
+    helper = tools / "pbcopy"
+    helper.write_text(
+        "#!/bin/sh\n"
+        f"test ! -f {shlex.quote(str(failure))} || exit 1\n"
+        f"if test -f {shlex.quote(str(delay))}; then sleep 0.25; fi\n"
+        f"tee -a {shlex.quote(str(history))} > {shlex.quote(str(paste))}\n"
+        f"echo >> {shlex.quote(str(history))}\n"
+    )
+    helper.chmod(0o755)
+    for program in ("wl-copy", "xclip", "xsel"):
+        (tools / program).symlink_to(helper)
+
+    shift_down = b"\x1b[1;2B"
+    shift_right = b"\x1b[1;2C"
+    ctrl_c = b"\x03"
+    escape = b"\x1b"
+    with launch(binary, profile, shim=tools, wayland=True) as terminal:
+        terminal.reader_frame()
+        terminal.send(shift_right + b"\r" + shift_right + b"\r")
+        terminal.wait_frame(lambda frame: paste.exists() and paste.read_text() == "FI")
+        assert history.read_text().splitlines() == ["F", "FI"]
+
+        terminal.send(escape)
+        terminal.wait(lambda data: b"Bookmarked" in data and b"\x1b[<1u" in data)
+        paste.unlink()
+        terminal.send(shift_down)
+        terminal.wait(b"\x1b[>1u")
+        terminal.send(ctrl_c)
+        terminal.wait_frame(
+            lambda frame: "✓ Copied".encode() in frame and paste.exists() and paste.read_text() == "FIELD SURVEY"
+        )
+
+        # Simulate terminals that forward modified keys using CSI u.
+        command_c = b"\x1b[99;9u"
+        enhanced_ctrl_c = b"\x1b[99;5u"
+        ctrl_shift_c = b"\x1b[99;6u"
+        ctrl_insert = b"\x1b[2;5~"
+        for shortcut in (command_c, enhanced_ctrl_c, ctrl_shift_c, ctrl_insert):
+            paste.unlink()
+            terminal.send(shortcut)
+            terminal.wait_frame(lambda frame: paste.exists() and paste.read_text() == "FIELD SURVEY")
+
+        paste.unlink()
+        failure.touch()
+        terminal.send(b"\r")
+        terminal.wait(b"failed")
+        failure.unlink()
+
+        terminal.send(escape)
+        terminal.wait(b"Bookmarked")
+        terminal.send(shift_right * 3 + b"\r")
+        terminal.wait_frame(lambda frame: paste.exists() and paste.read_text() == "FIE")
+
+        # A second request while the clipboard owner is busy must win.
+        delay.touch()
+        terminal.send(b"\r" + shift_right + b"\r")
+        terminal.wait_frame(lambda frame: paste.exists() and paste.read_text() == "FIEL")
+
+        # Quit before the event loop can start the final queued write.
+        terminal.send(b"\r" + shift_right + b"\r")
+        terminal.quit()
+
+    assert paste.read_text() == "FIELD"
+
+
 def test_zoom_pan_and_resume_use_the_same_physical_page(binary, profile):
     record = create_profile(profile, source="continuous-pages.pdf", scroll_row=SCROLL_STEPS)
 
@@ -494,10 +580,10 @@ def test_zoom_pan_and_resume_use_the_same_physical_page(binary, profile):
         release_left = b"\x1b[<0;46;10m"
         terminal.send(press_left + drag_left + release_left)
 
-        dragged_columns = 4
-        origin = KITTY_COORDINATES[source_row] + KITTY_COORDINATES[dragged_columns]
-        dragged = KITTY_PLACEHOLDER + origin.encode()
-        terminal.wait_frame(lambda frame: dragged in frame and viewport_frame(frame))
+        # A text drag must keep both axes of the zoomed page in place.
+        # The terminal may skip the space before "text" with a cursor move.
+        drag_output = terminal.wait(lambda data: b"No selectable" in data and b"text" in data)
+        assert not viewport_frame(drag_output)
 
         terminal.send(b"s")
         terminal.wait(FRAME_END)
@@ -1511,6 +1597,7 @@ if __name__ == "__main__":
             test_retry_restores_visible_page_thumbnails,
             test_missing_mutool_offers_retry,
             test_resume,
+            test_pdf_selection_copy_and_recovery,
             test_zoom_pan_and_resume_use_the_same_physical_page,
             test_trackpad_pans_both_axes_without_changing_zoom,
             test_zoom_reversal_keeps_the_original_row_on_reopen,

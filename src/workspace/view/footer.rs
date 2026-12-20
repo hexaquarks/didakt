@@ -1065,20 +1065,69 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
         return;
     }
 
-    if reader.is_some_and(|reader| reader.search.borrow().is_some()) {
-        pdf_back_control(footer, queued, "Clear");
-    } else if ready {
-        pdf_back_control(footer, queued, "Back");
-    } else {
-        footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Back");
-    }
+    let searching = reader.is_some_and(|reader| reader.search.borrow().is_some());
+    let graphics = workspace.graphics.borrow();
+    let selected = graphics.selection_status().is_some();
 
     if !ready {
+        if searching || selected {
+            pdf_back_control(footer, queued, "Clear");
+        } else {
+            footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Back");
+        }
         return;
     }
 
+    if selected {
+        selection_controls(footer, queued, graphics.show_copy_confirmation());
+    } else {
+        pdf_actions(footer, queued, if searching { "Clear" } else { "Back" });
+    }
+}
+
+fn selection_controls(footer: &mut PaneFooter, queued: bool, copied: bool) {
+    let width = footer.width;
+    let style = theme::text().fg(theme::READING_FILL);
+    let mut confirmation = Span::styled("✓ Copied", style);
+
+    // Keep the keycaps and their mouse targets stable while feedback comes and goes.
+    let mut minimum =
+        theme::keycap("Esc").width() + CONTROL_GAP + theme::keycap(ACTIONS_HINT).width();
+    if queued {
+        minimum += theme::keycap(OPEN_QUEUE_HINT).width() + CONTROL_GAP;
+    }
+    if width < minimum + CONTROL_GAP + confirmation.width() {
+        confirmation = Span::styled("✓", style);
+    }
+    if width >= minimum + CONTROL_GAP + confirmation.width() {
+        footer.width -= confirmation.width() + CONTROL_GAP;
+    }
+
+    pdf_actions(footer, queued, "Clear");
+    footer.width = width;
+
+    if copied
+        && let Some(line) = footer.lines.first_mut()
+        && line.width() + confirmation.width() < width
+    {
+        let padding = width - line.width() - confirmation.width();
+        line.push_span(" ".repeat(padding));
+        line.push_span(confirmation);
+    }
+}
+
+fn pdf_actions(footer: &mut PaneFooter, queued: bool, label: &'static str) {
+    pdf_back_control(footer, queued, label);
+
     let actions = theme::shortcuts(&[(ACTIONS_HINT, "Actions")]);
-    if !footer.push(actions, Some(StatusCommand::Actions)) {
+    let queue_space = if queued {
+        theme::keycap(OPEN_QUEUE_HINT).width() + footer.gap
+    } else {
+        0
+    };
+    if footer.fits_width(actions.width() + queue_space) {
+        footer.push(actions, Some(StatusCommand::Actions));
+    } else {
         let key = Line::from(theme::keycap(ACTIONS_HINT));
         footer.push(key, Some(StatusCommand::Actions));
     }
@@ -1418,6 +1467,32 @@ pub(super) fn draw_status_bar(frame: &mut Frame, layout: &WorkspaceLayout, works
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_copy_feedback_preserves_reader_controls() {
+        for width in [24, 30, 33, 58] {
+            for queued in [false, true] {
+                let mut selected = PaneFooter::new(width, 1);
+                selection_controls(&mut selected, queued, false);
+
+                let mut copied = PaneFooter::new(width, 1);
+                selection_controls(&mut copied, queued, true);
+
+                let original = selected.lines[0].to_string();
+                let result = copied.lines[0].to_string();
+                let expected = if queued && width == 24 {
+                    "✓"
+                } else {
+                    "✓ Copied"
+                };
+
+                assert!(result.starts_with(&original));
+                assert!(result.ends_with(expected));
+                assert_eq!(copied.actions.len(), if queued { 3 } else { 2 });
+                assert_eq!(copied.lines[0].width(), usize::from(width));
+            }
+        }
+    }
 
     #[test]
     fn wrapped_controls_share_one_rule_and_give_it_up_before_the_body() {
