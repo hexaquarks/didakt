@@ -3,6 +3,7 @@ use std::{
     io,
     num::{NonZeroU32, NonZeroUsize},
     ops::Range,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -73,7 +74,17 @@ struct Key {
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
-struct Source {
+enum Source {
+    Cover(Cover),
+    Page {
+        path: PathBuf,
+        revision: PdfRevision,
+        page: NonZeroUsize,
+    },
+}
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct Cover {
     url: String,
     revision: Revision,
 }
@@ -96,7 +107,8 @@ pub(in crate::workspace) struct Thumbnails {
     renderer: ThumbnailRenderer,
     visible: Vec<Key>,
     cache: LruCache<Key, Thumbnail>,
-    unavailable: HashMap<PaperId, Source>,
+    unavailable: HashMap<PaperId, Cover>,
+    failed_pages: Vec<Key>,
     active: Option<Job>,
     retired: Vec<NonZeroU32>,
     dimmed: bool,
@@ -111,6 +123,7 @@ impl Default for Thumbnails {
             visible: Vec::new(),
             cache: LruCache::new(RETAINED_THUMBNAILS),
             unavailable: HashMap::new(),
+            failed_pages: Vec::new(),
             active: None,
             retired: Vec::new(),
             dimmed: false,
@@ -149,12 +162,52 @@ impl Thumbnails {
             .iter()
             .find(|(key, thumbnail)| {
                 key.id == paper.id
-                    && key.source.matches(paper, revision)
+                    && matches!(&key.source, Source::Cover(cover) if cover.matches(paper, revision))
                     && thumbnail.matches_bounds(bounds.as_size())
             })
             .map(|(key, _)| key.clone());
-        if let Some(key) = ready {
-            let thumbnail = self.cache.get_mut(&key).unwrap();
+        let key = ready.unwrap_or_else(|| Key {
+            id: paper.id.clone(),
+            source: Source::Cover(Cover {
+                url: paper.pdf_url.clone(),
+                revision,
+            }),
+            bounds: bounds.as_size(),
+        });
+
+        self.draw_key(frame, bounds, rows, key)
+    }
+
+    pub(in crate::workspace) fn draw_page(
+        &mut self,
+        frame: &mut Frame,
+        bounds: Rect,
+        paper: &Paper,
+        document: &crate::pdf::PdfDocument,
+        revision: PdfRevision,
+        page: NonZeroUsize,
+    ) {
+        let key = Key {
+            id: paper.id.clone(),
+            source: Source::Page {
+                path: document.path().to_owned(),
+                revision,
+                page,
+            },
+            bounds: bounds.as_size(),
+        };
+
+        self.draw_key(frame, bounds, 0..bounds.height, key);
+    }
+
+    fn draw_key(&mut self, frame: &mut Frame, bounds: Rect, rows: Range<u16>, key: Key) -> Status {
+        if let Some(thumbnail) = self.cache.get_mut(&key) {
+            // Align even short landscape thumbnails with the top of the PDF.
+            let mut bounds = bounds;
+            if matches!(key.source, Source::Page { .. }) {
+                bounds.height = thumbnail.height();
+            }
+
             if let Some(upload) = thumbnail.draw_rows(frame, bounds, rows, self.dimmed) {
                 self.uploads.push(upload);
             }
@@ -164,14 +217,6 @@ impl Thumbnails {
             return Status::Ready;
         }
 
-        let key = Key {
-            id: paper.id.clone(),
-            source: Source {
-                url: paper.pdf_url.clone(),
-                revision,
-            },
-            bounds: bounds.as_size(),
-        };
         let failed = self.failed(&key);
         self.visible.push(key.clone());
 
@@ -181,6 +226,17 @@ impl Thumbnails {
 
         let active = self.active.as_ref().is_some_and(|job| job.key.id == key.id);
         Status::Loading { active }
+    }
+
+    pub(in crate::workspace) fn retry_pages(&mut self) {
+        self.failed_pages.clear();
+
+        // A failure from before Retry may still be waiting for the next poll.
+        if let Some(job) = &self.active
+            && matches!(job.key.source, Source::Page { .. })
+        {
+            job.cancel();
+        }
     }
 
     pub(in crate::workspace) fn is_pending(&self) -> bool {
@@ -194,10 +250,38 @@ impl Thumbnails {
     }
 
     fn failed(&self, key: &Key) -> bool {
-        self.unavailable.get(&key.id) == Some(&key.source)
+        match &key.source {
+            Source::Cover(cover) => self.unavailable.get(&key.id) == Some(cover),
+            Source::Page { .. } => self.failed_pages.contains(key),
+        }
+    }
+
+    fn record_failure(&mut self, key: Key) {
+        match key.source {
+            Source::Cover(cover) => {
+                self.unavailable.insert(key.id, cover);
+            }
+            Source::Page { .. } => self.failed_pages.push(key),
+        }
     }
 
     pub(in crate::workspace) fn poll(&mut self) -> bool {
+        // Retry failed pages when revisited. Never queue a whole document or
+        // wait for an obsolete raster on the input thread.
+        self.failed_pages.retain(|key| self.visible.contains(key));
+
+        // A Saved papers download can outlast the switch to the reader.
+        let reader_waiting = self
+            .next_key()
+            .is_some_and(|key| matches!(key.source, Source::Page { .. }));
+
+        if let Some(job) = &self.active
+            && !self.visible.contains(&job.key)
+            && (reader_waiting || matches!(job.key.source, Source::Page { .. }))
+        {
+            job.cancel();
+        }
+
         if self.finish_job() {
             // Draw again using the resolved source before picking more work from the frame.
             return true;
@@ -210,7 +294,7 @@ impl Thumbnails {
             match Job::start(key.clone(), pdfs.clone(), self.renderer.clone()) {
                 Ok(job) => self.active = Some(job),
                 Err(_) => {
-                    self.unavailable.insert(key.id, key.source);
+                    self.record_failure(key);
                 }
             }
 
@@ -233,13 +317,18 @@ impl Thumbnails {
 
         let job = self.active.take().unwrap();
         let mut key = job.key.clone();
+        if job.cancelled.load(Ordering::Relaxed) {
+            return true;
+        }
+
         if let Some((revision, thumbnail)) = result {
-            self.unavailable.remove(&key.id);
-            key.source.revision = revision;
+            if let Source::Cover(cover) = &mut key.source {
+                self.unavailable.remove(&key.id);
+                cover.revision = revision;
+            }
             self.keep(key, thumbnail);
         } else {
-            // A failed source stays failed across scrolls and resizes for this session.
-            self.unavailable.insert(key.id, key.source);
+            self.record_failure(key);
         }
 
         true
@@ -282,7 +371,7 @@ impl Thumbnails {
     }
 }
 
-impl Source {
+impl Cover {
     fn matches(&self, paper: &Paper, revision: Revision) -> bool {
         if let Revision::Cached(_) = revision {
             return self.revision == revision;
@@ -327,7 +416,7 @@ impl Job {
         let worker_cancelled = Arc::clone(&cancelled);
         let source = key.clone();
         let worker = thread::Builder::new()
-            .name("saved-thumbnail".into())
+            .name("pdf-thumbnail".into())
             .spawn(move || {
                 let result = load_thumbnail(&source, &pdfs, &renderer, &worker_cancelled);
                 let _ = sender.send(result);
@@ -361,10 +450,22 @@ fn load_thumbnail(
     renderer: &ThumbnailRenderer,
     cancelled: &AtomicBool,
 ) -> io::Result<(Revision, Thumbnail)> {
+    let cover = match &key.source {
+        Source::Page {
+            path,
+            revision,
+            page,
+        } => {
+            let thumbnail = renderer.render_page(path, *revision, *page, key.bounds, cancelled)?;
+            return Ok((Revision::Cached(*revision), thumbnail));
+        }
+        Source::Cover(cover) => cover,
+    };
+
     let _transfer = pdfs.reserve_pdf(&key.id, Some(cancelled))?;
     let pdf = match pdfs.verified_preview(&key.id)? {
         Some(pdf) => pdf,
-        None => pdfs.download_preview_pdf(&key.id, &key.source.url, cancelled)?,
+        None => pdfs.download_preview_pdf(&key.id, &cover.url, cancelled)?,
     };
     let revision = Revision::read(&pdf)?;
 
@@ -378,4 +479,64 @@ fn load_thumbnail(
     pdfs.keep_preview(key.id.clone(), pdf);
 
     Ok((revision, thumbnail))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::page_graphics::PageGraphics;
+
+    #[test]
+    fn reader_page_preempts_a_stalled_library_cover() {
+        let profile = tempfile::tempdir().unwrap();
+        let pdfs = PdfCache::new(profile.path().join("pdf"));
+        let cover_id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let transfer = pdfs.reserve_pdf(&cover_id, None).unwrap();
+
+        // Hold the same transfer lock as an in-flight download. The cover
+        // cannot finish until it is cancelled or we release the lock.
+        let mut thumbnails = Thumbnails::with_cache(pdfs.clone());
+        thumbnails.set_renderer(PageGraphics::for_test().thumbnail_renderer());
+        let bounds = Size::new(WIDTH, HEIGHT);
+        thumbnails.visible.push(Key {
+            id: cover_id.clone(),
+            source: Source::Cover(Cover {
+                url: String::new(),
+                revision: Revision::Missing,
+            }),
+            bounds,
+        });
+        assert!(thumbnails.poll());
+        assert!(thumbnails.active.is_some());
+
+        let path = profile.path().join("pdf/2501.05678v1.pdf");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            include_bytes!("../../../tests/fixtures/graphics-pages.pdf"),
+        )
+        .unwrap();
+        let page = Key {
+            id: PaperId::new("2501.05678", NonZeroU32::MIN),
+            source: Source::Page {
+                revision: PdfRevision::read(&path).unwrap(),
+                path,
+                page: NonZeroUsize::MIN,
+            },
+            bounds,
+        };
+        thumbnails.begin_frame(false);
+        thumbnails.visible.push(page.clone());
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !thumbnails.cache.contains(&page) {
+            thumbnails.poll();
+            assert!(Instant::now() < deadline, "Reader page blocked by cover");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!thumbnails.unavailable.contains_key(&cover_id));
+        drop(transfer);
+    }
 }

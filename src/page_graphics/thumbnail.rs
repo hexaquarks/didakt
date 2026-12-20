@@ -120,6 +120,21 @@ impl ThumbnailRenderer {
         self.prepare(&raster, bounds)
     }
 
+    pub(crate) fn render_page(
+        &self,
+        pdf: &Path,
+        revision: PdfRevision,
+        page: NonZeroUsize,
+        bounds: Size,
+        cancelled: &AtomicBool,
+    ) -> io::Result<Thumbnail> {
+        revision.check(pdf)?;
+        let raster = page_raster(pdf, page, cancelled)?;
+        revision.check(pdf)?;
+
+        self.prepare(&raster, bounds)
+    }
+
     fn prepare(&self, raster: &DynamicImage, bounds: Size) -> io::Result<Thumbnail> {
         let cell = self.0.cell();
         let rows_per_column = f64::from(raster.height()) * f64::from(cell.width)
@@ -168,9 +183,17 @@ fn cached_raster(
 }
 
 pub(super) fn first_page(path: &Path, cancelled: &AtomicBool) -> io::Result<DynamicImage> {
+    page_raster(path, NonZeroUsize::MIN, cancelled)
+}
+
+fn page_raster(
+    path: &Path,
+    page: NonZeroUsize,
+    cancelled: &AtomicBool,
+) -> io::Result<DynamicImage> {
     let source = PageSource {
         pdf_path: path.to_owned(),
-        page: NonZeroUsize::MIN,
+        page,
     };
     let bounds = (THUMBNAIL_EDGE_PIXELS, THUMBNAIL_EDGE_PIXELS);
     let raster = raster::render(&source, cancelled, bounds)?;
@@ -241,6 +264,10 @@ impl Thumbnail {
         fitted_size(bounds, self.rows_per_column) == self.size
     }
 
+    pub(crate) fn height(&self) -> u16 {
+        self.size.height
+    }
+
     pub(crate) fn draw_rows(
         &mut self,
         frame: &mut Frame,
@@ -294,4 +321,27 @@ pub(super) fn take_upload(first: &mut Cell) -> Option<String> {
     let placeholder = symbol[start..].to_owned();
     first.set_symbol(&placeholder);
     Some(upload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_thumbnail_rejects_a_replaced_pdf_before_rasterizing() {
+        let file = NamedTempFile::new().unwrap();
+        let path = file.path();
+        let revision = PdfRevision::read(path).unwrap();
+        fs::write(path, b"replacement").unwrap();
+
+        let result = ThumbnailRenderer::default().render_page(
+            path,
+            revision,
+            NonZeroUsize::MIN,
+            Size::new(12, 6),
+            &AtomicBool::new(false),
+        );
+
+        assert_eq!(result.err().unwrap().kind(), io::ErrorKind::Interrupted);
+    }
 }
