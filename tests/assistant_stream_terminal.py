@@ -233,7 +233,8 @@ def stream_in_terminal(binary, directory, capture_directory):
         ):
             type_text(question)
             press("Enter")
-            expect(f"› {question}", CITATION, absent=(WAITING, WRITING, CONTEXT))
+            # A draft now has the same chevron as a sent question. Wait for the cleared field too.
+            expect(f"› {question}", CITATION, "Type a question", absent=(WAITING, WRITING, CONTEXT))
 
         release.unlink()
         type_text(NAVIGATION_QUESTION)
