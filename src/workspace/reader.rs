@@ -372,6 +372,17 @@ impl Reader {
             return;
         }
 
+        if self.search_field.is_none()
+            && let Some((message, _)) = graphics.selection_status()
+        {
+            let mut details = Line::styled(message, theme::title(false));
+            if details.width() + label.len() + 2 <= usize::from(area.width) {
+                details.push_span(Span::styled(format!("  {label}"), theme::muted()));
+            }
+            frame.render_widget(details, area);
+            return;
+        }
+
         if self.draw_search(frame, area, &label) {
             return;
         }

@@ -20,16 +20,18 @@ use crate::{
 };
 
 mod backdrop;
+mod clipboard;
 mod herdr;
 mod highlights;
 mod layout;
 mod raster;
+mod selection;
 mod terminal;
 mod thumbnail;
 mod worker;
 
 use herdr::HerdrPlacement;
-use layout::{DocumentLayout, PageDrag, PageHit, PageKey, Viewport, Zoom};
+use layout::{DocumentLayout, PageHit, PageKey, Viewport, Zoom};
 use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough, UploadCheck};
 pub(crate) use terminal::{KITTY_PLACEHOLDER, sync_frame};
 pub(crate) use thumbnail::{PdfRevision, Thumbnail, ThumbnailRenderer};
@@ -91,7 +93,7 @@ pub struct PageGraphics {
     zoom_preview_until: Option<Instant>,
     displayed_area: Rect,
     painted_area: Rect,
-    drag: Option<PageDrag>,
+    selection: selection::Selection,
     wheel_anchor: Option<(Position, PageHit)>,
     rasters: HashMap<usize, Arc<DynamicImage>>,
     prepared: LruCache<PageKey, PreparedPage>,
@@ -137,7 +139,7 @@ impl PageGraphics {
             zoom_preview_until: None,
             displayed_area: Rect::ZERO,
             painted_area: Rect::ZERO,
-            drag: None,
+            selection: selection::Selection::default(),
             wheel_anchor: None,
             rasters: HashMap::new(),
             prepared: LruCache::unbounded(),
@@ -317,37 +319,6 @@ impl PageGraphics {
         Some(self.layout.as_mut()?.anchor_at(anchor, pointer))
     }
 
-    pub(crate) fn begin_drag(&mut self, point: Position) {
-        let (Some(view), Some(layout)) = (&self.displayed, &self.layout) else {
-            return;
-        };
-
-        // Capture the painted slice even while a new scale is preparing. A click
-        // only takes ownership. The reading position changes on the first motion.
-        self.drag = view
-            .hit(self.painted_area, point)
-            .and_then(|hit| layout.begin_drag(hit, self.painted_area, point));
-    }
-
-    pub(crate) fn drag_to(&mut self, point: Position) -> Option<ReadingPosition> {
-        let layout = self.layout.as_mut()?;
-        let position = layout.drag_to(self.drag.as_mut()?, point)?;
-
-        // A horizontal drag should keep the same source row as keyboard pan,
-        // even when the displayed frame was rounded to a different grid.
-        if let Some(view) = &self.displayed
-            && layout.position(view.resume_position()) == position
-        {
-            return Some(view.resume_position());
-        }
-
-        Some(position)
-    }
-
-    pub(crate) fn end_drag(&mut self) {
-        self.drag = None;
-    }
-
     pub(crate) fn fit_page(&mut self, document: &PdfDocument, page: usize) {
         if let Some(layout) = &self.layout {
             self.reflow(document, layout.area, page, Zoom::FitPage);
@@ -373,7 +344,8 @@ impl PageGraphics {
     }
 
     pub fn is_pending(&self) -> bool {
-        !self.jobs.is_empty()
+        self.selection.pending()
+            || !self.jobs.is_empty()
             || self.wheel_scroll.is_some()
             || self.zoom_preview_until.is_some()
             || (self.staged_upload.is_some() && !self.occluded && !self.displayed_area.is_empty())
@@ -402,7 +374,7 @@ impl PageGraphics {
         self.displayed_area = Rect::ZERO;
         self.staged_upload = None;
         self.failed_prefetch = None;
-        self.end_drag();
+        self.clear_selection();
         self.retry();
         self.rasters.clear();
 
@@ -570,6 +542,11 @@ impl PageGraphics {
             }
         }
 
+        for slice in &mut desired.slices {
+            slice.key.selection = self.selection.span(slice.key.page);
+            slice.prepared_key = slice.key;
+        }
+
         let candidates = self.candidate_pages(&desired);
         let visible = desired.slices.len();
         let status = self.draw_viewport(
@@ -697,6 +674,7 @@ impl PageGraphics {
                 .filter(|(key, page)| {
                     key.page == slice.key.page
                         && key.highlight == slice.key.highlight
+                        && key.selection == slice.key.selection
                         && page.uploaded_id().is_some()
                 })
                 .max_by_key(|(key, _)| key.cells.width)?;
@@ -1042,7 +1020,10 @@ impl PageGraphics {
         self.wheel_scroll
             .take_if(|scroll| scroll.started.elapsed() >= MAX_WHEEL_DURATION);
 
-        upload_due || scrolling || self.jobs.len() != outstanding
+        self.selection.poll(self.path.as_deref())
+            || upload_due
+            || scrolling
+            || self.jobs.len() != outstanding
     }
 
     fn start_job(
@@ -1086,7 +1067,12 @@ impl PageGraphics {
         let matches = key
             .highlight
             .and_then(|_| search?.highlight(key.page).map(|(_, hits)| hits));
-        match RasterJob::start(document, key, self.backend.clone(), raster, matches) {
+        let marks = highlights::Marks {
+            matches,
+            selection: self.selection.highlights(key),
+        };
+
+        match RasterJob::start(document, key, self.backend.clone(), raster, marks) {
             Ok(job) => self.jobs.push(job),
             Err(_) => {
                 self.failed.insert(key);

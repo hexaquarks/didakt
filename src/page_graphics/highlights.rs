@@ -1,36 +1,59 @@
 use image::{DynamicImage, Rgb, RgbImage};
+use std::sync::Arc;
 
 use crate::pdf::search::{PageMatches, Region};
 
 const PIXELS_PER_PADDING_PIXEL: u32 = 800;
+const SELECTION: Rgb<u8> = Rgb([154, 201, 255]);
 const AMBER: Rgb<u8> = Rgb([255, 206, 72]);
 const CYAN: Rgb<u8> = Rgb([89, 225, 244]);
 const OUTLINE: Rgb<u8> = Rgb([0, 117, 151]);
 
-pub(super) fn marked_page(
-    source: &DynamicImage,
-    matches: &PageMatches,
-    current: Option<usize>,
-) -> DynamicImage {
-    let mut image = source.to_rgb8();
+pub(super) struct Marks {
+    pub matches: Option<Arc<PageMatches>>,
+    pub selection: Vec<Region>,
+}
+
+impl Marks {
+    pub(super) fn paint(
+        &self,
+        source: &Arc<DynamicImage>,
+        current: Option<usize>,
+    ) -> Arc<DynamicImage> {
+        if self.matches.is_none() && self.selection.is_empty() {
+            return Arc::clone(source);
+        }
+
+        let mut image = source.to_rgb8();
+        if let Some(matches) = &self.matches {
+            mark_matches(&mut image, matches, current);
+        }
+
+        for line in &self.selection {
+            mark(&mut image, *line, SELECTION, false);
+        }
+
+        Arc::new(DynamicImage::ImageRgb8(image))
+    }
+}
+
+fn mark_matches(image: &mut RgbImage, matches: &PageMatches, current: Option<usize>) {
     for (index, hit) in matches.hits.iter().enumerate() {
         if Some(index) != current {
             for line in &hit.lines {
-                mark(&mut image, *line, false);
+                mark(image, *line, AMBER, false);
             }
         }
     }
 
     if let Some(hit) = current.and_then(|index| matches.hits.get(index)) {
         for line in &hit.lines {
-            mark(&mut image, *line, true);
+            mark(image, *line, CYAN, true);
         }
     }
-
-    DynamicImage::ImageRgb8(image)
 }
 
-fn mark(image: &mut RgbImage, region: Region, current: bool) {
+fn mark(image: &mut RgbImage, region: Region, tint: Rgb<u8>, current: bool) {
     let width = image.width();
     let height = image.height();
     let padding = (width / PIXELS_PER_PADDING_PIXEL).max(1);
@@ -39,7 +62,6 @@ fn mark(image: &mut RgbImage, region: Region, current: bool) {
     let right = ((region.right * width as f32).ceil() as u32 + padding).min(width);
     let bottom = ((region.bottom * height as f32).ceil() as u32 + padding).min(height);
 
-    let tint = if current { CYAN } else { AMBER };
     for y in top..bottom {
         for x in left..right {
             let pixel = image.get_pixel_mut(x, y);
@@ -82,7 +104,8 @@ mod tests {
             });
         }
 
-        let marked = marked_page(&source, &matches, Some(0)).into_rgb8();
+        let mut marked = source.to_rgb8();
+        mark_matches(&mut marked, &matches, Some(0));
         assert_eq!(marked[(25, 25)], ink);
         assert_eq!(marked[(26, 25)], CYAN);
         assert_eq!(marked[(19, 25)], OUTLINE);

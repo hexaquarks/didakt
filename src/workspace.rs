@@ -475,6 +475,15 @@ impl Workspace {
         let preview_changed = preview.poll(now);
         let thumbnails_changed = self.dashboard.thumbnails.get_mut().poll();
         let graphics_changed = self.graphics.get_mut().poll();
+        let mut selection_moved = false;
+        if let Some(reader) = &mut self.reader
+            && let Some(position) = self.graphics.get_mut().selection_scroll(reader.position)
+        {
+            reader.manual_move();
+            reader.position = position;
+            selection_moved = true;
+        }
+
         let citation_changed = self.poll_citation();
         let search_changed = self
             .reader
@@ -513,6 +522,7 @@ impl Workspace {
             || citation_changed
             || search_changed
             || reader_changed
+            || selection_moved
             || graphics_changed
             || assistant_changed
             || detached_changed

@@ -575,12 +575,18 @@ fn pages_controls_navigate_immediately_and_persist_visibility() {
 }
 
 #[test]
-fn pages_leave_find_input_with_the_reader_across_papers() {
+fn pages_leave_selection_and_find_input_with_the_reader_across_papers() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (profile, mut workspace, _) = open_reader_fixture(pdf);
     wait_for_pdf(&mut workspace);
 
     press(&mut workspace, KeyCode::Tab);
+    let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.graphics.get_mut().selection_status().is_none());
+
     press(&mut workspace, KeyCode::Char('/'));
     for letter in "pjk".chars() {
         press(&mut workspace, KeyCode::Char(letter));
@@ -705,11 +711,10 @@ fn pointer_zoom_and_drag_start_only_on_displayed_pdf_cells() {
 
     mouse(&mut workspace, point, press, KeyModifiers::NONE);
     mouse(&mut workspace, moved, release, KeyModifiers::NONE);
-    let panned = workspace.active_document().unwrap().2;
-    assert_eq!(panned.pdf_scroll_row, anchored.pdf_scroll_row + 2);
+    assert_eq!(workspace.active_document().unwrap().2, anchored);
 
     mouse(&mut workspace, point, drag, KeyModifiers::NONE);
-    assert_eq!(workspace.active_document().unwrap().2, panned);
+    assert_eq!(workspace.active_document().unwrap().2, anchored);
 }
 
 fn mouse(

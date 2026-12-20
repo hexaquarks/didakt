@@ -352,7 +352,7 @@ fn repeated_wheel_ticks_keep_the_original_point_at_triple_scale() {
 }
 
 #[test]
-fn dragging_the_narrow_side_of_a_seam_can_restore_both_crops() {
+fn selection_hits_respect_both_crops_at_a_narrow_seam() {
     use crate::pdf::PageDimensions;
 
     let dimensions = [
@@ -389,15 +389,12 @@ fn dragging_the_narrow_side_of_a_seam_can_restore_both_crops() {
         assert_eq!(hit.key.page, 1);
         assert!(seam.hit(VIEWPORT, Position::ORIGIN).is_none());
 
-        let mut drag = layout.begin_drag(hit, VIEWPORT, pointer).unwrap();
-        let moved = Position::new(pointer.x + 1, pointer.y + 1);
-        let position = layout.drag_to(&mut drag, moved).unwrap();
-        assert_eq!(position.pdf_scroll_row + 1, start.pdf_scroll_row);
-        assert_eq!(lower_crop(&layout.viewport(position)), 8);
-
-        let restored = layout.drag_to(&mut drag, pointer).unwrap();
-        assert_eq!(restored, start);
-        assert_eq!(lower_crop(&layout.viewport(restored)), 8);
+        let lower = seam.slices[1];
+        let point = Position::new(1, lower.top);
+        let hit = seam.hit(VIEWPORT, point).unwrap();
+        assert_eq!(hit.key.page, 2);
+        assert_eq!(hit.cell.x, 9);
+        assert_eq!(hit.cell.y, 0);
     }
 }
 

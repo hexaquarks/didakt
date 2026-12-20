@@ -205,6 +205,9 @@ impl Workspace {
             self.handle_project_key(key);
             return ControlFlow::Continue(());
         }
+        if self.handle_selection_key(key) {
+            return ControlFlow::Continue(());
+        }
         if self.is_quit_shortcut(key) {
             return self.request_quit();
         }
@@ -900,28 +903,77 @@ impl Workspace {
 
     fn handle_pdf_drag(&mut self, mouse: MouseEvent) -> bool {
         let graphics = self.graphics.get_mut();
-        let released = match mouse.kind {
-            MouseEventKind::Drag(MouseButton::Left) => false,
-            MouseEventKind::Up(MouseButton::Left) => true,
+        let point = Position::new(mouse.column, mouse.row);
+
+        match mouse.kind {
+            MouseEventKind::Drag(MouseButton::Left) => graphics.drag_to(point),
+            MouseEventKind::Up(MouseButton::Left) => graphics.release_drag(point),
             _ => {
                 graphics.end_drag();
-                return false;
+                false
             }
-        };
+        }
+    }
 
-        let Some(reader) = &mut self.reader else {
+    fn accepts_pdf_selection_keys(&self) -> bool {
+        self.focus.get() == Focus::Content
+            && self.browse.is_none()
+            && !self.overlay_open()
+            && !self.editing_pdf_search()
+            && !self.prefix.armed
+            && self.active_document().is_some()
+    }
+
+    pub fn pdf_selection_active(&self) -> bool {
+        self.graphics
+            .borrow()
+            .selection_status()
+            .is_some_and(|(_, can_copy)| can_copy)
+            && self.accepts_pdf_selection_keys()
+    }
+
+    fn handle_selection_key(&mut self, key: KeyEvent) -> bool {
+        if !self.accepts_pdf_selection_keys() {
             return false;
-        };
-        let point = Position::new(mouse.column, mouse.row);
-        let position = graphics.drag_to(point);
-        if released {
-            graphics.end_drag();
         }
 
-        if let Some(position) = position {
-            reader.manual_move();
-            reader.position = position;
+        let graphics = self.graphics.get_mut();
+        if key.modifiers == KeyModifiers::SHIFT
+            && matches!(
+                key.code,
+                KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
+            )
+        {
+            graphics.extend_selection(key.code);
             return true;
+        }
+
+        let Some((_, can_copy)) = graphics.selection_status() else {
+            return false;
+        };
+        if key.code == KeyCode::Esc && key.modifiers.is_empty() {
+            graphics.clear_selection();
+            return true;
+        }
+
+        // A remote terminal can use a different platform's copy shortcut.
+        let copy = match key.code {
+            KeyCode::Char('c' | 'C') => {
+                matches!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SUPER)
+                    || key.modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+            }
+            KeyCode::Insert => key.modifiers == KeyModifiers::CONTROL,
+            KeyCode::Enter => key.modifiers.is_empty(),
+            _ => false,
+        };
+
+        if copy && can_copy {
+            graphics.copy_selection();
+            return true;
+        }
+
+        if key.code == KeyCode::Char('/') && key.modifiers.is_empty() {
+            graphics.clear_selection();
         }
         false
     }
@@ -995,11 +1047,16 @@ impl Workspace {
             if layout.paper.contains(point) {
                 self.focus_pane(Focus::Content);
 
-                if matches!(command, view::StatusCommand::Key(KeyCode::Esc))
-                    && let Some(reader) = &mut self.reader
-                    && reader.search_key(KeyCode::Esc.into(), self.graphics.get_mut())
-                {
-                    return;
+                if matches!(command, view::StatusCommand::Key(KeyCode::Esc)) {
+                    if self.handle_selection_key(KeyCode::Esc.into()) {
+                        return;
+                    }
+
+                    if let Some(reader) = &mut self.reader
+                        && reader.search_key(KeyCode::Esc.into(), self.graphics.get_mut())
+                    {
+                        return;
+                    }
                 }
             } else if layout.chat.contains(point) {
                 self.focus_pane(Focus::Assistant);
@@ -1078,6 +1135,7 @@ impl Workspace {
                     Some(KeyCode::Char('p')) => self.toggle_pages(),
                     Some(KeyCode::Esc) => self.return_from_paper(),
                     Some(key) => self.handle_content_key(key),
+                    None if self.editing_pdf_search() => {}
                     None => {
                         self.graphics.get_mut().begin_drag(point);
                     }

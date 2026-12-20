@@ -118,6 +118,7 @@ fn run_events(
 
             if redraw {
                 workspace.draw_synchronized(&mut io::stdout(), |workspace, writer| {
+                    input_mode.update_selection_keys(writer, workspace.pdf_selection_active())?;
                     input_mode.update_cursor(writer, workspace.vim_insert_cursor())?;
                     terminal.draw(|frame| workspace.draw(frame))?;
                     workspace.flush_pdf_graphics(terminal.backend_mut())
@@ -424,9 +425,32 @@ fn update_coverage(workspace: &mut Workspace, arxiv: &didakt::arxiv::Client) -> 
 #[derive(Default)]
 struct InputMode {
     insert_cursor: bool,
+    selection_keys: bool,
 }
 
 impl InputMode {
+    // Legacy terminal input cannot distinguish Command+C from an ordinary key.
+    // Ask for modified keys only while the reader can handle a copy shortcut.
+    fn update_selection_keys(
+        &mut self,
+        writer: &mut impl io::Write,
+        active: bool,
+    ) -> io::Result<()> {
+        if active == self.selection_keys {
+            return Ok(());
+        }
+
+        if active {
+            let flags = event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+            execute!(writer, event::PushKeyboardEnhancementFlags(flags))?;
+        } else {
+            execute!(writer, event::PopKeyboardEnhancementFlags)?;
+        }
+
+        self.selection_keys = active;
+        Ok(())
+    }
+
     fn update_cursor(&mut self, writer: &mut impl io::Write, insert: bool) -> io::Result<()> {
         if insert == self.insert_cursor {
             return Ok(());
@@ -446,6 +470,7 @@ impl InputMode {
 impl Drop for InputMode {
     fn drop(&mut self) {
         let mut stdout = io::stdout();
+        let _ = self.update_selection_keys(&mut stdout, false);
         let _ = self.update_cursor(&mut stdout, false);
         let _ = disable_workspace_input(&mut stdout);
     }

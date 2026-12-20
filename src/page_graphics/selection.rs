@@ -1,0 +1,761 @@
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use crossterm::event::KeyCode;
+use ratatui::layout::Position;
+
+use super::{PageGraphics, PageHit, PageKey};
+use crate::{
+    library::ReadingPosition,
+    pdf::search::{
+        Region,
+        selection::{self, Extraction, Page, Span},
+    },
+};
+
+const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
+const COPYING: &str = "Copying…";
+const DOUBLE_CLICK: Duration = Duration::from_millis(450);
+const EDGE_INTERVAL: Duration = Duration::from_millis(90);
+
+#[derive(Clone, Copy, PartialEq)]
+struct Point {
+    page: usize,
+    x: f32,
+    y: f32,
+}
+
+impl From<PageHit> for Point {
+    fn from(hit: PageHit) -> Self {
+        let cells = hit.key.cells;
+        Self {
+            page: hit.key.page,
+            x: (f32::from(hit.cell.x) + 0.5) / f32::from(cells.width),
+            y: (f32::from(hit.cell.y) + 0.5) / f32::from(cells.height),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+struct Cursor {
+    page: usize,
+    index: usize,
+}
+
+struct Drag {
+    start: Point,
+    pointer: Position,
+    moved: bool,
+    next_scroll: Instant,
+}
+
+#[derive(Default)]
+pub(super) struct Selection {
+    last_click: Option<(Point, Instant)>,
+    drag: Option<Drag>,
+    pages: BTreeMap<usize, Page>,
+    job: Option<Extraction>,
+    request: Option<Request>,
+    range: Option<(Cursor, Cursor)>,
+    message: Option<&'static str>,
+    copied_until: Option<Instant>,
+    copy: Option<std::thread::JoinHandle<bool>>,
+    next_copy: Option<String>,
+    visible_pages: VecDeque<(usize, Region)>,
+    actions: VecDeque<SelectionAction>,
+    reveal: Option<(usize, Region)>,
+}
+
+enum SelectionAction {
+    Extend(KeyCode),
+    Copy,
+}
+
+#[derive(Clone, Copy)]
+enum Request {
+    Drag(Point, Point),
+    Word(Point),
+    Keyboard(usize, Region, KeyCode),
+    Extend {
+        anchor: Cursor,
+        page: usize,
+        forward: bool,
+        page_count: usize,
+    },
+}
+
+impl Request {
+    fn pages(self) -> std::ops::RangeInclusive<usize> {
+        let (first, last) = match self {
+            Self::Drag(start, end) => (start.page, end.page),
+            Self::Word(point) => (point.page, point.page),
+            Self::Keyboard(page, _, _) => (page, page),
+            Self::Extend { anchor, page, .. } => (anchor.page, page),
+        };
+        first.min(last)..=first.max(last)
+    }
+}
+
+impl Selection {
+    pub(super) fn pending(&self) -> bool {
+        self.job.is_some()
+            || self.copy.is_some()
+            || self.reveal.is_some()
+            || self.drag.as_ref().is_some_and(|drag| drag.moved)
+            || !self.actions.is_empty()
+    }
+
+    fn request(&mut self, path: &Path, request: Request) {
+        self.message = None;
+        self.copied_until = None;
+        self.request = Some(request);
+        let pages = request.pages();
+        self.pages.retain(|page, _| pages.contains(page));
+
+        if self
+            .job
+            .as_ref()
+            .is_some_and(|job| !pages.contains(&job.pages[0]))
+        {
+            self.job = None;
+        }
+
+        self.resolve(path);
+    }
+
+    fn resolve(&mut self, path: &Path) {
+        let Some(mut request) = self.request else {
+            return;
+        };
+
+        // Skip cached scans iteratively, including when shrinking a long range.
+        while let Request::Extend {
+            anchor,
+            page,
+            forward,
+            page_count,
+        } = request
+        {
+            if self.pages.get(&page).is_none_or(|text| text.len() != 0) {
+                break;
+            }
+
+            let next = if forward { page + 1 } else { page - 1 };
+            if !(1..=page_count).contains(&next) {
+                self.request = None;
+                return;
+            }
+
+            request = Request::Extend {
+                anchor,
+                page: next,
+                forward,
+                page_count,
+            };
+            self.request = Some(request);
+        }
+
+        if let Some(missing) = request.pages().find(|page| !self.pages.contains_key(page)) {
+            if self.job.is_none() {
+                self.job = selection::extract(path, missing).ok();
+                if self.job.is_none() {
+                    self.fail("PDF text failed");
+                }
+            }
+            return;
+        }
+
+        self.request = None;
+        let range = self.endpoints(request);
+        // The first visible slice may contain only the previous page's margin.
+        if range.is_none()
+            && let Request::Keyboard(_, _, key) = request
+            && let Some((page, bounds)) = self.visible_pages.pop_front()
+        {
+            self.request(path, Request::Keyboard(page, bounds, key));
+            return;
+        }
+
+        self.range = range;
+        if self.range.is_none() {
+            self.fail("No selectable text");
+        }
+    }
+
+    fn endpoints(&mut self, request: Request) -> Option<(Cursor, Cursor)> {
+        let nearest = |point: Point| {
+            let index = self.pages[&point.page].nearest(point.x, point.y)?;
+            Some(Cursor {
+                page: point.page,
+                index,
+            })
+        };
+
+        match request {
+            Request::Drag(start, end) => {
+                let anchor = nearest(start)?;
+                // Crossing a scanned page still selects all preceding text.
+                let head = nearest(end).or_else(|| {
+                    if end.page > start.page {
+                        self.pages.iter().rev().find_map(|(&page, text)| {
+                            Some(Cursor {
+                                page,
+                                index: text.len().checked_sub(1)?,
+                            })
+                        })
+                    } else {
+                        self.pages
+                            .iter()
+                            .find(|(_, text)| text.len() > 0)
+                            .map(|(&page, _)| Cursor { page, index: 0 })
+                    }
+                })?;
+                Some((anchor, head))
+            }
+            Request::Word(point) => {
+                let cursor = nearest(point)?;
+                let word = self.pages[&point.page].word(cursor.index);
+                Some((
+                    Cursor {
+                        index: word.first,
+                        ..cursor
+                    },
+                    Cursor {
+                        index: word.last,
+                        ..cursor
+                    },
+                ))
+            }
+            Request::Keyboard(number, bounds, key) => {
+                let page = &self.pages[&number];
+                let index = page.visible_start(bounds)?;
+                let anchor = Cursor {
+                    page: number,
+                    index,
+                };
+                let head = match key {
+                    KeyCode::Down | KeyCode::Up => Cursor {
+                        index: page.line_end(index),
+                        ..anchor
+                    },
+                    _ => anchor,
+                };
+                Some((anchor, head))
+            }
+            Request::Extend {
+                anchor,
+                page,
+                forward,
+                ..
+            } => {
+                let text = &self.pages[&page];
+                let last = text.len().checked_sub(1)?;
+                let index = if forward { 0 } else { last };
+                self.reveal = Some((page, text.region(index)));
+                Some((anchor, Cursor { page, index }))
+            }
+        }
+    }
+
+    fn fail(&mut self, message: &'static str) {
+        self.message = Some(message);
+        self.request = None;
+        self.range = None;
+        self.actions.clear();
+    }
+
+    pub(super) fn poll(&mut self, path: Option<&Path>) -> bool {
+        let mut changed = self
+            .copied_until
+            .take_if(|deadline| Instant::now() >= *deadline)
+            .is_some();
+
+        if let Some(job) = self.copy.take_if(|job| job.is_finished()) {
+            let copied = job.join().unwrap_or(false);
+            if let Some(text) = self.next_copy.take() {
+                self.start_copy(text);
+                changed = true;
+            } else if self.message == Some(COPYING) {
+                if copied {
+                    self.message = None;
+                    self.copied_until = Some(Instant::now() + COPY_FEEDBACK_DURATION);
+                } else {
+                    self.message = Some("Copy failed");
+                }
+                changed = true;
+            }
+        }
+
+        let Some(job) = &self.job else {
+            return changed;
+        };
+        let Some(result) = job.poll() else {
+            return changed;
+        };
+
+        let page = job.pages[0];
+        self.job = None;
+        if let (Some(text), Some(path)) = (result.ok().and_then(|mut pages| pages.pop()), path) {
+            self.pages.insert(page, text);
+            self.resolve(path);
+        } else {
+            self.fail("PDF text failed");
+        }
+        true
+    }
+
+    pub(super) fn span(&self, page: usize) -> Option<Span> {
+        let (a, b) = self.range?;
+        let (start, end) = (a.min(b), a.max(b));
+        if !(start.page..=end.page).contains(&page) {
+            return None;
+        }
+
+        let last = self.pages.get(&page)?.len().checked_sub(1)?;
+        Some(Span {
+            first: if page == start.page { start.index } else { 0 },
+            last: if page == end.page { end.index } else { last },
+        })
+    }
+
+    pub(super) fn highlights(&self, key: PageKey) -> Vec<Region> {
+        key.selection
+            .map(|span| self.pages[&key.page].highlights(span))
+            .unwrap_or_default()
+    }
+
+    fn selected_text(&self) -> String {
+        self.pages
+            .iter()
+            .filter_map(|(&page, text)| self.span(page).map(|span| text.text(span)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn copy_text(&mut self) {
+        self.copied_until = None;
+        let text = self.selected_text();
+        if text.trim().is_empty() {
+            self.message = Some("No selectable text");
+            return;
+        }
+
+        self.message = Some(COPYING);
+        if self.copy.is_some() {
+            // A slow desktop helper must finish before the latest write starts.
+            self.next_copy = Some(text);
+        } else {
+            self.start_copy(text);
+        }
+    }
+
+    fn start_copy(&mut self, text: String) {
+        self.copy = std::thread::Builder::new()
+            .name("pdf-copy".into())
+            .spawn(move || super::clipboard::write(&text).is_ok())
+            .ok();
+        if self.copy.is_none() && self.message == Some(COPYING) {
+            self.message = Some("Copy failed");
+        }
+    }
+}
+
+impl PageGraphics {
+    pub(crate) fn begin_drag(&mut self, point: Position) {
+        let Some(hit) = self
+            .displayed
+            .as_ref()
+            .and_then(|view| view.hit(self.painted_area, point))
+        else {
+            self.clear_selection();
+            return;
+        };
+
+        let start = Point::from(hit);
+        let double = self
+            .selection
+            .last_click
+            .is_some_and(|(last, time)| last == start && time.elapsed() <= DOUBLE_CLICK);
+
+        let cached = self.selection.pages.remove(&start.page);
+        self.clear_selection();
+        if let Some(page) = cached {
+            self.selection.pages.insert(start.page, page);
+        }
+
+        if double {
+            if let Some(path) = &self.path {
+                self.selection.request(path, Request::Word(start));
+            }
+        } else {
+            self.selection.last_click = Some((start, Instant::now()));
+        }
+
+        self.selection.drag = Some(Drag {
+            start,
+            pointer: point,
+            moved: false,
+            next_scroll: Instant::now() + EDGE_INTERVAL,
+        });
+    }
+
+    pub(crate) fn end_drag(&mut self) {
+        self.selection.drag = None;
+    }
+
+    pub(crate) fn release_drag(&mut self, point: Position) -> bool {
+        let handled = self.drag_to(point);
+        self.end_drag();
+
+        // macOS terminals can consume Cmd+C before tmux delivers it to the reader.
+        if handled && cfg!(target_os = "macos") && super::terminal::in_tmux_pane() {
+            self.copy_mouse_selection();
+        }
+
+        handled
+    }
+
+    fn copy_mouse_selection(&mut self) {
+        if self.selection.range.is_some() || self.selection.request.is_some() {
+            self.copy_selection();
+        }
+    }
+
+    pub(crate) fn drag_to(&mut self, point: Position) -> bool {
+        let (Some(drag), Some(view), Some(path)) =
+            (&mut self.selection.drag, &self.displayed, &self.path)
+        else {
+            return false;
+        };
+
+        if !drag.moved && drag.pointer == point {
+            return true;
+        }
+
+        drag.moved = true;
+        drag.pointer = point;
+
+        // Clamp to the nearest painted slice, including in the one-row page gutter.
+        let Some(hit) = view
+            .slices
+            .iter()
+            .filter_map(|slice| {
+                let area = slice.area(self.painted_area);
+                if area.is_empty() {
+                    return None;
+                }
+                let x = point.x.clamp(area.x, area.right() - 1);
+                let y = point.y.clamp(area.y, area.bottom() - 1);
+                Some(Position::new(x, y))
+            })
+            .min_by_key(|p| (p.y.abs_diff(point.y), p.x.abs_diff(point.x)))
+            .and_then(|p| view.hit(self.painted_area, p))
+        else {
+            return false;
+        };
+
+        let start = drag.start;
+        let end = Point::from(hit);
+        self.selection.last_click = None;
+        self.selection.request(path, Request::Drag(start, end));
+        true
+    }
+
+    pub(crate) fn selection_scroll(
+        &mut self,
+        position: ReadingPosition,
+    ) -> Option<ReadingPosition> {
+        self.apply_selection_actions();
+
+        if let Some((page, region)) = self.selection.reveal.take() {
+            return Some(self.layout.as_mut()?.reveal(page, region));
+        }
+
+        let drag = self.selection.drag.as_mut()?;
+        let point = drag.pointer;
+        let area = self.painted_area;
+        if !drag.moved
+            || self.selection.range.is_none()
+            || area.is_empty()
+            || self.selection.job.is_some()
+            || self.displayed.as_ref()?.requested_position != position
+        {
+            return None;
+        }
+
+        let direction = if point.y <= area.top() {
+            -1
+        } else if point.y >= area.bottom() - 1 {
+            1
+        } else {
+            return None;
+        };
+
+        if Instant::now() < drag.next_scroll {
+            return None;
+        }
+
+        drag.next_scroll = Instant::now() + EDGE_INTERVAL;
+        self.drag_to(point);
+        let next = self.scroll(position, direction);
+        (next != position).then_some(next)
+    }
+
+    pub(crate) fn show_copy_confirmation(&self) -> bool {
+        self.selection.copied_until.is_some()
+    }
+
+    pub(crate) fn selection_status(&self) -> Option<(&'static str, bool)> {
+        let selection = &self.selection;
+        if selection.request.is_some() {
+            return Some(("Selecting…", true));
+        }
+        if selection.range.is_some() {
+            return Some((selection.message.unwrap_or("Selected"), true));
+        }
+        selection.message.map(|message| (message, false))
+    }
+
+    pub(crate) fn clear_selection(&mut self) {
+        self.selection = Selection {
+            copy: self.selection.copy.take(),
+            next_copy: self.selection.next_copy.take(),
+            ..Selection::default()
+        };
+    }
+
+    pub(crate) fn copy_selection(&mut self) {
+        self.selection.actions.push_back(SelectionAction::Copy);
+        self.apply_selection_actions();
+    }
+
+    pub(crate) fn extend_selection(&mut self, key: KeyCode) {
+        self.selection
+            .actions
+            .push_back(SelectionAction::Extend(key));
+        self.apply_selection_actions();
+    }
+
+    // Copy must see the range at the time it was requested, even if more
+    // keystrokes arrive while MuPDF is still extracting the page.
+    fn apply_selection_actions(&mut self) {
+        while self.selection.request.is_none() {
+            let Some(action) = self.selection.actions.pop_front() else {
+                break;
+            };
+
+            match action {
+                SelectionAction::Copy => self.selection.copy_text(),
+                SelectionAction::Extend(key) => self.move_selection(key),
+            }
+        }
+    }
+
+    fn move_selection(&mut self, key: KeyCode) {
+        let (Some(path), Some(view), Some(layout)) = (&self.path, &self.displayed, &self.layout)
+        else {
+            return;
+        };
+
+        self.selection.last_click = None;
+
+        let Some((anchor, head)) = self.selection.range else {
+            self.selection.visible_pages = view
+                .slices
+                .iter()
+                .map(|slice| {
+                    let area = slice.area(self.painted_area);
+                    let width = f32::from(slice.key.cells.width);
+                    let height = f32::from(slice.key.cells.height);
+                    let left = slice.key.crop.map_or(slice.left, |crop| crop.left);
+                    let bounds = Region {
+                        left: f32::from(left) / width,
+                        top: f32::from(slice.skip) / height,
+                        right: f32::from(left + area.width) / width,
+                        bottom: f32::from(slice.skip + area.height) / height,
+                    };
+                    (slice.key.page, bounds)
+                })
+                .collect();
+
+            if let Some((page, bounds)) = self.selection.visible_pages.pop_front() {
+                self.selection
+                    .request(path, Request::Keyboard(page, bounds, key));
+            }
+            return;
+        };
+
+        let page = &self.selection.pages[&head.page];
+        self.selection.message = None;
+        self.selection.copied_until = None;
+        if let Some(index) = page.step(head.index, key) {
+            let region = page.region(index);
+            self.selection.range = Some((anchor, Cursor { index, ..head }));
+            let visible = view.slices.iter().any(|slice| {
+                let left = slice.key.crop.map_or(slice.left, |crop| crop.left);
+                let x = (region.left * f32::from(slice.key.cells.width)) as u16;
+                let y = (region.top * f32::from(slice.key.cells.height)) as u16;
+                slice.key.page == head.page
+                    && (slice.skip..slice.skip + slice.rows).contains(&y)
+                    && (left..left + self.painted_area.width).contains(&x)
+            });
+
+            if !visible {
+                self.selection.reveal = Some((head.page, region));
+            }
+        } else {
+            let forward = matches!(key, KeyCode::Right | KeyCode::Down);
+            let target = if forward {
+                head.page + 1
+            } else {
+                head.page - 1
+            };
+            if layout.key(target).is_some() {
+                self.selection.request(
+                    path,
+                    Request::Extend {
+                        anchor,
+                        page: target,
+                        forward,
+                        page_count: layout.page_count(),
+                    },
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(value: &str) -> Page {
+        let xml = format!(
+            r#"<page width="100" height="100">
+                <block><line>
+                    <char quad="0 0 100 0 0 100 100 100" c="{value}"/>
+                </line></block>
+            </page>"#
+        );
+        Page::parse(&xml).unwrap()
+    }
+
+    #[test]
+    fn mouse_copy_ignores_plain_clicks_and_waits_for_word_extraction() {
+        let mut graphics = PageGraphics::default();
+        graphics.copy_mouse_selection();
+        assert_eq!(graphics.selection_status(), None);
+
+        graphics.selection.request = Some(Request::Word(Point {
+            page: 1,
+            x: 0.5,
+            y: 0.5,
+        }));
+        graphics.copy_mouse_selection();
+        assert!(matches!(
+            graphics.selection.actions.front(),
+            Some(SelectionAction::Copy)
+        ));
+
+        graphics.clear_selection();
+        assert!(graphics.selection.actions.is_empty());
+    }
+
+    #[test]
+    fn copy_confirmation_expires_once_without_clearing_the_selection() {
+        let cursor = Cursor { page: 1, index: 0 };
+        let mut graphics = PageGraphics::default();
+        graphics.selection.range = Some((cursor, cursor));
+        graphics.selection.copied_until = Some(Instant::now());
+
+        assert!(graphics.show_copy_confirmation());
+        assert!(graphics.poll());
+
+        assert!(!graphics.show_copy_confirmation());
+        assert_eq!(graphics.selection_status(), Some(("Selected", true)));
+        assert!(!graphics.poll());
+    }
+
+    #[test]
+    fn changing_documents_preserves_the_clipboard_write_order() {
+        let mut graphics = PageGraphics::default();
+        graphics.selection.copy = Some(std::thread::spawn(|| true));
+        graphics.selection.next_copy = Some("second selection".to_string());
+
+        graphics.clear();
+
+        assert_eq!(
+            graphics.selection.next_copy.as_deref(),
+            Some("second selection")
+        );
+        assert!(graphics.selection.copy.unwrap().join().unwrap());
+    }
+
+    #[test]
+    fn keyboard_skips_scans_and_keeps_the_range_at_the_document_edge() {
+        for (start, forward) in [(1, true), (3, false)] {
+            let mut selection = Selection::default();
+            selection.pages.insert(1, page("A"));
+            selection.pages.insert(2, Page::default());
+            selection.pages.insert(3, page("B"));
+            selection.pages.insert(4, Page::default());
+
+            let anchor = Cursor {
+                page: start,
+                index: 0,
+            };
+            selection.range = Some((anchor, anchor));
+            selection.request = Some(Request::Extend {
+                anchor,
+                page: 2,
+                forward,
+                page_count: 4,
+            });
+            selection.resolve(Path::new("unused"));
+            assert_eq!(selection.selected_text(), "A\nB");
+
+            if forward {
+                selection.request = Some(Request::Extend {
+                    anchor,
+                    page: 4,
+                    forward,
+                    page_count: 4,
+                });
+                selection.resolve(Path::new("unused"));
+                assert_eq!(selection.selected_text(), "A\nB");
+                assert!(selection.request.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn selection_crosses_scanned_pages_in_both_directions_in_reading_order() {
+        let mut selection = Selection::default();
+        selection.pages.insert(1, page("A"));
+        selection.pages.insert(2, Page::default());
+        selection.pages.insert(3, page("B"));
+
+        let first = Point {
+            page: 1,
+            x: 0.5,
+            y: 0.5,
+        };
+        let last = Point { page: 3, ..first };
+        for drag in [Request::Drag(first, last), Request::Drag(last, first)] {
+            selection.request(Path::new("unused"), drag);
+            assert_eq!(selection.selected_text(), "A\nB");
+            assert!(selection.span(2).is_none());
+        }
+
+        let scan = Point { page: 2, ..first };
+        selection.request(Path::new("unused"), Request::Drag(first, scan));
+        assert_eq!(selection.selected_text(), "A");
+
+        selection.request(Path::new("unused"), Request::Word(scan));
+        assert_eq!(selection.message, Some("No selectable text"));
+        assert!(selection.selected_text().is_empty());
+    }
+}

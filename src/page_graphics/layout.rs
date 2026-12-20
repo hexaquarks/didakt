@@ -1,5 +1,3 @@
-use std::ops::RangeInclusive;
-
 use ratatui::layout::{Position, Rect, Size};
 use ratatui_image::FontSize;
 
@@ -50,6 +48,7 @@ struct PageLayout {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct PageKey {
+    pub(super) selection: Option<crate::pdf::search::selection::Span>,
     pub(super) highlight: Option<crate::pdf::search::HighlightKey>,
     pub(super) page: usize,
     pub(super) cells: Size,
@@ -85,15 +84,7 @@ pub(super) struct PageSlice {
 #[derive(Clone, Copy)]
 pub(super) struct PageHit {
     pub(super) key: PageKey,
-    cell: Position,
-}
-
-pub(super) struct PageDrag {
-    page: usize,
-    pointer: Position,
-    left: i32,
-    top: u64,
-    vertical_bounds: RangeInclusive<u64>,
+    pub(super) cell: Position,
 }
 
 impl PageHit {
@@ -272,6 +263,10 @@ impl DocumentLayout {
         }
     }
 
+    pub(super) fn page_count(&self) -> usize {
+        self.pages.len()
+    }
+
     pub(super) fn key(&self, page: usize) -> Option<PageKey> {
         let index = page.checked_sub(1)?;
         Some(self.page_key(index, self.pages.get(index)?))
@@ -286,6 +281,7 @@ impl DocumentLayout {
         });
 
         PageKey {
+            selection: None,
             highlight: None,
             page: index + 1,
             cells: page.size,
@@ -338,57 +334,6 @@ impl DocumentLayout {
         let (left, top) = self.anchored_offsets(hit, pointer);
         self.set_left_column(hit.key.page, left);
         self.position_at(top, |page| page.display_top)
-    }
-
-    pub(super) fn begin_drag(&self, hit: PageHit, area: Rect, point: Position) -> Option<PageDrag> {
-        let cells = hit.key.cells;
-        if cells.width <= area.width && cells.height <= area.height {
-            return None;
-        }
-
-        let pointer = Position::new(point.x - area.x, point.y - area.y);
-        let (left, top) = self.anchored_offsets(hit, pointer);
-        let page = self.page(hit.key.page);
-
-        // Include the starting seam so reversing a drag can bring it back.
-        // Within a single page, stop when its near or far edge reaches the viewport.
-        let vertical_bounds = if page.size.height > self.area.height {
-            let last = page.display_top + u64::from(page.size.height - self.area.height);
-            page.display_top.min(top)..=last.max(top)
-        } else {
-            top..=top
-        };
-
-        Some(PageDrag {
-            page: hit.key.page,
-            pointer: point,
-            left,
-            top,
-            vertical_bounds,
-        })
-    }
-
-    pub(super) fn drag_to(
-        &mut self,
-        drag: &mut PageDrag,
-        point: Position,
-    ) -> Option<ReadingPosition> {
-        if drag.pointer == point {
-            return None;
-        }
-
-        self.scroll_origin = None;
-
-        let columns = i32::from(drag.pointer.x) - i32::from(point.x);
-        let rows = i64::from(drag.pointer.y) - i64::from(point.y);
-        drag.pointer = point;
-
-        drag.left = self.set_left_column(drag.page, drag.left + columns);
-        drag.top = drag
-            .top
-            .saturating_add_signed(rows)
-            .clamp(*drag.vertical_bounds.start(), *drag.vertical_bounds.end());
-        Some(self.position_at(drag.top, |page| page.display_top))
     }
 
     pub(super) fn pan(&mut self, page_number: usize, columns: i32) {
