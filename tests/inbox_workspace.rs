@@ -1918,7 +1918,7 @@ fn find_label(buffer: &Buffer, label: &str) -> Position {
             let text: String = (point.x..point.x + label_width)
                 .map(|column| buffer[(column, point.y)].symbol())
                 .collect();
-            text == label
+            text.replace('', "☑").replace('', "☐") == label
         })
         .unwrap_or_else(|| panic!("Missing label {label}"))
 }
@@ -2152,7 +2152,11 @@ fn inspect_status(workspace: &mut Workspace, width: u16, height: u16, expected: 
 fn render(workspace: &Workspace, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
-    terminal.backend().to_string()
+    terminal
+        .backend()
+        .to_string()
+        .replace('', "☑")
+        .replace('', "☐")
 }
 
 #[path = "inbox_workspace/arrivals.rs"]

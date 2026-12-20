@@ -125,8 +125,8 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
 
     key(&mut workspace, KeyCode::Char('s'));
     let picker = render(&workspace, 141, 35);
-    assert!(picker.contains("[x] All subjects"), "{picker}");
-    assert_eq!(picker.matches("[ ]").count(), 3, "{picker}");
+    assert!(picker.contains("☑ All subjects"), "{picker}");
+    assert_eq!(picker.matches("☐").count(), 3, "{picker}");
     click_label(&mut workspace, 141, 35, "Computer Science");
     for letter in "medicine".chars() {
         key(&mut workspace, KeyCode::Char(letter));
@@ -143,8 +143,8 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     key(&mut workspace, KeyCode::Char('s'));
     let reopened = render(&workspace, 58, 18);
     assert!(reopened.contains("Search by name or code"), "{reopened}");
-    assert!(reopened.contains("[ ] All subjects"), "{reopened}");
-    click_label(&mut workspace, 58, 18, "[ ] All subjects");
+    assert!(reopened.contains("☐ All subjects"), "{reopened}");
+    click_label(&mut workspace, 58, 18, "☐ All subjects");
     click_label(&mut workspace, 58, 18, "Cancel");
     assert!(render(&workspace, 58, 18).contains("2 subjects ▾"));
 
@@ -163,7 +163,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     });
     assert!(!render(&restarted, 141, 35).contains("Excluded paper"));
     key(&mut restarted, KeyCode::Char('s'));
-    click_label(&mut restarted, 141, 35, "[ ] All subjects");
+    click_label(&mut restarted, 141, 35, "☐ All subjects");
     key(&mut restarted, KeyCode::Enter);
     drop(restarted);
 
@@ -177,8 +177,8 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     });
     key(&mut all, KeyCode::Char('s'));
     let picker = render(&all, 141, 35);
-    assert!(picker.contains("[x] All subjects"), "{picker}");
-    assert_eq!(picker.matches("[ ]").count(), 5, "{picker}");
+    assert!(picker.contains("☑ All subjects"), "{picker}");
+    assert_eq!(picker.matches("☐").count(), 5, "{picker}");
 }
 
 #[test]
@@ -810,8 +810,8 @@ fn canceling_a_subject_choice_preserves_all_subjects() {
 
     key(&mut workspace, KeyCode::Char('s'));
     let reopened = render(&workspace, 58, 18);
-    assert!(reopened.contains("[x] All subjects"), "{reopened}");
-    assert_eq!(reopened.matches("[ ]").count(), 2, "{reopened}");
+    assert!(reopened.contains("☑ All subjects"), "{reopened}");
+    assert_eq!(reopened.matches("☐").count(), 2, "{reopened}");
     key(&mut workspace, KeyCode::Enter);
     assert!(render(&workspace, 141, 35).contains("All subjects ▾"));
 }
@@ -838,8 +838,8 @@ fn choosing_the_only_star_keeps_future_stars_unchecked() {
     });
     key(&mut restarted, KeyCode::Char('s'));
     let picker = render(&restarted, 141, 35);
-    assert!(picker.contains("[ ] All subjects"), "{picker}");
-    assert_eq!(picker.matches("[x]").count(), 1, "{picker}");
+    assert!(picker.contains("☐ All subjects"), "{picker}");
+    assert_eq!(picker.matches("☑").count(), 1, "{picker}");
 }
 
 #[test]
@@ -864,8 +864,8 @@ fn undoing_a_choice_keeps_future_stars_included_after_restart() {
     assert!(render(&restarted, 141, 35).contains("All subjects ▾"));
     key(&mut restarted, KeyCode::Char('s'));
     let picker = render(&restarted, 141, 35);
-    assert!(picker.contains("[x] All subjects"), "{picker}");
-    assert_eq!(picker.matches("[ ]").count(), 2, "{picker}");
+    assert!(picker.contains("☑ All subjects"), "{picker}");
+    assert_eq!(picker.matches("☐").count(), 2, "{picker}");
 }
 
 #[test]
@@ -1399,7 +1399,7 @@ fn manual_refresh_uses_the_applied_subjects_for_both_providers() {
         assert!(workspace.take_inbox_request().is_none());
 
         key(&mut workspace, KeyCode::Char('s'));
-        click_label(&mut workspace, width, height, "[ ] All subjects");
+        click_label(&mut workspace, width, height, "☐ All subjects");
         key(&mut workspace, KeyCode::Enter);
         click_label(&mut workspace, width, height, "Refresh");
         assert_eq!(next_request(&mut workspace).subject(), "cs.AI");
@@ -1574,18 +1574,18 @@ fn rapid_source_switches_cancel_checks_and_keep_subscriptions_across_restart() {
     let old_native = next_request(&mut workspace);
     let old_arrival = next(&mut workspace);
 
-    toggle_source(&mut workspace, "[x] arXiv");
+    toggle_source(&mut workspace, "☑ arXiv");
     assert!(workspace.take_inbox_cancellation().is_some());
     assert!(workspace.take_inbox_request().is_none());
 
-    toggle_source(&mut workspace, "[ ] arXiv");
+    toggle_source(&mut workspace, "☐ arXiv");
     let native = next_request(&mut workspace);
     assert!(!workspace.finish_inbox_coverage(CoverageCompletion {
         request: old_native,
         result: CoverageResult::Complete(vec![sample_paper()]),
     }));
 
-    toggle_source(&mut workspace, "[x] OpenAlex");
+    toggle_source(&mut workspace, "☑ OpenAlex");
     assert!(workspace.take_arrival_cancellation());
     assert!(workspace.take_arrival_request().is_none());
     assert_eq!(
@@ -1597,7 +1597,7 @@ fn rapid_source_switches_cancel_checks_and_keep_subscriptions_across_restart() {
         result: CoverageResult::Complete(vec![sample_paper()]),
     }));
 
-    toggle_source(&mut workspace, "[ ] OpenAlex");
+    toggle_source(&mut workspace, "☐ OpenAlex");
     let fresh = next(&mut workspace);
     assert!(!workspace.finish_arrivals(ArrivalCompletion {
         generation: old_arrival.generation,
@@ -1615,7 +1615,7 @@ fn rapid_source_switches_cancel_checks_and_keep_subscriptions_across_restart() {
         render(app, 96, 24).contains("Current OpenAlex arrival")
     });
 
-    toggle_source(&mut workspace, "[x] OpenAlex");
+    toggle_source(&mut workspace, "☑ OpenAlex");
     assert!(!render(&workspace, 96, 24).contains("Current OpenAlex arrival"));
     drop(client);
     drop(workspace);
@@ -1630,7 +1630,7 @@ fn rapid_source_switches_cancel_checks_and_keep_subscriptions_across_restart() {
     next_request(&mut reopened);
     assert!(reopened.take_arrival_request().is_none());
     assert!(!render(&reopened, 96, 24).contains("Current OpenAlex arrival"));
-    toggle_source(&mut reopened, "[ ] OpenAlex");
+    toggle_source(&mut reopened, "☐ OpenAlex");
     assert!(render(&reopened, 96, 24).contains("Current OpenAlex arrival"));
     assert_eq!(fs::read(favorites).unwrap(), original);
 }
@@ -1642,7 +1642,7 @@ fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
         let root = profile.path();
         let mut workspace =
             Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
-        toggle_source(&mut workspace, "[x] arXiv");
+        toggle_source(&mut workspace, "☑ arXiv");
 
         press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
         key(&mut workspace, KeyCode::Char('f'));

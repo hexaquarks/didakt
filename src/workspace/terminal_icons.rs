@@ -1,5 +1,26 @@
 use std::{env, sync::LazyLock};
 
+use ratatui::text::Span;
+
+use crate::theme;
+
+// One cell for the square and one for the gap before the label.
+pub(super) const CHECKBOX_WIDTH: u16 = 2;
+
+pub(super) fn checkbox(checked: bool) -> Span<'static> {
+    checkbox_for_terminal(checked, ghostty_icons_available())
+}
+
+fn checkbox_for_terminal(checked: bool, ghostty: bool) -> Span<'static> {
+    // Ghostty's bundled outlines make the tick legible at small font sizes.
+    match (checked, ghostty) {
+        (true, true) => Span::styled(" ", theme::ACCENT),
+        (false, true) => Span::raw(" "),
+        (true, false) => Span::styled("☑ ", theme::ACCENT),
+        (false, false) => Span::raw("☐ "),
+    }
+}
+
 pub(super) fn ghostty_icons_available() -> bool {
     static AVAILABLE: LazyLock<bool> = LazyLock::new(|| {
         let program = env::var("TERM_PROGRAM").unwrap_or_default();
@@ -23,5 +44,25 @@ pub(super) fn supports_ghostty_icons(program: &str, term: &str, inherited_ghostt
             ghostty_term || (multiplexer_term && inherited_ghostty)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkbox_states_reserve_the_same_label_column() {
+        for ghostty in [false, true] {
+            let checked = checkbox_for_terminal(true, ghostty);
+            let empty = checkbox_for_terminal(false, ghostty);
+
+            assert_ne!(checked.content, empty.content);
+            assert_eq!(checked.style.fg, Some(theme::ACCENT));
+            for marker in [checked, empty] {
+                assert_eq!(marker.width(), usize::from(CHECKBOX_WIDTH));
+                assert!(marker.content.ends_with(' '));
+            }
+        }
     }
 }

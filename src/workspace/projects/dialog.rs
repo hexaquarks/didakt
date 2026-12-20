@@ -10,6 +10,7 @@ use ratatui::{
 };
 use ratatui_textarea::{CursorMove, TextArea};
 
+use crate::workspace::terminal_icons;
 use crate::{
     library::{ReadingPosition, SavedPapers},
     paper::{Paper, PaperId},
@@ -582,15 +583,13 @@ impl AddPicker {
                 }
 
                 let marker = if membership.contains(&paper.id) {
-                    Span::styled("[Added]", theme::GREEN)
-                } else if self.selected.contains(&paper.id) {
-                    Span::styled("[x]", theme::ACCENT)
+                    Span::styled("[Added] ", theme::GREEN)
                 } else {
-                    Span::raw("[ ]")
+                    terminal_icons::checkbox(self.selected.contains(&paper.id))
                 };
                 let label = Line::from(vec![
                     marker,
-                    Span::styled(format!(" {version}  "), theme::muted()),
+                    Span::styled(format!("{version}  "), theme::muted()),
                     Span::raw(paper.title.clone()),
                 ]);
 

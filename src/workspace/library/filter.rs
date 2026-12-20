@@ -7,10 +7,11 @@ use crossterm::event::{KeyCode, MouseEvent};
 use ratatui::{
     Frame,
     layout::{Position, Rect},
-    text::Line,
+    text::{Line, Span},
     widgets::Paragraph,
 };
 
+use crate::workspace::terminal_icons;
 use crate::{
     scrollbar::{ListRows, ListScroll, Scroll, clamp_selection},
     taxonomy::Taxonomy,
@@ -25,9 +26,6 @@ use super::super::{
 use super::view::subject_label_is_code;
 
 pub(super) const ALL: &str = "All subjects";
-const CHECKED: &str = "[x] ";
-const UNCHECKED: &str = "[ ] ";
-const CHECKBOX_INDENT: &str = "    ";
 
 #[derive(Default)]
 pub(super) struct Picker {
@@ -151,8 +149,11 @@ impl Picker {
         let labels = std::iter::once(ALL.into())
             .chain(subjects.iter().map(|code| taxonomy.subject_label(code)))
             .collect::<Vec<_>>();
+        let indent = " ".repeat(usize::from(terminal_icons::CHECKBOX_WIDTH));
         let wrap = |width| {
-            let label_width = usize::from(width).saturating_sub(CHECKED.len()).max(1);
+            let label_width = usize::from(width)
+                .saturating_sub(usize::from(terminal_icons::CHECKBOX_WIDTH))
+                .max(1);
 
             labels
                 .iter()
@@ -195,7 +196,7 @@ impl Picker {
                 || self.checked.is_empty(),
                 |code| self.checked.contains(code),
             );
-            let marker = if checked { CHECKED } else { UNCHECKED };
+
             let lines = row_lines
                 .into_iter()
                 .enumerate()
@@ -203,11 +204,12 @@ impl Picker {
                 .take(visible.len())
                 .map(|(line_index, line)| {
                     let prefix = if line_index == 0 {
-                        marker
+                        terminal_icons::checkbox(checked)
                     } else {
-                        CHECKBOX_INDENT
+                        Span::raw(indent.as_str())
                     };
-                    Line::raw(format!("{prefix}{line}"))
+
+                    Line::from(vec![prefix, Span::raw(line)])
                 })
                 .collect::<Vec<_>>();
 
