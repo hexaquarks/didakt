@@ -610,11 +610,6 @@ impl Workspace {
             return self.handle_compact_tree_mouse(mouse, screen);
         }
 
-        if self.browse.is_some() && self.discovery.drag_subjects(mouse, screen) {
-            self.focus_pane(Focus::Content);
-            return true;
-        }
-
         // Browse can route wheel reports from the last frame's hit areas. Rebuilding
         // the pane layout and favorites for each tick delays queued reversals.
         if self.browse.is_some() && is_wheel(mouse) && self.pane_drag.is_none() {
@@ -629,6 +624,26 @@ impl Workspace {
         }
 
         let mut layout = self.workspace_layout(screen);
+        let point = Position::new(mouse.column, mouse.row);
+        let clicked = self.screen.get() == screen
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && screen.contains(point);
+
+        // Hit-test the displayed footer before dismissing its Apply and Back controls.
+        let command = if clicked {
+            view::status_command(&mut layout, self, point)
+        } else {
+            None
+        };
+        let search_blurred = clicked
+            && self.browse.is_some()
+            && !matches!(command, Some(view::StatusCommand::Key(_)))
+            && self.discovery.blur_input_on_click(point);
+
+        if self.browse.is_some() && self.discovery.drag_subjects(mouse, screen) {
+            self.focus_pane(Focus::Content);
+            return true;
+        }
         if (!filter_focused || is_wheel(mouse)) && self.handle_list_mouse(mouse, screen, &layout) {
             return true;
         }
@@ -636,15 +651,12 @@ impl Workspace {
             self.graphics.get_mut().end_drag();
             return true;
         }
-        let point = Position::new(mouse.column, mouse.row);
-        if self.screen.get() == screen
-            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && self.handle_status_click(&mut layout, point, screen)
-        {
+        if let Some(command) = command {
+            self.handle_status_command(command, &layout, point, screen);
             return true;
         }
         if self.browse.is_some() {
-            return self.handle_browse_mouse(mouse, screen, &layout);
+            return self.handle_browse_mouse(mouse, screen, &layout) || search_blurred;
         }
         if filter_focused {
             return self.handle_library_field_mouse(mouse, screen, &layout);
@@ -708,8 +720,12 @@ impl Workspace {
 
         let point = Position::new(mouse.column, mouse.row);
         let mut layout = self.workspace_layout(screen);
-        self.handle_status_click(&mut layout, point, screen)
-            || self.handle_workspace_mouse(mouse, &layout)
+        if let Some(command) = view::status_command(&mut layout, self, point) {
+            self.handle_status_command(command, &layout, point, screen);
+            return true;
+        }
+
+        self.handle_workspace_mouse(mouse, &layout)
     }
 
     fn handle_library_field_mouse(
@@ -886,14 +902,14 @@ impl Workspace {
         false
     }
 
-    fn handle_status_click(
+    fn handle_status_command(
         &mut self,
-        layout: &mut view::WorkspaceLayout,
+        command: view::StatusCommand,
+        layout: &view::WorkspaceLayout,
         point: Position,
         screen: Rect,
-    ) -> bool {
-        let command = view::status_command(layout, self, point);
-        if command.is_some() && self.browse.is_none() && self.reader.is_some() {
+    ) {
+        if self.browse.is_none() && self.reader.is_some() {
             if layout.paper.contains(point) {
                 self.focus_pane(Focus::Content);
             } else if layout.chat.contains(point) {
@@ -902,52 +918,47 @@ impl Workspace {
         }
 
         match command {
-            Some(view::StatusCommand::OpenQueue) => {
+            view::StatusCommand::OpenQueue => {
                 self.open_selected_queue_entry();
             }
-            Some(view::StatusCommand::RetryNoteMembership) => self.retry_browse_note_membership(),
-            Some(view::StatusCommand::Prefix(command)) => {
-                self.handle_prefix_action(command, screen)
-            }
-            Some(view::StatusCommand::Actions) => {
+            view::StatusCommand::RetryNoteMembership => self.retry_browse_note_membership(),
+            view::StatusCommand::Prefix(command) => self.handle_prefix_action(command, screen),
+            view::StatusCommand::Actions => {
                 if self.on_reading_queue() {
                     self.focus_pane(Focus::Content);
                 }
                 self.open_actions();
             }
-            Some(view::StatusCommand::EditorControl(key)) => {
+            view::StatusCommand::EditorControl(key) => {
                 self.handle_pane_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL));
             }
-            Some(view::StatusCommand::FocusPdf) => self.focus_pane(Focus::Content),
-            Some(view::StatusCommand::OpenNotebook) => self.open_appended_notebook(),
-            Some(view::StatusCommand::Key(key)) if self.browse.is_some() => {
+            view::StatusCommand::FocusPdf => self.focus_pane(Focus::Content),
+            view::StatusCommand::OpenNotebook => self.open_appended_notebook(),
+            view::StatusCommand::Key(key) if self.browse.is_some() => {
                 self.focus_pane(Focus::Content);
                 self.handle_browse_key(KeyEvent::from(key));
             }
-            Some(view::StatusCommand::Key(key)) if self.on_reading_queue() => {
+            view::StatusCommand::Key(key) if self.on_reading_queue() => {
                 self.focus_pane(Focus::Content);
                 let action = self.dashboard.queue.key(key);
                 self.apply_queue_action(action);
             }
-            Some(view::StatusCommand::Key(key)) if self.notes_screen() => {
+            view::StatusCommand::Key(key) if self.notes_screen() => {
                 self.focus_pane(Focus::Content);
                 self.notes_key(KeyEvent::from(key));
             }
-            Some(view::StatusCommand::Key(KeyCode::Char(NOTE_KEY)))
+            view::StatusCommand::Key(KeyCode::Char(NOTE_KEY))
                 if self.paper_row_note().is_some() =>
             {
                 self.focus_pane(Focus::Content);
                 self.handle_pane_key(KeyCode::Char(NOTE_KEY).into());
             }
-            Some(view::StatusCommand::Key(key)) if self.project_screen() => {
+            view::StatusCommand::Key(key) if self.project_screen() => {
                 self.focus_pane(Focus::Content);
                 self.handle_project_key(KeyEvent::from(key));
             }
-            Some(view::StatusCommand::Key(key)) => self.handle_pane_key(KeyEvent::from(key)),
-            None => return false,
+            view::StatusCommand::Key(key) => self.handle_pane_key(KeyEvent::from(key)),
         }
-
-        true
     }
 
     fn handle_pane_click(&mut self, focus: Focus, area: Rect, point: Position) {

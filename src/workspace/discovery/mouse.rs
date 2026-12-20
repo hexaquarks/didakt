@@ -34,7 +34,6 @@ pub(super) struct HitAreas {
     pub(super) preview_column: Option<u16>,
     pub(super) subject_split: Option<SubjectSplit>,
     subject_drag: Option<(SubjectSplit, u16)>,
-    pub(super) search: Rect,
     pub(super) categories: Panel,
     pub(super) subject_rows: Vec<SubjectRow>,
     pub(super) category_tabs: [(Rect, CategoryList); 2],
@@ -63,7 +62,6 @@ impl HitAreas {
         self.screen = screen;
         self.preview_column = None;
         self.subject_split = None;
-        self.search = Rect::default();
         self.pane_toggle = Rect::default();
         self.clear_query = Rect::default();
         self.abstract_body = Rect::default();
@@ -81,8 +79,9 @@ impl HitAreas {
     pub(super) fn hover_actions(&self, frame: &mut ratatui::Frame, hover: &crate::theme::Hover) {
         let controls = [
             self.pane_toggle,
-            self.search,
+            self.categories.field,
             self.clear_query,
+            self.papers.field,
             self.papers.date,
             self.papers.trending,
         ];
@@ -223,14 +222,10 @@ impl HitAreas {
         true
     }
 
-    fn click(&self, position: Position) -> Option<Target> {
+    pub(super) fn click(&self, position: Position) -> Option<Target> {
         if self.pane_toggle.contains(position) {
             return Some(Target::TogglePane);
         }
-        if self.search.contains(position) {
-            return Some(Target::Field(Pane::Papers));
-        }
-
         if self.clear_query.contains(position) {
             return Some(Target::ClearQuery);
         }

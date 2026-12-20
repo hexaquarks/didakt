@@ -386,8 +386,9 @@ fn compact_findings_scroll_by_track_drag_and_page_key() {
     let bottom = render(&workspace, 55, 18);
     assert!(bottom.contains("End of findings."), "{bottom}");
 
-    press(&mut workspace, KeyCode::PageUp);
-    press(&mut workspace, KeyCode::PageUp);
+    for _ in 0..response.len() {
+        press(&mut workspace, KeyCode::PageUp);
+    }
     let top = render(&workspace, 55, 18);
     assert!(top.contains("Start of findings."), "{top}");
     assert!(!top.contains("End of findings."), "{top}");
@@ -640,8 +641,8 @@ fn fresh_papers_offers_subject_selection_or_search_without_requesting_a_feed() {
             "{screen}"
         );
         assert!(labels.contains("Tab Subjects"), "{screen}");
-        assert!(labels.contains("/ Search"), "{screen}");
-        assert!(!screen.contains("All subjects"), "{screen}");
+        assert!(labels.contains("Search"), "{screen}");
+        assert!(screen.contains("All subjects"), "{screen}");
         assert!(workspace.take_discovery_update().is_none());
 
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -652,7 +653,7 @@ fn fresh_papers_offers_subject_selection_or_search_without_requesting_a_feed() {
         if width == 132 {
             assert_eq!(prompt.y, find_label(buffer, "▸ ☆ Agriculture").y);
         } else {
-            assert_eq!(prompt.y, date.y + 2);
+            assert_eq!(prompt.y, find_label(buffer, "Search").y + 2);
         }
         assert_eq!(buffer[(prompt.x, date.y + 1)].symbol(), " ");
     }
@@ -667,7 +668,7 @@ fn split_paper_results_keep_search_without_repeating_navigation_hints() {
     for width in [72, 92, 160] {
         let screen = render(&workspace, width, 26);
         let labels = screen.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(labels.contains("/ Search"), "{screen}");
+        assert!(labels.contains("Search"), "{screen}");
         assert!(!labels.contains("j/k Browse"), "{screen}");
         assert!(!labels.contains("Tab Focus"), "{screen}");
         assert!(!labels.contains("All subjects"), "{screen}");
@@ -1027,7 +1028,7 @@ fn discovery_paste_keeps_the_full_search_draft_until_enter() {
 
     assert!(workspace.accepts_paste());
     assert!(workspace.handle_paste("evolution\r\nlow\tmetalli\x07city".into()));
-    let wide = render(&workspace, 132, 28);
+    let wide = render(&workspace, 164, 28);
     assert!(wide.contains("stellar evolution low metallicity"), "{wide}");
     let tight = render(&workspace, 110, 28);
     assert!(tight.contains("low metallicity"), "{tight}");
@@ -1367,7 +1368,7 @@ fn browse_fields_keep_the_lists_and_preview_in_place() {
     type_text(&mut workspace, "astro");
     press(&mut workspace, KeyCode::Enter);
     let filter = find_label_after_draw(&workspace, &mut terminal, "Filter");
-    assert_eq!(filter.y, find_label(&normal, "Subjects").y);
+    assert_eq!(filter, find_label(&normal, "Filter"));
     assert_eq!(
         find_label(terminal.backend().buffer(), "Preview"),
         find_label(&normal, "Preview")
@@ -1384,6 +1385,233 @@ fn browse_fields_keep_the_lists_and_preview_in_place() {
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(workspace.selected_paper().unwrap().id, selected);
     assert!(workspace.take_discovery_update().is_none());
+}
+
+#[test]
+fn browse_search_boxes_switch_by_click_and_tab_without_applying_drafts() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    let mut terminal = Terminal::new(TestBackend::new(136, 31)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let idle = terminal.backend().buffer().clone();
+    let browse = find_heading(&idle, "Browse", &["", "⚲"]);
+    let filter = find_label(&idle, "Filter");
+    let search = find_label(&idle, "Search");
+
+    for field in [filter, search] {
+        assert_eq!(idle[(field.x - 2, field.y)].symbol(), idle[browse].symbol());
+
+        let border = Position::new(field.x, field.y - 1);
+        assert_eq!(idle[border].symbol(), "─");
+        assert!(send_mouse(&mut workspace, idle.area, border, LEFT_CLICK));
+
+        type_text(&mut workspace, "f/sdtx");
+        assert_eq!(
+            find_label_after_draw(&workspace, &mut terminal, "f/sdtx▏").y,
+            field.y
+        );
+        assert!(send_mouse(&mut workspace, idle.area, field, LEFT_CLICK));
+        assert!(render(&workspace, 136, 31).contains("f/sdtx▏"));
+    }
+
+    press(&mut workspace, KeyCode::Tab);
+    assert!(render(&workspace, 58, 18).contains("Filter  ▏"));
+    press(&mut workspace, KeyCode::BackTab);
+    assert!(render(&workspace, 58, 18).contains("Search  ▏"));
+    press(&mut workspace, KeyCode::Esc);
+
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert_eq!(terminal.backend().buffer(), &idle);
+    assert!(workspace.take_discovery_update().is_none());
+}
+
+#[test]
+fn outside_click_cancels_paper_search_and_selects_the_clicked_result() {
+    for (width, height) in [(136, 31), (58, 18)] {
+        let mut workspace = Workspace::default();
+        let request = browse_galaxies(&mut workspace);
+        complete(&mut workspace, request, PAPERS);
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        type_text(&mut workspace, "/draft");
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "Historical survey",
+            LEFT_CLICK
+        ));
+
+        let screen = render(&workspace, width, height);
+        assert!(!screen.contains("draft"), "{screen}");
+        assert!(screen.contains("▌ Historical survey"), "{screen}");
+        assert!(workspace.take_discovery_update().is_none());
+
+        press(&mut workspace, KeyCode::Up);
+        assert!(render(&workspace, width, height).contains("▌ Galaxies"));
+    }
+}
+
+#[test]
+fn outside_click_opens_the_subject_shown_by_the_live_filter() {
+    for (width, height) in [(136, 31), (58, 18)] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        press(&mut workspace, KeyCode::Char('f'));
+        type_text(&mut workspace, "field:33");
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "Social",
+            LEFT_CLICK
+        ));
+
+        let query = workspace.take_discovery_update().unwrap().query.unwrap();
+        assert_eq!(
+            query.route(),
+            Route::OpenAlex(Some(OpenAlexFilter::Field("33")))
+        );
+        assert!(!render(&workspace, width, height).contains("field:33▏"));
+    }
+}
+
+#[test]
+fn outside_click_on_blank_space_dismisses_either_search_in_compact_browse() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    let mut terminal = Terminal::new(TestBackend::new(58, 18)).unwrap();
+    for shortcut in ['f', '/'] {
+        press(&mut workspace, KeyCode::Char(shortcut));
+        type_text(&mut workspace, "draft");
+        let field = find_label_after_draw(&workspace, &mut terminal, "draft▏");
+        let gap = Position::new(field.x, field.y - 1);
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[gap].symbol(), " ");
+
+        assert!(send_mouse(&mut workspace, buffer.area, gap, LEFT_CLICK));
+        assert!(!render(&workspace, 58, 18).contains("draft"));
+        assert!(workspace.take_discovery_update().is_none());
+    }
+}
+
+#[test]
+fn outside_click_scrolls_the_live_subject_matches_on_the_first_press() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    press(&mut workspace, KeyCode::Char('f'));
+    type_text(&mut workspace, "science");
+
+    let mut terminal = Terminal::new(TestBackend::new(52, 18)).unwrap();
+    let track = find_label_after_draw(&workspace, &mut terminal, "▕");
+    let buffer = terminal.backend().buffer();
+    let bottom = buffer
+        .area
+        .rows()
+        .rev()
+        .map(|row| Position::new(track.x, row.y))
+        .find(|&point| buffer[point].symbol() == "▕")
+        .unwrap();
+    assert!(send_mouse(&mut workspace, buffer.area, bottom, LEFT_CLICK));
+
+    let (_, bottom) = scrollbar_endpoints(&workspace, &mut terminal);
+    assert_eq!(terminal.backend().buffer()[bottom].symbol(), "▐");
+    let screen = render(&workspace, 52, 18);
+    assert!(screen.contains("science"));
+    assert!(!screen.contains("science▏"));
+}
+
+#[test]
+fn outside_click_on_global_status_dismisses_search_and_runs_the_command() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    type_text(&mut workspace, "/draft");
+
+    let mut terminal = Terminal::new(TestBackend::new(141, 35)).unwrap();
+    assert!(mouse_at(
+        &mut workspace,
+        &mut terminal,
+        "Hide tree",
+        LEFT_CLICK
+    ));
+
+    let screen = render(&workspace, 141, 35);
+    assert!(screen.contains("Show tree"));
+    assert!(!screen.contains("draft"));
+    assert!(workspace.take_discovery_update().is_none());
+}
+
+#[test]
+fn title_matches_follow_applied_search_through_navigation_cancel_change_and_clear() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    let mut terminal = Terminal::new(TestBackend::new(136, 31)).unwrap();
+    let title = "Galaxies & their neighbors";
+    let assert_matches =
+        |workspace: &Workspace, terminal: &mut Terminal<TestBackend>, keyword: &str| {
+            let first = find_label_after_draw(workspace, terminal, title);
+            let buffer = terminal.backend().buffer();
+            let start = title.find(keyword).unwrap();
+            let expected = start..start + keyword.len();
+
+            for (index, _) in title.char_indices() {
+                let cell = &buffer[(first.x + index as u16, first.y)];
+                let matched = expected.contains(&index);
+                assert_eq!(cell.fg == theme::ATTENTION, matched, "{keyword} at {index}");
+            }
+        };
+
+    let assert_selection_rail = |terminal: &Terminal<TestBackend>| {
+        let buffer = terminal.backend().buffer();
+        let bar = find_label(buffer, "▌ Galaxies");
+        let metadata = Position::new(bar.x, bar.y + 1);
+        assert_eq!(buffer[bar].modifier, buffer[metadata].modifier);
+    };
+
+    type_text(&mut workspace, "/gALaxies");
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    complete(&mut workspace, request, PAPERS);
+
+    for (width, height) in [(136, 31), (55, 20)] {
+        terminal.backend_mut().resize(width, height);
+        assert_matches(&workspace, &mut terminal, "Galaxies");
+        let buffer = terminal.backend().buffer();
+        assert_selection_rail(&terminal);
+        assert_eq!(buffer[find_label(buffer, title)].bg, theme::SELECTION);
+    }
+
+    press(&mut workspace, KeyCode::Down);
+    assert_matches(&workspace, &mut terminal, "Galaxies");
+    let buffer = terminal.backend().buffer();
+    assert_ne!(buffer[find_label(buffer, title)].bg, theme::SELECTION);
+
+    let replace_search = |workspace: &mut Workspace| {
+        press(workspace, KeyCode::Char('/'));
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        type_text(workspace, "neighbors");
+    };
+
+    replace_search(&mut workspace);
+    assert_matches(&workspace, &mut terminal, "Galaxies");
+    press(&mut workspace, KeyCode::Esc);
+    assert_matches(&workspace, &mut terminal, "Galaxies");
+
+    replace_search(&mut workspace);
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    complete(&mut workspace, request, PAPERS);
+    assert_matches(&workspace, &mut terminal, "neighbors");
+
+    press(&mut workspace, KeyCode::Char('x'));
+    assert_matches(&workspace, &mut terminal, "");
+    assert_selection_rail(&terminal);
 }
 
 #[test]
@@ -1415,10 +1643,10 @@ fn search_keeps_the_first_result_row_through_resize_apply_and_clear() {
         first
     );
 
-    assert!(mouse_at(&mut workspace, &mut compact, "Query", LEFT_CLICK));
+    assert!(mouse_at(&mut workspace, &mut compact, "Search", LEFT_CLICK));
     assert!(render(&workspace, 55, 20).contains("stellar▏"));
     press(&mut workspace, KeyCode::Esc);
-    assert!(mouse_at(&mut workspace, &mut compact, "Clear", LEFT_CLICK));
+    assert!(mouse_at(&mut workspace, &mut compact, "×", LEFT_CLICK));
 
     assert!(workspace.take_discovery_update().is_none());
     assert_eq!(
@@ -1439,6 +1667,80 @@ fn search_keeps_the_first_result_row_through_resize_apply_and_clear() {
 }
 
 #[test]
+fn long_paper_search_keeps_its_label_and_clear_button_inside_the_field() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    let query = "銀河 formation and evolution of galaxies in distant clusters with a visible tail";
+    press(&mut workspace, KeyCode::Char('/'));
+    type_text(&mut workspace, query);
+
+    for (width, height) in [(136, 31), (55, 20), (28, 18)] {
+        let screen = render(&workspace, width, height);
+        assert!(screen.contains("Search"), "{screen}");
+        assert!(screen.contains("tail▏ × │"), "{screen}");
+    }
+
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    assert!(render(&workspace, 240, 35).contains(query));
+
+    let mut wide = Terminal::new(TestBackend::new(136, 31)).unwrap();
+    let loading_clear = find_label_after_draw(&workspace, &mut wide, "×");
+    complete(&mut workspace, request, PAPERS);
+    assert_eq!(
+        find_label_after_draw(&workspace, &mut wide, "×"),
+        loading_clear
+    );
+
+    for (width, height) in [(136, 31), (55, 20), (28, 18)] {
+        let screen = render(&workspace, width, height);
+        let field = screen.lines().find(|line| line.contains("×")).unwrap();
+        assert!(field.contains("Search  銀河"), "{field}");
+        assert!(field.contains('…') && field.contains(" × │"), "{field}");
+        assert!(!field.contains("Clear"), "{field}");
+    }
+
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(render(&workspace, 55, 20).contains("visible tail▏"));
+}
+
+#[test]
+fn clicking_clear_in_search_edits_the_draft_until_it_is_submitted() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+    type_text(&mut workspace, "/galaxy");
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    complete(&mut workspace, request, PAPERS);
+
+    let mut terminal = Terminal::new(TestBackend::new(55, 20)).unwrap();
+    press(&mut workspace, KeyCode::Char('/'));
+    type_text(&mut workspace, " draft");
+    assert!(mouse_at(&mut workspace, &mut terminal, "×", LEFT_CLICK));
+
+    let cleared = render(&workspace, 55, 20);
+    assert!(cleared.contains("Search  ▏"), "{cleared}");
+    assert!(!cleared.contains('×'));
+    assert!(workspace.take_discovery_update().is_none());
+
+    type_text(&mut workspace, "x");
+    assert!(render(&workspace, 55, 20).contains("Search  x▏"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace, 55, 20).contains("Search  galaxy"));
+
+    assert!(mouse_at(&mut workspace, &mut terminal, "×", LEFT_CLICK));
+    let restored = render(&workspace, 55, 20);
+    assert!(
+        !restored.contains('×') && !restored.contains('▏'),
+        "{restored}"
+    );
+    assert!(workspace.take_discovery_update().is_none());
+}
+
+#[test]
 fn search_keeps_the_effective_scope_visible_while_the_draft_scrolls() {
     let mut workspace = Workspace::default();
     let request = browse_galaxies(&mut workspace);
@@ -1450,7 +1752,10 @@ fn search_keeps_the_effective_scope_visible_while_the_draft_scrolls() {
         "a long query about the formation of galaxies with visible tail",
     );
     let short = render(&workspace, 19, 8);
-    assert!(short.contains("astro.GA"), "{short}");
+    assert!(
+        short.contains("Astrophysics of") && short.contains("Galaxies"),
+        "{short}"
+    );
 
     let scoped = render(&workspace, 55, 15);
     assert!(
@@ -1465,10 +1770,24 @@ fn search_keeps_the_effective_scope_visible_while_the_draft_scrolls() {
     press(&mut workspace, KeyCode::Char('/'));
 
     let narrow = render(&workspace, 17, 15);
-    assert!(narrow.contains("All subjects  ▏"), "{narrow}");
+    assert!(
+        narrow.contains("All subjects") && narrow.contains("Search  ▏"),
+        "{narrow}"
+    );
 
     let global = render(&workspace, 55, 15);
-    assert!(global.contains("Search [All subjects]"), "{global}");
+    assert!(
+        global.contains("All subjects") && global.contains("Search  ▏"),
+        "{global}"
+    );
+
+    type_text(&mut workspace, "galaxy");
+    let editing = screen_text(&render(&workspace, 17, 15));
+    assert!(editing.contains("Search xy▏ × │"), "{editing}");
+
+    press(&mut workspace, KeyCode::Enter);
+    let applied = screen_text(&render(&workspace, 17, 15));
+    assert!(applied.contains("Search ga… × │"), "{applied}");
 }
 
 #[test]
@@ -1564,7 +1883,7 @@ fn compact_search_keeps_both_followed_cross_lists_selectable() {
     type_text(&mut workspace, "a long query with a visible tail");
     let editing = render(&workspace, 28, 18);
     assert!(editing.contains("Machine Learning"), "{editing}");
-    assert!(editing.contains("visible tail"), "{editing}");
+    assert!(editing.contains("tail▏ × │"), "{editing}");
 }
 
 #[test]
@@ -1912,7 +2231,7 @@ fn browse_title_is_bold_only_while_the_page_has_focus() {
     assert_eq!(focused.fg, theme::ACCENT);
     assert!(focused.modifier.contains(Modifier::BOLD));
 
-    for label in ["Query", "figures", "Clear"] {
+    for label in ["Search", "figures", "×"] {
         let position = find_label(buffer, label);
         assert!(
             !buffer[position].modifier.contains(Modifier::BOLD),
@@ -2168,8 +2487,17 @@ fn narrow_browse_keeps_subjects_visible_and_clickable_while_papers_load() {
     find_label(terminal.backend().buffer(), "(1/2)");
 }
 
+fn paper_search_right_edge(buffer: &Buffer) -> u16 {
+    let search = find_label(buffer, "Search");
+    (search.x..buffer.area.right())
+        .map(|x| Position::new(x, search.y))
+        .find(|&position| buffer[position].symbol() == "│")
+        .expect("right border of the paper search field")
+        .x
+}
+
 #[test]
-fn choosing_a_subject_keeps_the_tree_in_place_while_papers_load_and_finish() {
+fn choosing_a_subject_keeps_the_tree_and_search_in_place_while_papers_load_and_finish() {
     for (width, height, aligns_headings) in [(160, 44, true), (80, 28, false), (61, 23, false)] {
         let outcomes = [
             (
@@ -2216,6 +2544,7 @@ fn choosing_a_subject_keeps_the_tree_in_place_while_papers_load_and_finish() {
             press(&mut workspace, KeyCode::Tab);
             press(&mut workspace, KeyCode::Enter);
             find_label_after_draw(&workspace, &mut terminal, "Loading papers…");
+            let loading_edge = paper_search_right_edge(terminal.backend().buffer());
 
             press(&mut workspace, KeyCode::BackTab);
             find_label_after_draw(&workspace, &mut terminal, "Choose");
@@ -2238,6 +2567,12 @@ fn choosing_a_subject_keeps_the_tree_in_place_while_papers_load_and_finish() {
                 press(&mut workspace, KeyCode::Enter);
             }
             find_label_after_draw(&workspace, &mut terminal, message);
+            assert_eq!(
+                paper_search_right_edge(terminal.backend().buffer()),
+                loading_edge,
+                "{width}x{height}, {message}"
+            );
+
             if aligns_headings {
                 let buffer = terminal.backend().buffer();
                 assert_eq!(
@@ -2265,6 +2600,11 @@ fn choosing_a_subject_keeps_the_tree_in_place_while_papers_load_and_finish() {
 fn aligned_browse_headings_keep_their_spacer_when_details_just_fit() {
     let mut workspace = Workspace::default();
     let request = browse_galaxies(&mut workspace);
+
+    let mut tight = Terminal::new(TestBackend::new(127, 27)).unwrap();
+    find_label_after_draw(&workspace, &mut tight, "Loading papers…");
+    let loading_edge = paper_search_right_edge(tight.backend().buffer());
+
     workspace.finish_discovery(Completion {
         generation: request.generation,
         result: Ok(FeedResults::Announcements(parse_feed(PAPERS).unwrap())),
@@ -2282,14 +2622,24 @@ fn aligned_browse_headings_keep_their_spacer_when_details_just_fit() {
         assert_eq!(preview.y, subjects.y);
         assert_eq!(scope.y, subjects.y);
         assert_eq!(favorites.y + 2, subjects.y);
-        assert_eq!(paper.y, subjects.y + 2, "160 by {height}");
-        assert_eq!(buffer[(paper.x, paper.y - 1)].symbol(), " ");
+        let search = find_label(buffer, "Search");
+        let filter = find_label(buffer, "Filter");
+        assert_eq!(search.y, filter.y);
+        assert_eq!(
+            paper.y,
+            subjects.y + if height == 25 { 4 } else { 6 },
+            "160 by {height}"
+        );
+        assert_eq!(buffer[(paper.x, subjects.y + 1)].symbol(), " ");
     }
 
-    let mut tight = Terminal::new(TestBackend::new(127, 27)).unwrap();
     let source = find_label_after_draw(&workspace, &mut tight, "arXiv daily announcements");
     let subjects = find_label(tight.backend().buffer(), "Subjects");
     assert_eq!(source.y, subjects.y);
+    assert_eq!(
+        paper_search_right_edge(tight.backend().buffer()),
+        loading_edge
+    );
 }
 
 #[test]
@@ -2579,7 +2929,7 @@ fn expanded_field_ends_immediately_before_the_next_field() {
 
 #[test]
 fn subjects_background_fills_the_list_through_its_last_visible_row() {
-    for (width, height, list_width) in [(132, 56, 29), (61, 42, 55)] {
+    for (width, height, list_width) in [(132, 57, 29), (61, 43, 55)] {
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -2613,7 +2963,7 @@ fn subjects_background_fills_the_list_through_its_last_visible_row() {
 
 #[test]
 fn subject_labels_keep_their_wrap_when_the_scrollbar_appears() {
-    for (width, height, label_edge) in [(132, 49, 49), (46, 42, 42)] {
+    for (width, height, label_edge) in [(132, 52, 49), (46, 45, 42)] {
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -2744,7 +3094,7 @@ fn discover_leaves_a_blank_row_after_standalone_headings() {
     let categories = find_label(buffer, "Subjects");
     let favorites = find_label(buffer, "Favorites");
     let feed = find_label(buffer, "Newest");
-    assert_eq!(favorites.y, categories.y + 2);
+    assert_eq!(favorites.y, categories.y + 4);
     let scope = find_label(buffer, "Astrophysics of Galaxies");
     assert_eq!(scope.y, feed.y + 2);
 
@@ -2756,7 +3106,7 @@ fn discover_leaves_a_blank_row_after_standalone_headings() {
     press(&mut workspace, KeyCode::Tab);
     let categories = find_label_after_draw(&workspace, &mut compact, "Subjects");
     let all = find_label_after_draw(&workspace, &mut compact, "All");
-    assert_eq!(all.y, categories.y + 2);
+    assert_eq!(all.y, categories.y + 4);
 }
 
 #[test]
@@ -2780,7 +3130,17 @@ fn discover_control_gaps_keep_the_first_records_and_preview_aligned() {
         let scope = find_label(buffer, "Astrophysics of Galaxies");
         let first = find_label(buffer, "Galaxies & their neighbors");
         assert_eq!(scope.y, feed.y + 2, "{width} by {height}");
-        assert!(first.y > scope.y, "{width} by {height}");
+        let search = find_label(buffer, "Search");
+        assert_eq!(
+            search.y - scope.y,
+            first.y - search.y,
+            "{width} by {height}"
+        );
+
+        let after_search = Position::new(search.x, first.y - 1);
+        assert_eq!(buffer[after_search].symbol(), " ");
+        assert_blank_click_in_active_pane(&mut workspace, buffer, after_search, width != 55);
+
         if width == 132 {
             let preview = find_label(buffer, "Preview");
             assert_eq!(preview.y, scope.y);
@@ -2827,15 +3187,23 @@ fn discover_control_gaps_keep_the_first_records_and_preview_aligned() {
         let buffer = terminal.backend().buffer();
         let tabs = find_label(buffer, "Favorites");
         let first = find_label(buffer, "▸ ☆ Agriculture");
-        if width == 132 {
+        let filter = find_label(buffer, "Filter");
+        let below_filter = if width == 132 { first.y } else { tabs.y };
+        let after_filter = Position::new(filter.x, below_filter - 1);
+        assert_eq!(buffer[after_filter].symbol(), " ");
+        assert_blank_click_in_active_pane(&mut workspace, buffer, after_filter, width == 132);
+
+        let gap_row = if width == 132 {
             let subjects = find_label(buffer, "Subjects");
             assert_eq!(subjects.y, tabs.y + 2);
-            assert_eq!(first.y, subjects.y + 2);
+            assert_eq!(first.y, subjects.y + 6);
+            subjects.y + 1
         } else {
             assert_eq!(first.y, tabs.y + 2);
-        }
+            tabs.y + 1
+        };
 
-        let gap = Position::new(first.x, first.y - 1);
+        let gap = Position::new(first.x, gap_row);
         assert_eq!(buffer[gap].symbol(), " ");
         assert_blank_click_in_active_pane(&mut workspace, buffer, gap, width == 132);
         assert!(!send_mouse(
@@ -2844,6 +3212,34 @@ fn discover_control_gaps_keep_the_first_records_and_preview_aligned() {
             gap,
             MouseEventKind::ScrollDown,
         ));
+    }
+}
+
+#[test]
+fn tiny_browse_keeps_a_clickable_subject_below_the_filter() {
+    for height in [3, 4] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        let mut terminal = Terminal::new(TestBackend::new(55, height)).unwrap();
+
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "▸ ☆ Agriculture",
+            LEFT_CLICK
+        ));
+        assert!(render(&workspace, 55, height).contains("▾ ☆ Agriculture"));
+
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "Filter",
+            LEFT_CLICK
+        ));
+        type_text(&mut workspace, "computer science");
+        let screen = render(&workspace, 55, height);
+        assert!(screen.contains("computer science▏"), "{screen}");
+        assert!(screen.contains("Computer Science"), "{screen}");
     }
 }
 
@@ -3327,7 +3723,7 @@ fn compact_browse_keeps_search_and_paper_controls_interactive() {
 
     let scope = find_label_after_draw(&workspace, &mut terminal, "Astrophysics of Galaxies");
     let first = find_label(terminal.backend().buffer(), "Galaxies & their neighbors");
-    assert_eq!(first.y, scope.y + 2);
+    assert_eq!(first.y, scope.y + 4);
 
     for label in [
         "Search", "Trending", "Any date", "Findings", "Abstract", "Actions",
@@ -3590,7 +3986,13 @@ fn an_active_query_has_a_standout_subject_heading_with_room_to_breathe() {
         assert!(buffer[heading].modifier.contains(Modifier::BOLD));
         assert_eq!(heading.y, relevance.y + 2, "{width} by {height}");
         assert_eq!(relevance.y, date.y);
-        assert_eq!(first.y, heading.y + 2, "{width} by {height}");
+        let query = find_label(buffer, "Search");
+        assert!(query.y > heading.y && query.y < first.y);
+        assert_eq!(
+            first.y,
+            heading.y + if width == 132 { 6 } else { 4 },
+            "{width} by {height}"
+        );
         let gap = Position::new(first.x, heading.y + 1);
         assert_eq!(buffer[gap].symbol(), " ");
         assert_blank_click_in_active_pane(&mut workspace, buffer, gap, width == 132);
@@ -4549,7 +4951,7 @@ fn switching_to_following_and_back_restores_the_active_browse_search() {
         press(&mut workspace, KeyCode::Esc);
         let cancelled = render(&workspace, width, height);
         assert!(
-            screen_text(&cancelled).contains("Query galaxy"),
+            screen_text(&cancelled).contains("Search galaxy"),
             "{cancelled}"
         );
         assert!(!cancelled.contains("drafts"), "{cancelled}");
@@ -4712,7 +5114,7 @@ fn discover_star_click_and_wheel_keep_wrapped_subject_hit_targets_separate() {
 
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
-    let mut terminal = Terminal::new(TestBackend::new(24, 15)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(24, 16)).unwrap();
     expand_computer_science(&mut workspace);
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Down);
@@ -4774,7 +5176,7 @@ fn discover_star_click_and_wheel_keep_wrapped_subject_hit_targets_separate() {
         "★ cs.AI",
         LEFT_CLICK
     ));
-    let empty = render(&workspace, 24, 15);
+    let empty = render(&workspace, 24, 16);
     assert!(empty.contains("No favorites yet"), "{empty}");
 
     assert!(mouse_at(&mut workspace, &mut terminal, "All", LEFT_CLICK));
@@ -4997,6 +5399,44 @@ fn arxiv_newest_is_passive_until_sort_can_change_the_results() {
         press(&mut workspace, KeyCode::Char('s'));
         let matched = workspace.take_discovery_update().unwrap();
         assert_eq!(parameter(&matched, "sortBy"), "relevance");
+    }
+}
+
+#[test]
+fn search_edits_hide_feed_shortcuts_without_moving_the_controls() {
+    for width in [141, 58] {
+        let mut workspace = Workspace::default();
+        browse_galaxies(&mut workspace);
+        press(&mut workspace, KeyCode::Char('/'));
+        type_text(&mut workspace, "spiral");
+        press(&mut workspace, KeyCode::Enter);
+        workspace.take_discovery_update().unwrap();
+
+        let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+        let labels = ["Best match", "Any date", "Trending"];
+        let shortcuts = ["s Best match", "d Any date", "t Trending"];
+        let positions = labels.map(|label| find_label_after_draw(&workspace, &mut terminal, label));
+        let before = screen_text(&terminal.backend().to_string());
+        for shortcut in shortcuts {
+            assert!(before.contains(shortcut), "{before}");
+        }
+
+        press(&mut workspace, KeyCode::Char('/'));
+        type_text(&mut workspace, "sdt");
+        let editing = labels.map(|label| find_label_after_draw(&workspace, &mut terminal, label));
+        assert_eq!(editing, positions);
+
+        let draft = screen_text(&terminal.backend().to_string());
+        assert!(draft.contains("spiralsdt"), "{draft}");
+        for shortcut in shortcuts {
+            assert!(!draft.contains(shortcut), "{draft}");
+        }
+
+        press(&mut workspace, KeyCode::Esc);
+        let restored = screen_text(&render(&workspace, width, 30));
+        for shortcut in shortcuts {
+            assert!(restored.contains(shortcut), "{restored}");
+        }
     }
 }
 
@@ -5317,19 +5757,19 @@ fn loading_at_the_end_is_not_a_paper() {
 #[test]
 fn verified_papers_use_the_last_row_for_a_clickable_wrapped_title() {
     let (mut workspace, _) = stream_verified_papers();
-    let mut terminal = Terminal::new(TestBackend::new(58, 18)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(58, 19)).unwrap();
     let partial = find_label_after_draw(&workspace, &mut terminal, "Paper 4");
     let area = terminal.backend().buffer().area;
     let (_, bottom) = scrollbar_endpoints(&workspace, &mut terminal);
     assert_eq!(partial.y, bottom.y);
 
     assert!(send_mouse(&mut workspace, area, partial, LEFT_CLICK));
-    let selected = render(&workspace, 58, 18);
+    let selected = render(&workspace, 58, 19);
     assert!(selected.contains("(4/7)"), "{selected}");
     assert!(selected.contains("uncertainty"), "{selected}");
 
     press(&mut workspace, KeyCode::Down);
-    let next = render(&workspace, 58, 18);
+    let next = render(&workspace, 58, 19);
     assert!(next.contains("(5/7)"), "{next}");
 }
 
@@ -6115,10 +6555,13 @@ fn applied_subject_filter_marks_overflow_without_changing_the_native_code() {
     open_shortcut(&mut workspace);
     filter_subjects(&mut workspace, "physics.acc-ph");
 
-    let wide = render(&workspace, 141, 35);
-    let filter = wide.lines().find(|line| line.contains("Filter")).unwrap();
-    assert!(filter.contains('…') && filter.contains("acc-ph"), "{wide}");
-    assert!(wide.contains("phys.ACC"), "{wide}");
+    let narrow = render(&workspace, 26, 35);
+    let filter = narrow.lines().find(|line| line.contains("Filter")).unwrap();
+    assert!(
+        filter.contains('…') && filter.contains("acc-ph"),
+        "{narrow}"
+    );
+    assert!(narrow.contains("phys.ACC"), "{narrow}");
 
     press(&mut workspace, KeyCode::Char('f'));
     let editing = render(&workspace, 58, 18);

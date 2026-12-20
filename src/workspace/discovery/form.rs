@@ -21,25 +21,18 @@ const MIN_SUBJECT_COLUMNS: u16 = 28;
 pub(super) const SUBJECT_SCROLLBAR_COLUMNS: u16 = 1;
 const HANDLE_COLUMNS: u16 = 2;
 const MIN_SUBJECT_WIDTH: u16 = MIN_SUBJECT_COLUMNS + SUBJECT_SCROLLBAR_COLUMNS;
+const MIN_SINGLE_PANE_COLUMNS: u16 = 53;
 const MIN_SPLIT_WIDTH: u16 = 68;
 // Leave Papers the same space it had at the narrowest two-pane layout.
 const MIN_PAPERS_WIDTH: u16 = MIN_SPLIT_WIDTH - MIN_SUBJECT_WIDTH - HANDLE_COLUMNS;
 const MIN_SPLIT_HEIGHT: u16 = 8;
-const MIN_SPACED_HEADING_HEIGHT: u16 = 12;
+const MIN_SPACED_HEADING_HEIGHT: u16 = 17;
 const SHORTCUT_AND_RULE_ROWS: u16 = 2;
 const HEADER_GAP: u16 = 2;
 const BROWSE_TITLE: &str = "Browse";
 const MIN_PADDED_WIDTH: u16 = 24;
 // Preserve the result details and thumbnail budget in short Browse panes.
 const MIN_INSET_BROWSE_HEIGHT: u16 = 27;
-// Full title, query with Clear, and Tab Subjects including both header gaps.
-const MIN_QUERY_HEADER_COLUMNS: u16 = 53;
-
-pub(super) enum SearchControl {
-    Hidden,
-    Shortcut,
-    Applied,
-}
 
 #[derive(Clone, Copy)]
 pub(super) struct SubjectSplit {
@@ -130,7 +123,6 @@ impl FormLayout {
         destination: Destination,
         focused: bool,
         toggle: Option<Pane>,
-        search: SearchControl,
         hits: &mut HitAreas,
     ) {
         let mut heading = self.heading;
@@ -149,37 +141,9 @@ impl FormLayout {
             hits.pane_toggle = draw_header_control(frame, &mut heading, control);
         }
 
-        if matches!(search, SearchControl::Shortcut) {
-            let available = heading.width.saturating_sub(title_width + HEADER_GAP);
-            let mut search = theme::shortcuts(&[("/", "Search")]);
-            if search.width() > usize::from(available) {
-                search = Line::from(theme::keycap("/"));
-            }
-
-            if search.width() <= usize::from(available) {
-                hits.search = draw_header_control(frame, &mut heading, search);
-            }
-        }
-
-        // In very narrow panes the applied query takes priority over the app title.
-        let reserved = if matches!(search, SearchControl::Applied) {
-            HEADER_GAP + super::view::MIN_DRAFT_COLUMNS
-        } else {
-            0
-        };
-
-        if heading.width >= title_width + reserved {
-            // A line style would also bold the query and Clear action on this row.
+        if heading.width >= title_width {
             let title = Line::from(Span::styled(BROWSE_TITLE, theme::page_title(focused)));
-            let title = destination.heading(title, heading.width - reserved);
-            let occupied = (title.width() as u16 + HEADER_GAP).min(heading.width);
-            frame.render_widget(title, heading);
-            heading.x += occupied;
-            heading.width -= occupied;
-        }
-
-        if matches!(search, SearchControl::Applied) {
-            hits.papers.field = heading;
+            frame.render_widget(destination.heading(title, heading.width), heading);
         }
     }
 }
@@ -200,7 +164,7 @@ fn framed_inset(area: Rect) -> Margin {
         0
     };
     let minimum_width = [
-        MIN_QUERY_HEADER_COLUMNS,
+        MIN_SINGLE_PANE_COLUMNS,
         MIN_SPLIT_WIDTH,
         subjects_width + MIN_INLINE_PREVIEW_COLUMNS,
         subjects_width + MIN_DETAILS_COLUMNS,

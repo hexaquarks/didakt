@@ -19,7 +19,7 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use time::OffsetDateTime;
 
 use crate::{
@@ -437,10 +437,9 @@ impl Discovery {
 
         match (key.code, key.modifiers) {
             (KeyCode::Enter, _) => self.apply_input(),
-            (KeyCode::Esc, _) => {
-                if let Some(Input::Filter { original_top, .. }) = self.input.take() {
-                    self.hits.get_mut().categories.scroll = ListScroll::at(original_top);
-                }
+            (KeyCode::Esc, _) => self.cancel_input(),
+            (KeyCode::Tab, KeyModifiers::NONE | KeyModifiers::SHIFT) | (KeyCode::BackTab, _) => {
+                self.begin_input(self.visible_pane().other());
             }
             (KeyCode::Backspace, _) => {
                 draft.pop();
@@ -547,6 +546,36 @@ impl Discovery {
         None
     }
 
+    pub(super) fn blur_input_on_click(&mut self, point: Position) -> bool {
+        if self.input.is_none() {
+            return false;
+        }
+
+        let target = self.hits.get_mut().click(point);
+        let clearing_draft = matches!(target, Some(Target::ClearQuery))
+            && matches!(self.input, Some(Input::Search(_)));
+        if clearing_draft || matches!(target, Some(Target::Field(_))) {
+            return false;
+        }
+
+        // Keep the live filter when acting on its rows or dragging their scrollbar.
+        let subject_row = matches!(
+            target,
+            Some(Target::Choice(Pane::Categories, _) | Target::Star(_) | Target::Branch(_))
+        );
+        let subject_scroll = self.hits.get_mut().categories.scroll.on_track(point);
+        if matches!(self.input, Some(Input::Filter { .. })) && (subject_row || subject_scroll) {
+            let scroll = std::mem::take(&mut self.hits.get_mut().categories.scroll);
+            self.apply_input();
+            self.hits.get_mut().categories.scroll = scroll;
+        } else {
+            self.pane = self.visible_pane();
+            self.cancel_input();
+        }
+
+        true
+    }
+
     pub(super) fn handle_mouse(
         &mut self,
         mouse: MouseEvent,
@@ -604,7 +633,10 @@ impl Discovery {
                 self.handle_abstract_key(KeyEvent::new(direction, KeyModifiers::NONE));
                 None
             }
-            _ if self.input.is_some() => None,
+            Target::Field(pane) => {
+                self.begin_input(pane);
+                None
+            }
             Target::TogglePane => {
                 self.focus_pane(self.pane.other());
                 None
@@ -619,7 +651,14 @@ impl Discovery {
             }
             Target::Trending => self.handle_picker_key(KeyCode::Char('t')),
             Target::Date => self.handle_picker_key(KeyCode::Char('d')),
-            Target::ClearQuery => self.handle_picker_key(KeyCode::Char('x')),
+            Target::ClearQuery => {
+                if let Some(Input::Search(draft)) = &mut self.input {
+                    draft.clear();
+                    None
+                } else {
+                    self.handle_picker_key(KeyCode::Char('x'))
+                }
+            }
             Target::CategoryList(list) => {
                 if self.pane != Pane::Categories && list == self.tree.list {
                     self.focus_pane(Pane::Categories);
@@ -640,10 +679,6 @@ impl Discovery {
                 if self.pane != Pane::Categories {
                     self.focus_pane(Pane::Categories);
                 }
-                None
-            }
-            Target::Field(pane) => {
-                self.begin_input(pane);
                 None
             }
             Target::Choice(Pane::Categories, index) => {
@@ -781,7 +816,18 @@ impl Discovery {
         self.hits.get_mut().cancel_drag();
     }
 
+    fn cancel_input(&mut self) {
+        if let Some(Input::Filter { original_top, .. }) = self.input.take() {
+            self.hits.get_mut().categories.scroll = ListScroll::at(original_top);
+        }
+    }
+
     fn begin_input(&mut self, pane: Pane) {
+        if self.input.is_some() && self.visible_pane() == pane {
+            return;
+        }
+
+        self.cancel_input();
         self.clear_findings();
         self.input = Some(match pane {
             Pane::Categories => Input::Filter {

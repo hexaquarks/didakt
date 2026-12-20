@@ -637,6 +637,7 @@ dependencies = [
  "textwrap",
  "time",
  "tokio",
+ "unicase",
  "unicode-segmentation",
  "uuid",
  "zeroize",
