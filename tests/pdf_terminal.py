@@ -1144,6 +1144,43 @@ def test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded(binary, 
         assert_default_tmux_global_option(base)
 
 
+def test_ghostty_tmux_stages_the_next_page_before_the_first_scroll(binary, profile):
+    steps = 4
+    start = SEAM_ROW - steps
+    record = create_profile(profile, source="continuous-pages.pdf", scroll_row=start)
+    _, shim = tmux_discard_counter(profile)
+
+    def reader_uploads(data):
+        # The off-screen transfer has no synchronized frame terminator.
+        return [
+            (header, pixels)
+            for header, pixels in graphics(data, frame_end=b"")
+            if int(header[b"c"]) >= MIN_READER_COLUMNS
+        ]
+
+    with ghostty_tmux_session(binary, profile, extra_path=shim) as (terminal, _, _):
+        terminal.send(b"\r")
+        terminal.wait(PROBE)
+        terminal.send(KITTY_REPLY)
+        terminal.wait(lambda data: b"Saved papers" in data and FRAME_END in data)
+
+        terminal.send(FOCUS_PDF + b"\r")
+        opening = terminal.wait(lambda data: len(reader_uploads(data)) >= 2)
+        visible, staged = reader_uploads(opening)[:2]
+        assert visible[1] != staged[1]
+        assert json.loads(record.read_text())["position"]["pdf_scroll_row"] == start
+
+        terminal.send(DOWN * steps)
+        crossing = terminal.wait(kitty_row(0))
+        assert not reader_uploads(crossing)
+
+        terminal.send(UP * steps)
+        terminal.wait(kitty_row(start))
+        terminal.send(b"q")
+        terminal.wait(b"DIDAKT_EXIT=0")
+        assert json.loads(record.read_text())["position"]["pdf_scroll_row"] == start
+
+
 def test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles(binary, profile):
     scroll_steps = 15
     record = create_profile(profile, source="continuous-pages.pdf", scroll_row=SEAM_ROW - scroll_steps)
@@ -1375,6 +1412,7 @@ if __name__ == "__main__":
         ghostty_tmux_tests = (
             test_ghostty_tmux_forwards_the_direct_page_raster,
             test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded,
+            test_ghostty_tmux_stages_the_next_page_before_the_first_scroll,
             test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles,
             test_ghostty_tmux_replays_a_retained_page_after_a_failed_turn,
             test_ghostty_tmux_interrupt_restores_pane_inheritance,

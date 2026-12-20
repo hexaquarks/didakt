@@ -42,6 +42,8 @@ const MAX_RASTER_JOBS: usize = 2;
 // Give tmux time to verify the next upload while the last few rows scroll by.
 const SEAM_UPLOAD_LEAD_ROWS: u16 = 6;
 const SEAM_PREFETCH_DELAY: Duration = Duration::from_millis(40);
+// Farther out, let rapid turns and resizes finish before sending a bitmap.
+const IDLE_UPLOAD_DELAY: Duration = Duration::from_millis(180);
 const PAN_STEP_COLUMNS: i32 = 4;
 
 // Uploading an intermediate page can block later placements in Herdr for
@@ -87,6 +89,7 @@ pub struct PageGraphics {
     last_requested: ReadingPosition,
     prefetch_previous: bool,
     staged_upload: Option<StagedUpload>,
+    failed_prefetch: Option<PageKey>,
     retired: Vec<NonZeroU32>,
     herdr_screen: Size,
     herdr_placements: Vec<HerdrPlacement>,
@@ -131,6 +134,7 @@ impl PageGraphics {
             last_requested: ReadingPosition::default(),
             prefetch_previous: false,
             staged_upload: None,
+            failed_prefetch: None,
             retired: Vec::new(),
             herdr_screen: Size::ZERO,
             herdr_placements: Vec::new(),
@@ -337,6 +341,7 @@ impl PageGraphics {
         self.painted_area = Rect::ZERO;
         self.displayed_area = Rect::ZERO;
         self.staged_upload = None;
+        self.failed_prefetch = None;
         self.end_drag();
         self.retry();
         self.rasters.clear();
@@ -651,45 +656,69 @@ impl PageGraphics {
     }
 
     fn stage_approaching_page(&mut self, desired: &Viewport) {
-        if !self.uses_ghostty_tmux() || self.staged_upload.is_some() {
+        if !self.uses_ghostty_tmux() {
             return;
         }
 
-        let Some(displayed) = &self.displayed else {
+        let [current] = desired.slices.as_slice() else {
             return;
         };
 
-        let ([previous], [current]) = (displayed.slices.as_slice(), desired.slices.as_slice())
-        else {
-            return;
-        };
-
-        if previous.key != current.key || displayed.size != desired.size {
+        // Replan only unsent transfers. Once sent, even an off-screen page
+        // must finish its discard check before we can reuse it.
+        if let Some(upload) = &self.staged_upload
+            && !self
+                .prepared
+                .peek(&upload.key)
+                .is_some_and(PreparedPage::needs_staged_upload)
+        {
             return;
         }
 
-        let remaining = current.key.cells.height - current.skip - current.rows;
-        let neighbor = if current.skip > previous.skip && remaining <= SEAM_UPLOAD_LEAD_ROWS {
-            current.key.page + 1
-        } else if current.skip < previous.skip && current.skip <= SEAM_UPLOAD_LEAD_ROWS {
-            current.key.page - 1
+        let pending = self.staged_upload.take();
+        let (neighbor, distance) = if self.prefetch_previous {
+            (current.key.page - 1, current.skip)
         } else {
+            let remaining = current.key.cells.height - current.skip - current.rows;
+            (current.key.page + 1, remaining)
+        };
+
+        // A burst can cross the seam before the next draw. Use the worker's
+        // completion redraw to prepare a nearby page even while stationary.
+        if distance > SEAM_UPLOAD_LEAD_ROWS.max(desired.size.height / 2) {
+            return;
+        }
+
+        let Some(key) = self.layout.as_ref().and_then(|layout| layout.key(neighbor)) else {
             return;
         };
 
-        if let Some(key) = self.layout.as_ref().and_then(|layout| layout.key(neighbor))
-            && self
+        if self.failed_prefetch == Some(key)
+            || !self
                 .prepared
                 .peek(&key)
                 .is_some_and(PreparedPage::needs_staged_upload)
         {
-            // Give queued input and the visible frame priority over a speculative transfer.
-            self.staged_upload = Some(StagedUpload {
-                key,
-                required: false,
-                start_at: Instant::now() + SEAM_PREFETCH_DELAY,
-            });
+            return;
         }
+
+        let now = Instant::now();
+        let mut start_at = now + IDLE_UPLOAD_DELAY;
+        if distance <= SEAM_UPLOAD_LEAD_ROWS {
+            // Key repeats must not keep postponing a transfer at the seam.
+            start_at = now + SEAM_PREFETCH_DELAY;
+            if let Some(upload) = pending
+                && upload.key == key
+            {
+                start_at = start_at.min(upload.start_at);
+            }
+        }
+
+        self.staged_upload = Some(StagedUpload {
+            key,
+            required: false,
+            start_at,
+        });
     }
 
     fn can_present(&mut self, desired: &Viewport) -> bool {
@@ -1125,6 +1154,9 @@ impl PageGraphics {
                     self.retire_page(key);
                     if required {
                         self.failed.insert(key);
+                    } else {
+                        // Rebuilding the neighbor must not start an idle retry loop.
+                        self.failed_prefetch = Some(key);
                     }
                     staging_finished = true;
                 }
