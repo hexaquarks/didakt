@@ -6460,6 +6460,60 @@ fn wheel_appends_prefetched_results_without_moving_selection() {
 }
 
 #[test]
+fn wrapped_subject_guides_connect_only_visible_children() {
+    for (width, height) in [(120, 28), (42, 23)] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        expand_computer_science(&mut workspace);
+        for _ in 0..3 {
+            press(&mut workspace, KeyCode::Down);
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let collapsed = find_label_after_draw(&workspace, &mut terminal, "▸☆ cs.CTM");
+        let buffer = terminal.backend().buffer();
+        let wrapped_name = find_label(buffer, "Mathematics");
+        assert!(wrapped_name.y > collapsed.y);
+        assert_eq!(buffer[(collapsed.x, wrapped_name.y)].symbol(), " ");
+
+        press(&mut workspace, KeyCode::Right);
+        press(&mut workspace, KeyCode::Down);
+        let expanded = find_label_after_draw(&workspace, &mut terminal, "▾☆ cs.CTM");
+        let buffer = terminal.backend().buffer();
+        let child = find_label(buffer, "☆ cs.CC");
+        assert_eq!(expanded.x, collapsed.x);
+        assert_eq!(find_label(buffer, "Mathematics").x, wrapped_name.x);
+        assert!(child.y > expanded.y + 1);
+        for y in expanded.y + 1..child.y {
+            assert_eq!(buffer[(expanded.x, y)].symbol(), "│");
+        }
+        assert_eq!(buffer[(expanded.x, child.y)].symbol(), "├");
+
+        let leaf_wrap = find_label(buffer, "Complexity");
+        assert!(leaf_wrap.y > child.y);
+        assert_eq!(buffer[(child.x - 1, leaf_wrap.y)].symbol(), " ");
+
+        filter_subjects(&mut workspace, "cs.CTM");
+        let parent = find_label_after_draw(&workspace, &mut terminal, "☆ cs.CTM");
+        let buffer = terminal.backend().buffer();
+        let name = find_label(buffer, "Mathematics");
+        assert!(name.y > parent.y);
+        assert_eq!(buffer[(parent.x - 1, name.y)].symbol(), " ");
+        assert!(!terminal.backend().to_string().contains("cs.CC"));
+
+        filter_subjects(&mut workspace, "cs.CC");
+        let parent = find_label_after_draw(&workspace, &mut terminal, "▾☆ cs.CTM");
+        let buffer = terminal.backend().buffer();
+        let child = find_label(buffer, "☆ cs.CC");
+        assert!(child.y > parent.y + 1);
+        for y in parent.y + 1..child.y {
+            assert_eq!(buffer[(parent.x, y)].symbol(), "│");
+        }
+        assert_eq!(buffer[(parent.x, child.y)].symbol(), "└");
+    }
+}
+
+#[test]
 fn a_parent_disclosure_and_star_are_separate_from_its_paper_query() {
     for (width, height) in [(141, 35), (58, 18)] {
         let mut workspace = Workspace::default();

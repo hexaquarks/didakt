@@ -664,7 +664,14 @@ impl<'a> SubjectGuides<'a> {
         }
 
         segments.reverse();
-        segments.concat()
+        let mut prefix = segments.concat();
+
+        // On wrapped nested rows, the empty disclosure cell lines up with the child guide.
+        if !title && tree.node(index).parent.is_some() && self.last_child.contains_key(&index) {
+            prefix.push('│');
+        }
+
+        prefix
     }
 }
 
