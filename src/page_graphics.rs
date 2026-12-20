@@ -185,6 +185,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn scroll(&mut self, position: ReadingPosition, rows: i32) -> ReadingPosition {
+        self.stop_following_selection();
         self.layout
             .as_mut()
             .map_or(position, |layout| layout.scroll(position, rows))
@@ -276,6 +277,7 @@ impl PageGraphics {
         position: ReadingPosition,
         increase: bool,
     ) -> ReadingPosition {
+        self.stop_following_selection();
         let Some(layout) = &self.layout else {
             return position;
         };
@@ -327,6 +329,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn pan(&mut self, page: usize, right: bool) {
+        self.stop_following_selection();
         if let Some(layout) = &mut self.layout {
             let columns = if right {
                 PAN_STEP_COLUMNS

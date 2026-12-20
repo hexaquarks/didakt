@@ -66,6 +66,7 @@ pub(super) struct Selection {
     next_copy: Option<String>,
     visible_pages: VecDeque<(usize, Region)>,
     actions: VecDeque<SelectionAction>,
+    follow_keyboard: bool,
     reveal: Option<(usize, Region)>,
 }
 
@@ -100,6 +101,10 @@ impl Request {
 }
 
 impl Selection {
+    fn take_reveal(&mut self) -> Option<(usize, Region)> {
+        self.reveal.take().filter(|_| self.follow_keyboard)
+    }
+
     pub(super) fn pending(&self) -> bool {
         self.job.is_some()
             || self.copy.is_some()
@@ -470,7 +475,7 @@ impl PageGraphics {
     ) -> Option<ReadingPosition> {
         self.apply_selection_actions();
 
-        if let Some((page, region)) = self.selection.reveal.take() {
+        if let Some((page, region)) = self.selection.take_reveal() {
             return Some(self.layout.as_mut()?.reveal(page, region));
         }
 
@@ -532,7 +537,14 @@ impl PageGraphics {
         self.apply_selection_actions();
     }
 
+    // A late extraction may still complete the range and a queued copy,
+    // but it must not move the reader after the user navigates elsewhere.
+    pub(crate) fn stop_following_selection(&mut self) {
+        self.selection.follow_keyboard = false;
+    }
+
     pub(crate) fn extend_selection(&mut self, key: KeyCode) {
+        self.selection.follow_keyboard = true;
         self.selection
             .actions
             .push_back(SelectionAction::Extend(key));
@@ -692,6 +704,30 @@ mod tests {
             Some("second selection")
         );
         assert!(graphics.selection.copy.unwrap().join().unwrap());
+    }
+
+    #[test]
+    fn manual_navigation_overrides_a_delayed_keyboard_reveal() {
+        let mut graphics = PageGraphics::default();
+        let anchor = Cursor { page: 2, index: 0 };
+        graphics.selection.pages.insert(1, page("A"));
+        graphics.selection.pages.insert(2, page("B"));
+        graphics.selection.range = Some((anchor, anchor));
+        graphics.selection.follow_keyboard = true;
+        graphics.selection.request = Some(Request::Extend {
+            anchor,
+            page: 1,
+            forward: false,
+            page_count: 3,
+        });
+
+        graphics.scroll(ReadingPosition::default(), 1);
+        graphics.selection.resolve(Path::new("unused"));
+        assert_eq!(graphics.selection.selected_text(), "A\nB");
+        assert!(graphics.selection.take_reveal().is_none());
+
+        graphics.extend_selection(KeyCode::Right);
+        assert!(graphics.selection.follow_keyboard);
     }
 
     #[test]

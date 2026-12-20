@@ -85,7 +85,7 @@ impl Reader {
     pub(in crate::workspace) fn search_key(
         &mut self,
         key: KeyEvent,
-        graphics: &PageGraphics,
+        graphics: &mut PageGraphics,
     ) -> bool {
         if let Some(field) = &mut self.search_field {
             match key.code {
@@ -125,6 +125,7 @@ impl Reader {
                 let Some(search) = search else {
                     return false;
                 };
+                graphics.stop_following_selection();
                 search.navigate(c == 'n' && key.modifiers.is_empty());
             }
             _ => return false,
