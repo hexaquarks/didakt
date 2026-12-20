@@ -1230,6 +1230,7 @@ impl PageGraphics {
     }
 
     pub fn shutdown(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.selection.finish_copy();
         self.clear();
         self.jobs.clear();
         self.flush(writer)

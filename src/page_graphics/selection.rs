@@ -371,6 +371,17 @@ impl Selection {
         }
     }
 
+    // Once the event loop stops polling, finish submitted writes in order.
+    pub(super) fn finish_copy(&mut self) {
+        if let Some(job) = self.copy.take() {
+            let _ = job.join();
+        }
+
+        if let Some(text) = self.next_copy.take() {
+            let _ = super::clipboard::write(&text);
+        }
+    }
+
     fn start_copy(&mut self, text: String) {
         self.copy = std::thread::Builder::new()
             .name("pdf-copy".into())

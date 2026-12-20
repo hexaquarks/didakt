@@ -536,7 +536,12 @@ def test_pdf_selection_copy_and_recovery(binary, profile):
         delay.touch()
         terminal.send(b"\r" + shift_right + b"\r")
         terminal.wait_frame(lambda frame: paste.exists() and paste.read_text() == "FIEL")
+
+        # Quit before the event loop can start the final queued write.
+        terminal.send(b"\r" + shift_right + b"\r")
         terminal.quit()
+
+    assert paste.read_text() == "FIELD"
 
 
 def test_zoom_pan_and_resume_use_the_same_physical_page(binary, profile):
