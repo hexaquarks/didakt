@@ -1396,11 +1396,13 @@ fn browse_search_boxes_switch_by_click_and_tab_without_applying_drafts() {
     let mut terminal = Terminal::new(TestBackend::new(136, 31)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let idle = terminal.backend().buffer().clone();
+    let browse = find_heading(&idle, "Browse", &["", "⚲"]);
     let filter = find_label(&idle, "Filter");
     let search = find_label(&idle, "Search");
 
     for field in [filter, search] {
-        assert_eq!(idle[(field.x - 2, field.y)].symbol(), "");
+        assert_eq!(idle[(field.x - 2, field.y)].symbol(), idle[browse].symbol());
+
         let border = Position::new(field.x, field.y - 1);
         assert_eq!(idle[border].symbol(), "─");
         assert!(send_mouse(&mut workspace, idle.area, border, LEFT_CLICK));
