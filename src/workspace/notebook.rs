@@ -51,6 +51,7 @@ const COMPACT_CONTROL_GAP: u16 = 1;
 
 #[derive(Default)]
 pub(super) struct Notebook {
+    pub(super) activity: super::activity::Recorder,
     library: Option<PathBuf>,
     document: Option<Document>,
     job: Option<Job>,
@@ -567,6 +568,12 @@ impl Notebook {
             ));
         }
 
+        self.activity.document(
+            super::activity::Target::Notebook(doc.target.id),
+            &doc.target.name,
+            doc.baseline.as_deref(),
+            &text,
+        );
         Ok(())
     }
 
@@ -607,8 +614,19 @@ impl Notebook {
             JobKind::Blocking
         };
 
+        let activity = self.activity.clone();
+        let target = doc.target.clone();
         self.start(kind, move || {
             let result = store::save(&path, baseline.as_deref(), &text);
+            if result.is_ok() {
+                activity.document(
+                    super::activity::Target::Notebook(target.id),
+                    &target.name,
+                    baseline.as_deref(),
+                    &text,
+                );
+            }
+
             Outcome::Saved { text, exit, result }
         });
     }
@@ -630,15 +648,25 @@ impl Notebook {
             .filter(|doc| doc.target.id == target.id && doc.dirty())
             .map(|doc| (doc.text(), doc.baseline.clone()));
 
+        let activity = self.activity.clone();
         self.start(JobKind::Blocking, move || {
+            let record = |before: Option<&str>, after: &str| {
+                activity.document(
+                    super::activity::Target::Notebook(target.id),
+                    &target.name,
+                    before,
+                    after,
+                );
+            };
             // Hold the shared project lock through the notebook write so Archive cannot race it.
-            let result = research.write_for_active_project(target.id, || {
+            let result = research.with_active_project(target.id, |_| {
                 let Some((text, baseline)) = &draft else {
-                    return store::append(&path, transfer, &markdown);
+                    return store::append_recording(&path, transfer, &markdown, record);
                 };
 
                 let appended = store::append_to_text(text, transfer, &markdown)?;
                 store::save(&path, baseline.as_deref(), &appended)?;
+                record(baseline.as_deref(), &appended);
                 Ok(appended)
             });
             let suffix = draft.and_then(|(text, _)| {

@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::discovery::Feed;
 use crate::taxonomy::{BrowseTree, Kind, Taxonomy, subscription_route};
+use crate::workspace::activity::{Action, Event, Recorder, Target};
 use crate::workspace::inbox::store::with_inbox_write_lock;
 
 const FAVORITES_FILE: &str = "discover-favorites.json";
@@ -150,6 +151,7 @@ impl Preferences {
 
 #[derive(Default)]
 pub(super) struct Favorites {
+    pub(super) activity: Recorder,
     preferences: Preferences,
     directory: Option<PathBuf>,
     pub(super) error: Option<&'static str>,
@@ -224,7 +226,7 @@ impl Favorites {
         let writer = match &mut self.writer {
             Some(writer) => writer,
             None => {
-                let Ok(writer) = Writer::start(directory.clone()) else {
+                let Ok(writer) = Writer::start(directory.clone(), self.activity.clone()) else {
                     self.error = Some("Cannot save favorites");
                     return;
                 };
@@ -282,7 +284,7 @@ impl Favorites {
 }
 
 impl Writer {
-    fn start(directory: PathBuf) -> io::Result<Self> {
+    fn start(directory: PathBuf, activity: Recorder) -> io::Result<Self> {
         let (requests, work) = mpsc::channel();
         let (completed, results) = mpsc::channel();
 
@@ -290,7 +292,7 @@ impl Writer {
             .name("subject-preferences".into())
             .spawn(move || {
                 while let Ok(Request::Save(edit)) = work.recv() {
-                    let result = save_preferences(&directory, edit.star, edit.enabled);
+                    let result = save_recording(&directory, edit.star, edit.enabled, &activity);
                     let _ = completed.send(result);
                 }
             })?;
@@ -346,7 +348,12 @@ fn read_preferences(directory: &Path) -> io::Result<Preferences> {
     Ok(preferences)
 }
 
+#[cfg(test)]
 fn save_preferences(directory: &Path, star: Star, enabled: bool) -> SaveResult {
+    save_recording(directory, star, enabled, &Recorder::default())
+}
+
+fn save_recording(directory: &Path, star: Star, enabled: bool, activity: &Recorder) -> SaveResult {
     with_inbox_write_lock(directory, || {
         let lock = File::options()
             .write(true)
@@ -355,21 +362,44 @@ fn save_preferences(directory: &Path, star: Star, enabled: bool) -> SaveResult {
             .open(directory.join(FAVORITES_LOCK))?;
         lock.try_lock()?;
 
-        let result = write_preferences(directory, star, enabled);
+        let result = write_preferences(directory, star, enabled, activity);
         // A child can briefly hold the descriptor after this operation finishes.
         let _ = lock.unlock();
         result
     })
 }
 
-fn write_preferences(directory: &Path, star: Star, enabled: bool) -> SaveResult {
+fn write_preferences(
+    directory: &Path,
+    star: Star,
+    enabled: bool,
+    activity: &Recorder,
+) -> SaveResult {
     let mut preferences = read_preferences(directory)?;
+    let changed = preferences.contains(star) != enabled;
     let changes = preferences.set(star, enabled);
 
     let mut staged = NamedTempFile::new_in(directory)?;
     serde_json::to_writer(staged.as_file_mut(), &preferences)?;
     staged.as_file().sync_all()?;
     staged.persist(directory.join(FAVORITES_FILE))?;
+
+    if changed && let Some(node) = BrowseTree::bundled().lookup(star.id) {
+        let action = if enabled {
+            Action::Starred
+        } else {
+            Action::Unstarred
+        };
+        let target = Target::Subject {
+            id: star.id.into(),
+            native: star.native_key.map(str::to_owned),
+        };
+        activity.record(Event::new(
+            action,
+            target,
+            node.scope_name(star.native_key.and_then(|key| node.native_route(key))),
+        ));
+    }
 
     Ok((preferences, changes))
 }
@@ -385,6 +415,28 @@ mod tests {
             id,
             native_key: None,
         }
+    }
+
+    #[test]
+    fn activity_records_only_persisted_favorite_changes() {
+        let library = tempfile::tempdir().unwrap();
+        let directory = library.path().join("workspace");
+        let history = crate::workspace::activity::Activity::new(library.path());
+
+        for enabled in [true, true, false] {
+            save_recording(&directory, star("d003"), enabled, &history.recorder).unwrap();
+        }
+
+        fs::write(directory.join(FAVORITES_FILE), "broken").unwrap();
+        assert!(save_recording(&directory, star("d003"), true, &history.recorder).is_err());
+        drop(history);
+
+        let bytes = fs::read(library.path().join("activity/events.json")).unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["action"], "Unstarred");
+        assert_eq!(rows[1]["action"], "Starred");
+        assert_eq!(rows[1]["target"]["Subject"]["id"], "d003");
     }
 
     #[test]

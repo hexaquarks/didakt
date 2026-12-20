@@ -5,6 +5,7 @@ use crate::projects::ProjectId;
 use super::{
     Focus, Workspace, discovery, library,
     notebook::Document as NotebookDocument,
+    notebook_capture::Target as NotebookTarget,
     notes::Notes,
     pdf_loads::LoadMode,
     reader::Reader,
@@ -12,6 +13,7 @@ use super::{
 };
 
 pub(super) enum ReaderOrigin {
+    Activity,
     AllNotes,
     Saved(library::Origin),
     ReadingQueue(PaperId),
@@ -53,6 +55,7 @@ pub(super) struct BrowseOrigin {
 }
 
 enum ReopenedReader {
+    Activity,
     AllNotes,
     ReadingQueue(PaperId),
     Inbox,
@@ -141,6 +144,10 @@ impl Workspace {
 
     pub(super) fn show_discovery(&mut self) {
         self.show_browse(Destination::Browse, BrowseEntry::Shortcut);
+    }
+
+    pub(super) fn show_subject_shortcut(&mut self, code: &'static str) {
+        self.show_browse(Destination::Followed(code), BrowseEntry::Shortcut);
     }
 
     pub(super) fn start_in_browse(&mut self) {
@@ -244,7 +251,15 @@ impl Workspace {
             self.notebook_origin = None;
         }
 
+        self.activity.project_origin = None;
+        self.activity.cancel_open();
         match destination {
+            Destination::Activity => {
+                self.show_activity();
+                if self.activity_screen() {
+                    self.activity.select_newest();
+                }
+            }
             Destination::AllNotes => self.show_all_notes(),
             Destination::Inbox => self.show_inbox(),
             Destination::ReadingQueue => {
@@ -324,6 +339,10 @@ impl Workspace {
                     visit.behind.destination = Destination::ProjectPapers(id);
                     (None, Some(ReopenedReader::ProjectPapers(id)))
                 }
+                Some(ReaderOrigin::Activity) if visit.entry == BrowseEntry::Shortcut => {
+                    visit.behind.destination = Destination::Activity;
+                    (None, Some(ReopenedReader::Activity))
+                }
                 Some(ReaderOrigin::AllNotes) if visit.entry == BrowseEntry::Shortcut => {
                     visit.behind.destination = Destination::AllNotes;
                     (None, Some(ReopenedReader::AllNotes))
@@ -400,6 +419,10 @@ impl Workspace {
                 self.restore_panes(PaneOrigin::saved_list());
                 self.dashboard.refresh();
             }
+            Some(ReaderOrigin::Activity) => {
+                self.destination = Destination::Activity;
+                self.focus_pane(Focus::Content);
+            }
             Some(ReaderOrigin::AllNotes) => {
                 self.destination = Destination::AllNotes;
                 self.focus_pane(Focus::Content);
@@ -415,6 +438,7 @@ impl Workspace {
             Some(ReaderOrigin::Browse(mut origin)) => {
                 self.reader_origin = origin.reopened_reader.take().map(|reader| match reader {
                     ReopenedReader::ReadingQueue(id) => ReaderOrigin::ReadingQueue(id),
+                    ReopenedReader::Activity => ReaderOrigin::Activity,
                     ReopenedReader::AllNotes => ReaderOrigin::AllNotes,
                     ReopenedReader::Inbox => ReaderOrigin::Inbox,
                     ReopenedReader::ProjectPapers(id) => ReaderOrigin::ProjectPapers(id),
@@ -440,6 +464,11 @@ impl Workspace {
         let Some(target) = self.notebook_target(id) else {
             return;
         };
+        self.open_notebook_target(target, remember_origin);
+    }
+
+    pub(super) fn open_notebook_target(&mut self, target: NotebookTarget, remember_origin: bool) {
+        let id = target.id;
         if !self.flush_notes_before_leaving() || !self.notebook.open(target) {
             return;
         }

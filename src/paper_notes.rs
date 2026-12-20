@@ -139,7 +139,7 @@ impl PaperNotes {
         Ok((notes, warnings))
     }
 
-    fn metadata(&self, id: &PaperId) -> io::Result<Option<Paper>> {
+    pub(crate) fn metadata(&self, id: &PaperId) -> io::Result<Option<Paper>> {
         let path = self.path(id)?.with_extension("json");
         if !path.try_exists()? {
             return Ok(None);

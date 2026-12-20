@@ -575,7 +575,8 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         (layout.paper, true)
     };
     let content = if framed { pane_content(pane) } else { pane };
-    let paper_list = saved || project_papers || workspace.notes_screen();
+    let paper_list =
+        saved || project_papers || workspace.notes_screen() || workspace.activity_screen();
     let min_body_rows = if saved && workspace.dashboard.scope_visible() {
         SAVED_SCOPE_ROWS
     } else {
@@ -593,7 +594,11 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         available.min(1)
     };
     let mut footer = PaneFooter::new(content.width, max_rows);
-    if workspace.notes_screen() {
+    if workspace.activity_screen() {
+        if workspace.activity.can_open() {
+            footer.open_shortcut("Open");
+        }
+    } else if workspace.notes_screen() {
         workspace.note_controls(&mut footer);
     } else if saved {
         saved_controls(workspace, &mut footer, content);

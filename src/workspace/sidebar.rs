@@ -49,6 +49,7 @@ pub(super) enum Destination {
     #[default]
     Saved,
     AllNotes,
+    Activity,
     ReadingQueue,
     Browse,
     Inbox,
@@ -159,6 +160,7 @@ impl Default for Entry {
 }
 
 struct SidebarIcons {
+    activity: &'static str,
     saved: &'static str,
     queue: &'static str,
     notes: &'static str,
@@ -171,6 +173,7 @@ struct SidebarIcons {
 impl SidebarIcons {
     // Ghostty bundles these monochrome symbols.
     const GHOSTTY: Self = Self {
+        activity: "",
         saved: "",
         notes: "",
         queue: "",
@@ -181,6 +184,7 @@ impl SidebarIcons {
     };
 
     const PORTABLE: Self = Self {
+        activity: "◷",
         saved: "⚑",
         notes: "▤",
         queue: "≡",
@@ -202,6 +206,7 @@ impl SidebarIcons {
         match destination {
             Destination::Saved => self.saved,
             Destination::AllNotes => self.notes,
+            Destination::Activity => self.activity,
             Destination::ReadingQueue => self.queue,
             Destination::Browse => self.browse,
             Destination::Inbox => self.inbox,
@@ -442,7 +447,11 @@ impl Sidebar {
         let following_rows = favorites.first().map_or(0, |&code| {
             Entry::Following.height() + Entry::Leaf(Destination::Followed(code)).height()
         });
-        let grouped_height = group_heading_rows + root_rows + manage_rows + following_rows;
+        let grouped_height = group_heading_rows
+            + root_rows
+            + manage_rows
+            + following_rows
+            + Entry::Leaf(Destination::Activity).height();
         // Keep the first project reachable before spending two rows on branding.
         let project_rows = self
             .active_projects
@@ -454,10 +463,28 @@ impl Sidebar {
 
         let show_sections = content.height >= grouped_height;
         let heading = |entry| section_heading(entry, show_sections);
+
+        // Preserve headings and avoid adding a scrollbar just for the gap.
+        let entry_rows = entries
+            .iter()
+            .map(|entry| usize::from(entry.height()))
+            .sum::<usize>();
+        let heading_rows = if show_sections { group_heading_rows } else { 0 };
+        let needed = entry_rows + usize::from(heading_rows);
+        let show_gap = content.height > TITLE_ROWS && needed != usize::from(content.height);
+
+        // The gap scrolls with Activity but stays outside its clickable bounds.
+        let leading_rows = |entry| {
+            if entry == Entry::Leaf(Destination::Activity) && show_gap {
+                GROUP_GAP
+            } else {
+                heading(entry).map_or(0, |(_, rows)| rows)
+            }
+        };
         let rows = ListRows::new(
             entries.iter().map(|&entry| {
                 let entry_rows = entry.height().min(content.height);
-                usize::from(entry_rows + heading(entry).map_or(0, |(_, rows)| rows))
+                usize::from(entry_rows + leading_rows(entry))
             }),
             content.height,
         )
@@ -468,7 +495,7 @@ impl Sidebar {
             let entry = entries[index];
             let (record_area, visible) = scroll.clip_record(&rows, body, window.start, index);
             let section = heading(entry);
-            let heading_rows = section.map_or(0, |(_, rows)| usize::from(rows));
+            let heading_rows = usize::from(leading_rows(entry));
             if let Some((label, rows)) = section {
                 let title_line = usize::from(rows - GROUP_HEADING_ROWS);
                 if visible.contains(&title_line) {
@@ -580,6 +607,7 @@ impl Sidebar {
             }
         }
 
+        entries.push(Entry::Leaf(Destination::Activity));
         entries
     }
 
@@ -605,9 +633,11 @@ impl Sidebar {
 impl Entry {
     fn height(self) -> u16 {
         match self {
-            Self::Leaf(Destination::ProjectPapers(_) | Destination::ProjectNotebook(_)) => {
-                TITLE_ROWS
-            }
+            Self::Leaf(
+                Destination::Activity
+                | Destination::ProjectPapers(_)
+                | Destination::ProjectNotebook(_),
+            ) => TITLE_ROWS,
             _ => STANDARD_ENTRY_ROWS,
         }
     }
@@ -675,6 +705,13 @@ impl Entry {
                 sidebar.icons.destination(Destination::ReadingQueue),
                 super::queue::TITLE,
                 Some(&format!("{} to read", counts.up_next)),
+                secondary,
+            ),
+            Self::Leaf(Destination::Activity) => destination_lines(
+                width,
+                sidebar.icons.destination(Destination::Activity),
+                "Activity",
+                None,
                 secondary,
             ),
             Self::Leaf(Destination::AllNotes) => destination_lines(
@@ -1009,6 +1046,39 @@ mod tests {
     }
 
     #[test]
+    fn activity_gap_skips_pointer_and_keyboard_navigation() {
+        let check_gap = |sidebar: &mut Sidebar, previous: Entry| {
+            let activity = Entry::Leaf(Destination::Activity);
+            sidebar.selected = previous;
+            draw(sidebar, 30, 32, &[]);
+
+            let gap = bounds(sidebar, previous).bottom();
+            let row = bounds(sidebar, activity);
+            assert_eq!(row.y, gap + 1);
+            assert!(sidebar.click(Position::new(row.x, gap), &[]).is_none());
+
+            sidebar.handle_key(KeyCode::Down, &[]);
+            assert!(sidebar.selected == activity);
+            sidebar.handle_key(KeyCode::Up, &[]);
+            assert!(sidebar.selected == previous);
+        };
+
+        let mut sidebar = Sidebar::default();
+        check_gap(&mut sidebar, Entry::Leaf(Destination::ManageProjects));
+
+        let mut projects = Projects::default();
+        let project = projects.create("Spectra").unwrap();
+        sidebar.update_projects(&projects);
+        check_gap(&mut sidebar, Entry::Project(project));
+
+        sidebar.expanded_projects.insert(project);
+        check_gap(
+            &mut sidebar,
+            Entry::Leaf(Destination::ProjectNotebook(project)),
+        );
+    }
+
+    #[test]
     fn compact_destinations_use_one_row_and_manage_projects_counts_visible_projects() {
         let mut projects = Projects::default();
         let project = projects.create("Observational data").unwrap();
@@ -1108,6 +1178,7 @@ mod tests {
     fn both_terminal_icon_sets_use_one_cell_per_glyph() {
         for icons in [SidebarIcons::GHOSTTY, SidebarIcons::PORTABLE] {
             for glyph in [
+                icons.activity,
                 icons.saved,
                 icons.notes,
                 icons.queue,
@@ -1254,7 +1325,9 @@ mod tests {
         assert!(sidebar.following_open);
 
         let buffer = draw(&sidebar, 24, 28, FAVORITES);
-        assert_eq!(buffer[expander].symbol(), "▾");
+        // Opening the group can introduce a scrollbar and move the disclosure.
+        let expanded = bounds(&sidebar, Entry::Following);
+        assert_eq!(buffer[(expanded.right() - 1, expanded.y)].symbol(), "▾");
 
         let subtitle = Position::new(title.x, title.y + 1);
         assert!(sidebar.click(subtitle, FAVORITES).is_none());

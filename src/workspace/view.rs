@@ -406,7 +406,14 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
     let inner = pane_content(layout.content_pane(area));
     let allow_hover = !workspace.overlay_open();
     let hover = workspace.hover.borrow();
-    if workspace.notes_screen() {
+    if workspace.activity_screen() {
+        workspace.dashboard.hide();
+        workspace.activity.draw(
+            frame,
+            paper_list_content(area, inner),
+            focused && allow_hover,
+        );
+    } else if workspace.notes_screen() {
         workspace.dashboard.hide();
         workspace.draw_notes(
             frame,
