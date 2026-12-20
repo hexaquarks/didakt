@@ -1396,6 +1396,8 @@ struct FeedControls {
 
 impl FeedControls {
     fn new(discovery: &Discovery, sort_key_available: bool, width: u16) -> Self {
+        const SORT_KEY: &str = "s";
+
         // Size all three slots even when Trending is hidden so the other controls stay put.
         let spacing = ControlSpacing::for_width(width);
 
@@ -1436,20 +1438,27 @@ impl FeedControls {
         let share = available / labels.len();
         let mut button = |key: &str, label: &str, active: bool, reserved: usize| {
             let limit = available.saturating_sub(reserved);
-            let line = spacing.control(key, label, active, limit);
+            let mut line = spacing.control(key, label, active, limit);
             available = available.saturating_sub(line.width());
+
+            // Preserve label positions and click targets while an edit consumes shortcuts.
+            let hide_key = discovery.input.is_some() || (key == SORT_KEY && !sort_key_available);
+            if hide_key && !matches!(spacing, ControlSpacing::LabelsOnly) {
+                let keycap = &mut line.spans[0];
+                *keycap = Span::raw(" ".repeat(keycap.width()));
+            }
+
             line
         };
 
         let trend_space = share.min(trending.len());
-        let mut sort = button("s", sort, sort_active, share.min(date.len()) + trend_space);
-        if !sort_key_available && !matches!(spacing, ControlSpacing::LabelsOnly) {
-            let key = &mut sort.spans[0];
-            *key = Span::raw(" ".repeat(key.width()));
-        }
-
         Self {
-            sort,
+            sort: button(
+                SORT_KEY,
+                sort,
+                sort_active,
+                share.min(date.len()) + trend_space,
+            ),
             date: button("d", date, date_active, trend_space),
             trending: discovery
                 .supports_trending()

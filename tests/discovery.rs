@@ -5401,6 +5401,44 @@ fn arxiv_newest_is_passive_until_sort_can_change_the_results() {
 }
 
 #[test]
+fn search_edits_hide_feed_shortcuts_without_moving_the_controls() {
+    for width in [141, 58] {
+        let mut workspace = Workspace::default();
+        browse_galaxies(&mut workspace);
+        press(&mut workspace, KeyCode::Char('/'));
+        type_text(&mut workspace, "spiral");
+        press(&mut workspace, KeyCode::Enter);
+        workspace.take_discovery_update().unwrap();
+
+        let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+        let labels = ["Best match", "Any date", "Trending"];
+        let shortcuts = ["s Best match", "d Any date", "t Trending"];
+        let positions = labels.map(|label| find_label_after_draw(&workspace, &mut terminal, label));
+        let before = screen_text(&terminal.backend().to_string());
+        for shortcut in shortcuts {
+            assert!(before.contains(shortcut), "{before}");
+        }
+
+        press(&mut workspace, KeyCode::Char('/'));
+        type_text(&mut workspace, "sdt");
+        let editing = labels.map(|label| find_label_after_draw(&workspace, &mut terminal, label));
+        assert_eq!(editing, positions);
+
+        let draft = screen_text(&terminal.backend().to_string());
+        assert!(draft.contains("spiralsdt"), "{draft}");
+        for shortcut in shortcuts {
+            assert!(!draft.contains(shortcut), "{draft}");
+        }
+
+        press(&mut workspace, KeyCode::Esc);
+        let restored = screen_text(&render(&workspace, width, 30));
+        for shortcut in shortcuts {
+            assert!(restored.contains(shortcut), "{restored}");
+        }
+    }
+}
+
+#[test]
 fn sort_keycap_matches_which_action_the_key_performs() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
