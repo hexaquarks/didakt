@@ -439,18 +439,34 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
         }
     } else if let Some(reader) = &workspace.reader {
         workspace.dashboard.hide();
+        let full = pane_content(area);
+        if reader.document().is_some() {
+            reader
+                .pages
+                .borrow_mut()
+                .layout(full, workspace.pane_sizes.pages_visible);
+        } else {
+            reader.pages.replace(Default::default());
+        }
+
+        let pdf = workspace.pdf_content(full);
+        let reader_area = Rect {
+            height: inner.height,
+            ..pdf
+        };
         let presentation = ReaderPresentation {
             focused: focused && !workspace.overlay_open(),
             stacked_above_chat: !layout.chat.is_empty() && area.bottom() == layout.chat.y,
         };
-        reader.draw(
+        let page_top = reader.draw(
             frame,
-            inner,
+            reader_area,
             presentation,
             &workspace.dashboard,
             &mut workspace.graphics.borrow_mut(),
             &workspace.pdf_loading,
         );
+        workspace.draw_pages(frame, reader, page_top);
         if allow_hover {
             reader.hover_actions(frame, &hover);
         }

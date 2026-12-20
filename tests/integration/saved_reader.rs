@@ -1221,11 +1221,11 @@ fn dashboard_reopens_the_saved_version_offline_with_page_and_scroll_position() {
     assert!(narrow.contains("1/3  100% Bookmarked"), "{narrow}");
 
     let version = first.id.to_string();
-    let compact = render_at(&workspace, 42, 12);
+    let compact = render_at(&workspace, 68, 12);
     let metadata = format!("1/3  100%  {version} {marker}");
     assert!(compact.contains(&metadata), "{compact}");
 
-    let version_before_icon = (25..=54).any(|width| {
+    let version_before_icon = (40..=69).any(|width| {
         let tight = render_at(&workspace, width, 12);
         let roomier = render_at(&workspace, width + 1, 12);
 
@@ -1427,7 +1427,7 @@ fn compact_reader_keeps_page_controls_and_can_return_to_dashboard() {
     press(&mut workspace, KeyCode::Right);
     wait_for_screen(&mut workspace, "Page 2 / 3");
     let compact = render_at(&workspace, 40, 12);
-    assert!(compact.contains("Page 2 / 3"));
+    assert!(compact.contains("2/3  100%"));
     assert!(!compact.contains("extractable text"));
     assert!(compact.contains("Bookmark"), "{compact}");
 

@@ -954,10 +954,10 @@ fn project_add_from_unsaved_reader_keeps_the_resume_page() {
     let paper = app.cached_unsaved_paper("Unsaved reader");
     app.wait("Budget Study");
     app.workspace.open(paper.clone());
-    app.wait("Page 1 / 9");
+    app.wait("1/9  100%");
     for page in 2..=9 {
         app.press(KeyCode::Right);
-        app.wait(&format!("Page {page} / 9"));
+        app.wait(&format!("{page}/9  100%"));
     }
 
     app.actions();
@@ -1035,7 +1035,7 @@ fn failed_project_write_reports_when_the_source_was_saved_and_allows_retry() {
     let paper = app.cached_unsaved_paper("Unsaved reader");
     app.wait("Agent evaluations");
     app.workspace.open(paper.clone());
-    app.wait("Page 1 / 9");
+    app.wait("1/9  100%");
 
     app.actions();
     app.click("Bookmark & add to project", 0);

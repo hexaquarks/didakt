@@ -48,6 +48,7 @@ impl Workspace {
         if previous == Focus::Content
             && let Some(reader) = &mut self.reader
         {
+            reader.pages.get_mut().focused = false;
             reader.cancel_search_field();
         }
 
@@ -201,7 +202,10 @@ impl Workspace {
 
     pub(super) fn reset_pane_sizes(&mut self) {
         self.discovery.subject_width = None;
-        self.pane_sizes = PaneSizes::default();
+        self.pane_sizes = PaneSizes {
+            pages_visible: self.pane_sizes.pages_visible,
+            ..PaneSizes::default()
+        };
         self.dashboard.remember_pane_sizes(self.pane_sizes);
     }
 

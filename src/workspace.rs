@@ -842,6 +842,10 @@ impl Workspace {
                     }
                     self.checkpoint_chat(&id);
                 }
+                Some(reader::Action::RetryGraphics) => {
+                    self.graphics.get_mut().retry();
+                    self.dashboard.thumbnails.get_mut().retry_pages();
+                }
                 Some(reader::Action::Retry) => {
                     if let Some(loads) = &mut self.pdf_loads {
                         loads.request(&reader.paper, LoadMode::Retry);
