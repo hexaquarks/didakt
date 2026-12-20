@@ -25,7 +25,7 @@ const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const GRAPHICS_POLL_INTERVAL: Duration = Duration::from_millis(8);
 const ASSISTANT_REPLY_POLL_INTERVAL: Duration = Duration::from_millis(16);
 const MAX_MOUSE_MOVE_BATCH: usize = 32;
-// Allow a whole trackpad swipe and reversal in one frame when routing is cheap.
+// Resolve the destination of a swipe and any queued reversal together.
 const MAX_WHEEL_BATCH: usize = 512;
 const WHEEL_BATCH_BUDGET: Duration = Duration::from_millis(4);
 const READER_BURST_GAP: Duration = Duration::from_millis(1);
@@ -157,6 +157,14 @@ fn run_events(
         {
             let screen = terminal.get_frame().area();
             redraw |= wheel.scroll_batch(workspace, screen, mouse, &mut pending_event)?;
+            continue;
+        }
+
+        if !matches!(input, Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved)
+            && workspace.finish_reader_scroll()
+        {
+            pending_event = Some(input);
+            redraw = true;
             continue;
         }
 
@@ -301,6 +309,7 @@ impl WheelSpeed {
                 Event::Mouse(next) if shares_wheel_frame(next) => next,
                 next => {
                     // Refresh hit targets before processing a click, drag or other input.
+                    redraw |= workspace.finish_reader_scroll();
                     *pending = Some(next);
                     break;
                 }

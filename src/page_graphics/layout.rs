@@ -418,6 +418,43 @@ impl DocumentLayout {
         self.left_fraction = f64::from(self.left_column(page)) / f64::from(page.size.width);
     }
 
+    // Interpolate in document rows so page breaks and different page heights
+    // follow the same path as single wheel ticks without changing the reflow anchor.
+    pub(super) fn scroll_frame(
+        &self,
+        from: ReadingPosition,
+        target: ReadingPosition,
+        progress_ms: u64,
+    ) -> ReadingPosition {
+        let start = self.content_offset(from);
+        let end = self.content_offset(target);
+        let distance = start.abs_diff(end);
+
+        // In direct Ghostty a fading swipe can still deliver several rows together.
+        // At 8 ms per row they often appear in one refresh, followed by a pause.
+        // Spread the last few rows across frames. The first row still moves immediately.
+        // Compare timed, tapering swipes separately through tmux, where we observed
+        // longer stalls even with the same reader and PDF.
+        const MIN_WHEEL_DURATION_MS: u64 = 64;
+        let duration_ms = (distance * super::WHEEL_ROW_MS).clamp(
+            MIN_WHEEL_DURATION_MS,
+            super::MAX_WHEEL_DURATION.as_millis() as u64,
+        );
+
+        let moved = (distance * progress_ms).div_ceil(duration_ms);
+        if moved >= distance {
+            return target;
+        }
+
+        let offset = if start < end {
+            start + moved
+        } else {
+            start - moved
+        };
+
+        self.position_at(offset, |page| page.content_top)
+    }
+
     fn content_offset(&self, position: ReadingPosition) -> u64 {
         let page_index = position.page.clamp(1, self.pages.len()) - 1;
         let page = &self.pages[page_index];

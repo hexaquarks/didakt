@@ -1096,6 +1096,37 @@ impl Drop for TmuxPassthrough {
 }
 
 #[cfg(test)]
+impl TmuxGraphicsClient {
+    pub(super) fn disconnected(socket: &std::path::Path) -> Self {
+        Self {
+            pane: TmuxPane {
+                socket: socket.to_string_lossy().into_owned(),
+                id: "%0".into(),
+            },
+            pid: std::process::id(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl PreparedPage {
+    pub(super) fn simulate_pending_transfer(&mut self) {
+        let Self::Kitty {
+            recovery: Some(recovery),
+            uploaded,
+            ..
+        } = self
+        else {
+            panic!("expected a recoverable tmux upload");
+        };
+
+        *uploaded = true;
+        recovery.watch_transfer("pending upload", 0);
+        recovery.pending.as_mut().unwrap().check_at = Instant::now();
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use image::{Rgb, RgbImage};
 

@@ -632,6 +632,36 @@ def test_native_seam_contains_both_image_only_pages(binary, profile):
         terminal.quit()
 
 
+def test_reader_swipe_draws_intermediate_rows_in_both_directions(binary, profile):
+    create_profile(profile, source="continuous-pages.pdf")
+    with launch(binary, profile) as terminal:
+        terminal.image()
+        distance = 36
+
+        def swipe(report, target):
+            # A single PTY read can contain several complete frames.
+            intermediate = False
+
+            def reached_target(frame):
+                nonlocal intermediate
+                if not viewport_frame(frame):
+                    return False
+
+                if starts_at_row(frame, target):
+                    return True
+
+                intermediate |= any(starts_at_row(frame, row) for row in range(1, distance))
+                return False
+
+            terminal.send(report * distance)
+            terminal.wait_frame(reached_target)
+            assert intermediate, "A large trackpad swipe jumped straight to its destination"
+
+        swipe(WHEEL_DOWN_PAPER, distance)
+        swipe(WHEEL_UP_PAPER, 0)
+        terminal.quit()
+
+
 def test_queued_wheel_reports_do_not_gain_speed_while_draining(binary, profile):
     record = create_profile(profile, source="continuous-pages.pdf")
     with launch(binary, profile) as terminal:
@@ -1144,6 +1174,43 @@ def test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded(binary, 
         assert_default_tmux_global_option(base)
 
 
+def test_ghostty_tmux_stages_the_next_page_before_the_first_scroll(binary, profile):
+    steps = 4
+    start = SEAM_ROW - steps
+    record = create_profile(profile, source="continuous-pages.pdf", scroll_row=start)
+    _, shim = tmux_discard_counter(profile)
+
+    def reader_uploads(data):
+        # The off-screen transfer has no synchronized frame terminator.
+        return [
+            (header, pixels)
+            for header, pixels in graphics(data, frame_end=b"")
+            if int(header[b"c"]) >= MIN_READER_COLUMNS
+        ]
+
+    with ghostty_tmux_session(binary, profile, extra_path=shim) as (terminal, _, _):
+        terminal.send(b"\r")
+        terminal.wait(PROBE)
+        terminal.send(KITTY_REPLY)
+        terminal.wait(lambda data: b"Saved papers" in data and FRAME_END in data)
+
+        terminal.send(FOCUS_PDF + b"\r")
+        opening = terminal.wait(lambda data: len(reader_uploads(data)) >= 2)
+        visible, staged = reader_uploads(opening)[:2]
+        assert visible[1] != staged[1]
+        assert json.loads(record.read_text())["position"]["pdf_scroll_row"] == start
+
+        terminal.send(DOWN * steps)
+        crossing = terminal.wait(kitty_row(0))
+        assert not reader_uploads(crossing)
+
+        terminal.send(UP * steps)
+        terminal.wait(kitty_row(start))
+        terminal.send(b"q")
+        terminal.wait(b"DIDAKT_EXIT=0")
+        assert json.loads(record.read_text())["position"]["pdf_scroll_row"] == start
+
+
 def test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles(binary, profile):
     scroll_steps = 15
     record = create_profile(profile, source="continuous-pages.pdf", scroll_row=SEAM_ROW - scroll_steps)
@@ -1375,6 +1442,7 @@ if __name__ == "__main__":
         ghostty_tmux_tests = (
             test_ghostty_tmux_forwards_the_direct_page_raster,
             test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded,
+            test_ghostty_tmux_stages_the_next_page_before_the_first_scroll,
             test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles,
             test_ghostty_tmux_replays_a_retained_page_after_a_failed_turn,
             test_ghostty_tmux_interrupt_restores_pane_inheritance,
@@ -1397,6 +1465,7 @@ if __name__ == "__main__":
             test_wheel_advances_and_reverses_the_original_page,
             test_rapid_reader_ticks_move_one_row_each_even_with_pointer_drift,
             test_reader_wheel_chain_clamps_at_the_top_before_reversing,
+            test_reader_swipe_draws_intermediate_rows_in_both_directions,
             test_queued_wheel_reports_do_not_gain_speed_while_draining,
             test_wheel_burst_reverses_across_the_seam_before_the_next_key,
             test_model_picker_dims_both_pages_at_the_seam,

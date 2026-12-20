@@ -291,6 +291,27 @@ fn nested_browse_back_restores_the_same_zoomed_pdf_pixels() {
 }
 
 #[test]
+fn finishing_a_reader_swipe_keeps_the_full_wheel_distance_for_the_next_input() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    let pane = workspace.reader_pane.get();
+    let point = Position::new(pane.x + pane.width / 2, pane.y + pane.height / 2);
+    for _ in 0..3 {
+        mouse(
+            &mut workspace,
+            point,
+            MouseEventKind::ScrollDown,
+            KeyModifiers::NONE,
+        );
+    }
+
+    assert!(workspace.finish_reader_scroll());
+    assert!(!workspace.finish_reader_scroll());
+    assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 3);
+}
+
+#[test]
 fn wheel_pans_the_zoomed_pdf_in_both_directions() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);

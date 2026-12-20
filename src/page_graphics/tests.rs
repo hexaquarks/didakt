@@ -102,6 +102,34 @@ fn failed_or_cancelled_render_cannot_return_another_pages_pixels() {
 }
 
 #[test]
+fn fading_wheel_bursts_show_each_row_across_a_page_break() {
+    let pdf = load_fixture();
+    let mut layout = DocumentLayout::new(
+        VIEWPORT.as_size(),
+        FontSize::new(10, 20),
+        pdf.document.dimensions(),
+        Zoom::default(),
+        false,
+    );
+
+    let start = layout.scroll(ReadingPosition::default(), 12);
+    let first = layout.scroll(start, 1);
+    let second = layout.scroll(start, 2);
+    let end = layout.scroll(start, 3);
+    assert_ne!(start.page, end.page);
+
+    let tick = super::WHEEL_ROW_MS;
+    assert_eq!(layout.scroll_frame(start, first, tick), first);
+    assert_eq!(layout.scroll_frame(start, end, tick), first);
+    assert_eq!(layout.scroll_frame(start, end, 24), second);
+    assert_eq!(layout.scroll_frame(start, end, 48), end);
+
+    assert_eq!(layout.scroll_frame(end, start, tick), second);
+    assert_eq!(layout.scroll_frame(end, start, 24), first);
+    assert_eq!(layout.scroll_frame(end, start, 48), start);
+}
+
+#[test]
 fn scroll_keeps_source_position_on_resize_and_reverses_across_the_seam() {
     let pdf = load_fixture();
     let cell = FontSize::new(10, 20);
@@ -837,6 +865,100 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
         graphics.prepared.peek(&original).unwrap().uploaded_id(),
         image
     );
+}
+
+#[test]
+fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+
+    // A missing private socket models a viewer disconnect during the discard check.
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("viewer.sock");
+    backend.tmux = true;
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let neighbor = layout.key(2).unwrap();
+    let approaching = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 4,
+        ..home
+    });
+    let crossing = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 11,
+        ..home
+    });
+
+    graphics.stage_approaching_page(&approaching);
+    let upload = graphics.staged_upload.as_ref().unwrap();
+    assert_eq!(upload.key, neighbor);
+    assert!(!upload.required);
+    let deadline = upload.start_at;
+
+    graphics.stage_approaching_page(&approaching);
+    assert_eq!(graphics.staged_upload.as_ref().unwrap().start_at, deadline);
+
+    graphics.prefetch_previous = true;
+    graphics.stage_approaching_page(&approaching);
+    assert!(graphics.staged_upload.is_none());
+
+    graphics.prefetch_previous = false;
+    graphics.stage_approaching_page(&approaching);
+    graphics.staged_upload.as_mut().unwrap().start_at = Instant::now();
+    graphics
+        .prepared
+        .peek_mut(&neighbor)
+        .unwrap()
+        .simulate_pending_transfer();
+
+    graphics.prefetch_previous = true;
+    graphics.stage_approaching_page(&approaching);
+    assert!(graphics.staged_upload.is_some());
+    assert!(graphics.recover_uploads(&mut Vec::new()).unwrap());
+    assert_eq!(graphics.failed_prefetch, Some(neighbor));
+    assert!(!graphics.failed.contains(&neighbor));
+
+    // Rebuilding the page must wait for real demand before sending it again.
+    graphics.prefetch_previous = false;
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    graphics.stage_approaching_page(&approaching);
+    assert!(graphics.staged_upload.is_none());
+
+    assert!(!graphics.can_present(&crossing));
+    let retry = graphics.staged_upload.as_ref().unwrap();
+    assert_eq!(retry.key, neighbor);
+    assert!(retry.required);
+}
+
+#[test]
+fn wheel_animation_requires_a_matching_visible_start_and_destination() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    let target = ReadingPosition {
+        pdf_scroll_row: 5,
+        ..home
+    };
+
+    graphics.animate_wheel(home, target);
+    assert!(!graphics.finish_wheel_scroll());
+
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    graphics.animate_wheel(target, home);
+    assert!(!graphics.finish_wheel_scroll());
+
+    graphics.animate_wheel(home, target);
+    let jump = ReadingPosition { page: 2, ..home };
+    assert_eq!(graphics.wheel_frame(jump), jump);
+    assert!(!graphics.finish_wheel_scroll());
 }
 
 #[test]
