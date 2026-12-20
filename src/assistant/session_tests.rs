@@ -838,6 +838,57 @@ fn transcript_reaches_the_composer_without_coaching_rows() {
 }
 
 #[test]
+fn sent_questions_and_the_composer_share_an_aligned_accent_chevron() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["A telescope detected photons.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('Q'),
+        KeyModifiers::SHIFT,
+    );
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    request
+        .reply
+        .send(Ok(supported("Ten photons.", 1)))
+        .unwrap();
+    finish(&mut assistant);
+    assistant.paste_into_draft("Draft");
+
+    for (width, height) in [(22, 12), (68, 24)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let markers: Vec<_> = buffer
+            .content
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.symbol() == "›")
+            .collect();
+        assert_eq!(markers.len(), 2);
+
+        let columns = usize::from(width);
+        assert_eq!(markers[0].0 % columns, markers[1].0 % columns);
+        for ((index, cell), initial) in markers.into_iter().zip(["Q", "D"]) {
+            assert_eq!(cell.fg, crate::theme::FOCUS);
+            assert_eq!(buffer.content[index + 1].symbol(), " ");
+            assert_eq!(buffer.content[index + 2].symbol(), initial);
+        }
+    }
+}
+
+#[test]
 fn long_draft_moves_by_wrapped_rows_and_keeps_its_column_across_short_lines() {
     let (mut assistant, _) = fake_assistant();
     let id = version(1);
@@ -895,7 +946,7 @@ fn prompt_padding_and_trailing_cells_use_texos_prompt_background() {
     let prompt_cell = buffer
         .content
         .iter()
-        .position(|cell| cell.symbol() == ">")
+        .position(|cell| cell.symbol() == "›")
         .unwrap();
     let prompt_row = prompt_cell / usize::from(buffer.area.width);
     let final_column = buffer.area.right() - crate::theme::PANEL_PADDING - 1;
@@ -1051,8 +1102,7 @@ fn a_submitted_question_appears_in_history_and_cancel_restores_the_draft() {
         .unwrap();
 
     let pending = terminal.backend().to_string();
-    assert!(pending.contains("> q"));
-    assert!(!pending.contains("› q"));
+    assert_eq!(pending.matches("› q").count(), 1);
     assert!(pending.contains("Waiting for Codex 0s  1 excerpt"));
 
     let activity = assistant.pending_reply().unwrap();

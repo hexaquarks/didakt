@@ -520,11 +520,13 @@ fn prompt_rows(question: &str, width: usize, compact: bool) -> Vec<Line<'static>
 
     let question = display_question_text(question);
     let wrapped = wrap_text(&question, width, &[], &[]);
-    rows.extend(with_marker(
-        wrapped,
-        Span::styled(" > ", theme::muted()),
-        prompt_style,
-    ));
+    let marker = if compact {
+        Span::styled(composer::PROMPT, theme::focus_rail(true))
+    } else {
+        Span::styled(format!(" {}", composer::PROMPT), theme::focus_rail(true))
+    };
+
+    rows.extend(with_marker(wrapped, marker, prompt_style));
 
     if !compact {
         rows.push(Line::styled("", prompt_style));
@@ -542,7 +544,7 @@ fn with_marker<'a>(
         let marker = if index == 0 {
             first_marker.clone()
         } else {
-            Span::raw(CONTINUATION)
+            Span::raw(&CONTINUATION[..first_marker.width()])
         };
         line.spans.insert(0, marker);
         line.style(style)
