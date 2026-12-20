@@ -494,9 +494,6 @@ impl Assistant {
                     cited_pages,
                 };
                 conversation.turns.push(turn.clone());
-                if !pending.scrolled {
-                    conversation.scroll.set(None);
-                }
 
                 if pending.kind == RequestKind::Question {
                     conversation.clear_draft();
@@ -562,19 +559,16 @@ impl Assistant {
     }
 
     pub(super) fn set_chat_scroll(&mut self, offset: usize) {
-        if let Some(pending) = &mut self.pending {
-            pending.scrolled = true;
-        }
-
         if let Some(conversation) = self.conversation() {
-            conversation.scroll.set(Some(offset));
+            conversation.manual_scroll.set(true);
+            conversation.scroll.set(offset);
         }
     }
 
     pub(crate) fn scroll_chat(&mut self, down: bool) {
         self.clear_citation_focus();
         if let Some(conversation) = self.conversation() {
-            let offset = conversation.scroll.get().unwrap_or_default();
+            let offset = conversation.scroll.get();
             let offset = if down {
                 offset
                     .saturating_add(1)
@@ -637,7 +631,7 @@ impl Assistant {
         let conversation = self.conversation_mut().expect("request has a conversation");
 
         match result {
-            Ok(()) => conversation.scroll.set(None),
+            Ok(()) => conversation.manual_scroll.set(false),
             Err(error) => {
                 conversation.notice = Some(Notice::Failed(error));
                 self.reply_updates.push(ReplyUpdate::Failed {
@@ -674,7 +668,6 @@ impl Assistant {
             question,
             supplied_page_count,
             reply,
-            scrolled: false,
         });
 
         Ok(())
@@ -782,7 +775,8 @@ pub(super) struct Conversation {
     preferred_column: Option<u16>,
     pub caret: usize,
     pub draft_top_row: Cell<usize>,
-    pub scroll: Cell<Option<usize>>,
+    pub manual_scroll: Cell<bool>,
+    pub scroll: Cell<usize>,
     pub scroll_limit: Cell<usize>,
     turns: Vec<Turn>,
     history_start: usize,
@@ -835,7 +829,6 @@ pub(super) struct PendingReply {
     question: String,
     pub(super) supplied_page_count: usize,
     pub(super) reply: AnswerJob,
-    scrolled: bool,
 }
 
 type RenderedAnswer = (String, Vec<usize>);

@@ -310,6 +310,56 @@ fn a_pending_delta_renders_before_completion_and_disappears_on_switch() {
 }
 
 #[test]
+fn long_questions_show_the_start_of_the_stream_and_the_completed_answer() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    for (width, height) in [(56, 15), (46, 28)] {
+        let (mut assistant, requests) = fake_assistant();
+        let id = version(1);
+        let pages = ["A telescope detected photons.".to_owned()];
+        let paper = evidence(&id, &pages, 1);
+        assistant.select_paper(Some(&id));
+
+        let question = format!(
+            "{}What did they detect?",
+            "Observation Δ café 水\n".repeat(70)
+        );
+        assistant.paste_into_draft(&question);
+        key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+        let held = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut draw = |assistant: &Assistant| {
+            terminal
+                .draw(|frame| {
+                    assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+                })
+                .unwrap();
+            terminal.backend().to_string()
+        };
+        assert!(draw(&assistant).contains("Waiting"));
+
+        let answer = format!("Ten photons.\n\n{}", "Detail.\n\n".repeat(30));
+        let raw = serde_json::json!({
+            "passages": [{"text": &answer, "pages": [1]}],
+            "evidence_limit": ""
+        });
+        held.progress.unwrap().push(&raw.to_string()).unwrap();
+        assert!(assistant.poll());
+        let streaming = draw(&assistant);
+
+        held.reply.send(Ok(supported(&answer, 1))).unwrap();
+        finish(&mut assistant);
+        let complete = draw(&assistant);
+
+        for screen in [complete, streaming] {
+            assert!(screen.contains("Ten photons."), "{screen}");
+            assert!(screen.contains("What did they detect?"), "{screen}");
+        }
+    }
+}
+
+#[test]
 fn finalizing_a_stream_preserves_the_readers_scroll_position() {
     use ratatui::{Terminal, backend::TestBackend, style::Color};
 
@@ -332,20 +382,25 @@ fn finalizing_a_stream_preserves_the_readers_scroll_position() {
         serde_json::json!({"passages": [{"text": &answer, "pages": [1]}], "evidence_limit": ""});
     held.progress.unwrap().push(&raw.to_string()).unwrap();
     assert!(assistant.poll());
-    terminal
-        .draw(|frame| {
-            assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
-        })
-        .unwrap();
+
+    let mut draw = |assistant: &Assistant| {
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+    };
+    draw(&assistant);
 
     for _ in 0..3 {
         key(&mut assistant, paper, KeyCode::Down, KeyModifiers::NONE);
     }
     let offset = assistant.conversation().unwrap().scroll.get();
-    assert_eq!(offset, Some(3));
+    assert_eq!(offset, 3);
 
     held.reply.send(Ok(supported(&answer, 1))).unwrap();
     finish(&mut assistant);
+    draw(&assistant);
 
     assert_eq!(assistant.conversation().unwrap().scroll.get(), offset);
 }

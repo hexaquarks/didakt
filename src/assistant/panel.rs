@@ -34,7 +34,8 @@ const HISTORY_ROWS_BEFORE_PADDING: u16 = 6;
 const MIN_HISTORY_ROWS: u16 = 1;
 const CHAT_TAB_SPACES: &str = "    ";
 // Reserve a separator, an answer heading, its blank line, and the first body row.
-const PENDING_REPLY_ROWS: usize = 4;
+const REPLY_PREVIEW_ROWS: usize = 4;
+const SEPARATOR_AND_FIRST_LINE: usize = 2;
 const EVIDENCE_LIMIT_HEADING: &str = "Evidence limit";
 const THINKING_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -347,23 +348,21 @@ fn draw_transcript(
         .saturating_sub(CONTINUATION.len() + 1)
         .max(1);
     let mut rows = Vec::new();
-    let mut default_offset = 0;
+    let mut question_start = 0;
+    let mut question_end = 0;
 
     for turn in turns {
-        default_offset = rows.len();
+        question_start = rows.len();
         rows.extend(prompt_rows(&turn.question, width, compact));
+        question_end = rows.len();
         append_reply_rows(&mut rows, &mut links, Reply::Complete(turn), width);
         rows.push(Line::default());
     }
 
     let height = usize::from(area.height);
     if let Some((question, partial_answer)) = pending {
-        let question_start = rows.len();
         rows.extend(prompt_rows(question, width, compact));
-
-        // Keep as much previous history visible as will fit above the first reply lines.
-        let reserved_end = rows.len() + PENDING_REPLY_ROWS;
-        default_offset = reserved_end.saturating_sub(height).min(question_start);
+        question_end = rows.len();
 
         if let Some(source) = partial_answer {
             append_reply_rows(&mut rows, &mut links, Reply::Partial(source), width);
@@ -372,18 +371,37 @@ fn draw_transcript(
         rows.pop();
     }
 
-    // Open each new turn at its beginning so long replies can be read in order.
+    // Keep the question's tail above the first answer lines. Reserve the same
+    // space while waiting so the first streamed text appears without a jump.
+    let question_tail = 1 + usize::from(!compact); // Include the bottom padding.
+    let mut preview_rows = height.saturating_sub(question_tail).min(REPLY_PREVIEW_ROWS);
+    if rows.len() > question_end {
+        preview_rows = preview_rows.max(SEPARATOR_AND_FIRST_LINE);
+    }
+
+    let preview_start = (question_end + preview_rows).saturating_sub(height);
+    let default_offset = if pending.is_some() {
+        preview_start
+    } else {
+        question_start.max(preview_start)
+    };
+
     let mut last_offset = rows.len().saturating_sub(height);
     if pending.is_some() {
         last_offset = last_offset.max(default_offset);
     }
 
-    let offset = conversation.scroll.get().unwrap_or(default_offset);
+    let offset = if conversation.manual_scroll.get() {
+        conversation.scroll.get()
+    } else {
+        default_offset
+    };
     let offset = citations.update(links, area, offset.min(last_offset));
 
     // Several wheel reports can reach the bottom and reverse before the next draw.
     conversation.scroll_limit.set(last_offset);
-    conversation.scroll.set(Some(offset));
+    conversation.scroll.set(offset);
+
     for (row, line) in (area.top()..area.bottom()).zip(rows.iter().skip(offset)) {
         let row_area = Rect::new(area.x, row, area.width, 1);
         frame.buffer_mut().set_style(row_area, line.style);
