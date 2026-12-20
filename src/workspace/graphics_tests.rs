@@ -702,6 +702,29 @@ fn pages_preserve_the_zoomed_scroll_anchor_across_reflow() {
 }
 
 #[test]
+fn short_reader_shares_the_toolbar_row_with_selection_feedback() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+
+    let mut terminal = Terminal::new(TestBackend::new(42, 6)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let selected = terminal.backend().to_string();
+    assert!(selected.contains("Selected"), "{selected}");
+    assert!(selected.contains("1/2"), "{selected}");
+
+    press(&mut workspace, KeyCode::Esc);
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let cleared = terminal.backend().to_string();
+    assert!(!cleared.contains("Selected"), "{cleared}");
+    assert!(cleared.contains("100%"), "{cleared}");
+}
+
+#[test]
 fn focused_toolbar_activates_instead_of_copying_selected_text() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(pdf);

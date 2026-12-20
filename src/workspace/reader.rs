@@ -375,11 +375,20 @@ impl Reader {
         let notice_rows = u16::from(dashboard.write_error(&self.paper.id).is_some());
         let page_top = body.y + notice_rows.min(body.height);
 
-        let retry = theme::keycap_action("r", "Retry", theme::primary_action());
         let retry_visible = self.can_retry() || graphics.can_retry();
-        let (controls, feedback) = if gap.is_empty() && retry_visible {
-            // In short panes Retry shares a row with the controls.
-            let width = toolbar.width.min(retry.width() as u16);
+        let message = if retry_visible {
+            theme::keycap_action("r", "Retry", theme::primary_action())
+        } else if status == GraphicsStatus::Failed {
+            Line::raw("PDF failed").fg(theme::ERROR)
+        } else if let Some((message, _)) = graphics.selection_status() {
+            Line::styled(message, theme::title(false))
+        } else {
+            Line::default()
+        };
+
+        // Share the controls row when there is no spacer above it. Keep the page in place.
+        let (controls, feedback) = if gap.is_empty() && message.width() > 0 {
+            let width = toolbar.width.min(message.width() as u16);
             let [controls, feedback] =
                 Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]).areas(toolbar);
             (controls, feedback)
@@ -398,20 +407,15 @@ impl Reader {
             self.toolbar_keys.borrow_mut().push((rect, KeyCode::Esc));
         }
 
-        // Transient feedback uses the spacer without moving the displayed page.
+        let rect = Rect {
+            width: feedback.width.min(message.width() as u16),
+            ..feedback
+        };
+        frame.render_widget(message, rect);
         if retry_visible {
-            let rect = Rect {
-                width: feedback.width.min(retry.width() as u16),
-                ..feedback
-            };
-            frame.render_widget(retry, rect);
             self.toolbar_keys
                 .borrow_mut()
                 .push((rect, KeyCode::Char('r')));
-        } else if status == GraphicsStatus::Failed {
-            frame.render_widget(Line::raw("PDF failed").fg(theme::ERROR), gap);
-        } else if let Some((message, _)) = graphics.selection_status() {
-            frame.render_widget(Line::styled(message, theme::title(false)), gap);
         }
 
         page_top
