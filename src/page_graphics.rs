@@ -63,6 +63,17 @@ pub(crate) struct PdfViewport {
     layout: DocumentLayout,
 }
 
+// A terminal gives us whole rows, often many in one read. Bound the
+// catch-up time even if a slow upload costs several animation frames.
+const WHEEL_ROW_MS: u64 = 8;
+const MAX_WHEEL_DURATION: Duration = Duration::from_millis(128);
+
+struct WheelScroll {
+    from: ReadingPosition,
+    target: ReadingPosition,
+    started: Instant,
+}
+
 struct StagedUpload {
     key: PageKey,
     required: bool,
@@ -76,6 +87,7 @@ pub struct PageGraphics {
     path: Option<PathBuf>,
     layout: Option<DocumentLayout>,
     displayed: Option<Viewport>,
+    wheel_scroll: Option<WheelScroll>,
     zoom_preview_until: Option<Instant>,
     displayed_area: Rect,
     painted_area: Rect,
@@ -121,6 +133,7 @@ impl PageGraphics {
             path: None,
             layout: None,
             displayed: None,
+            wheel_scroll: None,
             zoom_preview_until: None,
             displayed_area: Rect::ZERO,
             painted_area: Rect::ZERO,
@@ -173,6 +186,51 @@ impl PageGraphics {
         self.layout
             .as_mut()
             .map_or(position, |layout| layout.scroll(position, rows))
+    }
+
+    pub(crate) fn animate_wheel(&mut self, previous: ReadingPosition, target: ReadingPosition) {
+        let Some(displayed) = &self.displayed else {
+            return;
+        };
+
+        // Don't animate from an unrelated page while a jump is still loading.
+        if previous == target
+            || (self.wheel_scroll.is_none() && displayed.requested_position != previous)
+        {
+            return;
+        }
+
+        self.wheel_scroll = Some(WheelScroll {
+            from: displayed.requested_position,
+            target,
+            started: Instant::now(),
+        });
+    }
+
+    pub(crate) fn finish_wheel_scroll(&mut self) -> bool {
+        self.wheel_scroll.take().is_some()
+    }
+
+    fn wheel_frame(&mut self, position: ReadingPosition) -> ReadingPosition {
+        let Some(scroll) = &self.wheel_scroll else {
+            return position;
+        };
+
+        if scroll.target != position || self.occluded {
+            self.wheel_scroll = None;
+            return position;
+        }
+
+        // Include one tick immediately, then follow real time even if a redraw was late.
+        let elapsed = scroll.started.elapsed().min(MAX_WHEEL_DURATION);
+        let progress_ms = elapsed.as_millis() as u64 + WHEEL_ROW_MS;
+        let layout = self.layout.as_ref().expect("reader layout");
+        let frame = layout.scroll_frame(scroll.from, position, progress_ms);
+        if frame == position {
+            self.wheel_scroll = None;
+        }
+
+        frame
     }
 
     pub(crate) fn displayed_position(&self) -> Option<ReadingPosition> {
@@ -316,6 +374,7 @@ impl PageGraphics {
 
     pub fn is_pending(&self) -> bool {
         !self.jobs.is_empty()
+            || self.wheel_scroll.is_some()
             || self.zoom_preview_until.is_some()
             || (self.staged_upload.is_some() && !self.occluded && !self.displayed_area.is_empty())
     }
@@ -333,6 +392,7 @@ impl PageGraphics {
     }
 
     pub fn clear(&mut self) {
+        self.wheel_scroll = None;
         self.path = None;
         self.layout = None;
         self.displayed = None;
@@ -493,6 +553,7 @@ impl PageGraphics {
         self.update_layout(area, document, position.page);
         self.poll();
 
+        let position = self.wheel_frame(position);
         let layout = self.layout.as_mut().expect("layout for the visible pane");
         let previous_pan = layout.left_fraction;
         let reveal = search
@@ -976,7 +1037,12 @@ impl PageGraphics {
             false
         });
 
-        upload_due || self.jobs.len() != outstanding
+        // Expire even if the reader is hidden or too small to paint.
+        let scrolling = self.wheel_scroll.is_some();
+        self.wheel_scroll
+            .take_if(|scroll| scroll.started.elapsed() >= MAX_WHEEL_DURATION);
+
+        upload_due || scrolling || self.jobs.len() != outstanding
     }
 
     fn start_job(

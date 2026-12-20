@@ -554,6 +554,11 @@ impl Workspace {
         }
     }
 
+    /// Finish a swipe before dispatching a queued key or button against the reader.
+    pub fn finish_reader_scroll(&mut self) -> bool {
+        self.graphics.get_mut().finish_wheel_scroll()
+    }
+
     /// Use the last drawn pane to follow pointer movement during a swipe.
     pub fn over_reader(&self, mouse: MouseEvent, screen: Rect) -> bool {
         let point = Position::new(mouse.column, mouse.row);
@@ -604,7 +609,14 @@ impl Workspace {
             self.pane_drag = None;
             self.graphics.get_mut().end_drag();
 
-            self.handle_content_key(key);
+            let reader = self.reader.as_mut().expect("wheel over reader");
+            let previous = reader.position;
+            let graphics = self.graphics.get_mut();
+            reader.handle_key(key, graphics);
+
+            if matches!(key, KeyCode::Up | KeyCode::Down) {
+                graphics.animate_wheel(previous, reader.position);
+            }
             return true;
         }
 
