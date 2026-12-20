@@ -24,7 +24,7 @@ use crate::{
         pdf_loading::{PdfLoading, Surface},
         sidebar::{Destination, guide_style, tree_branch},
         terminal_icons::ghostty_icons_available,
-        text::{trailing_excerpt, truncate, wrapped_excerpt},
+        text::{trailing_excerpt, truncate, truncate_with_suffix, wrapped_excerpt},
         view::{PaneFooter, StatusCommand, below_header, draw_empty_state},
     },
 };
@@ -828,7 +828,8 @@ fn draw_results(
     };
     let show_scope =
         body.height > field_height + result_rows && (has_findings_room || announcements);
-    let scope = show_scope.then(|| scope_line(discovery, announcements));
+    let name = scope_label(discovery);
+    let scope = show_scope.then(|| scope_line(discovery, announcements, name.clone()));
 
     // Use the same heading width as papers load and their position appears.
     let capacity = match &discovery.results {
@@ -838,7 +839,6 @@ fn draw_results(
     let count_width = paper_position(capacity, capacity).width() as u16;
     let position_columns = count_width + SCOPE_COUNT_GAP;
     // A disambiguating group name is more important than a position count.
-    let name = scope_label(discovery);
     let name_rows = |width| scope_text_paragraph(Line::raw(name.clone())).line_count(width);
     let heading_width_at = |width: u16| {
         let available = width.saturating_sub(position_columns);
@@ -941,7 +941,7 @@ fn draw_results(
     };
     let scope_top = body.y + controls_gap;
     let mut position_area = fallback_position;
-    if let Some(scope) = scope {
+    if scope.is_some() {
         let heading_width = heading_width_at(scope_width);
         let mut scope_area = Rect {
             width: heading_width,
@@ -949,6 +949,23 @@ fn draw_results(
             y: scope_top,
             ..body
         };
+
+        // Fit ancestry after layout so it never displaces a count, attribution or result.
+        let popular =
+            discovery.trending == Some(Feed::Popular) && !announcements && scope_rows == 2;
+        let attribution = popular.then(|| popular_attribution(scope_width));
+        let separate_source = attribution
+            .as_ref()
+            .is_some_and(|source| source.width() <= usize::from(scope_width));
+        let subject = fitted_scope(
+            discovery,
+            name.clone(),
+            scope_area,
+            full_scope,
+            announcements,
+            separate_source,
+        );
+        let scope = scope_line(discovery, announcements, subject.clone());
         let scope = if has_scope_heading {
             with_heading_icon(
                 scope,
@@ -960,10 +977,9 @@ fn draw_results(
             scope
         };
         let mut paragraph = scope_text_paragraph(scope);
-        if discovery.trending == Some(Feed::Popular) && !announcements && scope_rows == 2 {
+        if let Some(attribution) = attribution {
             // The position only occupies the first row. Give the source and limit the full second row.
-            let subject = Span::styled(name.clone(), theme::title(true));
-            let attribution = popular_attribution(scope_width);
+            let subject = Span::styled(subject, theme::title(true));
 
             if subject.width() <= usize::from(heading_width)
                 && attribution.width() <= usize::from(scope_width)
@@ -1552,8 +1568,91 @@ fn popular_attribution(width: u16) -> Span<'static> {
     Span::styled(label, theme::muted())
 }
 
-fn scope_line(discovery: &Discovery, announcements: bool) -> Line<'static> {
-    let scope = scope_label(discovery);
+fn fitted_scope(
+    discovery: &Discovery,
+    name: Cow<'static, str>,
+    area: Rect,
+    full_scope: bool,
+    announcements: bool,
+    separate_source: bool,
+) -> Cow<'static, str> {
+    let Some(index) = discovery.subject else {
+        return name;
+    };
+
+    let width = usize::from(area.width);
+    if !full_scope {
+        return clipped_subject(&name, width, area.height).into();
+    }
+
+    let ancestors = discovery.tree.ancestor_names(index);
+    let fits = |path: &str| {
+        if Span::raw(path).width() > width {
+            return false;
+        }
+
+        if separate_source {
+            return true;
+        }
+
+        let candidate = scope_line(discovery, announcements, path.to_owned().into());
+        scope_text_paragraph(candidate).line_count(area.width) <= usize::from(area.height)
+    };
+
+    subject_path(&ancestors, &name, fits).into()
+}
+
+fn clipped_subject(leaf: &str, width: usize, rows: u16) -> String {
+    if let Some((name, group)) = leaf.rsplit_once(" (")
+        && group.ends_with(')')
+        && let Some(first) = name.split_whitespace().next()
+    {
+        // Give the qualifier its own row when the full alias would wrap onto a third.
+        if rows > 1 {
+            let name = truncate(name, width);
+            let qualifier = truncate_with_suffix(&format!("({group}"), width, "…)");
+            return format!("{name} {qualifier}");
+        }
+
+        let suffix = format!("… ({group}");
+        if Span::raw(format!("{first}{suffix}")).width() <= width {
+            return truncate_with_suffix(leaf, width, &suffix);
+        }
+    }
+
+    truncate(leaf, width)
+}
+
+fn subject_path(ancestors: &[&str], leaf: &str, fits: impl Fn(&str) -> bool) -> String {
+    let Some(root) = ancestors.first() else {
+        return leaf.to_owned();
+    };
+
+    let full = format!("{} > {leaf}", ancestors.join(" > "));
+    if fits(&full) {
+        return full;
+    }
+
+    if ancestors.len() > 1 {
+        let shortened = format!("{root} > … > {leaf}");
+        if fits(&shortened) {
+            return shortened;
+        }
+    }
+
+    let tail = format!("… > {leaf}");
+    if fits(&tail) {
+        return tail;
+    }
+
+    leaf.to_owned()
+}
+
+fn scope_line(
+    discovery: &Discovery,
+    announcements: bool,
+    scope: Cow<'static, str>,
+) -> Line<'static> {
     let heading_style = theme::title(true);
     let heading = Span::styled(scope, heading_style);
 
@@ -2240,6 +2339,31 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subject_paths_fit_whole_levels_and_clip_at_grapheme_boundaries() {
+        let ancestors = ["科学", "Data"];
+        let leaf = "Cafe\u{301}研究";
+        let full = "科学 > Data > Cafe\u{301}研究";
+        let exact = Span::raw(full).width();
+
+        for (width, expected) in [
+            (exact, full),
+            (exact - 1, "科学 > … > Cafe\u{301}研究"),
+            (12, "… > Cafe\u{301}研究"),
+            (11, leaf),
+        ] {
+            let path = subject_path(&ancestors, leaf, |path| Span::raw(path).width() <= width);
+            assert_eq!(path, expected);
+        }
+
+        assert_eq!(clipped_subject(leaf, 6, 1), "Cafe\u{301}…");
+        assert_eq!(clipped_subject(leaf, 0, 1), "");
+        assert_eq!(
+            clipped_subject("Machine Learning (Statistics)", 21, 1),
+            "Machine… (Statistics)"
+        );
+    }
 
     #[test]
     fn only_the_active_provider_is_highlighted_when_a_favorite_returns() {

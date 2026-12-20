@@ -123,6 +123,21 @@ impl SubjectTree {
         self.taxonomy.node(index)
     }
 
+    pub(super) fn ancestor_names(&self, index: usize) -> Vec<&'static str> {
+        let mut names: Vec<_> = self
+            .taxonomy
+            .ancestors(index)
+            .map(|parent| {
+                let row = SubjectRow::catalog(parent);
+                let route = self.available_route_for_filter(row, "");
+                self.node(parent).scope_name(route)
+            })
+            .collect();
+
+        names.reverse();
+        names
+    }
+
     pub(super) fn subject_label(&self, index: usize) -> Cow<'static, str> {
         let node = self.node(index);
         let route = self.native_route.or_else(|| node.route(Feed::Recent));
