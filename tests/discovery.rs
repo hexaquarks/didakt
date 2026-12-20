@@ -1314,7 +1314,7 @@ fn focused_subject_shows_its_full_name_before_activation() {
     assert!(workspace.take_discovery_update().is_none());
     press(&mut workspace, KeyCode::Up);
 
-    let position = find_label_after_draw(&workspace, &mut terminal, "▾ ☆ astro");
+    let position = find_label_after_draw(&workspace, &mut terminal, "▾☆ astro");
     assert_eq!(
         terminal.backend().buffer()[position].bg,
         didakt::theme::SELECTION
@@ -4616,12 +4616,17 @@ fn favorites_inset_keeps_wrapped_subjects_and_star_clicks_aligned() {
 #[test]
 fn opening_followed_subject_reveals_its_tree_row_and_keeps_paper_focus() {
     for (code, display, subject, ancestors) in [
-        ("cs.PL", "cs.PL", "Programming Languages", &["cs.SOF"][..]),
+        (
+            "cs.PL",
+            "cs.PL",
+            "Programming Languages",
+            &[("▾☆ ", "cs.SOF")][..],
+        ),
         (
             "astro-ph.GA",
             "astro.GA",
             "Astrophysics of Galaxies",
-            &["astro", "Physics & Astronomy"][..],
+            &[("▾☆ ", "astro"), ("▾ ☆ ", "Physics & Astronomy")][..],
         ),
     ] {
         let profile = tempfile::tempdir().unwrap();
@@ -4674,9 +4679,8 @@ fn opening_followed_subject_reveals_its_tree_row_and_keeps_paper_focus() {
             "{subject}"
         );
 
-        for ancestor in ancestors {
+        for (prefix, ancestor) in ancestors {
             press(&mut workspace, KeyCode::Left);
-            let prefix = "▾ ☆ ";
             let label = format!("{prefix}{ancestor}");
             let position = find_label_after_draw(&workspace, &mut terminal, &label);
             let buffer = terminal.backend().buffer();
@@ -6467,7 +6471,7 @@ fn a_parent_disclosure_and_star_are_separate_from_its_paper_query() {
         assert!(mouse_at(
             &mut workspace,
             &mut terminal,
-            "▸ ☆ cs.AI",
+            "▸☆ cs.AI",
             LEFT_CLICK
         ));
         assert!(workspace.take_discovery_update().is_none());
@@ -6484,6 +6488,8 @@ fn a_parent_disclosure_and_star_are_separate_from_its_paper_query() {
             LEFT_CLICK
         ));
         assert!(workspace.take_discovery_update().is_none());
+        find_label_after_draw(&workspace, &mut terminal, "▾★ cs.AI");
+
         assert!(mouse_at(&mut workspace, &mut terminal, "cs.AI", LEFT_CLICK));
 
         let query = workspace.take_discovery_update().unwrap().query.unwrap();
@@ -7015,7 +7021,7 @@ fn browsable_branches_use_the_same_text_color_as_leaves() {
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
         let buffer = terminal.backend().buffer();
 
-        let disclosure = find_label(buffer, "▸ ☆ cs.CTM");
+        let disclosure = find_label(buffer, "▸☆ cs.CTM");
         let code = find_label(buffer, "cs.CTM");
         let branch = find_label(buffer, "Computational");
         let leaf = find_label(buffer, "Computation");
@@ -7032,7 +7038,7 @@ fn browsable_branches_use_the_same_text_color_as_leaves() {
 }
 
 #[test]
-fn mathematics_disclosures_end_the_guide_before_the_star() {
+fn mathematics_disclosures_follow_the_full_guide() {
     for (width, height) in [(141, 35), (58, 18)] {
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
@@ -7048,22 +7054,22 @@ fn mathematics_disclosures_end_the_guide_before_the_star() {
         press(&mut workspace, KeyCode::Right);
         press(&mut workspace, KeyCode::Down);
 
-        let branch = find_label_after_draw(&workspace, &mut terminal, "├▸ ☆ math.ANT");
+        let branch = find_label_after_draw(&workspace, &mut terminal, "├─▸☆ math.ANT");
         assert!(mouse_at(
             &mut workspace,
             &mut terminal,
-            "▸ ☆ math.ANT",
+            "─▸☆ math.ANT",
             LEFT_CLICK
         ));
         assert!(workspace.take_discovery_update().is_none());
 
-        let expanded = find_label_after_draw(&workspace, &mut terminal, "├▾ ☆ math.ANT");
+        let expanded = find_label_after_draw(&workspace, &mut terminal, "├─▾☆ math.ANT");
         assert_eq!(expanded.x, branch.x);
         press(&mut workspace, KeyCode::Down);
         find_label_after_draw(&workspace, &mut terminal, "│ ├─ ☆ math.AC");
 
         filter_subjects(&mut workspace, "math.AC");
-        find_label_after_draw(&workspace, &mut terminal, "└▾ ☆ math.ANT");
+        find_label_after_draw(&workspace, &mut terminal, "└─▾☆ math.ANT");
         find_label(terminal.backend().buffer(), "  └─ ☆ math.AC");
     }
 }
