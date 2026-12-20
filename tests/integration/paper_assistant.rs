@@ -388,6 +388,48 @@ fn escape_in_the_assistant_cancels_the_request_and_keeps_the_pdf_open() {
 }
 
 #[test]
+fn ctrl_c_clears_the_focused_chat_draft_and_preserves_history() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, requests) = workspace(&profile);
+    workspace.open(cached_paper(&profile, 1));
+    wait_for_document(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+
+    explain(&mut workspace);
+    let explanation = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    explanation
+        .reply
+        .send(Ok(cited("Prior answer.", 1)))
+        .unwrap();
+    wait_for(&mut workspace, |workspace| {
+        render_at(workspace, 120, 28).contains("Prior answer.")
+    });
+
+    assert!(workspace.handle_paste("Café draft\nβ decay\nγ rays".to_owned()));
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Right);
+    press_modified(&mut workspace, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    press_modified(&mut workspace, KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+    let screen = render_at(&workspace, 120, 28);
+    assert!(screen.contains("Café draft"), "{screen}");
+
+    press_modified(&mut workspace, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    press_modified(&mut workspace, KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+    let screen = render_at(&workspace, 120, 28);
+    assert!(screen.contains("Prior answer."), "{screen}");
+    for cleared_line in ["Café draft", "β decay", "γ rays"] {
+        assert!(!screen.contains(cleared_line), "{screen}");
+    }
+
+    press(&mut workspace, KeyCode::Char('Q'));
+    press(&mut workspace, KeyCode::Enter);
+    let question = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert_eq!(question.input["question"], "Q");
+}
+
+#[test]
 fn compact_draft_shows_the_full_question_before_submission() {
     let profile = tempfile::tempdir().unwrap();
     let (mut workspace, requests) = workspace(&profile);
