@@ -868,6 +868,100 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
 }
 
 #[test]
+fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+
+    // A missing private socket models a viewer disconnect during the discard check.
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("viewer.sock");
+    backend.tmux = true;
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let neighbor = layout.key(2).unwrap();
+    let approaching = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 4,
+        ..home
+    });
+    let crossing = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 11,
+        ..home
+    });
+
+    graphics.stage_approaching_page(&approaching);
+    let upload = graphics.staged_upload.as_ref().unwrap();
+    assert_eq!(upload.key, neighbor);
+    assert!(!upload.required);
+    let deadline = upload.start_at;
+
+    graphics.stage_approaching_page(&approaching);
+    assert_eq!(graphics.staged_upload.as_ref().unwrap().start_at, deadline);
+
+    graphics.prefetch_previous = true;
+    graphics.stage_approaching_page(&approaching);
+    assert!(graphics.staged_upload.is_none());
+
+    graphics.prefetch_previous = false;
+    graphics.stage_approaching_page(&approaching);
+    graphics.staged_upload.as_mut().unwrap().start_at = Instant::now();
+    graphics
+        .prepared
+        .peek_mut(&neighbor)
+        .unwrap()
+        .simulate_pending_transfer();
+
+    graphics.prefetch_previous = true;
+    graphics.stage_approaching_page(&approaching);
+    assert!(graphics.staged_upload.is_some());
+    assert!(graphics.recover_uploads(&mut Vec::new()).unwrap());
+    assert_eq!(graphics.failed_prefetch, Some(neighbor));
+    assert!(!graphics.failed.contains(&neighbor));
+
+    // Rebuilding the page must wait for real demand before sending it again.
+    graphics.prefetch_previous = false;
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    graphics.stage_approaching_page(&approaching);
+    assert!(graphics.staged_upload.is_none());
+
+    assert!(!graphics.can_present(&crossing));
+    let retry = graphics.staged_upload.as_ref().unwrap();
+    assert_eq!(retry.key, neighbor);
+    assert!(retry.required);
+}
+
+#[test]
+fn wheel_animation_requires_a_matching_visible_start_and_destination() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    let target = ReadingPosition {
+        pdf_scroll_row: 5,
+        ..home
+    };
+
+    graphics.animate_wheel(home, target);
+    assert!(!graphics.finish_wheel_scroll());
+
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    graphics.animate_wheel(target, home);
+    assert!(!graphics.finish_wheel_scroll());
+
+    graphics.animate_wheel(home, target);
+    let jump = ReadingPosition { page: 2, ..home };
+    assert_eq!(graphics.wheel_frame(jump), jump);
+    assert!(!graphics.finish_wheel_scroll());
+}
+
+#[test]
 fn tmux_turn_to_a_staged_page_uses_visible_page_recovery() {
     let pdf = load_pdf(RETENTION_FIXTURE);
     let mut terminal = new_terminal();
