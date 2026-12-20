@@ -1791,6 +1791,76 @@ fn search_keeps_the_effective_scope_visible_while_the_draft_scrolls() {
 }
 
 #[test]
+fn browse_subject_path_tracks_the_available_heading_width() {
+    for (code, full, intermediate, narrow) in [
+        (
+            "cs.DB",
+            "Computer Science > Information Systems > Databases",
+            "Computer Science > … > Databases",
+            "… > Databases",
+        ),
+        (
+            "cs.IS",
+            "Computer Science > Information Systems",
+            "Computer Science > Information Systems",
+            "… > Information Systems",
+        ),
+    ] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        filter_subjects(&mut workspace, code);
+        press(&mut workspace, KeyCode::Enter);
+
+        let request = workspace.take_discovery_update().unwrap();
+        complete(&mut workspace, request, PAPERS);
+
+        for (width, expected) in [(160, full), (141, intermediate), (40, narrow), (160, full)] {
+            let screen = render(&workspace, width, 32);
+            let heading = screen.lines().find(|line| line.contains("(1/2)")).unwrap();
+            assert!(heading.contains(expected), "{heading}");
+        }
+    }
+}
+
+#[test]
+fn browse_paths_keep_the_selected_alias_while_resizing() {
+    for (code, leaf, qualifier) in [
+        ("stat.ML", "Machine Learning (Statistics)", "(Statistics)"),
+        (
+            "cs.LG",
+            "Machine Learning (Computer Science)",
+            "(Computer Scien…)",
+        ),
+    ] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        filter_subjects(&mut workspace, code);
+        press(&mut workspace, KeyCode::Enter);
+
+        let request = workspace.take_discovery_update().unwrap();
+        complete(&mut workspace, request, PAPERS);
+
+        let full = format!("Computer Science > Artificial Intelligence > {leaf}");
+        for (width, height, expected) in [
+            (200, 35, full.as_str()),
+            (141, 35, leaf),
+            (58, 18, leaf),
+            (200, 35, full.as_str()),
+        ] {
+            let screen = render(&workspace, width, height);
+            assert!(screen.contains(expected), "{screen}");
+        }
+
+        let compact = render(&workspace, 19, 18);
+        assert!(compact.contains("(1/2)"), "{compact}");
+
+        let mut rows = compact.lines();
+        rows.find(|row| row.contains("Machine Learning")).unwrap();
+        assert!(rows.next().unwrap().contains(qualifier), "{compact}");
+    }
+}
+
+#[test]
 fn clearing_favorites_keeps_the_activated_subscription_for_unstar() {
     for (code, native, sibling, heading) in [
         (
@@ -2313,7 +2383,11 @@ fn wide_browse_fills_the_content_area_beside_the_sidebar() {
         terminal.backend().to_string().matches("Subjects").count(),
         1
     );
-    let papers = find_heading(buffer, "Astrophysics of Galaxies", &[""]);
+    let papers = find_heading(
+        buffer,
+        "Physics & Astronomy > … > Astrophysics of Galaxies",
+        &[""],
+    );
     for (heading, label, color) in [
         (browse, "Browse", theme::ACCENT),
         (subjects, "Subjects", theme::TEXT),
@@ -3882,7 +3956,7 @@ fn browse_result_background_extends_through_metadata_padding_and_the_scrollbar()
         let track = (first.x..buffer.area.right())
             .find(|&x| matches!(buffer[(x, first.y)].symbol(), "▐" | "▕"))
             .unwrap();
-        let left = find_heading(buffer, "Astrophysics of Galaxies", &[""]).x;
+        let left = find_heading(buffer, "… > Astrophysics of Galaxies", &[""]).x;
 
         let published = "2025-01-03";
         let date = find_label(buffer, published);
