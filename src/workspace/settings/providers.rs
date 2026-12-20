@@ -6,6 +6,7 @@ use ratatui::{
 };
 
 use super::{Control, PROVIDER_LABEL, SettingsDialog, SettingsLayout};
+use crate::workspace::terminal_icons;
 use crate::{
     discovery::{OpenAlexQuota, Provider},
     scrollbar::ListRows,
@@ -18,7 +19,6 @@ const ARXIV_ROWS: u16 = 2;
 const BOTH_HEIGHT: u16 = OPENALEX_ROWS + ARXIV_ROWS + 3;
 const HEADING_HEIGHT: u16 = BOTH_HEIGHT + 2;
 const SPACIOUS_HEIGHT: u16 = HEADING_HEIGHT + 3;
-const CHECKBOX_WIDTH: u16 = 4;
 const MIN_DETAIL_WIDTH: u16 = 30;
 const MIN_STATUS_WIDTH: u16 = 22;
 const MAX_METER_WIDTH: usize = 24;
@@ -72,7 +72,8 @@ impl SettingsDialog {
         self.draw_provider(frame, openalex, Provider::OpenAlex, "OpenAlex", expanded);
         self.draw_provider(frame, arxiv, Provider::Arxiv, "arXiv", expanded);
 
-        let indent = CHECKBOX_WIDTH.min(content.width.saturating_sub(MIN_DETAIL_WIDTH));
+        let indent =
+            terminal_icons::CHECKBOX_WIDTH.min(content.width.saturating_sub(MIN_DETAIL_WIDTH));
         let details = |top: u16, bottom: u16| {
             Rect::new(
                 content.x + indent,
@@ -120,7 +121,6 @@ impl SettingsDialog {
         expanded: bool,
     ) {
         let enabled = self.draft.sources.allows(provider);
-        let checkbox = if enabled { "[x]" } else { "[ ]" };
         let style = if self.focus == Control::Source(provider) {
             theme::selected_control(theme::TEXT)
         } else if !expanded && self.detail == provider {
@@ -128,10 +128,9 @@ impl SettingsDialog {
         } else {
             theme::title(true)
         };
-        frame.render_widget(
-            Paragraph::new(format!("{checkbox} {name}")).style(style),
-            area,
-        );
+
+        let label = Line::from(vec![terminal_icons::checkbox(enabled), Span::raw(name)]);
+        frame.render_widget(Paragraph::new(label).style(style), area);
 
         if area.width >= MIN_STATUS_WIDTH {
             let state = if enabled {

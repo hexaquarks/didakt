@@ -179,14 +179,14 @@ fn saved_subject_checklist_combines_subjects_with_search_and_cancels_draft_chang
 
     let checklist = render_at(&workspace, screen.width, screen.height);
     assert!(
-        checklist.contains("[x] Cosmology and Nongalactic Astrophysics"),
+        checklist.contains("☑ Cosmology and Nongalactic Astrophysics"),
         "{checklist}"
     );
     assert!(
-        checklist.contains("[x] Artificial Intelligence"),
+        checklist.contains("☑ Artificial Intelligence"),
         "{checklist}"
     );
-    assert!(checklist.contains("[ ] All subjects"), "{checklist}");
+    assert!(checklist.contains("☐ All subjects"), "{checklist}");
 
     let apply = dashboard_label(&workspace, screen, "Apply");
     click(&mut workspace, screen, apply);
@@ -369,13 +369,14 @@ fn compact_saved_scope_shows_the_code_and_preserves_mouse_clear() {
     press(&mut workspace, KeyCode::Char('f'));
     for screen in [Rect::new(0, 0, 120, 30), compact] {
         let text = render_at(&workspace, screen.width, screen.height);
-        let heading = ["⚑", ""]
-            .iter()
-            .map(|icon| format!("{icon} Filter saved papers"))
-            .find(|label| text.contains(label))
-            .expect("Saved subject heading has its destination icon");
-        let heading = dashboard_label(&workspace, screen, &heading);
-        let checkbox = dashboard_label(&workspace, screen, "[x] All subjects");
+        let (heading, checked) = if text.contains(" Filter saved papers") {
+            (" Filter saved papers", " All subjects")
+        } else {
+            ("⚑ Filter saved papers", "☑ All subjects")
+        };
+
+        let heading = dashboard_label(&workspace, screen, heading);
+        let checkbox = dashboard_label(&workspace, screen, checked);
         assert_eq!(checkbox.x, heading.x);
     }
 
@@ -2142,7 +2143,7 @@ fn cross_listed_subjects_keep_names_and_click_targets_in_a_compact_library() {
     click(&mut workspace, compact, continuation);
     let checked = render_at(&workspace, compact.width, compact.height);
     assert!(
-        checked.contains("[x] Computational Engineering,"),
+        checked.contains("☑ Computational Engineering,"),
         "{checked}"
     );
     press(&mut workspace, KeyCode::Enter);
@@ -2620,7 +2621,11 @@ fn render_at(workspace: &Workspace, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
-    terminal.backend().to_string()
+    terminal
+        .backend()
+        .to_string()
+        .replace('', "☑")
+        .replace('', "☐")
 }
 
 fn wait_for_screen(workspace: &mut Workspace, expected: &str) {

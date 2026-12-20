@@ -1300,8 +1300,12 @@ impl Fixture {
         let add = KeyEvent::new(KeyCode::Char('+'), KeyModifiers::SHIFT);
         assert_eq!(self.workspace.handle_key(add), ControlFlow::Continue(()));
         self.wait("Add selected (0)");
+        assert!(self.screen().contains(['☐', '']));
+
         self.press(KeyCode::Char(' '));
         self.wait("Add selected (1)");
+        assert!(self.screen().contains(['☑', '']));
+
         self.press(KeyCode::Enter);
         self.wait(&format!("Added to {name}"));
         self.press(KeyCode::Esc);

@@ -16,6 +16,7 @@ use ratatui::{
 use ratatui_textarea::TextArea;
 use time::Date;
 
+use crate::workspace::terminal_icons;
 use crate::workspace::view::{dialog_content, draw_footer_rule, shortcut_rows};
 use crate::{
     scrollbar::{ListRows, ListScroll, Scroll, clamp_selection},
@@ -29,8 +30,7 @@ use super::feed;
 const COLUMN_GAP: usize = 2;
 const COMPACT_COLUMN_GAP: usize = 1;
 const DATE_WIDTH: u16 = 61;
-const CHECKBOX_WIDTH: u16 = 4;
-const SUBJECT_WIDTH: u16 = DATE_WIDTH + CHECKBOX_WIDTH;
+const SUBJECT_WIDTH: u16 = 65;
 const MAX_ROWS: u16 = 15;
 const CHROME_ROWS: u16 = 8;
 const SEARCH_BOX_HEIGHT: u16 = 3;
@@ -423,11 +423,11 @@ impl Picker {
         }
     }
 
-    fn checkbox(&self, key: Option<&str>) -> &'static str {
+    fn is_checked(&self, key: Option<&str>) -> bool {
         match (&self.draft, key) {
-            (None, None) => "[x] ",
-            (Some(keys), Some(key)) if keys.contains(key) => "[x] ",
-            _ => "[ ] ",
+            (None, None) => true,
+            (Some(keys), Some(key)) => keys.contains(key),
+            _ => false,
         }
     }
 
@@ -606,8 +606,8 @@ impl Picker {
 
             let mut line = entry.line(self.widest_code, narrow);
             if let Choice::Subject(key) = &entry.choice {
-                let checkbox = self.checkbox(key.as_deref());
-                line.spans.insert(0, Span::raw(checkbox));
+                let checked = self.is_checked(key.as_deref());
+                line.spans.insert(0, terminal_icons::checkbox(checked));
             }
             frame.render_widget(Paragraph::new(line).style(style), bounds);
         }
@@ -640,39 +640,45 @@ mod tests {
 
         let wide = draw(&picker, 141, 35);
         let (list, _) = picker.hit_area.get();
-        assert_row(&wide, list, 0, "[x] All subjects");
-        assert_row(&wide, list, 1, "[ ] astro.CO  Cosmology");
-        assert_row(&wide, list, 2, "[ ] hep.EX    High Energy");
+        assert_row(&wide, list, 0, "☑ All subjects");
+        assert_eq!(wide[(list.x, list.y)].fg, theme::ACCENT);
+        assert_eq!(wide[(list.x, list.y)].bg, theme::SELECTION);
+
+        assert_row(&wide, list, 1, "☐ astro.CO  Cosmology");
+        assert_row(&wide, list, 2, "☐ hep.EX    High Energy");
         assert_row(
             &wide,
             list,
             3,
-            "[ ] cs.CGCA   Computer Graphics and Computer-Aided Design",
+            "☐ cs.CGCA   Computer Graphics and Computer-Aided Design",
         );
-        assert_row(&wide, list, 4, "[ ] dec.GDS   General Decision Sciences");
-        assert_row(&wide, list, 5, "[ ] cs.AI     Artificial Intelligence");
-        assert_eq!(wide[(list.x + 4, list.y + 1)].fg, theme::ACCENT);
+        assert_row(&wide, list, 4, "☐ dec.GDS   General Decision Sciences");
+        assert_row(&wide, list, 5, "☐ cs.AI     Artificial Intelligence");
+        assert_eq!(
+            wide[(list.x + terminal_icons::CHECKBOX_WIDTH, list.y + 1)].fg,
+            theme::ACCENT
+        );
 
         let compact = draw(&picker, 58, 18);
         let (list, _) = picker.hit_area.get();
-        assert_row(&compact, list, 1, "[ ] astro.CO Cosmology");
+        assert_row(&compact, list, 1, "☐ astro.CO Cosmology");
         assert_row(
             &compact,
             list,
             3,
-            "[ ] cs.CGCA  Computer Graphics and Computer-Aided Design",
+            "☐ cs.CGCA  Computer Graphics and Computer-Aided Design",
         );
 
         press(&mut picker, KeyCode::End);
         let scrolled = draw(&picker, 40, 8);
         let (list, start) = picker.hit_area.get();
         assert!(start > 1);
-        assert_row(&scrolled, list, list.height - 1, "[ ] cs.AI    Artificial");
+        assert_row(&scrolled, list, list.height - 1, "☐ cs.AI    Artificial");
 
         picker.handle(Event::Paste("cs.AI".into()));
         let filtered = draw(&picker, 40, 8);
         let (list, _) = picker.hit_area.get();
-        assert_row(&filtered, list, 0, "[ ] cs.AI    Artificial Intelligence");
+        assert_row(&filtered, list, 0, "☐ cs.AI    Artificial Intelligence");
     }
 
     fn assert_row(screen: &Buffer, list: Rect, row: u16, expected: &str) {
@@ -681,7 +687,9 @@ mod tests {
             .collect();
 
         assert!(
-            text.starts_with(expected),
+            text.replace('', "☑")
+                .replace('', "☐")
+                .starts_with(expected),
             "expected {expected:?} in {text:?}"
         );
     }
@@ -689,16 +697,16 @@ mod tests {
     #[test]
     fn toggling_a_star_twice_restores_all_including_future_stars() {
         let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
-        assert_eq!(picker.checkbox(None), "[x] ");
-        assert_eq!(picker.checkbox(Some("cs.AI")), "[ ] ");
+        assert!(picker.is_checked(None));
+        assert!(!picker.is_checked(Some("cs.AI")));
 
         press(&mut picker, KeyCode::Down);
         press(&mut picker, KeyCode::Char(' '));
-        assert_eq!(picker.checkbox(None), "[ ] ");
-        assert_eq!(picker.checkbox(Some("cs.AI")), "[x] ");
+        assert!(!picker.is_checked(None));
+        assert!(picker.is_checked(Some("cs.AI")));
 
         press(&mut picker, KeyCode::Char(' '));
-        assert_eq!(picker.checkbox(None), "[x] ");
+        assert!(picker.is_checked(None));
         assert!(matches!(picker.apply(), Result::Apply(None)));
     }
 
@@ -706,16 +714,16 @@ mod tests {
     fn choosing_all_replaces_individual_checks_and_allows_a_fresh_selection() {
         let saved = BTreeSet::from(["cs.AI".into(), "hep-ex".into()]);
         let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], Some(&saved));
-        assert_eq!(picker.checkbox(None), "[ ] ");
+        assert!(!picker.is_checked(None));
 
         picker.toggle();
-        assert_eq!(picker.checkbox(None), "[x] ");
-        assert_eq!(picker.checkbox(Some("cs.AI")), "[ ] ");
-        assert_eq!(picker.checkbox(Some("hep-ex")), "[ ] ");
+        assert!(picker.is_checked(None));
+        assert!(!picker.is_checked(Some("cs.AI")));
+        assert!(!picker.is_checked(Some("hep-ex")));
 
         picker.handle(Event::Paste("hep-ex".into()));
         picker.toggle();
-        assert_eq!(picker.checkbox(None), "[ ] ");
+        assert!(!picker.is_checked(None));
         assert!(matches!(
             picker.apply(),
             Result::Apply(Some(keys)) if keys == BTreeSet::from(["hep-ex".into()])
@@ -726,7 +734,7 @@ mod tests {
     fn a_saved_subset_stays_explicit_when_the_other_stars_are_removed() {
         let saved = BTreeSet::from(["cs.AI".into()]);
         let mut picker = Picker::subjects(vec!["cs.AI"], Some(&saved));
-        assert_eq!(picker.checkbox(None), "[ ] ");
+        assert!(!picker.is_checked(None));
         assert!(matches!(picker.apply(), Result::Close));
 
         press(&mut picker, KeyCode::Home);
@@ -743,7 +751,7 @@ mod tests {
         let entry = &picker.entries[picker.selected];
         assert_eq!(entry.code, "cs.AI OpenAlex");
         assert_eq!(entry.label, "Artificial Intelligence");
-        assert_eq!(picker.checkbox(Some("subfield:1702")), "[x] ");
+        assert!(picker.is_checked(Some("subfield:1702")));
 
         picker.toggle();
         picker.handle(Event::Paste("Computer Science".into()));

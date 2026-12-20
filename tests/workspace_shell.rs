@@ -1533,6 +1533,8 @@ fn text(buffer: &Buffer) -> String {
         .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
         .collect::<Vec<_>>()
         .join("\n")
+        .replace('', "☑")
+        .replace('', "☐")
 }
 
 #[test]
@@ -1780,13 +1782,13 @@ fn paper_sources_distinguish_unknown_and_zero_and_require_one_provider() {
         press(&mut workspace, KeyCode::Enter);
         let blocked = text(&draw(&workspace, width, height));
         assert!(blocked.contains("Keep one provider enabled"), "{blocked}");
-        assert!(blocked.contains("[x] arXiv"));
-        assert!(blocked.contains("[ ] OpenAlex"));
+        assert!(blocked.contains("☑ arXiv"));
+        assert!(blocked.contains("☐ OpenAlex"));
 
         press(&mut workspace, KeyCode::Esc);
         prefix(&mut workspace, 's');
         press(&mut workspace, KeyCode::Down);
-        assert!(text(&draw(&workspace, width, height)).contains("[x] OpenAlex"));
+        assert!(text(&draw(&workspace, width, height)).contains("☑ OpenAlex"));
     }
 }
 
@@ -1818,8 +1820,8 @@ fn tab_navigation_keeps_provider_changes_in_the_dialog_until_apply() {
         press(&mut workspace, KeyCode::Char(' '));
 
         let draft = text(&draw(&workspace, COMPACT_COLUMNS, 18));
-        assert!(draft.contains("[ ] OpenAlex"), "{draft}");
-        assert!(draft.contains("[x] arXiv"), "{draft}");
+        assert!(draft.contains("☐ OpenAlex"), "{draft}");
+        assert!(draft.contains("☑ arXiv"), "{draft}");
         assert_eq!(search_error(), initial_error);
 
         press(&mut workspace, KeyCode::Tab);
@@ -1865,8 +1867,8 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
             assert_eq!(providers[(divider, row)].symbol(), "│");
         }
 
-        let (left, alex) = label_location(&providers, "[x] OpenAlex");
-        let (second, arxiv) = label_location(&providers, "[x] arXiv");
+        let (left, alex) = label_location(&providers, "☑ OpenAlex");
+        let (second, arxiv) = label_location(&providers, "☑ arXiv");
         assert!(left > divider && left == second);
         assert!(alex < arxiv && arxiv < last);
         let (meter, title) = label_location(&providers, "Daily credits (estimated)");
@@ -1885,9 +1887,9 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
-        click_label(&mut workspace, &providers, "[x] arXiv");
+        click_label(&mut workspace, &providers, "☑ arXiv");
         let paused = draw(&workspace, width, height);
-        assert_eq!(label_location(&paused, "[ ] arXiv"), (second, arxiv));
+        assert_eq!(label_location(&paused, "☐ arXiv"), (second, arxiv));
         assert!(text(&paused).contains("Science and math preprints"));
         assert!(text(&paused).contains("Disabled"));
         press(&mut workspace, KeyCode::Up);
