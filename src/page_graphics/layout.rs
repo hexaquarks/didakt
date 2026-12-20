@@ -429,14 +429,23 @@ impl DocumentLayout {
         let start = self.content_offset(from);
         let end = self.content_offset(target);
         let distance = start.abs_diff(end);
-        let duration_ms =
-            (distance * super::WHEEL_ROW_MS).min(super::MAX_WHEEL_DURATION.as_millis() as u64);
 
-        if progress_ms >= duration_ms {
+        // In direct Ghostty a fading swipe can still deliver several rows together.
+        // At 8 ms per row they often appear in one refresh, followed by a pause.
+        // Spread the last few rows across frames. The first row still moves immediately.
+        // Compare timed, tapering swipes separately through tmux, where we observed
+        // longer stalls even with the same reader and PDF.
+        const MIN_WHEEL_DURATION_MS: u64 = 64;
+        let duration_ms = (distance * super::WHEEL_ROW_MS).clamp(
+            MIN_WHEEL_DURATION_MS,
+            super::MAX_WHEEL_DURATION.as_millis() as u64,
+        );
+
+        let moved = (distance * progress_ms).div_ceil(duration_ms);
+        if moved >= distance {
             return target;
         }
 
-        let moved = (distance * progress_ms).div_ceil(duration_ms);
         let offset = if start < end {
             start + moved
         } else {

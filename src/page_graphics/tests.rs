@@ -102,6 +102,34 @@ fn failed_or_cancelled_render_cannot_return_another_pages_pixels() {
 }
 
 #[test]
+fn fading_wheel_bursts_show_each_row_across_a_page_break() {
+    let pdf = load_fixture();
+    let mut layout = DocumentLayout::new(
+        VIEWPORT.as_size(),
+        FontSize::new(10, 20),
+        pdf.document.dimensions(),
+        Zoom::default(),
+        false,
+    );
+
+    let start = layout.scroll(ReadingPosition::default(), 12);
+    let first = layout.scroll(start, 1);
+    let second = layout.scroll(start, 2);
+    let end = layout.scroll(start, 3);
+    assert_ne!(start.page, end.page);
+
+    let tick = super::WHEEL_ROW_MS;
+    assert_eq!(layout.scroll_frame(start, first, tick), first);
+    assert_eq!(layout.scroll_frame(start, end, tick), first);
+    assert_eq!(layout.scroll_frame(start, end, 24), second);
+    assert_eq!(layout.scroll_frame(start, end, 48), end);
+
+    assert_eq!(layout.scroll_frame(end, start, tick), second);
+    assert_eq!(layout.scroll_frame(end, start, 24), first);
+    assert_eq!(layout.scroll_frame(end, start, 48), start);
+}
+
+#[test]
 fn scroll_keeps_source_position_on_resize_and_reverses_across_the_seam() {
     let pdf = load_fixture();
     let cell = FontSize::new(10, 20);
