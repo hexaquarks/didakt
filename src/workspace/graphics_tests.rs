@@ -114,7 +114,9 @@ fn reading_progress_requires_one_continuous_foreground_visit() {
         .dashboard
         .save(test_paper(id.clone()), ReadingPosition::default());
     wait_for_frame(&mut workspace, |frame| {
-        frame.contains('') && !frame.contains('') && !frame.contains("Saving…")
+        (frame.contains('') || frame.contains("Saved"))
+            && !frame.contains('')
+            && !frame.contains("Saving…")
     });
 
     advance(&mut workspace, 4);

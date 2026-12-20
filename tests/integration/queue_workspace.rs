@@ -360,7 +360,7 @@ fn compact_pdf_keeps_actions_and_returns_to_the_reading_queue() {
 
     for (width, height, pager) in [(53, 18, "1/9"), (43, 13, "1/9")] {
         let reader = wait_at(&mut workspace, pager, width, height);
-        assert!(reader.contains(''), "{reader}");
+        assert!(reader.contains('') || reader.contains("Saved"), "{reader}");
         assert!(reader.contains("Esc  Back"), "{reader}");
         assert!(reader.contains("a  Actions"), "{reader}");
         assert!(!reader.contains("In reading queue"), "{reader}");

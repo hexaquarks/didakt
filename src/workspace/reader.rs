@@ -280,16 +280,25 @@ impl Reader {
         }
 
         let save_status = dashboard.save_status(&self.paper.id);
+        let (save, saved) = if super::terminal_icons::ghostty_icons_available() {
+            ("", "")
+        } else {
+            ("Save", SAVED_STATUS)
+        };
+
         let bookmark = match save_status {
-            Some(SAVED_STATUS) => Line::raw("").fg(theme::PRIMARY_ACTION),
+            Some(SAVED_STATUS) => Line::raw(saved).fg(theme::PRIMARY_ACTION),
             Some(message) => Line::styled(message, theme::muted()),
-            None if self.document().is_some() => theme::keycap_action("s", "", theme::text()),
+            None if self.document().is_some() => theme::keycap_action("s", save, theme::text()),
             None => Line::default(),
         };
 
+        // The keycap action already ends with one cell of padding.
+        let action_padding = u16::from(save_status.is_none() && self.document().is_some());
+        let padding = theme::PANEL_PADDING.saturating_sub(action_padding);
+        let gutter = (padding + bookmark.width() as u16).min(area.width.saturating_sub(1));
+
         // Mirror the bookmark gutter unless it would leave less than one gutter for the title.
-        let gutter =
-            (theme::PANEL_PADDING + bookmark.width() as u16).min(area.width.saturating_sub(1));
         let remaining = area.width - gutter;
         let left = if remaining >= 2 * gutter { gutter } else { 0 };
         let title_width = remaining - left;

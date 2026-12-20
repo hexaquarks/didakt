@@ -25,6 +25,10 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const SCREEN_WIDTH: u16 = 120;
 const SCREEN_HEIGHT: u16 = 18;
 
+fn has_save_action(screen: &str) -> bool {
+    screen.contains("s  ") || screen.contains("s  Save ")
+}
+
 #[test]
 fn reader_keys_turn_pages_scroll_and_return_to_the_dashboard() {
     let profile = TestProfile::new();
@@ -34,7 +38,7 @@ fn reader_keys_turn_pages_scroll_and_return_to_the_dashboard() {
     wait_for_screen(&mut workspace, PAGE_ONE);
     let ready = render(&workspace);
     assert!(ready.contains("Galaxy paper"));
-    assert!(ready.contains("s  "));
+    assert!(has_save_action(&ready));
     assert!(!ready.contains(" PDF path  p "));
 
     press(&mut workspace, KeyCode::Down);
@@ -1210,14 +1214,15 @@ fn dashboard_reopens_the_saved_version_offline_with_page_and_scroll_position() {
 
     press(&mut workspace, KeyCode::Char('s'));
     wait_until_screen(&mut workspace, |screen| {
-        screen
-            .lines()
-            .any(|line| line.contains("Galaxy paper") && line.contains(''))
+        screen.lines().any(|line| {
+            line.contains("Galaxy paper") && (line.contains('') || line.contains("Saved"))
+        })
     });
 
     for width in [24, 68] {
         let screen = render_at(&workspace, width, 12);
-        for label in ["1/3", "100%", ""] {
+        assert!(screen.contains('') || screen.contains("Saved"), "{screen}");
+        for label in ["1/3", "100%"] {
             assert!(screen.contains(label), "{screen}");
         }
     }
@@ -1411,7 +1416,7 @@ fn compact_reader_keeps_page_controls_and_can_return_to_dashboard() {
     let compact = render_at(&workspace, 40, 12);
     assert!(compact.contains("2/3") && compact.contains("100%"));
     assert!(!compact.contains("extractable text"));
-    assert!(compact.contains("s  "), "{compact}");
+    assert!(has_save_action(&compact), "{compact}");
 
     let narrow = render_at(&workspace, 20, 12);
     assert!(
@@ -1422,7 +1427,7 @@ fn compact_reader_keeps_page_controls_and_can_return_to_dashboard() {
         narrow.contains("2/3") && narrow.contains("100%"),
         "{narrow}"
     );
-    assert!(narrow.contains("s  "), "{narrow}");
+    assert!(has_save_action(&narrow), "{narrow}");
 
     press(&mut workspace, KeyCode::Esc);
     let dashboard = render_at(&workspace, 40, 12);
@@ -2408,7 +2413,7 @@ fn turning_a_page_reconciles_an_externally_removed_version() {
     click(&mut workspace, wide, second);
     press(&mut workspace, KeyCode::Enter);
     wait_for_screen(&mut workspace, PAGE_ONE);
-    assert!(!render(&workspace).contains("s  "));
+    assert!(!has_save_action(&render(&workspace)));
 
     let library = Library::new(profile.library_dir());
     let id = workspace.active_document().unwrap().0.id.clone();
@@ -2418,7 +2423,7 @@ fn turning_a_page_reconciles_an_externally_removed_version() {
     wait_for_screen(&mut workspace, "2 / 3");
     workspace.record_pdf_presentation();
     let deadline = Instant::now() + WAIT_FOR_WORKER;
-    while !render(&workspace).contains("s  ") {
+    while !has_save_action(&render(&workspace)) {
         assert!(
             Instant::now() < deadline,
             "Removed version still shows Bookmarked"

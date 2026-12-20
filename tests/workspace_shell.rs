@@ -1170,7 +1170,7 @@ fn keybindings_show_chat_level_and_transcript_controls() {
 #[test]
 fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
     let profile = tempfile::tempdir().unwrap();
-    let title = "Ocean tides at a coastal station";
+    let title = "Ocean tides at a station";
     let mut workspace = offline_workspace_with_title(profile.path(), title);
     wait_for_worker(&mut workspace, |workspace| {
         text(&draw(workspace, COLUMNS, ROWS)).contains("1/2")
@@ -1184,7 +1184,9 @@ fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
             .collect::<String>()
     };
 
-    let first = paper_row(1).replace(" s   ", "      ");
+    let first = paper_row(1)
+        .replace(" s   ", "      ")
+        .replace(" s  Save ", "         ");
     let second = paper_row(2);
     assert_eq!(format!("{} {}", first.trim(), second.trim()), title);
     for line in [first, second] {
@@ -1212,7 +1214,12 @@ fn narrow_reader_preserves_zoom_and_the_bookmark_target_before_padding() {
         initial.contains("1/2") && initial.contains("100%"),
         "{initial}"
     );
-    let (column, row) = label_location(&screen, "");
+    let label = if initial.contains('') {
+        ""
+    } else {
+        "Save"
+    };
+    let (column, row) = label_location(&screen, label);
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column,
@@ -1223,7 +1230,9 @@ fn narrow_reader_preserves_zoom_and_the_bookmark_target_before_padding() {
 
     wait_for_worker(&mut workspace, |workspace| {
         let saved = text(&draw(workspace, columns, ROWS));
-        saved.contains("1/2") && saved.contains("100%") && saved.contains('')
+        saved.contains("1/2")
+            && saved.contains("100%")
+            && (saved.contains('') || saved.contains("Saved"))
     });
 }
 
@@ -1374,9 +1383,19 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
     let mut workspace = offline_workspace(profile.path());
     let screen = Rect::new(0, 0, COLUMNS, ROWS);
     let initial = draw(&workspace, COLUMNS, ROWS);
-    let (column, row) = label_location(&initial, "s  ");
-    let (bookmark_column, _) = label_location(&initial, "");
-    let saved_icon = (bookmark_column + 1, row);
+    let (action, saved_label) = if text(&initial).contains('') {
+        ("s  ", "")
+    } else {
+        ("s  Save", "Saved")
+    };
+    let (column, row) = label_location(&initial, action);
+    let saved_on_title_row = |workspace: &Workspace| {
+        let frame = draw(workspace, COLUMNS, ROWS);
+        let heading = (column..CHAT_LEFT)
+            .map(|x| frame[(x, row)].symbol())
+            .collect::<String>();
+        heading.contains(saved_label)
+    };
 
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
@@ -1388,13 +1407,14 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
 
     let saving = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(saving.contains("Saving…"), "{saving}");
-    wait_for_worker(&mut workspace, |workspace| {
-        draw(workspace, COLUMNS, ROWS)[saved_icon].symbol() == ""
-    });
+    wait_for_worker(&mut workspace, saved_on_title_row);
 
     let saved = draw(&workspace, COLUMNS, ROWS);
-    assert!(!text(&saved).contains("s  "));
-    assert_eq!(saved[saved_icon].fg, theme::PRIMARY_ACTION);
+    assert!(!text(&saved).contains(action));
+    let marker = (column..CHAT_LEFT)
+        .find(|&x| saved[(x, row)].symbol() != " ")
+        .unwrap();
+    assert_eq!(saved[(marker, row)].fg, theme::PRIMARY_ACTION);
 
     let library = Library::new(profile.path().join("library"));
     let first_save = library.load().unwrap();
@@ -1403,9 +1423,7 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
     press(&mut workspace, KeyCode::Char('s'));
     let resaving = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(resaving.contains("Saving…"), "{resaving}");
-    wait_for_worker(&mut workspace, |workspace| {
-        draw(workspace, COLUMNS, ROWS)[saved_icon].symbol() == ""
-    });
+    wait_for_worker(&mut workspace, saved_on_title_row);
 
     let second_save = library.load().unwrap();
     assert_eq!(second_save.entries(), first_save.entries());

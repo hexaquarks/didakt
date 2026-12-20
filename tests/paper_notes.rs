@@ -1006,9 +1006,9 @@ fn first_note_membership_retry_preserves_the_sidecar_and_a_competing_save() {
     press(&mut workspace, KeyCode::Enter);
     wait_for(&mut workspace, |workspace| {
         let view = screen_at(workspace, 160, 28);
-        view.lines()
-            .any(|line| line.contains('') && line.contains("paper"))
-            && !view.contains("Note saved locally")
+        view.lines().any(|line| {
+            (line.contains('') || line.contains("Saved")) && line.contains(&paper.title)
+        }) && !view.contains("Note saved locally")
     });
 
     assert_eq!(library.load().unwrap().position(&paper.id), Some(resume));
