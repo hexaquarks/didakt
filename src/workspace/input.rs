@@ -943,8 +943,9 @@ impl Workspace {
                 key.code,
                 KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
             )
+            && let Some(reader) = &self.reader
         {
-            graphics.extend_selection(key.code);
+            graphics.extend_selection(key.code, reader.position);
             return true;
         }
 

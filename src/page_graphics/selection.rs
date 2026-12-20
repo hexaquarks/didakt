@@ -78,7 +78,7 @@ pub(super) struct Selection {
 }
 
 enum SelectionAction {
-    Extend(KeyCode),
+    Extend(KeyCode, ReadingPosition),
     Copy,
 }
 
@@ -492,7 +492,17 @@ impl PageGraphics {
         self.apply_selection_actions();
 
         if let Some((page, region)) = self.selection.take_reveal() {
-            return Some(self.layout.as_mut()?.reveal(page, region));
+            // A previous step may have moved the reader while its raster is still pending.
+            let layout = self.layout.as_mut()?;
+            let requested = layout.viewport(position);
+            let visible = requested.slices.iter().any(|slice| {
+                slice.key.page == page
+                    && slice
+                        .visible_region(requested.size.width)
+                        .intersects(region)
+            });
+
+            return (!visible).then(|| layout.reveal(page, region));
         }
 
         let drag = self.selection.drag.as_mut()?;
@@ -559,11 +569,11 @@ impl PageGraphics {
         self.selection.follow_keyboard = false;
     }
 
-    pub(crate) fn extend_selection(&mut self, key: KeyCode) {
+    pub(crate) fn extend_selection(&mut self, key: KeyCode, position: ReadingPosition) {
         self.selection.follow_keyboard = true;
         self.selection
             .actions
-            .push_back(SelectionAction::Extend(key));
+            .push_back(SelectionAction::Extend(key, position));
         self.apply_selection_actions();
     }
 
@@ -577,36 +587,25 @@ impl PageGraphics {
 
             match action {
                 SelectionAction::Copy => self.selection.copy_text(),
-                SelectionAction::Extend(key) => self.move_selection(key),
+                SelectionAction::Extend(key, position) => self.move_selection(key, position),
             }
         }
     }
 
-    fn move_selection(&mut self, key: KeyCode) {
-        let (Some(path), Some(view), Some(layout)) = (&self.path, &self.displayed, &self.layout)
-        else {
+    fn move_selection(&mut self, key: KeyCode, position: ReadingPosition) {
+        let (Some(path), Some(layout)) = (&self.path, &self.layout) else {
             return;
         };
 
         self.selection.last_click = None;
 
         let Some((anchor, head)) = self.selection.range else {
+            // A page turn can precede its first painted frame. Follow the keyboard destination.
+            let view = layout.viewport(position);
             self.selection.visible_pages = view
                 .slices
                 .iter()
-                .map(|slice| {
-                    let area = slice.area(self.painted_area);
-                    let width = f32::from(slice.key.cells.width);
-                    let height = f32::from(slice.key.cells.height);
-                    let left = slice.key.crop.map_or(slice.left, |crop| crop.left);
-                    let bounds = Region {
-                        left: f32::from(left) / width,
-                        top: f32::from(slice.skip) / height,
-                        right: f32::from(left + area.width) / width,
-                        bottom: f32::from(slice.skip + area.height) / height,
-                    };
-                    (slice.key.page, bounds)
-                })
+                .map(|slice| (slice.key.page, slice.visible_region(view.size.width)))
                 .collect();
 
             if let Some((page, bounds)) = self.selection.visible_pages.pop_front() {
@@ -620,20 +619,8 @@ impl PageGraphics {
         self.selection.message = None;
         self.selection.copied_until = None;
         if let Some(index) = page.step(head.index, key) {
-            let region = page.region(index);
             self.selection.range = Some((anchor, Cursor { index, ..head }));
-            let visible = view.slices.iter().any(|slice| {
-                let left = slice.key.crop.map_or(slice.left, |crop| crop.left);
-                let x = (region.left * f32::from(slice.key.cells.width)) as u16;
-                let y = (region.top * f32::from(slice.key.cells.height)) as u16;
-                slice.key.page == head.page
-                    && (slice.skip..slice.skip + slice.rows).contains(&y)
-                    && (left..left + self.painted_area.width).contains(&x)
-            });
-
-            if !visible {
-                self.selection.reveal = Some((head.page, region));
-            }
+            self.selection.reveal = Some((head.page, page.region(index)));
         } else {
             let forward = matches!(key, KeyCode::Right | KeyCode::Down);
             let target = if forward {
@@ -764,6 +751,88 @@ mod tests {
         assert!(graphics.selection.copy.unwrap().join().unwrap());
     }
 
+    fn keyboard_reader(page_count: usize, displayed: ReadingPosition) -> PageGraphics {
+        use super::super::layout::{DocumentLayout, Zoom};
+        use crate::pdf::PageDimensions;
+        use ratatui::layout::Rect;
+        use ratatui_image::FontSize;
+
+        let area = Rect::new(0, 0, 20, 5);
+        let page = PageDimensions {
+            height_over_width: 1.0,
+        };
+        let layout = DocumentLayout::new(
+            area.as_size(),
+            FontSize::new(10, 20),
+            &vec![page; page_count],
+            Zoom::default(),
+            false,
+        );
+        PageGraphics {
+            path: Some("unused".into()),
+            painted_area: area,
+            displayed: Some(layout.viewport(displayed)),
+            layout: Some(layout),
+            ..PageGraphics::default()
+        }
+    }
+
+    #[test]
+    fn keyboard_selection_starts_on_the_requested_page_even_before_redraw() {
+        let destination = ReadingPosition {
+            page: 2,
+            ..ReadingPosition::default()
+        };
+
+        for displayed in [ReadingPosition::default(), destination] {
+            let mut graphics = keyboard_reader(2, displayed);
+            graphics.selection.pages.insert(1, page("A"));
+            graphics.selection.pages.insert(2, page("B"));
+
+            graphics.extend_selection(KeyCode::Right, destination);
+
+            assert_eq!(graphics.selection.selected_text(), "B");
+            assert!(graphics.selection.span(1).is_none());
+            assert!(graphics.selection.span(2).is_some());
+        }
+    }
+
+    #[test]
+    fn reversing_queued_steps_keeps_the_visible_selection_in_view() {
+        let text = Page::parse(
+            r#"<page width="100" height="100">
+                <block>
+                    <line><char quad="0 0 10 0 0 10 10 10" c="A"/></line>
+                    <line><char quad="0 90 10 90 0 100 10 100" c="B"/></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+
+        let position = ReadingPosition::default();
+        let mut graphics = keyboard_reader(1, position);
+        graphics.selection.pages.insert(1, text);
+
+        graphics.extend_selection(KeyCode::Right, position);
+        graphics.extend_selection(KeyCode::Down, position);
+        assert_eq!(graphics.selection.selected_text(), "A\nB");
+        assert!(graphics.selection.reveal.is_some());
+
+        graphics.extend_selection(KeyCode::Up, position);
+        assert_eq!(graphics.selection.selected_text(), "A");
+        assert!(graphics.selection_scroll(position).is_none());
+
+        // The reader can also poll between keys while the old frame is still visible.
+        graphics.extend_selection(KeyCode::Down, position);
+        let lower = graphics.selection_scroll(position).unwrap();
+        assert!(lower.pdf_scroll_row > 0);
+
+        graphics.extend_selection(KeyCode::Up, lower);
+        let upper = graphics.selection_scroll(lower).unwrap();
+        assert_eq!(upper.pdf_scroll_row, 0);
+        assert_eq!(graphics.selection.selected_text(), "A");
+    }
+
     #[test]
     fn manual_navigation_overrides_a_delayed_keyboard_reveal() {
         let mut graphics = PageGraphics::default();
@@ -784,7 +853,7 @@ mod tests {
         assert_eq!(graphics.selection.selected_text(), "A\nB");
         assert!(graphics.selection.take_reveal().is_none());
 
-        graphics.extend_selection(KeyCode::Right);
+        graphics.extend_selection(KeyCode::Right, ReadingPosition::default());
         assert!(graphics.selection.follow_keyboard);
     }
 

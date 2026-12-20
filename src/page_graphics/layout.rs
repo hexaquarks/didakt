@@ -432,6 +432,20 @@ impl DocumentLayout {
 }
 
 impl PageSlice {
+    pub(super) fn visible_region(self, viewport_width: u16) -> crate::pdf::search::Region {
+        let width = self.key.cells.width;
+        let height = f32::from(self.key.cells.height);
+        let left = self.key.crop.map_or(self.left, |crop| crop.left);
+        let right = left.saturating_add(viewport_width).min(width);
+
+        crate::pdf::search::Region {
+            left: f32::from(left) / f32::from(width),
+            top: f32::from(self.skip) / height,
+            right: f32::from(right) / f32::from(width),
+            bottom: f32::from(self.skip + self.rows) / height,
+        }
+    }
+
     // Both axes scale with page width. Scaling by the rounded row counts
     // instead would stretch the bottom padding and move text as zoom settles.
     pub(super) fn source_row(self, row: u16, bitmap_height: u32) -> u32 {
