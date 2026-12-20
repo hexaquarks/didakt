@@ -245,10 +245,12 @@ fn project_notebooks_share_one_paper_note_without_sharing_synthesis() {
     let mut workspace = profile.workspace();
     wait_for_text(&mut workspace, "Replication");
 
-    // Replication is the last project and its notebook is the last child.
+    // Replication is the last project before Activity and its notebook is the last child.
     press(&mut workspace, KeyCode::End);
+    press(&mut workspace, KeyCode::Up);
     press(&mut workspace, KeyCode::Right);
     press(&mut workspace, KeyCode::End);
+    press(&mut workspace, KeyCode::Up);
     press(&mut workspace, KeyCode::Enter);
     wait_for_text(&mut workspace, "Write first note");
 

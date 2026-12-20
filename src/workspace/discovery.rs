@@ -151,6 +151,10 @@ enum Results {
 }
 
 impl Discovery {
+    pub(super) fn record_activity(&mut self, recorder: super::activity::Recorder) {
+        self.tree.favorites.activity = recorder;
+    }
+
     pub(super) fn origin(&self) -> Origin {
         let hits = self.hits.borrow();
 
@@ -344,7 +348,29 @@ impl Discovery {
         }
     }
 
-    fn open_recent_subject(&mut self, code: &'static str) {
+    pub(super) fn activity_subject(&self, id: &str, native: Option<&str>) -> Option<&'static str> {
+        let index = self.tree.index(id)?;
+        let node = self.tree.node(index);
+        if node.id != id {
+            return None;
+        }
+        let code = match native {
+            Some(key) => node
+                .subscription_keys()
+                .find(|candidate| *candidate == key)?,
+            None => node.id,
+        };
+        let route = node
+            .native_route(code)
+            .or_else(|| node.route(Feed::Recent))?;
+        let row = SubjectRow {
+            index,
+            favorite: Some(route),
+        };
+        (self.tree.available_route_for_filter(row, "") == Some(route)).then_some(code)
+    }
+
+    pub(super) fn open_recent_subject(&mut self, code: &'static str) {
         let Some(index) = self.tree.index(code) else {
             return;
         };
@@ -1171,6 +1197,13 @@ impl Discovery {
             Err(error) => Results::Failed(error.into_message()),
         };
         true
+    }
+
+    pub(super) fn result_by_id(&self, id: &PaperId) -> Option<&Paper> {
+        let Results::Loaded { papers, .. } = &self.results else {
+            return None;
+        };
+        papers.iter().find(|paper| paper.id == *id)
     }
 
     pub(super) fn selected_paper(&self) -> Option<&Paper> {

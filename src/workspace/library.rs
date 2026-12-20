@@ -704,9 +704,10 @@ impl Dashboard {
         }
 
         let request = match (kind, position) {
-            (SaveKind::Metadata | SaveKind::Note, Some(initial)) => {
-                Request::EnsureSavedAt(paper, initial)
+            (SaveKind::Note, position) => {
+                Request::EnsureSavedAt(paper, position.unwrap_or_default())
             }
+            (SaveKind::Metadata, Some(initial)) => Request::SaveMetadataAt(paper, initial),
             _ => Request::Save { paper, position },
         };
         if self.send(request) {
@@ -1195,7 +1196,7 @@ impl Dashboard {
         }
     }
 
-    fn send(&self, request: Request) -> bool {
+    pub(super) fn send(&self, request: Request) -> bool {
         self.worker
             .as_ref()
             .is_some_and(|worker| worker.requests.send(request).is_ok())

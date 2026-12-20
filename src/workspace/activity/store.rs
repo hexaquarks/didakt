@@ -1,0 +1,370 @@
+use std::fs::File;
+use std::io::{self, ErrorKind};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
+
+use super::{Action, Event, Target};
+use crate::library::Library;
+use crate::workspace::{notebook_store, research::ResearchStore, workspace_state};
+use crate::{
+    paper::{Paper, PaperId},
+    paper_notes::PaperNotes,
+    projects::ProjectId,
+};
+
+const CAPACITY: usize = 500;
+
+#[derive(Clone, Default)]
+pub(in crate::workspace) struct Recorder(Option<Sender<Request>>);
+
+enum Request {
+    Stop,
+    Resolve(Event, Sender<Option<Resolution>>),
+    Refresh,
+    Record(Event),
+}
+
+impl Recorder {
+    pub(in crate::workspace) fn record(&self, event: Event) {
+        if let Some(sender) = &self.0 {
+            let _ = sender.send(Request::Record(event));
+        }
+    }
+
+    pub(super) fn resolve(&self, event: Event) -> Receiver<Option<Resolution>> {
+        let (reply, results) = mpsc::channel();
+        if let Some(sender) = &self.0 {
+            let _ = sender.send(Request::Resolve(event, reply));
+        }
+        results
+    }
+
+    pub(super) fn refresh(&self) {
+        if let Some(sender) = &self.0 {
+            let _ = sender.send(Request::Refresh);
+        }
+    }
+}
+
+pub(super) struct Worker {
+    pub(super) results: Receiver<io::Result<Vec<Event>>>,
+    stop: Sender<Request>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    pub(super) fn start(library: Library) -> io::Result<(Recorder, Self)> {
+        let (sender, requests) = mpsc::channel();
+        let (results, receiver) = mpsc::channel();
+
+        let thread = thread::Builder::new()
+            .name("activity-history".into())
+            .spawn(move || {
+                let mut pending = Vec::new();
+                for request in requests {
+                    match request {
+                        Request::Stop => {
+                            if !pending.is_empty() {
+                                let _ = sync_history(&library, &mut pending);
+                            }
+                            break;
+                        }
+                        Request::Resolve(event, reply) => {
+                            let _ = reply.send(resolve(&library, event));
+                            continue;
+                        }
+                        Request::Refresh => {}
+                        Request::Record(event) => {
+                            if pending.len() == CAPACITY {
+                                pending.remove(0);
+                            }
+                            pending.push(event);
+                        }
+                    }
+
+                    let _ = results.send(sync_history(&library, &mut pending));
+                }
+            })?;
+
+        Ok((
+            Recorder(Some(sender.clone())),
+            Self {
+                stop: sender,
+                results: receiver,
+                thread: Some(thread),
+            },
+        ))
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // Drain queued changes even if a detached producer retains a sender.
+        let _ = self.stop.send(Request::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+// Creating the research workspace on a first open would trigger queue recovery
+// and take the library write lock even for a paper that has never been saved.
+fn history_path(library: &Library) -> std::path::PathBuf {
+    library.directory().join("activity/events.json")
+}
+
+fn load(library: &Library) -> io::Result<Vec<Event>> {
+    let path = history_path(library);
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+
+    // A damaged file must never be interpreted as an empty history on the next write.
+    let mut events: Vec<Event> = serde_json::from_reader(std::io::BufReader::new(file))?;
+    events.truncate(CAPACITY);
+    Ok(events)
+}
+
+fn lock_history(library: &Library) -> io::Result<File> {
+    let directory = library.directory().join("activity");
+    std::fs::create_dir_all(&directory)?;
+    let path = directory.join("events.lock");
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+
+    // Keep a stalled peer from delaying shutdown indefinitely.
+    const LOCK_ATTEMPTS: usize = 50;
+    const LOCK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
+    for attempt in 1..=LOCK_ATTEMPTS {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) if attempt < LOCK_ATTEMPTS => {
+                thread::sleep(LOCK_INTERVAL)
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(lock)
+}
+
+// Keep unsaved actions until the whole batch is committed. A refresh after
+// contention must retry the write instead of hiding the failure with a read.
+fn sync_history(library: &Library, pending: &mut Vec<Event>) -> io::Result<Vec<Event>> {
+    if pending.is_empty() {
+        return load(library);
+    }
+
+    let _lock = lock_history(library)?;
+    let mut events = load(library)?;
+    for event in pending.iter() {
+        insert_event(&mut events, event.clone());
+    }
+
+    workspace_state::save(&history_path(library), &events)?;
+    pending.clear();
+    Ok(events)
+}
+
+// Separate windows can acquire the file lock in a different order from the actions.
+fn insert_event(events: &mut Vec<Event>, mut event: Event) {
+    let index = events.partition_point(|existing| existing.at > event.at);
+    if let Some(older) = events.get_mut(index)
+        && older.merge(&event)
+    {
+        event = events.remove(index);
+    }
+
+    if index > 0 && event.merge(&events[index - 1]) {
+        // Keep the newer row selected even when an earlier creation arrives late.
+        events[index - 1].action = event.action;
+        return;
+    }
+
+    events.insert(index, event);
+    events.truncate(CAPACITY);
+}
+
+pub(super) enum Resolution {
+    Paper(Paper),
+    Browse(PaperId),
+    Note(Paper),
+    Project(ProjectId),
+    Notebook(ProjectId),
+    LibraryBusy,
+}
+
+// Another window may have removed this edition since Activity was drawn.
+// Only allow the exact visit while it still exists and no removal supersedes it.
+fn live_visit(library: &Library, visit: &Event) -> bool {
+    let Ok(history) = load(library) else {
+        return false;
+    };
+
+    let mut found_visit = false;
+    for event in history {
+        if event.target != visit.target {
+            continue;
+        }
+
+        // History is newest first. A save without a library record can mean
+        // a peer has deleted the paper but its removal is still queued.
+        match event.action {
+            Action::Saved => return false,
+            Action::Removed => return found_visit,
+            Action::Opened if event.id == visit.id => found_visit = true,
+            _ => {}
+        }
+    }
+    found_visit
+}
+
+fn resolve(library: &Library, event: Event) -> Option<Resolution> {
+    match event.target {
+        Target::Paper(ref id) => {
+            if let Some(paper) = library.saved_paper(id).ok()? {
+                return Some(Resolution::Paper(paper));
+            }
+
+            if event.action == Action::Opened && live_visit(library, &event) {
+                return Some(Resolution::Browse(id.clone()));
+            }
+            None
+        }
+        Target::Note(id) => {
+            let notes = PaperNotes::new(library.directory());
+            if notes.read(&id).ok()??.trim().is_empty() {
+                return None;
+            }
+            let paper = notes
+                .metadata(&id)
+                .ok()?
+                .or_else(|| library.saved_paper(&id).ok().flatten())?;
+            Some(Resolution::Note(paper))
+        }
+        Target::Project(id) | Target::Notebook(id) => {
+            let store = ResearchStore::new(library.directory().to_owned());
+            if let Err(error) = store.with_active_project(id, || Ok(())) {
+                return (error.kind() == ErrorKind::WouldBlock).then_some(Resolution::LibraryBusy);
+            }
+
+            if matches!(event.target, Target::Project(_)) {
+                return Some(Resolution::Project(id));
+            }
+            let path = notebook_store::path(library.directory(), id);
+            let text = notebook_store::load(&path).ok()??;
+            (!text.trim().is_empty()).then_some(Resolution::Notebook(id))
+        }
+        Target::Subject { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn event() -> Event {
+        let target = Target::Subject {
+            id: "cs.AI".into(),
+            native: None,
+        };
+        Event::new(Action::Starred, target, "Artificial intelligence")
+    }
+
+    #[test]
+    fn missing_saved_papers_stay_unavailable_while_removal_is_pending() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::new(root.path().to_owned());
+        let paper = super::super::tests::paper();
+        let visit = Event::paper(Action::Opened, &paper);
+        let save = Event::paper(Action::Saved, &paper);
+        let path = history_path(&library);
+
+        workspace_state::save(&path, &[save.clone(), visit.clone()]).unwrap();
+        let lock = lock_history(&library).unwrap();
+        assert!(resolve(&library, visit.clone()).is_none());
+        drop(lock);
+        assert!(resolve(&library, visit.clone()).is_none());
+
+        workspace_state::save(&path, &[visit.clone(), save.clone()]).unwrap();
+        assert!(resolve(&library, visit.clone()).is_none());
+
+        let removal = Event::paper(Action::Removed, &paper);
+        workspace_state::save(&path, &[visit.clone(), removal, save]).unwrap();
+        assert!(matches!(
+            resolve(&library, visit),
+            Some(Resolution::Browse(_))
+        ));
+    }
+
+    #[test]
+    fn delayed_writes_merge_without_displacing_newer_events() {
+        let paper = super::super::tests::paper();
+        let earlier = Event::paper(Action::Opened, &paper);
+        let mut later = Event::paper(Action::Opened, &paper);
+        later.at = earlier.at + time::Duration::MINUTE;
+        let mut newest = event();
+        newest.at = later.at + time::Duration::MINUTE;
+
+        let mut events = vec![newest.clone()];
+        insert_event(&mut events, later.clone());
+        insert_event(&mut events, earlier);
+
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].id, newest.id);
+        assert_eq!(events[1].id, later.id);
+        assert_eq!(events[1].at, later.at);
+    }
+
+    #[test]
+    fn refresh_retries_failed_writes_once_the_lock_is_released() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::new(root.path().to_owned());
+        let lock = lock_history(&library).unwrap();
+        let (recorder, worker) = Worker::start(library).unwrap();
+        let action = event();
+        let id = action.id;
+        recorder.record(action);
+        assert_eq!(
+            worker.results.recv().unwrap().unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+
+        drop(lock);
+        for _ in 0..2 {
+            recorder.refresh();
+            let events = worker.results.recv().unwrap().unwrap();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].id, id);
+        }
+    }
+
+    #[test]
+    fn sync_prunes_oldest_and_preserves_corrupt_history_until_repaired() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::new(root.path().to_owned());
+        let path = history_path(&library);
+        let events: Vec<_> = (0..CAPACITY).map(|_| event()).collect();
+        workspace_state::save(&path, &events).unwrap();
+        let mut pending = vec![event()];
+        let updated = sync_history(&library, &mut pending).unwrap();
+        assert!(pending.is_empty());
+        assert_eq!(updated.len(), CAPACITY);
+        assert_eq!(updated[1].id, events[0].id);
+        assert_eq!(updated.last().unwrap().id, events[CAPACITY - 2].id);
+
+        fs::write(&path, "damaged").unwrap();
+        pending.push(event());
+        assert!(sync_history(&library, &mut pending).is_err());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "damaged");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(sync_history(&library, &mut pending).unwrap().len(), 1);
+        assert!(pending.is_empty());
+    }
+}

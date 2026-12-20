@@ -1,4 +1,5 @@
 mod actions;
+mod activity;
 mod all_notes;
 mod confirmation;
 mod discovery;
@@ -104,6 +105,8 @@ pub struct Workspace {
     notebook: notebook::Notebook,
     citation: Option<notebook_routes::CitationPdf>,
     notebook_origin: Option<navigation::NotebookOrigin>,
+    // Drop after all producers have finished their pending writes.
+    activity: activity::Activity,
 }
 
 struct PendingQuit {
@@ -153,6 +156,7 @@ impl Default for Workspace {
             notebook: notebook::Notebook::default(),
             citation: None,
             notebook_origin: None,
+            activity: activity::Activity::default(),
         }
     }
 }
@@ -170,8 +174,8 @@ impl Workspace {
 
     pub fn with_profile(library_dir: PathBuf, cache_dir: PathBuf) -> io::Result<Self> {
         let assistant = Assistant::with_profile(library_dir.join("assistant/provider.json"));
-        let all_notes = all_notes::AllNotes::with_profile(&library_dir, &cache_dir);
-        let notes = Notes::with_profile(&library_dir, &cache_dir);
+        let mut all_notes = all_notes::AllNotes::with_profile(&library_dir, &cache_dir);
+        let mut notes = Notes::with_profile(&library_dir, &cache_dir);
         let cache = PdfCache::new(cache_dir);
         let mut discovery = discovery::Discovery::with_profile(&library_dir);
         *discovery.preview.get_mut() = discovery::preview::Preview::with_cache(cache.clone());
@@ -182,15 +186,25 @@ impl Workspace {
         let editor_settings: EditorSettings = workspace_state::load(&settings_path);
         discovery.set_sources(editor_settings.sources);
 
-        let notebook = notebook::Notebook::in_profile(library_dir.clone());
+        let mut notebook = notebook::Notebook::in_profile(library_dir.clone());
         let mut inbox = inbox::session::Inbox::with_profile(&library_dir, cache.clone())?;
         inbox.set_sources(editor_settings.sources);
 
+        let activity = activity::Activity::new(&library_dir);
+        notes.activity = activity.recorder.clone();
+        all_notes.editor.activity = activity.recorder.clone();
+        notebook.activity = activity.recorder.clone();
+        discovery.record_activity(activity.recorder.clone());
+
         let dashboard =
             library::Dashboard::new(library_dir, sizes_path, pane_sizes, cache.clone())?;
+        dashboard.send(library_worker::Request::RecordActivity(
+            activity.recorder.clone(),
+        ));
         dashboard.refresh_note_summaries();
         dashboard.request_projects();
         Ok(Self {
+            activity,
             all_notes,
             notes,
             notebook,
@@ -465,7 +479,8 @@ impl Workspace {
         self.observe_follow_changes();
         let inbox_changed = self.inbox.poll();
 
-        browse_started
+        self.poll_activity()
+            || browse_started
             || dashboard_changed
             || preview_changed
             || thumbnails_changed
@@ -605,6 +620,12 @@ impl Workspace {
             let resume = self.dashboard.position(&reader.paper.id);
             reader.finish_open(outcome, resume);
             if let Some(ready_at) = reader.opened_at {
+                if !matches!(self.reader_origin, Some(ReaderOrigin::Activity)) {
+                    self.activity.recorder.record(activity::Event::paper(
+                        activity::Action::Opened,
+                        &reader.paper,
+                    ));
+                }
                 self.dashboard.queue_job(queue_worker::QueueJob::Opened(
                     reader.paper.id.clone(),
                     ready_at,

@@ -347,6 +347,11 @@ impl Workspace {
             (code, KeyModifiers::NONE) if self.focus.get() == Focus::Navigation => {
                 self.handle_tree_key(code)
             }
+            (code, KeyModifiers::NONE)
+                if self.activity_screen() && self.focus.get() == Focus::Content =>
+            {
+                self.activity_key(code)
+            }
             (KeyCode::Char('+'), KeyModifiers::SHIFT) if self.inbox_has_focus() => {
                 self.handle_inbox_key(KeyCode::Char('+'));
             }
@@ -661,6 +666,9 @@ impl Workspace {
         if filter_focused {
             return self.handle_library_field_mouse(mouse, screen, &layout);
         }
+        if self.activity_screen() && self.activity_mouse(mouse, layout.paper) {
+            return true;
+        }
         if self.notes_screen() && self.notes_mouse(mouse, layout.paper) {
             return true;
         }
@@ -942,6 +950,10 @@ impl Workspace {
                 self.focus_pane(Focus::Content);
                 let action = self.dashboard.queue.key(key);
                 self.apply_queue_action(action);
+            }
+            view::StatusCommand::Key(key) if self.activity_screen() => {
+                self.focus_pane(Focus::Content);
+                self.activity_key(key);
             }
             view::StatusCommand::Key(key) if self.notes_screen() => {
                 self.focus_pane(Focus::Content);

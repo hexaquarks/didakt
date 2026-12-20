@@ -1,5 +1,7 @@
 mod queue;
 
+use super::activity::{Action, Event, Recorder, Target};
+
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -19,6 +21,7 @@ const STATE_FILE: &str = "research.json";
 const UNLINK_JOURNAL: &str = "pending-library-unlink.json";
 
 pub struct ResearchStore {
+    pub(super) activity: Recorder,
     library: Library,
     directory: PathBuf,
 }
@@ -61,14 +64,89 @@ struct ResearchState {
     projects: Projects,
 }
 
+struct ProjectChange {
+    action: Action,
+    previous_name: Option<String>,
+    previous_count: usize,
+    was_archived: bool,
+    removed: Option<PaperId>,
+}
+
+impl ProjectChange {
+    fn before(projects: &Projects, command: &ProjectCommand) -> Self {
+        let (action, existing) = match command {
+            ProjectCommand::Create { .. } => (Action::CreatedProject, None),
+            ProjectCommand::Rename { id, .. } => (Action::RenamedProject, projects.get(*id)),
+            ProjectCommand::Archive(id) => (Action::ArchivedProject, projects.get(*id)),
+            ProjectCommand::Restore(id) => (Action::RestoredProject, projects.get(*id)),
+            ProjectCommand::Add { id, .. } => (Action::AddedToProject, projects.get(*id)),
+            ProjectCommand::Remove { id, .. } => (Action::RemovedFromProject, projects.get(*id)),
+        };
+        let removed = match command {
+            ProjectCommand::Remove { paper, .. } => Some(paper.clone()),
+            _ => None,
+        };
+
+        Self {
+            action,
+            previous_name: existing.map(|project| project.name().to_owned()),
+            previous_count: existing.map_or(0, |project| project.papers().len()),
+            was_archived: existing.is_some_and(|project| project.is_archived()),
+            removed,
+        }
+    }
+
+    fn record(self, store: &ResearchStore, id: ProjectId, project: &crate::projects::Project) {
+        let count = self.previous_count.abs_diff(project.papers().len());
+        if count == 0
+            && self.previous_name.as_deref() == Some(project.name())
+            && self.was_archived == project.is_archived()
+        {
+            return;
+        }
+
+        let mut label = project.name().to_owned();
+        if count > 1 {
+            label = format!("{label} ({count} papers)");
+        } else if count == 1 && self.action != Action::CreatedProject {
+            // New members are appended, even when a bulk selection includes duplicates.
+            if let Some(paper) = self.removed.as_ref().or_else(|| project.papers().last()) {
+                label = format!("{label} — {}", store.paper_label(paper));
+            }
+        }
+
+        store
+            .activity
+            .record(Event::new(self.action, Target::Project(id), &label));
+    }
+}
+
 impl ResearchStore {
     pub fn new(library_directory: PathBuf) -> Self {
         let directory = library_directory.join("workspace");
 
         Self {
+            activity: Recorder::default(),
             library: Library::new(library_directory),
             directory,
         }
+    }
+
+    pub(super) fn record_save(&self, result: &io::Result<SaveOutcome>) {
+        if let Ok(saved) = result
+            && saved.created
+        {
+            self.activity
+                .record(Event::paper(Action::Saved, &saved.record.paper));
+        }
+    }
+
+    fn paper_label(&self, id: &PaperId) -> String {
+        self.library
+            .saved_paper(id)
+            .ok()
+            .flatten()
+            .map_or_else(|| id.label(), |paper| paper.title)
     }
 
     pub fn load_queue(&self) -> io::Result<ReadingQueue> {
@@ -105,12 +183,24 @@ impl ResearchStore {
             self.require_saved(id)?;
         }
 
+        let change = match &command {
+            QueueCommand::Add { id, .. } => Some((Action::Queued, id.clone())),
+            QueueCommand::Finish(id) => Some((Action::Finished, id.clone())),
+            QueueCommand::Remove(id) => Some((Action::Dequeued, id.clone())),
+            QueueCommand::Undo { token, .. } => Some((Action::RestoredQueue, token.id.clone())),
+            _ => None,
+        };
         let outcome = state.queue.apply(command);
         if matches!(
             outcome,
             QueueOutcome::Changed | QueueOutcome::UndoAvailable(_)
         ) {
             self.write_state(&state)?;
+            if let Some((action, id)) = change {
+                let label = self.paper_label(&id);
+                self.activity
+                    .record(Event::new(action, Target::Paper(id), &label));
+            }
         }
 
         Ok(QueueUpdate {
@@ -129,7 +219,7 @@ impl ResearchStore {
         Ok(self.read_and_recover()?.projects)
     }
 
-    pub(super) fn write_for_active_project<T>(
+    pub(super) fn with_active_project<T>(
         &self,
         project: ProjectId,
         write: impl FnOnce() -> io::Result<T>,
@@ -192,11 +282,16 @@ impl ResearchStore {
         }
 
         // Validate against the latest project state before saving unsaved source metadata.
+        let change = ProjectChange::before(&state.projects, &command);
         let id = state.projects.apply(command).map_err(io::Error::other)?;
         if let Some((paper, position)) = source {
             on_saved(self.library.ensure_saved_locked(paper, position)?);
         }
         self.write_state(&state)?;
+
+        if let Some(project) = state.projects.get(id) {
+            change.record(self, id, project);
+        }
 
         Ok(ProjectUpdate {
             id,
@@ -233,8 +328,16 @@ impl ResearchStore {
 
         fs::create_dir_all(&self.directory)?;
         let journal = self.directory.join(UNLINK_JOURNAL);
+        let label = self.paper_label(id);
         let removed = self.library.stage_unlink(id, &journal)?;
         self.finish_unlink(&mut state, id, removed)?;
+        if removed {
+            self.activity.record(Event::new(
+                Action::Removed,
+                Target::Paper(id.clone()),
+                &label,
+            ));
+        }
 
         Ok(state.queue)
     }

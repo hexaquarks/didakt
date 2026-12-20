@@ -48,7 +48,7 @@ pub(super) struct SubjectTree {
     taxonomy: &'static BrowseTree,
     pub(super) native_route: Option<Route>,
     expanded: HashSet<usize>,
-    favorites: Favorites,
+    pub(super) favorites: Favorites,
     last_browsed_favorite: Option<&'static str>,
     all_cursor: Option<SubjectRow>,
     pub(super) list: CategoryList,

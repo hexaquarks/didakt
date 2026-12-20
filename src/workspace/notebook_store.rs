@@ -35,13 +35,24 @@ pub(super) fn save(path: &Path, baseline: Option<&str>, text: &str) -> io::Resul
     with_write_lock(path, || replace_if_unchanged(path, baseline, text))
 }
 
+#[cfg(test)]
 pub(super) fn append(path: &Path, transfer: Uuid, markdown: &str) -> io::Result<String> {
+    append_recording(path, transfer, markdown, |_, _| {})
+}
+
+pub(super) fn append_recording(
+    path: &Path,
+    transfer: Uuid,
+    markdown: &str,
+    changed: impl FnOnce(Option<&str>, &str),
+) -> io::Result<String> {
     with_write_lock(path, || {
         let current = load(path)?;
         let text = append_to_text(current.as_deref().unwrap_or_default(), transfer, markdown)?;
 
         if current.as_deref() != Some(text.as_str()) {
             replace_if_unchanged(path, current.as_deref(), &text)?;
+            changed(current.as_deref(), &text);
         }
 
         Ok(text)

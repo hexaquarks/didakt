@@ -334,7 +334,7 @@ impl Workspace {
                 .selected_inbox_paper()
                 .map(|paper| (paper, Source::Inbox));
         }
-        if self.notebook_screen() || self.notes_screen() {
+        if self.notebook_screen() || self.notes_screen() || self.activity_screen() {
             return None;
         }
         if self.on_reading_queue() {

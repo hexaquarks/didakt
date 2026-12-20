@@ -27,6 +27,8 @@ pub(super) struct LibraryWorker {
 }
 
 pub(super) enum Request {
+    RecordActivity(super::activity::Recorder),
+    SaveMetadataAt(Paper, ReadingPosition),
     Load,
     NoteSummaries,
     Notes(Sender<super::all_notes::Catalog>),
@@ -155,7 +157,7 @@ fn run(
     requests: Receiver<Request>,
     replies: Sender<Reply>,
 ) {
-    let research = ResearchStore::new(library.directory().to_path_buf());
+    let mut research = ResearchStore::new(library.directory().to_path_buf());
     let notes =
         crate::paper_notes::PaperNotes::with_profile(library.directory(), cache.directory());
     let mut queue_pdf_checks = QueuePdfChecks::default();
@@ -164,6 +166,16 @@ fn run(
 
     for request in requests {
         let reply = match request {
+            Request::RecordActivity(recorder) => {
+                research.activity = recorder;
+                continue;
+            }
+            Request::SaveMetadataAt(paper, initial) => {
+                let id = paper.id.clone();
+                let result = library.ensure_saved_at(paper, initial);
+                research.record_save(&result);
+                Reply::Saved(id, result)
+            }
             Request::Load => Reply::Loaded(library.load()),
             Request::NoteSummaries => Reply::NoteSummaries(notes.summaries()),
             Request::Notes(results) => {
@@ -184,6 +196,7 @@ fn run(
                     None => library.ensure_saved_at(paper, ReadingPosition::default()),
                 };
 
+                research.record_save(&result);
                 Reply::Saved(id, result)
             }
             Request::EnsureSavedAt(paper, initial_position) => {

@@ -78,6 +78,7 @@ pub(super) fn display_excerpt(text: &str, paper: Option<&Paper>, width: usize) -
 
 #[derive(Default)]
 pub(super) struct Notes {
+    pub(super) activity: super::activity::Recorder,
     pub(super) visible: bool,
     store: Option<PaperNotes>,
     draft: Option<Draft>,
@@ -101,6 +102,7 @@ pub(super) struct Preview {
 type PreviewRow = (Line<'static>, Vec<RowLink>);
 
 struct Draft {
+    activity: super::activity::Recorder,
     store: PaperNotes,
     paper: Paper,
     page_count: Option<usize>,
@@ -171,6 +173,7 @@ impl Notes {
         };
 
         self.draft = Some(Draft {
+            activity: self.activity.clone(),
             store: store.clone(),
             paper: paper.clone(),
             page_count,
@@ -183,6 +186,7 @@ impl Notes {
     // Park the draft with its reader while keeping the profile available to the next one.
     pub(super) fn suspend(&mut self) -> Self {
         Self {
+            activity: self.activity.clone(),
             visible: std::mem::take(&mut self.visible),
             store: self.store.clone(),
             draft: self.draft.take(),
@@ -971,6 +975,13 @@ impl Draft {
             self.save = SaveState::Failed(error);
             return Err(result);
         }
+
+        self.activity.document(
+            super::activity::Target::Note(self.paper.id.clone()),
+            &self.paper.title,
+            saved_text,
+            &text,
+        );
 
         self.nonempty_write = !text.trim().is_empty();
         editor.saved_text = Some(text);

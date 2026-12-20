@@ -63,7 +63,7 @@ pub enum QueueOutcome {
 
 #[derive(Clone, Debug)]
 pub struct QueueUndo {
-    id: PaperId,
+    pub(super) id: PaperId,
     previous: ReadingQueue,
     expected_revision: Uuid,
 }

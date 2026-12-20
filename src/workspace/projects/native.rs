@@ -166,6 +166,10 @@ impl Workspace {
                     self.project_ui.show_add(id);
                 }
             }
+            KeyCode::Esc if self.activity.project_origin == Some(id) => {
+                self.activity.project_origin = None;
+                self.show_activity();
+            }
             KeyCode::Esc => self.show_project_destination(Destination::ManageProjects),
             other => self.project_papers.browser.handle_key(other),
         }
