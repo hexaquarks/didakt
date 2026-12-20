@@ -378,19 +378,12 @@ fn draw_transcript(
         last_offset = last_offset.max(default_offset);
     }
 
-    let offset = conversation
-        .scroll
-        .get()
-        .map(usize::from)
-        .unwrap_or(default_offset);
+    let offset = conversation.scroll.get().unwrap_or(default_offset);
     let offset = citations.update(links, area, offset.min(last_offset));
-    let offset = offset.min(usize::from(u16::MAX));
 
     // Several wheel reports can reach the bottom and reverse before the next draw.
-    conversation
-        .scroll_limit
-        .set(u16::try_from(last_offset).unwrap_or(u16::MAX));
-    conversation.scroll.set(Some(offset as u16));
+    conversation.scroll_limit.set(last_offset);
+    conversation.scroll.set(Some(offset));
     for (row, line) in (area.top()..area.bottom()).zip(rows.iter().skip(offset)) {
         let row_area = Rect::new(area.x, row, area.width, 1);
         frame.buffer_mut().set_style(row_area, line.style);

@@ -800,3 +800,39 @@ fn raw_or_spoofed_labels_never_create_chat_targets() {
         }
     }
 }
+
+#[test]
+fn a_new_turn_after_a_long_paste_opens_beyond_terminal_coordinate_limits() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let conversation = Conversation::default();
+    let turns = [
+        Turn {
+            question: "x\n".repeat(usize::from(u16::MAX) + 20),
+            answer: "First answer".to_owned(),
+            cited_pages: Vec::new(),
+        },
+        Turn {
+            question: "Next question".to_owned(),
+            answer: "Next answer".to_owned(),
+            cited_pages: Vec::new(),
+        },
+    ];
+
+    let mut terminal = Terminal::new(TestBackend::new(35, 5)).unwrap();
+    terminal
+        .draw(|frame| {
+            draw_transcript(
+                frame,
+                frame.area(),
+                &conversation,
+                &turns,
+                None,
+                true,
+                &mut citations::Citations::default(),
+            );
+        })
+        .unwrap();
+
+    assert!(terminal.backend().to_string().contains("Next answer"));
+}

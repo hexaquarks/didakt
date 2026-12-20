@@ -561,7 +561,7 @@ impl Assistant {
         self.active_paper.as_ref()
     }
 
-    pub(super) fn set_chat_scroll(&mut self, offset: u16) {
+    pub(super) fn set_chat_scroll(&mut self, offset: usize) {
         if let Some(pending) = &mut self.pending {
             pending.scrolled = true;
         }
@@ -782,8 +782,8 @@ pub(super) struct Conversation {
     preferred_column: Option<u16>,
     pub caret: usize,
     pub draft_top_row: Cell<usize>,
-    pub scroll: Cell<Option<u16>>,
-    pub scroll_limit: Cell<u16>,
+    pub scroll: Cell<Option<usize>>,
+    pub scroll_limit: Cell<usize>,
     turns: Vec<Turn>,
     history_start: usize,
     notice: Option<Notice>,

@@ -198,7 +198,7 @@ impl Citations {
         }
     }
 
-    fn move_focus(&mut self, forward: bool) -> Option<u16> {
+    fn move_focus(&mut self, forward: bool) -> Option<usize> {
         if self.history.is_empty() || self.links.is_empty() {
             return None;
         }
@@ -213,7 +213,7 @@ impl Citations {
             Some(index) => index.saturating_sub(1),
         };
         self.focused = Some(index);
-        u16::try_from(self.visible_offset(self.history, self.offset)).ok()
+        Some(self.visible_offset(self.history, self.offset))
     }
 }
 

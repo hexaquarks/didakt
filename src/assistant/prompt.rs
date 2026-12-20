@@ -256,7 +256,7 @@ pub(super) fn build_findings_prompt(paper: &Paper, pages: &[String]) -> Option<F
         current_page: 1,
         pages,
     };
-    let mut excerpts = select_excerpts(paper_evidence, Some(FINDINGS_TERMS), &[], &[]);
+    let mut excerpts = select_excerpts(paper_evidence, Some(FINDINGS_TERMS), &HashSet::new(), &[]);
     excerpts.truncate(MAX_FINDINGS_EXCERPTS);
 
     let (evidence, supplied_pages, citation_instruction) = if excerpts.is_empty() {
@@ -313,7 +313,8 @@ pub(super) fn build_prompt(
         Action::Explain => ("explain_current_page", None),
         Action::Question(question) => ("answer_question", Some(question)),
     };
-    let requested_pages = requested_pages(question.unwrap_or_default());
+    let (requested_pages, unavailable_requested_pages) =
+        requested_pages(question.unwrap_or_default(), paper.pages);
     let excerpts = select_excerpts(paper, question, &requested_pages, history);
 
     if excerpts.is_empty() {
@@ -321,10 +322,6 @@ pub(super) fn build_prompt(
     }
 
     let supplied_pages = excerpts.iter().map(|excerpt| excerpt.pdf_page).collect();
-    let unavailable_requested_pages = requested_pages
-        .into_iter()
-        .filter(|&page| !page_has_text(paper.pages, page))
-        .collect();
 
     let input = PromptInput {
         task,
@@ -368,7 +365,7 @@ pub(super) fn build_prompt(
 fn select_excerpts<'a>(
     paper: PaperEvidence<'a>,
     question: Option<&str>,
-    requested_pages: &[usize],
+    requested_pages: &HashSet<usize>,
     history: &[Turn],
 ) -> Vec<Excerpt<'a>> {
     let terms = keywords(question.unwrap_or_default());
@@ -451,8 +448,10 @@ fn page_has_text(pages: &[String], page: usize) -> bool {
         .is_some_and(|text| !text.trim().is_empty())
 }
 
-fn requested_pages(question: &str) -> Vec<usize> {
-    let mut pages = Vec::new();
+// Rank excerpts by membership while reporting missing pages in first-mention order.
+fn requested_pages(question: &str, pages: &[String]) -> (HashSet<usize>, Vec<usize>) {
+    let mut requested = HashSet::new();
+    let mut unavailable = Vec::new();
     let mut previous = "";
 
     for word in words(question) {
@@ -462,15 +461,16 @@ fn requested_pages(question: &str) -> Vec<usize> {
 
         if follows_page_label
             && let Ok(number) = word.parse::<usize>()
-            && !pages.contains(&number)
+            && requested.insert(number)
+            && !page_has_text(pages, number)
         {
-            pages.push(number);
+            unavailable.push(number);
         }
 
         previous = word;
     }
 
-    pages
+    (requested, unavailable)
 }
 
 fn keywords(question: &str) -> HashSet<String> {
