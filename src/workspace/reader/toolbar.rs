@@ -58,34 +58,37 @@ impl Reader {
         // Use the actions from the last paint so compact layouts skip hidden controls.
         let actions = self.toolbar_order.get_mut();
         if self.search_field.is_some() || actions.is_empty() {
-            self.toolbar_focus = None;
+            self.toolbar_focus.set(None);
             return ToolbarInput::Pass;
         }
 
-        let Some(focused) = self.toolbar_focus else {
+        let Some(focused) = self.toolbar_focus.get() else {
             if key.code == KeyCode::Enter && key.modifiers.is_empty() {
-                self.toolbar_focus = actions.first().copied();
+                self.toolbar_focus.set(actions.first().copied());
                 return ToolbarInput::Handled;
             }
             return ToolbarInput::Pass;
         };
 
-        let index = actions.iter().position(|action| *action == focused);
+        let Some(index) = actions.iter().position(|action| *action == focused) else {
+            self.toolbar_focus.set(None);
+            return ToolbarInput::Pass;
+        };
+
         let count = actions.len();
         match (key.code, key.modifiers) {
             (KeyCode::Right | KeyCode::Tab, KeyModifiers::NONE) => {
-                self.toolbar_focus = Some(actions[(index.unwrap_or(count - 1) + 1) % count]);
+                self.toolbar_focus.set(Some(actions[(index + 1) % count]));
             }
             (KeyCode::Left, KeyModifiers::NONE)
             | (KeyCode::BackTab, _)
             | (KeyCode::Tab, KeyModifiers::SHIFT) => {
-                self.toolbar_focus = Some(actions[(index.unwrap_or(0) + count - 1) % count]);
+                self.toolbar_focus
+                    .set(Some(actions[(index + count - 1) % count]));
             }
-            (KeyCode::Esc, KeyModifiers::NONE) => self.toolbar_focus = None,
+            (KeyCode::Esc, KeyModifiers::NONE) => self.toolbar_focus.set(None),
             (KeyCode::Enter, KeyModifiers::NONE) => {
-                if index.is_none() {
-                    self.toolbar_focus = actions.first().copied();
-                } else if self
+                if self
                     .toolbar_keys
                     .get_mut()
                     .iter()
@@ -95,7 +98,7 @@ impl Reader {
                 }
             }
             _ => {
-                self.toolbar_focus = None;
+                self.toolbar_focus.set(None);
                 return ToolbarInput::Pass;
             }
         }
@@ -109,6 +112,8 @@ impl Reader {
         graphics: &PageGraphics,
         pages_visible: bool,
     ) {
+        // Only restore focus if this layout still paints the control.
+        let previous_focus = self.toolbar_focus.take();
         let Some(document) = self.document() else {
             return;
         };
@@ -136,13 +141,16 @@ impl Reader {
         let mut x = area.x + ((spare - gap * (groups.len() - 1)) / 2) as u16;
         for group in groups {
             for mut item in group {
-                let width = area.right().saturating_sub(x).min(item.line.width() as u16);
-                if width == 0 {
-                    continue;
+                // A clipped keycap can leave only its blank padding as a focus target.
+                let width = item.line.width();
+                if width > usize::from(area.right().saturating_sub(x)) {
+                    return;
                 }
+
+                let width = width as u16;
                 let rect = Rect::new(x, area.y, width, 1);
                 if let Some(key) = item.action {
-                    let focused = self.toolbar_focus == Some(key);
+                    let focused = previous_focus == Some(key);
                     // Keep focus at a newly reached limit so reversing direction
                     // starts here. Only enabled controls accept clicks or Enter.
                     if item.enabled || focused {
@@ -153,6 +161,7 @@ impl Reader {
                     }
 
                     if focused {
+                        self.toolbar_focus.set(Some(key));
                         let color = if item.enabled {
                             theme::TEXT
                         } else {
@@ -270,16 +279,28 @@ impl Reader {
 }
 
 fn search_groups(query: &str, status: String, available: usize) -> Vec<Group> {
+    let mut find = Item::button(KeyCode::Char('/'), "/", "", true);
+    let result = Line::raw(status.replace('/', " / ")).fg(theme::TEXT).bold();
+
+    // Keep errors and progress visible even when the Find key would displace them.
+    if find.line.width() + result.width() > available {
+        let feedback = Line::raw(truncate(&status, available))
+            .fg(theme::TEXT)
+            .bold();
+        return vec![vec![Item::value(feedback)]];
+    }
+
     let mut groups = vec![
-        vec![Item::value(
-            Line::raw(status.replace('/', " / ")).fg(theme::TEXT).bold(),
-        )],
+        vec![Item::value(result)],
         vec![Item::button(KeyCode::Char('N'), "N", "Prev", true)],
         vec![Item::button(KeyCode::Char('n'), "n", "Next", true)],
         vec![Item::button(KeyCode::Esc, "Esc", "Clear", true)],
     ];
-    let mut find = Item::button(KeyCode::Char('/'), "/", "", true);
-    if content_width(&groups) + find.line.width() + groups.len() > available {
+
+    // The layout divides spare cells by the final group count, including Find.
+    let group_count = groups.len() + 1;
+    let reserved = find.line.width() + group_count;
+    if content_width(&groups) + reserved >= available {
         for item in groups
             .iter_mut()
             .flatten()
@@ -289,9 +310,39 @@ fn search_groups(query: &str, status: String, available: usize) -> Vec<Group> {
         }
     }
 
-    let room = available.saturating_sub(content_width(&groups) + find.line.width() + groups.len());
+    let room = available.saturating_sub(content_width(&groups) + reserved);
     let text = truncate(query, room);
     find.line.push_span(Span::raw(text).fg(theme::TEXT));
     groups.insert(0, vec![find]);
     groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn narrow_find_preserves_search_feedback_before_controls() {
+        let cases = [
+            (20, "No searchable text"),
+            (28, "Search failed (incomplete)"),
+        ];
+
+        for (width, status) in cases {
+            let groups = search_groups("survey", status.to_owned(), width);
+            assert_eq!(groups[0][0].line.to_string(), status);
+            assert!(content_width(&groups) <= width);
+        }
+    }
+
+    #[test]
+    fn compact_search_leaves_a_gap_before_the_match_count() {
+        for width in 32..=70 {
+            for query in ["123", "survey of particle physics"] {
+                let groups = search_groups(query, "1/4".into(), width);
+                let spare = width.saturating_sub(content_width(&groups));
+                assert!(spare >= groups.len(), "missing gap at {width} for {query}");
+            }
+        }
+    }
 }

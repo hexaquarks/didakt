@@ -49,7 +49,7 @@ impl Workspace {
             && let Some(reader) = &mut self.reader
         {
             reader.pages.get_mut().focused = false;
-            reader.toolbar_focus = None;
+            reader.toolbar_focus.set(None);
             reader.cancel_search_field();
         }
 

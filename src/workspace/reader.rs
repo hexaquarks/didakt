@@ -1,6 +1,9 @@
 // Preview controls adapted from Texo 0.4.0 workspace_view.rs and pdf_toolbar.rs. See LICENSE.
 
-use std::{cell::RefCell, io};
+use std::{
+    cell::{Cell, RefCell},
+    io,
+};
 
 use crossterm::event::KeyCode;
 
@@ -52,7 +55,7 @@ pub(super) struct Reader {
     state: LoadState,
     purpose: ReaderPurpose,
     pub(super) pages: RefCell<pages::Pages>,
-    pub(super) toolbar_focus: Option<KeyCode>,
+    pub(super) toolbar_focus: Cell<Option<KeyCode>>,
     toolbar_order: RefCell<Vec<KeyCode>>,
     toolbar_keys: RefCell<Vec<(Rect, KeyCode)>>,
 }
@@ -81,7 +84,7 @@ impl Reader {
             search: RefCell::default(),
             search_field: None,
             pages: RefCell::default(),
-            toolbar_focus: None,
+            toolbar_focus: Cell::default(),
             toolbar_order: RefCell::default(),
             toolbar_keys: RefCell::default(),
             state: LoadState::Loading { downloading: false },
@@ -272,6 +275,7 @@ impl Reader {
         self.toolbar_keys.borrow_mut().clear();
         self.toolbar_order.borrow_mut().clear();
         if area.is_empty() {
+            self.toolbar_focus.set(None);
             return area.y;
         }
 

@@ -120,7 +120,10 @@ impl Reader {
             (KeyCode::Char('/'), KeyModifiers::NONE) => {
                 return self.open_search_field(graphics);
             }
-            (KeyCode::Esc, KeyModifiers::NONE) if search.is_some() => *search = None,
+            (KeyCode::Esc, KeyModifiers::NONE) if search.is_some() => {
+                *search = None;
+                self.toolbar_focus.set(None);
+            }
             (KeyCode::Char(c @ ('n' | 'N')), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
                 let Some(search) = search else {
                     return false;

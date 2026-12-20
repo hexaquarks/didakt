@@ -358,6 +358,28 @@ fn pdf_toolbar_keyboard_activation_and_search_return_to_the_document() {
     wait_for_frame(&mut workspace, |frame| frame.contains("1/2"));
 }
 
+#[test]
+fn pdf_toolbar_returns_arrows_to_the_document_when_resize_hides_fit() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    let mut wide = Terminal::new(TestBackend::new(180, HEIGHT)).unwrap();
+    wide.draw(|frame| workspace.draw(frame)).unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    for _ in 0..3 {
+        press(&mut workspace, KeyCode::Right);
+    }
+    assert_eq!(
+        workspace.reader.as_ref().unwrap().toolbar_focus.get(),
+        Some(KeyCode::Char('w'))
+    );
+
+    let mut compact = Terminal::new(TestBackend::new(58, HEIGHT)).unwrap();
+    compact.draw(|frame| workspace.draw(frame)).unwrap();
+    press(&mut workspace, KeyCode::Right);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+}
+
 fn toolbar_control(workspace: &Workspace, key: KeyCode) -> Option<Position> {
     let reader = workspace.reader.as_ref().unwrap();
     let pane = workspace
@@ -692,7 +714,8 @@ fn focused_toolbar_activates_instead_of_copying_selected_text() {
     assert_eq!(workspace.active_document().unwrap().2.page, 2);
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.graphics.get_mut().selection_status().is_none());
-    assert!(workspace.reader.as_ref().unwrap().toolbar_focus.is_some());
+    let reader = workspace.reader.as_ref().unwrap();
+    assert_eq!(reader.toolbar_focus.get(), Some(KeyCode::Right));
 }
 
 #[test]
@@ -1127,33 +1150,107 @@ fn pdf_search_replacement_and_empty_submission_discard_old_jobs() {
     wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
 }
 
+fn click_search_footer_escape(workspace: &mut Workspace, label: &str) {
+    assert!(render(workspace).contains(label));
+    let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+    let escape = layout.paper.positions().find(|point| {
+        matches!(
+            super::view::status_command(&mut layout, workspace, *point),
+            Some(super::view::StatusCommand::Key(KeyCode::Esc))
+        )
+    });
+
+    mouse(
+        workspace,
+        escape.expect("PDF footer escape control"),
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+}
+
 #[test]
 fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
-    let (_profile, mut workspace, _) = open_graphics_fixture();
-    wait_for_pdf(&mut workspace);
-    press(&mut workspace, KeyCode::Char('/'));
-    press(&mut workspace, KeyCode::Char('q'));
-    press(&mut workspace, KeyCode::Enter);
-    press(&mut workspace, KeyCode::Char('/'));
+    for action in ['/', 'N'] {
+        let (_profile, mut workspace, _) = open_graphics_fixture();
+        wait_for_pdf(&mut workspace);
 
-    for label in ["Cancel", "Clear"] {
-        assert!(render(&workspace).contains(label));
-        let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
-        let escape = layout.paper.positions().find(|point| {
-            matches!(
-                super::view::status_command(&mut layout, &workspace, *point),
-                Some(super::view::StatusCommand::Key(KeyCode::Esc))
-            )
-        });
+        press(&mut workspace, KeyCode::Char('/'));
+        press(&mut workspace, KeyCode::Char('q'));
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Char('/'));
+        click_search_footer_escape(&mut workspace, "Cancel");
+        assert!(render(&workspace).contains("Clear"));
 
-        mouse(
-            &mut workspace,
-            escape.expect("PDF footer escape control"),
-            MouseEventKind::Down(MouseButton::Left),
-            KeyModifiers::NONE,
+        press(&mut workspace, KeyCode::Enter);
+        if action == 'N' {
+            press(&mut workspace, KeyCode::Tab);
+        }
+        assert_eq!(
+            workspace.reader.as_ref().unwrap().toolbar_focus.get(),
+            Some(KeyCode::Char(action))
         );
-    }
 
-    assert!(render(&workspace).contains("Esc  Back"));
-    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
+        click_search_footer_escape(&mut workspace, "Clear");
+        assert!(render(&workspace).contains("Esc  Back"));
+        let reader = workspace.reader.as_ref().unwrap();
+        assert!(reader.search.borrow().is_none());
+        assert!(reader.toolbar_focus.get().is_none());
+
+        press(&mut workspace, KeyCode::Right);
+        assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    }
+}
+
+#[test]
+fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
+    let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(bytes);
+    wait_for_pdf(&mut workspace);
+
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("the".to_owned());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("1 / 2"));
+
+    for (width, last_button) in [(12, 'N'), (15, 'n')] {
+        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+        let reader = workspace.reader.as_ref().unwrap();
+        let rendered = terminal
+            .draw(|frame| {
+                reader.draw(
+                    frame,
+                    frame.area(),
+                    super::reader::ReaderPresentation {
+                        focused: true,
+                        pages_visible: true,
+                        stacked_above_chat: false,
+                    },
+                    &workspace.dashboard,
+                    &mut workspace.graphics.borrow_mut(),
+                    &workspace.pdf_loading,
+                );
+            })
+            .unwrap();
+
+        let last_key = KeyCode::Char(last_button);
+        let last_hit = rendered
+            .area
+            .positions()
+            .filter(|point| reader.toolbar_key(*point).is_some())
+            .last()
+            .unwrap();
+        assert_eq!(reader.toolbar_key(last_hit), Some(last_key));
+        assert_eq!(
+            rendered.buffer[(last_hit.x - 1, last_hit.y)].symbol(),
+            last_button.to_string()
+        );
+
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::BackTab);
+        assert_eq!(
+            workspace.reader.as_ref().unwrap().toolbar_focus.get(),
+            Some(last_key)
+        );
+        press(&mut workspace, KeyCode::Esc);
+    }
 }

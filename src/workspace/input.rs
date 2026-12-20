@@ -997,7 +997,7 @@ impl Workspace {
             KeyCode::Enter => {
                 key.modifiers.is_empty()
                     && self.reader.as_ref().is_some_and(|reader| {
-                        !reader.pages.borrow().focused && reader.toolbar_focus.is_none()
+                        !reader.pages.borrow().focused && reader.toolbar_focus.get().is_none()
                     })
             }
             _ => false,
@@ -1162,7 +1162,7 @@ impl Workspace {
                 }
 
                 let reader = self.reader.as_mut().expect("reader control");
-                reader.toolbar_focus = None;
+                reader.toolbar_focus.set(None);
                 if !reader.search_key(key.into(), self.graphics.get_mut()) && key == KeyCode::Esc {
                     self.return_from_paper();
                 }
@@ -1191,7 +1191,7 @@ impl Workspace {
                 };
 
                 reader.pages.get_mut().focused = false;
-                reader.toolbar_focus = None;
+                reader.toolbar_focus.set(None);
                 match reader.toolbar_key(point) {
                     Some(key) => self.activate_reader_control(key),
                     None if self.editing_pdf_search() => {}
