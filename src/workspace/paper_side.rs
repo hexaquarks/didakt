@@ -74,33 +74,9 @@ pub(super) fn segments(area: Rect) -> [(PaperSideMode, Rect); 2] {
     ]
 }
 
-pub(super) fn draw_heading(
-    frame: &mut Frame,
-    area: Rect,
-    active: PaperSideMode,
-    page: usize,
-    copied: bool,
-) {
+pub(super) fn draw_heading(frame: &mut Frame, area: Rect, active: PaperSideMode, page: usize) {
     if area.is_empty() {
         return;
-    }
-
-    let heading = heading_line(active, page, usize::from(area.width), copied);
-    frame.render_widget(heading, area);
-}
-
-fn heading_line(active: PaperSideMode, page: usize, width: usize, copied: bool) -> Line<'static> {
-    let show_confirmation = active == PaperSideMode::Chat && copied;
-
-    // At minimum width only the divider is free. Keep both tab targets intact.
-    if show_confirmation && width <= usize::from(SEGMENTS_WIDTH) {
-        return Line::from(vec![
-            PaperSideMode::Chat.segment(active),
-            Span::raw(" "),
-            theme::copy_confirmation(1),
-            Span::raw(" "),
-            PaperSideMode::Notes.segment(active),
-        ]);
     }
 
     let mut heading = Line::from(vec![
@@ -108,15 +84,7 @@ fn heading_line(active: PaperSideMode, page: usize, width: usize, copied: bool) 
         Span::styled(SEPARATOR, theme::muted()),
         PaperSideMode::Notes.segment(active),
     ]);
-
-    // Reserve a gap and a checkmark before deciding whether the page number fits.
-    const MIN_CONFIRMATION_WIDTH: usize = 2;
-    let context_width = if show_confirmation {
-        width.saturating_sub(MIN_CONFIRMATION_WIDTH)
-    } else {
-        width
-    };
-
+    let context_width = usize::from(area.width);
     let context = Span::styled(format!("PDF {page}"), theme::muted());
     let context_gap = if heading.width() + HEADER_GAP.len() + context.width() <= context_width {
         HEADER_GAP
@@ -127,16 +95,7 @@ fn heading_line(active: PaperSideMode, page: usize, width: usize, copied: bool) 
         heading.push_span(context_gap);
         heading.push_span(context);
     }
-
-    if show_confirmation {
-        let remaining = width.saturating_sub(heading.width());
-        let confirmation = theme::copy_confirmation(remaining.saturating_sub(1));
-        if remaining >= confirmation.width() {
-            heading.push_span(" ".repeat(remaining - confirmation.width()));
-            heading.push_span(confirmation);
-        }
-    }
-    heading
+    frame.render_widget(heading, area);
 }
 
 impl super::Workspace {
@@ -146,40 +105,5 @@ impl super::Workspace {
         } else {
             PaperSideMode::Chat
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn minimum_width_replaces_only_the_divider_with_a_checkmark() {
-        let width = usize::from(SEGMENTS_WIDTH);
-        let line = heading_line(PaperSideMode::Chat, 7, width, true);
-        assert_eq!(line.to_string(), " AI Chat  ✓  Notes ");
-        assert_eq!(line.width(), width);
-
-        let check = line.spans.iter().find(|span| span.content == "✓").unwrap();
-        assert_eq!(check.style.fg, Some(theme::READING_FILL));
-    }
-
-    #[test]
-    fn chat_confirmation_is_green_and_keeps_tabs_in_place() {
-        for (width, label) in [(40, "✓ Copied"), (28, "✓"), (20, "✓")] {
-            let line = heading_line(PaperSideMode::Chat, 7, width, true);
-            assert_eq!(line.width(), width);
-            assert!(line.to_string().starts_with(" AI Chat  |  Notes "));
-
-            let confirmation = line.spans.last().unwrap();
-            assert_eq!(confirmation.content, label);
-            assert_eq!(confirmation.style.fg, Some(theme::READING_FILL));
-        }
-
-        let chat = heading_line(PaperSideMode::Chat, 7, 40, false);
-        assert!(!chat.to_string().contains('✓'));
-
-        let notes = heading_line(PaperSideMode::Notes, 7, 40, true);
-        assert!(!notes.to_string().contains('✓'));
     }
 }
