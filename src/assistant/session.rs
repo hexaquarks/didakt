@@ -62,6 +62,7 @@ type FindingsCache = Arc<Mutex<LruCache<String, RenderedAnswer>>>;
 pub struct Assistant {
     findings_cache: Option<FindingsCache>,
     active_paper: Option<PaperId>,
+    pub(super) selection: RefCell<super::panel::selection::ChatSelection>,
     pub(super) citations: RefCell<super::citations::Citations>,
     conversations: HashMap<PaperId, Conversation>,
     pending: Option<PendingReply>,
@@ -109,6 +110,7 @@ impl Assistant {
 
         self.cancel();
         self.active_paper = paper.cloned();
+        self.selection.take();
         self.citations.take();
         self.suggestions = Suggestions::default();
 
@@ -201,6 +203,7 @@ impl Assistant {
     }
 
     pub(crate) fn paste_into_draft(&mut self, text: &str) {
+        self.clear_chat_selection();
         self.clear_citation_focus();
         self.edit(|conversation| conversation.insert_paste(text));
     }

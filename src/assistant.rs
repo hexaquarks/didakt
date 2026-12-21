@@ -6,6 +6,7 @@ mod prompt;
 
 pub(crate) use citations::CitationKey;
 pub(crate) use findings::Findings;
+pub(crate) use panel::selection::SelectionAction;
 
 #[cfg(test)]
 mod prompt_tests;

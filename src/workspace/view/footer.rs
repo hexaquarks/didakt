@@ -1023,7 +1023,11 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         pdf_controls(workspace, &mut paper_keys);
     }
     if side.height > MIN_PANE_ROWS {
-        side_controls(workspace, &mut side_keys, pdf.is_empty());
+        if workspace.notes.visible {
+            side_controls(workspace, &mut side_keys, pdf.is_empty());
+        } else {
+            chat_controls(workspace, &mut side_keys, pdf.is_empty());
+        }
     }
 
     if workspace.focus.get() != Focus::Content {
@@ -1087,8 +1091,6 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
 
 fn selection_controls(footer: &mut PaneFooter, queued: bool, copied: bool) {
     let width = footer.width;
-    let style = theme::text().fg(theme::READING_FILL);
-    let mut confirmation = Span::styled("✓ Copied", style);
 
     // Keep the keycaps and their mouse targets stable while feedback comes and goes.
     let mut minimum =
@@ -1096,9 +1098,7 @@ fn selection_controls(footer: &mut PaneFooter, queued: bool, copied: bool) {
     if queued {
         minimum += theme::keycap(OPEN_QUEUE_HINT).width() + CONTROL_GAP;
     }
-    if width < minimum + CONTROL_GAP + confirmation.width() {
-        confirmation = Span::styled("✓", style);
-    }
+    let confirmation = theme::copy_confirmation(width.saturating_sub(minimum + CONTROL_GAP));
     if width >= minimum + CONTROL_GAP + confirmation.width() {
         footer.width -= confirmation.width() + CONTROL_GAP;
     }
@@ -1106,11 +1106,16 @@ fn selection_controls(footer: &mut PaneFooter, queued: bool, copied: bool) {
     pdf_actions(footer, queued, "Clear");
     footer.width = width;
 
-    if copied
-        && let Some(line) = footer.lines.first_mut()
-        && line.width() + confirmation.width() < width
+    if copied {
+        append_copy_confirmation(footer, confirmation);
+    }
+}
+
+fn append_copy_confirmation(footer: &mut PaneFooter, confirmation: Span<'static>) {
+    if let Some(line) = footer.lines.first_mut()
+        && line.width() + confirmation.width() < footer.width
     {
-        let padding = width - line.width() - confirmation.width();
+        let padding = footer.width - line.width() - confirmation.width();
         line.push_span(" ".repeat(padding));
         line.push_span(confirmation);
     }
@@ -1158,6 +1163,23 @@ fn pdf_back_control(footer: &mut PaneFooter, queued: bool, label: &'static str) 
         if minimum <= footer.width {
             footer.push(back, Some(escape));
         }
+    }
+}
+
+fn chat_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: bool) {
+    // Leave room for a checkmark and a space so the shortcuts stay put during feedback.
+    const MIN_CONFIRMATION_WIDTH: usize = 2;
+    let width = footer.width;
+    footer.width = width.saturating_sub(MIN_CONFIRMATION_WIDTH);
+    side_controls(workspace, footer, standalone);
+    footer.width = width;
+
+    if workspace.assistant.has_completed_chat_selection()
+        && workspace.graphics.borrow().show_chat_copy_confirmation()
+    {
+        let used = footer.lines.first().map_or(0, Line::width);
+        let confirmation = theme::copy_confirmation(width.saturating_sub(used + 1));
+        append_copy_confirmation(footer, confirmation);
     }
 }
 

@@ -1,6 +1,7 @@
 // Adapted from Texo 0.4.0 chat_view.rs and chat_transcript.rs. See LICENSE.
 
 mod composer;
+pub(super) mod selection;
 
 use std::borrow::Cow;
 
@@ -14,8 +15,9 @@ use ratatui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::markdown::{self, wrap_text};
+use crate::markdown::{self, SoftWraps, wrap_text};
 use crate::theme;
+use selection::VisibleText;
 
 pub(super) use self::composer::DraftRows;
 use super::citations::{self, Link};
@@ -50,12 +52,14 @@ impl Assistant {
         _muted: Color,
     ) {
         if area.is_empty() {
+            self.selection.take();
             return;
         }
 
         frame.render_widget(Block::default().style(theme::text()), area);
         let inner = theme::paper_side_content(area);
         let (Some(conversation), Some(_)) = (self.conversation(), current_page) else {
+            self.selection.take();
             let message_area = Rect::new(
                 inner.x,
                 inner.y + 1,
@@ -78,9 +82,10 @@ impl Assistant {
             self.is_question_pending(),
         );
 
+        let mut visible = VisibleText::default();
         if !self.turns().is_empty() || self.is_pending() {
             let mut citations = self.citations.borrow_mut();
-            draw_transcript(
+            visible = draw_transcript(
                 frame,
                 layout.history,
                 conversation,
@@ -97,6 +102,27 @@ impl Assistant {
         }
 
         frame.render_widget(feedback, layout.feedback);
+        if !self.is_pending()
+            && let Some(notice) = self.notice()
+        {
+            let marker = notice_style(notice).0;
+            visible.notice(
+                frame,
+                layout.feedback,
+                &notice.to_string(),
+                marker.cell_width(),
+            );
+        }
+
+        if focused && self.command_suggestions_open() {
+            visible = VisibleText::default();
+        }
+        layout.draft.map_selection(
+            &mut visible,
+            layout.input,
+            layout.padding,
+            conversation.draft_width.get(),
+        );
 
         let composer = Block::default().style(Style::new().bg(theme::ELEVATED));
         frame.render_widget(composer, layout.input);
@@ -107,7 +133,9 @@ impl Assistant {
             layout.padding,
             conversation,
             focused && !self.is_pending() && !self.citations.borrow().has_focus(),
+            !self.selection.borrow().selecting(),
         );
+        self.selection.borrow_mut().update(frame, visible);
         draw_chat_status(
             frame,
             layout.status,
@@ -176,13 +204,16 @@ impl Assistant {
         let Some(notice) = self.notice() else {
             return Paragraph::default();
         };
-        let (marker, style) = match notice {
-            Notice::Failed(_) => ("! ", Style::new().fg(theme::ERROR)),
-            Notice::Cancelled => ("– ", theme::muted()),
-            Notice::NoEvidence => ("", theme::muted()),
-        };
-
+        let (marker, style) = notice_style(notice);
         wrapped(format!("{marker}{notice}")).style(style)
+    }
+}
+
+fn notice_style(notice: Notice) -> (&'static str, Style) {
+    match notice {
+        Notice::Failed(_) => ("! ", Style::new().fg(theme::ERROR)),
+        Notice::Cancelled => ("– ", theme::muted()),
+        Notice::NoEvidence => ("", theme::muted()),
     }
 }
 
@@ -347,10 +378,12 @@ fn draw_transcript(
     pending: Option<(&str, Option<&str>)>,
     compact: bool,
     citations: &mut citations::Citations,
-) {
+) -> VisibleText {
+    let mut visible = VisibleText::default();
+    let mut wraps = SoftWraps::default();
     let mut links = Vec::new();
     if area.is_empty() || (turns.is_empty() && pending.is_none()) {
-        return;
+        return visible;
     }
 
     let width = usize::from(area.width)
@@ -362,19 +395,31 @@ fn draw_transcript(
 
     for turn in turns {
         question_start = rows.len();
-        rows.extend(prompt_rows(&turn.question, width, compact));
+        append_prompt(&mut rows, &mut wraps, &turn.question, width, compact);
         question_end = rows.len();
-        append_reply_rows(&mut rows, &mut links, Reply::Complete(turn), width);
+        append_reply_rows(
+            &mut rows,
+            &mut wraps,
+            &mut links,
+            Reply::Complete(turn),
+            width,
+        );
         rows.push(Line::default());
     }
 
     let height = usize::from(area.height);
     if let Some((question, partial_answer)) = pending {
-        rows.extend(prompt_rows(question, width, compact));
+        append_prompt(&mut rows, &mut wraps, question, width, compact);
         question_end = rows.len();
 
         if let Some(source) = partial_answer {
-            append_reply_rows(&mut rows, &mut links, Reply::Partial(source), width);
+            append_reply_rows(
+                &mut rows,
+                &mut wraps,
+                &mut links,
+                Reply::Partial(source),
+                width,
+            );
         }
     } else {
         rows.pop();
@@ -411,11 +456,15 @@ fn draw_transcript(
     conversation.scroll_limit.set(last_offset);
     conversation.scroll.set(offset);
 
-    for (row, line) in (area.top()..area.bottom()).zip(rows.iter().skip(offset)) {
+    for (row, (index, line)) in
+        (area.top()..area.bottom()).zip(rows.iter().enumerate().skip(offset))
+    {
         let row_area = Rect::new(area.x, row, area.width, 1);
         frame.buffer_mut().set_style(row_area, line.style);
         frame.render_widget(line, row_area);
+        visible.transcript_row(row_area, line, wraps.get(&index));
     }
+    visible
 }
 
 enum Reply<'a> {
@@ -489,9 +538,14 @@ pub(super) fn findings_rows(
     width: usize,
 ) -> Vec<Line<'static>> {
     match cited_pages {
-        Some(pages) => {
-            completed_answer_rows(text, pages, width, AnswerView::Findings, &mut Vec::new())
-        }
+        Some(pages) => completed_answer_rows(
+            text,
+            pages,
+            width,
+            AnswerView::Findings,
+            &mut Vec::new(),
+            &mut SoftWraps::default(),
+        ),
         None => {
             let markdown = markdown::Markdown::parse_partial(text, width);
             protect_citation_text(text, markdown).rows(width)
@@ -512,17 +566,22 @@ pub(super) fn partial_reply_has_body(source: &str) -> bool {
 
 fn append_reply_rows(
     rows: &mut Vec<Line<'static>>,
+    wraps: &mut SoftWraps,
     links: &mut Vec<Link>,
     reply: Reply<'_>,
     width: usize,
 ) {
     let first_link = links.len();
-    let answer = layout_reply(reply, width, links);
+    let mut answer_wraps = SoftWraps::default();
+    let answer = layout_reply(reply, width, links, &mut answer_wraps);
     if answer.is_empty() {
         return;
     }
 
     rows.push(Line::default());
+    for (index, wrap) in answer_wraps {
+        wraps.insert(rows.len() + index, wrap);
+    }
     for link in &mut links[first_link..] {
         link.place_in_transcript(rows.len(), CONTINUATION.len());
     }
@@ -531,16 +590,36 @@ fn append_reply_rows(
     rows.extend(with_marker(answer, reply_marker, theme::text()));
 }
 
-fn prompt_rows(question: &str, width: usize, compact: bool) -> Vec<Line<'static>> {
+fn append_prompt(
+    rows: &mut Vec<Line<'static>>,
+    wraps: &mut SoftWraps,
+    question: &str,
+    width: usize,
+    compact: bool,
+) {
     let prompt_style = theme::text().bg(theme::ELEVATED);
-    let mut rows = Vec::new();
 
     if !compact {
         rows.push(Line::styled("", prompt_style));
     }
 
     let question = display_question_text(question);
-    let wrapped = wrap_text(&question, width, &[], &[]);
+    let ranges = markdown::wrapped_ranges(&question, width, &[], false);
+    for (index, pair) in ranges.windows(2).enumerate() {
+        let gap = &question[pair[0].end..pair[1].start];
+        if !gap.contains('\n') {
+            let wrap = markdown::Continuation {
+                gap: gap.to_owned(),
+                indent: 0,
+            };
+            wraps.insert(rows.len() + index + 1, wrap);
+        }
+    }
+
+    let wrapped = ranges
+        .into_iter()
+        .map(|range| Line::raw(question[range].to_owned()))
+        .collect();
     let marker = if compact {
         Span::styled(composer::PROMPT, theme::focus_rail(true))
     } else {
@@ -552,8 +631,6 @@ fn prompt_rows(question: &str, width: usize, compact: bool) -> Vec<Line<'static>
     if !compact {
         rows.push(Line::styled("", prompt_style));
     }
-
-    rows
 }
 
 fn with_marker<'a>(
@@ -578,7 +655,12 @@ enum AnswerView {
     Findings,
 }
 
-fn layout_reply(reply: Reply<'_>, width: usize, links: &mut Vec<Link>) -> Vec<Line<'static>> {
+fn layout_reply(
+    reply: Reply<'_>,
+    width: usize,
+    links: &mut Vec<Link>,
+    wraps: &mut SoftWraps,
+) -> Vec<Line<'static>> {
     match reply {
         Reply::Complete(turn) => completed_answer_rows(
             &turn.answer,
@@ -586,10 +668,13 @@ fn layout_reply(reply: Reply<'_>, width: usize, links: &mut Vec<Link>) -> Vec<Li
             width,
             AnswerView::Chat,
             links,
+            wraps,
         ),
         Reply::Partial(source) => {
             let markdown = markdown::Markdown::parse_chat(source, width);
-            protect_chat_text(source, markdown).chat_rows(width)
+            let mut rows = Vec::new();
+            protect_chat_text(source, markdown).append_chat_rows(width, &mut rows, wraps);
+            rows
         }
     }
 }
@@ -600,6 +685,7 @@ fn completed_answer_rows(
     width: usize,
     view: AnswerView,
     links: &mut Vec<Link>,
+    wraps: &mut SoftWraps,
 ) -> Vec<Line<'static>> {
     let mut rows = Vec::new();
     let mut passage_start = 0;
@@ -620,7 +706,7 @@ fn completed_answer_rows(
                 citations::append_links(&mut rows, links, &previous, width, false);
             }
 
-            append_completed_markdown(&mut rows, passage, width, view);
+            append_completed_markdown(&mut rows, passage, width, view, wraps);
             if view == AnswerView::Findings {
                 let style = Style::new().fg(theme::REFERENCE_TEXT);
                 rows.extend(styled_plain_rows(content, width, style));
@@ -640,17 +726,23 @@ fn completed_answer_rows(
         citations::append_links(&mut rows, links, &pages, width, false);
     }
 
-    append_answer_tail(&mut rows, &source[passage_start..], width, view);
+    append_answer_tail(&mut rows, &source[passage_start..], width, view, wraps);
     rows
 }
 
-fn append_answer_tail(rows: &mut Vec<Line<'static>>, tail: &str, width: usize, view: AnswerView) {
+fn append_answer_tail(
+    rows: &mut Vec<Line<'static>>,
+    tail: &str,
+    width: usize,
+    view: AnswerView,
+    wraps: &mut SoftWraps,
+) {
     let body = tail
         .trim_start_matches('\n')
         .strip_prefix(EVIDENCE_LIMIT_HEADING)
         .and_then(|rest| rest.strip_prefix('\n'));
     let Some(body) = body else {
-        append_completed_markdown(rows, tail, width, view);
+        append_completed_markdown(rows, tail, width, view, wraps);
         return;
     };
 
@@ -664,7 +756,7 @@ fn append_answer_tail(rows: &mut Vec<Line<'static>>, tail: &str, width: usize, v
         rows.push(Line::default());
     }
 
-    append_completed_markdown(rows, body, width, view);
+    append_completed_markdown(rows, body, width, view, wraps);
 }
 
 fn styled_plain_rows(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
@@ -680,6 +772,7 @@ fn append_completed_markdown(
     source: &str,
     width: usize,
     view: AnswerView,
+    wraps: &mut SoftWraps,
 ) {
     let markdown = match view {
         AnswerView::Chat => markdown::Markdown::parse_chat(source, width),
@@ -697,10 +790,10 @@ fn append_completed_markdown(
         rows.push(Line::default());
     }
 
-    rows.extend(match view {
-        AnswerView::Chat => markdown.chat_rows(width),
-        AnswerView::Findings => markdown.rows(width),
-    });
+    match view {
+        AnswerView::Chat => markdown.append_chat_rows(width, rows, wraps),
+        AnswerView::Findings => rows.extend(markdown.rows(width)),
+    }
 }
 
 fn protect_chat_text(source: &str, markdown: markdown::Markdown) -> markdown::Markdown {

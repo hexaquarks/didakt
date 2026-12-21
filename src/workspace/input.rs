@@ -6,7 +6,11 @@ use crossterm::event::{
 use ratatui::layout::{Position, Rect};
 use zeroize::Zeroize;
 
-use crate::{assistant::CitationKey, paper::Paper, scrollbar::is_wheel};
+use crate::{
+    assistant::{CitationKey, SelectionAction},
+    paper::Paper,
+    scrollbar::is_wheel,
+};
 
 use super::{
     Destination, Focus, Workspace,
@@ -160,6 +164,7 @@ impl Workspace {
                 return self.notes.handle_paste(&text, mode);
             }
 
+            self.finish_chat_press();
             self.assistant.paste_into_draft(&text);
 
             return true;
@@ -474,6 +479,31 @@ impl Workspace {
         Confirmation::remove(paper, memberships)
     }
 
+    fn apply_chat_selection(&mut self, action: SelectionAction) -> bool {
+        match action {
+            SelectionAction::Pass => false,
+            SelectionAction::Handled => true,
+            SelectionAction::Copy(text) => {
+                self.graphics.get_mut().copy_chat_text(text);
+                true
+            }
+        }
+    }
+
+    // A keystroke or paste may reach the editor before the release event.
+    // Commit the click first, unless the pointer has started a selection.
+    fn finish_chat_press(&mut self) -> bool {
+        let Some(point) = self.assistant.pressed_chat_text() else {
+            return false;
+        };
+
+        let layout = self.workspace_layout(self.screen.get());
+        let area = layout.content_pane(layout.chat);
+        let inner = view::chat_pane_content(self, area);
+        self.assistant.place_draft_caret(inner, point);
+        true
+    }
+
     fn handle_right_pane_key(&mut self, key: KeyEvent) -> bool {
         if self.notes.visible {
             let mode = self.editor_input_mode();
@@ -481,6 +511,12 @@ impl Workspace {
             self.ensure_noted_paper();
             handled
         } else {
+            self.finish_chat_press();
+            let action = self.assistant.chat_selection_key(key);
+            if self.apply_chat_selection(action) {
+                return true;
+            }
+
             match self.assistant.citation_key(key) {
                 CitationKey::Pass => self.handle_assistant_key(key),
                 CitationKey::Handled => true,
@@ -518,6 +554,7 @@ impl Workspace {
 
         if mode != self.paper_side_mode() {
             self.assistant.clear_citation_focus();
+            self.assistant.clear_chat_selection();
             self.notes.visible = mode == paper_side::PaperSideMode::Notes;
             self.attach_notes();
         }
@@ -685,6 +722,8 @@ impl Workspace {
         }
 
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            self.assistant
+                .begin_chat_click(Position::new(mouse.column, mouse.row));
             self.sidebar.cancel_scroll_drag();
             self.dashboard.cancel_scroll_drag();
         }
@@ -816,6 +855,19 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Drag(MouseButton::Left) {
             self.assistant.clear_citation_focus();
         }
+
+        let mut released_chat_press = false;
+        if self.paper_side_has_focus() && !self.notes.visible && self.screen.get() == screen {
+            if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                released_chat_press = self.finish_chat_press();
+            }
+
+            let action = self.assistant.drag_chat_text(mouse.kind, point);
+            if self.apply_chat_selection(action) {
+                return true;
+            }
+        }
+
         if mouse.kind == MouseEventKind::Up(MouseButton::Left)
             && let Some(page) = self.assistant.release_citation(point)
             && self.screen.get() == screen
@@ -826,7 +878,9 @@ impl Workspace {
             return true;
         }
 
-        self.handle_pdf_drag(mouse) || self.handle_workspace_mouse(mouse, &layout)
+        released_chat_press
+            || self.handle_pdf_drag(mouse)
+            || self.handle_workspace_mouse(mouse, &layout)
     }
 
     fn handle_compact_tree_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
@@ -1244,9 +1298,15 @@ impl Workspace {
                         self.follow_page_link(link.paper_id(), page);
                     }
                 } else if self.active_document().is_some() {
-                    let inner = view::chat_pane_content(self, area);
                     self.assistant.press_citation(point);
-                    self.assistant.place_draft_caret(inner, point);
+                    self.assistant.press_chat_text(point);
+
+                    // Moving the caret can remove an empty wrap row and shift the
+                    // anchor. Wait for a click release when text can be dragged.
+                    if self.assistant.pressed_chat_text().is_none() {
+                        let inner = view::chat_pane_content(self, area);
+                        self.assistant.place_draft_caret(inner, point);
+                    }
                 }
             }
         }

@@ -47,6 +47,16 @@ pub fn text() -> Style {
     Style::default().fg(TEXT).bg(BACKGROUND)
 }
 
+pub(crate) fn copy_confirmation(available: usize) -> Span<'static> {
+    let style = text().fg(READING_FILL);
+    let label = Span::styled("✓ Copied", style);
+    if label.width() <= available {
+        label
+    } else {
+        Span::styled("✓", style)
+    }
+}
+
 pub fn dialog() -> Style {
     Style::default().fg(TEXT).bg(DIALOG_BACKGROUND)
 }

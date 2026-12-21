@@ -1471,6 +1471,92 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
 }
 
 #[test]
+fn selecting_a_full_draft_row_keeps_it_still_until_click_release() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, 'c');
+
+    // The first wrap adds an empty row for the caret at the end.
+    press(&mut workspace, KeyCode::Char('λ'));
+    let mut screen = draw(&workspace, COLUMNS, ROWS);
+    let initial_row = label_location(&screen, "λ").1;
+    for _ in 0..COLUMNS {
+        press(&mut workspace, KeyCode::Char('x'));
+        screen = draw(&workspace, COLUMNS, ROWS);
+        if label_location(&screen, "λ").1 < initial_row {
+            break;
+        }
+    }
+
+    let (column, row) = label_location(&screen, "λ");
+    assert!(row < initial_row);
+    let mouse = |kind, column| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    let down = mouse(MouseEventKind::Down(MouseButton::Left), column);
+    assert!(workspace.handle_mouse(down, screen.area));
+    let pressed = draw(&workspace, COLUMNS, ROWS);
+    assert_eq!(label_location(&pressed, "λ"), (column, row));
+
+    let drag = mouse(MouseEventKind::Drag(MouseButton::Left), column + 2);
+    assert!(workspace.handle_mouse(drag, screen.area));
+    let selected = draw(&workspace, COLUMNS, ROWS);
+    assert_eq!(selected[(column, row)].bg, theme::FOCUS);
+    assert_eq!(selected[(column + 2, row)].bg, theme::FOCUS);
+
+    let up = mouse(MouseEventKind::Up(MouseButton::Left), column);
+    workspace.handle_mouse(up, screen.area);
+    draw(&workspace, COLUMNS, ROWS);
+    assert!(workspace.handle_mouse(down, screen.area));
+    draw(&workspace, COLUMNS, ROWS);
+    assert!(workspace.handle_mouse(up, screen.area));
+
+    let mut terminal = Terminal::new(TestBackend::new(COLUMNS, ROWS)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let caret = terminal.get_cursor_position().unwrap();
+    assert_eq!((caret.x, caret.y), (column, initial_row));
+
+    press(&mut workspace, KeyCode::Char('z'));
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("zλ"));
+}
+
+#[test]
+fn interrupted_chat_selection_never_submits_or_clears_a_pasted_draft() {
+    let copy = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    for confirm in [copy, KeyEvent::from(KeyCode::Enter)] {
+        let profile = tempfile::tempdir().unwrap();
+        let mut workspace = offline_workspace(profile.path());
+        draw(&workspace, COLUMNS, ROWS);
+        prefix(&mut workspace, 'c');
+        assert!(workspace.handle_paste("λ".repeat(1001)));
+        draw(&workspace, COLUMNS, ROWS);
+
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        let selected = draw(&workspace, COLUMNS, ROWS);
+        let start = label_location(&selected, "[Pasted");
+        assert_eq!(selected[start].bg, theme::FOCUS);
+
+        let resized = draw(&workspace, COMPACT_COLUMNS, ROWS);
+        let start = label_location(&resized, "[Pasted");
+        assert_ne!(resized[start].bg, theme::FOCUS);
+
+        press(&mut workspace, KeyCode::Right);
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        let _ = workspace.handle_key(confirm);
+        let after = draw(&workspace, COMPACT_COLUMNS, ROWS);
+        assert_eq!(text(&after), text(&resized));
+        assert!(text(&after).contains("[Pasted Content 1001 chars]"));
+        assert!(!workspace.assistant_reply_pending());
+    }
+}
+
+#[test]
 fn quit_warns_before_discarding_a_chat_draft() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());

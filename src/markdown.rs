@@ -79,19 +79,32 @@ pub(crate) struct StyledText {
     pub(crate) style: Style,
 }
 
+/// Visual rows split from a single logical line. Keep wrap whitespace and
+/// distinguish repeated hanging indents from the text the reader can copy.
+pub(crate) type SoftWraps = std::collections::BTreeMap<usize, Continuation>;
+
+pub(crate) struct Continuation {
+    pub(crate) gap: String,
+    pub(crate) indent: usize,
+}
+
 impl Markdown {
     pub(crate) fn rows(&self, width: usize) -> Vec<Line<'static>> {
         wrap_text(&self.text, width, &self.styles, &self.fitted_row_starts)
     }
 
-    pub(crate) fn chat_rows(&self, width: usize) -> Vec<Line<'static>> {
+    pub(crate) fn append_chat_rows(
+        &self,
+        width: usize,
+        rows: &mut Vec<Line<'static>>,
+        wraps: &mut SoftWraps,
+    ) {
         // Greedy wrapping keeps earlier lines in place as new words arrive.
         let options = textwrap::Options::new(width)
             .word_splitter(textwrap::WordSplitter::NoHyphenation)
             .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit)
             .break_words(false);
 
-        let mut rows = Vec::new();
         let mut prefixes = self.chat_prefixes.iter().peekable();
         let mut next_line = 0;
 
@@ -107,15 +120,14 @@ impl Markdown {
             }
 
             let prefix_end = prefix.map_or(line_start, |range| range.end);
-            self.wrap_chat_line(&mut rows, line_start..end, prefix_end, &options);
+            self.wrap_chat_line(rows, wraps, line_start..end, prefix_end, &options);
         }
-
-        rows
     }
 
     fn wrap_chat_line(
         &self,
         rows: &mut Vec<Line<'static>>,
+        wraps: &mut SoftWraps,
         line: Range<usize>,
         prefix_end: usize,
         options: &textwrap::Options<'_>,
@@ -138,6 +150,7 @@ impl Markdown {
         }
 
         let ranges = paragraph_rows(&self.text[body..line.end], &wrapping);
+        let mut previous_end = line.start;
         for (index, range) in ranges.into_iter().enumerate() {
             let start = if index == 0 {
                 line.start
@@ -146,6 +159,13 @@ impl Markdown {
             };
             let end = body + range.end;
             let mut row = styled_row(&self.text, &self.styles, start, end, options.width);
+
+            if index > 0 {
+                let gap = self.text[previous_end..start].to_owned();
+                let indent = if body > line.start { prefix_width } else { 0 };
+                wraps.insert(rows.len(), Continuation { gap, indent });
+            }
+            previous_end = end;
 
             if index > 0 && body > line.start {
                 let indent = prefix.trim_start_matches(QUOTE_INDENT);
@@ -1151,7 +1171,7 @@ pub(crate) fn wrap_text(
         .collect()
 }
 
-fn wrapped_ranges(
+pub(crate) fn wrapped_ranges(
     text: &str,
     width: usize,
     fitted_row_starts: &[usize],

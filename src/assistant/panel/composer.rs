@@ -134,6 +134,29 @@ impl<'a> DraftRows<'a> {
         Some(row.end)
     }
 
+    pub(super) fn map_selection(
+        &self,
+        visible: &mut super::VisibleText,
+        input: Rect,
+        padding: u16,
+        width: u16,
+    ) {
+        let mut content = input_block(padding).inner(input);
+        content.width = content.width.min(width);
+        let mut previous_end = None;
+
+        for (area, bytes) in content.rows().zip(&self.rows[self.first_visible..]) {
+            let gap = if previous_end == Some(bytes.start) {
+                ""
+            } else {
+                "\n"
+            };
+            let text = display_question_text(&self.text[bytes.clone()]);
+            visible.row(area, &text, 0, gap);
+            previous_end = Some(bytes.end);
+        }
+    }
+
     pub(super) fn draw(
         &self,
         frame: &mut Frame,
@@ -141,6 +164,7 @@ impl<'a> DraftRows<'a> {
         padding: u16,
         conversation: &Conversation,
         focused: bool,
+        show_cursor: bool,
     ) {
         let mut scroll = conversation.draft_scroll.borrow_mut();
         scroll.clear_geometry();
@@ -185,7 +209,10 @@ impl<'a> DraftRows<'a> {
             scroll.draw(frame, track, rows, first, focused);
         }
 
-        if focused && (first..first + usize::from(content.height)).contains(&self.caret_row) {
+        if focused
+            && show_cursor
+            && (first..first + usize::from(content.height)).contains(&self.caret_row)
+        {
             let column = self.caret_column.min(content.width - 1);
             let row = (self.caret_row - first) as u16;
             frame.set_cursor_position(Position::new(content.x + column, content.y + row));
