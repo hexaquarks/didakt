@@ -1421,12 +1421,12 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
     assert_eq!(first_save.entries().len(), 1);
 
     press(&mut workspace, KeyCode::Char('s'));
-    let resaving = text(&draw(&workspace, COLUMNS, ROWS));
-    assert!(resaving.contains("Saving…"), "{resaving}");
-    wait_for_worker(&mut workspace, saved_on_title_row);
+    let dialog = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(dialog.contains("Remove from Library?"), "{dialog}");
 
-    let second_save = library.load().unwrap();
-    assert_eq!(second_save.entries(), first_save.entries());
+    press(&mut workspace, KeyCode::Esc);
+    assert!(saved_on_title_row(&workspace));
+    assert_eq!(library.load().unwrap().entries(), first_save.entries());
 }
 
 #[test]

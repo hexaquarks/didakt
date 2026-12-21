@@ -72,7 +72,7 @@ enum LoadState {
 }
 
 pub(super) enum Action {
-    Save,
+    ToggleBookmark,
     Retry,
     RetryGraphics,
 }
@@ -200,7 +200,7 @@ impl Reader {
             }
             KeyCode::Char('[') => graphics.pan(previous.page, false),
             KeyCode::Char(']') => graphics.pan(previous.page, true),
-            KeyCode::Char('s') => return Some(Action::Save),
+            KeyCode::Char('s') => return Some(Action::ToggleBookmark),
             KeyCode::Char('r') => return Some(Action::RetryGraphics),
             KeyCode::Left | KeyCode::PageUp | KeyCode::Char('h') if previous.page > 1 => {
                 self.turn_to_page(previous.page - 1, graphics);

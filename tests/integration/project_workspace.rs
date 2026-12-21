@@ -705,6 +705,41 @@ fn saved_removal_rechecks_membership_counts_before_deleting() {
 }
 
 #[test]
+fn reader_removal_requires_fresh_confirmation_when_project_membership_changes() {
+    let mut app = Fixture::new();
+    app.wait("Budget Study");
+    app.click("Budget Study", 25);
+    app.press(KeyCode::Enter);
+    app.wait("9/9");
+    app.press(KeyCode::Char('s'));
+    app.wait("0 active, 0 archived, 0 queue");
+
+    app.store
+        .apply_project(ProjectCommand::Create {
+            name: "Agent evaluations".into(),
+            papers: vec![app.paper.clone()],
+        })
+        .unwrap();
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("Could not remove");
+    assert!(app.library.load().unwrap().position(&app.paper).is_some());
+
+    app.wait("Agent evaluations");
+    app.press(KeyCode::Char('s'));
+    app.wait("1 active, 0 archived, 0 queue");
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait_until("unbookmarked", |screen| {
+        screen.contains("s  ") || screen.contains("s  Save ")
+    });
+
+    assert!(app.library.load().unwrap().position(&app.paper).is_none());
+    assert_eq!(fs::read_to_string(&app.notes_path).unwrap(), NOTES);
+    assert_eq!(app.workspace.active_document().unwrap().0.id, app.paper);
+}
+
+#[test]
 fn opening_projects_from_saved_search_moves_input_to_the_project_form() {
     let mut app = Fixture::new();
     app.wait("Budget Study");

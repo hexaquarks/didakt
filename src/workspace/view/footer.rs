@@ -788,7 +788,7 @@ fn saved_controls(workspace: &Workspace, footer: &mut PaneFooter, content: Rect)
             footer.shortcut(command, "r", "Retry");
         }
     }
-    if let Some(error) = dashboard.removal_error.as_deref() {
+    if let Some((_, error)) = &dashboard.removal_error {
         footer.notice(error, true);
     } else if let Some(warning) = warning {
         footer.saved_warning = footer.notice(warning, true);
@@ -1246,6 +1246,11 @@ fn reader_feedback(workspace: &Workspace, layout: &WorkspaceLayout, footer: &mut
         footer.notice(&error, true);
     }
 
+    if let Some((failed_id, error)) = &workspace.dashboard.removal_error
+        && failed_id == id
+    {
+        footer.notice(error, true);
+    }
     paper_feedback(workspace, footer, id, Source::ReaderPdf);
 }
 

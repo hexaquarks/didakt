@@ -386,7 +386,9 @@ impl Workspace {
             (KeyCode::Char(REMOVE_PAPER_KEY), KeyModifiers::NONE)
                 if self.selected_library_paper().is_some() =>
             {
-                self.confirm_library_removal();
+                self.confirmation = self
+                    .selected_library_paper()
+                    .map(|paper| self.library_removal_confirmation(paper));
             }
             (KeyCode::Char('F'), KeyModifiers::NONE | KeyModifiers::SHIFT)
                 if self.queue_has_focus() =>
@@ -454,15 +456,14 @@ impl Workspace {
         .filter(|paper| self.dashboard.can_remove(&paper.id))
     }
 
-    fn confirm_library_removal(&mut self) {
-        if let Some(paper) = self.selected_library_paper() {
-            let memberships = SavedMemberships {
-                projects: self.project_ui.projects().memberships(&paper.id),
-                queued: self.dashboard.queue.contains(&paper.id),
-                finished: self.dashboard.queue.is_finished(&paper.id),
-            };
-            self.confirmation = Some(Confirmation::remove(paper, memberships));
-        }
+    pub(super) fn library_removal_confirmation(&self, paper: &Paper) -> Confirmation {
+        let memberships = SavedMemberships {
+            projects: self.project_ui.projects().memberships(&paper.id),
+            queued: self.dashboard.queue.contains(&paper.id),
+            finished: self.dashboard.queue.is_finished(&paper.id),
+        };
+
+        Confirmation::remove(paper, memberships)
     }
 
     fn handle_right_pane_key(&mut self, key: KeyEvent) -> bool {

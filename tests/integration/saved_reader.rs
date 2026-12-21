@@ -1227,8 +1227,10 @@ fn dashboard_reopens_the_saved_version_offline_with_page_and_scroll_position() {
         }
     }
 
-    render(&workspace);
     press(&mut workspace, KeyCode::Char('s'));
+    assert!(render(&workspace).contains("› Cancel"));
+    press(&mut workspace, KeyCode::Enter);
+
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Down);
     assert!(render(&workspace).contains(PAGE_ONE));
@@ -2402,6 +2404,71 @@ fn remove_from_library_confirms_the_selected_version_and_preserves_the_other_ver
     let list = render(&restarted);
     assert!(!list.contains("2501.01234v2"));
     assert_eq!(list.matches("2501.01234v1").count(), 1);
+}
+
+#[test]
+fn reader_bookmark_toggles_only_the_open_edition_and_preserves_the_viewport() {
+    let profile = TestProfile::new();
+    let library = Library::new(profile.library_dir());
+    let mut workspace = saved_dashboard(&profile, &["Galaxy survey", "Galaxy survey"]);
+    let first = profile.paper("Galaxy survey", 1);
+    let second = profile.paper("Galaxy survey", 2);
+
+    let wide = Rect::new(0, 0, 132, 42);
+    let other = dashboard_label(&workspace, wide, "2501.01234v1");
+    click(&mut workspace, wide, other);
+
+    workspace.open(second.clone());
+    wait_for_screen(&mut workspace, PAGE_ONE);
+    press(&mut workspace, KeyCode::Right);
+    wait_for_screen(&mut workspace, "2 / 3");
+    press(&mut workspace, KeyCode::Down);
+    wait_for_screen(&mut workspace, "2 / 3");
+    workspace.record_pdf_presentation();
+    let position = workspace.active_document().unwrap().2;
+
+    press(&mut workspace, KeyCode::Char('s'));
+    let dialog = render(&workspace);
+    assert!(dialog.contains("Remove from Library?"), "{dialog}");
+    assert!(dialog.contains("2501.01234v2"), "{dialog}");
+    assert!(dialog.contains("› Cancel"), "{dialog}");
+
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(library.load().unwrap().entries().len(), 2);
+    assert_eq!(workspace.active_document().unwrap().2, position);
+
+    press(&mut workspace, KeyCode::Char('s'));
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Enter);
+    wait_until_screen(&mut workspace, has_save_action);
+
+    let saved = library.load().unwrap();
+    assert!(saved.position(&first.id).is_some());
+    assert!(saved.position(&second.id).is_none());
+
+    let (paper, _, current) = workspace.active_document().unwrap();
+    assert_eq!(paper.id, second.id);
+    assert_eq!(current, position);
+
+    press(&mut workspace, KeyCode::Char('s'));
+    wait_until_screen(&mut workspace, |screen| {
+        screen.contains('') || screen.contains("Saved")
+    });
+    drop(workspace);
+
+    let saved_position = library.load().unwrap().position(&second.id).unwrap();
+    assert_eq!(saved_position.page, 2);
+    assert_eq!(saved_position.pdf_scroll_row, 1);
+
+    let mut restarted = profile.workspace();
+    press(&mut restarted, KeyCode::Tab);
+    wait_for_screen(&mut restarted, "astro.GA");
+    let resaved = dashboard_label(&restarted, wide, "2501.01234v2");
+    click(&mut restarted, wide, resaved);
+    press(&mut restarted, KeyCode::Enter);
+    wait_for_screen(&mut restarted, "2 / 3");
+    assert_eq!(restarted.active_document().unwrap().2, saved_position);
 }
 
 #[test]
