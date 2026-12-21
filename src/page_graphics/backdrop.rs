@@ -21,6 +21,33 @@ pub(super) struct Backdrop {
 }
 
 impl Backdrop {
+    pub(super) fn draw_around_picker(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        slice: PageSlice,
+        backend: &GraphicsBackend,
+        page: &mut PreparedPage,
+        picker: Rect,
+    ) {
+        // Fixed images cover terminal text. Kitty placeholders instead need
+        // explicit source columns after the interruption and a safe upload cell.
+        if let GraphicsBackend::Fixed(protocol) = backend {
+            if let Some(source) = self.sources.get(&slice.prepared_key) {
+                let regions = super::picker::uncovered(area, picker).collect::<Vec<_>>();
+                terminal::draw_fixed_regions(frame, protocol, source, slice, area, &regions, false);
+            } else {
+                page.draw_cell_raster(frame, area, slice.skip, slice.left);
+            }
+            return;
+        }
+
+        page.draw_slice(frame, area, slice.skip, slice.left, true);
+        if let Some(upload) = thumbnail::take_upload(&mut frame.buffer_mut()[area.as_position()]) {
+            self.uploads.push(upload);
+        }
+    }
+
     pub(super) fn draw(
         &mut self,
         frame: &mut Frame,
@@ -95,7 +122,9 @@ impl PageGraphics {
 
             if let GraphicsBackend::Fixed(picker) = &self.backend {
                 if let Some(source) = self.backdrop.sources.get(&slice.prepared_key) {
-                    terminal::draw_fixed_regions(frame, picker, source, *slice, area, &regions);
+                    terminal::draw_fixed_regions(
+                        frame, picker, source, *slice, area, &regions, true,
+                    );
                 }
 
                 continue;

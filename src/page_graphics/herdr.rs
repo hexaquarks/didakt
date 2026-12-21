@@ -75,6 +75,15 @@ impl HerdrPage {
         Ok(())
     }
 
+    pub(super) fn full_placement(&self, area: Rect) -> HerdrPlacement {
+        HerdrPlacement {
+            id: self.id,
+            slot: FIRST_PLACEMENT_ID,
+            area,
+            source: (0, 0, self.pixels.0, self.pixels.1),
+        }
+    }
+
     pub(super) fn placement(&self, area: Rect, slice: PageSlice, index: usize) -> HerdrPlacement {
         let pixel_x = |cell| u32::from(cell) * self.pixels.0 / u32::from(slice.key.cells.width);
         let x = pixel_x(slice.left);
