@@ -1313,3 +1313,124 @@ fn tab_replies_finish_out_of_order_without_changing_the_other_conversation() {
     assert_eq!(assistant.turns().len(), 1);
     assert!(assistant.turns()[0].answer.starts_with("Second."));
 }
+
+#[test]
+fn pdf_quote_stays_with_its_paper_and_expands_only_on_submission() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Measurements".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    let passage = format!("{}\nlast line", "αβ ".repeat(40));
+
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("Existing draft");
+    key(&mut assistant, paper, KeyCode::Home, KeyModifiers::NONE);
+    assistant.append_pdf_quote("PDF p. 2", &passage);
+    assistant.paste_into_draft("Why?");
+    assert!(requests.try_recv().is_err());
+
+    assistant.select_paper(Some(&version(2)));
+    assert!(assistant.conversation().unwrap().draft.is_empty());
+
+    assistant.select_paper(Some(&id));
+    let chat = assistant.conversation().unwrap();
+    assert!(chat.draft.starts_with("Existing draft\nPDF p. 2  ×\n"));
+    assert!(chat.draft.ends_with("…”\nWhy?"));
+    assert_eq!(chat.caret, chat.draft.len());
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(
+        request.input["question"],
+        format!("Existing draft\nPDF p. 2\n“{passage}”\nWhy?")
+    );
+}
+
+#[test]
+fn pdf_quote_removal_keeps_the_next_quote_at_the_start_of_an_empty_draft() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Measurements".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+
+    assistant.select_paper(Some(&id));
+    assistant.append_pdf_quote("PDF p. 1", "First");
+    assistant.append_pdf_quote("PDF p. 3", "Second");
+
+    let chat = assistant.conversation_mut().unwrap();
+    let close = chat.draft.find('×').unwrap();
+    assert!(chat.remove_quote_at(close));
+    assert_eq!(chat.draft, "PDF p. 3  ×\n“Second”\n");
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], "PDF p. 3\n“Second”\n");
+}
+
+#[test]
+fn pdf_quote_close_ignores_the_prompt_beside_a_wrapped_button() {
+    use ratatui::{Terminal, backend::TestBackend, layout::Position, style::Color};
+
+    let (mut assistant, _) = fake_assistant();
+    assistant.select_paper(Some(&version(1)));
+    assistant.append_pdf_quote("PDF pp. 100–101", "Passage");
+
+    // The two prompt cells leave exactly seventeen columns before the × wraps.
+    let mut terminal = Terminal::new(TestBackend::new(19, 20)).unwrap();
+    terminal
+        .draw(|frame| {
+            assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+        })
+        .unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let close = buffer
+        .area
+        .positions()
+        .find(|&point| buffer[point].symbol() == "×")
+        .unwrap();
+    assert_eq!(close.x, 2);
+
+    let gutter = Position::new(close.x - 1, close.y);
+    assert!(!assistant.remove_pdf_quote(buffer.area, gutter));
+    assert!(assistant.remove_pdf_quote(buffer.area, close));
+}
+
+#[test]
+fn pdf_quote_close_removes_only_the_clicked_passage() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, _) = fake_assistant();
+    let id = version(1);
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("Start");
+    assistant.append_pdf_quote("PDF p. 1", "First");
+    assistant.append_pdf_quote("PDF p. 3", "Second");
+    assistant.paste_into_draft("End");
+
+    let mut terminal = Terminal::new(TestBackend::new(32, 30)).unwrap();
+    terminal
+        .draw(|frame| {
+            assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+        })
+        .unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let close = buffer
+        .area
+        .positions()
+        .find(|&point| buffer[point].symbol() == "×")
+        .unwrap();
+    assert_eq!(buffer[close].bg, crate::theme::SELECTION);
+    assert!(assistant.remove_pdf_quote(buffer.area, close));
+
+    let chat = assistant.conversation().unwrap();
+    assert_eq!(chat.draft, "Start\nPDF p. 3  ×\n“Second”\nEnd");
+    assert_eq!(chat.caret, chat.draft.len());
+
+    let chat = assistant.conversation_mut().unwrap();
+    let close = chat.draft.find('×').unwrap();
+    assert!(chat.remove_quote_at(close));
+    assert_eq!(chat.draft, "Start\nEnd");
+    assert_eq!(chat.caret, chat.draft.len());
+}

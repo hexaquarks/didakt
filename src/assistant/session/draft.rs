@@ -5,14 +5,19 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::Conversation;
 use crate::assistant::panel::DraftRows;
 
+const QUOTE_PREVIEW_GRAPHEMES: usize = 48;
 const INLINE_PASTE_CHARS: usize = 1_000;
 
 // Only these tracked ranges expand. Identical text typed by the user stays literal.
 pub(super) struct Paste {
     range: Range<usize>,
     text: String,
-    count: usize,
-    ordinal: usize,
+    kind: PasteKind,
+}
+
+enum PasteKind {
+    Clipboard { count: usize, ordinal: usize },
+    Quote { close_offset: usize },
 }
 
 impl Conversation {
@@ -24,8 +29,13 @@ impl Conversation {
         self.preferred_column = None;
     }
 
-    pub(in crate::assistant) fn paste_ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
-        self.pastes.iter().map(|paste| paste.range.clone())
+    pub(in crate::assistant) fn paste_ranges(
+        &self,
+    ) -> impl Iterator<Item = (Range<usize>, bool)> + '_ {
+        self.pastes.iter().map(|paste| {
+            let quote = matches!(paste.kind, PasteKind::Quote { .. });
+            (paste.range.clone(), quote)
+        })
     }
 
     pub(super) fn expanded_question(&self) -> String {
@@ -42,6 +52,65 @@ impl Conversation {
         question
     }
 
+    pub(super) fn append_quote(&mut self, source: &str, passage: &str) {
+        let excerpt = passage.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut graphemes = excerpt.graphemes(true);
+        let mut preview = graphemes
+            .by_ref()
+            .take(QUOTE_PREVIEW_GRAPHEMES)
+            .collect::<String>();
+        if graphemes.next().is_some() {
+            preview.push('…');
+        }
+
+        // Adjacent quotes share the same prefix so either can become the first
+        // quote without adding an empty line or joining it to existing prose.
+        let follows_prefixed_quote = self.pastes.last().is_some_and(|paste| {
+            paste.range.end == self.draft.len()
+                && matches!(paste.kind, PasteKind::Quote { .. })
+                && paste.text.starts_with('\n')
+        });
+        let needs_separator =
+            follows_prefixed_quote || (!self.draft.is_empty() && !self.draft.ends_with('\n'));
+        let separator = if needs_separator { "\n" } else { "" };
+        let header = format!("{separator}{source}  ");
+        let label = format!("{header}×\n“{preview}”\n");
+        let start = self.draft.len();
+        self.draft.push_str(&label);
+        self.caret = self.draft.len();
+
+        self.pastes.push(Paste {
+            range: start..self.caret,
+            text: format!("{separator}{source}\n“{passage}”\n"),
+            kind: PasteKind::Quote {
+                close_offset: header.len(),
+            },
+        });
+    }
+
+    pub(in crate::assistant) fn remove_quote_at(&mut self, byte: usize) -> bool {
+        let Some(range) = self.pastes.iter().find_map(|paste| {
+            let PasteKind::Quote { close_offset } = paste.kind else {
+                return None;
+            };
+            (paste.range.start + close_offset == byte).then(|| paste.range.clone())
+        }) else {
+            return false;
+        };
+
+        let caret = self.caret;
+        let original_len = self.draft.len();
+        self.caret = range.start;
+        self.delete_grapheme(true);
+        if caret >= range.end {
+            self.caret = caret - (original_len - self.draft.len());
+        } else if caret < range.start {
+            self.caret = caret;
+        }
+        self.snap_caret(self.caret);
+        true
+    }
+
     pub(super) fn insert_paste(&mut self, text: &str) {
         let text = normalize_paste(text);
         let count = text.chars().count();
@@ -54,8 +123,13 @@ impl Conversation {
         let ordinal = self
             .pastes
             .iter()
-            .filter(|paste| paste.count == count)
-            .map(|paste| paste.ordinal)
+            .filter_map(|paste| match paste.kind {
+                PasteKind::Clipboard {
+                    count: size,
+                    ordinal,
+                } if size == count => Some(ordinal),
+                _ => None,
+            })
             .max()
             .unwrap_or_default()
             + 1;
@@ -71,8 +145,7 @@ impl Conversation {
             Paste {
                 range: start..self.caret,
                 text,
-                count,
-                ordinal,
+                kind: PasteKind::Clipboard { count, ordinal },
             },
         );
     }
@@ -127,6 +200,16 @@ impl Conversation {
         let start = self.caret.min(adjacent);
         let end = self.caret.max(adjacent);
 
+        // Keep prose on separate lines when removing a quote between two parts of a draft.
+        let between_lines = start > 0
+            && end < self.draft.len()
+            && !self.draft[..start].ends_with('\n')
+            && !self.draft[end..].starts_with('\n');
+        let keep_break = between_lines
+            && self.pastes.iter().any(|paste| {
+                paste.range == (start..end) && matches!(paste.kind, PasteKind::Quote { .. })
+            });
+
         self.pastes.retain_mut(|paste| {
             if paste.range.start >= end {
                 paste.range.start -= end - start;
@@ -139,6 +222,9 @@ impl Conversation {
 
         self.draft.replace_range(start..end, "");
         self.caret = start;
+        if keep_break {
+            self.insert_text("\n");
+        }
     }
 
     pub(in crate::assistant) fn snap_caret(&mut self, byte: usize) {
@@ -147,7 +233,7 @@ impl Conversation {
         self.caret = self.paste_boundary(byte, false);
     }
 
-    fn paste_boundary(&self, byte: usize, forward: bool) -> usize {
+    pub(super) fn paste_boundary(&self, byte: usize, forward: bool) -> usize {
         let Some(paste) = self
             .pastes
             .iter()

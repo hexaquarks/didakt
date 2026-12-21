@@ -154,9 +154,9 @@ impl Assistant {
         }
     }
 
-    pub(crate) fn place_draft_caret(&mut self, area: Rect, point: Position) {
+    fn editable_layout(&self, area: Rect) -> Option<ChatLayout<'_>> {
         if self.is_pending() {
-            return;
+            return None;
         }
 
         let inner = theme::paper_side_content(area);
@@ -164,13 +164,33 @@ impl Assistant {
         let feedback_height = self.feedback_height(inner, &feedback);
         let has_transcript = !self.turns().is_empty();
 
-        let Some(conversation) = self.conversation_mut() else {
-            return;
+        Some(ChatLayout::new(
+            inner,
+            feedback_height,
+            self.conversation()?,
+            false,
+            has_transcript,
+        ))
+    }
+
+    pub(crate) fn remove_pdf_quote(&mut self, area: Rect, point: Position) -> bool {
+        let Some(layout) = self.editable_layout(area) else {
+            return false;
+        };
+        let Some(byte) = layout.draft.glyph_at(layout.input, layout.padding, point) else {
+            return false;
         };
 
-        let layout = ChatLayout::new(inner, feedback_height, conversation, false, has_transcript);
-        if let Some(byte) = layout.draft.byte_at(layout.input, layout.padding, point) {
-            conversation.snap_caret(byte);
+        self.conversation_mut()
+            .is_some_and(|chat| chat.remove_quote_at(byte))
+    }
+
+    pub(crate) fn place_draft_caret(&mut self, area: Rect, point: Position) {
+        if let Some(layout) = self.editable_layout(area)
+            && let Some(byte) = layout.draft.byte_at(layout.input, layout.padding, point)
+            && let Some(chat) = self.conversation_mut()
+        {
+            chat.snap_caret(byte);
         }
     }
 
