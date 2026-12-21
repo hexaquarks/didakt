@@ -84,7 +84,8 @@ impl Ollama {
         admit_request: impl Fn() -> Result<Option<File>, AssistantError>,
     ) -> Result<Vec<String>, AssistantError> {
         let request = self.client.get(format!("{}/tags", self.api));
-        let catalog = metadata(send(request, &admit_request).await?).await?;
+        let response = send(request, &admit_request, AssistantError::InvalidReply).await?;
+        let catalog = metadata(response).await?;
         let entries = catalog["models"]
             .as_array()
             .ok_or(AssistantError::InvalidReply)?;
@@ -119,7 +120,7 @@ impl Ollama {
             .post(format!("{}/show", self.api))
             .json(&json!({"model": format!("{model}:local")}));
 
-        let response = match send(request, admit_request).await {
+        let response = match send(request, admit_request, AssistantError::InvalidReply).await {
             Err(AssistantError::ProviderModel) => return Ok(false),
             result => result?,
         };
@@ -154,7 +155,8 @@ impl Ollama {
             "stream": true
         }));
 
-        let response = send(request, admit_request).await?;
+        // A running daemon can fail to load the selected model during inference.
+        let response = send(request, admit_request, AssistantError::ProviderModel).await?;
         read_answer(response, progress).await
     }
 }
@@ -166,6 +168,7 @@ fn remote(info: &Value) -> bool {
 async fn send(
     request: RequestBuilder,
     admit_request: impl FnOnce() -> Result<Option<File>, AssistantError>,
+    server_error: AssistantError,
 ) -> Result<Response, AssistantError> {
     let mut profile_lock = admit_request()?;
     let mut response = pin!(request.send());
@@ -181,9 +184,8 @@ async fn send(
 
     match response.status() {
         StatusCode::OK => Ok(response),
-        StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST | StatusCode::INTERNAL_SERVER_ERROR => {
-            Err(AssistantError::ProviderModel)
-        }
+        StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST => Err(AssistantError::ProviderModel),
+        StatusCode::INTERNAL_SERVER_ERROR => Err(server_error),
         _ => Err(AssistantError::OllamaUnavailable),
     }
 }

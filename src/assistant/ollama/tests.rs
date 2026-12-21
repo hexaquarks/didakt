@@ -108,8 +108,41 @@ fn connection_loss_and_timeout_have_distinct_recovery_messages() {
             .client
             .get(format!("{}/tags", ollama.api))
             .timeout(STALLED_REQUEST_TIMEOUT);
-        let error = send(request, || Ok(None)).await.unwrap_err();
+        let error = send(request, || Ok(None), AssistantError::InvalidReply)
+            .await
+            .unwrap_err();
         assert_eq!(error, AssistantError::ProviderTimeout);
+    });
+}
+
+#[test]
+fn discovery_server_errors_allow_retry_without_hiding_installed_models() {
+    run(async {
+        let (ollama, server) = fixture().await;
+        let catalog = json!({"models": [{"model": MODEL}]}).to_string();
+        let failure = "500 Internal Server Error";
+        let diagnostic = "private diagnostic";
+
+        let (result, _) = join(
+            ollama.models(|| Ok(None)),
+            server.respond("GET /api/tags", failure, diagnostic),
+        )
+        .await;
+        assert_eq!(result.unwrap_err(), AssistantError::InvalidReply);
+
+        let (result, ()) = join(ollama.models(|| Ok(None)), async {
+            server.respond("GET /api/tags", "200 OK", &catalog).await;
+            server.respond("POST /api/show", failure, diagnostic).await;
+        })
+        .await;
+        assert_eq!(result.unwrap_err(), AssistantError::InvalidReply);
+
+        let (models, ()) = join(ollama.models(|| Ok(None)), async {
+            server.respond("GET /api/tags", "200 OK", &catalog).await;
+            server.show(LOCAL).await;
+        })
+        .await;
+        assert_eq!(models.unwrap(), [MODEL]);
     });
 }
 
