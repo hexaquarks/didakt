@@ -283,7 +283,14 @@ impl Dashboard {
         }
 
         if *filters != Filters::default() {
-            return self.draw_scope(frame, area, true);
+            let body = self.draw_scope(frame, area, true);
+
+            // Leave room for the empty-state message and its action on separate rows.
+            if !filters.query.is_empty() && body.height > 2 {
+                return below_header(body, 1);
+            }
+
+            return body;
         }
 
         area
@@ -303,18 +310,27 @@ impl Dashboard {
             ""
         };
 
+        let (icon, label) = if summary.is_empty() {
+            (Span::default(), Span::default())
+        } else {
+            let style = theme::pane_title(false);
+            let icon = Destination::Browse.heading_prefix().patch_style(style);
+            (icon, Span::styled("Search  ", style))
+        };
+        let search_width = icon.width() + label.width() + Span::raw(summary).width();
+
         let header = padded(area);
         let mut text_width = header
             .width
             .saturating_sub(count.len() as u16 + CONTROL_GAP as u16);
         let mut count_y = header.y;
 
-        // Give a long query the full row when there is space to move the count.
-        let stacked_count = area.height > 3 && Line::raw(summary).width() > usize::from(text_width);
+        // Give a long search the full row when there is space to move the count.
+        let stacked_count = area.height > 3 && search_width > usize::from(text_width);
         let extra_row = u16::from(stacked_count);
         let mut text_x = header.x;
         if stacked_count {
-            if Line::raw(summary).width() > usize::from(header.width) {
+            if search_width > usize::from(header.width) {
                 text_x = area.x;
                 text_width = area.width;
             } else {
@@ -322,8 +338,18 @@ impl Dashboard {
             }
         }
 
+        let prefix = if icon.width() + label.width() < usize::from(text_width) {
+            Line::from(vec![icon, label])
+        } else if label.width() < usize::from(text_width) {
+            Line::from(label)
+        } else {
+            Line::default()
+        };
+        let prefix_width = prefix.width() as u16;
+        let query_width = text_width - prefix_width;
+
         let max_lines = usize::from(area.height.saturating_sub(1 + extra_row)).min(2);
-        let lines: Vec<_> = wrapped_excerpt(summary, usize::from(text_width), max_lines)
+        let lines: Vec<_> = wrapped_excerpt(summary, usize::from(query_width), max_lines)
             .into_iter()
             .map(Line::raw)
             .collect();
@@ -336,8 +362,11 @@ impl Dashboard {
         let count_area = Rect::new(header.right() - count_width, count_y, count_width, 1);
         frame.render_widget(Line::styled(count, theme::muted()), count_area);
 
-        let bounds = Rect::new(text_x, header.y, text_width, height);
-        frame.render_widget(Paragraph::new(lines).style(theme::muted()), bounds);
+        let prefix_area = Rect::new(text_x, header.y, prefix_width, 1);
+        frame.render_widget(prefix, prefix_area);
+
+        let query_area = Rect::new(text_x + prefix_width, header.y, query_width, height);
+        frame.render_widget(Paragraph::new(lines).style(theme::text()), query_area);
         below_header(area, height + extra_row)
     }
 
