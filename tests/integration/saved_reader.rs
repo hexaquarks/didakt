@@ -3117,9 +3117,9 @@ fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
     let title = "銀河研究 with a long title";
     let first = profile.paper(title, 1);
     workspace.open(first.clone());
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     press(&mut workspace, KeyCode::Right);
-    wait_for_screen(&mut workspace, "2 / 3");
+    wait_for_page(&mut workspace, "2 / 3");
     press(&mut workspace, KeyCode::Char('+'));
     let position = workspace.active_document().unwrap().2;
 
@@ -3128,7 +3128,7 @@ fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
     for version in 2..=6 {
         workspace.open(profile.paper(title, version));
     }
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     let compact = render_at(&workspace, 36, 14);
     assert!(compact.contains("6  銀"), "{compact}");
     assert!(compact.contains('…'));
@@ -3137,9 +3137,9 @@ fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
     assert_eq!(workspace.active_document().unwrap().2, position);
     for version in 2..=6 {
         tab_shortcut(&mut workspace, ']');
-        wait_for_screen(&mut workspace, PAGE_ONE);
+        wait_for_page(&mut workspace, PAGE_ONE);
         let paper = workspace.active_document().unwrap().0;
-        assert_eq!(paper.id, profile.paper(title, version).id);
+        assert_eq!(paper.id, TestProfile::paper_id(version));
     }
 
     for _ in 0..5 {
@@ -3157,7 +3157,7 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     let mut workspace = profile.workspace();
     for (version, title) in [(1, "First"), (2, "Second"), (3, "Third")] {
         workspace.open(profile.paper(title, version));
-        wait_for_screen(&mut workspace, PAGE_ONE);
+        wait_for_page(&mut workspace, PAGE_ONE);
     }
 
     let screen = Rect::new(0, 0, 144, 32);
@@ -3219,6 +3219,8 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
 
     let left_padding = Position::new(second.x - 1, second.y);
     click(&mut workspace, screen, left_padding);
+    assert_eq!(workspace.active_document().unwrap().0.title, "Third");
+    release_tab(&mut workspace, screen, left_padding);
     assert_eq!(workspace.active_document().unwrap().0.title, "Second");
 
     open_menu(&mut workspace);
@@ -3230,4 +3232,146 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     press(&mut workspace, KeyCode::Enter);
     assert_eq!(workspace.active_document().unwrap().0.title, "Third");
     assert!(!render(&workspace).contains("Second"));
+}
+
+fn drag_tab(workspace: &mut Workspace, screen: Rect, start: Position, end: Position) {
+    click(workspace, screen, start);
+    mouse(
+        workspace,
+        screen,
+        end,
+        MouseEventKind::Drag(MouseButton::Left),
+    );
+}
+
+fn release_tab(workspace: &mut Workspace, screen: Rect, end: Position) {
+    mouse(
+        workspace,
+        screen,
+        end,
+        MouseEventKind::Up(MouseButton::Left),
+    );
+}
+
+#[test]
+fn paper_tabs_drag_both_ways_without_switching_or_losing_position() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    for (version, title) in [(1, "First"), (2, "Second"), (3, "Third")] {
+        workspace.open(profile.paper(title, version));
+        wait_for_page(&mut workspace, PAGE_ONE);
+    }
+
+    press(&mut workspace, KeyCode::Right);
+    wait_for_page(&mut workspace, "2 / 3");
+    let position = workspace.active_document().unwrap().2;
+
+    let screen = Rect::new(0, 0, 144, 32);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let tab = |workspace: &Workspace, label| label_in(workspace, screen, row, label);
+    let first = tab(&workspace, "First");
+    let end = Position::new(screen.right() - 1, row.y);
+
+    drag_tab(&mut workspace, screen, first, end);
+    assert!(tab(&workspace, "┃").x > tab(&workspace, "Third").x);
+    assert_eq!(tab(&workspace, "First"), first);
+    release_tab(&mut workspace, screen, end);
+    assert_eq!(tab(&workspace, "Second"), first);
+    assert!(tab(&workspace, "Third").x < tab(&workspace, "First").x);
+
+    let third = tab(&workspace, "Third");
+    drag_tab(&mut workspace, screen, third, first);
+    assert_eq!(tab(&workspace, "┃").x, first.x - 1);
+    release_tab(&mut workspace, screen, first);
+    assert_eq!(tab(&workspace, "Third"), first);
+    assert_eq!(workspace.active_document().unwrap().0.title, "Third");
+    assert_eq!(workspace.active_document().unwrap().2, position);
+
+    tab_shortcut(&mut workspace, '{');
+    assert_eq!(tab(&workspace, "Third"), first);
+    tab_shortcut(&mut workspace, '}');
+    assert_eq!(tab(&workspace, "Second"), first);
+    tab_shortcut(&mut workspace, ']');
+    assert_eq!(workspace.active_document().unwrap().0.title, "First");
+    tab_shortcut(&mut workspace, '[');
+    assert_eq!(workspace.active_document().unwrap().2, position);
+}
+
+#[test]
+fn paper_tabs_cancel_drags_outside_on_escape_focus_loss_and_resize() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let screen = Rect::new(0, 0, 58, 18);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let end = Position::new(screen.right() - 1, row.y);
+    workspace.open(profile.paper("First", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let first = label_in(&workspace, screen, row, "First");
+    drag_tab(&mut workspace, screen, first, end);
+    assert!(!render_at(&workspace, screen.width, screen.height).contains('┃'));
+    release_tab(&mut workspace, screen, end);
+
+    workspace.open(profile.paper("Second", 2));
+    wait_for_page(&mut workspace, PAGE_ONE);
+    let first = label_in(&workspace, screen, row, "First");
+    let outside = Position::new(first.x, row.bottom());
+    let assert_unchanged = |workspace: &Workspace| {
+        assert_eq!(label_in(workspace, screen, row, "First"), first);
+        assert_eq!(workspace.active_document().unwrap().0.title, "Second");
+    };
+
+    drag_tab(&mut workspace, screen, first, end);
+    release_tab(&mut workspace, screen, outside);
+    assert_unchanged(&workspace);
+
+    drag_tab(&mut workspace, screen, first, end);
+    mouse(&mut workspace, screen, outside, MouseEventKind::Moved);
+    assert!(!render_at(&workspace, screen.width, screen.height).contains('┃'));
+    release_tab(&mut workspace, screen, end);
+    assert_unchanged(&workspace);
+
+    drag_tab(&mut workspace, screen, first, end);
+    press(&mut workspace, KeyCode::Esc);
+    release_tab(&mut workspace, screen, end);
+    assert_unchanged(&workspace);
+
+    drag_tab(&mut workspace, screen, first, end);
+    workspace.cancel_pending_input();
+    release_tab(&mut workspace, screen, end);
+    assert_unchanged(&workspace);
+
+    drag_tab(&mut workspace, screen, first, end);
+    render_at(&workspace, 120, 28);
+    release_tab(&mut workspace, screen, end);
+    assert_unchanged(&workspace);
+}
+
+#[test]
+fn paper_tabs_drag_uses_visible_overflow_indices_and_truncated_labels() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let title = "A long repeated title";
+    for version in 1..=6 {
+        workspace.open(profile.paper(title, version));
+    }
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let screen = Rect::new(0, 0, 36, 14);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let fourth = label_in(&workspace, screen, row, "4  A");
+    let sixth = label_in(&workspace, screen, row, "6  A");
+    drag_tab(&mut workspace, screen, sixth, fourth);
+    release_tab(&mut workspace, screen, fourth);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(6)
+    );
+
+    tab_shortcut(&mut workspace, ']');
+    wait_for_page(&mut workspace, PAGE_ONE);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(4)
+    );
 }

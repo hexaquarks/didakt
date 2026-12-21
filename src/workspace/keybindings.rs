@@ -64,9 +64,9 @@ impl Prefix {
             }
 
             self.armed = false;
-            // Enhanced keyboard protocols retain Shift on uppercase keys and '?'.
+            // Enhanced keyboard protocols can retain Shift on letters and punctuation.
             let shifted_action = event.modifiers == KeyModifiers::SHIFT
-                && matches!(event.code, KeyCode::Char('A'..='Z' | '?'));
+                && matches!(event.code, KeyCode::Char('A'..='Z' | '?' | '{' | '}'));
             let action_modifiers = event.modifiers.is_empty() || shifted_action;
 
             return if action_modifiers && event.code != KeyCode::Esc {

@@ -23,7 +23,16 @@ pub(super) struct Tabs {
     order: Vec<Tab>,
     parked: HashMap<PaperId, Parked>,
     menu: Option<Menu>,
+    press: Cell<Option<TabPress>>,
     hovered: Cell<Option<usize>>,
+}
+
+#[derive(Clone, Copy)]
+struct TabPress {
+    index: usize,
+    start: Position,
+    screen: Rect,
+    drag: Option<Position>,
 }
 
 struct Tab {
@@ -45,6 +54,21 @@ pub(super) struct Parked {
 }
 
 impl Tabs {
+    pub(super) fn cancel_press(&self) -> bool {
+        self.press.take().is_some()
+    }
+
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || to >= self.order.len() {
+            return;
+        }
+
+        // Only the strip is positional. Reader and editor state stay keyed by edition.
+        let tab = self.order.remove(from);
+        self.order.insert(to, tab);
+        self.hovered.set(None);
+    }
+
     pub(super) fn menu_open(&self) -> bool {
         self.menu.is_some()
     }
@@ -218,6 +242,18 @@ impl Workspace {
 
         let active = self.active_tab();
         match command {
+            '{' | '}' => {
+                let Some(index) = active else {
+                    return;
+                };
+
+                let target = if command == '{' {
+                    index.saturating_sub(1)
+                } else {
+                    index + 1
+                };
+                self.tabs.move_tab(index, target);
+            }
             'w' => {
                 if let Some(index) = active {
                     self.close_tab(index);
@@ -306,6 +342,29 @@ fn visible_tabs(
     })
 }
 
+// Resolve the gap against the same visible rectangles used for drawing.
+// The gap index is measured before removing the dragged tab.
+fn insertion_gap(
+    area: Rect,
+    order: &[Tab],
+    active: usize,
+    point: Position,
+) -> Option<(usize, u16)> {
+    if !area.contains(point) {
+        return None;
+    }
+
+    let mut trailing = None;
+    for (index, rect, _) in visible_tabs(area, order, active) {
+        if point.x < rect.x + rect.width / 2 {
+            return Some((index, rect.x.saturating_sub(1).max(area.x)));
+        }
+        trailing = Some((index + 1, rect.right().min(area.right() - 1)));
+    }
+
+    trailing
+}
+
 impl Workspace {
     pub(super) fn draw_tabs(&self, frame: &mut Frame, area: Rect) {
         self.tabs.hovered.set(None);
@@ -317,11 +376,19 @@ impl Workspace {
         }
 
         let order = &self.tabs.order;
+        let drag = self.tabs.press.get().filter(|press| press.drag.is_some());
+
         for (index, rect, label) in visible_tabs(area, order, active) {
             let (fill, title) = if index == active {
                 (theme::ACCENT, Style::new().fg(theme::CANVAS).bold())
             } else {
                 (theme::SELECTION, Style::new().fg(theme::TEXT))
+            };
+
+            let title = if drag.is_some_and(|press| press.index == index) {
+                title.underlined()
+            } else {
+                title
             };
 
             let available = rect.width.saturating_sub(TAB_PADDING);
@@ -339,7 +406,8 @@ impl Workspace {
                     .set_bg(theme::CANVAS);
             }
 
-            if rect.width >= TAB_PADDING
+            if drag.is_none()
+                && rect.width >= TAB_PADDING
                 && !self.overlay_open()
                 && self.hover.borrow().register(rect, frame.area()).is_some()
             {
@@ -347,9 +415,67 @@ impl Workspace {
                 frame.buffer_mut()[(rect.right() - CLOSE_OFFSET, rect.y)].set_symbol("×");
             }
         }
+
+        if let Some(point) = drag.and_then(|press| press.drag)
+            && let Some((_, x)) = insertion_gap(area, order, active, point)
+        {
+            frame.buffer_mut()[(x, area.y)]
+                .set_symbol("┃")
+                .set_fg(theme::ACCENT)
+                .set_bg(theme::CANVAS);
+        }
+    }
+
+    fn continue_tab_press(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        let Some(mut press) = self.tabs.press.take() else {
+            return false;
+        };
+
+        if screen != press.screen || self.overlay_open() || self.browse.is_some() {
+            return false;
+        }
+
+        let point = Position::new(mouse.column, mouse.row);
+        match mouse.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if self.tabs.order.len() > 1 && (point != press.start || press.drag.is_some()) {
+                    press.drag = Some(point);
+                }
+                self.tabs.press.set(Some(press));
+            }
+            MouseEventKind::Up(MouseButton::Left) => self.release_tab(press, point),
+            _ => return false,
+        }
+
+        true
+    }
+
+    fn release_tab(&mut self, press: TabPress, point: Position) {
+        // Delay selection until release so dragging an inactive tab never opens it.
+        if press.drag.is_none() {
+            if point == press.start {
+                self.switch_tab(press.index);
+            }
+            return;
+        }
+
+        let Some(active) = self.active_tab() else {
+            return;
+        };
+        let area = self.workspace_layout(press.screen).tabs;
+        let Some((gap, _)) = insertion_gap(area, &self.tabs.order, active, point) else {
+            return;
+        };
+
+        let target = if gap > press.index { gap - 1 } else { gap };
+        self.tabs.move_tab(press.index, target);
     }
 
     pub(super) fn tab_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if self.continue_tab_press(mouse, screen) {
+            return true;
+        }
+
         let point = Position::new(mouse.column, mouse.row);
         if !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
             let menu = self.tabs.menu.take();
@@ -404,7 +530,12 @@ impl Workspace {
                     {
                         self.close_tab(index);
                     } else {
-                        self.switch_tab(index);
+                        self.tabs.press.set(Some(TabPress {
+                            index,
+                            start: point,
+                            screen,
+                            drag: None,
+                        }));
                     }
                 }
             }
@@ -414,10 +545,15 @@ impl Workspace {
     }
 
     pub(super) fn dismiss_tab_menu(&mut self) {
+        self.tabs.cancel_press();
         self.tabs.menu = None;
     }
 
-    pub(super) fn tab_menu_key(&mut self, key: KeyCode) -> bool {
+    pub(super) fn tab_key(&mut self, key: KeyCode) -> bool {
+        if self.tabs.cancel_press() && key == KeyCode::Esc {
+            return true;
+        }
+
         let Some(menu) = self.tabs.menu.take() else {
             return false;
         };
