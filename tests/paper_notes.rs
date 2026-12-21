@@ -3411,3 +3411,46 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
         assert_eq!(fs::read_to_string(&path).unwrap(), "External");
     }
 }
+
+#[test]
+fn paper_tabs_clear_parked_vim_selections_when_switching_to_standard() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "First\nSecond").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(2));
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+    type_text(&mut workspace, "G0v");
+    assert!(screen(&workspace).contains("VIM VISUAL"));
+
+    prefix(&mut workspace, '[');
+    change_notes_mode(&mut workspace, KeyCode::Left);
+    prefix(&mut workspace, ']');
+    press(&mut workspace, KeyCode::Backspace);
+    assert!(screen(&workspace).contains("FirstSecond"));
+
+    prefix(&mut workspace, '[');
+    assert_eq!(fs::read_to_string(path).unwrap(), "FirstSecond");
+}
+
+#[test]
+fn paper_tabs_save_counted_vim_inserts_completed_on_resume() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(2));
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+    type_text(&mut workspace, "3ix");
+
+    prefix(&mut workspace, '[');
+    change_notes_mode(&mut workspace, KeyCode::Left);
+    prefix(&mut workspace, ']');
+    assert!(screen(&workspace).contains("xxx"));
+
+    prefix(&mut workspace, '[');
+    assert_eq!(fs::read_to_string(path).unwrap(), "xxx");
+}

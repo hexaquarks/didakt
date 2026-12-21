@@ -36,6 +36,7 @@ pub(super) struct Parked {
     viewport: Option<PdfViewport>,
     saved_position: ReadingPosition,
     notes: Notes,
+    reset_input_mode: bool,
     origin: Option<ReaderOrigin>,
     destination: Destination,
     focus: Focus,
@@ -62,6 +63,14 @@ impl Tabs {
         self.parked.get(id)?.origin.as_ref()
     }
 
+    pub(super) fn input_mode_changed(&mut self) {
+        // Finishing a counted Vim insert can change the note. Defer that edit
+        // until the active reader can autosave it or report a conflict.
+        for tab in self.parked.values_mut() {
+            tab.reset_input_mode = true;
+        }
+    }
+
     pub(super) fn invalidate_note(&mut self, id: &PaperId) {
         if let Some(tab) = self.parked.get_mut(id) {
             tab.notes.detach();
@@ -84,6 +93,7 @@ impl Workspace {
             viewport: self.graphics.get_mut().take_viewport(),
             saved_position: self.dashboard.position(&id),
             notes,
+            reset_input_mode: false,
             origin: self.reader_origin.take(),
             destination: self.destination,
             focus: match self.focus.get() {
@@ -118,6 +128,10 @@ impl Workspace {
         self.reader = Some(tab.reader);
         self.reader_origin = tab.origin;
         self.notes = tab.notes;
+        if tab.reset_input_mode {
+            self.notes.reset_input_mode();
+        }
+
         self.attach_notes();
         self.page_visit = None;
         self.assistant

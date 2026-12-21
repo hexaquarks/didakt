@@ -633,6 +633,7 @@ impl Workspace {
         if settings.input_mode != self.editor_input_mode() {
             self.all_notes.editor.reset_input_mode();
             self.notes.reset_input_mode();
+            self.tabs.input_mode_changed();
             self.notebook.set_input_mode(settings.input_mode);
         }
 
