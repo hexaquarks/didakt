@@ -102,7 +102,7 @@ fn notebook_copies_the_chosen_answer_and_opens_its_exact_physical_pages() {
     assert_eq!(markdown.matches("<!-- didakt-transfer:").count(), 2);
     assert!(markdown.contains("](didakt://arxiv/2610.90002/v1)"));
 
-    press(&mut workspace, KeyCode::Char('o'), KeyModifiers::CONTROL);
+    prefix(&mut workspace, 'o');
     wait_for_screen(&mut workspace, "Agent evaluations / Notebook");
     wait_for_screen(&mut workspace, "same token ceiling");
     press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
@@ -132,7 +132,7 @@ fn notebook_copies_the_chosen_answer_and_opens_its_exact_physical_pages() {
 }
 
 fn start_notebook_capture(workspace: &mut Workspace) {
-    press(workspace, KeyCode::Char('g'), KeyModifiers::CONTROL);
+    prefix(workspace, 'a');
     let label = "Send answer to notebook";
     wait_for_screen(workspace, label);
     let screen = render(workspace);
@@ -225,7 +225,7 @@ fn saved_chat_citations_follow_physical_pages_without_losing_the_draft_or_scroll
     assert!(workspace.handle_paste("Draft".into()));
     assert!(!render(&workspace).contains("[p. 3]"));
 
-    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    prefix(&mut workspace, 'f');
     press(&mut workspace, KeyCode::Right, KeyModifiers::NONE);
     let focused = render(&workspace);
     assert!(focused.contains("[p. 1] [p. 3]"), "{focused}");
@@ -270,7 +270,7 @@ fn saved_chat_citations_follow_physical_pages_without_losing_the_draft_or_scroll
     assert_eq!(workspace.active_document().unwrap().2.page, 1);
     assert_eq!(citation_location(&render(&workspace)), (column, row));
 
-    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    prefix(&mut workspace, 'f');
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Char('!'), KeyModifiers::NONE);
     assert!(render(&workspace).contains("Draft!"));
@@ -822,6 +822,11 @@ fn ask(workspace: &mut Workspace, question: &str) {
     press(workspace, KeyCode::Enter, KeyModifiers::NONE);
 }
 
+fn prefix(workspace: &mut Workspace, command: char) {
+    press(workspace, KeyCode::Char('x'), KeyModifiers::CONTROL);
+    press(workspace, KeyCode::Char(command), KeyModifiers::NONE);
+}
+
 fn save(workspace: &mut Workspace) {
     press(workspace, KeyCode::Char('x'), KeyModifiers::CONTROL);
     press(workspace, KeyCode::Char('p'), KeyModifiers::NONE);
@@ -885,7 +890,7 @@ fn streaming_keeps_completed_links_available_and_partial_labels_inert() {
     wait_for_screen(&mut workspace, "Unverified");
     assert!(!render(&workspace).contains("[p. 1]"));
 
-    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    prefix(&mut workspace, 'f');
     press(&mut workspace, KeyCode::Right, KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(workspace.active_document().unwrap().2.page, 3);

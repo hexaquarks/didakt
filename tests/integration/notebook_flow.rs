@@ -2,7 +2,6 @@ use std::{
     fs,
     net::TcpListener,
     num::NonZeroU32,
-    ops::ControlFlow,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
@@ -58,9 +57,12 @@ fn reader_actions_capture_the_displayed_page_and_restore_the_reader_after_openin
     wait_for_text(&mut workspace, "To Agent evaluations");
     click(&mut workspace, "Append");
     wait_for_text(&mut workspace, "Open notebook");
+
+    assert!(workspace.accepts_paste());
+    assert!(!workspace.handle_paste("o".into()));
     assert_eq!(workspace.active_document().unwrap().2.page, 2);
 
-    control(&mut workspace, 'o');
+    key(&mut workspace, KeyCode::Char('o'));
     wait_for_text(&mut workspace, "Both trials used the same budget.");
     let path = fixture
         .library
@@ -143,7 +145,7 @@ fn following_a_link_from_edit_preview_cannot_restore_stale_editable_text() {
     open_notebook(&mut workspace);
     wait_for_text(&mut workspace, "Budget result");
     key(&mut workspace, KeyCode::Char('e'));
-    control(&mut workspace, 'l');
+    prefix(&mut workspace, 'v');
     click(&mut workspace, "Budget result");
     wait_for_page(&mut workspace, 2);
 
@@ -182,7 +184,7 @@ fn another_project_notebook_does_not_replace_the_sources_return_document() {
     wait_for_text(&mut workspace, "To Replication group");
     click(&mut workspace, "Append");
     wait_for_text(&mut workspace, "Open notebook");
-    control(&mut workspace, 'o');
+    key(&mut workspace, KeyCode::Char('o'));
     wait_for_text(&mut workspace, "Replication group / Notebook");
     wait_for_text(&mut workspace, "Notes on a replication.");
 
@@ -201,7 +203,7 @@ fn another_project_notebook_does_not_replace_the_sources_return_document() {
 fn opening_the_same_notebook_after_appending_returns_to_its_existing_view() {
     let fixture = Fixture::new();
     let mut workspace = append_from_notebook_source(&fixture);
-    control(&mut workspace, 'o');
+    key(&mut workspace, KeyCode::Char('o'));
     wait_for_text(&mut workspace, "2610.90001v1  p. 2");
 
     key(&mut workspace, KeyCode::Esc);
@@ -218,7 +220,7 @@ fn opening_the_appended_source_notebook_closes_the_shortcut_browse_visit() {
     prefix(&mut workspace, 'n');
     wait_for_text(&mut workspace, "Subjects");
 
-    control(&mut workspace, 'o');
+    prefix(&mut workspace, 'o');
     wait_for_text(&mut workspace, "2610.90001v1  p. 2");
     key(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "Notes on a replication.");
@@ -418,11 +420,6 @@ fn open_notebook(workspace: &mut Workspace) {
     expand_project(workspace);
     click(workspace, "Notebook");
     wait_for_text(workspace, "Agent evaluations / Notebook");
-}
-
-fn control(workspace: &mut Workspace, command: char) {
-    let event = KeyEvent::new(KeyCode::Char(command), KeyModifiers::CONTROL);
-    assert_eq!(workspace.handle_key(event), ControlFlow::Continue(()));
 }
 
 fn prefix(workspace: &mut Workspace, command: char) {

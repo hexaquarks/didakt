@@ -17,7 +17,7 @@ use crate::{
 use super::keybindings::{
     ABSTRACT_HINT, ACTIONS_HINT, ADD_PAPERS_HINT, CLEAR_SAVED_FILTERS_HINT, EDITOR_ACTIONS_HINT,
     EDITOR_PREVIEW_HINT, EDITOR_RECOVERY_HINT, EDITOR_SAVE_HINT, NOTEBOOK_SOURCES_HINT,
-    OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
+    OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
 };
 
 const HELP_WIDTH: u16 = 90;
@@ -126,7 +126,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         "Activate selection / return to inbox",
     ),
     ("Reading queue", "Enter", "Open selected edition"),
-    ("Reading queue", "F", "Finish selected paper"),
+    ("Reading queue", "f", "Finish selected paper"),
     (
         "Reading queue",
         REMOVE_PAPER_HINT,
@@ -154,12 +154,13 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Paper", ACTIONS_HINT, "Actions for the displayed PDF page"),
     ("Paper", "r / Esc", "Retry / return to results or library"),
     ("Chat", "←/→", "Change level with empty draft"),
-    ("Chat", "Shift+←/→", "Change level while typing"),
+    ("Chat", "Ctrl-x d / i", "Change level while typing"),
     ("Chat", "↑/↓", "Scroll transcript"),
     ("Chat", "Enter", "Send question"),
     ("Chat", EDITOR_ACTIONS_HINT, "Actions for the reading pane"),
-    ("Chat", "Ctrl+E", "Explain current PDF page"),
-    ("Chat", "Ctrl+F", "Focus citations"),
+    ("Chat", "Ctrl-x e", "Explain current PDF page"),
+    ("Chat", "Ctrl-x f", "Focus citations"),
+    ("Chat", "Ctrl-x v", "Select text with Shift+arrows"),
     (
         "Chat",
         "←/→, Enter, Esc",
@@ -203,12 +204,15 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Notes and Notebook (Vim)", "/ or ?", "Find next / previous"),
     ("Notes and Notebook (Vim)", "n / N", "Next / previous match"),
     ("Paper notes", EDITOR_ACTIONS_HINT, "Reader actions"),
-    ("Notebook", OPEN_NOTEBOOK_HINT, "Open after appending"),
+    ("Notebook", "o / Ctrl-x o", "Open after appending"),
+    ("Notebook (controls)", "p / e", "Preview / edit"),
+    ("Notebook (controls)", "s / g", "Save / sources"),
+    ("Notebook (controls)", "r / k", "Retry / keep recovery copy"),
     ("Notebook", "p", "Project paper notes"),
     ("Notebook", "e / g", "Edit / show Sources"),
     ("Notebook", "Enter", "Write the first note"),
     ("Notebook", "r", "Retry loading"),
-    ("Notebook (editing)", EDITOR_PREVIEW_HINT, "Toggle preview"),
+    ("Notebook (editing)", EDITOR_PREVIEW_HINT, "Preview"),
     ("Notebook (editing)", NOTEBOOK_SOURCES_HINT, "Show Sources"),
     (
         "Notebook (editing)",

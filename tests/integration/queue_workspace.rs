@@ -647,7 +647,7 @@ fn full_page_coverage_stays_active_after_undoing_finish() {
     assert!(active.contains("Continue reading"), "{active}");
     assert!(!active.contains("Finished"), "{active}");
 
-    key(&mut workspace, KeyCode::Char('F'));
+    key(&mut workspace, KeyCode::Char('f'));
     wait(&mut workspace, "Browse saved papers");
     key(&mut workspace, KeyCode::Char('u'));
 
@@ -683,14 +683,14 @@ fn queue_reopens_at_saved_position_and_restores_finish_through_undo() {
     assert!(queue.contains("Reading sequence"));
     assert!(queue.contains("0 to read"), "{queue}");
 
-    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('F'), KeyModifiers::SHIFT));
+    key(&mut workspace, KeyCode::Char('f'));
     wait(&mut workspace, "Browse saved papers");
     key(&mut workspace, KeyCode::Char('u'));
     let restored = wait(&mut workspace, "Continue reading");
     assert!(restored.contains("Reading sequence"));
     assert!(restored.contains("Resume p. 9"));
 
-    key(&mut workspace, KeyCode::Char('F'));
+    key(&mut workspace, KeyCode::Char('f'));
     wait(&mut workspace, "Browse saved papers");
     key(&mut workspace, KeyCode::Enter);
     wait(&mut workspace, "Finished");
@@ -811,7 +811,7 @@ fn undo_conflict_refreshes_a_new_exact_edition_saved_by_another_client() {
     enter_queue(&mut workspace);
     wait(&mut workspace, "Original queue item");
 
-    key(&mut workspace, KeyCode::Char('F'));
+    key(&mut workspace, KeyCode::Char('f'));
     wait(&mut workspace, "Undo");
     profile.save_and_queue("2611.34935", "Another session's edition", 1, false);
     key(&mut workspace, KeyCode::Char('u'));

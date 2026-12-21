@@ -25,8 +25,9 @@ use super::{
     EditorInputMode,
     input::{is_list_navigation, move_list_selection},
     keybindings::{
-        EDITOR_ACTIONS_KEY, EDITOR_PREVIEW_HINT, EDITOR_PREVIEW_KEY, EDITOR_RECOVERY_HINT,
-        EDITOR_RECOVERY_KEY, EDITOR_SAVE_HINT, NOTEBOOK_SOURCES_HINT, NOTEBOOK_SOURCES_KEY,
+        ACTIONS_KEY, EDITOR_PREVIEW_HINT, EDITOR_PREVIEW_KEY, EDITOR_RECOVERY_HINT,
+        EDITOR_RECOVERY_KEY, EDITOR_SAVE_HINT, EDITOR_SAVE_KEY, NOTEBOOK_SOURCES_HINT,
+        NOTEBOOK_SOURCES_KEY,
     },
     notebook_capture::{Capture, Target},
     notebook_sources::{self, SourceLink},
@@ -287,6 +288,34 @@ impl Notebook {
         self.load();
     }
 
+    pub(super) fn editor_command(&mut self, command: char) {
+        if self.editor_blocked() || self.sources_open() || !self.is_editing() {
+            return;
+        }
+
+        let Some(doc) = &mut self.document else {
+            return;
+        };
+
+        if command == ACTIONS_KEY {
+            doc.typing = !doc.typing;
+            doc.selected_control = 0;
+            return;
+        }
+
+        if !doc.typing || (doc.edit_preview && command != EDITOR_RECOVERY_KEY) {
+            return;
+        }
+
+        match command {
+            EDITOR_PREVIEW_KEY => self.toggle_preview(),
+            EDITOR_SAVE_KEY => self.save(SaveIntent::Save),
+            NOTEBOOK_SOURCES_KEY => doc.open_sources(),
+            EDITOR_RECOVERY_KEY => self.recover(),
+            _ => {}
+        }
+    }
+
     pub(super) fn keyboard(&mut self, key: KeyEvent) -> Navigation {
         if self.editor_blocked() && self.document.as_ref().is_some_and(|doc| doc.edit.is_some()) {
             return Navigation::Stay;
@@ -300,33 +329,21 @@ impl Notebook {
             return doc.source_key(key);
         }
 
-        if key.modifiers == KeyModifiers::CONTROL && self.is_editing() {
-            match key.code {
-                KeyCode::Char(NOTEBOOK_SOURCES_KEY) => return self.run_control(Control::Sources),
-                KeyCode::Char(EDITOR_PREVIEW_KEY) => {
-                    self.toggle_preview();
-                    return Navigation::Stay;
-                }
-                KeyCode::Char(EDITOR_RECOVERY_KEY) => {
-                    self.recover();
-                    return Navigation::Stay;
-                }
-                _ => {}
-            }
-        }
-
         let Some(doc) = &mut self.document else {
             return Navigation::Close;
         };
 
-        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('s') {
-            if doc.loaded {
-                return self.run_control(Control::Save);
-            } else if self.job.is_none() {
-                self.load();
+        // The preview and footer own letters only while the editor has no input focus.
+        if doc.edit.is_some()
+            && (!doc.typing || doc.edit_preview)
+            && key.modifiers.is_empty()
+            && let KeyCode::Char(letter) = key.code
+        {
+            let buttons = doc.buttons(false);
+            let shortcut = letter.to_string();
+            if let Some((_, _, control)) = buttons.iter().find(|(hint, _, _)| *hint == shortcut) {
+                return self.run_control(*control);
             }
-
-            return Navigation::Stay;
         }
 
         if key.code == KeyCode::Esc && key.modifiers == KeyModifiers::NONE {
@@ -352,13 +369,11 @@ impl Notebook {
         }
 
         if let Some(editor) = &mut doc.edit {
-            let focus_controls = (key.code, key.modifiers)
-                == (KeyCode::Char(EDITOR_ACTIONS_KEY), KeyModifiers::CONTROL);
             let writing = doc.input_mode == EditorInputMode::Standard || editor.inserting();
             let navigate_with_tab = (!doc.typing || doc.edit_preview || !writing)
                 && matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
 
-            if focus_controls || navigate_with_tab {
+            if navigate_with_tab {
                 doc.typing = !doc.typing;
                 doc.selected_control = 0;
             } else if !doc.typing && key.modifiers == KeyModifiers::NONE {
@@ -858,8 +873,8 @@ impl Notebook {
         let pending = self.editor_blocked();
         let buttons = doc.buttons(pending);
         let min_body = 1 + u16::from(doc.loaded && doc.feedback.is_some());
-        let gap = if doc.loaded && !doc.failed && !pending {
-            reading_control_gap(&buttons, body.width)
+        let gap = if doc.loaded && !pending {
+            control_gap(&buttons, body.width)
         } else {
             Some(CONTROL_GAP)
         };
@@ -875,10 +890,12 @@ impl Notebook {
             .then_some(doc.selected_control);
 
         if wrap {
-            // Pair Back with the preceding action on the last row.
-            let pairs = buttons.rchunks(2).rev();
+            // Fill the last row first so Back stays beside the preceding action.
+            let per_row = buttons.len().div_ceil(usize::from(wrapped_rows));
+            let rows = buttons.rchunks(per_row).rev();
             let mut start = 0;
-            for (row, actions) in footer.rows().zip(pairs) {
+
+            for (row, actions) in footer.rows().zip(rows) {
                 let selected_in_row = selected.and_then(|index| index.checked_sub(start));
                 draw_controls(
                     frame,
@@ -897,7 +914,8 @@ impl Notebook {
                 &buttons,
                 &mut controls,
                 selected,
-                gap.unwrap_or(COMPACT_CONTROL_GAP),
+                // In a single short row the keycap padding still separates actions.
+                gap.unwrap_or(0),
             );
         }
 
@@ -1201,24 +1219,46 @@ impl Document {
             ];
         }
         if let Some(editor) = &self.edit {
+            let direct = !self.typing || self.edit_preview;
             if self.failed {
                 return vec![
-                    ("", "Retry", Control::Save),
-                    (EDITOR_RECOVERY_HINT, "Keep recovery copy", Control::Recover),
+                    (if direct { "r" } else { "" }, "Retry", Control::Save),
+                    (
+                        // Preview uses k to scroll up until the footer takes focus.
+                        if self.typing {
+                            EDITOR_RECOVERY_HINT
+                        } else {
+                            "k"
+                        },
+                        "Keep recovery copy",
+                        Control::Recover,
+                    ),
                 ];
             }
 
             let mut buttons = Vec::new();
             if self.edit_preview {
-                buttons.push((EDITOR_PREVIEW_HINT, "Edit", Control::Preview));
+                buttons.push(("e", "Edit", Control::Preview));
             } else {
                 let escape = editor.escape_label().unwrap_or("Back");
                 buttons.push(("Esc", escape, Control::Key(KeyCode::Esc)));
-                buttons.push((EDITOR_PREVIEW_HINT, "Preview", Control::Preview));
+                buttons.push((
+                    if direct { "p" } else { EDITOR_PREVIEW_HINT },
+                    "Preview",
+                    Control::Preview,
+                ));
             }
 
-            buttons.push((EDITOR_SAVE_HINT, "Save", Control::Save));
-            buttons.push((NOTEBOOK_SOURCES_HINT, "Sources", Control::Sources));
+            buttons.push((
+                if direct { "s" } else { EDITOR_SAVE_HINT },
+                "Save",
+                Control::Save,
+            ));
+            buttons.push((
+                if direct { "g" } else { NOTEBOOK_SOURCES_HINT },
+                "Sources",
+                Control::Sources,
+            ));
             return buttons;
         }
 
@@ -1490,10 +1530,16 @@ fn notebook_source_line(
 }
 
 // Tighten the gaps before taking a row away from the notebook text.
-fn reading_control_gap(buttons: &[(&str, &str, Control)], width: u16) -> Option<u16> {
+fn control_gap(buttons: &[(&str, &str, Control)], width: u16) -> Option<u16> {
     let controls_width: usize = buttons
         .iter()
-        .map(|&(key, label, _)| theme::shortcuts(&[(key, label)]).width())
+        .map(|&(key, label, _)| {
+            if key.is_empty() {
+                Line::from(label).width()
+            } else {
+                theme::shortcuts(&[(key, label)]).width()
+            }
+        })
         .sum();
     let gaps = buttons.len().saturating_sub(1);
 
@@ -1523,7 +1569,12 @@ fn draw_controls(
             };
             Line::styled(label.to_owned(), style)
         } else if focused {
-            theme::keycap_action(key, label, theme::selected_control(theme::TEXT))
+            // Keep the same width as the unfocused shortcut so focus never moves its neighbors.
+            let style = theme::selected_control(theme::TEXT);
+            Line::from(vec![
+                theme::keycap(key),
+                Span::styled(format!(" {label}"), style),
+            ])
         } else {
             theme::shortcuts(&[(key, label)])
         };

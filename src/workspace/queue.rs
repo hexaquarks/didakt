@@ -356,7 +356,7 @@ impl QueueView {
         };
         let command = match key {
             KeyCode::Enter => return Some(Action::Open(id.clone())),
-            KeyCode::Char('F') => QueueJob::Finish(id.clone()),
+            KeyCode::Char('f') => QueueJob::Finish(id.clone()),
             KeyCode::Char(REMOVE_PAPER_KEY) => QueueJob::Remove(id.clone()),
             _ => {
                 let geometry = self.geometry.get_mut();

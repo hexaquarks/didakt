@@ -143,14 +143,6 @@ impl Assistant {
             {
                 self.edit(Conversation::clear_draft);
             }
-            (arrow @ (KeyCode::Left | KeyCode::Right), KeyModifiers::SHIFT) => {
-                self.edit(|conversation| conversation.cycle_level(arrow == KeyCode::Right));
-            }
-            (KeyCode::Char('e'), KeyModifiers::CONTROL) => {
-                if key.kind == KeyEventKind::Press {
-                    self.request(paper, RequestKind::Explain);
-                }
-            }
             (KeyCode::Char('j'), KeyModifiers::CONTROL) => {
                 self.edit(|conversation| {
                     conversation.insert_text("\n");
@@ -613,6 +605,15 @@ impl Assistant {
 
             self.set_chat_scroll(offset);
         }
+    }
+
+    pub(crate) fn explain(&mut self, paper: PaperEvidence<'_>) {
+        self.select_paper(Some(paper.id));
+        self.request(paper, RequestKind::Explain);
+    }
+
+    pub(crate) fn change_level(&mut self, next: bool) {
+        self.edit(|conversation| conversation.cycle_level(next));
     }
 
     fn request(&mut self, paper: PaperEvidence<'_>, kind: RequestKind) {

@@ -44,7 +44,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use directories::ProjectDirs;
 use ratatui::{Frame, layout::Rect};
 
@@ -802,12 +802,17 @@ impl Workspace {
     }
 
     fn handle_assistant_key(&mut self, key: KeyEvent) -> bool {
+        let submit = key.code == KeyCode::Enter && key.modifiers.is_empty();
+        let (assistant, evidence) = self.assistant_with_evidence(submit);
+        assistant.handle_key(key, evidence)
+    }
+
+    fn assistant_with_evidence(
+        &mut self,
+        requests_evidence: bool,
+    ) -> (&mut Assistant, Option<PaperEvidence<'_>>) {
         let document = self.reader.as_ref().and_then(ready_document);
         let displayed = self.graphics.get_mut().displayed_position();
-        let requests_evidence = matches!(
-            (key.code, key.modifiers),
-            (KeyCode::Enter, KeyModifiers::NONE) | (KeyCode::Char('e'), KeyModifiers::CONTROL)
-        );
         let evidence = document.map(|(paper, document, position)| PaperEvidence {
             id: &paper.id,
             title: &paper.title,
@@ -819,7 +824,7 @@ impl Workspace {
             },
         });
 
-        self.assistant.handle_key(key, evidence)
+        (&mut self.assistant, evidence)
     }
 
     fn handle_discovery_key(&mut self, key: KeyEvent) {

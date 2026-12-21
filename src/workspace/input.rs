@@ -17,8 +17,8 @@ use super::{
     all_notes::NOTE_KEY,
     confirmation::{Confirmation, ConfirmedAction, DialogAction},
     keybindings::{
-        ACTIONS_KEY, CLEAR_SAVED_FILTERS_KEY, EDITOR_ACTIONS_KEY, KEYBINDINGS_KEY,
-        OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY, SETTINGS_KEY,
+        ACTIONS_KEY, CLEAR_SAVED_FILTERS_KEY, KEYBINDINGS_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY,
+        PrefixInput, REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
     paper_side,
     reader::ToolbarInput,
@@ -73,9 +73,10 @@ impl Workspace {
             return true;
         }
 
-        // Bracket pastes on lists too, so clipboard text cannot trigger local shortcuts.
+        // Bracket pastes outside text fields too, so clipboard text cannot trigger local shortcuts.
         self.shortcuts.is_some()
             || self.paper_information.is_some()
+            || self.notebook.appended.is_some()
             || self.provider_picker.is_some()
             || self.settings.is_some()
             || self.actions.is_some()
@@ -311,7 +312,8 @@ impl Workspace {
         {
             self.show_discovery();
         } else if (key.code, key.modifiers)
-            == (KeyCode::Char(OPEN_NOTEBOOK_KEY), KeyModifiers::CONTROL)
+            == (KeyCode::Char(OPEN_NOTEBOOK_KEY), KeyModifiers::NONE)
+            && self.direct_notebook_shortcut()
             && self.notebook.appended.is_some()
         {
             self.open_appended_notebook();
@@ -383,11 +385,6 @@ impl Workspace {
             {
                 self.open_actions();
             }
-            (KeyCode::Char(EDITOR_ACTIONS_KEY), KeyModifiers::CONTROL)
-                if self.paper_side_has_focus() =>
-            {
-                self.open_actions();
-            }
             (KeyCode::Char('t'), KeyModifiers::CONTROL) => self.toggle_treeview(self.screen.get()),
             (KeyCode::Char('j'), KeyModifiers::CONTROL) if self.focus.get() != Focus::Assistant => {
                 self.focus_pane(Focus::Assistant);
@@ -402,11 +399,6 @@ impl Workspace {
                 self.confirmation = self
                     .selected_library_paper()
                     .map(|paper| self.library_removal_confirmation(paper));
-            }
-            (KeyCode::Char('F'), KeyModifiers::NONE | KeyModifiers::SHIFT)
-                if self.queue_has_focus() =>
-            {
-                self.handle_content_key(KeyCode::Char('F'))
             }
             (KeyCode::Tab, KeyModifiers::NONE) => self.cycle_pane(false),
             (KeyCode::BackTab, _) | (KeyCode::Tab, KeyModifiers::SHIFT) => self.cycle_pane(true),
@@ -543,6 +535,63 @@ impl Workspace {
             'z' | 'u' => self.toggle_workspace_expansion(),
             SETTINGS_KEY => self.open_settings(),
             KEYBINDINGS_KEY => self.open_shortcut_help(),
+            OPEN_NOTEBOOK_KEY
+                if self.notebook.appended.is_some() && !self.direct_notebook_shortcut() =>
+            {
+                self.open_appended_notebook()
+            }
+            _ if self.notes_focused() && self.all_notes.editing() => {
+                self.note_editor_command(command)
+            }
+            _ if self.focus.get() == Focus::Content && self.notebook_screen() => {
+                self.notebook.editor_command(command)
+            }
+            _ if self.paper_side_has_focus() => self.side_command(command),
+            _ => {}
+        }
+    }
+
+    pub(super) fn direct_notebook_shortcut(&self) -> bool {
+        self.focus.get() == Focus::Content
+            && self.browse.is_none()
+            && self.reader.as_ref().is_some_and(|reader| {
+                reader.search_field.is_none() && reader.toolbar_focus.get().is_none()
+            })
+            && self.queue_shortcut_target().is_none()
+    }
+
+    fn side_command(&mut self, command: char) {
+        if command == ACTIONS_KEY {
+            self.open_actions();
+            return;
+        }
+
+        if self.notes.visible {
+            self.notes.editor_command(command);
+            self.ensure_noted_paper();
+            return;
+        }
+
+        self.finish_chat_press();
+        match command {
+            'v' => self.assistant.start_chat_selection(),
+            'f' if !self.assistant.command_suggestions_open() => {
+                self.assistant.clear_chat_selection();
+                self.assistant.move_citation_focus(true);
+            }
+            'e' => {
+                self.assistant.clear_chat_selection();
+                self.assistant.clear_citation_focus();
+                let (assistant, evidence) = self.assistant_with_evidence(true);
+                if let Some(paper) = evidence {
+                    assistant.explain(paper);
+                }
+            }
+            'i' | 'd' => {
+                self.assistant.clear_chat_selection();
+                self.assistant.clear_citation_focus();
+                self.assistant.change_level(command == 'i');
+            }
             _ => {}
         }
     }
@@ -1185,7 +1234,7 @@ impl Workspace {
                 self.open_actions();
             }
             view::StatusCommand::EditorControl(key) => {
-                self.handle_pane_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL));
+                self.side_command(key);
             }
             view::StatusCommand::FocusPdf => self.focus_pane(Focus::Content),
             view::StatusCommand::OpenNotebook => self.open_appended_notebook(),

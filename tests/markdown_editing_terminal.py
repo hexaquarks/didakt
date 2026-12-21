@@ -69,7 +69,7 @@ def reader_notes(runner, directory, *, vim):
             screen.enable_vim()
 
         edited = edit_markdown(screen, vim=vim)
-        screen.keys("C-g")
+        screen.keys("C-x", "a")
         screen.expect("Actions")
         screen.keys("Escape")
         screen.keys("Escape")
@@ -156,7 +156,10 @@ def create_notebook(screen):
 
 def open_notebook(screen):
     screen.expect("Survey")
-    screen.keys("C-x", "r", "End", "Right", "End", "Enter")
+    screen.click("Survey")
+    screen.keys("C-x", "r", "Right")
+    screen.expect("Notebook")
+    screen.click("Notebook")
     screen.expect("Survey / Notebook", "e  Edit")
 
 
@@ -167,16 +170,16 @@ def project_notebook(runner, directory, *, vim):
     with screen:
         open_notebook(screen)
         screen.keys("e")
-        screen.expect(PARENT, "Preview", "Ctrl-t")
+        screen.expect(PARENT, "Preview", "Ctrl-x g")
         if vim:
             screen.enable_vim()
 
         edited = edit_markdown(screen, vim=vim)
 
         # The footer still works from the keyboard while Tab edits Markdown.
-        screen.keys("C-g", "Right", "Enter")
-        screen.expect("Ctrl-l", "Edit")
-        screen.keys("C-l")
+        screen.keys("C-x", "a", "Right", "Enter")
+        screen.expect("e  Edit")
+        screen.keys("e")
         screen.expect("Preview")
         screen.keys("Escape")
         if vim:

@@ -1142,7 +1142,7 @@ def test_text_extraction_failure_keeps_the_raster_reader(binary, profile):
     with launch(binary, profile, shim=shim) as terminal:
         first_page = terminal.image()
 
-        terminal.send(b"\t\x05")  # Focus chat and explain the current page.
+        terminal.send(b"\t\x18e")  # Focus chat and explain the current page.
         terminal.wait(b"Evidence limit")
         assert attempted.exists()
         assert not (profile / "pdf" / f"{PAPER_ID}.text.json").exists()

@@ -209,7 +209,7 @@ fn assistant_shortcuts_use_the_loaded_pdf_and_all_five_skills() {
 }
 
 #[test]
-fn shifted_arrows_change_chat_level_without_moving_the_draft_caret() {
+fn prefix_commands_change_chat_level_without_moving_the_draft_caret() {
     let profile = tempfile::tempdir().unwrap();
     let (mut workspace, requests) = workspace(&profile);
     workspace.open(cached_paper(&profile, 1));
@@ -227,13 +227,22 @@ fn shifted_arrows_change_chat_level_without_moving_the_draft_caret() {
     press(&mut workspace, KeyCode::Left);
     assert!(render(&workspace, 120).contains("Novice"));
 
-    for character in "Caf?".chars() {
+    for old_command in ['g', 'e'] {
+        press_modified(
+            &mut workspace,
+            KeyCode::Char(old_command),
+            KeyModifiers::CONTROL,
+        );
+    }
+    assert!(requests.try_recv().is_err());
+
+    for character in "abdegilosvxyz Caf?".chars() {
         press(&mut workspace, KeyCode::Char(character));
     }
     press(&mut workspace, KeyCode::Left);
-    press_modified(&mut workspace, KeyCode::Right, KeyModifiers::SHIFT);
+    prefix(&mut workspace, 'i');
     assert!(render(&workspace, 120).contains("Intermediate"));
-    press_modified(&mut workspace, KeyCode::Left, KeyModifiers::SHIFT);
+    prefix(&mut workspace, 'd');
     assert!(render(&workspace, 120).contains("Novice"));
 
     press_modified(&mut workspace, KeyCode::Left, KeyModifiers::ALT);
@@ -242,7 +251,7 @@ fn shifted_arrows_change_chat_level_without_moving_the_draft_caret() {
     let explanation = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
     assert!(explanation.instructions.contains("worked example"));
 
-    press_modified(&mut workspace, KeyCode::Right, KeyModifiers::SHIFT);
+    prefix(&mut workspace, 'i');
     assert!(render(&workspace, 120).contains("Novice"));
     explanation.reply.send(Ok(cited("Evidence.", 3))).unwrap();
     wait_for(&mut workspace, |workspace| {
@@ -251,7 +260,7 @@ fn shifted_arrows_change_chat_level_without_moving_the_draft_caret() {
 
     press(&mut workspace, KeyCode::Enter);
     let question = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
-    assert_eq!(question.input["question"], "Café?");
+    assert_eq!(question.input["question"], "abdegilosvxyz Café?");
     assert!(question.instructions.contains("worked example"));
 }
 
@@ -347,13 +356,15 @@ fn escape_in_the_assistant_cancels_the_request_and_keeps_the_pdf_open() {
     wait_for_document(&mut workspace);
 
     // Start the request from the inactive Chat pane to check mouse routing.
-    let area = Rect::new(0, 0, 120, 28);
+    let area = Rect::new(0, 0, 130, 28);
     let reader = render_at(&workspace, area.width, area.height);
     let (row, column) = reader
         .lines()
         .enumerate()
         .find_map(|(row, line)| {
-            let (before, _) = line.trim_start_matches('"').split_once("Ctrl-e  Explain")?;
+            let (before, _) = line
+                .trim_start_matches('"')
+                .split_once("Ctrl-x e  Explain")?;
             Some((row as u16, Line::raw(before).width() as u16))
         })
         .expect("Chat footer");
@@ -368,7 +379,7 @@ fn escape_in_the_assistant_cancels_the_request_and_keeps_the_pdf_open() {
 
     let pending = render_at(&workspace, area.width, area.height);
     assert_eq!(pending.matches("Esc  Cancel").count(), 1, "{pending}");
-    assert!(!pending.contains("Ctrl-e  Explain"));
+    assert!(!pending.contains("Ctrl-x e  Explain"));
 
     let compact = render_at(&workspace, 30, 18);
     assert!(compact.contains("Cancel"), "{compact}");
@@ -408,7 +419,7 @@ fn ctrl_c_clears_the_focused_chat_draft_and_preserves_history() {
     assert!(workspace.handle_paste("Café draft\nβ decay\nγ rays".to_owned()));
     press(&mut workspace, KeyCode::Home);
     press(&mut workspace, KeyCode::Right);
-    press_modified(&mut workspace, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    prefix(&mut workspace, 'f');
     press_modified(&mut workspace, KeyCode::Char('c'), KeyModifiers::CONTROL);
 
     let screen = render_at(&workspace, 120, 28);
@@ -636,9 +647,13 @@ fn press_modified(workspace: &mut Workspace, code: KeyCode, modifiers: KeyModifi
     );
 }
 
+fn prefix(workspace: &mut Workspace, command: char) {
+    press_modified(workspace, KeyCode::Char('x'), KeyModifiers::CONTROL);
+    press(workspace, KeyCode::Char(command));
+}
+
 fn explain(workspace: &mut Workspace) {
-    let event = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL);
-    assert_eq!(workspace.handle_key(event), ControlFlow::Continue(()));
+    prefix(workspace, 'e');
 }
 
 fn cited(text: &str, page: usize) -> Answer {

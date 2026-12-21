@@ -28,7 +28,7 @@ use hybrid::{Cursor, Hybrid, LineNumbers, LinkedPaper};
 
 use super::{
     EditorInputMode,
-    keybindings::{EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY},
+    keybindings::{EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, EDITOR_SAVE_KEY},
     notebook_sources::{self, SourceLink},
     view::draw_empty_state,
 };
@@ -388,29 +388,31 @@ impl Notes {
         if (key.code, key.modifiers) == (KeyCode::Esc, KeyModifiers::NONE) {
             return mode == EditorInputMode::Vim && self.escape_vim();
         }
-        let recover = (key.code, key.modifiers)
-            == (KeyCode::Char(EDITOR_RECOVERY_KEY), KeyModifiers::CONTROL);
-        if recover {
-            self.recover_failed_draft();
-            return true;
-        }
-
         let Some(draft) = &mut self.draft else {
             return true;
         };
-        if (key.code, key.modifiers) == (KeyCode::Char('s'), KeyModifiers::CONTROL) {
-            if draft.editor.is_err() {
-                draft.editor = read_editor(&draft.store, &draft.paper, draft.page_count);
-            } else {
-                draft.save_now();
-            }
-        } else if let Ok(editor) = &mut draft.editor
+
+        if let Ok(editor) = &mut draft.editor
             && editor.markdown.handle_key(key, mode)
         {
             draft.mark_changed();
         }
 
         true
+    }
+
+    pub(super) fn editor_command(&mut self, command: char) {
+        if command == EDITOR_RECOVERY_KEY {
+            self.recover_failed_draft();
+        } else if command == EDITOR_SAVE_KEY
+            && let Some(draft) = &mut self.draft
+        {
+            if draft.editor.is_err() {
+                draft.editor = read_editor(&draft.store, &draft.paper, draft.page_count);
+            } else {
+                draft.save_now();
+            }
+        }
     }
 
     pub(super) fn scroll(&mut self, mouse: MouseEvent, mode: EditorInputMode) -> bool {

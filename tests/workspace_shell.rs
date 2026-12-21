@@ -1154,10 +1154,13 @@ fn keybindings_show_chat_level_and_transcript_controls() {
         ("Ctrl+J", "Focus chat or notes"),
         ("Ctrl-x m", "Switch between AI Chat and Notes"),
         ("←/→", "Change level with empty draft"),
-        ("Shift+←/→", "Change level while typing"),
+        ("Ctrl-x d / i", "Change level while typing"),
         ("↑/↓", "Scroll transcript"),
         ("Enter", "Send question"),
-        ("Ctrl+E", "Explain current PDF page"),
+        ("Ctrl-x a", "Actions for the reading pane"),
+        ("Ctrl-x e", "Explain current PDF page"),
+        ("Ctrl-x f", "Focus citations"),
+        ("Ctrl-x v", "Select text with Shift+arrows"),
     ] {
         assert!(
             help.lines()
@@ -1281,7 +1284,7 @@ fn reader_footers_stay_aligned_as_focus_moves() {
 
     let pdf = draw(&workspace, COLUMNS, ROWS);
     let pdf_key = label_location(&pdf, "a  Actions");
-    let side_key = label_location(&pdf, "Ctrl-g  Actions");
+    let side_key = label_location(&pdf, "Ctrl-x a  Actions");
     assert_eq!(pdf_key.1, side_key.1);
     assert!(pdf_key.0 < CHAT_LEFT && side_key.0 > CHAT_LEFT);
 
@@ -1302,7 +1305,7 @@ fn reader_footers_stay_aligned_as_focus_moves() {
         }
 
         assert_eq!(label_location(&screen, "a  Actions"), pdf_key);
-        assert_eq!(label_location(&screen, "Ctrl-g  Actions"), side_key);
+        assert_eq!(label_location(&screen, "Ctrl-x a  Actions"), side_key);
     }
 }
 
@@ -1391,6 +1394,7 @@ fn roomy_reader_separates_the_title_controls_and_raster() {
             let screen = draw(workspace, width, height);
             (1..height).any(|row| screen[(raster_column, row)].bg == white)
                 && (1..first_label).any(|row| has_pixels(&screen, row))
+                // Footer keycaps also differ from the inset. Wait inside the thumbnail.
                 && has_pixels(&screen, first_label + 2)
         });
 
@@ -1536,7 +1540,7 @@ fn interrupted_chat_selection_never_submits_or_clears_a_pasted_draft() {
         assert!(workspace.handle_paste("λ".repeat(1001)));
         draw(&workspace, COLUMNS, ROWS);
 
-        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        prefix(&mut workspace, 'v');
         let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
         let selected = draw(&workspace, COLUMNS, ROWS);
         let start = label_location(&selected, "[Pasted");
