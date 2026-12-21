@@ -27,6 +27,7 @@ fn paper(row: usize) -> Paper {
         categories: Vec::new(),
         pdf_url: "offline fixture".into(),
         published_at: None,
+        publication: None,
     }
 }
 

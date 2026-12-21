@@ -545,6 +545,7 @@ mod tests {
             categories: Vec::new(),
             pdf_url: "offline".into(),
             published_at: Some(day.midnight().assume_utc()),
+            publication: None,
         }
     }
 
@@ -885,6 +886,7 @@ mod tests {
             categories: Vec::new(),
             pdf_url: "offline".into(),
             published_at: None,
+            publication: None,
         };
         let initial = ArrivalBatch {
             papers: vec![paper.clone()],

@@ -337,6 +337,8 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
         capture.hover_actions(frame, &hover);
     } else if let Some(menu) = &workspace.actions {
         menu.hover_actions(frame, &hover);
+    } else if let Some(dialog) = &workspace.paper_information {
+        hover.paint(frame, dialog.close.get());
     } else if let Some(dialog) = &workspace.provider_picker {
         dialog.hover_actions(frame, &hover);
     } else if workspace.shortcuts.is_none()

@@ -55,6 +55,9 @@ fn atom_preserves_version_publication_author_and_cross_lists() {
     let entries = parse_feed(include_str!("../fixtures/arxiv/papers.xml")).unwrap();
     let paper = &entries[0];
 
+    let publication = paper.publication.as_ref().unwrap();
+    assert_eq!(publication.doi.as_deref(), Some("10.0000/example"));
+
     assert_eq!(paper.id.to_string(), "2501.01234v3");
     assert_eq!(paper.pdf_url, "https://arxiv.org/pdf/2501.01234v3");
     assert_eq!(paper.title, "Galaxies & their neighbors");

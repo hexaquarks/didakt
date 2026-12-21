@@ -2,6 +2,7 @@ use std::fs::{self, File};
 
 use didakt::{
     arxiv::{CoverageCompletion, CoverageResult, parse_feed},
+    paper::Publication,
     workspace::inbox::{InboxState, RefreshStatus},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -13,7 +14,16 @@ fn same_edition_search_enriches_an_arrival_without_moving_it() {
     let observed_at = timestamp("2025-01-03T10:00:00Z");
     let checked_at = timestamp("2025-01-04T10:00:00Z");
     let mut announcement = fixture_papers().remove(0);
-    let metadata = announcement.clone();
+    let mut metadata = announcement.clone();
+    metadata.publication = Some(Box::new(Publication {
+        venue: Some("Field Studies".into()),
+        ..Publication::default()
+    }));
+
+    announcement.publication = Some(Box::new(Publication {
+        doi: Some("10.0000/survey".into()),
+        ..Publication::default()
+    }));
     announcement.published_at = None;
     announcement.authors.clear();
     announcement.summary.clear();
@@ -38,7 +48,13 @@ fn same_edition_search_enriches_an_arrival_without_moving_it() {
         checked_at,
     );
 
-    let event = &inbox.events()[metadata.id.work_id()];
+    let snapshot = serde_json::to_vec(&inbox).unwrap();
+    let restored: InboxState = serde_json::from_slice(&snapshot).unwrap();
+    let event = &restored.events()[metadata.id.work_id()];
+    let publication = event.paper.publication.as_ref().unwrap();
+    assert_eq!(publication.doi.as_deref(), Some("10.0000/survey"));
+    assert_eq!(publication.venue.as_deref(), Some("Field Studies"));
+
     assert_eq!(event.observed_at, observed_at);
     assert_eq!(event.paper.authors, metadata.authors);
     assert_eq!(event.paper.summary, metadata.summary);

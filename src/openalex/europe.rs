@@ -175,6 +175,7 @@ impl Article {
             categories: self.scope.iter().cloned().collect(),
             pdf_url: url.into(),
             published_at: date.map(|date| date.midnight().assume_utc()),
+            publication: None,
         }
     }
 }

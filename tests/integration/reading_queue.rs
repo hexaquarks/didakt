@@ -468,6 +468,7 @@ fn paper(id: &str, version: u32) -> Paper {
         categories: vec!["cs.AI".into()],
         pdf_url: "offline".into(),
         published_at: None,
+        publication: None,
     }
 }
 

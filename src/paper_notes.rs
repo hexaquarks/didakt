@@ -185,6 +185,7 @@ fn unidentified_paper(id: PaperId) -> Paper {
         categories: Vec::new(),
         summary: String::new(),
         published_at: None,
+        publication: None,
     }
 }
 

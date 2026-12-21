@@ -251,6 +251,7 @@ impl Library {
             progress = existing.progress;
             paper.categories.extend(existing.paper.categories);
             paper.published_at = paper.published_at.or(existing.paper.published_at);
+            paper.fill_missing_publication(existing.paper.publication);
         }
 
         let mut unique = HashSet::new();

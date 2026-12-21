@@ -129,7 +129,20 @@ impl Reader {
             return;
         }
 
-        let available = usize::from(area.width);
+        let icon = if super::super::terminal_icons::ghostty_icons_available() {
+            ""
+        } else {
+            "ⓘ"
+        };
+        let info = Item::button(KeyCode::Char('i'), icon, "", true);
+        let info_width = info.line.width() as u16;
+        let show_info = self.search.borrow().is_none() && area.width >= info_width;
+        let controls_end = if show_info {
+            area.right() - info_width
+        } else {
+            area.right()
+        };
+        let available = usize::from(controls_end - area.x);
         let groups = if let Some(search) = self.search.borrow().as_ref() {
             search_groups(&search.query, search.status(), available)
         } else {
@@ -139,49 +152,64 @@ impl Reader {
         let spare = available.saturating_sub(content_width(&groups));
         let gap = spare / groups.len();
         let mut x = area.x + ((spare - gap * (groups.len() - 1)) / 2) as u16;
-        for group in groups {
-            for mut item in group {
+        'controls: for group in groups {
+            for item in group {
                 // A clipped keycap can leave only its blank padding as a focus target.
                 let width = item.line.width();
-                if width > usize::from(area.right().saturating_sub(x)) {
-                    return;
+                if width > usize::from(controls_end.saturating_sub(x)) {
+                    break 'controls;
                 }
 
                 let width = width as u16;
                 let rect = Rect::new(x, area.y, width, 1);
-                if let Some(key) = item.action {
-                    let focused = previous_focus == Some(key);
-                    // Keep focus at a newly reached limit so reversing direction
-                    // starts here. Only enabled controls accept clicks or Enter.
-                    if item.enabled || focused {
-                        self.toolbar_order.borrow_mut().push(key);
-                    }
-                    if item.enabled {
-                        self.toolbar_keys.borrow_mut().push((rect, key));
-                    }
-
-                    if focused {
-                        self.toolbar_focus.set(Some(key));
-                        let color = if item.enabled {
-                            theme::TEXT
-                        } else {
-                            theme::METADATA
-                        };
-                        for span in &mut item.line.spans {
-                            span.style = theme::selected_control(color);
-                        }
-                    }
-                }
-
-                if let Some(key) = item.click_alias {
-                    self.toolbar_keys.borrow_mut().push((rect, key));
-                }
-
-                frame.render_widget(item.line, rect);
+                self.draw_item(frame, rect, item, previous_focus);
                 x += width;
             }
             x = x.saturating_add(gap as u16);
         }
+
+        if show_info {
+            let rect = Rect::new(controls_end, area.y, info_width, 1);
+            self.draw_item(frame, rect, info, previous_focus);
+        }
+    }
+
+    fn draw_item(
+        &self,
+        frame: &mut Frame,
+        rect: Rect,
+        mut item: Item,
+        previous_focus: Option<KeyCode>,
+    ) {
+        if let Some(key) = item.action {
+            let focused = previous_focus == Some(key);
+            // Keep focus at a newly reached limit so reversing direction
+            // starts here. Only enabled controls accept clicks or Enter.
+            if item.enabled || focused {
+                self.toolbar_order.borrow_mut().push(key);
+            }
+            if item.enabled {
+                self.toolbar_keys.borrow_mut().push((rect, key));
+            }
+
+            if focused {
+                self.toolbar_focus.set(Some(key));
+                let color = if item.enabled {
+                    theme::TEXT
+                } else {
+                    theme::METADATA
+                };
+                for span in &mut item.line.spans {
+                    span.style = theme::selected_control(color);
+                }
+            }
+        }
+
+        if let Some(key) = item.click_alias {
+            self.toolbar_keys.borrow_mut().push((rect, key));
+        }
+
+        frame.render_widget(item.line, rect);
     }
 
     fn reading_groups(
@@ -251,7 +279,7 @@ impl Reader {
         groups.push(vec![Item::button(KeyCode::Char('/'), "/", "Find", true)]);
 
         // In compact panes the same fit shortcuts remain available through Help.
-        if content_width(&groups) + groups.len() * 2 > available {
+        if content_width(&groups) + groups.len() > available {
             groups.remove(fit_index);
             groups[0] = navigation("/");
             groups.push(vec![Item::button(KeyCode::Char('?'), "?", "", true)]);

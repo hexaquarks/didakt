@@ -685,6 +685,7 @@ impl TestProfile {
             categories: vec!["astro-ph.GA".into()],
             pdf_url: "offline".into(),
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
+            publication: None,
         }
     }
 

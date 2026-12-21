@@ -59,6 +59,7 @@ fn mixed_library_keeps_notes_progress_and_conversations_with_the_exact_copy() {
             categories: Vec::new(),
             pdf_url: String::new(),
             published_at: None,
+            publication: None,
         };
         let position = ReadingPosition {
             page: index + 1,

@@ -4,7 +4,7 @@ use reqwest::Url;
 use roxmltree::{Document, Node};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::paper::{Paper, PaperId};
+use crate::paper::{Paper, PaperId, Publication};
 
 pub(super) const ATOM: &str = "http://www.w3.org/2005/Atom";
 const ARXIV: &str = "http://arxiv.org/schemas/atom";
@@ -151,7 +151,39 @@ fn parse_entry(entry: Node<'_, '_>) -> Result<Paper, FeedError> {
         categories: categories(entry),
         pdf_url,
         published_at: Some(published_at),
+        publication: publication_details(entry),
     })
+}
+
+pub(super) fn publication_details(entry: Node<'_, '_>) -> Option<Box<Publication>> {
+    let field = |name: &str| {
+        entry
+            .children()
+            .find(|node| node.has_tag_name((ARXIV, name)))
+            .and_then(|node| node.text())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+
+    let doi = field("doi").or_else(|| {
+        entry
+            .children()
+            .find(|node| {
+                node.has_tag_name((ATOM, "link")) && node.attribute("title") == Some("doi")
+            })
+            .and_then(|node| node.attribute("href"))
+            .and_then(|link| link.strip_prefix("https://doi.org/"))
+            .map(str::to_owned)
+    });
+
+    // arXiv supplies one free-form citation, including any volume and page numbers.
+    Publication {
+        doi,
+        venue: field("journal_ref"),
+        ..Publication::default()
+    }
+    .into_details()
 }
 
 pub(super) fn parse_versioned_id(identifier: &str) -> Option<PaperId> {

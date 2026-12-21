@@ -176,9 +176,56 @@ pub struct Paper {
     pub pdf_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<OffsetDateTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publication: Option<Box<Publication>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Publication {
+    pub doi: Option<String>,
+    pub venue: Option<String>,
+    pub volume: Option<String>,
+    pub issue: Option<String>,
+    pub first_page: Option<String>,
+    pub last_page: Option<String>,
+}
+
+impl Publication {
+    pub(crate) fn into_details(mut self) -> Option<Box<Self>> {
+        if let Some(doi) = &mut self.doi
+            && let Some(identifier) = doi.strip_prefix("https://doi.org/")
+        {
+            *doi = identifier.to_owned();
+        }
+
+        (self != Self::default()).then(|| Box::new(self))
+    }
 }
 
 impl Paper {
+    pub(crate) fn fill_missing_publication(&mut self, fallback: Option<Box<Publication>>) {
+        let Some(fallback) = fallback else {
+            return;
+        };
+        let Some(current) = &mut self.publication else {
+            self.publication = Some(fallback);
+            return;
+        };
+
+        for (field, value) in [
+            (&mut current.doi, fallback.doi),
+            (&mut current.venue, fallback.venue),
+            (&mut current.volume, fallback.volume),
+            (&mut current.issue, fallback.issue),
+            (&mut current.first_page, fallback.first_page),
+            (&mut current.last_page, fallback.last_page),
+        ] {
+            if field.as_ref().is_none_or(|text| text.trim().is_empty()) {
+                *field = value;
+            }
+        }
+    }
+
     pub(crate) fn with_exact_pdf_url(mut self) -> Self {
         if !matches!(self.id, PaperId::Arxiv { .. }) {
             return self;

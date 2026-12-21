@@ -4,7 +4,7 @@ use std::sync::Barrier;
 use std::thread;
 
 use didakt::library::{Library, ReadingPosition};
-use didakt::paper::{Paper, PaperId};
+use didakt::paper::{Paper, PaperId, Publication};
 use tempfile::tempdir;
 use time::OffsetDateTime;
 
@@ -66,6 +66,38 @@ fn saving_an_announcement_preserves_a_known_publication_date_for_the_same_versio
     assert_eq!(
         library.load().unwrap().entries()[0].paper.published_at,
         known.published_at
+    );
+}
+
+#[test]
+fn saving_a_partial_publication_preserves_missing_fields_on_reload() {
+    let profile = tempdir().unwrap();
+    let library = Library::new(profile.path().to_path_buf());
+    let mut original = paper(NonZeroU32::MIN, &["astro-ph.GA"]);
+    let mut update = original.clone();
+    let mut details = Publication {
+        doi: Some("10.0000/initial".into()),
+        venue: Some("Field Studies".into()),
+        volume: Some("12".into()),
+        issue: Some("3".into()),
+        first_page: Some("41".into()),
+        last_page: Some("58".into()),
+    };
+    original.publication = Some(Box::new(details.clone()));
+    library.save(original, ReadingPosition::default()).unwrap();
+
+    details.doi = Some("10.0000/revised".into());
+    update.publication = Some(Box::new(Publication {
+        doi: details.doi.clone(),
+        venue: Some(" ".into()),
+        ..Publication::default()
+    }));
+    library.save(update, ReadingPosition::default()).unwrap();
+
+    let saved = library.load().unwrap();
+    assert_eq!(
+        saved.entries()[0].paper.publication.as_deref(),
+        Some(&details)
     );
 }
 
@@ -264,5 +296,6 @@ fn paper(version: NonZeroU32, categories: &[&str]) -> Paper {
             .collect(),
         pdf_url: format!("https://arxiv.org/pdf/2501.01234v{version}"),
         published_at: Some(OffsetDateTime::UNIX_EPOCH),
+        publication: None,
     }
 }

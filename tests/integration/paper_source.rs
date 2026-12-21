@@ -198,6 +198,7 @@ fn paper(arxiv_id: &str, version: u32) -> Paper {
         summary: "Representative source metadata".into(),
         categories: vec!["cs.AI".into()],
         published_at: None,
+        publication: None,
         id,
     }
 }

@@ -48,6 +48,7 @@ fn parse_entry(entry: Node<'_, '_>) -> Result<Paper, FeedError> {
         categories: categories(entry),
         // The feed reports the announcement date, which can be years after first publication.
         published_at: None,
+        publication: super::atom::publication_details(entry),
     })
 }
 
