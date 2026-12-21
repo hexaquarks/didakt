@@ -1199,18 +1199,7 @@ impl InboxView {
         show_refresh: bool,
         hits: &mut HitTargets,
     ) -> u16 {
-        let label = self.subjects.as_ref().map(|subjects| {
-            if let Some(key) = subjects.first().filter(|_| subjects.len() == 1) {
-                crate::taxonomy::subscription_label(key)
-            } else {
-                format!("{} subjects", subjects.len())
-            }
-        });
-        let subject = label.as_deref().unwrap_or(if area.width < 31 {
-            "Subjects"
-        } else {
-            "All subjects"
-        });
+        let subject = Picker::subject_label(self.subjects.as_ref(), area.width < 31);
         let date_label = if area.width < 31 {
             "Date"
         } else {
@@ -1226,7 +1215,7 @@ impl InboxView {
                 theme::shortcuts(&[("r", refresh_label)]).width() + usize::from(CONTROL_GAP);
         }
         let label_width = usize::from(area.width).saturating_sub(reserved);
-        let subject_line = theme::subject_picker("s", &truncate(subject, label_width));
+        let subject_line = theme::subject_picker("s", &truncate(&subject, label_width));
 
         let mut x = area.x;
         let actions = [

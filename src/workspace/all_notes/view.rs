@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-use super::{AllNotes, Entry, Mode, Source, TITLE};
+use super::{AllNotes, Entry, Mode, Picker, Source, TITLE};
 
 const ENTRY_ROWS: u16 = 4;
 const MIN_LIST_ROWS: u16 = 3;
@@ -376,15 +376,19 @@ impl AllNotes {
             .borrow_mut()
             .push((type_area, KeyCode::Char('t')));
 
-        let project_offset = type_width + HEADER_GAP;
-        let project_width = row.width.saturating_sub(project_offset);
-        if project_width > 0 {
-            let project_area = Rect::new(row.x + project_offset, row.y, project_width, row.height);
-            if self.catalog.projects.records().is_empty() {
-                frame.render_widget(Line::styled(project, theme::muted()), project_area);
-                return;
-            }
+        let subject = Picker::subject_label(self.subjects.as_ref(), false);
+        let remaining = row.width.saturating_sub(type_width + 2 * HEADER_GAP);
+        let desired = theme::subject_picker("s", &subject).width() as u16;
+        let project_control = theme::shortcuts(&[("f", project)]);
+        let project_reserve = (project_control.width() as u16).min(remaining / 2);
+        let subject_width = desired.min(remaining - project_reserve);
+        let project_width = (remaining - subject_width).min(project_control.width() as u16);
+        let project_x = type_area.right() + HEADER_GAP;
+        let project_area = Rect::new(project_x, row.y, project_width, row.height);
 
+        if self.catalog.projects.records().is_empty() {
+            frame.render_widget(Line::styled(project, theme::muted()), project_area);
+        } else {
             let label_width =
                 usize::from(project_width).saturating_sub(theme::keycap("f").width() + 1);
             let control = theme::shortcuts(&[("f", &project_label(project, label_width))]);
@@ -397,6 +401,20 @@ impl AllNotes {
                 .borrow_mut()
                 .push((hit, KeyCode::Char('f')));
         }
+
+        let subject_area = Rect::new(
+            project_area.right() + HEADER_GAP,
+            row.y,
+            subject_width,
+            row.height,
+        );
+        let label_width =
+            usize::from(subject_width).saturating_sub(theme::subject_picker("s", "").width());
+        let control = theme::subject_picker("s", &truncate(&subject, label_width));
+        frame.render_widget(control, subject_area);
+        self.header_hits
+            .borrow_mut()
+            .push((subject_area, KeyCode::Char('s')));
     }
 
     fn draw_preview(
