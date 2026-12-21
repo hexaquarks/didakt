@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use crate::{
     library::{SaveOutcome, SavedPapers},
     paper::{Paper, PaperId},
-    scrollbar::{ListScroll, Scroll, clamp_selection},
+    scrollbar::ListScroll,
     theme,
 };
 
@@ -404,16 +404,10 @@ impl QueueView {
     }
 
     pub(super) fn scroll(&mut self, mouse: MouseEvent) -> bool {
-        let scroll = &mut self.geometry.get_mut().scroll;
-        if scroll.wheel(mouse) {
-            return true;
-        }
-        match scroll.mouse(mouse) {
-            Some(Scroll::To(window)) => self.selected = clamp_selection(self.selected, &window),
-            Some(Scroll::Consumed) => {}
-            None => return false,
-        }
-        true
+        self.geometry
+            .get_mut()
+            .scroll
+            .scroll_list(mouse, &mut self.selected)
     }
 
     fn visible_notice(&self) -> Option<&str> {
