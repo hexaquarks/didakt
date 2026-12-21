@@ -29,6 +29,7 @@ mod view;
 const PROVIDERS: &[(Provider, &str)] = &[
     (Provider::OpenAi, "OpenAI / ChatGPT"),
     (Provider::Anthropic, "Anthropic / Claude"),
+    (Provider::Ollama, "Ollama (local)"),
     (Provider::Gemini, "Google / Gemini"),
 ];
 
@@ -387,7 +388,12 @@ impl ProviderDialog {
             Step::ChooseProvider => {
                 self.provider = PROVIDERS[self.selected].0;
                 self.selected = 0;
-                self.step = Step::ChooseMethod;
+
+                if self.provider == Provider::Ollama {
+                    self.start_models(settings, runtime);
+                } else {
+                    self.step = Step::ChooseMethod;
+                }
             }
             Step::ChooseMethod => self.activate_method(settings, runtime),
             Step::EnterKey if !self.key_rejected => self.start_models(settings, runtime),
@@ -434,6 +440,14 @@ impl ProviderDialog {
         }
 
         let provider = self.provider;
+        if provider == Provider::Ollama {
+            self.job = Some(LoginJob::spawn(runtime, async {
+                let models = super::ollama::discover(|| Ok(None)).await?;
+                Ok(Outcome::Models(models))
+            }));
+            return;
+        }
+
         let source = self.method.source();
         let entered =
             (self.method == Method::NewKey).then(|| SecretString::from(self.key.to_string()));

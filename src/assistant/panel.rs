@@ -434,6 +434,7 @@ impl PendingReply {
                     Provider::OpenAi => "Waiting for OpenAI",
                     Provider::Anthropic => "Waiting for Claude",
                     Provider::Gemini => "Waiting for Gemini",
+                    Provider::Ollama => "Waiting for Ollama",
                     Provider::Disconnected => "Waiting",
                 };
 

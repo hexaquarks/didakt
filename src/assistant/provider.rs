@@ -133,6 +133,8 @@ pub enum AssistantError {
     ProviderQuota,
     ProviderTimeout,
     ProviderNetwork,
+    OllamaUnavailable,
+    OllamaNoModels,
 }
 
 impl fmt::Display for AssistantError {
@@ -187,6 +189,12 @@ impl fmt::Display for AssistantError {
                 "The provider reported a rate limit or quota. Check API billing or retry later.",
             ),
             Self::ProviderTimeout => formatter.write_str("The provider timed out. Try again."),
+            Self::OllamaUnavailable => {
+                formatter.write_str("Cannot reach local Ollama. Start Ollama and retry.")
+            }
+            Self::OllamaNoModels => {
+                formatter.write_str("No compatible local Ollama models are installed.")
+            }
             Self::ProviderNetwork => formatter
                 .write_str("Could not reach the provider. Check your connection and retry."),
         }

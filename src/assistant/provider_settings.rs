@@ -59,6 +59,9 @@ impl ProviderBackends {
                     .answer(&profile, &key, prompt, progress, admit_request)
                     .await
             }
+            Provider::Ollama => {
+                super::ollama::answer(&profile.model, prompt, progress, admit_request).await
+            }
             Provider::Disconnected => Err(AssistantError::ProviderDisconnected),
         }
     }
@@ -70,6 +73,11 @@ impl ProviderBackends {
     ) -> Result<Vec<String>, AssistantError> {
         let path = path.as_deref();
         check_profile(path, &profile)?;
+
+        if profile.provider == Provider::Ollama {
+            return super::ollama::discover(|| lock_current_profile(path, &profile)).await;
+        }
+
         let key = self.request_key(&profile, path).await?;
 
         self.api

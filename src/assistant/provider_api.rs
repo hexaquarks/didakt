@@ -66,7 +66,7 @@ fn model_catalog(provider: Provider) -> &'static [(&'static str, &'static str)] 
         Provider::OpenAi | Provider::Codex => OPENAI_MODELS,
         Provider::Anthropic => ANTHROPIC_MODELS,
         Provider::Gemini => gemini::MODELS,
-        Provider::Disconnected => &[],
+        Provider::Ollama | Provider::Disconnected => &[],
     }
 }
 
