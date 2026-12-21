@@ -15,7 +15,7 @@ use crate::workspace::{
     actions::{Command, Source},
     keybindings::{
         ABSTRACT_HINT, ABSTRACT_KEY, ACTIONS_HINT, ADD_PAPERS_HINT, ADD_PAPERS_KEY,
-        EDITOR_ACTIONS_HINT, EDITOR_SAVE_HINT, EDITOR_SAVE_KEY, KEYBINDINGS_KEY,
+        EDITOR_ACTIONS_HINT, KEYBINDINGS_KEY, NOTES_RETRY_HINT, NOTES_RETRY_KEY,
         OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY,
         SETTINGS_KEY,
     },
@@ -1217,19 +1217,17 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
         footer.link(StatusCommand::FocusPdf, "PDF");
     }
 
-    let (key, hint, label) = if workspace.notes.visible {
-        (
-            EDITOR_SAVE_KEY,
-            EDITOR_SAVE_HINT,
-            workspace.notes.save_label(),
-        )
+    if workspace.notes.visible {
+        if workspace.notes.can_retry() {
+            footer.shortcut(
+                StatusCommand::EditorControl(NOTES_RETRY_KEY),
+                NOTES_RETRY_HINT,
+                "Retry",
+            );
+        }
     } else if !workspace.assistant.is_pending() {
-        ('e', "Ctrl-x e", "Explain")
-    } else {
-        return;
-    };
-
-    footer.shortcut(StatusCommand::EditorControl(key), hint, label);
+        footer.shortcut(StatusCommand::EditorControl('e'), "Ctrl-x e", "Explain");
+    }
 }
 
 fn reader_feedback(workspace: &Workspace, layout: &WorkspaceLayout, footer: &mut PaneFooter) {

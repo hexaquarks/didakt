@@ -282,7 +282,7 @@ fn project_notebooks_share_one_paper_note_without_sharing_synthesis() {
 }
 
 #[test]
-fn notebook_conflict_keeps_preview_navigation_separate_from_recovery() {
+fn notebook_conflict_keeps_recovery_available_without_leaving_the_editor() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();
     let path = profile.notebook_path(project);
@@ -299,22 +299,13 @@ fn notebook_conflict_keeps_preview_navigation_separate_from_recovery() {
     let long_draft = format!("First paragraph\n\n{}", "More text\n\n".repeat(40));
     assert!(workspace.handle_paste(long_draft));
     fs::write(&path, "External result").unwrap();
-    prefix(&mut workspace, 'b');
     wait_for(&mut workspace, |workspace| {
         screen(workspace).contains("notebook changed on disk")
     });
 
-    prefix(&mut workspace, 'v');
-    let preview = screen(&workspace);
-    assert!(
-        preview.contains("Ctrl-x y  Keep recovery copy"),
-        "{preview}"
-    );
-    assert!(preview.contains("First paragraph"));
-    press(&mut workspace, KeyCode::Char('j'));
-    assert!(!screen(&workspace).contains("First paragraph"));
-    press(&mut workspace, KeyCode::Char('k'));
-    assert!(screen(&workspace).contains("First paragraph"));
+    let editor = screen(&workspace);
+    assert!(editor.contains("Ctrl-x y  Keep recovery copy"), "{editor}");
+    assert!(!editor.contains("Preview"), "{editor}");
 
     prefix(&mut workspace, 'a');
     assert!(screen(&workspace).contains("k  Keep recovery copy"));
@@ -345,7 +336,8 @@ fn notebook_conflict_keeps_editor_focus_and_recovers_local_bytes() {
 
     fs::write(&path, "External result").unwrap();
     lock.unlock().unwrap();
-    prefix(&mut workspace, 'b');
+    prefix(&mut workspace, 'a');
+    press(&mut workspace, KeyCode::Char('r'));
     wait_for(&mut workspace, |workspace| {
         screen(workspace).contains("notebook changed on disk")
     });
@@ -412,7 +404,7 @@ fn notebook_autosaves_the_latest_keyboard_and_paste_edits_without_leaving_the_ed
             .is_ok_and(|text| text == "A finding!")
     });
     wait_for(&mut workspace, |workspace| {
-        screen(workspace).contains("Save")
+        screen(workspace).contains("Ctrl-x g")
     });
     assert!(workspace.handle_paste(" More detail.".into()));
     wait_for(&mut workspace, |_| {
@@ -501,7 +493,6 @@ fn delayed_notebook_recovery_never_reopens_the_editor_against_old_bytes() {
     });
     press(&mut workspace, KeyCode::Char('e'));
     assert!(workspace.handle_paste("Reviewed ".into()));
-    prefix(&mut workspace, 'b');
     wait_for(&mut workspace, |_| {
         fs::read_to_string(&path).unwrap() == format!("Reviewed {external}")
     });
@@ -566,7 +557,6 @@ fn recovered_notebook() -> (Profile, Workspace, PathBuf, PathBuf) {
     assert!(workspace.handle_paste("Local draft ".into()));
     fs::write(&path, "External").unwrap();
 
-    prefix(&mut workspace, 'b');
     wait_for(&mut workspace, |workspace| {
         screen(workspace).contains("notebook changed on disk")
     });
@@ -650,7 +640,7 @@ fn held_notebook_lock_retries_a_paper_note_capture_without_rewriting_the_note() 
 }
 
 #[test]
-fn notebook_vim_returns_to_insert_after_footer_preview_and_cited_page() {
+fn notebook_vim_returns_to_insert_after_footer_sources_and_cited_page() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();
     let paper = profile.paper(1);
@@ -667,9 +657,13 @@ fn notebook_vim_returns_to_insert_after_footer_preview_and_cited_page() {
     assert!(screen(&workspace).contains("VIM NORMAL"));
 
     press(&mut workspace, KeyCode::Tab);
-    press(&mut workspace, KeyCode::Char('p'));
-    assert!(screen(&workspace).contains("e  Edit"));
-    press(&mut workspace, KeyCode::Char('e'));
+    let controls = screen(&workspace);
+    assert!(!controls.contains("p  Preview"), "{controls}");
+    assert!(!controls.contains("s  Save"), "{controls}");
+    assert!(controls.contains("g  Sources"), "{controls}");
+
+    type_text(&mut workspace, "ps");
+    press(&mut workspace, KeyCode::Tab);
     assert!(screen(&workspace).contains("VIM NORMAL"));
 
     type_text(&mut workspace, "vl");
@@ -686,7 +680,7 @@ fn notebook_vim_returns_to_insert_after_footer_preview_and_cited_page() {
     press(&mut workspace, KeyCode::Right);
     press(&mut workspace, KeyCode::Enter);
     assert!(!workspace.vim_insert_cursor());
-    assert!(screen(&workspace).contains("e  Edit"));
+    assert!(screen(&workspace).contains("astro-ph/0601001v1  p. 2"));
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.vim_insert_cursor());
 
@@ -712,7 +706,7 @@ fn notebook_vim_returns_to_insert_after_footer_preview_and_cited_page() {
 }
 
 #[test]
-fn notebook_preview_saves_the_draft_before_following_a_link() {
+fn notebook_editor_autosaves_before_following_a_source() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();
     let paper = profile.paper(1);
@@ -725,12 +719,17 @@ fn notebook_preview_saves_the_draft_before_following_a_link() {
     let markdown = "[Finding](didakt://arxiv/astro-ph%2F0601001/v1?p=2)";
     assert!(workspace.handle_paste(markdown.into()));
     prefix(&mut workspace, 'v');
-    click_label_at(&mut workspace, "Finding", Rect::new(0, 0, 58, 18));
+    let editor = screen(&workspace);
+    assert!(!editor.contains("Ctrl-x b"), "{editor}");
+    assert!(!editor.contains("Preview"), "{editor}");
+
+    click_label_at(&mut workspace, "Sources", Rect::new(0, 0, 58, 18));
+    press(&mut workspace, KeyCode::Enter);
     wait_for_document(&mut workspace, &paper.id);
     assert_eq!(fs::read_to_string(path).unwrap(), markdown);
 
     press(&mut workspace, KeyCode::Esc);
-    wait_for_text(&mut workspace, "e  Edit");
+    wait_for_text(&mut workspace, "astro-ph/0601001v1  p. 2");
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.handle_paste(" continued".into()));
     assert!(screen(&workspace).contains("continued"));
@@ -946,7 +945,7 @@ fn reader_notes_retry_reloads_a_previously_unreadable_draft() {
 
     let restored = screen(&workspace);
     assert!(restored.contains("Recovered text"));
-    assert!(restored.contains("Ctrl-x b  Save"));
+    assert!(!restored.contains("Ctrl-x b"));
 }
 
 #[test]
@@ -966,8 +965,12 @@ fn reader_actions_follow_the_clicked_pane_and_preserve_editor_keys() {
         assert!(screen(&workspace).contains("a draft"));
 
         toggle_notes(&mut workspace);
-        type_text(&mut workspace, "a note");
-        click_label_at(&mut workspace, "Ctrl-x b  Save", area);
+        let editor = screen_at(&workspace, area.width, area.height);
+        assert!(!editor.contains("Ctrl-x b"), "{editor}");
+
+        type_text(&mut workspace, "a ");
+        prefix(&mut workspace, 'b');
+        type_text(&mut workspace, "note");
         wait_for(&mut workspace, |_| {
             fs::read_to_string(profile.notes_path(1)).is_ok_and(|note| note == "a note")
         });
@@ -1079,7 +1082,7 @@ fn first_note_membership_retry_preserves_the_sidecar_and_a_competing_save() {
     assert!(!workspace.handle_paste("Do not add this to the note".into()));
     press(&mut workspace, KeyCode::Char('x'));
     press(&mut workspace, KeyCode::Esc);
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(profile.notes_path(1)).unwrap(), note);
     wait_for(&mut workspace, |workspace| {
         screen(workspace).contains("Note saved locally")
@@ -1235,7 +1238,7 @@ fn fail_note_membership_after_browse_back() -> (Profile, Workspace, Paper) {
     let lock = fs::File::create(profile.library_dir().join(".lock")).unwrap();
     lock.lock().unwrap();
     assert!(workspace.handle_paste("A note before returning to Browse".into()));
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     prefix(&mut workspace, 'p');
     press(&mut workspace, KeyCode::Right);
 
@@ -1345,7 +1348,7 @@ fn attaching_and_saving_a_blank_note_keeps_the_edition_unsaved() {
     open(&mut workspace, profile.paper(1));
     toggle_notes(&mut workspace);
     assert!(workspace.handle_paste("  \n".into()));
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     drop(workspace);
 
     let library = Library::new(profile.library_dir());
@@ -1444,7 +1447,7 @@ fn page_link_follows_the_displayed_edition_without_moving_the_note_caret() {
         visible_rows
     );
     type_text(&mut workspace, "!");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     let link = "[arXiv astro-ph/0601001v2, p. 1](didakt://arxiv/astro-ph%2F0601001/v2?p=1)";
     let path = profile.notes_path(2);
     assert_eq!(
@@ -1454,7 +1457,7 @@ fn page_link_follows_the_displayed_edition_without_moving_the_note_caret() {
 
     press_control(&mut workspace, 'u');
     press_control(&mut workspace, 'u');
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(path).unwrap(), format!("{before}β tail"));
 }
 
@@ -1485,14 +1488,14 @@ fn page_link_preserves_vim_mode_and_undo() {
     wait_for_reader_page(&mut workspace, 2);
 
     type_text(&mut workspace, "u");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(path).unwrap(), "tail");
 
     type_text(&mut workspace, "iImportant!");
     run_note_action(&mut workspace, "Insert link to PDF page 2");
     assert!(screen(&workspace).contains("VIM INSERT"));
     run_note_action(&mut workspace, "Go to PDF page 2");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert!(
         fs::read_to_string(profile.notes_path(1))
             .unwrap()
@@ -1523,7 +1526,7 @@ fn click_page_links_on_the_editing_line_and_rendered_lines_without_moving_the_ca
     wait_for_reader_page(&mut workspace, 1);
 
     type_text(&mut workspace, "!");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(
         fs::read_to_string(profile.notes_path(1)).unwrap(),
         format!("{text}!")
@@ -1556,7 +1559,7 @@ fn compact_page_link_click_reveals_the_pdf_and_preserves_a_vim_insert() {
     press_control(&mut workspace, 'j');
     assert!(screen_at(&workspace, compact.width, compact.height).contains("VIM INSERT"));
     type_text(&mut workspace, "!");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(
         fs::read_to_string(profile.notes_path(1)).unwrap(),
         format!("{text}!")
@@ -1628,7 +1631,7 @@ fn hybrid_notes_refresh_after_scrolling_pasting_and_undoing_outside_the_first_wi
 
     assert!(screen(&workspace).contains("## *Row 000*"));
 
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(path).unwrap(), source);
 }
 
@@ -1708,20 +1711,20 @@ fn vim_routes_search_changes_and_undo_through_the_paper_draft() {
     type_text(&mut workspace, "ciwβ");
     press(&mut workspace, KeyCode::Esc);
     type_text(&mut workspace, "k.");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "survey β\nsurvey β\nend"
     );
 
     type_text(&mut workspace, "2u");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
 
     press_control(&mut workspace, 'r');
     press_control(&mut workspace, 'd');
     assert!(screen(&workspace).contains("VIM NORMAL"));
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "survey one\nsurvey β\nend"
@@ -1733,7 +1736,7 @@ fn vim_routes_search_changes_and_undo_through_the_paper_draft() {
     assert!(screen(&workspace).contains("VIM V-LINE"));
     change_notes_mode(&mut workspace, KeyCode::Left);
     type_text(&mut workspace, "dd");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "survey one\nddsurvey β\nend"
@@ -1764,7 +1767,7 @@ fn standard_notes_type_directly_and_preserve_source_bytes_through_undo() {
     press_control(&mut workspace, 'u');
     press_control(&mut workspace, 'u');
     assert!(screen(&workspace).contains("# Methods"));
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown);
 }
 
@@ -1784,12 +1787,12 @@ fn notes_tab_preserves_selected_text_and_accepts_shift_tab_as_a_modifier() {
     let select_left = KeyEvent::new(KeyCode::Left, KeyModifiers::SHIFT);
     assert_eq!(workspace.handle_key(select_left), ControlFlow::Continue(()));
     press(&mut workspace, KeyCode::Tab);
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(&path).unwrap(), "- Parent\n    - 子λ");
 
     let shift_tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT);
     assert_eq!(workspace.handle_key(shift_tab), ControlFlow::Continue(()));
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown);
 }
 
@@ -2111,7 +2114,6 @@ fn nested_browse_keeps_both_readers_bound_to_the_same_notes_directory() {
 
     press_control(&mut workspace, 'j');
     assert!(workspace.handle_paste("Second edition".into()));
-    prefix(&mut workspace, 'b');
     press(&mut workspace, KeyCode::Esc);
     press(&mut workspace, KeyCode::Esc);
     wait_for_document(&mut workspace, &first.id);
@@ -3193,12 +3195,12 @@ fn detached_note_links_carry_the_caret_and_undo_history_into_the_reader() {
 
     press_control(&mut workspace, 'j');
     type_text(&mut workspace, "b");
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(&path).unwrap(), format!("ab{text}"));
 
     press_control(&mut workspace, 'u');
     press_control(&mut workspace, 'u');
-    prefix(&mut workspace, 'b');
+    assert!(workspace.flush_notes_before_leaving());
     assert_eq!(fs::read_to_string(path).unwrap(), text);
 }
 
