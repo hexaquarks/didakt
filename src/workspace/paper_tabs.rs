@@ -110,6 +110,7 @@ impl Workspace {
         };
 
         self.tabs.parked.insert(id.clone(), tab);
+        self.zoom = None;
         self.page_visit = None;
         self.graphics.get_mut().clear();
         self.assistant.activate_tab(None);
