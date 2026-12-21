@@ -91,8 +91,15 @@ pub(super) struct RenderedMath {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MathMode {
     Inline,
+    ChatInline,
     Display,
     NestedDisplay,
+}
+
+impl MathMode {
+    pub(super) fn is_inline(self) -> bool {
+        matches!(self, Self::Inline | Self::ChatInline)
+    }
 }
 
 pub(super) fn render(source: &str, mode: MathMode) -> Option<RenderedMath> {
@@ -104,7 +111,7 @@ pub(super) fn render(source: &str, mode: MathMode) -> Option<RenderedMath> {
         remaining: source.trim(),
         depth: 0,
         mode,
-        stack_annotations: mode != MathMode::Inline,
+        stack_annotations: !mode.is_inline(),
         has_matrix: false,
     };
     let result = parser.sequence(SequenceEnd::Input)?;
@@ -229,7 +236,18 @@ impl MathParser<'_> {
     fn atom_inner(&mut self) -> Option<Layout> {
         let ch = self.take()?;
         match ch {
-            '{' => self.sequence(SequenceEnd::Group),
+            '{' => {
+                // In labels like K_{\rm bag}, the font declaration applies to the
+                // group. Keep the group intact so the whole label stays subscripted.
+                if self.mode == MathMode::ChatInline
+                    && let Some(label) = self.remaining.trim_start().strip_prefix(r"\rm")
+                    && (label.starts_with('{') || label.starts_with(char::is_whitespace))
+                {
+                    self.remaining = label.trim_start();
+                }
+
+                self.sequence(SequenceEnd::Group)
+            }
             '\\' => self.command(),
             '^' | '_' => {
                 let arg = self.compact_argument()?;
@@ -305,7 +323,7 @@ impl MathParser<'_> {
             "frac" | "dfrac" | "tfrac" => {
                 let numerator = self.compact_argument()?;
                 let denominator = self.compact_argument()?;
-                if self.mode == MathMode::Inline {
+                if self.mode.is_inline() {
                     return Some(Layout::text(format!(
                         "(({})/({}))",
                         numerator.single()?,
