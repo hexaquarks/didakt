@@ -1223,6 +1223,12 @@ fn wrapped_reader_titles_leave_space_before_the_bookmark_shortcut() {
             });
         }
 
+        let wide = text(&draw(&workspace, 141, 35));
+        assert!(wide.contains("Reanchoring"), "{wide}");
+
+        let compact = text(&draw(&workspace, COMPACT_COLUMNS, ROWS));
+        assert!(compact.contains("Defect-Adaptive…"), "{compact}");
+
         for columns in [100, 120, 141, 160, 180] {
             let screen = draw(&workspace, columns, ROWS);
             let (key, row) = label_location(&screen, action);
