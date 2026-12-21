@@ -960,13 +960,25 @@ fn applied_search_keeps_the_empty_message_and_clear_action_in_a_short_pane() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas", "Binary stars"]);
 
-    press(&mut workspace, KeyCode::Char('/'));
-    assert!(workspace.handle_paste("unmatched".into()));
-    press(&mut workspace, KeyCode::Enter);
+    for (query, excerpt) in [
+        ("unmatched", "unmatched"),
+        ("unmatched papers", "unmatched…"),
+    ] {
+        press(&mut workspace, KeyCode::Char('/'));
+        assert!(workspace.handle_paste(query.into()));
+        press(&mut workspace, KeyCode::Enter);
 
-    let filtered = render_at(&workspace, 36, 8);
-    assert!(filtered.contains("No matching saved papers"), "{filtered}");
-    assert!(filtered.contains("Clear filters"), "{filtered}");
+        let filtered = render_at(&workspace, 36, 8);
+        assert!(filtered.contains("No matching saved papers"), "{filtered}");
+        assert!(filtered.contains("Clear filters"), "{filtered}");
+        assert!(
+            filtered.contains(&format!("Search  {excerpt}")),
+            "{filtered}"
+        );
+        assert!(filtered.contains("0 of 2"), "{filtered}");
+
+        press(&mut workspace, KeyCode::Char('c'));
+    }
 }
 
 #[test]

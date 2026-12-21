@@ -348,11 +348,21 @@ impl Dashboard {
         let prefix_width = prefix.width() as u16;
         let query_width = text_width - prefix_width;
 
-        let max_lines = usize::from(area.height.saturating_sub(1 + extra_row)).min(2);
-        let lines: Vec<_> = wrapped_excerpt(summary, usize::from(query_width), max_lines)
-            .into_iter()
-            .map(Line::raw)
-            .collect();
+        // Reserve separate rows for the no-match message and Clear filters before wrapping.
+        let body_rows = if matches == 0 && !summary.is_empty() {
+            2
+        } else {
+            1
+        };
+        let query_rows = area
+            .height
+            .saturating_sub(body_rows + extra_row)
+            .clamp(1, 2);
+        let lines: Vec<_> =
+            wrapped_excerpt(summary, usize::from(query_width), usize::from(query_rows))
+                .into_iter()
+                .map(Line::raw)
+                .collect();
         let height = lines.len().max(1) as u16;
         if stacked_count {
             count_y += height;
