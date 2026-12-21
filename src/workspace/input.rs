@@ -164,6 +164,7 @@ impl Workspace {
                 return self.notes.handle_paste(&text, mode);
             }
 
+            self.finish_chat_press();
             self.assistant.paste_into_draft(&text);
 
             return true;
@@ -489,6 +490,19 @@ impl Workspace {
         }
     }
 
+    // A keystroke or paste may reach the editor before the release event.
+    // Commit the click first, unless the pointer has started a selection.
+    fn finish_chat_press(&mut self) {
+        let Some(point) = self.assistant.pressed_chat_text() else {
+            return;
+        };
+
+        let layout = self.workspace_layout(self.screen.get());
+        let area = layout.content_pane(layout.chat);
+        let inner = view::chat_pane_content(self, area);
+        self.assistant.place_draft_caret(inner, point);
+    }
+
     fn handle_right_pane_key(&mut self, key: KeyEvent) -> bool {
         if self.notes.visible {
             let mode = self.editor_input_mode();
@@ -496,6 +510,7 @@ impl Workspace {
             self.ensure_noted_paper();
             handled
         } else {
+            self.finish_chat_press();
             let action = self.assistant.chat_selection_key(key);
             if self.apply_chat_selection(action) {
                 return true;
@@ -839,12 +854,8 @@ impl Workspace {
             self.assistant.clear_citation_focus();
         }
         if self.paper_side_has_focus() && !self.notes.visible && self.screen.get() == screen {
-            if mouse.kind == MouseEventKind::Up(MouseButton::Left)
-                && self.assistant.chat_text_pressed_at(point)
-            {
-                let area = layout.content_pane(layout.chat);
-                let inner = view::chat_pane_content(self, area);
-                self.assistant.place_draft_caret(inner, point);
+            if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                self.finish_chat_press();
             }
 
             let action = self.assistant.drag_chat_text(mouse.kind, point);
@@ -1286,7 +1297,7 @@ impl Workspace {
 
                     // Moving the caret can remove an empty wrap row and shift the
                     // anchor. Wait for a click release when text can be dragged.
-                    if !self.assistant.chat_text_pressed_at(point) {
+                    if self.assistant.pressed_chat_text().is_none() {
                         let inner = view::chat_pane_content(self, area);
                         self.assistant.place_draft_caret(inner, point);
                     }

@@ -276,12 +276,14 @@ impl Assistant {
         });
     }
 
-    pub(crate) fn chat_text_pressed_at(&self, point: Position) -> bool {
+    pub(crate) fn pressed_chat_text(&self) -> Option<Position> {
         let state = self.selection.borrow();
-        state.active.is_some_and(|selection| {
-            matches!(selection.mode, Mode::Pressed)
-                && state.visible.cells[selection.anchor].area.contains(point)
-        })
+        let selection = state.active?;
+        if !matches!(selection.mode, Mode::Pressed) {
+            return None;
+        }
+
+        Some(state.visible.cells[selection.anchor].area.as_position())
     }
 
     pub(crate) fn drag_chat_text(
