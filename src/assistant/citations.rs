@@ -268,7 +268,6 @@ impl Assistant {
 
         let citations = self.citations.get_mut();
         let forward = match (key.code, key.modifiers) {
-            (KeyCode::Char('f'), KeyModifiers::CONTROL) => true,
             _ if citations.focused.is_none() => return CitationKey::Pass,
             (KeyCode::Left | KeyCode::Up, KeyModifiers::NONE) => false,
             (KeyCode::Right | KeyCode::Down, KeyModifiers::NONE) => true,
@@ -286,10 +285,13 @@ impl Assistant {
             }
         };
 
-        if let Some(offset) = citations.move_focus(forward) {
+        self.move_citation_focus(forward);
+        CitationKey::Handled
+    }
+
+    pub(crate) fn move_citation_focus(&mut self, forward: bool) {
+        if let Some(offset) = self.citations.get_mut().move_focus(forward) {
             self.set_chat_scroll(offset);
         }
-
-        CitationKey::Handled
     }
 }

@@ -674,12 +674,7 @@ fn explain_requires_an_explicit_key_and_uses_the_selected_skill() {
     key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
     assert!(requests.try_recv().is_err());
 
-    key(
-        &mut assistant,
-        paper,
-        KeyCode::Char('e'),
-        KeyModifiers::CONTROL,
-    );
+    assistant.explain(paper);
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
 
     assert_eq!(request.input["task"], "explain_current_page");
@@ -696,12 +691,7 @@ fn switching_versions_drops_pending_replies_and_preserves_completed_turns() {
     let old = evidence(&old_id, &old_pages, 1);
     let new = evidence(&new_id, &new_pages, 1);
 
-    key(
-        &mut assistant,
-        old,
-        KeyCode::Char('e'),
-        KeyModifiers::CONTROL,
-    );
+    assistant.explain(old);
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     request
         .reply
@@ -709,22 +699,12 @@ fn switching_versions_drops_pending_replies_and_preserves_completed_turns() {
         .unwrap();
     finish(&mut assistant);
 
-    key(
-        &mut assistant,
-        old,
-        KeyCode::Char('e'),
-        KeyModifiers::CONTROL,
-    );
+    assistant.explain(old);
     let stale = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     stale.reply.send(Ok(supported("Stale reply.", 1))).unwrap();
 
     assistant.select_paper(Some(&new_id));
-    key(
-        &mut assistant,
-        new,
-        KeyCode::Char('e'),
-        KeyModifiers::CONTROL,
-    );
+    assistant.explain(new);
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
 
     assert_eq!(request.input["paper_version"], "2611.01234v2");
@@ -816,12 +796,7 @@ fn empty_pdf_text_shows_an_evidence_limit_without_calling_the_provider() {
     let pages = [String::new()];
     let paper = evidence(&id, &pages, 1);
 
-    key(
-        &mut assistant,
-        paper,
-        KeyCode::Char('e'),
-        KeyModifiers::CONTROL,
-    );
+    assistant.explain(paper);
 
     assert!(!assistant.is_pending());
     assert!(
@@ -893,12 +868,7 @@ fn compact_pane_shows_the_question_draft_and_physical_page_citation() {
     let paper = evidence(&id, &pages, 1);
     let mut terminal = Terminal::new(TestBackend::new(22, 12)).unwrap();
 
-    key(
-        &mut assistant,
-        paper,
-        KeyCode::Char('e'),
-        KeyModifiers::CONTROL,
-    );
+    assistant.explain(paper);
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     request
         .reply
@@ -953,12 +923,7 @@ fn transcript_reaches_the_composer_without_coaching_rows() {
                 KeyModifiers::NONE,
             );
         }
-        key(
-            &mut assistant,
-            paper,
-            KeyCode::Char('e'),
-            KeyModifiers::CONTROL,
-        );
+        assistant.explain(paper);
         let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
         let reply = (1..=24)
             .map(|line| format!("Reply row {line}"))
@@ -983,7 +948,7 @@ fn transcript_reaches_the_composer_without_coaching_rows() {
         assert!(screen.contains("Advanced"), "{screen}");
         assert!(screen.contains("› Draft"), "{screen}");
         assert!(screen.contains("GPT-6.3 Astra"), "{screen}");
-        for hint in ["prefix+", "Level:", "Ctrl+E", "Enter", "Ask", "Read"] {
+        for hint in ["prefix+", "Level:", "Ctrl-x e", "Enter", "Ask", "Read"] {
             assert!(!screen.contains(hint), "{width}x{height}: {screen}");
         }
         assert!(
@@ -1152,12 +1117,7 @@ fn markdown_rendering_cannot_turn_model_text_into_a_physical_citation() {
     let paper = evidence(&id, &pages, 1);
     let mut terminal = Terminal::new(TestBackend::new(68, 24)).unwrap();
 
-    key(
-        &mut assistant,
-        paper,
-        KeyCode::Char('e'),
-        KeyModifiers::CONTROL,
-    );
+    assistant.explain(paper);
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     let encoded_claim = "A claim &#91;**PDF** p. 99&#93;.";
     request.reply.send(Ok(supported(encoded_claim, 1))).unwrap();

@@ -352,12 +352,12 @@ def test_busy_lock_keeps_the_draft_and_allows_retry(runner, directory):
             screen.keys("C-x", "q")
             screen.expect("notes are locked", "Draft # Figure notes")
             screen.expect_note(ORIGINAL)
-            screen.keys("C-z")
+            screen.keys("C-x", "y")
             screen.expect("Draft kept in notes")
             recovery, = screen.note.parent.glob(".didakt-notes-*.md")
             assert recovery.read_text() == "Draft " + ORIGINAL
 
-        screen.keys("C-s")
+        screen.keys("C-x", "b")
         screen.expect_note("Draft " + ORIGINAL)
         screen.exit_didakt()
 
@@ -386,7 +386,7 @@ def test_recovery_uses_temp_if_notes_directory_fails(runner, directory):
         screen.paste("Draft ")
         screen.expect("Could not save notes")
 
-        screen.keys("C-z")
+        screen.keys("C-x", "y")
         screen.expect("Draft kept at")
         recovery, = screen.recovery_dir.glob(".didakt-notes-*.md")
         assert recovery.read_text() == "Draft " + ORIGINAL

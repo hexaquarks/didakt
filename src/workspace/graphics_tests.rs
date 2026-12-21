@@ -1168,7 +1168,7 @@ fn pdf_search_owns_plain_q_and_printable_shortcuts_only_while_editing() {
     let draft = render(&workspace);
     assert!(draft.contains("/ q?oan/é ß"));
     assert!(draft.contains("Esc  Cancel"), "{draft}");
-    assert!(!draft.contains(" a  Actions"));
+    assert!(!draft.contains("  a  Actions"), "{draft}");
 
     workspace.focus_pane(super::Focus::Assistant);
     workspace.focus_pane(super::Focus::Content);

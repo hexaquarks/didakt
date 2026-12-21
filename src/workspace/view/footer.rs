@@ -15,8 +15,9 @@ use crate::workspace::{
     actions::{Command, Source},
     keybindings::{
         ABSTRACT_HINT, ABSTRACT_KEY, ACTIONS_HINT, ADD_PAPERS_HINT, ADD_PAPERS_KEY,
-        EDITOR_ACTIONS_HINT, EDITOR_SAVE_HINT, KEYBINDINGS_KEY, OPEN_NOTEBOOK_HINT,
-        OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY, SETTINGS_KEY,
+        EDITOR_ACTIONS_HINT, EDITOR_SAVE_HINT, EDITOR_SAVE_KEY, KEYBINDINGS_KEY,
+        OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY,
+        SETTINGS_KEY,
     },
     sidebar::Destination,
     text::{trailing_excerpt, wrapped_excerpt},
@@ -868,7 +869,7 @@ fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter) {
 
     footer.open_shortcut(&dashboard.open_label(id));
 
-    let finish = (StatusCommand::Key(KeyCode::Char('F')), "F", "Finish");
+    let finish = (StatusCommand::Key(KeyCode::Char('f')), "f", "Finish");
     let remove = (
         StatusCommand::Key(KeyCode::Char(REMOVE_PAPER_KEY)),
         REMOVE_PAPER_HINT,
@@ -965,7 +966,11 @@ fn workspace_feedback(workspace: &Workspace, footer: &mut PaneFooter) {
     if workspace.notebook.appended.is_some() {
         footer.shortcut(
             StatusCommand::OpenNotebook,
-            OPEN_NOTEBOOK_HINT,
+            if workspace.direct_notebook_shortcut() {
+                "o"
+            } else {
+                OPEN_NOTEBOOK_HINT
+            },
             "Open notebook",
         );
     }
@@ -1213,9 +1218,13 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     }
 
     let (key, hint, label) = if workspace.notes.visible {
-        ('s', EDITOR_SAVE_HINT, workspace.notes.save_label())
+        (
+            EDITOR_SAVE_KEY,
+            EDITOR_SAVE_HINT,
+            workspace.notes.save_label(),
+        )
     } else if !workspace.assistant.is_pending() {
-        ('e', "Ctrl-e", "Explain")
+        ('e', "Ctrl-x e", "Explain")
     } else {
         return;
     };

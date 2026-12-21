@@ -15,7 +15,7 @@ use crate::{paper::Paper, paper_source::PaperSource, projects::ProjectId, scroll
 use super::{
     Focus, Workspace,
     input::move_list_selection,
-    keybindings::{ACTIONS_KEY, EDITOR_ACTIONS_KEY},
+    keybindings::ACTIONS_KEY,
     library::search::Search,
     navigation::ReaderOrigin,
     notebook_sources::{self, SourceLink},
@@ -436,15 +436,15 @@ impl Workspace {
         self.start_reader(paper, ReaderOrigin::AllNotes);
     }
 
-    pub(super) fn notes_key(&mut self, key: KeyEvent) {
-        if self.all_notes.editing()
-            && (key.code, key.modifiers)
-                == (KeyCode::Char(EDITOR_ACTIONS_KEY), KeyModifiers::CONTROL)
-        {
+    pub(super) fn note_editor_command(&mut self, command: char) {
+        if command == ACTIONS_KEY {
             self.note_page_actions();
-            return;
+        } else {
+            self.all_notes.editor.editor_command(command);
         }
+    }
 
+    pub(super) fn notes_key(&mut self, key: KeyEvent) {
         let mode = self.editor_input_mode();
         let notes = &mut self.all_notes;
 

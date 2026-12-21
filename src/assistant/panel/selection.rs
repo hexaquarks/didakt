@@ -445,7 +445,19 @@ impl Assistant {
         }
     }
 
-    /// Ctrl+S enters selection without taking Shift+Left/Right from the level picker.
+    pub(crate) fn start_chat_selection(&mut self) {
+        self.clear_citation_focus();
+        let state = self.selection.get_mut();
+        state.interrupted = false;
+        if !state.visible.cells.is_empty() {
+            state.active = Some(Selection {
+                anchor: 0,
+                head: 0,
+                mode: Mode::Keyboard,
+            });
+        }
+    }
+
     pub(crate) fn chat_selection_key(&mut self, key: KeyEvent) -> SelectionAction {
         let state = self.selection.get_mut();
         state.last_click = None;
@@ -470,20 +482,6 @@ impl Assistant {
             }
         }
 
-        if key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL {
-            self.clear_citation_focus();
-            let state = self.selection.get_mut();
-            if !state.visible.cells.is_empty() {
-                state.active = Some(Selection {
-                    anchor: 0,
-                    head: 0,
-                    mode: Mode::Keyboard,
-                });
-            }
-            return SelectionAction::Handled;
-        }
-
-        let state = self.selection.get_mut();
         let Some(selection) = state.active.as_mut() else {
             return SelectionAction::Pass;
         };
@@ -827,12 +825,9 @@ mod tests {
         assert_eq!(visible.hit(Position::new(3, 0)), Some(0));
         assert_eq!(visible.hit(Position::new(6, 0)), None);
 
+        assistant.start_chat_selection();
         let mut key =
             |code, modifiers| assistant.chat_selection_key(KeyEvent::new(code, modifiers));
-        assert_eq!(
-            key(KeyCode::Char('s'), KeyModifiers::CONTROL),
-            SelectionAction::Handled
-        );
         assert_eq!(
             key(KeyCode::Right, KeyModifiers::SHIFT),
             SelectionAction::Handled

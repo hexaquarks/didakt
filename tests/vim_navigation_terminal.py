@@ -79,7 +79,7 @@ def exercise_workspace(screen, save):
     screen.expect("1/2", "▀")
 
     screen.press("C-x", "m")
-    screen.expect("Ctrl-g  Actions", "Ctrl-s  Save")
+    screen.expect("Ctrl-x a  Actions", "Ctrl-x b  Save")
     screen.press("C-x", "m")
 
 
