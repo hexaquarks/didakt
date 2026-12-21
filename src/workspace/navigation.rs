@@ -122,7 +122,16 @@ impl Workspace {
         }
     }
 
-    fn restore_panes(&mut self, origin: PaneOrigin) {
+    fn restore_panes(&mut self, mut origin: PaneOrigin) {
+        // The tab behind Browse or a notebook may have closed during the visit.
+        if self.reader.is_none() {
+            if origin.focus == Focus::Assistant {
+                origin.focus = Focus::Content;
+            }
+            origin.last_work_pane = Focus::Content;
+            origin.zoom = None;
+        }
+
         self.destination = origin.destination;
         self.focus.set(origin.focus);
         self.last_work_pane = origin.last_work_pane;
@@ -467,11 +476,11 @@ impl Workspace {
             if origin.panes.destination == Destination::AllNotes {
                 self.reload_notes();
             }
-            self.restore_panes(origin.panes);
             if let Some(reader) = origin.reader {
                 self.resume_tab(&reader);
                 self.load_reader_chat(false);
             }
+            self.restore_panes(origin.panes);
         } else if let Destination::ProjectNotebook(id) = self.destination {
             self.show_project_destination(Destination::ProjectPapers(id));
         }
@@ -529,10 +538,11 @@ impl Workspace {
     }
 
     fn restore_browse(&mut self, origin: BrowseOrigin) {
-        self.restore_panes(origin.visit.behind);
         if let Some(behind) = origin.behind {
             self.resume_tab(&behind);
-        } else {
+        }
+        self.restore_panes(origin.visit.behind);
+        if self.reader.is_none() {
             self.dashboard.refresh();
         }
 

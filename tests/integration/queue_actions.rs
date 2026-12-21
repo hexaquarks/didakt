@@ -335,6 +335,52 @@ fn resumed_tab_returns_to_the_selected_queue_row_on_back_and_close() {
 }
 
 #[test]
+fn closing_the_zoomed_reader_behind_browse_restores_a_usable_list() {
+    for same_edition in [false, true] {
+        let profile = tempfile::tempdir().unwrap();
+        let (mut workspace, first, second) = queued_editions(profile.path());
+        key(&mut workspace, KeyCode::Down);
+        key(&mut workspace, KeyCode::Enter);
+        let queue = wait(&mut workspace, &first.title);
+        click(&mut workspace, &queue, &first.title);
+        key(&mut workspace, KeyCode::Enter);
+        pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+
+        prefix(&mut workspace, 'l');
+        prefix(&mut workspace, 'z');
+        let zoomed = wait(&mut workspace, "AI Chat");
+        assert!(!zoomed.contains("Pages"));
+
+        let result = if same_edition { &first } else { &second };
+        open_browse_result(&mut workspace, result);
+        pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+        if same_edition {
+            prefix(&mut workspace, 'w');
+        } else {
+            let tabs = wait(&mut workspace, "Inference budgets");
+            click_button(
+                &mut workspace,
+                &tabs,
+                "Inference budgets",
+                MouseButton::Right,
+            );
+            wait(&mut workspace, "Close");
+            key(&mut workspace, KeyCode::Enter);
+            key(&mut workspace, KeyCode::Esc);
+        }
+
+        wait(&mut workspace, &result.title);
+        key(&mut workspace, KeyCode::Esc);
+        wait(&mut workspace, "Continue reading");
+        pdf_screen::wait_for_screen(&mut workspace, 64, 17, "Continue reading", |_| true);
+
+        key(&mut workspace, KeyCode::Enter);
+        pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+    }
+}
+
+#[test]
 fn browse_reuses_an_unrelated_tab_and_returns_to_the_interrupted_reader() {
     let profile = tempfile::tempdir().unwrap();
     let (mut workspace, first, second) = queued_editions(profile.path());
@@ -514,6 +560,10 @@ const WIDTH: u16 = 120;
 const HEIGHT: u16 = 28;
 
 fn click(workspace: &mut Workspace, screen: &str, text: &str) {
+    click_button(workspace, screen, text, MouseButton::Left);
+}
+
+fn click_button(workspace: &mut Workspace, screen: &str, text: &str, button: MouseButton) {
     let (row, x) = screen
         .lines()
         .enumerate()
@@ -524,7 +574,7 @@ fn click(workspace: &mut Workspace, screen: &str, text: &str) {
         .unwrap();
     workspace.handle_mouse(
         MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
+            kind: MouseEventKind::Down(button),
             column: x as u16,
             row: row as u16,
             modifiers: KeyModifiers::NONE,
