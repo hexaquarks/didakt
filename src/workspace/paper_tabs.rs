@@ -58,6 +58,10 @@ impl Tabs {
         self.parked.contains_key(id)
     }
 
+    pub(super) fn parked_origin(&self, id: &PaperId) -> Option<&ReaderOrigin> {
+        self.parked.get(id)?.origin.as_ref()
+    }
+
     pub(super) fn invalidate_note(&mut self, id: &PaperId) {
         if let Some(tab) = self.parked.get_mut(id) {
             tab.notes.detach();

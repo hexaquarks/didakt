@@ -283,7 +283,7 @@ impl Workspace {
         self.discovery.preview.get_mut().hide();
         self.destination = visit.destination;
 
-        if visit.entry == BrowseEntry::Shortcut && self.tabs.contains_parked(&paper.id) {
+        if visit.entry == BrowseEntry::Shortcut && self.browse_interrupted(&paper.id) {
             self.park_reader();
             self.resume_tab(&paper.id);
         }
@@ -523,6 +523,24 @@ impl Workspace {
         self.destination = origin.visit.destination;
         self.browse = Some(origin.visit);
         self.focus_pane(Focus::Content);
+    }
+
+    // Only readers on this Browse return path can be resumed without a new visit.
+    // Other open tabs need the current reader as their new return address.
+    fn browse_interrupted(&self, id: &PaperId) -> bool {
+        let mut origin = self.reader_origin.as_ref();
+        while let Some(ReaderOrigin::Browse(visit)) = origin {
+            let Some(behind) = &visit.behind else {
+                return false;
+            };
+            if behind == id {
+                return self.tabs.contains_parked(id);
+            }
+
+            origin = self.tabs.parked_origin(behind);
+        }
+
+        false
     }
 
     fn reading_edition(&self, id: &PaperId) -> bool {

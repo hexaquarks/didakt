@@ -260,11 +260,9 @@ fn queue_input_is_owned_by_its_destination_after_leaving_a_saved_search() {
     wait(&mut workspace, "1/9");
 }
 
-#[test]
-fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
-    let profile = tempfile::tempdir().unwrap();
-    let library_path = profile.path().join("library");
-    let cache = profile.path().join("pdf");
+fn queued_editions(profile: &std::path::Path) -> (Workspace, Paper, Paper) {
+    let library_path = profile.join("library");
+    let cache = profile.join("pdf");
     fs::create_dir_all(&cache).unwrap();
 
     let first = paper();
@@ -290,6 +288,62 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
 
     let mut workspace = Workspace::with_profile(library_path, cache).unwrap();
     wait(&mut workspace, "Saved papers");
+    (workspace, first, second)
+}
+
+fn open_browse_result(workspace: &mut Workspace, paper: &Paper) {
+    prefix(workspace, 'n');
+    wait(workspace, "Agriculture & Biology");
+    key(workspace, KeyCode::Char('/'));
+    key(workspace, KeyCode::Char('x'));
+    key(workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    workspace.finish_discovery(Completion {
+        generation: request.generation,
+        result: Ok(FeedResults::Papers(vec![paper.clone()])),
+    });
+    wait(workspace, &paper.title);
+    key(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn browse_reuses_an_unrelated_tab_and_returns_to_the_interrupted_reader() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, first, second) = queued_editions(profile.path());
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Enter);
+    let queue = wait(&mut workspace, &first.title);
+    click(&mut workspace, &queue, &first.title);
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Esc);
+
+    let queue = wait(&mut workspace, "Continue reading");
+    click(&mut workspace, &queue, &second.title);
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Right);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
+
+    open_browse_result(&mut workspace, &first);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, &first.title);
+    key(&mut workspace, KeyCode::Esc);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+
+    key(&mut workspace, KeyCode::Esc);
+    let queue = wait(&mut workspace, "Continue reading");
+    assert!(queue.find(&first.title).unwrap() < queue.find(&second.title).unwrap());
+}
+
+#[test]
+fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, _, second) = queued_editions(profile.path());
     key(&mut workspace, KeyCode::Down);
     key(&mut workspace, KeyCode::Enter);
     wait(&mut workspace, &second.title);
@@ -300,18 +354,7 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
     key(&mut workspace, KeyCode::Right);
     pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
 
-    prefix(&mut workspace, 'n');
-    wait(&mut workspace, "Agriculture & Biology");
-    key(&mut workspace, KeyCode::Char('/'));
-    key(&mut workspace, KeyCode::Char('x'));
-    key(&mut workspace, KeyCode::Enter);
-    let request = workspace.take_discovery_update().unwrap();
-    workspace.finish_discovery(Completion {
-        generation: request.generation,
-        result: Ok(FeedResults::Papers(vec![second.clone()])),
-    });
-    wait(&mut workspace, &second.title);
-    key(&mut workspace, KeyCode::Enter);
+    open_browse_result(&mut workspace, &second);
     pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
 
     key(&mut workspace, KeyCode::Esc);
