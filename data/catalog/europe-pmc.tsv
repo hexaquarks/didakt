@@ -1,0 +1,151 @@
+id	key	phrases
+d006	epmc:biochemistry-genetics-molecular-biology	biochemistry|genetics|molecular biology|gene expression
+d007	epmc:cancer-research	cancer research|tumor biology|tumour biology|carcinogenesis
+d009	epmc:clinical-medicine	clinical medicine|clinical trial|patient care|clinical practice
+d010	epmc:oncology	oncology|cancer treatment|chemotherapy|radiotherapy
+d014	epmc:dentistry	dentistry|dental|oral health
+d015	epmc:general-dentistry	general dentistry|dental care|oral hygiene|dental caries
+d016	epmc:oral-surgery	oral surgery|maxillofacial surgery|tooth extraction
+d017	epmc:orthodontics	orthodontics|orthodontic|malocclusion
+d018	epmc:periodontics	periodontics|periodontitis|periodontal
+d019	epmc:health-professions	health professions|allied health|health professionals
+d020	epmc:manual-therapy	manual therapy|chiropractic|osteopathic manipulation
+d021	epmc:emergency-medical-services	emergency medical services|prehospital|paramedic
+d022	epmc:allied-health-professions	allied health professions|allied health professionals|health professions education
+d023	epmc:health-information-management	health information management|electronic health records|medical records
+d024	epmc:medical-laboratory-technology	medical laboratory technology|clinical laboratory|laboratory diagnostics
+d025	epmc:medical-terminology	medical terminology|clinical terminology|medical nomenclature
+d026	epmc:occupational-therapy	occupational therapy|occupational therapists
+d027	epmc:pharmacy	pharmacy|pharmacists|pharmaceutical care
+d028	epmc:physical-therapy	physical therapy|physiotherapy|sports rehabilitation
+d029	epmc:speech-therapy	speech therapy|audiology|hearing loss|speech disorders
+d030	epmc:anatomy	anatomy|anatomical|human morphology
+d031	epmc:anesthesiology	anesthesiology|anaesthesiology|anesthesia|anaesthesia|pain management
+d032	epmc:medical-biochemistry	medical biochemistry|biochemical markers|biochemical diagnosis
+d033	epmc:cardiology	cardiology|cardiovascular|cardiac
+d034	epmc:clinical-neurology	clinical neurology|neurological disorders|neurological disease|stroke
+d035	epmc:complementary-medicine	complementary medicine|alternative medicine|acupuncture|herbal medicine
+d036	epmc:critical-care	critical care|intensive care|critically ill
+d037	epmc:dermatology	dermatology|skin disease|dermatitis|psoriasis
+d038	epmc:emergency-medicine	emergency medicine|emergency department|emergency care
+d039	epmc:clinical-endocrinology	clinical endocrinology|diabetes|metabolic syndrome|thyroid disease
+d040	epmc:epidemiology	epidemiology|epidemiological|disease incidence
+d041	epmc:family-medicine	family medicine|general practice|family practice|primary care
+d042	epmc:gastroenterology	gastroenterology|gastrointestinal|inflammatory bowel disease
+d043	epmc:clinical-genetics	clinical genetics|genetic testing|genetic counseling|genetic counselling
+d044	epmc:geriatrics	geriatrics|gerontology|geriatric|older adults
+d045	epmc:health-informatics	health informatics|medical informatics|clinical informatics|digital health
+d046	epmc:hematology	hematology|haematology|blood disorders|anemia|anaemia
+d047	epmc:hepatology	hepatology|liver disease|hepatitis|cirrhosis
+d048	epmc:clinical-immunology	clinical immunology|allergy|allergic|hypersensitivity
+d049	epmc:infectious-diseases	infectious diseases|infectious disease|bacterial infection|viral infection
+d050	epmc:internal-medicine	internal medicine|general medicine|internists
+d051	epmc:medical-microbiology	medical microbiology|clinical microbiology|microbial diagnosis
+d052	epmc:nephrology	nephrology|kidney disease|renal failure|dialysis
+d053	epmc:obstetrics	obstetrics|gynecology|gynaecology|pregnancy
+d054	epmc:ophthalmology	ophthalmology|retinal|glaucoma|cataract
+d055	epmc:orthopedics	orthopedics|orthopaedics|sports medicine|musculoskeletal injury
+d056	epmc:otorhinolaryngology	otorhinolaryngology|otolaryngology|sinusitis|otitis
+d057	epmc:pathology	pathology|histopathology|forensic medicine|autopsy
+d058	epmc:pediatrics	pediatrics|paediatrics|pediatric|paediatric|perinatal|child health
+d059	epmc:clinical-pharmacology	clinical pharmacology|drug interactions|adverse drug reactions
+d060	epmc:clinical-physiology	clinical physiology|human physiology|pathophysiology
+d061	epmc:psychiatry	psychiatry|mental health|psychiatric|mental disorders
+d062	epmc:public-health	public health|occupational health|environmental health
+d063	epmc:respiratory-medicine	respiratory medicine|pulmonology|lung disease|asthma
+d064	epmc:radiology	radiology|nuclear medicine|medical imaging|magnetic resonance imaging
+d065	epmc:rehabilitation	rehabilitation|rehabilitative|functional recovery
+d066	epmc:reproductive-medicine	reproductive medicine|infertility|assisted reproduction
+d067	epmc:rheumatology	rheumatology|rheumatoid arthritis|rheumatic diseases
+d068	epmc:surgery	surgery|surgical|postoperative
+d069	epmc:transplantation	transplantation|organ transplant|graft rejection
+d070	epmc:urology	urology|urological|urinary tract|prostate
+d071	epmc:nursing	nursing|nurses|nurse
+d072	epmc:nursing-ethics	nursing ethics|nursing law|ethical issues in nursing
+d073	epmc:nursing-leadership	nursing leadership|nursing management|nurse managers
+d074	epmc:nutrition	nutrition|dietetics|dietary intake
+d075	epmc:nursing-research	nursing research|nursing theory|nursing practice
+d076	epmc:veterinary-medicine	veterinary medicine|veterinary|animal health
+d077	epmc:equine	equine|horses
+d078	epmc:small-animal-practice	small animal practice|canine|feline|companion animals
+d079	epmc:agriculture	agriculture|biology|agricultural|biological sciences
+d080	epmc:agronomy	agronomy|crop science|crop yield|crop production
+d081	epmc:animal-science	animal science|zoology|animal behavior|animal behaviour
+d082	epmc:aquatic-science	aquatic science|aquatic ecosystems|marine biology|freshwater ecology
+d083	epmc:ecology-evolution	animal ecology|evolutionary biology|biodiversity|phylogenetics
+d084	epmc:food-science	food science|food safety|food processing
+d085	epmc:forestry	forestry|forest ecology|forest management
+d086	epmc:agricultural-sciences	agricultural sciences|agricultural biology|biological sciences
+d087	epmc:horticulture	horticulture|horticultural|fruit production
+d088	epmc:entomology	entomology|insects|insect
+d089	epmc:plant-science	plant science|plant biology|plant growth|plant physiology
+d090	epmc:soil-science	soil science|soil microbiome|soil fertility|soil health
+d091	epmc:aging	aging|ageing|cellular senescence
+d092	epmc:biochemistry	biochemistry|biochemical|enzyme kinetics
+d093	epmc:biophysics	biophysics|biophysical|molecular dynamics
+d094	epmc:biotechnology	biotechnology|bioengineering|genetic engineering
+d095	epmc:cell-biology	cell biology|cellular signaling|cell signalling|cell division|cell cycle
+d096	epmc:clinical-biochemistry	clinical biochemistry|clinical chemistry|serum biomarkers
+d097	epmc:developmental-biology	developmental biology|embryogenesis|embryonic development
+d098	epmc:endocrinology	endocrinology|endocrine|hormones
+d099	epmc:genetics	genetics|genetic variation|genetic variants|heredity
+d100	epmc:molecular-biology	molecular biology|gene expression|protein synthesis
+d101	epmc:molecular-medicine	molecular medicine|molecular diagnostics|molecular therapy
+d102	epmc:physiology	physiology|physiological|homeostasis
+d103	epmc:structural-biology	structural biology|protein structure|cryo electron microscopy
+d104	epmc:immunology-microbiology	immunology|microbiology|immune response|microbial
+d105	epmc:applied-microbiology	applied microbiology|microbial biotechnology|industrial microbiology
+d106	epmc:immunology	immunology|immunity|immune response|immune system
+d107	epmc:microbiology	microbiology|microbial|bacterial|microbiome
+d108	epmc:parasitology	parasitology|parasites|parasitic|malaria
+d109	epmc:virology	virology|virus|viruses|viral
+d110	epmc:neuroscience	neuroscience|neuron|neuronal|synaptic
+d111	epmc:behavioral-neuroscience	behavioral neuroscience|behavioural neuroscience|neural correlates of behavior
+d112	epmc:biological-psychiatry	biological psychiatry|neuropsychiatry|psychiatric genetics
+d113	epmc:cellular-neuroscience	cellular neuroscience|molecular neuroscience|synaptic transmission|neuronal signaling
+d114	epmc:cognitive-neuroscience	cognitive neuroscience|brain activity|neural correlates of cognition
+d115	epmc:developmental-neuroscience	developmental neuroscience|neurodevelopment|brain development
+d116	epmc:neuroendocrinology	neuroendocrinology|autonomic nervous system|neuroendocrine
+d117	epmc:neurology	neurology|neurological|neurodegenerative
+d118	epmc:sensory-systems	sensory systems|sensory processing|visual cortex|auditory cortex
+d119	epmc:pharmacology-toxicology-pharmaceutics	pharmacology|toxicology|pharmaceutics|drug development
+d120	epmc:drug-discovery	drug discovery|drug design|drug screening
+d121	epmc:pharmaceutical-science	pharmaceutical science|pharmaceutics|drug delivery|drug formulation
+d122	epmc:pharmacology	pharmacology|pharmacokinetics|pharmacodynamics
+d123	epmc:toxicology	toxicology|toxicity|toxicological
+d126	epmc:chemical-safety	chemical safety|chemical hazards|chemical exposure
+d166	epmc:biomedical-engineering	biomedical engineering|medical devices|biomedical technology
+d179	epmc:environmental-science	environmental science|environmental exposure|environmental pollution
+d180	epmc:ecological-modeling	ecological modeling|ecological modelling|species distribution models
+d181	epmc:ecology	ecology|ecological communities|ecosystem dynamics
+d182	epmc:environmental-chemistry	environmental chemistry|chemical pollutants|environmental contaminants
+d183	epmc:environmental-engineering	environmental engineering|wastewater treatment|bioremediation
+d185	epmc:environmental-health	environmental health|environmental toxicology|mutagenesis
+d188	epmc:pollution	pollution|air pollutants|water pollutants
+d189	epmc:waste-management	waste management|waste disposal|medical waste
+d190	epmc:water-quality	water quality|water treatment|water purification
+d192	epmc:biomaterials	biomaterials|biomaterial|biocompatibility
+d252	epmc:psychology	psychology|psychological|psychologists
+d253	epmc:applied-psychology	applied psychology|occupational psychology|health psychology
+d254	epmc:clinical-psychology	clinical psychology|psychotherapy|cognitive behavioral therapy
+d255	epmc:developmental-psychology	developmental psychology|educational psychology|child development
+d256	epmc:experimental-psychology	experimental psychology|cognitive psychology|cognitive processing
+d257	epmc:general-psychology	general psychology|psychological science|psychological research
+d258	epmc:neuropsychology	neuropsychology|neuropsychological|psychophysiology
+d259	epmc:social-psychology	social psychology|social cognition|social behavior|social behaviour
+d265	epmc:demography	demography|population ageing|population aging|demographic transition
+d271	epmc:social-determinants-of-health	social determinants of health|medical sociology|health inequalities
+d272	epmc:human-factors	human factors|ergonomics|ergonomic
+d275	epmc:life-course	life course|lifespan development|life span development
+d279	epmc:safety-research	safety research|injury prevention|occupational safety|patient safety
+d392	epmc:medical-physics	medical physics|radiation dosimetry|radiation physics
+d399	epmc:biomolecules	biomolecules|biomolecular|biological macromolecules
+d400	epmc:cell-behavior	cell behavior|cell behaviour|cell migration|cell motility
+d401	epmc:genomics	genomics|genomic|genome sequencing
+d402	epmc:molecular-networks	molecular networks|gene regulatory networks|protein interaction networks
+d403	epmc:neurons-and-cognition	neurons and cognition|neural coding|neuronal activity|computational neuroscience
+d404	epmc:quantitative-biology	quantitative biology|computational biology
+d405	epmc:population-genetics	population genetics|population dynamics|evolutionary dynamics
+d406	epmc:biostatistics	biostatistics|statistical genetics|mathematical biology|biological modeling
+d407	epmc:subcellular-processes	subcellular processes|intracellular transport|organelle dynamics
+d408	epmc:tissue-biology	tissue biology|tissue engineering|organ development|organogenesis
