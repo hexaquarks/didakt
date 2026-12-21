@@ -37,7 +37,7 @@ impl Workspace {
             return None;
         }
 
-        self.graphics.borrow().visible_page_for(reader.position)
+        self.visible_pdf_page()
     }
 
     pub(super) fn poll_reading_progress(&mut self, now: Instant) {

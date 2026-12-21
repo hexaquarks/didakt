@@ -8,6 +8,7 @@ mod paper;
 mod paper_assistant;
 mod paper_source;
 mod pdf_cache;
+mod pdf_screen;
 mod project_storage;
 mod project_workspace;
 mod projects;

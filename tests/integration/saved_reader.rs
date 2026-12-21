@@ -591,7 +591,7 @@ fn saved_resume_and_actions_live_above_the_global_status_bar() {
 
     let resume = dashboard_label(&workspace, screen, "Resume p. 2");
     click(&mut workspace, screen, resume);
-    wait_for_screen(&mut workspace, "2 / 3");
+    wait_for_page(&mut workspace, "2 / 3");
 }
 
 #[test]
@@ -1265,14 +1265,14 @@ fn dashboard_reopens_the_saved_version_offline_with_page_and_scroll_position() {
 fn a_saved_refresh_reopens_at_the_other_sessions_latest_position() {
     let profile = TestProfile::new();
     let mut first = saved_dashboard(&profile, &["Atlas"]);
-    let id = profile.paper("Atlas", 1).id;
+    let id = TestProfile::paper_id(1);
     let library = Library::new(profile.library_dir());
 
     press(&mut first, KeyCode::Enter);
-    wait_for_screen(&mut first, PAGE_ONE);
+    wait_for_page(&mut first, PAGE_ONE);
     first.record_pdf_presentation();
     press(&mut first, KeyCode::Right);
-    wait_for_screen(&mut first, "2 / 3");
+    wait_for_page(&mut first, "2 / 3");
     first.record_pdf_presentation();
     press(&mut first, KeyCode::Esc);
     wait_for_screen(&mut first, "Resume p. 2");
@@ -1282,9 +1282,9 @@ fn a_saved_refresh_reopens_at_the_other_sessions_latest_position() {
     press(&mut second, KeyCode::Tab);
     wait_for_screen(&mut second, "Resume p. 2");
     press(&mut second, KeyCode::Enter);
-    wait_for_screen(&mut second, "2 / 3");
+    wait_for_page(&mut second, "2 / 3");
     press(&mut second, KeyCode::Right);
-    wait_for_screen(&mut second, "3 / 3");
+    wait_for_page(&mut second, "3 / 3");
     second.record_pdf_presentation();
     drop(second);
     let latest = library.load().unwrap().position(&id).unwrap();
@@ -1295,7 +1295,7 @@ fn a_saved_refresh_reopens_at_the_other_sessions_latest_position() {
     press(&mut first, KeyCode::Enter);
     wait_for_screen(&mut first, "Resume p. 3");
     press(&mut first, KeyCode::Enter);
-    wait_for_screen(&mut first, "3 / 3");
+    wait_for_page(&mut first, "3 / 3");
     assert_eq!(first.active_document().unwrap().2, latest);
 }
 
@@ -1303,7 +1303,7 @@ fn a_saved_refresh_reopens_at_the_other_sessions_latest_position() {
 fn refresh_and_resize_do_not_save_without_reader_movement() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
-    let id = profile.paper("Atlas", 1).id;
+    let id = TestProfile::paper_id(1);
     let library = Library::new(profile.library_dir());
     let wide = Rect::new(0, 0, 160, 44);
     let malformed = profile.library_dir().join("broken.json");
@@ -1317,14 +1317,10 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
     });
 
     press(&mut workspace, KeyCode::Enter);
-    wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains(PAGE_ONE)
-    });
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, PAGE_ONE);
     workspace.record_pdf_presentation();
     press(&mut workspace, KeyCode::Right);
-    wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("2 / 3")
-    });
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2 / 3");
     workspace.record_pdf_presentation();
 
     // Reopen from Saved once to wait for the local write's acknowledgement.
@@ -1333,9 +1329,7 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
         screen.contains("Resume p. 2")
     });
     press(&mut workspace, KeyCode::Enter);
-    wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("2 / 3")
-    });
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2 / 3");
     workspace.record_pdf_presentation();
 
     let latest = ReadingPosition {
@@ -2642,8 +2636,12 @@ impl TestProfile {
         profile
     }
 
+    fn paper_id(version: u32) -> PaperId {
+        PaperId::new("2501.01234", NonZeroU32::new(version).unwrap())
+    }
+
     fn paper(&self, title: &str, version: u32) -> Paper {
-        let id = PaperId::new("2501.01234", NonZeroU32::new(version).unwrap());
+        let id = Self::paper_id(version);
         fs::write(self.cache_dir().join(format!("{id}.pdf")), PDF).unwrap();
 
         Paper {
@@ -2688,6 +2686,11 @@ fn render_at(workspace: &Workspace, width: u16, height: u16) -> String {
         .to_string()
         .replace('', "☑")
         .replace('', "☐")
+}
+
+#[track_caller]
+fn wait_for_page(workspace: &mut Workspace, expected: &str) {
+    super::pdf_screen::wait_for_page(workspace, SCREEN_WIDTH, SCREEN_HEIGHT, expected);
 }
 
 fn wait_for_screen(workspace: &mut Workspace, expected: &str) {
