@@ -492,15 +492,16 @@ impl Workspace {
 
     // A keystroke or paste may reach the editor before the release event.
     // Commit the click first, unless the pointer has started a selection.
-    fn finish_chat_press(&mut self) {
+    fn finish_chat_press(&mut self) -> bool {
         let Some(point) = self.assistant.pressed_chat_text() else {
-            return;
+            return false;
         };
 
         let layout = self.workspace_layout(self.screen.get());
         let area = layout.content_pane(layout.chat);
         let inner = view::chat_pane_content(self, area);
         self.assistant.place_draft_caret(inner, point);
+        true
     }
 
     fn handle_right_pane_key(&mut self, key: KeyEvent) -> bool {
@@ -853,9 +854,11 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Drag(MouseButton::Left) {
             self.assistant.clear_citation_focus();
         }
+
+        let mut released_chat_press = false;
         if self.paper_side_has_focus() && !self.notes.visible && self.screen.get() == screen {
             if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
-                self.finish_chat_press();
+                released_chat_press = self.finish_chat_press();
             }
 
             let action = self.assistant.drag_chat_text(mouse.kind, point);
@@ -874,7 +877,9 @@ impl Workspace {
             return true;
         }
 
-        self.handle_pdf_drag(mouse) || self.handle_workspace_mouse(mouse, &layout)
+        released_chat_press
+            || self.handle_pdf_drag(mouse)
+            || self.handle_workspace_mouse(mouse, &layout)
     }
 
     fn handle_compact_tree_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {

@@ -1514,7 +1514,13 @@ fn selecting_a_full_draft_row_keeps_it_still_until_click_release() {
     draw(&workspace, COLUMNS, ROWS);
     assert!(workspace.handle_mouse(down, screen.area));
     draw(&workspace, COLUMNS, ROWS);
-    workspace.handle_mouse(up, screen.area);
+    assert!(workspace.handle_mouse(up, screen.area));
+
+    let mut terminal = Terminal::new(TestBackend::new(COLUMNS, ROWS)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let caret = terminal.get_cursor_position().unwrap();
+    assert_eq!((caret.x, caret.y), (column, initial_row));
+
     press(&mut workspace, KeyCode::Char('z'));
     assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("zλ"));
 }
