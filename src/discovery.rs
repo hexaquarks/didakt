@@ -7,6 +7,7 @@ use std::io;
 
 use crate::{arxiv, openalex, paper::Paper, pdf::PdfCache};
 
+pub use crate::openalex::inbox::ArrivalFilter;
 pub use crate::openalex::{ArrivalBatch, ArrivalCompletion, ArrivalRequest, OpenAlexQuota};
 pub(crate) use query::MAX_RESULTS;
 pub use query::{Feed, PublicationWindow, Query};
@@ -15,19 +16,20 @@ pub use query::{Feed, PublicationWindow, Query};
 pub enum Provider {
     Arxiv,
     OpenAlex,
+    EuropePmc,
 }
 
 impl Provider {
     pub fn supports(self, feed: Feed) -> bool {
         match feed {
             Feed::Recent | Feed::BestMatch => true,
-            Feed::MostCited => self == Self::OpenAlex,
+            Feed::MostCited => self != Self::Arxiv,
             Feed::Hot | Feed::Popular => self == Self::Arxiv,
         }
     }
 
     pub(crate) fn verifies_pdfs(self) -> bool {
-        self == Self::OpenAlex
+        self != Self::Arxiv
     }
 }
 
@@ -44,6 +46,7 @@ pub enum OpenAlexFilter {
 pub enum Route {
     Arxiv(Option<&'static str>),
     OpenAlex(Option<OpenAlexFilter>),
+    EuropePmc(Option<&'static str>),
 }
 
 impl Route {
@@ -55,6 +58,7 @@ impl Route {
         match self {
             Self::Arxiv(_) => Provider::Arxiv,
             Self::OpenAlex(_) => Provider::OpenAlex,
+            Self::EuropePmc(_) => Provider::EuropePmc,
         }
     }
 }
@@ -139,14 +143,15 @@ impl Client {
     }
 
     pub(crate) fn set_sources(&self, sources: Sources) {
-        self.sources.set(sources);
+        let previous = self.sources.replace(sources);
         self.arxiv.set_enabled(sources.allows(Provider::Arxiv));
 
-        if !sources.allows(Provider::OpenAlex)
+        if [Provider::OpenAlex, Provider::EuropePmc]
+            .into_iter()
+            .any(|source| previous.allows(source) && !sources.allows(source))
             && let Some(client) = &self.openalex
         {
-            client.cancel();
-            client.cancel_arrivals();
+            client.cancel_disabled(sources);
         }
     }
 
@@ -156,13 +161,18 @@ impl Client {
     }
 
     pub fn submit_arrivals(&self, request: ArrivalRequest) -> Result<(), DiscoveryError> {
-        if !self.sources.get().allows(Provider::OpenAlex) {
-            return Err("OpenAlex is disabled".into());
+        if !self.sources.get().allows(request.filter.provider()) {
+            let message = match request.filter.provider() {
+                Provider::OpenAlex => "OpenAlex is disabled",
+                Provider::EuropePmc => "Europe PMC is disabled",
+                Provider::Arxiv => "arXiv is disabled",
+            };
+            return Err(message.into());
         }
 
         self.openalex
             .as_ref()
-            .ok_or("OpenAlex requires a PDF cache")?
+            .ok_or("Discovery requires a PDF cache")?
             .submit_arrivals(request)
     }
 
@@ -200,7 +210,7 @@ impl Client {
             });
         }
 
-        if provider == Some(Provider::OpenAlex) {
+        if provider.is_some_and(Provider::verifies_pdfs) {
             // Cancel queued work without waiting for the legacy API rate limit.
             let _ = self.arxiv.submit(Request {
                 generation,
@@ -211,7 +221,7 @@ impl Client {
                 return Err(Completion {
                     generation,
                     result: Err(DiscoveryError::Unavailable(
-                        "OpenAlex requires a PDF cache".into(),
+                        "Discovery requires a PDF cache".into(),
                     )),
                 });
             };

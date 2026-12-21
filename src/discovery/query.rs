@@ -115,8 +115,10 @@ impl Query {
             window
         };
 
-        if matches!(route, Route::Arxiv(None) | Route::OpenAlex(None))
-            && terms.is_empty()
+        if matches!(
+            route,
+            Route::Arxiv(None) | Route::OpenAlex(None) | Route::EuropePmc(None)
+        ) && terms.is_empty()
             && feed == Feed::Recent
             && window == PublicationWindow::Any
         {

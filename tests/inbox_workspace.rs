@@ -1661,7 +1661,9 @@ fn importing_stars_waits_for_refresh_and_excludes_hidden_domains_and_topics() {
     let arrival = workspace.take_arrival_request().unwrap();
     assert_eq!(
         arrival.filter,
-        didakt::discovery::OpenAlexFilter::Subfield("1110")
+        didakt::discovery::ArrivalFilter::OpenAlex(didakt::discovery::OpenAlexFilter::Subfield(
+            "1110"
+        ))
     );
     assert!(workspace.take_arrival_request().is_none());
 }

@@ -313,7 +313,7 @@ fn rapid_switches_reject_late_results_and_restore_only_matching_pages() {
     assert!(browse.selected_paper().is_none());
     assert!(matches!(browse.results, Results::Loading));
 
-    browse.set_sources(Sources::Both);
+    browse.set_sources(Sources::All);
     assert_eq!(browse.selected_paper(), Some(&selected));
     assert!(!browse.finish(outage(alternate.generation)));
 
@@ -350,7 +350,7 @@ fn global_search_preserves_keywords_and_clears_unsupported_ranking() {
     browse.restore(origin);
     let restored = browse.take_update().unwrap().query.unwrap();
     assert_eq!(restored.route(), Route::Arxiv(None));
-    browse.set_sources(Sources::Both);
+    browse.set_sources(Sources::All);
     let enabled = browse.take_update().unwrap().query.unwrap();
     assert_eq!(enabled.route(), Route::global());
 }
@@ -367,7 +367,7 @@ fn unavailable_subject_stays_scoped_until_its_source_returns() {
     assert!(matches!(browse.results, Results::Idle));
     assert!(!browse.finish(outage(first.generation)));
 
-    browse.set_sources(Sources::Both);
+    browse.set_sources(Sources::All);
     let restored = browse.take_update().unwrap();
     assert_eq!(restored.query, first.query);
 }

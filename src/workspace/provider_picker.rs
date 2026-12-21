@@ -11,15 +11,21 @@ use ratatui::{
 use super::{Workspace, terminal_icons, view};
 use crate::{discovery::Sources, theme};
 
-const HEIGHT: u16 = 8;
-const OPTIONS: [Sources; 3] = [Sources::Both, Sources::Arxiv, Sources::OpenAlex];
+const HEIGHT: u16 = 9;
+const OPTIONS: [Sources; 4] = [
+    Sources::All,
+    Sources::Arxiv,
+    Sources::OpenAlex,
+    Sources::EuropePmc,
+];
 
 fn label(choice: Sources) -> &'static str {
     match choice {
-        Sources::Both => "All providers",
+        Sources::All => "All providers",
         Sources::Arxiv => "arXiv",
         Sources::OpenAlex => "OpenAlex",
-        Sources::Unavailable => "Unavailable",
+        Sources::EuropePmc => "Europe PMC",
+        _ => "Unavailable",
     }
 }
 
@@ -33,7 +39,7 @@ pub(super) fn button(choice: Sources, available: u16) -> Line<'static> {
 }
 
 pub(super) fn compact_button(choice: Sources) -> Line<'static> {
-    let compact = if choice == Sources::Both {
+    let compact = if choice == Sources::All {
         "All"
     } else {
         label(choice)
@@ -58,7 +64,7 @@ pub(super) struct Picker {
 
 struct Dialog {
     area: Rect,
-    options: [Rect; 3],
+    options: [Rect; 4],
     rule: Rect,
     footer: Rect,
 }
@@ -71,8 +77,9 @@ impl Dialog {
         );
         let content = view::dialog_content(area);
         let [list, rule, footer] = view::shortcut_rows(content, 1, OPTIONS.len() as u16);
-        let [_, first, second, third] = Layout::vertical([
+        let [_, first, second, third, fourth] = Layout::vertical([
             Constraint::Fill(1),
+            Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
@@ -81,7 +88,7 @@ impl Dialog {
 
         Self {
             area,
-            options: [first, second, third],
+            options: [first, second, third, fourth],
             rule,
             footer,
         }
@@ -125,7 +132,7 @@ impl Picker {
         self.focus = remaining
             .chain(choices)
             .find(|&choice| self.available(choice))
-            .unwrap_or(Sources::Both);
+            .unwrap_or(Sources::All);
     }
 
     fn handle(&mut self, event: Event, screen: Rect) -> Option<Control> {
@@ -211,7 +218,7 @@ impl Workspace {
         };
 
         let focus = if choice.intersect(settings.sources) == Sources::Unavailable {
-            Sources::Both
+            Sources::All
         } else {
             choice
         };
@@ -233,7 +240,7 @@ impl Workspace {
             Some(Control::Choice(choice)) if picker.available(choice) => {
                 picker.focus = choice;
                 picker.choice = if picker.choice == choice {
-                    Sources::Both
+                    Sources::All
                 } else {
                     choice
                 };

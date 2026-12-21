@@ -12,6 +12,11 @@ pub enum PaperId {
         arxiv_id: String,
         version: NonZeroU32,
     },
+    EuropePmc {
+        pmcid: String,
+        version: NonZeroU32,
+        pdf_digest: String,
+    },
     OpenAlex {
         openalex_id: String,
         pdf_digest: String,
@@ -45,9 +50,43 @@ impl PaperId {
         })
     }
 
+    pub(crate) fn europe_pmc(pmcid: &str, version: NonZeroU32, digest: &str) -> Option<Self> {
+        let number = pmcid
+            .strip_prefix("PMC")?
+            .parse::<std::num::NonZeroU64>()
+            .ok()?;
+        let hash = blake3::Hash::from_hex(digest).ok()?;
+        if format!("PMC{number}") != pmcid || hash.to_hex().as_str() != digest {
+            return None;
+        }
+
+        Some(Self::EuropePmc {
+            pmcid: pmcid.to_owned(),
+            version,
+            pdf_digest: digest.to_owned(),
+        })
+    }
+
+    pub(crate) fn archive_url(&self) -> Option<String> {
+        let Self::EuropePmc {
+            pmcid,
+            version,
+            pdf_digest,
+        } = self
+        else {
+            return None;
+        };
+        Self::europe_pmc(pmcid, *version, pdf_digest)?;
+        let edition = format!("{pmcid}.{version}");
+        Some(format!(
+            "https://pmc-oa-opendata.s3.amazonaws.com/{edition}/{edition}.pdf"
+        ))
+    }
+
     pub fn work_id(&self) -> &str {
         match self {
             Self::Arxiv { arxiv_id, .. } => arxiv_id,
+            Self::EuropePmc { pmcid, .. } => pmcid,
             Self::OpenAlex { openalex_id, .. } => openalex_id,
         }
     }
@@ -55,13 +94,14 @@ impl PaperId {
     pub fn version(&self) -> Option<NonZeroU32> {
         match self {
             Self::Arxiv { version, .. } => Some(*version),
-            Self::OpenAlex { .. } => None,
+            Self::OpenAlex { .. } | Self::EuropePmc { .. } => None,
         }
     }
 
     pub(crate) fn label(&self) -> String {
         match self {
             Self::Arxiv { .. } => format!("arXiv {self}"),
+            Self::EuropePmc { .. } => format!("Europe PMC {self}"),
             Self::OpenAlex { .. } => format!("OpenAlex {self}"),
         }
     }
@@ -69,7 +109,7 @@ impl PaperId {
     pub(crate) fn fallback_url(&self) -> String {
         match self {
             Self::Arxiv { .. } => format!("https://arxiv.org{}", self.pdf_path()),
-            Self::OpenAlex { .. } => String::new(),
+            Self::OpenAlex { .. } | Self::EuropePmc { .. } => String::new(),
         }
     }
 
@@ -109,6 +149,13 @@ impl fmt::Display for PaperId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Arxiv { arxiv_id, version } => write!(formatter, "{arxiv_id}v{version}"),
+            Self::EuropePmc {
+                pmcid,
+                version,
+                pdf_digest,
+            } => {
+                write!(formatter, "{pmcid}.{version}@{pdf_digest:.8}")
+            }
             Self::OpenAlex {
                 openalex_id,
                 pdf_digest,
@@ -133,7 +180,7 @@ pub struct Paper {
 
 impl Paper {
     pub(crate) fn with_exact_pdf_url(mut self) -> Self {
-        if matches!(self.id, PaperId::OpenAlex { .. }) {
+        if !matches!(self.id, PaperId::Arxiv { .. }) {
             return self;
         }
 

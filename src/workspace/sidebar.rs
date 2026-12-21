@@ -794,7 +794,7 @@ impl Entry {
                 [branch.title_line(width, "Notebook", None), Line::default()]
             }
             Self::Leaf(Destination::Followed(code)) => {
-                let (subtitle, label) = subscription_details(code);
+                let (subtitle, label) = subscription_details(code, favorites);
                 let code_style = secondary.fg(theme::ACCENT);
                 TreeBranch::sibling(favorites.last() == Some(&code))
                     .lines(width, &label, &subtitle, 0, code_style)

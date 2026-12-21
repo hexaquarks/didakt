@@ -91,7 +91,7 @@ pub(super) fn days(
         .chunk_by(|(_, left), (_, right)| left.feed_date() == right.feed_date())
         .map(|events| Day {
             date: events[0].1.feed_date(),
-            external: events.iter().any(|(_, event)| event.openalex()),
+            external: events.iter().any(|(_, event)| event.verified_external()),
             papers: events
                 .iter()
                 .map(|(id, _)| EventId::NewPaper((*id).clone()))
@@ -293,7 +293,7 @@ fn matching_subject<'a>(
 }
 
 fn display_subject<'a>(state: &InboxState, event: &'a InboxEvent) -> Option<&'a str> {
-    if matches!(event.paper.id, crate::paper::PaperId::OpenAlex { .. }) {
+    if event.verified_external() {
         return event
             .subjects
             .iter()

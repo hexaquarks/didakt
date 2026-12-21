@@ -5,7 +5,7 @@ use time::{Date, Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    discovery::{ArrivalBatch, ArrivalRequest, OpenAlexFilter, Route},
+    discovery::{ArrivalBatch, ArrivalFilter, ArrivalRequest, Route},
     openalex::inbox::{HISTORY_DAYS, PAGE_SIZE},
     paper::PaperId,
     taxonomy::subscription_route,
@@ -46,7 +46,7 @@ pub(super) struct Check {
     pub subject: String,
     pub requested_more: bool,
     pub continuation: bool,
-    filter: OpenAlexFilter,
+    filter: ArrivalFilter,
     follow_id: Uuid,
     checkpoint: Option<OffsetDateTime>,
     previous: Option<Cursor>,
@@ -58,8 +58,10 @@ pub(super) struct Check {
 
 impl Check {
     pub fn new(state: &InboxState, subject: &str, at: OffsetDateTime, more: bool) -> Option<Self> {
-        let Route::OpenAlex(Some(filter)) = subscription_route(subject)? else {
-            return None;
+        let filter = match subscription_route(subject)? {
+            Route::OpenAlex(Some(filter)) => ArrivalFilter::OpenAlex(filter),
+            Route::EuropePmc(Some(key)) => ArrivalFilter::EuropePmc(key),
+            _ => return None,
         };
         let follow = state.follows.get(subject)?;
         let checkpoint = follow.checkpoint;
@@ -139,7 +141,7 @@ impl Check {
         let known = state
             .events
             .values()
-            .filter(|event| event.openalex())
+            .filter(|event| event.verified_external())
             .map(|event| event.paper.id.work_id().to_owned())
             .chain(state.retired_works.iter().cloned())
             .collect();
@@ -324,14 +326,17 @@ impl super::Follow {
 }
 
 impl InboxEvent {
-    pub(super) fn openalex(&self) -> bool {
-        matches!(self.paper.id, PaperId::OpenAlex { .. })
+    pub(super) fn verified_external(&self) -> bool {
+        matches!(
+            self.paper.id,
+            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }
+        )
     }
 }
 
 impl InboxState {
     pub(super) fn visible_at(&self, event: &InboxEvent, today: Date) -> bool {
-        if !event.openalex() {
+        if !event.verified_external() {
             return self.sources.allows(crate::discovery::Provider::Arxiv);
         }
 
@@ -445,7 +450,7 @@ impl InboxState {
         let mut arrivals: Vec<_> = self
             .events
             .iter()
-            .filter(|(_, event)| event.openalex())
+            .filter(|(_, event)| event.verified_external())
             .map(|(key, event)| (event.observed_at, key.clone()))
             .collect();
         if arrivals.len() <= MAX_ARRIVALS {
@@ -546,6 +551,38 @@ mod tests {
     fn restart(state: &InboxState) -> InboxState {
         let json = serde_json::to_vec(state).unwrap();
         serde_json::from_slice(&json).unwrap()
+    }
+
+    #[test]
+    fn europe_pmc_unread_state_belongs_to_its_own_star() {
+        let subject = "epmc:cardiology";
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        state.follow(subject, now);
+        let check = Check::new(&state, subject, now, false).unwrap();
+        assert_eq!(
+            check.request(1, &state).filter,
+            ArrivalFilter::EuropePmc(subject)
+        );
+
+        let mut article = paper(1, now.date());
+        article.id = PaperId::europe_pmc(
+            "PMC42",
+            std::num::NonZeroU32::MIN,
+            &blake3::hash(b"article").to_string(),
+        )
+        .unwrap();
+        let batch = ArrivalBatch {
+            papers: vec![article.clone(), article],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(batch), now);
+        state.acknowledge_arrivals(now, Sources::ArxivOpenAlex);
+        let mut state = restart(&state);
+        assert_eq!(state.unseen_edition_count(), 1);
+
+        state.acknowledge_arrivals(now, Sources::EuropePmc);
+        assert_eq!(restart(&state).unseen_edition_count(), 0);
     }
 
     #[test]

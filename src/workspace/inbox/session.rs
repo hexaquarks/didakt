@@ -171,7 +171,7 @@ impl Follow {
             && self.checkpoint.is_some_and(|last| last.date() < at.date())
             && matches!(
                 crate::taxonomy::subscription_route(subject),
-                Some(crate::discovery::Route::OpenAlex(_))
+                Some(crate::discovery::Route::OpenAlex(_) | crate::discovery::Route::EuropePmc(_))
             )
     }
 }
@@ -474,19 +474,15 @@ impl Inbox {
     }
 
     pub(in crate::workspace) fn filter_providers(&mut self, sources: Sources, choice: Sources) {
-        self.explicit_provider = choice != Sources::Both;
+        self.explicit_provider = choice != Sources::All;
         self.set_sources(sources);
     }
 
     fn set_sources(&mut self, sources: Sources) {
         // Disabling a provider can narrow a pending visit. Only a new visit can expand it.
         if let Some(visited) = self.acknowledge_after_load {
-            self.acknowledge_after_load = match (visited, sources) {
-                (Sources::Both, _) => Some(sources),
-                (_, Sources::Both) => Some(visited),
-                _ if visited == sources => Some(visited),
-                _ => None,
-            };
+            let common = visited.intersect(sources);
+            self.acknowledge_after_load = (common != Sources::Unavailable).then_some(common);
         }
 
         let mut state = std::mem::take(&mut self.state);
@@ -561,9 +557,9 @@ impl Inbox {
                 self.problems.remove(subject);
             }
             if follow.failed_at.is_some() {
-                self.problems.entry(subject.clone()).or_insert_with(|| {
-                    RefreshStatus::Failed("Previous OpenAlex check failed".into())
-                });
+                self.problems
+                    .entry(subject.clone())
+                    .or_insert_with(|| RefreshStatus::Failed("Previous paper check failed".into()));
             }
         }
 
@@ -937,6 +933,10 @@ impl Inbox {
             ));
         }
 
+        let has_external = follows.clone().any(|(subject, _)| {
+            crate::taxonomy::subscription_route(subject)
+                .is_some_and(|route| route.provider().verifies_pdfs())
+        });
         let has_openalex = follows.clone().any(|(subject, _)| {
             matches!(
                 crate::taxonomy::subscription_route(subject),
@@ -1005,7 +1005,7 @@ impl Inbox {
             None
         };
 
-        if has_openalex && let Some(coverage) = self.view.coverage(&self.state) {
+        if has_external && let Some(coverage) = self.view.coverage(&self.state) {
             last_success = Some(coverage.into());
         }
         let quota_paused = quota_warning.is_some();
@@ -1046,7 +1046,11 @@ impl Drop for Inbox {
         let Some(id) = self.view.selected() else {
             return;
         };
-        if let Some(event) = self.state.event(id).filter(|event| event.openalex()) {
+        if let Some(event) = self
+            .state
+            .event(id)
+            .filter(|event| event.verified_external())
+        {
             let key = event.paper.id.work_id();
             if self.state.selected_work.as_deref() != Some(key) {
                 self.submit_edit(Edit::Remember(key.to_owned()));
@@ -1270,11 +1274,11 @@ mod tests {
         assert_eq!(inbox.acknowledge_after_load, Some(Sources::Arxiv));
 
         inbox.set_sources(Sources::OpenAlex);
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         assert_eq!(inbox.acknowledge_after_load, None);
 
         inbox.acknowledge_visible_arrivals();
-        assert_eq!(inbox.acknowledge_after_load, Some(Sources::Both));
+        assert_eq!(inbox.acknowledge_after_load, Some(Sources::All));
     }
 
     #[test]
@@ -1384,7 +1388,7 @@ mod tests {
         });
         assert!(inbox.arrivals.running().next().is_none());
 
-        inbox.filter_providers(Sources::Both, Sources::Both);
+        inbox.filter_providers(Sources::All, Sources::All);
         assert_eq!(inbox.view.subjects, saved);
     }
 
@@ -1406,7 +1410,7 @@ mod tests {
             let expected = mixed.then(|| BTreeSet::from(["cs.AI".to_owned()]));
             assert_eq!(inbox.view.subjects, expected);
 
-            inbox.set_sources(Sources::Both);
+            inbox.set_sources(Sources::All);
             assert_eq!(inbox.view.subjects, Some(selected));
         }
     }
@@ -1430,7 +1434,7 @@ mod tests {
         inbox.refresh_pending.push_back(scope);
 
         // Re-enable OpenAlex while the worker is reading the subscriptions.
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         inbox.apply_reply(Reply::Refreshed {
             at,
             data: Ok((state, BTreeSet::new())),
@@ -1524,7 +1528,7 @@ mod tests {
         let scope = inbox.manual_refresh();
         inbox.refresh_pending.push_back(scope);
 
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         inbox.apply_reply(Reply::Loaded(Ok(loaded)));
         inbox.apply_reply(Reply::Refreshed {
             at,
@@ -1561,7 +1565,7 @@ mod tests {
         assert!(inbox.arrivals.running().next().is_none());
         assert!(inbox.view.subjects.is_none());
 
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         assert_eq!(inbox.view.subjects, selection);
     }
 
@@ -1579,14 +1583,19 @@ mod tests {
         inbox.set_sources(Sources::Arxiv);
         assert!(inbox.arrivals.saving.is_none());
 
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         inbox.queue_refresh(at, Refresh::Automatic);
         assert!(inbox.arrivals.take(&inbox.state).is_none());
 
         let saved = serde_json::from_slice(&snapshot).unwrap();
         inbox.apply_reply(Reply::Arrivals(Ok((saved, RefreshStatus::Complete))));
         let fresh = inbox.arrivals.take(&inbox.state).unwrap();
-        assert_eq!(fresh.filter, crate::discovery::OpenAlexFilter::Field("17"));
+        assert_eq!(
+            fresh.filter,
+            crate::discovery::ArrivalFilter::OpenAlex(crate::discovery::OpenAlexFilter::Field(
+                "17"
+            ))
+        );
     }
 
     #[test]

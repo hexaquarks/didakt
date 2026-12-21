@@ -8,7 +8,12 @@ use crate::catalog::Catalog;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Sources {
     #[default]
-    Both,
+    All,
+    #[serde(rename = "both")]
+    ArxivOpenAlex,
+    ArxivEuropePmc,
+    OpenAlexEuropePmc,
+    EuropePmc,
     Arxiv,
     OpenAlex,
     // A saved explicit choice can be paused by Settings, but never saved as empty.
@@ -17,36 +22,50 @@ pub(crate) enum Sources {
 }
 
 impl Sources {
-    pub(crate) fn intersect(self, enabled: Self) -> Self {
-        match self {
-            Self::Both => enabled,
-            Self::Arxiv if enabled.allows(Provider::Arxiv) => self,
-            Self::OpenAlex if enabled.allows(Provider::OpenAlex) => self,
-            _ => Self::Unavailable,
+    fn select(includes: impl Fn(Provider) -> bool) -> Self {
+        match (
+            includes(Provider::Arxiv),
+            includes(Provider::OpenAlex),
+            includes(Provider::EuropePmc),
+        ) {
+            (true, true, true) => Self::All,
+            (true, true, false) => Self::ArxivOpenAlex,
+            (true, false, true) => Self::ArxivEuropePmc,
+            (false, true, true) => Self::OpenAlexEuropePmc,
+            (true, false, false) => Self::Arxiv,
+            (false, true, false) => Self::OpenAlex,
+            (false, false, true) => Self::EuropePmc,
+            (false, false, false) => Self::Unavailable,
         }
+    }
+
+    pub(crate) fn intersect(self, enabled: Self) -> Self {
+        Self::select(|provider| self.allows(provider) && enabled.allows(provider))
     }
 
     pub(crate) fn allows(self, provider: Provider) -> bool {
         match self {
-            Self::Both => true,
+            Self::All => true,
             Self::Unavailable => false,
             Self::Arxiv => provider == Provider::Arxiv,
             Self::OpenAlex => provider == Provider::OpenAlex,
+            Self::EuropePmc => provider == Provider::EuropePmc,
+            Self::ArxivOpenAlex => provider != Provider::EuropePmc,
+            Self::ArxivEuropePmc => provider != Provider::OpenAlex,
+            Self::OpenAlexEuropePmc => provider != Provider::Arxiv,
         }
     }
 
     pub(crate) fn toggle(self, provider: Provider) -> Option<Self> {
-        match (self, provider) {
-            (Self::Both, Provider::Arxiv) => Some(Self::OpenAlex),
-            (Self::Both, Provider::OpenAlex) => Some(Self::Arxiv),
-            _ if !self.allows(provider) => Some(Self::Both),
-            _ => None,
-        }
+        let updated = Self::select(|source| self.allows(source) != (source == provider));
+        (updated != Self::Unavailable).then_some(updated)
     }
 
     pub(crate) fn global(self) -> Route {
         if self.allows(Provider::OpenAlex) {
             Route::global()
+        } else if self == Self::EuropePmc {
+            Route::EuropePmc(None)
         } else {
             Route::Arxiv(None)
         }
@@ -57,7 +76,21 @@ impl Sources {
             return Some(route);
         }
 
-        self.alternate(route, Feed::Recent)
+        if let Some(alternate) = self.alternate(route, Feed::Recent) {
+            return Some(alternate);
+        }
+
+        if self.allows(Provider::EuropePmc)
+            && let Some(key) = Catalog::bundled().by_route(route)?.europe_pmc
+            && !matches!(
+                route,
+                Route::OpenAlex(Some(super::OpenAlexFilter::Topic(_)))
+            )
+        {
+            return Some(Route::EuropePmc(Some(key)));
+        }
+
+        None
     }
 
     pub(crate) fn alternate(self, route: Route, feed: Feed) -> Option<Route> {

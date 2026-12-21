@@ -187,6 +187,11 @@ impl Workspace {
         let pane_sizes = workspace_state::load(&sizes_path);
         let settings_path = EditorSettings::path(&library_dir);
         let editor_settings: EditorSettings = workspace_state::load(&settings_path);
+        cache.europe.set_enabled(
+            editor_settings
+                .sources
+                .allows(crate::discovery::Provider::EuropePmc),
+        );
         discovery.set_sources(editor_settings.browse_sources());
 
         let mut notebook = notebook::Notebook::in_profile(library_dir.clone());

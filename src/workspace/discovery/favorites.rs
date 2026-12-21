@@ -68,7 +68,7 @@ fn followed_codes(membership: &Membership) -> impl Iterator<Item = &'static str>
         .iter()
         .filter(|node| node.kind == Kind::Subject)
         .map(|node| node.code)
-        .chain(BrowseTree::bundled().openalex_subscriptions())
+        .chain(BrowseTree::bundled().external_subscriptions())
         .filter(|key| membership.contains_key(*key))
 }
 

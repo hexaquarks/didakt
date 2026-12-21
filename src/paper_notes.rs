@@ -202,10 +202,7 @@ fn filename(id: &PaperId) -> io::Result<String> {
 
 fn edition(name: &str) -> Option<PaperId> {
     let stem = name.strip_suffix(SUFFIX)?;
-    if let Some(edition) = stem.strip_prefix("openalex-")
-        && let Some((work, digest)) = edition.split_once('-')
-        && let Some(id) = PaperId::openalex(work, digest)
-    {
+    if let Some(id) = paper_files::external_edition(stem) {
         return Some(id);
     }
 
@@ -270,4 +267,21 @@ fn publish(staged: NamedTempFile, path: &Path) -> io::Result<()> {
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error.error),
     }
+}
+
+#[test]
+fn europe_pmc_notes_recover_each_copy_without_a_bookmark() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut expected = Vec::new();
+    for text in ["original", "replacement"] {
+        let digest = blake3::hash(text.as_bytes()).to_string();
+        let id = PaperId::europe_pmc("PMC42", std::num::NonZeroU32::MIN, &digest).unwrap();
+        let path = directory.path().join(filename(&id).unwrap());
+        fs::write(&path, text).unwrap();
+        expected.push((id, path));
+    }
+
+    let found = editions(directory.path()).unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(expected.iter().all(|entry| found.contains(entry)));
 }

@@ -16,7 +16,7 @@ impl PdfCache {
     }
 
     pub(super) fn inbox_pdf(&self, id: &PaperId) -> io::Result<Option<PathBuf>> {
-        if !matches!(id, PaperId::OpenAlex { .. }) {
+        if !matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
             return Ok(None);
         }
 
@@ -48,13 +48,7 @@ impl PdfCache {
             let Some(name) = name.to_str().and_then(|name| name.strip_suffix(".pdf")) else {
                 continue;
             };
-            let Some((work, digest)) = name
-                .strip_prefix("openalex-")
-                .and_then(|stem| stem.split_once('-'))
-            else {
-                continue;
-            };
-            if PaperId::openalex(work, digest).is_none() {
+            if paper_files::external_edition(name).is_none() {
                 continue;
             }
 

@@ -16,7 +16,7 @@ mod external;
 mod inbox;
 mod preview;
 pub(crate) mod search;
-pub(crate) use external::{check_edition, external_url};
+pub(crate) use external::{ArchiveRestriction, check_edition, external_url};
 pub(crate) use preview::PreviewPdf;
 
 const PDF_USER_AGENT: &str = concat!("Didakt/", env!("CARGO_PKG_VERSION"));
@@ -26,6 +26,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 pub struct PdfCache {
     directory: PathBuf,
     previews: preview::StagedPreviews,
+    pub(crate) europe: Arc<crate::openalex::EuropeAccess>,
 }
 
 impl PdfCache {
@@ -33,6 +34,7 @@ impl PdfCache {
         Self {
             directory,
             previews: preview::StagedPreviews::default(),
+            europe: Arc::default(),
         }
     }
 
@@ -129,11 +131,11 @@ impl PdfCache {
         id: &PaperId,
         url: &str,
     ) -> io::Result<(NamedTempFile, Vec<PageDimensions>)> {
-        if matches!(id, PaperId::OpenAlex { .. }) {
+        if matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            let transfer = runtime.block_on(self.stage_external(url));
+            let transfer = runtime.block_on(self.stage_edition(id, url));
             runtime.shutdown_background();
 
             let staged = transfer?;

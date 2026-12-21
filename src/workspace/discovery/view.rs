@@ -552,7 +552,29 @@ fn subject_label(
     }
 
     let native = tree.available_route_for_filter(row, filter);
-    (node.display_scope_code(native), node.scope_name(native))
+    let also_shown = |key: &str| {
+        row.favorite.is_some()
+            && tree.follows(key)
+            && node
+                .native_route(key)
+                .is_some_and(|route| tree.sources.allows(route.provider()))
+    };
+
+    // Fields normally show just their name. Use the same codes as Following
+    // when two saved routes would otherwise have identical labels.
+    if node.field() {
+        let routes = node.subscription_keys().filter(|key| also_shown(key));
+        let shared = row.favorite.is_some()
+            && node.native_route(filter.trim()).is_none()
+            && routes.count() > 1;
+
+        if !shared {
+            return (Cow::Borrowed(""), node.name);
+        }
+    }
+
+    let code = node.display_scope_code(native, also_shown);
+    (code, node.scope_name(native))
 }
 
 // Measure before scrolling clips the list. Favorites are one flat group, even
@@ -567,16 +589,15 @@ fn sibling_columns(
 
     for &row in visible {
         let index = row.index;
-        let node = tree.node(index);
-        if node.field() {
+        let (code, name) = subject_label(tree, row, filter);
+        if code.is_empty() {
             if tree.list == CategoryList::Favorites {
-                let width = SubjectColumns::longest_word_width(node.name);
+                let width = SubjectColumns::longest_word_width(name);
                 longest_field_word = longest_field_word.max(width);
             }
             continue;
         }
 
-        let (code, name) = subject_label(tree, row, filter);
         let columns = SubjectColumns::measure(Span::raw(code).width(), name);
         groups
             .entry(column_group(tree, index))
@@ -741,6 +762,7 @@ fn tree_item(
     prefix.push_span(" ");
 
     let (code, name) = subject_label(tree, row, filter);
+    let has_code = !code.is_empty();
     let mut max_rows = usize::from(area.height).min(MAX_TREE_ITEM_ROWS);
     let mut lines = Vec::new();
     if let Some(columns) = siblings {
@@ -757,18 +779,13 @@ fn tree_item(
         let inline_width = available.saturating_sub(code_columns);
         let fits_inline = inline_width >= longest_word;
 
-        // A field has no code, but its name still shares the Favorites column.
-        let code = if node.field() {
-            Span::default()
-        } else {
-            Span::styled(code, code_style)
-        };
+        let code = Span::styled(code, code_style);
         let code_width = code.width();
 
         if inline_width >= MIN_SUBJECT_NAME_COLUMNS && (max_rows == 1 || fits_inline) {
             prefix.spans.push(code);
             prefix.push_span(" ".repeat(code_columns - code_width));
-        } else if !node.field() && available >= code_width && max_rows > 1 {
+        } else if has_code && available >= code_width && max_rows > 1 {
             // Keep long codes intact and give the name the full remaining width.
             let name_indent = prefix.width();
             prefix.spans.push(code);
@@ -778,7 +795,7 @@ fn tree_item(
         }
     }
 
-    if tree.list == CategoryList::Favorites && !node.field() {
+    if tree.list == CategoryList::Favorites && has_code {
         max_rows = max_rows.min(MAX_FAVORITE_NAME_ROWS);
     }
 
@@ -2399,7 +2416,7 @@ mod tests {
         assert_eq!(enabled.len(), 1);
         assert!(is_current_subject(&browse, enabled[0]));
 
-        browse.set_sources(Sources::Both);
+        browse.set_sources(Sources::All);
         let restored = browse.tree.visible("");
         assert_eq!(restored.len(), 2);
         let active: Vec<_> = restored

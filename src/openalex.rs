@@ -1,3 +1,5 @@
+mod europe;
+pub(crate) use europe::EuropeAccess;
 pub(crate) mod inbox;
 mod quota;
 mod works;
@@ -5,6 +7,7 @@ mod works;
 pub use inbox::{ArrivalBatch, ArrivalCompletion, ArrivalRequest};
 pub(crate) use inbox::{LOAD_LIMIT, RECENT_DAYS};
 pub use quota::OpenAlexQuota;
+pub(crate) use quota::retry_after;
 use quota::{FILTER_COST, Quota, SEARCH_COST};
 
 use std::{cell::RefCell, io, num::NonZeroUsize, rc::Rc, sync::mpsc, thread, time::Duration};
@@ -93,11 +96,35 @@ impl Client {
     pub(crate) fn submit_arrivals(&self, request: ArrivalRequest) -> Result<(), DiscoveryError> {
         self.arrivals
             .send(Some(request))
-            .map_err(|_| "OpenAlex worker stopped".into())
+            .map_err(|_| "Discovery worker stopped".into())
     }
 
     pub(crate) fn cancel_arrivals(&self) {
         let _ = self.arrivals.send(None);
+    }
+
+    pub(crate) fn cancel_disabled(&self, sources: crate::discovery::Sources) {
+        self.updates.send_if_modified(|pending| {
+            if pending
+                .as_ref()
+                .and_then(|request| request.query.as_ref())
+                .is_some_and(|query| !sources.allows(query.route().provider()))
+            {
+                *pending = None;
+                return true;
+            }
+            false
+        });
+        self.arrivals.send_if_modified(|pending| {
+            if pending
+                .as_ref()
+                .is_some_and(|request| !sources.allows(request.filter.provider()))
+            {
+                *pending = None;
+                return true;
+            }
+            false
+        });
     }
 
     pub(crate) fn try_arrivals(&self) -> Option<ArrivalCompletion> {
@@ -130,6 +157,7 @@ struct Shared {
     http: reqwest::Client,
     quota: Quota,
     next_request: Mutex<Instant>,
+    europe: europe::Archive,
     editions: RefCell<LruCache<String, Edition>>,
 }
 
@@ -209,7 +237,9 @@ impl Worker {
         query: Query,
         mut publish: impl FnMut(usize, Paper),
     ) -> Result<FeedResults, DiscoveryError> {
-        let url = works::url(&query).ok_or("Expected an OpenAlex route")?;
+        let url = works::url(&query)
+            .or_else(|| europe::url(&query))
+            .ok_or("Unsupported discovery route")?;
         if !self.pages.contains(&url) {
             if query.start == 0 {
                 tokio::time::sleep(DEBOUNCE).await;
@@ -232,11 +262,14 @@ impl Worker {
                 found = true;
                 publish(query.start + index, paper);
             })
-            .await;
+            .await?;
 
+        if matches!(query.route(), crate::discovery::Route::EuropePmc(_)) {
+            self.shared.cache.europe.available()?;
+        }
         let offset = query.start + checked;
         let next = page.next(query.start, offset);
-        if !found && offset > query.start {
+        if !found && (offset > query.start || next.is_some()) {
             return Ok(FeedResults::Skipped { next });
         }
 
@@ -251,6 +284,7 @@ impl Shared {
             http,
             quota,
             next_request: Mutex::new(Instant::now()),
+            europe: europe::Archive::default(),
             editions: RefCell::new(LruCache::new(MAX_EDITIONS)),
         }
     }
@@ -261,7 +295,7 @@ impl Shared {
         target: usize,
         slots: Option<&tokio::sync::Semaphore>,
         mut publish: impl FnMut(usize, Paper),
-    ) -> usize {
+    ) -> Result<usize, DiscoveryError> {
         let mut candidates = candidates.peekable();
         let mut offset = 0;
         let mut remaining = target + MAX_EXTRA_ATTEMPTS;
@@ -283,21 +317,32 @@ impl Shared {
                     break;
                 };
 
+                // Overlap two articles without queueing a full page of listings
+                // ahead of the first article's license and PDF.
+                if work.article.is_some() && active.len() >= europe::MAX_TRANSFERS {
+                    break;
+                }
+
                 // Paging counts whole works. Don't split an alternate copy
                 // across batches or let a slow host hold up a faster one.
                 let copies = work.copies();
-                if copies.len() > remaining {
+                let attempts = if work.article.is_some() {
+                    1
+                } else {
+                    copies.len()
+                };
+                if attempts > remaining {
                     break;
                 }
 
                 let work = candidates.next().expect("peeked at the next work");
                 let index = offset;
                 offset += 1;
-                if copies.is_empty() || work.key().is_none() {
+                if attempts == 0 || work.key().is_none() {
                     continue;
                 }
 
-                remaining -= copies.len();
+                remaining -= attempts;
                 active.push(async move {
                     // Concurrent day samples share the same inbox transfer limit.
                     let _permit = match slots {
@@ -308,12 +353,13 @@ impl Shared {
                 });
             }
 
-            let Some((index, (result, unused))) = active.next().await else {
+            let Some((index, outcome)) = active.next().await else {
                 break;
             };
 
             // A working first copy releases its alternate's reservation now,
             // even if another publisher is still responding.
+            let (result, unused) = outcome?;
             remaining += unused;
             if let Some(paper) = result {
                 found += 1;
@@ -321,10 +367,14 @@ impl Shared {
             }
         }
 
-        offset
+        Ok(offset)
     }
 
     async fn load_page(&self, url: Url) -> Result<Page, DiscoveryError> {
+        if url.host_str() == Some("www.ebi.ac.uk") {
+            return self.europe_page(url).await;
+        }
+
         let cost = if url.query_pairs().any(|(key, _)| key == "search") {
             SEARCH_COST
         } else {
@@ -380,18 +430,26 @@ impl Shared {
             .clone()
     }
 
-    async fn verify(&self, work: &Work, copies: Vec<Url>) -> (Option<Paper>, usize) {
+    async fn verify(
+        &self,
+        work: &Work,
+        copies: Vec<Url>,
+    ) -> Result<(Option<Paper>, usize), DiscoveryError> {
         let key = work.key().expect("checked work identifier");
 
         // Browse and arrivals can race for the same work. Wait only for that
         // work, then recheck its edition. Dropping either future releases its lock.
         let edition = self.edition(key);
         let mut verified = edition.lock().await;
+        if work.article.is_some() {
+            return Ok((self.verify_article(work, key, &mut verified).await?, 0));
+        }
+
         if let Some((id, url)) = verified.as_ref()
             && copies.contains(url)
             && matches!(self.cache.verified_preview(id), Ok(Some(_)))
         {
-            return (Some(work.paper(id.clone(), url.clone())), copies.len());
+            return Ok((Some(work.paper(id.clone(), url.clone())), copies.len()));
         }
 
         let mut copies = copies.into_iter();
@@ -401,11 +459,11 @@ impl Shared {
             {
                 *verified = Some((id.clone(), url.clone()));
                 let paper = work.paper(id, url);
-                return (Some(paper), copies.len());
+                return Ok((Some(paper), copies.len()));
             }
         }
 
-        (None, 0)
+        Ok((None, 0))
     }
 }
 
@@ -457,7 +515,7 @@ mod tests {
 
             drop(pending);
             // The file in place of a cache directory stops the new attempt before DNS.
-            let (paper, unused) = waiting.await;
+            let (paper, unused) = waiting.await.unwrap();
             assert!(paper.is_none());
             assert_eq!(unused, 0);
         });
@@ -520,6 +578,10 @@ mod tests {
     }
 
     impl Client {
+        pub(crate) fn capture_arrivals(&self) -> watch::Receiver<Option<ArrivalRequest>> {
+            self.arrivals.subscribe()
+        }
+
         pub(crate) fn capture_requests() -> (Self, watch::Receiver<Option<Request>>) {
             let (updates, incoming) = watch::channel(None);
 

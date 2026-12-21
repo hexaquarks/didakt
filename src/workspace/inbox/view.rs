@@ -669,7 +669,9 @@ impl InboxView {
     }
 
     fn restore_filtered(&mut self, state: &InboxState, selected: Option<EventId>) {
-        if let Some(id) = selected.filter(|id| state.event(id).is_some_and(InboxEvent::openalex)) {
+        if let Some(id) =
+            selected.filter(|id| state.event(id).is_some_and(InboxEvent::verified_external))
+        {
             let days = feed::days(state, self.unread_only, self.subjects.as_ref());
             self.reveal_in_days(&days, &id);
             self.update(state);

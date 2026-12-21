@@ -20,6 +20,8 @@ pub struct Subject {
     pub aliases: Vec<&'static str>,
     pub related: Vec<&'static str>,
     pub arxiv: Vec<&'static str>,
+    pub europe_pmc: Option<&'static str>,
+    pub europe_terms: Vec<&'static str>,
     pub openalex_key: Option<&'static str>,
     pub openalex: Option<OpenAlexFilter>,
 }
@@ -77,6 +79,9 @@ impl Catalog {
         self.subjects.iter().find(|subject| {
             subject.code.eq_ignore_ascii_case(code)
                 || subject
+                    .europe_pmc
+                    .is_some_and(|key| key.eq_ignore_ascii_case(code))
+                || subject
                     .aliases
                     .iter()
                     .any(|alias| alias.eq_ignore_ascii_case(code))
@@ -102,14 +107,20 @@ impl Catalog {
                 .subjects
                 .iter()
                 .find(|subject| subject.openalex == Some(filter)),
-            Route::Arxiv(None) | Route::OpenAlex(None) => None,
+            Route::EuropePmc(Some(key)) => self
+                .subjects
+                .iter()
+                .find(|subject| subject.europe_pmc == Some(key)),
+            Route::Arxiv(None) | Route::OpenAlex(None) | Route::EuropePmc(None) => None,
         }
     }
 
     /// A folded topic never inherits its parent's alternate.
     pub fn alternate(&self, route: Route, feed: Feed) -> Option<Route> {
-        if matches!(route, Route::OpenAlex(Some(OpenAlexFilter::Topic(_))))
-            || !route.provider().supports(feed)
+        if matches!(
+            route,
+            Route::EuropePmc(_) | Route::OpenAlex(Some(OpenAlexFilter::Topic(_)))
+        ) || !route.provider().supports(feed)
         {
             return None;
         }
@@ -119,7 +130,10 @@ impl Catalog {
             return None;
         }
 
-        subject.route_with(feed, |provider| provider != route.provider())
+        // A keyword scope is selectable independently, never an automatic equivalent.
+        subject.route_with(feed, |provider| {
+            provider != route.provider() && provider != Provider::EuropePmc
+        })
     }
 }
 
@@ -143,13 +157,19 @@ impl Subject {
             return Some(Route::Arxiv(Some(code)));
         }
 
-        let filter = self.openalex?;
-        if !self.arxiv.is_empty() && !self.interchangeable() {
-            return None;
+        if let Some(filter) = self.openalex
+            && (self.arxiv.is_empty() || self.interchangeable())
+            && Provider::OpenAlex.supports(feed)
+            && available(Provider::OpenAlex)
+        {
+            return Some(Route::OpenAlex(Some(filter)));
         }
 
-        if Provider::OpenAlex.supports(feed) && available(Provider::OpenAlex) {
-            return Some(Route::OpenAlex(Some(filter)));
+        if let Some(key) = self.europe_pmc
+            && Provider::EuropePmc.supports(feed)
+            && available(Provider::EuropePmc)
+        {
+            return Some(Route::EuropePmc(Some(key)));
         }
 
         None

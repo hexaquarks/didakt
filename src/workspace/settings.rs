@@ -68,10 +68,18 @@ pub(super) struct EditorSettings {
     pub(super) input_mode: EditorInputMode,
     #[serde(default)]
     pub(super) sources: Sources,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "screen_choice")]
     pub(super) browse_provider: Sources,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "screen_choice")]
     pub(super) inbox_provider: Sources,
+}
+
+// "both" meant All in the picker, but records two explicit switches in Settings.
+fn screen_choice<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Sources, D::Error> {
+    Ok(match Sources::deserialize(input)? {
+        Sources::ArxivOpenAlex => Sources::All,
+        choice => choice,
+    })
 }
 
 impl EditorSettings {
@@ -118,7 +126,7 @@ struct SettingsLayout {
     sidebar: [Rect; 3],
     divider: Rect,
     content: Rect,
-    options: [Rect; 2],
+    options: [Rect; 3],
     error: Rect,
     cancel: Rect,
     apply: Rect,
@@ -184,9 +192,10 @@ impl SettingsLayout {
                 content.width.min(EDITOR_CHOICES_WIDTH),
                 1,
             );
-            Layout::horizontal([Constraint::Fill(1); 2])
+            let [first, second] = Layout::horizontal([Constraint::Fill(1); 2])
                 .spacing(1)
-                .areas(row)
+                .areas(row);
+            [first, second, Rect::default()]
         };
 
         let footer = if stacked {
@@ -318,7 +327,7 @@ impl SettingsDialog {
         use Provider::*;
 
         let side_by_side = || {
-            let [first, second] = SettingsLayout::new(screen, true).options;
+            let [first, second, _] = SettingsLayout::new(screen, true).options;
             first.y == second.y
         };
         let page = if self.show_sources { Sources } else { Editor };
@@ -326,15 +335,17 @@ impl SettingsDialog {
             KeyCode::Tab => match self.focus {
                 Sources => Source(OpenAlex),
                 Source(OpenAlex) => Source(Arxiv),
+                Source(Arxiv) => Source(EuropePmc),
                 Cancel => Apply,
                 Apply => page,
                 _ => Cancel,
             },
             KeyCode::BackTab => match self.focus {
                 Apply => Cancel,
-                Cancel if self.show_sources => Source(Arxiv),
+                Cancel if self.show_sources => Source(EuropePmc),
                 Cancel => page,
                 Source(Arxiv) => Source(OpenAlex),
+                Source(EuropePmc) => Source(Arxiv),
                 Source(OpenAlex) => Sources,
                 _ => Apply,
             },
@@ -342,6 +353,7 @@ impl SettingsDialog {
                 Editor => Sources,
                 Sources => Keybindings,
                 Source(OpenAlex) => Source(Arxiv),
+                Source(Arxiv) => Source(EuropePmc),
                 Cancel | Apply => page,
                 _ => Cancel,
             },
@@ -350,6 +362,7 @@ impl SettingsDialog {
                 Sources => Editor,
                 Keybindings | Source(OpenAlex) => Sources,
                 Source(Arxiv) => Source(OpenAlex),
+                Source(EuropePmc) => Source(Arxiv),
                 Cancel | Apply => page,
             },
             KeyCode::Left | KeyCode::Char('h') => match self.focus {
@@ -357,6 +370,7 @@ impl SettingsDialog {
                     self.draft.input_mode = EditorInputMode::Standard;
                     return;
                 }
+                Source(EuropePmc) if side_by_side() => Source(Arxiv),
                 Source(Arxiv) if side_by_side() => Source(OpenAlex),
                 Source(_) => Sources,
                 Apply => Cancel,
@@ -368,6 +382,7 @@ impl SettingsDialog {
                     return;
                 }
                 Sources => Source(self.detail),
+                Source(Arxiv) if side_by_side() => Source(EuropePmc),
                 Source(OpenAlex) if side_by_side() => Source(Arxiv),
                 Cancel => Apply,
                 _ => return,
@@ -380,7 +395,7 @@ impl SettingsDialog {
     fn handle_click(&mut self, screen: Rect, point: Position) -> Option<SettingsAction> {
         let layout = SettingsLayout::new(screen, self.show_sources);
         let [editor, sources, keys] = layout.sidebar;
-        let [first, second] = layout.options;
+        let [first, second, third] = layout.options;
 
         if editor.contains(point) {
             self.select(Control::Editor);
@@ -394,10 +409,12 @@ impl SettingsDialog {
         } else if layout.apply.contains(point) {
             self.select(Control::Apply);
             return self.activate();
-        } else if first.contains(point) || second.contains(point) {
+        } else if first.contains(point) || second.contains(point) || third.contains(point) {
             if self.show_sources {
                 let provider = if first.contains(point) {
                     Provider::OpenAlex
+                } else if third.contains(point) {
+                    Provider::EuropePmc
                 } else {
                     Provider::Arxiv
                 };
@@ -520,6 +537,7 @@ impl SettingsDialog {
             Control::Apply => layout.apply,
             Control::Source(Provider::OpenAlex) => layout.options[0],
             Control::Source(Provider::Arxiv) => layout.options[1],
+            Control::Source(Provider::EuropePmc) => layout.options[2],
             // The vertical menu already marks the focused item.
             _ if !layout.divider.is_empty() => return,
             Control::Editor => layout.sidebar[0],
@@ -591,6 +609,13 @@ impl Workspace {
             workspace_state::save(path, &settings)?;
         }
 
+        if let Some(loads) = &self.pdf_loads {
+            loads
+                .cache()
+                .europe
+                .set_enabled(settings.sources.allows(Provider::EuropePmc));
+        }
+
         if settings.sources != self.editor_settings.sources
             && let Some(client) = &self.client
         {
@@ -643,11 +668,11 @@ mod tests {
 
     #[test]
     fn contextual_provider_choices_intersect_settings_independently() {
-        use Sources::{Arxiv, Both, OpenAlex, Unavailable};
+        use Sources::{All, Arxiv, OpenAlex, Unavailable};
 
-        let choices = [Both, Arxiv, OpenAlex];
+        let choices = [All, Arxiv, OpenAlex];
         let cases = [
-            (Both, [Both, Arxiv, OpenAlex]),
+            (All, [All, Arxiv, OpenAlex]),
             (Arxiv, [Arxiv, Arxiv, Unavailable]),
             (OpenAlex, [OpenAlex, Unavailable, OpenAlex]),
         ];
