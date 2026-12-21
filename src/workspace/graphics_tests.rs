@@ -791,6 +791,48 @@ fn pages_preserve_the_zoomed_scroll_anchor_across_reflow() {
 }
 
 #[test]
+fn pdf_quote_from_reader_opens_a_draft_only_after_clicking_the_action() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+
+    // Locate the rendered highlight without assuming the same PDF cell on every platform.
+    let pane = workspace.reader_pane.get();
+    let graphics = workspace.graphics.get_mut();
+    assert!(!graphics.dismiss_picker());
+    let title = pane
+        .positions()
+        .find(|&point| graphics.open_picker(point))
+        .expect("the selected title should be visible");
+    graphics.dismiss_picker();
+
+    let action = Position::new(title.x + 1, title.y);
+    let right = MouseEventKind::Down(MouseButton::Right);
+    mouse(&mut workspace, title, right, KeyModifiers::NONE);
+    let picker = render(&workspace);
+    assert!(workspace.graphics.borrow().quote_at(action).is_some());
+    assert!(!picker.contains("PDF p. 1"));
+
+    let outside = pane.as_position();
+    mouse(&mut workspace, outside, right, KeyModifiers::NONE);
+    assert!(workspace.graphics.borrow().quote_at(action).is_none());
+
+    mouse(&mut workspace, title, right, KeyModifiers::NONE);
+    render(&workspace);
+    let left = MouseEventKind::Down(MouseButton::Left);
+    mouse(&mut workspace, action, left, KeyModifiers::NONE);
+
+    let draft = render(&workspace);
+    assert!(draft.contains("PDF p. 1"), "{draft}");
+    assert!(workspace.handle_paste("Explain this".to_owned()));
+    assert!(render(&workspace).contains("Explain this"));
+}
+
+#[test]
 fn short_reader_shares_the_toolbar_row_with_selection_feedback() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(pdf);
