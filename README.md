@@ -1,5 +1,8 @@
 <h1 align="center">
-  <img width="600" alt="Didakt" src="assets/didakt.svg" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/didakt-dark.svg" />
+    <img width="600" alt="Didakt" src="assets/didakt-light.svg" />
+  </picture>
 </h1>
 
 <p align="center">
@@ -12,10 +15,10 @@
 A terminal workspace for finding, reading and organizing research papers from multiple providers.
 
 <p align="center">
-  <img src="assets/didakt-demo.png" width="1000" alt="Didakt showing followed subjects and projects, page one of The Harness Effect, and a sample chat comparing results with PDF citations." />
+  <img src="assets/didakt-demo.png" width="1000" alt="Didakt showing the reading queue, new editions, followed subjects and projects, three paper tabs, and a highlighted page of The Harness Effect beside a sample chat with PDF citations and an unsent question." />
 </p>
 
-The screenshot shows a sample paper and a scripted chat.
+The screenshot shows sample papers, a scripted chat, and sample weekly quota data.
 
 ## Features
 
@@ -30,6 +33,7 @@ The screenshot shows a sample paper and a scripted chat.
 
 - [arXiv](https://arxiv.org/)
 - [OpenAlex](https://openalex.org/)
+- [Europe PMC](https://europepmc.org/)
 
 ## Install
 
