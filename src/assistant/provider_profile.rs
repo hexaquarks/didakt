@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::provider::{AssistantError, DEFAULT_CODEX_MODEL};
 
 const MAX_PROFILE_BYTES: u64 = 16 * 1024;
-const MAX_MODEL_BYTES: usize = 100;
+pub(super) const MAX_MODEL_BYTES: usize = 100;
 pub(super) const MAX_API_KEY_BYTES: usize = 4096;
 const KEYCHAIN_SERVICE: &str = "didakt.llm";
 
@@ -21,6 +21,7 @@ pub enum Provider {
     Codex,
     OpenAi,
     Anthropic,
+    Ollama,
     Gemini,
     Disconnected,
 }
@@ -32,6 +33,7 @@ impl Provider {
             Self::OpenAi => "OpenAI API",
             Self::Anthropic => "Anthropic API",
             Self::Gemini => "Gemini API",
+            Self::Ollama => "Ollama (local)",
             Self::Disconnected => "Not connected",
         }
     }
@@ -131,6 +133,10 @@ impl Profile {
     fn valid(&self) -> bool {
         if self.provider == Provider::Disconnected {
             return self.model.is_empty();
+        }
+
+        if self.provider == Provider::Ollama {
+            return super::ollama::valid_model(&self.model);
         }
 
         !self.model.is_empty()

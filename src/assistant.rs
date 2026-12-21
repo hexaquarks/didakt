@@ -30,4 +30,5 @@ pub use session::{Assistant, ReplyUpdate};
 #[cfg(test)]
 mod session_tests;
 
+mod ollama;
 mod panel;
