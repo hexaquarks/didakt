@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::assistant::AnswerProgress;
 use crate::assistant::answer_progress::MAX_ANSWER_BYTES;
 use crate::assistant::provider::{Answer, AssistantError, parse_answer};
-use crate::assistant::provider_profile::Provider;
+use crate::assistant::provider_profile::{Profile, Provider};
 
 use super::{check_status, network_error};
 
@@ -16,7 +16,7 @@ const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) async fn read_answer(
     response: Response,
-    provider: Provider,
+    profile: &Profile,
     progress: &AnswerProgress,
 ) -> Result<Answer, AssistantError> {
     check_status(response.status())?;
@@ -40,6 +40,7 @@ pub(super) async fn read_answer(
     });
     let events = chunks.eventsource();
     pin_mut!(events);
+    let mut deepseek = super::deepseek::Stream::default();
     let mut gemini = String::new();
     let mut anthropic = AnthropicStream::default();
 
@@ -48,9 +49,18 @@ pub(super) async fn read_answer(
             EventStreamError::Transport(error) => error,
             _ => AssistantError::InvalidReply,
         })?;
+        // DeepSeek ends with a non-JSON sentinel after the final JSON chunk.
+        if profile.provider == Provider::DeepSeek {
+            if let Some(answer) = deepseek.event(&event.data, &profile.model, progress)? {
+                return Ok(answer);
+            }
+
+            continue;
+        }
+
         let value: Value =
             serde_json::from_str(&event.data).map_err(|_| AssistantError::InvalidReply)?;
-        let answer = match provider {
+        let answer = match profile.provider {
             Provider::OpenAi => openai_event(&value, progress)?,
             Provider::Gemini => super::gemini::event(&value, &mut gemini, progress)?,
             Provider::Anthropic => anthropic.event(&value, progress)?,
@@ -173,7 +183,7 @@ fn required_text(value: &Value) -> Result<&str, AssistantError> {
     value.as_str().ok_or(AssistantError::InvalidReply)
 }
 
-fn append_text(text: &mut String, addition: &str) -> Result<(), AssistantError> {
+pub(super) fn append_text(text: &mut String, addition: &str) -> Result<(), AssistantError> {
     if text.len() + addition.len() > MAX_ANSWER_BYTES {
         return Err(AssistantError::InvalidReply);
     }
@@ -182,7 +192,7 @@ fn append_text(text: &mut String, addition: &str) -> Result<(), AssistantError> 
     Ok(())
 }
 
-fn stream_error(error: &Value) -> AssistantError {
+pub(super) fn stream_error(error: &Value) -> AssistantError {
     match error["code"].as_str().or_else(|| error["type"].as_str()) {
         Some("invalid_api_key" | "authentication_error" | "permission_error") => {
             AssistantError::ProviderCredentials

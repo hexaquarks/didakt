@@ -14,6 +14,7 @@ use super::prompt::AssistantPrompt;
 use super::provider::{Answer, AssistantError, DEFAULT_CODEX_MODEL, answer_schema};
 use super::provider_profile::{Profile, Provider};
 
+mod deepseek;
 mod gemini;
 mod stream;
 
@@ -66,6 +67,7 @@ fn model_catalog(provider: Provider) -> &'static [(&'static str, &'static str)] 
         Provider::OpenAi | Provider::Codex => OPENAI_MODELS,
         Provider::Anthropic => ANTHROPIC_MODELS,
         Provider::Gemini => gemini::MODELS,
+        Provider::DeepSeek => deepseek::MODELS,
         Provider::Ollama | Provider::Disconnected => &[],
     }
 }
@@ -82,11 +84,13 @@ pub(super) struct ApiProviders {
     openai: String,
     anthropic: String,
     gemini: String,
+    deepseek: String,
 }
 
 impl Default for ApiProviders {
     fn default() -> Self {
         Self {
+            deepseek: "https://api.deepseek.com".into(),
             openai: "https://api.openai.com/v1".into(),
             gemini: "https://generativelanguage.googleapis.com/v1beta".into(),
             anthropic: "https://api.anthropic.com/v1".into(),
@@ -103,6 +107,7 @@ impl ApiProviders {
     pub(super) fn for_fixture(base: String) -> Self {
         Self {
             openai: base.clone(),
+            deepseek: base.clone(),
             gemini: base.clone(),
             anthropic: base,
         }
@@ -111,6 +116,7 @@ impl ApiProviders {
     fn base_url(&self, provider: Provider) -> Result<&str, AssistantError> {
         match provider {
             Provider::OpenAi => Ok(&self.openai),
+            Provider::DeepSeek => Ok(&self.deepseek),
             Provider::Gemini => Ok(&self.gemini),
             Provider::Anthropic => Ok(&self.anthropic),
             _ => Err(AssistantError::ProviderDisconnected),
@@ -124,7 +130,7 @@ impl ApiProviders {
         admit_request: impl Fn() -> Result<Option<File>, AssistantError>,
     ) -> Result<Vec<String>, AssistantError> {
         let base = self.base_url(provider)?;
-        let client = client(CATALOG_TIMEOUT)?;
+        let client = client(provider, CATALOG_TIMEOUT)?;
         let headers = headers(provider, key)?;
         let curated = model_catalog(provider);
         let endpoint = format!("{base}/models");
@@ -157,17 +163,28 @@ impl ApiProviders {
         key: &SecretString,
         prompt: &AssistantPrompt,
         progress: AnswerProgress,
-        admit_request: impl FnOnce() -> Result<Option<File>, AssistantError>,
+        admit_request: impl Fn() -> Result<Option<File>, AssistantError>,
     ) -> Result<Answer, AssistantError> {
         let base = self.base_url(profile.provider)?;
         let (path, payload) = match profile.provider {
             Provider::OpenAi => ("responses".to_owned(), openai_request(profile, prompt)),
             Provider::Anthropic => ("messages".to_owned(), anthropic_request(profile, prompt)),
+            Provider::DeepSeek => {
+                let available = self.models(profile.provider, key, &admit_request).await?;
+                if !available.contains(&profile.model) {
+                    return Err(AssistantError::ProviderModel);
+                }
+
+                (
+                    "chat/completions".to_owned(),
+                    deepseek::request(&profile.model, prompt),
+                )
+            }
             Provider::Gemini => gemini::request(&profile.model, prompt)?,
             _ => return Err(AssistantError::ProviderDisconnected),
         };
 
-        let request = client(REQUEST_TIMEOUT)?
+        let request = client(profile.provider, REQUEST_TIMEOUT)?
             .post(format!("{base}/{path}"))
             .headers(headers(profile.provider, key)?)
             .header(ACCEPT, stream::CONTENT_TYPE)
@@ -180,7 +197,7 @@ impl ApiProviders {
             response
         };
 
-        stream::read_answer(response, profile.provider, &progress).await
+        stream::read_answer(response, profile, &progress).await
     }
 }
 
@@ -280,19 +297,25 @@ fn anthropic_request(profile: &Profile, prompt: &AssistantPrompt) -> Value {
     })
 }
 
-fn client(timeout: Duration) -> Result<Client, AssistantError> {
-    Client::builder()
+fn client(provider: Provider, timeout: Duration) -> Result<Client, AssistantError> {
+    let mut builder = Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| AssistantError::ProviderNetwork)
+        .redirect(reqwest::redirect::Policy::none());
+
+    if provider == Provider::DeepSeek {
+        builder = builder.no_proxy();
+    }
+
+    builder.build().map_err(|_| AssistantError::ProviderNetwork)
 }
 
 fn headers(provider: Provider, key: &SecretString) -> Result<HeaderMap, AssistantError> {
     let mut headers = HeaderMap::new();
     let (name, value) = match provider {
-        Provider::OpenAi => (AUTHORIZATION, format!("Bearer {}", key.expose_secret())),
+        Provider::OpenAi | Provider::DeepSeek => {
+            (AUTHORIZATION, format!("Bearer {}", key.expose_secret()))
+        }
         Provider::Gemini => (
             reqwest::header::HeaderName::from_static("x-goog-api-key"),
             key.expose_secret().to_owned(),
@@ -343,7 +366,9 @@ fn check_status(status: StatusCode) -> Result<(), AssistantError> {
             Err(AssistantError::ProviderCredentials)
         }
         StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND => Err(AssistantError::ProviderModel),
-        StatusCode::TOO_MANY_REQUESTS => Err(AssistantError::ProviderQuota),
+        StatusCode::PAYMENT_REQUIRED | StatusCode::TOO_MANY_REQUESTS => {
+            Err(AssistantError::ProviderQuota)
+        }
         _ => Err(AssistantError::ProviderNetwork),
     }
 }

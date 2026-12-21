@@ -21,7 +21,7 @@ use super::provider_api::{codex_models, model_label};
 use super::provider_profile::{
     KeySource, MAX_API_KEY_BYTES, Profile, Provider, resolve_key, validate_key,
 };
-use super::provider_settings::{ProviderSettings, save_connection};
+use super::provider_settings::{ProviderSettings, admit_login, save_connection};
 
 #[path = "provider_login_view.rs"]
 mod view;
@@ -31,6 +31,7 @@ const PROVIDERS: &[(Provider, &str)] = &[
     (Provider::Anthropic, "Anthropic / Claude"),
     (Provider::Ollama, "Ollama (local)"),
     (Provider::Gemini, "Google / Gemini"),
+    (Provider::DeepSeek, "DeepSeek API"),
 ];
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -63,6 +64,9 @@ impl Method {
             }
             Self::Environment if provider == Provider::Gemini => {
                 "Use GEMINI_API_KEY from the environment"
+            }
+            Self::Environment if provider == Provider::DeepSeek => {
+                "Use DEEPSEEK_API_KEY from the environment"
             }
             Self::Environment => "Use ANTHROPIC_API_KEY from the environment",
         }
@@ -448,6 +452,8 @@ impl ProviderDialog {
             return;
         }
 
+        let previous = settings.profile.clone();
+        let path = settings.path.clone();
         let source = self.method.source();
         let entered =
             (self.method == Method::NewKey).then(|| SecretString::from(self.key.to_string()));
@@ -460,7 +466,11 @@ impl ProviderDialog {
                 }
                 None => resolve_key(provider, source, backends.store, backends.environment).await?,
             };
-            let models = backends.api.models(provider, &key, || Ok(None)).await?;
+
+            let models = backends
+                .api
+                .models(provider, &key, || admit_login(path.as_deref(), &previous))
+                .await?;
 
             Ok(Outcome::Models(models))
         }));

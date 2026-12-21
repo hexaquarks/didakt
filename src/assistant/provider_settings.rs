@@ -52,7 +52,7 @@ impl ProviderBackends {
                     .request(prompt, Some(&progress), admit_request)
                     .await
             }
-            Provider::OpenAi | Provider::Anthropic | Provider::Gemini => {
+            Provider::OpenAi | Provider::Anthropic | Provider::Gemini | Provider::DeepSeek => {
                 let key = self.request_key(&profile, path).await?;
 
                 self.api
@@ -123,6 +123,22 @@ impl ProviderBackends {
         .await
         .map_err(|_| AssistantError::CredentialStore)?
     }
+}
+
+pub(super) fn admit_login(
+    path: Option<&Path>,
+    previous: &Result<Profile, AssistantError>,
+) -> Result<Option<File>, AssistantError> {
+    let lock = path.map(lock_profile).transpose()?;
+
+    // A new login can repair unreadable preferences, but must not race another login.
+    if let Some(path) = path
+        && Profile::load(path) != *previous
+    {
+        return Err(AssistantError::ProviderPreferencesChanged);
+    }
+
+    Ok(lock)
 }
 
 fn lock_current_profile(
@@ -201,12 +217,8 @@ pub(super) fn save_connection(
     command: Command,
     store: &dyn SecretStore,
 ) -> Result<Option<AssistantError>, AssistantError> {
-    let _lock = path.map(lock_profile).transpose()?;
-    if let Some(path) = path
-        && Profile::load(path) != previous
-    {
-        return Err(AssistantError::ProviderPreferencesChanged);
-    }
+    let _lock = admit_login(path, &previous)?;
+
     let interrupted = path.map(key_update_pending).transpose()?.unwrap_or(false);
     if command == Command::Model && interrupted {
         return Err(AssistantError::InterruptedKeyUpdate);
