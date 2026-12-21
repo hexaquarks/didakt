@@ -39,6 +39,11 @@ machete:
 test:
     cargo test --locked
 
+# Test mutations on tracked core changes since HEAD or a batch base.
+[group('Verification')]
+mutations base="HEAD":
+    bash tools/mutations.sh {{quote(base)}}
+
 # Run offline release tests with two threads only for isolated arXiv fixtures.
 [group('Verification')]
 test-release:
