@@ -12,12 +12,7 @@ fn simultaneous_project_adds_keep_both_writers_and_the_reading_queue() {
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path().join("library");
     let library = Library::new(path.clone());
-    let (first, second) = (paper(NonZeroU32::MIN), paper(NonZeroU32::new(2).unwrap()));
-    for record in [&first, &second] {
-        library
-            .save(record.clone(), ReadingPosition::default())
-            .unwrap();
-    }
+    let (first, second) = save_both_editions(&library);
 
     let store = ResearchStore::new(path.clone());
     let id = store
@@ -65,12 +60,8 @@ fn journal_recovery_removes_active_and_archived_membership_and_keeps_the_resaved
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path().join("library");
     let library = Library::new(path.clone());
-    let (first, second) = (paper(NonZeroU32::MIN), paper(NonZeroU32::new(2).unwrap()));
-    for record in [&first, &second] {
-        library
-            .save(record.clone(), ReadingPosition::default())
-            .unwrap();
-    }
+    let (first, second) = save_both_editions(&library);
+
     let store = ResearchStore::new(path.clone());
     let active = store
         .apply_project(ProjectCommand::Create {
@@ -145,6 +136,19 @@ fn invalid_or_missing_editions_do_not_publish_a_staged_project() {
     assert!(blocked.is_err());
     fs::remove_dir(research).unwrap();
     assert!(store.load_projects().unwrap().records().is_empty());
+}
+
+fn save_both_editions(library: &Library) -> (Paper, Paper) {
+    let first = paper(NonZeroU32::MIN);
+    let second = paper(NonZeroU32::new(2).unwrap());
+
+    for record in [&first, &second] {
+        library
+            .save(record.clone(), ReadingPosition::default())
+            .unwrap();
+    }
+
+    (first, second)
 }
 
 fn paper(version: NonZeroU32) -> Paper {

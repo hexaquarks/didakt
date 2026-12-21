@@ -1617,22 +1617,9 @@ mod tests {
         sidebar.update_projects(&projects);
         sidebar.selected = Entry::Project(id);
 
-        let mut terminal = Terminal::new(TestBackend::new(8, 15)).unwrap();
-        terminal
-            .draw(|frame| {
-                sidebar.draw(
-                    frame,
-                    frame.area(),
-                    &[],
-                    Presentation {
-                        active: Destination::ProjectPapers(id),
-                        ..Presentation::default()
-                    },
-                );
-            })
-            .unwrap();
+        let buffer = draw_active_project(&sidebar, id, 8, 15);
         let project = bounds(&sidebar, Entry::Project(id));
-        let buffer = terminal.backend().buffer();
+
         let marker = project.x + ROOT_TITLE_COLUMN as u16 - 1;
         assert_eq!(buffer[(marker, project.y)].symbol(), "▏");
         assert_eq!(buffer[(project.right() - 1, project.y)].symbol(), "─");
@@ -1650,23 +1637,9 @@ mod tests {
         let mut sidebar = Sidebar::default();
         sidebar.update_projects(&projects);
 
-        let mut terminal = Terminal::new(TestBackend::new(24, 28)).unwrap();
-        terminal
-            .draw(|frame| {
-                sidebar.draw(
-                    frame,
-                    frame.area(),
-                    &[],
-                    Presentation {
-                        active: Destination::ProjectPapers(id),
-                        ..Presentation::default()
-                    },
-                );
-            })
-            .unwrap();
-
+        let buffer = draw_active_project(&sidebar, id, 24, 28);
         let project = bounds(&sidebar, Entry::Project(id));
-        let buffer = terminal.backend().buffer();
+
         let rail = project.x + ROOT_TITLE_COLUMN as u16;
         assert_eq!(buffer[(rail, project.y)].symbol(), "└");
         assert_eq!(buffer[(rail, project.y + 1)].symbol(), " ");
@@ -1715,6 +1688,20 @@ mod tests {
         assert_eq!(buffer[(guide_column, row.y)].symbol(), "│");
         assert_eq!(buffer[(row.x, row.y)].fg, theme::ACCENT);
         assert_eq!(buffer[(row.x, row.y)].symbol(), "▏");
+    }
+
+    fn draw_active_project(sidebar: &Sidebar, id: ProjectId, width: u16, height: u16) -> Buffer {
+        let presentation = Presentation {
+            active: Destination::ProjectPapers(id),
+            ..Presentation::default()
+        };
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| sidebar.draw(frame, frame.area(), &[], presentation))
+            .unwrap();
+
+        terminal.backend().buffer().clone()
     }
 
     fn draw(sidebar: &Sidebar, width: u16, height: u16, favorites: &[&'static str]) -> Buffer {

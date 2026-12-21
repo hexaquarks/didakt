@@ -1,6 +1,6 @@
 use std::fs;
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -328,35 +328,28 @@ fn notebook_conflict_keeps_preview_navigation_separate_from_recovery() {
 #[test]
 fn notebook_conflict_keeps_editor_focus_and_recovers_local_bytes() {
     let profile = Profile::new();
-    let project = profile.create_notebook_project();
-    let path = profile.notebook_path(project);
-    let directory = path.parent().unwrap();
-    fs::create_dir_all(directory).unwrap();
-    fs::write(&path, "Original").unwrap();
-    let mut workspace = profile.workspace();
-    open_notebook(&mut workspace);
-    wait_for(&mut workspace, |workspace| {
-        screen(workspace).contains("Original")
-    });
+    let (mut workspace, path) = edit_original_notebook(&profile);
 
-    press(&mut workspace, KeyCode::Char('e'));
     assert!(workspace.handle_paste("Local dr".into()));
     press(&mut workspace, KeyCode::Char('a'));
     assert!(workspace.handle_paste("ft ".into()));
     assert!(screen(&workspace).contains("Local draft"));
-    let lock = fs::File::create(directory.join(".notebook.lock")).unwrap();
+
+    let lock = fs::File::create(path.with_file_name(".notebook.lock")).unwrap();
     lock.try_lock().unwrap();
     prefix(&mut workspace, 'r');
     click_label_at(&mut workspace, "Saved papers", EXPANDED_TREE_AREA);
     wait_for(&mut workspace, |workspace| {
         screen(workspace).contains("notebook is locked by another process")
     });
+
     fs::write(&path, "External result").unwrap();
     lock.unlock().unwrap();
     prefix(&mut workspace, 'b');
     wait_for(&mut workspace, |workspace| {
         screen(workspace).contains("notebook changed on disk")
     });
+
     let tiny = screen_at(&workspace, 36, 7);
     assert!(tiny.contains("Keep recovery copy"), "{tiny}");
     assert!(tiny.contains("Local draft"), "{tiny}");
@@ -380,25 +373,16 @@ fn notebook_conflict_keeps_editor_focus_and_recovers_local_bytes() {
     wait_for(&mut workspace, |workspace| {
         screen(workspace).contains("Draft kept")
     });
-    let copy = fs::read_dir(directory)
-        .unwrap()
-        .map(Result::unwrap)
-        .find(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".didakt-notebook-")
-        })
-        .unwrap();
+
+    let copy = notebook_recovery_copy(&path);
     assert_eq!(
-        fs::read_to_string(copy.path()).unwrap(),
+        fs::read_to_string(&copy).unwrap(),
         "Local draft continued Original"
     );
+
     let compact = screen_at(&workspace, 55, 13);
-    assert!(
-        compact.contains(copy.file_name().to_str().unwrap()),
-        "{compact}"
-    );
+    let copy_name = copy.file_name().unwrap().to_str().unwrap();
+    assert!(compact.contains(copy_name), "{compact}");
     assert!(compact.contains("Beside notebook.md"), "{compact}");
 
     press(&mut workspace, KeyCode::Esc);
@@ -545,30 +529,24 @@ fn failed_notebook_recovery_reload_offers_retry_and_keeps_the_copy() {
     assert_eq!(fs::read_to_string(copy).unwrap(), "Local draft Original");
 }
 
-fn recovered_notebook() -> (Profile, Workspace, PathBuf, PathBuf) {
-    let profile = Profile::new();
+fn edit_original_notebook(profile: &Profile) -> (Workspace, PathBuf) {
     let project = profile.create_notebook_project();
     let path = profile.notebook_path(project);
-    let directory = path.parent().unwrap();
-    fs::create_dir_all(directory).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, "Original").unwrap();
+
     let mut workspace = profile.workspace();
     open_notebook(&mut workspace);
     wait_for(&mut workspace, |workspace| {
         screen(workspace).contains("Original")
     });
     press(&mut workspace, KeyCode::Char('e'));
-    assert!(workspace.handle_paste("Local draft ".into()));
-    fs::write(&path, "External").unwrap();
-    prefix(&mut workspace, 'b');
-    wait_for(&mut workspace, |workspace| {
-        screen(workspace).contains("notebook changed on disk")
-    });
-    prefix(&mut workspace, 'y');
-    wait_for(&mut workspace, |workspace| {
-        screen(workspace).contains("Draft kept")
-    });
-    let copy = fs::read_dir(directory)
+
+    (workspace, path)
+}
+
+fn notebook_recovery_copy(notebook: &Path) -> PathBuf {
+    fs::read_dir(notebook.parent().unwrap())
         .unwrap()
         .map(Result::unwrap)
         .find(|entry| {
@@ -577,8 +555,28 @@ fn recovered_notebook() -> (Profile, Workspace, PathBuf, PathBuf) {
                 .to_string_lossy()
                 .starts_with(".didakt-notebook-")
         })
-        .unwrap()
-        .path();
+        .expect("notebook recovery copy")
+        .path()
+}
+
+fn recovered_notebook() -> (Profile, Workspace, PathBuf, PathBuf) {
+    let profile = Profile::new();
+    let (mut workspace, path) = edit_original_notebook(&profile);
+
+    assert!(workspace.handle_paste("Local draft ".into()));
+    fs::write(&path, "External").unwrap();
+
+    prefix(&mut workspace, 'b');
+    wait_for(&mut workspace, |workspace| {
+        screen(workspace).contains("notebook changed on disk")
+    });
+
+    prefix(&mut workspace, 'y');
+    wait_for(&mut workspace, |workspace| {
+        screen(workspace).contains("Draft kept")
+    });
+
+    let copy = notebook_recovery_copy(&path);
 
     (profile, workspace, path, copy)
 }
@@ -586,16 +584,8 @@ fn recovered_notebook() -> (Profile, Workspace, PathBuf, PathBuf) {
 #[test]
 fn reopening_a_notebook_never_edits_an_old_snapshot_during_reload() {
     let profile = Profile::new();
-    let project = profile.create_notebook_project();
-    let path = profile.notebook_path(project);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, "Original").unwrap();
-    let mut workspace = profile.workspace();
-    open_notebook(&mut workspace);
-    wait_for(&mut workspace, |workspace| {
-        screen(workspace).contains("Original")
-    });
-    press(&mut workspace, KeyCode::Char('e'));
+    let (mut workspace, path) = edit_original_notebook(&profile);
+
     prefix(&mut workspace, 'r');
     click_label_at(&mut workspace, "Saved papers", EXPANDED_TREE_AREA);
 

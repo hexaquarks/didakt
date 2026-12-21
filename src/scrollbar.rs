@@ -496,6 +496,21 @@ impl ListScroll {
         self.detached = true;
     }
 
+    /// Wheel scrolling leaves the selection alone. A scrollbar jump keeps it in the new window.
+    pub(crate) fn scroll_list(&mut self, mouse: MouseEvent, selected: &mut usize) -> bool {
+        if self.wheel(mouse) {
+            return true;
+        }
+
+        match self.mouse(mouse) {
+            Some(Scroll::To(window)) => *selected = clamp_selection(*selected, &window),
+            Some(Scroll::Consumed) => {}
+            None => return false,
+        }
+
+        true
+    }
+
     /// Consume a wheel report over the last drawn list without touching its selection.
     pub(crate) fn wheel(&mut self, mouse: MouseEvent) -> bool {
         if !self.area.contains(Position::new(mouse.column, mouse.row)) {

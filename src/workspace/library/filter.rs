@@ -13,7 +13,7 @@ use ratatui::{
 
 use crate::workspace::terminal_icons;
 use crate::{
-    scrollbar::{ListRows, ListScroll, Scroll, clamp_selection},
+    scrollbar::{ListRows, ListScroll},
     taxonomy::Taxonomy,
     theme,
 };
@@ -127,16 +127,7 @@ impl Picker {
     }
 
     pub(super) fn scroll_mouse(&mut self, mouse: MouseEvent) -> bool {
-        if self.scroll.get_mut().wheel(mouse) {
-            return true;
-        }
-        match self.scroll.get_mut().mouse(mouse) {
-            Some(Scroll::To(window)) => self.selected = clamp_selection(self.selected, &window),
-            Some(Scroll::Consumed) => {}
-            None => return false,
-        }
-
-        true
+        self.scroll.get_mut().scroll_list(mouse, &mut self.selected)
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect, subjects: &[String], focused: bool) {

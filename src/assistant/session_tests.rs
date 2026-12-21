@@ -741,13 +741,7 @@ fn escape_discards_the_pending_reply_without_discarding_the_draft() {
     let pages = ["The paper sets a photon threshold.".to_owned()];
     let paper = evidence(&id, &pages, 1);
 
-    key(
-        &mut assistant,
-        paper,
-        KeyCode::Char('x'),
-        KeyModifiers::NONE,
-    );
-    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    submit_character(&mut assistant, paper, 'x');
     let first = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     first
         .reply
@@ -772,13 +766,7 @@ fn missing_provider_is_recoverable_with_the_same_draft() {
     let pages = ["The paper sets a photon threshold.".to_owned()];
     let paper = evidence(&id, &pages, 1);
 
-    key(
-        &mut assistant,
-        paper,
-        KeyCode::Char('x'),
-        KeyModifiers::NONE,
-    );
-    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    submit_character(&mut assistant, paper, 'x');
     let failed = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     failed
         .reply
@@ -847,6 +835,16 @@ fn key(
     modifiers: KeyModifiers,
 ) {
     assert!(assistant.handle_key(KeyEvent::new(code, modifiers), Some(paper)));
+}
+
+fn submit_character(assistant: &mut Assistant, paper: PaperEvidence<'_>, character: char) {
+    key(
+        assistant,
+        paper,
+        KeyCode::Char(character),
+        KeyModifiers::NONE,
+    );
+    key(assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
 }
 
 fn supported(text: &str, page: usize) -> Answer {
@@ -1100,13 +1098,7 @@ fn prompt_padding_and_trailing_cells_use_texos_prompt_background() {
     let paper = evidence(&id, &pages, 1);
     let mut terminal = Terminal::new(TestBackend::new(68, 24)).unwrap();
 
-    key(
-        &mut assistant,
-        paper,
-        KeyCode::Char('q'),
-        KeyModifiers::NONE,
-    );
-    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    submit_character(&mut assistant, paper, 'q');
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     request
         .reply
@@ -1259,13 +1251,7 @@ fn a_submitted_question_appears_in_history_and_cancel_restores_the_draft() {
     let paper = evidence(&id, &pages, 1);
     let mut terminal = Terminal::new(TestBackend::new(68, 24)).unwrap();
 
-    key(
-        &mut assistant,
-        paper,
-        KeyCode::Char('q'),
-        KeyModifiers::NONE,
-    );
-    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    submit_character(&mut assistant, paper, 'q');
     let _held_request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
 
     terminal

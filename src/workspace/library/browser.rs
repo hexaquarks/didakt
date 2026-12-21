@@ -19,7 +19,7 @@ use crate::{
     library::{ReadingProgress, SavedPapers, UNCATEGORIZED},
     math::render_prose,
     paper::{Paper, PaperId},
-    scrollbar::{ListPosition, ListRows, ListScroll, Scroll, clamp_selection},
+    scrollbar::{ListPosition, ListRows, ListScroll},
     taxonomy::BrowseTree,
     theme,
     workspace::{
@@ -316,16 +316,7 @@ impl Browser {
     }
 
     pub(in crate::workspace) fn scroll_mouse(&mut self, mouse: MouseEvent) -> bool {
-        if self.scroll.get_mut().wheel(mouse) {
-            return true;
-        }
-        match self.scroll.get_mut().mouse(mouse) {
-            Some(Scroll::To(window)) => self.selected = clamp_selection(self.selected, &window),
-            Some(Scroll::Consumed) => {}
-            None => return false,
-        }
-
-        true
+        self.scroll.get_mut().scroll_list(mouse, &mut self.selected)
     }
 
     pub(in crate::workspace) fn clear_hits(&self) {
