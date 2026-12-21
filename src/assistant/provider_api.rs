@@ -14,6 +14,7 @@ use super::prompt::AssistantPrompt;
 use super::provider::{Answer, AssistantError, DEFAULT_CODEX_MODEL, answer_schema};
 use super::provider_profile::{Profile, Provider};
 
+mod gemini;
 mod stream;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -60,10 +61,18 @@ const ANTHROPIC_MODELS: &[(&str, &str)] = &[
     ("claude-fable-5-1", "Claude Fable 5.1"),
 ];
 
-pub(super) fn model_label(model: &str) -> &str {
-    OPENAI_MODELS
+fn model_catalog(provider: Provider) -> &'static [(&'static str, &'static str)] {
+    match provider {
+        Provider::OpenAi | Provider::Codex => OPENAI_MODELS,
+        Provider::Anthropic => ANTHROPIC_MODELS,
+        Provider::Gemini => gemini::MODELS,
+        Provider::Disconnected => &[],
+    }
+}
+
+pub(super) fn model_label(provider: Provider, model: &str) -> &str {
+    model_catalog(provider)
         .iter()
-        .chain(ANTHROPIC_MODELS)
         .find(|(id, _)| *id == model)
         .map_or(model, |(_, label)| label)
 }
@@ -72,12 +81,14 @@ pub(super) fn model_label(model: &str) -> &str {
 pub(super) struct ApiProviders {
     openai: String,
     anthropic: String,
+    gemini: String,
 }
 
 impl Default for ApiProviders {
     fn default() -> Self {
         Self {
             openai: "https://api.openai.com/v1".into(),
+            gemini: "https://generativelanguage.googleapis.com/v1beta".into(),
             anthropic: "https://api.anthropic.com/v1".into(),
         }
     }
@@ -92,6 +103,7 @@ impl ApiProviders {
     pub(super) fn for_fixture(base: String) -> Self {
         Self {
             openai: base.clone(),
+            gemini: base.clone(),
             anthropic: base,
         }
     }
@@ -99,6 +111,7 @@ impl ApiProviders {
     fn base_url(&self, provider: Provider) -> Result<&str, AssistantError> {
         match provider {
             Provider::OpenAi => Ok(&self.openai),
+            Provider::Gemini => Ok(&self.gemini),
             Provider::Anthropic => Ok(&self.anthropic),
             _ => Err(AssistantError::ProviderDisconnected),
         }
@@ -113,15 +126,16 @@ impl ApiProviders {
         let base = self.base_url(provider)?;
         let client = client(CATALOG_TIMEOUT)?;
         let headers = headers(provider, key)?;
-        let curated = if provider == Provider::OpenAi {
-            OPENAI_MODELS
-        } else {
-            ANTHROPIC_MODELS
-        };
+        let curated = model_catalog(provider);
         let endpoint = format!("{base}/models");
 
         tokio::time::timeout(CATALOG_TIMEOUT, async {
-            let ids = fetch_models(client, provider, &endpoint, headers, admit_request).await?;
+            let ids = if provider == Provider::Gemini {
+                gemini::models(client, &endpoint, headers, admit_request).await?
+            } else {
+                fetch_models(client, provider, &endpoint, headers, admit_request).await?
+            };
+
             let models: Vec<String> = curated
                 .iter()
                 .filter(|(model, _)| ids.iter().any(|id| id == model))
@@ -147,8 +161,9 @@ impl ApiProviders {
     ) -> Result<Answer, AssistantError> {
         let base = self.base_url(profile.provider)?;
         let (path, payload) = match profile.provider {
-            Provider::OpenAi => ("responses", openai_request(profile, prompt)),
-            Provider::Anthropic => ("messages", anthropic_request(profile, prompt)),
+            Provider::OpenAi => ("responses".to_owned(), openai_request(profile, prompt)),
+            Provider::Anthropic => ("messages".to_owned(), anthropic_request(profile, prompt)),
+            Provider::Gemini => gemini::request(&profile.model, prompt)?,
             _ => return Err(AssistantError::ProviderDisconnected),
         };
 
@@ -158,6 +173,12 @@ impl ApiProviders {
             .header(ACCEPT, stream::CONTENT_TYPE)
             .json(&payload);
         let response = send_request(request, admit_request).await?;
+
+        let response = if profile.provider == Provider::Gemini {
+            gemini::check_response(response).await?
+        } else {
+            response
+        };
 
         stream::read_answer(response, profile.provider, &progress).await
     }
@@ -272,6 +293,10 @@ fn headers(provider: Provider, key: &SecretString) -> Result<HeaderMap, Assistan
     let mut headers = HeaderMap::new();
     let (name, value) = match provider {
         Provider::OpenAi => (AUTHORIZATION, format!("Bearer {}", key.expose_secret())),
+        Provider::Gemini => (
+            reqwest::header::HeaderName::from_static("x-goog-api-key"),
+            key.expose_secret().to_owned(),
+        ),
         Provider::Anthropic => (
             reqwest::header::HeaderName::from_static("x-api-key"),
             key.expose_secret().to_owned(),
@@ -294,9 +319,12 @@ fn headers(provider: Provider, key: &SecretString) -> Result<HeaderMap, Assistan
     Ok(headers)
 }
 
-async fn read_json(mut response: Response, remaining: &mut usize) -> Result<Value, AssistantError> {
+async fn read_json(response: Response, remaining: &mut usize) -> Result<Value, AssistantError> {
     check_status(response.status())?;
+    read_body(response, remaining).await
+}
 
+async fn read_body(mut response: Response, remaining: &mut usize) -> Result<Value, AssistantError> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(network_error)? {
         *remaining = remaining

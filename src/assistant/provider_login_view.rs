@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Margin, Rect},
     style::Style,
     text::{Line, Span},
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
@@ -16,6 +16,7 @@ use super::{Command, ProviderDialog, Step};
 const DIALOG_WIDTH: u16 = 62;
 const MESSAGE_ROWS: u16 = 3;
 const ERROR_ROWS: u16 = 2;
+const MODEL_LABEL_INSET: u16 = 3;
 const MODEL_HEADING_ROWS: u16 = 2;
 const CURRENT_MODEL_SUFFIX: &str = " (current)";
 const CLOSE_BUTTON_LABEL: &str = " Close ";
@@ -23,9 +24,11 @@ const CLOSE_BUTTON_LABEL: &str = " Close ";
 impl ProviderDialog {
     fn centered_layout(&self, screen: Rect) -> (Rect, Rect) {
         let width = screen.width.min(DIALOG_WIDTH);
+        let inner_width = width.saturating_sub(2);
+        let inset = self.method_inset(inner_width, screen.height.saturating_sub(2));
         let rows = if self.step == Step::Message {
             let message = Paragraph::new(self.message.as_str()).wrap(Wrap { trim: false });
-            let text_width = width.saturating_sub(2).max(1);
+            let text_width = inner_width.max(1);
             let message_rows = message.line_count(text_width);
 
             u16::try_from(message_rows.saturating_add(1)).unwrap_or(u16::MAX)
@@ -41,18 +44,41 @@ impl ProviderDialog {
         } else {
             0
         };
-        let height = screen
-            .height
-            .min(rows.max(MESSAGE_ROWS).saturating_add(2 + extra));
+
+        let required = rows.max(MESSAGE_ROWS).saturating_add(2 + extra);
+        let spare = screen.height.saturating_sub(required);
+        let padding = u16::from(self.step == Step::ChooseMethod && spare >= 2);
+        let height = screen.height.min(required + 2 * padding);
+
         let area = Rect::new(
             screen.x + (screen.width - width) / 2,
             screen.y + (screen.height - height) / 2,
             width,
             height,
         );
-        let body = Block::bordered().inner(area);
+        let body = Block::bordered()
+            .inner(area)
+            .inner(Margin::new(inset, padding));
 
         (area, body)
+    }
+
+    fn method_inset(&self, width: u16, height: u16) -> u16 {
+        if self.step != Step::ChooseMethod {
+            return 0;
+        }
+
+        let padded_width = width.saturating_sub(2 * theme::PANEL_PADDING);
+        if height < self.methods().len() as u16 + self.error_rows(padded_width) {
+            return 0;
+        }
+
+        let fits = self
+            .choices()
+            .iter()
+            .all(|label| provider_row(label, false).width() <= usize::from(padded_width));
+
+        if fits { theme::PANEL_PADDING } else { 0 }
     }
 
     pub(super) fn choice_window(&self, area: Rect, count: usize) -> Range<usize> {
@@ -126,26 +152,60 @@ impl ProviderDialog {
         draw_chat_status(frame, status, model, level);
 
         let available = chat.height - status_height;
-        let error_rows = self.error_rows(chat.width);
-        let rows = (self.models.len() as u16)
-            .max(MESSAGE_ROWS)
-            .saturating_add(error_rows);
-        let heading = if available.saturating_sub(error_rows) > MODEL_HEADING_ROWS {
+        let empty = self.step == Step::ChooseModel && self.models.is_empty();
+
+        // Empty pickers have no selection marker. Align wrapped feedback with the labels.
+        let mut inset = if empty {
+            MODEL_LABEL_INSET.min(chat.width.saturating_sub(1) / 2)
+        } else {
+            0
+        };
+        let mut error_rows = self.error_rows(chat.width - 2 * inset);
+        if inset > 0 && error_rows > available {
+            inset = 0;
+            error_rows = self.error_rows(chat.width);
+        }
+
+        let choice_rows = if empty {
+            0
+        } else {
+            (self.models.len() as u16).max(MESSAGE_ROWS)
+        };
+        let required = error_rows.saturating_add(u16::from(!empty));
+        let heading = if available.saturating_sub(required) >= MODEL_HEADING_ROWS {
             MODEL_HEADING_ROWS
         } else {
             0
         };
-        let height = available.min(rows.saturating_add(heading));
+
+        let rows = choice_rows
+            .saturating_add(error_rows)
+            .saturating_add(heading);
+        let padding = if empty {
+            available.saturating_sub(rows).min(2)
+        } else {
+            0
+        };
+
+        // With just one spare row, separate the message from the committed model.
+        let height = available.min(rows + padding);
         let area = Rect::new(chat.x, bottom - height, chat.width, height);
+        let body = Rect::new(chat.x, area.y + padding / 2, chat.width, height - padding)
+            .inner(Margin::new(inset, 0));
 
         frame.render_widget(Clear, area);
         frame.render_widget(Block::default().style(theme::dialog()), area);
         if heading > 0 {
-            let title = Line::styled("   Choose a model", theme::title(true));
-            frame.render_widget(title, area);
+            let offset = if empty {
+                0
+            } else {
+                MODEL_LABEL_INSET.min(body.width)
+            };
+            let title = Rect::new(body.x + offset, body.y, body.width - offset, 1);
+            frame.render_widget(Line::styled("Choose a model", theme::title(true)), title);
         }
 
-        Rect::new(area.x, area.y + heading, area.width, area.height - heading)
+        Rect::new(body.x, body.y + heading, body.width, body.height - heading)
     }
 
     fn draw_centered_panel(&self, frame: &mut Frame) -> Rect {
@@ -275,10 +335,12 @@ impl ProviderDialog {
         let available = body.height.saturating_sub(u16::from(keep_choice));
         let message_rows = self.error_rows(body.width).min(available);
 
-        Rect {
-            height: body.height - message_rows,
-            ..body
+        let mut height = body.height - message_rows;
+        if self.step == Step::ChooseMethod {
+            height = height.min(self.methods().len() as u16);
         }
+
+        Rect { height, ..body }
     }
 }
 

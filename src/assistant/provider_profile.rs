@@ -21,6 +21,7 @@ pub enum Provider {
     Codex,
     OpenAi,
     Anthropic,
+    Gemini,
     Disconnected,
 }
 
@@ -30,6 +31,7 @@ impl Provider {
             Self::Codex => "ChatGPT / Codex",
             Self::OpenAi => "OpenAI API",
             Self::Anthropic => "Anthropic API",
+            Self::Gemini => "Gemini API",
             Self::Disconnected => "Not connected",
         }
     }
@@ -37,6 +39,7 @@ impl Provider {
     pub(super) fn key_variable(self) -> Option<&'static str> {
         match self {
             Self::OpenAi => Some("OPENAI_API_KEY"),
+            Self::Gemini => Some("GEMINI_API_KEY"),
             Self::Anthropic => Some("ANTHROPIC_API_KEY"),
             _ => None,
         }
