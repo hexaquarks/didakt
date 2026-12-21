@@ -259,6 +259,14 @@ impl InboxView {
             .is_none_or(|keys| keys.contains(subject))
     }
 
+    pub(super) fn quota_blocks(&self, subject: &str) -> bool {
+        self.quota_paused && crate::discovery::Sources::OpenAlex.tracks(subject)
+    }
+
+    fn can_fetch(&self, subject: &str) -> bool {
+        self.matches_subject(subject) && !self.quota_blocks(subject)
+    }
+
     pub(super) fn fetch_target(
         &self,
         state: &InboxState,
@@ -277,7 +285,7 @@ impl InboxView {
         state
             .follows
             .iter()
-            .filter(|(key, _)| self.matches_subject(key))
+            .filter(|(key, _)| self.can_fetch(key))
             .filter_map(|(key, follow)| Some((key, follow.failed_at, follow.day_offset(date)?)))
             .min_by_key(|(_, failed, offset)| (*failed, *offset))
             .map(|(key, _, _)| key.clone())
@@ -290,13 +298,13 @@ impl InboxView {
         state: &InboxState,
         days: &[feed::Day],
     ) -> Option<(String, Option<Date>, &'static str)> {
-        if let Some(key) = self.deferred.iter().find(|key| self.matches_subject(key)) {
+        if let Some(key) = self.deferred.iter().find(|key| self.can_fetch(key)) {
             return Some((key.clone(), None, &feed::SUBJECT_LABEL));
         }
 
         let mut candidates = Vec::new();
         for (key, follow) in &state.follows {
-            if !self.matches_subject(key) {
+            if !self.can_fetch(key) {
                 continue;
             }
             if let Some(cursor) = follow
@@ -413,7 +421,7 @@ impl InboxView {
         let empty_unread = self.unread_only && days.is_empty();
         self.marked_last &= empty_unread;
 
-        let available = !self.quota_paused && self.checking.is_empty();
+        let available = self.checking.is_empty();
         let mut rows = feed::rows(&days, &self.expanded, |date| {
             available && self.day_subject(state, date).is_some()
         });
@@ -1538,7 +1546,6 @@ impl InboxView {
 
         if self.unread_only
             && self.rows.is_empty()
-            && !self.quota_paused
             && self.checking.is_empty()
             && let Some((_, _, label)) = self.shared_fetch(state, &[])
         {

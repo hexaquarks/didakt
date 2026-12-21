@@ -627,7 +627,7 @@ impl Inbox {
 
         // An explicit selection can include subjects deferred by the automatic visit.
         // Keep unrelated paging actions available when returning to All subjects.
-        let available = if let Refresh::Selected(selected) = &scope {
+        let mut available = if let Refresh::Selected(selected) = &scope {
             self.view.deferred.retain(|key| !selected.contains_key(key));
             arrivals.len()
         } else {
@@ -639,9 +639,10 @@ impl Inbox {
             CHECKS_PER_VISIT.saturating_sub(self.arrivals.running().count())
         };
 
-        for (index, check) in arrivals.into_iter().enumerate() {
-            if index < available {
+        for check in arrivals {
+            if available > 0 && !self.view.quota_blocks(&check.subject) {
                 self.queue_arrival(check);
+                available -= 1;
             } else {
                 self.view.deferred.insert(check.subject);
             }
@@ -672,8 +673,7 @@ impl Inbox {
     }
 
     pub(super) fn load_more(&mut self, day: Option<time::Date>) {
-        let paused = self.quota.is_some_and(|quota| quota.retry_in.is_some());
-        if paused || self.arrivals.running().next().is_some() {
+        if self.arrivals.running().next().is_some() {
             return;
         }
 
@@ -809,21 +809,29 @@ impl Inbox {
         });
 
         let paused = quota.retry_in.is_some();
-        if self.view.quota_paused != paused {
-            self.view.quota_paused = paused;
-            self.view.update(&self.state);
-        }
-        if paused && !self.arrivals.pending.is_empty() {
-            for check in self.arrivals.pending.drain(..) {
+        let pause_changed = self.view.quota_paused != paused;
+        self.view.quota_paused = paused;
+
+        // OpenAlex can run out of credits after a mixed batch has been queued.
+        let pending = self.arrivals.pending.len();
+        if paused {
+            self.arrivals.pending.retain(|check| {
+                if !self.view.quota_blocks(&check.subject) {
+                    return true;
+                }
+
                 self.view.checking.remove(&check.subject);
                 if !check.continuation {
-                    self.view.deferred.insert(check.subject);
+                    self.view.deferred.insert(check.subject.clone());
                 }
-            }
+                false
+            });
+        }
+
+        if pause_changed || self.arrivals.pending.len() != pending {
             self.view.update(&self.state);
             return true;
         }
-
         changed
     }
 

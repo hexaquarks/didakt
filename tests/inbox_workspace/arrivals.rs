@@ -528,6 +528,41 @@ fn failed_first_wave_rotates_to_deferred_subjects_and_local_expansion_is_free() 
 }
 
 #[test]
+fn openalex_pause_keeps_europe_pmc_checks_and_paging_available() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["field:17", "epmc:cardiology"]);
+    let mut workspace = launch(profile.path());
+    wait(&mut workspace, |app| {
+        render(app, 100, 26).contains("Checking 1 of 2")
+    });
+
+    workspace.update_inbox_quota(OpenAlexQuota {
+        retry_in: Some(Duration::from_secs(60)),
+        ..OpenAlexQuota::default()
+    });
+    let first = workspace.take_arrival_request().unwrap();
+    assert_eq!(first.filter, ArrivalFilter::EuropePmc("epmc:cardiology"));
+    deliver(
+        &mut workspace,
+        &first,
+        ArrivalBatch {
+            next: Some(7),
+            ..ArrivalBatch::default()
+        },
+    );
+
+    wait(&mut workspace, |app| {
+        render(app, 100, 26).contains("more across dates")
+    });
+    assert!(workspace.take_arrival_request().is_none());
+    key(&mut workspace, KeyCode::End);
+    key(&mut workspace, KeyCode::Enter);
+    let page = next(&mut workspace);
+    assert_eq!(page.filter, first.filter);
+    assert_eq!(page.start, 7);
+}
+
+#[test]
 fn paused_and_failed_continuations_keep_their_window_and_rotate() {
     let profile = tempfile::tempdir().unwrap();
     subscriptions(profile.path(), &["field:17", "field:27"]);
