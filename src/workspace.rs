@@ -931,9 +931,13 @@ impl Workspace {
     fn open_selected_paper_notes(&mut self) {
         self.handle_content_key(KeyCode::Enter);
         if let Some(reader) = &mut self.reader {
-            // The side pane can only take focus once its document has loaded.
-            reader.focus_notes_on_open = true;
             self.notes.visible = true;
+            if reader.document().is_some() {
+                self.attach_notes();
+                self.focus_pane(Focus::Assistant);
+            } else {
+                reader.focus_notes_on_open = true;
+            }
         }
     }
 

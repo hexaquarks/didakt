@@ -346,6 +346,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
             .draw_command_suggestions(frame, pane_content(chat));
     }
 
+    workspace.draw_tab_menu(frame);
     overlays::draw(frame, workspace, &layout);
     workspace.graphics.borrow_mut().finish_backdrop(frame);
 }

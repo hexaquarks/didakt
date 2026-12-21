@@ -4,11 +4,12 @@ use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Position, Rect},
-    style::{Style, Stylize},
+    style::Style,
     text::Span,
-    widgets::{Block, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
+use crate::action_picker;
 use crate::library::ReadingPosition;
 use crate::page_graphics::PdfViewport;
 use crate::paper::PaperId;
@@ -42,7 +43,9 @@ pub(super) struct Parked {
 }
 
 impl Tabs {
-    pub(super) fn restore_original(&mut self, original: Parked) {
+    pub(super) fn restore_original(&mut self, mut original: Parked) {
+        // The citation visit may have saved edits to this same paper.
+        original.notes.detach();
         self.parked
             .insert(original.reader.paper.id.clone(), original);
     }
@@ -62,6 +65,7 @@ impl Workspace {
     // Call only after the normal note flush gate. Browse and notebook return addresses
     // refer to an edition, so closing it cannot resurrect a second copy of its editor.
     pub(super) fn park_reader(&mut self) -> Option<PaperId> {
+        self.dismiss_tab_menu();
         let reader = self.reader.take()?;
         let id = reader.paper.id.clone();
         let notes = self.notes.suspend();
@@ -307,12 +311,20 @@ impl Workspace {
 
     pub(super) fn tab_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         let point = Position::new(mouse.column, mouse.row);
-        if let Some(menu) = &self.tabs.menu {
-            if let MouseEventKind::Down(button) = mouse.kind {
-                let close = button == MouseButton::Left && menu.action(screen).contains(point);
-                self.tab_menu_key(if close { KeyCode::Enter } else { KeyCode::Esc });
+        if !matches!(mouse.kind, MouseEventKind::Moved | MouseEventKind::Up(_)) {
+            let menu = self.tabs.menu.take();
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some(menu) = menu
+            {
+                let bounds = menu.bounds(screen);
+                if action_picker::option(bounds).contains(point) {
+                    self.close_tab(menu.index);
+                    return true;
+                }
+                if bounds.contains(point) {
+                    return true;
+                }
             }
-            return true;
         }
 
         // Release a drag in the pane that started it, even above the border.
@@ -361,51 +373,34 @@ impl Workspace {
         true
     }
 
-    pub(super) fn tab_menu_open(&self) -> bool {
-        self.tabs.menu.is_some()
+    pub(super) fn dismiss_tab_menu(&mut self) {
+        self.tabs.menu = None;
     }
 
-    pub(super) fn tab_menu_key(&mut self, key: KeyCode) {
-        if matches!(key, KeyCode::Enter | KeyCode::Esc)
-            && let Some(menu) = self.tabs.menu.take()
-            && key == KeyCode::Enter
-        {
+    pub(super) fn tab_menu_key(&mut self, key: KeyCode) -> bool {
+        let Some(menu) = self.tabs.menu.take() else {
+            return false;
+        };
+
+        if key == KeyCode::Enter {
             self.close_tab(menu.index);
+            return true;
         }
+
+        key == KeyCode::Esc
     }
 
     pub(super) fn draw_tab_menu(&self, frame: &mut Frame) {
-        let Some(menu) = &self.tabs.menu else {
-            return;
-        };
-        let screen = frame.area();
-        let bounds = menu.bounds(screen);
-        frame.render_widget(Clear, bounds);
-        frame.render_widget(
-            Block::bordered()
-                .bg(theme::DIALOG_BACKGROUND)
-                .fg(theme::DIVIDER),
-            bounds,
-        );
-        frame.render_widget(
-            Paragraph::new("  Close")
-                .bg(theme::ACCENT)
-                .fg(theme::CANVAS),
-            menu.action(screen),
-        );
+        if let Some(menu) = &self.tabs.menu {
+            action_picker::draw(frame, menu.bounds(frame.area()), Menu::LABEL);
+        }
     }
 }
 
 impl Menu {
-    fn bounds(&self, screen: Rect) -> Rect {
-        let width = 11.min(screen.width);
-        let height = 3.min(screen.height);
-        let x = self.anchor.x.min(screen.right() - width);
-        let y = (self.anchor.y + 1).min(screen.bottom() - height);
-        Rect::new(x, y, width, height)
-    }
+    const LABEL: &str = "Close";
 
-    fn action(&self, screen: Rect) -> Rect {
-        Block::bordered().inner(self.bounds(screen))
+    fn bounds(&self, screen: Rect) -> Rect {
+        action_picker::position(screen, self.anchor, Self::LABEL, true)
     }
 }

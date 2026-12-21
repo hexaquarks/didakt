@@ -3172,13 +3172,34 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     assert!(!render(&workspace).contains("First"));
 
     let second = label_in(&workspace, screen, row, "Second");
-    mouse(
-        &mut workspace,
-        screen,
-        second,
-        MouseEventKind::Down(MouseButton::Right),
-    );
-    assert!(render(&workspace).contains("Close"));
+    let third = label_in(&workspace, screen, row, "Third");
+    let open_menu = |workspace: &mut Workspace| {
+        mouse(
+            workspace,
+            screen,
+            second,
+            MouseEventKind::Down(MouseButton::Right),
+        );
+        assert!(render(workspace).contains("Close"));
+    };
+
+    let active_style = |workspace: &Workspace| {
+        let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        terminal.backend().buffer()[third].style()
+    };
+    let normal = active_style(&workspace);
+    open_menu(&mut workspace);
+    assert_eq!(active_style(&workspace), normal);
+    click(&mut workspace, screen, second);
+    assert_eq!(workspace.active_document().unwrap().0.title, "Second");
+
+    open_menu(&mut workspace);
+    tab_shortcut(&mut workspace, ']');
+    assert_eq!(workspace.active_document().unwrap().0.title, "Third");
+    assert!(!render(&workspace).contains("Close"));
+
+    open_menu(&mut workspace);
     press(&mut workspace, KeyCode::Enter);
     assert_eq!(workspace.active_document().unwrap().0.title, "Third");
     assert!(!render(&workspace).contains("Second"));

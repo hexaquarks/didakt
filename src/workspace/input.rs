@@ -66,10 +66,6 @@ impl Workspace {
     }
 
     pub fn accepts_paste(&self) -> bool {
-        if self.tab_menu_open() {
-            return true;
-        }
-
         if self.notes_screen() || self.notebook_screen() || self.notebook.capture.is_some() {
             return true;
         }
@@ -107,9 +103,7 @@ impl Workspace {
     }
 
     pub fn handle_paste(&mut self, mut text: String) -> bool {
-        if self.tab_menu_open() {
-            return true;
-        }
+        self.dismiss_tab_menu();
 
         if let Some(help) = &mut self.shortcuts {
             let handled = help.paste(&text);
@@ -209,8 +203,7 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
-        if self.tab_menu_open() {
-            self.tab_menu_key(key.code);
+        if self.tab_menu_key(key.code) {
             return ControlFlow::Continue(());
         }
 

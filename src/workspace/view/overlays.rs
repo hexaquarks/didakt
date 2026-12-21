@@ -8,7 +8,6 @@ use crate::workspace::{
 };
 
 enum Overlay<'a> {
-    PaperTab,
     Provider,
     Inbox,
     PaperInformation(&'a super::super::paper_information::Dialog),
@@ -28,7 +27,6 @@ impl Workspace {
 
     fn open_overlays(&self) -> impl Iterator<Item = Overlay<'_>> {
         [
-            self.tab_menu_open().then_some(Overlay::PaperTab),
             self.assistant
                 .provider_dialog_open()
                 .then_some(Overlay::Provider),
@@ -59,7 +57,6 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
         }
 
         match overlay {
-            Overlay::PaperTab => workspace.draw_tab_menu(frame),
             Overlay::Provider => {
                 let pane = layout.content_pane(layout.chat);
                 let chat = super::chat_pane_content(workspace, pane);

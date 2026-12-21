@@ -2672,6 +2672,17 @@ fn note_icon_and_label_open_the_unselected_edition_with_editor_focus() {
         for click_icon in [false, true] {
             let profile = Profile::new();
             let mut workspace = paper_lists_with_notes(&profile, queue);
+
+            // Exercise both a cold open and a return to an already loaded tab.
+            if click_icon {
+                click_label(&mut workspace, "Edition 2");
+                press(&mut workspace, KeyCode::Enter);
+                wait_for_document(&mut workspace, &profile.paper(2).id);
+                press(&mut workspace, KeyCode::Esc);
+                wait_for(&mut workspace, |app| !screen(app).contains("Refreshing"));
+                click_label(&mut workspace, "Edition 1");
+            }
+
             let area = Rect::new(0, 0, 120, 28);
             wait_for(&mut workspace, |app| screen(app).contains(" Notes"));
 
