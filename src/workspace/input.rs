@@ -839,6 +839,14 @@ impl Workspace {
             self.assistant.clear_citation_focus();
         }
         if self.paper_side_has_focus() && !self.notes.visible && self.screen.get() == screen {
+            if mouse.kind == MouseEventKind::Up(MouseButton::Left)
+                && self.assistant.chat_text_pressed_at(point)
+            {
+                let area = layout.content_pane(layout.chat);
+                let inner = view::chat_pane_content(self, area);
+                self.assistant.place_draft_caret(inner, point);
+            }
+
             let action = self.assistant.drag_chat_text(mouse.kind, point);
             if self.apply_chat_selection(action) {
                 return true;
@@ -1273,10 +1281,15 @@ impl Workspace {
                         self.follow_page_link(link.paper_id(), page);
                     }
                 } else if self.active_document().is_some() {
-                    let inner = view::chat_pane_content(self, area);
                     self.assistant.press_citation(point);
                     self.assistant.press_chat_text(point);
-                    self.assistant.place_draft_caret(inner, point);
+
+                    // Moving the caret can remove an empty wrap row and shift the
+                    // anchor. Wait for a click release when text can be dragged.
+                    if !self.assistant.chat_text_pressed_at(point) {
+                        let inner = view::chat_pane_content(self, area);
+                        self.assistant.place_draft_caret(inner, point);
+                    }
                 }
             }
         }

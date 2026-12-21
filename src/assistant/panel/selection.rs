@@ -276,6 +276,14 @@ impl Assistant {
         });
     }
 
+    pub(crate) fn chat_text_pressed_at(&self, point: Position) -> bool {
+        let state = self.selection.borrow();
+        state.active.is_some_and(|selection| {
+            matches!(selection.mode, Mode::Pressed)
+                && state.visible.cells[selection.anchor].area.contains(point)
+        })
+    }
+
     pub(crate) fn drag_chat_text(
         &mut self,
         kind: MouseEventKind,
@@ -328,7 +336,7 @@ impl Assistant {
                     | KeyCode::Down
                     | KeyCode::Home
                     | KeyCode::End,
-                    KeyModifiers::SHIFT,
+                    KeyModifiers::NONE | KeyModifiers::SHIFT,
                 ) => return SelectionAction::Handled,
                 (KeyCode::Enter | KeyCode::Esc, KeyModifiers::NONE)
                 | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
