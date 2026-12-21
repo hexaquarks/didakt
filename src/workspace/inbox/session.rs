@@ -11,9 +11,11 @@ use uuid::Uuid;
 
 use crate::{
     arxiv::{CoverageCompletion, CoverageRequest, CoverageResult},
-    discovery::{ArrivalBatch, ArrivalCompletion, DiscoveryError, OpenAlexQuota, Sources},
+    discovery::{
+        ArrivalBatch, ArrivalCompletion, DiscoveryError, OpenAlexQuota, Provider, Sources,
+    },
     pdf::PdfCache,
-    taxonomy::subscription_label,
+    taxonomy::{subscription_label, subscription_route},
     workspace::discovery::favorites::Membership,
 };
 
@@ -848,6 +850,36 @@ impl Inbox {
         })
     }
 
+    fn failure_labels(&self) -> BTreeMap<&str, String> {
+        let mut labels = BTreeMap::new();
+        let mut counts = BTreeMap::new();
+        for subject in self.write_failures.keys().chain(self.problems.keys()) {
+            if !self.view.matches_subject(subject) || labels.contains_key(subject.as_str()) {
+                continue;
+            }
+
+            let label = subscription_label(subject);
+            *counts.entry(label.clone()).or_insert(0) += 1;
+            labels.insert(subject.as_str(), label);
+        }
+
+        // Put the provider first so compact views can distinguish consecutive details.
+        for (subject, label) in &mut labels {
+            if counts[label] == 1 {
+                continue;
+            }
+
+            let provider = match subscription_route(subject).map(|route| route.provider()) {
+                Some(Provider::EuropePmc) => "Europe PMC",
+                Some(Provider::OpenAlex) => "OpenAlex",
+                Some(Provider::Arxiv) => "arXiv",
+                None => continue,
+            };
+            *label = format!("{provider} / {label}");
+        }
+        labels
+    }
+
     pub fn status(&self) -> Status {
         if self.awaiting_initial_state && self.storage_error.is_none() {
             return Status {
@@ -900,19 +932,20 @@ impl Inbox {
 
         let mut limited = false;
         let mut offline = None;
+        let labels = self.failure_labels();
         let mut problems: Vec<_> = self
             .write_failures
             .iter()
-            .filter(|(subject, _)| visible(subject))
-            .map(|(subject, reason)| {
-                format!("Check failed for {}. {reason}", subscription_label(subject))
+            .filter_map(|(subject, reason)| {
+                let label = labels.get(subject.as_str())?;
+                Some(format!("Check failed for {label}. {reason}"))
             })
             .collect();
         let mut failed = !problems.is_empty();
         for (subject, problem) in &self.problems {
-            if !visible(subject) {
+            let Some(label) = labels.get(subject.as_str()) else {
                 continue;
-            }
+            };
 
             let (kind, reason) = match problem {
                 RefreshStatus::Limited(reason) => {
@@ -935,10 +968,7 @@ impl Inbox {
                 }
                 _ => unreachable!("only failures are kept as problems"),
             };
-            problems.push(format!(
-                "{kind} for {}. {reason}",
-                subscription_label(subject)
-            ));
+            problems.push(format!("{kind} for {label}. {reason}"));
         }
 
         let has_external = follows.clone().any(|(subject, _)| {

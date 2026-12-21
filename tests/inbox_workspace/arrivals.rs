@@ -527,6 +527,60 @@ fn failed_first_wave_rotates_to_deferred_subjects_and_local_expansion_is_free() 
     );
 }
 
+fn fail_next_check(workspace: &mut Workspace) {
+    let request = next(workspace);
+    workspace.finish_arrivals(ArrivalCompletion {
+        generation: request.generation,
+        result: Err(DiscoveryError::Unavailable(
+            "Could not reach the paper index".into(),
+        )),
+    });
+}
+
+#[test]
+fn matching_offline_details_identify_each_provider_before_the_subject() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["epmc:agriculture", "field:11"]);
+    let mut workspace = launch(profile.path());
+    fail_next_check(&mut workspace);
+    fail_next_check(&mut workspace);
+    wait(&mut workspace, |app| {
+        let screen = render(app, 120, 28);
+        screen.contains("Offline") && !screen.contains("Offline for")
+    });
+
+    key(&mut workspace, KeyCode::Char('c'));
+    let first = render(&workspace, 120, 28);
+    assert!(
+        first.contains("Offline for Europe PMC / Agriculture & Biology"),
+        "{first}"
+    );
+    assert!(render(&workspace, 58, 18).contains("Offline for Europe PMC"));
+
+    key(&mut workspace, KeyCode::Char('c'));
+    let second = render(&workspace, 120, 28);
+    assert!(
+        second.contains("Offline for OpenAlex / Agriculture & Biology"),
+        "{second}"
+    );
+    assert!(render(&workspace, 58, 18).contains("Offline for OpenAlex"));
+}
+
+#[test]
+fn one_failed_route_keeps_the_plain_subject_name() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["epmc:agriculture", "field:11"]);
+    let mut workspace = launch(profile.path());
+    fail_next_check(&mut workspace);
+    let other = next(&mut workspace);
+    deliver(&mut workspace, &other, ArrivalBatch::default());
+
+    wait(&mut workspace, |app| {
+        let screen = render(app, 120, 28);
+        screen.contains("Offline for Agriculture & Biology.") && !screen.contains("Checking")
+    });
+}
+
 #[test]
 fn openalex_pause_keeps_europe_pmc_checks_and_paging_available() {
     let profile = tempfile::tempdir().unwrap();
