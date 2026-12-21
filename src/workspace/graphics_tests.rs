@@ -464,6 +464,90 @@ fn pages_click_moves_the_backdrop_and_leaves_the_heading_plain() {
 }
 
 #[test]
+fn pages_center_the_displayed_page_after_document_and_strip_navigation() {
+    fn draw_page(workspace: &mut Workspace, terminal: &mut Terminal<TestBackend>, page: usize) {
+        let deadline = Instant::now() + WAIT_FOR_WORKER;
+        loop {
+            workspace.poll();
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
+
+            let displayed = workspace.graphics.borrow().displayed_position();
+            if displayed.is_some_and(|position| position.page == page) {
+                return;
+            }
+
+            assert!(Instant::now() < deadline, "Page {page} did not appear");
+            thread::sleep(WORKER_POLL_INTERVAL);
+        }
+    }
+
+    let pdf = include_bytes!("../../tests/fixtures/notebook-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    for _ in 0..5 {
+        press(&mut workspace, KeyCode::Right);
+    }
+
+    // Three whole cards fit here. The last card should advance the document by one page.
+    let height = 38;
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, height)).unwrap();
+    draw_page(&mut workspace, &mut terminal, 6);
+
+    let buffer = terminal.backend().buffer();
+    let screen = *buffer.area();
+    let paper = workspace.workspace_layout(screen).paper;
+    let inner = super::view::pane_content(paper);
+    let center = (inner.x + workspace.pdf_content(inner).x - 2) / 2;
+    let labels: Vec<_> = inner
+        .rows()
+        .map(|row| Position::new(center, row.y))
+        .filter(|&point| buffer[point].symbol().parse::<usize>().is_ok())
+        .collect();
+
+    assert_eq!(labels.len(), 3);
+    assert_eq!(buffer[labels[1]].symbol(), "6");
+    assert_eq!(buffer[labels[1]].fg, crate::theme::ACCENT);
+
+    let send_mouse = |workspace: &mut Workspace, point: Position, kind| {
+        let event = MouseEvent {
+            kind,
+            column: point.x,
+            row: point.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(workspace.handle_mouse(event, screen));
+    };
+
+    send_mouse(
+        &mut workspace,
+        labels[2],
+        MouseEventKind::Down(MouseButton::Left),
+    );
+    draw_page(&mut workspace, &mut terminal, 7);
+    assert_eq!(terminal.backend().buffer()[labels[1]].symbol(), "7");
+
+    press(&mut workspace, KeyCode::Char('j'));
+    press(&mut workspace, KeyCode::Char('k'));
+    press(&mut workspace, KeyCode::Up);
+    draw_page(&mut workspace, &mut terminal, 6);
+    assert_eq!(terminal.backend().buffer()[labels[1]].symbol(), "6");
+
+    // Browsing one card ahead leaves page six at the top until it is clicked again.
+    send_mouse(&mut workspace, labels[1], MouseEventKind::ScrollDown);
+    draw_page(&mut workspace, &mut terminal, 6);
+    assert_eq!(terminal.backend().buffer()[labels[0]].symbol(), "6");
+
+    send_mouse(
+        &mut workspace,
+        labels[0],
+        MouseEventKind::Down(MouseButton::Left),
+    );
+    draw_page(&mut workspace, &mut terminal, 6);
+    assert_eq!(terminal.backend().buffer()[labels[1]].symbol(), "6");
+}
+
+#[test]
 fn pages_wheel_detaches_until_reader_navigation() {
     let pdf = include_bytes!("../../tests/fixtures/notebook-pages.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(pdf);

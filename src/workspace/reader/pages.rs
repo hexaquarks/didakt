@@ -1,4 +1,4 @@
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::Range};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -9,7 +9,6 @@ use ratatui::{
 
 use super::Reader;
 use crate::{
-    library::ReadingPosition,
     page_graphics::PdfRevision,
     scrollbar::{ListRows, ListScroll, is_wheel},
     theme,
@@ -29,7 +28,6 @@ pub(in crate::workspace) struct Pages {
     toggle: Option<Position>,
     scroll: ListScroll,
     hits: Vec<(Rect, usize)>,
-    last_request: Option<ReadingPosition>,
     last_page: Option<usize>,
 }
 
@@ -113,6 +111,20 @@ impl Pages {
         self.draw_list(frame, list, workspace, reader, focused);
     }
 
+    fn visible_pages(&self, page: usize, count: usize, capacity: usize) -> Range<usize> {
+        let position = self.scroll.position();
+        let preferred_start = if position.detached {
+            position.record
+        } else {
+            // Use the upper middle slot for even capacities so the next page stays clickable.
+            let pages_above = (capacity - 1) / 2;
+            (page - 1).saturating_sub(pages_above)
+        };
+
+        let start = preferred_start.min(count.saturating_sub(capacity));
+        start..(start + capacity).min(count)
+    }
+
     fn draw_list(
         &mut self,
         frame: &mut Frame,
@@ -129,19 +141,19 @@ impl Pages {
             .unwrap_or(reader.position)
             .page;
 
-        // A wheel gesture detaches the list. Redrawing a thumbnail or reflowing
-        // the same page must not undo the user's independent scroll.
-        if self.last_request.replace(reader.position) != Some(reader.position)
-            || self.last_page != Some(page)
-        {
+        // A cold jump can leave the old page on screen. Keep manual browsing
+        // in place until the new page is actually displayed.
+        if self.last_page.replace(page) != Some(page) {
             self.scroll.reveal_selection();
         }
-        self.last_page = Some(page);
 
         let card_height = (list.height / 2).clamp(MIN_CARD_ROWS, CARD_ROWS);
+        let capacity = usize::from(list.height / card_height);
+        let visible = self.visible_pages(page, document.page_count(), capacity);
+
         let heights = std::iter::repeat_n(usize::from(card_height), document.page_count());
         let rows = ListRows::new(heights, list.height);
-        let visible = self.scroll.visible(&rows, Some(page - 1));
+
         // Keep the same center when the scrollbar appears or disappears.
         let body = Rect {
             width: list.width - 1,
@@ -317,6 +329,11 @@ impl Workspace {
                 .iter()
                 .find(|(rect, _)| rect.contains(point))
                 .map(|(_, page)| *page);
+
+            if target.is_some() && target == pages.last_page {
+                pages.scroll.reveal_selection();
+            }
+
             reader.cancel_search_field();
             if let Some(page) = target {
                 reader.turn_to_page(page, self.graphics.get_mut());
@@ -324,5 +341,24 @@ impl Workspace {
         }
         self.focus_pane(Focus::Content);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pages;
+
+    #[test]
+    fn pages_center_whole_cards_and_clamp_at_both_ends() {
+        let pages = Pages::default();
+
+        assert_eq!(pages.visible_pages(1, 12, 3), 0..3);
+        assert_eq!(pages.visible_pages(6, 12, 3), 4..7);
+        assert_eq!(pages.visible_pages(12, 12, 3), 9..12);
+
+        assert_eq!(pages.visible_pages(6, 12, 4), 4..8);
+        assert_eq!(pages.visible_pages(6, 12, 2), 5..7);
+        assert_eq!(pages.visible_pages(6, 12, 1), 5..6);
+        assert_eq!(pages.visible_pages(2, 2, 4), 0..2);
     }
 }
