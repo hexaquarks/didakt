@@ -11,6 +11,16 @@ fn contents(row: &Line<'_>) -> String {
     row.spans.iter().map(|span| span.content.as_ref()).collect()
 }
 
+fn assert_source_preserved(source: &str, rendered: &str) {
+    // A narrow panel may wrap inside a word or consume a space at a line break.
+    let without_spacing = |text: &str| text.split_whitespace().collect::<String>();
+    assert_eq!(
+        without_spacing(rendered),
+        without_spacing(source),
+        "{rendered}"
+    );
+}
+
 #[test]
 fn the_partial_reply_body_requires_displayable_text() {
     assert!(!partial_reply_has_body("# "));
@@ -223,6 +233,66 @@ fn completed_answers_render_math_and_diagrams_before_validated_citations() {
             .iter()
             .any(|line| line.contains("```mermaid") || line.contains(r"\frac"))
     );
+}
+
+#[test]
+fn chat_renders_inline_labels_before_wrapping_streamed_and_completed_replies() {
+    let source = concat!(
+        r"- **Vertical axis:** $K/K_{\rm bag}$. A value of 0.8 means 20% less kinetic energy",
+        "\n",
+        r"- **Speed:** $v_w$ and \(x_1\).",
+    );
+    let turn = Turn {
+        question: "Explain the axes.".to_owned(),
+        answer: format!("{source}\n[PDF p. 3]"),
+        cited_pages: vec![3],
+    };
+
+    for width in [14, 36, 96] {
+        let partial = answer_rows(Reply::Partial(source), width);
+        let completed = answer_rows(Reply::Complete(&turn), width);
+        let expected = "• Vertical axis: K/K_(bag). A value of 0.8 means 20% less kinetic energy • Speed: v_w and x₁.";
+
+        let streamed = partial.iter().map(contents).collect::<String>();
+        let final_text = completed.iter().map(contents).collect::<String>();
+        assert_source_preserved(expected, &streamed);
+        assert_source_preserved(&format!("{expected} [p. 3]"), &final_text);
+    }
+}
+
+#[test]
+fn chat_preserves_literal_text_around_inline_math() {
+    let source = r"`$v_w$`, Cost $5 to $10. $\unknown{x}$, $x_2$, $K/K_{\rm bag}";
+    let rows = answer_rows(Reply::Partial(source), 80);
+
+    assert_eq!(
+        contents(&rows[0]),
+        r"$v_w$, Cost $5 to $10. $\unknown{x}$, x₂, $K/K_{\rm bag}"
+    );
+}
+
+#[test]
+fn chat_renders_roman_labels_with_either_spacing_or_braces() {
+    let source = r"$K_{\rm{bag}}$, $K_{\rm bag}$ and $K_{\mathrm{bag}}$.";
+    let rows = answer_rows(Reply::Partial(source), 60);
+
+    assert_eq!(contents(&rows[0]), "K_(bag), K_(bag) and K_(bag).");
+}
+
+#[test]
+fn roman_labels_are_specific_to_chat_inline_math() {
+    let source = r"$K_{\rm bag}$";
+    assert_eq!(markdown::Markdown::parse(source, 40).text, source);
+
+    for literal in [
+        r"$$K_{\rm bag}$$",
+        r"$K_{\rmunknown bag}$",
+        r"$K_{\rm \unknown}$",
+        r"$K_{\rm{\unknown}}$",
+    ] {
+        let rows = answer_rows(Reply::Partial(literal), 40);
+        assert_eq!(contents(&rows[0]), literal);
+    }
 }
 
 #[test]

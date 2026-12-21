@@ -8,7 +8,6 @@
 use super::Layout;
 use super::MAX_COLUMNS;
 use super::MAX_ROWS;
-use super::MathMode;
 use super::MathParser;
 use super::SequenceEnd;
 use super::display_width;
@@ -91,7 +90,7 @@ impl MathParser<'_> {
         match name {
             "begin" => self.grid(),
             "boxed" => {
-                if self.mode == MathMode::Inline {
+                if self.mode.is_inline() {
                     return None;
                 }
                 let inner = self.argument()?;
@@ -163,7 +162,7 @@ impl MathParser<'_> {
     }
 
     fn grid(&mut self) -> Option<Layout> {
-        if self.mode == MathMode::Inline {
+        if self.mode.is_inline() {
             return None;
         }
         let (name, remaining) = self

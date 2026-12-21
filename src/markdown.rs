@@ -993,7 +993,13 @@ impl<'a> Renderer<'a> {
 
     fn write_math(&mut self, body: &str, mode: MathMode, range: Range<usize>) {
         let style = Style::new().fg(theme::TEAL);
-        let inline = mode == MathMode::Inline;
+        let inline = mode.is_inline();
+        let mode = if inline && self.presentation == Presentation::Chat {
+            MathMode::ChatInline
+        } else {
+            mode
+        };
+
         let (open, close) = match self.source[range.clone()].get(..2) {
             Some(r"\(") => (r"\(", r"\)"),
             Some(r"\[") => (r"\[", r"\]"),
