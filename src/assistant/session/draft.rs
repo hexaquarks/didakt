@@ -63,29 +63,60 @@ impl Conversation {
             preview.push('…');
         }
 
-        // Adjacent quotes share the same prefix so either can become the first
-        // quote without adding an empty line or joining it to existing prose.
-        let follows_prefixed_quote = self.pastes.last().is_some_and(|paste| {
-            paste.range.end == self.draft.len()
-                && matches!(paste.kind, PasteKind::Quote { .. })
-                && paste.text.starts_with('\n')
-        });
-        let needs_separator =
-            follows_prefixed_quote || (!self.draft.is_empty() && !self.draft.ends_with('\n'));
-        let separator = if needs_separator { "\n" } else { "" };
-        let header = format!("{separator}{source}  ");
+        let header = format!("{source}  ");
         let label = format!("{header}×\n“{preview}”\n");
         let start = self.draft.len();
         self.draft.push_str(&label);
-        self.caret = self.draft.len();
 
         self.pastes.push(Paste {
-            range: start..self.caret,
-            text: format!("{separator}{source}\n“{passage}”\n"),
+            range: start..self.draft.len(),
+            text: format!("{source}\n“{passage}”\n"),
             kind: PasteKind::Quote {
                 close_offset: header.len(),
             },
         });
+
+        self.update_quote_separator(self.pastes.len() - 1);
+        self.caret = self.draft.len();
+    }
+
+    // The quote owns its leading newline so removing it restores the original prose.
+    // Editing immediately before a quote can change whether that newline is needed.
+    fn update_quote_separator(&mut self, index: usize) {
+        let Some((quote, following)) = self.pastes[index..].split_first_mut() else {
+            return;
+        };
+        let PasteKind::Quote { close_offset } = &mut quote.kind else {
+            return;
+        };
+
+        let start = quote.range.start;
+        let needs_break = start > 0 && !self.draft[..start].ends_with('\n');
+        if needs_break == quote.text.starts_with('\n') {
+            return;
+        }
+
+        if needs_break {
+            self.draft.insert(start, '\n');
+            quote.text.insert(0, '\n');
+            *close_offset += 1;
+            quote.range.end += 1;
+        } else {
+            self.draft.remove(start);
+            quote.text.remove(0);
+            *close_offset -= 1;
+            quote.range.end -= 1;
+        }
+
+        for paste in following {
+            if needs_break {
+                paste.range.start += 1;
+                paste.range.end += 1;
+            } else {
+                paste.range.start -= 1;
+                paste.range.end -= 1;
+            }
+        }
     }
 
     pub(in crate::assistant) fn remove_quote_at(&mut self, byte: usize) -> bool {
@@ -168,6 +199,7 @@ impl Conversation {
 
         self.draft.insert_str(self.caret, text);
         self.caret += text.len();
+        self.update_quote_separator(index);
         index
     }
 
@@ -222,7 +254,16 @@ impl Conversation {
 
         self.draft.replace_range(start..end, "");
         self.caret = start;
-        if keep_break {
+
+        let next = self
+            .pastes
+            .partition_point(|paste| paste.range.end <= start);
+        let before_quote = self.pastes.get(next).is_some_and(|paste| {
+            paste.range.start == start && matches!(paste.kind, PasteKind::Quote { .. })
+        });
+        if before_quote {
+            self.update_quote_separator(next);
+        } else if keep_break {
             self.insert_text("\n");
         }
     }

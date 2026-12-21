@@ -1347,6 +1347,63 @@ fn pdf_quote_stays_with_its_paper_and_expands_only_on_submission() {
 }
 
 #[test]
+fn pdf_quote_keeps_its_own_line_when_typing_before_it() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Measurements".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+
+    assistant.select_paper(Some(&id));
+    assistant.append_pdf_quote("PDF p. 1", "First");
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    assistant.paste_into_draft("Why?");
+    assert_eq!(
+        assistant.conversation().unwrap().draft,
+        "Why?\nPDF p. 1  ×\n“First”\n"
+    );
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], "Why?\nPDF p. 1\n“First”\n");
+}
+
+#[test]
+fn pdf_quote_separator_tracks_edits_before_adjacent_quotes() {
+    let (mut assistant, _) = fake_assistant();
+    let id = version(1);
+    let pages = ["Measurements".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+
+    assistant.select_paper(Some(&id));
+    assistant.append_pdf_quote("PDF p. 1", "First");
+    assistant.append_pdf_quote("PDF p. 2", "Second");
+
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    assistant.paste_into_draft("Why?");
+    assistant.paste_into_draft("\n");
+    assert_eq!(
+        assistant.conversation().unwrap().draft,
+        "Why?\nPDF p. 1  ×\n“First”\nPDF p. 2  ×\n“Second”\n"
+    );
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+    let chat = assistant.conversation_mut().unwrap();
+    let first = chat.draft.find('×').unwrap();
+    assert!(chat.remove_quote_at(first));
+    assert_eq!(chat.draft, "Why?\nPDF p. 2  ×\n“Second”\n");
+
+    let second = chat.draft.find('×').unwrap();
+    assert!(chat.remove_quote_at(second));
+    assert_eq!(chat.draft, "Why?");
+}
+
+#[test]
 fn pdf_quote_removal_keeps_the_next_quote_at_the_start_of_an_empty_draft() {
     let (mut assistant, requests) = fake_assistant();
     let id = version(1);
