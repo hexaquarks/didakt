@@ -181,7 +181,9 @@ async fn send(
 
     match response.status() {
         StatusCode::OK => Ok(response),
-        StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST => Err(AssistantError::ProviderModel),
+        StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST | StatusCode::INTERNAL_SERVER_ERROR => {
+            Err(AssistantError::ProviderModel)
+        }
         _ => Err(AssistantError::OllamaUnavailable),
     }
 }

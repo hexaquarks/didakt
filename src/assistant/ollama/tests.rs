@@ -5,9 +5,13 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::assistant::Provider;
 use crate::assistant::prompt::PromptKind;
+use crate::assistant::provider_profile::Profile;
+use crate::assistant::provider_settings::ProviderBackends;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+const STALLED_REQUEST_TIMEOUT: Duration = Duration::from_millis(50);
 const LOCAL: &str = r#"{"capabilities":["completion"]}"#;
 const MODEL: &str = "lab/reader:7b";
 
@@ -34,10 +38,113 @@ fn persisted_ids_exclude_source_selectors_cloud_tags_and_urls() {
 }
 
 #[test]
+fn saved_local_profile_requires_a_plain_model_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("provider.json");
+    let profile = Profile::new(Provider::Ollama, MODEL);
+    profile.stage(&path).unwrap().persist(&path).unwrap();
+
+    let saved = Profile::load(&path).unwrap();
+    assert_eq!(saved, profile);
+    assert_eq!(saved.provider.label(), "Ollama (local)");
+    assert_eq!(saved.provider.key_variable(), None);
+
+    let cloud = Profile::new(Provider::Ollama, "reader:cloud");
+    assert!(matches!(
+        cloud.stage(&path),
+        Err(AssistantError::ProviderPreferences)
+    ));
+}
+
+#[test]
+fn discovery_and_answers_stop_before_dispatch_when_preferences_change() {
+    run(async {
+        let changed = || Err(AssistantError::ProviderPreferencesChanged);
+        let models = discover(changed).await;
+        assert_eq!(
+            models.unwrap_err(),
+            AssistantError::ProviderPreferencesChanged
+        );
+
+        let (progress, _) = AnswerProgress::channel();
+        let result = answer(MODEL, &prompt(), progress, changed).await;
+        assert_eq!(
+            result.unwrap_err(),
+            AssistantError::ProviderPreferencesChanged
+        );
+    });
+}
+
+#[test]
+fn backend_rejects_a_cloud_selector_without_requesting_credentials() {
+    run(async {
+        let backends = ProviderBackends {
+            environment: |_| panic!("Ollama does not use API keys"),
+            ..ProviderBackends::default()
+        };
+        let profile = Profile::new(Provider::Ollama, "reader:cloud");
+        let (progress, _) = AnswerProgress::channel();
+
+        let result = backends.answer(profile, &prompt(), None, progress).await;
+        assert_eq!(result.unwrap_err(), AssistantError::ProviderModel);
+    });
+}
+
+#[test]
+fn connection_loss_and_timeout_have_distinct_recovery_messages() {
+    run(async {
+        let (ollama, server) = fixture().await;
+        let disconnect = async {
+            let (connection, _) = server.0.accept().await.unwrap();
+            drop(connection);
+        };
+        let (models, ()) = join(ollama.models(|| Ok(None)), disconnect).await;
+        let error = models.unwrap_err();
+        assert_eq!(error, AssistantError::OllamaUnavailable);
+        assert!(error.to_string().contains("Start Ollama"));
+
+        // The listener remains open but never answers the next request.
+        let request = ollama
+            .client
+            .get(format!("{}/tags", ollama.api))
+            .timeout(STALLED_REQUEST_TIMEOUT);
+        let error = send(request, || Ok(None)).await.unwrap_err();
+        assert_eq!(error, AssistantError::ProviderTimeout);
+    });
+}
+
+#[test]
+fn model_load_failure_does_not_suggest_starting_a_running_daemon() {
+    run(async {
+        let (ollama, server) = fixture().await;
+        let prompt = prompt();
+        let (progress, _) = AnswerProgress::channel();
+        let chat = ollama.chat(MODEL, &prompt, progress, || Ok(None));
+        let serve = async {
+            server.show(LOCAL).await;
+            server
+                .respond(
+                    "POST /api/chat",
+                    "500 Internal Server Error",
+                    "private diagnostic",
+                )
+                .await;
+        };
+
+        let (result, ()) = join(chat, serve).await;
+        let error = result.unwrap_err();
+        assert_eq!(error, AssistantError::ProviderModel);
+        assert!(error.to_string().contains("/model"));
+        assert!(!error.to_string().contains("private diagnostic"));
+    });
+}
+
+#[test]
 fn discovery_checks_local_completion_support_without_credentials() {
     run(async {
         let (ollama, server) = fixture().await;
         let catalog = json!({"models": [
+            {"name": "missing-model-id"},
             {"model": MODEL},
             {"model": "remote:cloud"},
             {"model": "alias", "remote_host": "https://example.org"},
@@ -142,11 +249,25 @@ fn rejects_incomplete_streams_and_recovers_after_failed_discovery() {
             server.respond("GET /api/tags", "200 OK", r#"{"models":[]}"#),
         )
         .await;
-        assert_eq!(result.unwrap_err(), AssistantError::OllamaNoModels);
+        let error = result.unwrap_err();
+        assert_eq!(error, AssistantError::OllamaNoModels);
+        assert!(
+            error
+                .to_string()
+                .contains("No compatible local Ollama models")
+        );
 
         let prompt = prompt();
+        let truncated = json!({
+            "message": {"content": ""},
+            "done": true,
+            "done_reason": "length"
+        });
+
         for stream in [
             event("partial", false),
+            "unfinished record".to_owned(),
+            format!("{truncated}\n"),
             "{\"error\":\"failed\"}\n".to_owned(),
         ] {
             let (progress, _) = AnswerProgress::channel();
