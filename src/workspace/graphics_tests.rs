@@ -406,9 +406,13 @@ fn reader_symbol(workspace: &Workspace, symbol: &str) -> Position {
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
+    let tabs = workspace.workspace_layout(buffer.area).tabs;
+
+    // The tab edge uses the same glyph as a scrollbar thumb.
     buffer
         .area
         .positions()
+        .filter(|&point| !tabs.contains(point))
         .find(|&point| buffer[point].symbol() == symbol)
         .unwrap()
 }

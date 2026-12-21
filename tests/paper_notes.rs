@@ -161,7 +161,7 @@ fn paper_identity_keeps_project_removal_feedback_out_of_the_remaining_reader() {
         let reader = screen_at(&workspace, width, height);
 
         // The text fallback for the bookmark can wrap the title onto a second line.
-        let mut header = reader.lines().skip(1);
+        let mut header = reader.lines().skip(2); // Skip the tab row and reader border.
         let title = header.next().unwrap();
         let continuation = header.next().unwrap();
         let wrapped = title.contains("Cached reading") && continuation.contains("paper");

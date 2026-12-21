@@ -92,7 +92,7 @@ pub(super) struct Reader {
 
 enum ReaderPurpose {
     Reading,
-    Pinned(PaperSource),
+    Pinned(Box<PaperSource>),
 }
 
 enum LoadState {
@@ -128,7 +128,7 @@ impl Reader {
 
     pub(super) fn for_source(source: PaperSource) -> Self {
         let mut reader = Self::new(source.opening_paper());
-        reader.purpose = ReaderPurpose::Pinned(source);
+        reader.purpose = ReaderPurpose::Pinned(Box::new(source));
         reader
     }
 
