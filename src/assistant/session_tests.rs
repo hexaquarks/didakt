@@ -445,6 +445,18 @@ fn long_questions_show_the_start_of_the_stream_and_the_completed_answer() {
                     assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
                 })
                 .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            let inner = crate::theme::paper_side_content(*buffer.area());
+            let composer_top = (inner.top()..inner.bottom())
+                .find(|&y| buffer[(inner.x, y)].bg == crate::theme::ELEVATED)
+                .unwrap();
+            for x in inner.left()..inner.right() {
+                let cell = &buffer[(x, composer_top - 1)];
+                assert_eq!(cell.symbol(), " ");
+                assert_eq!(cell.bg, crate::theme::BACKGROUND);
+            }
+
             terminal.backend().to_string()
         };
         assert!(draw(&assistant).contains("Waiting"));
@@ -904,8 +916,8 @@ fn compact_pane_shows_the_question_draft_and_physical_page_citation() {
 }
 
 #[test]
-fn transcript_reaches_the_composer_without_coaching_rows() {
-    use ratatui::{Terminal, backend::TestBackend, style::Color};
+fn transcript_leaves_one_unshaded_row_above_the_composer() {
+    use ratatui::{Terminal, backend::TestBackend, layout::Position, style::Color};
 
     for (width, height, composer_padding) in [(22, 12, 0), (68, 24, 1)] {
         let (mut assistant, requests) = fake_assistant();
@@ -942,8 +954,18 @@ fn transcript_reaches_the_composer_without_coaching_rows() {
         };
         let screen = draw(&mut terminal, &assistant);
         let caret = terminal.get_cursor_position().unwrap();
-        let last_transcript_row = usize::from(caret.y - composer_padding - 1);
+        let gap_row = caret.y - composer_padding - 1;
+        let last_transcript_row = usize::from(gap_row - 1);
         let last_visible_line = screen.lines().nth(last_transcript_row).unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let inner = crate::theme::paper_side_content(*buffer.area());
+        for x in inner.left()..inner.right() {
+            let cell = &buffer[(x, gap_row)];
+            assert_eq!(cell.symbol(), " ", "{width}x{height}: {screen}");
+            assert_eq!(cell.bg, crate::theme::BACKGROUND);
+        }
+        assert_eq!(buffer[(inner.x, gap_row + 1)].bg, crate::theme::ELEVATED);
 
         assert!(screen.contains("Advanced"), "{screen}");
         assert!(screen.contains("› Draft"), "{screen}");
@@ -964,6 +986,32 @@ fn transcript_reaches_the_composer_without_coaching_rows() {
         );
         key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
         assert_eq!(draw(&mut terminal, &assistant), screen);
+
+        let last_offset = assistant.conversation().unwrap().scroll_limit.get();
+        assistant.set_chat_scroll(last_offset);
+        let scrolled = draw(&mut terminal, &assistant);
+        assert!(
+            scrolled
+                .lines()
+                .nth(last_transcript_row)
+                .unwrap()
+                .contains("[p. 1]")
+        );
+
+        let buffer = terminal.backend().buffer();
+        let citation_row = gap_row - 1;
+        let citation_column = (inner.left()..inner.right())
+            .find(|&x| buffer[(x, citation_row)].symbol() == "[")
+            .unwrap();
+        let citation = Position::new(citation_column, citation_row);
+        let gap = Position::new(citation_column, gap_row);
+        assistant.press_citation(gap);
+        assert_eq!(assistant.release_citation(gap), None);
+        assistant.press_citation(citation);
+        assert_eq!(
+            assistant.release_citation(citation).map(|page| page.get()),
+            Some(1)
+        );
     }
 }
 

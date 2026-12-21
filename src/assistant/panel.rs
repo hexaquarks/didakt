@@ -75,15 +75,17 @@ impl Assistant {
 
         let feedback = self.feedback(inner.width);
         let feedback_height = self.feedback_height(inner, &feedback);
+        let has_transcript = !self.turns().is_empty() || self.is_pending();
         let layout = ChatLayout::new(
             inner,
             feedback_height,
             conversation,
             self.is_question_pending(),
+            has_transcript,
         );
 
         let mut visible = VisibleText::default();
-        if !self.turns().is_empty() || self.is_pending() {
+        if has_transcript {
             let mut citations = self.citations.borrow_mut();
             visible = draw_transcript(
                 frame,
@@ -158,12 +160,13 @@ impl Assistant {
         let inner = theme::paper_side_content(area);
         let feedback = self.feedback(inner.width);
         let feedback_height = self.feedback_height(inner, &feedback);
+        let has_transcript = !self.turns().is_empty();
 
         let Some(conversation) = self.conversation_mut() else {
             return;
         };
 
-        let layout = ChatLayout::new(inner, feedback_height, conversation, false);
+        let layout = ChatLayout::new(inner, feedback_height, conversation, false, has_transcript);
         if let Some(byte) = layout.draft.byte_at(layout.input, layout.padding, point) {
             conversation.snap_caret(byte);
         }
@@ -233,13 +236,22 @@ impl<'a> ChatLayout<'a> {
         feedback_height: u16,
         conversation: &'a Conversation,
         question_pending: bool,
+        has_transcript: bool,
     ) -> Self {
         let remaining = inner
             .height
             .saturating_sub(feedback_height + MIN_COMPOSER_ROWS);
         let heading_height = u16::from(heading_fits(inner, feedback_height));
-        let status_height = u16::from(remaining > 0);
+        let mut status_height = u16::from(remaining > 0);
         let spare_rows = remaining.saturating_sub(heading_height + status_height);
+        let has_history_row = has_transcript && spare_rows >= MIN_HISTORY_ROWS;
+        let composer_gap = u16::from(has_history_row);
+
+        // On the shortest panes, keep the last transcript row and the input before the model status.
+        if has_history_row && spare_rows == MIN_HISTORY_ROWS {
+            status_height = 0;
+        }
+
         let padded =
             inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows > HISTORY_ROWS_BEFORE_PADDING;
 
@@ -251,7 +263,9 @@ impl<'a> ChatLayout<'a> {
             };
 
         // Give wrapped questions room before adding a blank line under the chat tabs.
-        let extra_rows = spare_rows.saturating_sub(MIN_HISTORY_ROWS + padding * 2);
+        let composer_spare_rows =
+            remaining.saturating_sub(heading_height + status_height + composer_gap);
+        let extra_rows = composer_spare_rows.saturating_sub(MIN_HISTORY_ROWS + padding * 2);
         let draft_rows = MIN_COMPOSER_ROWS + extra_rows;
         let header_gap = u16::from(padded && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP);
         let capacity = draft_rows - header_gap;
@@ -273,11 +287,12 @@ impl<'a> ChatLayout<'a> {
             draft.height().min(usize::from(capacity)) as u16
         };
 
-        let [_, _, history, feedback_area, input, status] = Layout::vertical([
+        let [_, _, history, feedback_area, _, input, status] = Layout::vertical([
             Constraint::Length(heading_height),
             Constraint::Length(header_gap),
             Constraint::Fill(1),
             Constraint::Length(feedback_height),
+            Constraint::Length(composer_gap),
             Constraint::Length(composer_rows + padding * 2),
             Constraint::Length(status_height),
         ])
