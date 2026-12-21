@@ -61,8 +61,8 @@ impl Entry {
         }
     }
 
-    fn subject(key: &str) -> Self {
-        let (code, label) = subscription_details(key);
+    fn subject(key: &str, shown: &[&str]) -> Self {
+        let (code, label) = subscription_details(key, shown);
         let mut entry = Self::new(Choice::Subject(Some(key.into())), code, label);
 
         // A shared row can have a different name in each provider. Readers
@@ -149,12 +149,12 @@ impl Picker {
         )];
 
         let mut selected = 0;
-        for key in subjects {
+        for &key in &subjects {
             if active.is_some_and(|keys| keys.len() == 1 && keys.contains(key)) {
                 selected = entries.len();
             }
 
-            entries.push(Entry::subject(key));
+            entries.push(Entry::subject(key, &subjects));
         }
 
         let mut picker = Self::new(
@@ -775,7 +775,7 @@ mod tests {
             ("cs.LG", "cs.LG"),
             ("stat.ML", "stat.ML"),
         ] {
-            let entry = Entry::subject(key);
+            let entry = Entry::subject(key, &[key]);
             assert_eq!(entry.code, code);
             assert!(matches!(entry.choice, Choice::Subject(Some(native)) if native == key));
         }

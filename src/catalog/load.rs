@@ -11,6 +11,19 @@ pub(super) fn bundled() -> Catalog {
         .map(subject)
         .collect();
 
+    for row in include_str!("../../data/catalog/europe-pmc.tsv")
+        .lines()
+        .skip(1)
+    {
+        let [id, key, terms] = columns(row);
+        let target = subjects
+            .iter_mut()
+            .find(|subject| subject.id == id)
+            .expect("visible biomedical subject");
+        target.europe_pmc = Some(key);
+        target.europe_terms = terms.split('|').collect();
+    }
+
     for row in include_str!("../../data/catalog/aliases.tsv")
         .lines()
         .skip(1)
@@ -55,6 +68,8 @@ fn subject(row: &'static str) -> Subject {
         aliases,
         related: values(related),
         arxiv,
+        europe_pmc: None,
+        europe_terms: Vec::new(),
         openalex_key,
         openalex: openalex_key.map(filter),
     }

@@ -99,8 +99,10 @@ pub(super) struct Meta {
     pub count: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(super) struct Work {
+    #[serde(skip)]
+    pub(super) article: Option<super::europe::Article>,
     id: String,
     title: Option<String>,
     language: Option<String>,
@@ -140,7 +142,18 @@ struct Location {
 }
 
 impl Work {
+    pub(super) fn from_article(article: super::europe::Article) -> Self {
+        Self {
+            publication_date: Some(article.date().to_owned()),
+            article: Some(article),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn key(&self) -> Option<&str> {
+        if let Some(article) = &self.article {
+            return self.publication_date().map(|_| article.key());
+        }
         let key = self.id.strip_prefix("https://openalex.org/")?;
         let number = key.strip_prefix('W')?;
         if number.starts_with('0') || !number.as_bytes().first()?.is_ascii_digit() {
@@ -179,6 +192,10 @@ impl Work {
     }
 
     pub(super) fn paper(&self, id: PaperId, url: Url) -> Paper {
+        if let Some(article) = &self.article {
+            return article.paper(id, url, self.publication_date());
+        }
+
         let title = self
             .title
             .as_deref()
@@ -250,7 +267,7 @@ impl Work {
     }
 }
 
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     text.split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()

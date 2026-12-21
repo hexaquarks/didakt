@@ -6634,6 +6634,32 @@ fn mixed_favorites_keep_their_columns_when_scrolling() {
 }
 
 #[test]
+fn shared_field_favorites_distinguish_saved_routes_only_while_both_are_visible() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    for key in ["field:11", "epmc:agriculture"] {
+        filter_subjects(&mut workspace, key);
+        press(&mut workspace, KeyCode::Char('s'));
+    }
+
+    filter_subjects(&mut workspace, "");
+    press(&mut workspace, KeyCode::Char('v'));
+
+    for (width, height) in [(58, 18), (120, 28)] {
+        let both = render(&workspace, width, height);
+        assert_eq!(both.matches("Agriculture & Biology").count(), 2, "{both}");
+        assert_eq!(both.matches("★ bio").count(), 2, "{both}");
+        assert_eq!(both.matches("★ bio Europe PMC").count(), 1, "{both}");
+    }
+
+    press(&mut workspace, KeyCode::End);
+    press(&mut workspace, KeyCode::Char('s'));
+    let single = render(&workspace, 58, 18);
+    assert!(single.contains("★ Agriculture & Biology"), "{single}");
+    assert!(!single.contains("★ bio"), "{single}");
+}
+
+#[test]
 fn narrow_favorites_stack_codes_to_keep_field_names_intact() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
@@ -6897,6 +6923,41 @@ fn imported_stars_start_on_the_first_actual_subscription_in_sidebar_order() {
         wait_for_discovery_text(&mut workspace, "Loading papers");
         let request = workspace.take_discovery_update().unwrap();
         assert_eq!(request.query.unwrap().route(), Route::Arxiv(Some(expected)));
+    }
+}
+
+#[test]
+fn returning_to_all_providers_keeps_the_displayed_europe_favorite_and_opens_its_route() {
+    for (width, height, code, key) in [
+        (58, 18, "mol.CR", "epmc:cancer-research"),
+        (120, 28, "med.ONC", "epmc:oncology"),
+    ] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        press(&mut workspace, KeyCode::Char('u'));
+        for _ in 0..3 {
+            press(&mut workspace, KeyCode::Down);
+        }
+        press(&mut workspace, KeyCode::Char(' '));
+        press(&mut workspace, KeyCode::Enter);
+        let selected = render(&workspace, width, height);
+        assert!(selected.contains("Europe PMC"), "{selected}");
+
+        filter_subjects(&mut workspace, code);
+        press(&mut workspace, KeyCode::Char('s'));
+        press(&mut workspace, KeyCode::Char('v'));
+        press(&mut workspace, KeyCode::Char('u'));
+        press(&mut workspace, KeyCode::Home);
+        press(&mut workspace, KeyCode::Char(' '));
+        press(&mut workspace, KeyCode::Enter);
+
+        let favorites = render(&workspace, width, height);
+        assert!(favorites.contains("All providers"), "{favorites}");
+        assert!(favorites.contains(&format!("★ {code}")), "{favorites}");
+
+        press(&mut workspace, KeyCode::Enter);
+        let request = workspace.take_discovery_update().unwrap();
+        assert_eq!(request.query.unwrap().route(), Route::EuropePmc(Some(key)));
     }
 }
 

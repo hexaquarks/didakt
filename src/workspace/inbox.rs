@@ -29,6 +29,8 @@ pub struct InboxState {
     viewed_arxiv: Option<OffsetDateTime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     viewed_openalex: Option<OffsetDateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    viewed_europe_pmc: Option<OffsetDateTime>,
     follows: BTreeMap<String, Follow>,
     events: BTreeMap<String, InboxEvent>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
@@ -93,7 +95,7 @@ impl InboxEvent {
     }
 
     fn feed_date(&self) -> Date {
-        if self.openalex() {
+        if self.verified_external() {
             self.event_time().to_offset(UtcOffset::UTC).date()
         } else {
             self.arrival_date()
@@ -202,7 +204,7 @@ impl InboxState {
     fn project(&mut self, sources: crate::discovery::Sources) {
         self.sources = sources;
         self.follows.append(&mut self.paused);
-        if sources != crate::discovery::Sources::Both {
+        if sources != crate::discovery::Sources::All {
             self.paused = self
                 .follows
                 .extract_if(.., |code, _| !sources.tracks(code))
@@ -221,10 +223,11 @@ impl InboxState {
     }
 
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
-        let viewed = if event.openalex() {
-            self.viewed_openalex
-        } else {
-            self.viewed_arxiv
+        use crate::paper::PaperId;
+        let viewed = match event.paper.id {
+            PaperId::EuropePmc { .. } => self.viewed_europe_pmc,
+            PaperId::OpenAlex { .. } => self.viewed_openalex,
+            PaperId::Arxiv { .. } => self.viewed_arxiv,
         };
         self.visible_at(event, today)
             && viewed
@@ -246,14 +249,22 @@ impl InboxState {
         through: OffsetDateTime,
         sources: crate::discovery::Sources,
     ) {
+        use crate::discovery::Provider;
         use crate::discovery::Sources;
-        let checkpoint = match sources {
-            Sources::Unavailable => return,
-            Sources::Both => &mut self.last_viewed_arrival,
-            Sources::OpenAlex => &mut self.viewed_openalex,
-            Sources::Arxiv => &mut self.viewed_arxiv,
-        };
-        *checkpoint = (*checkpoint).max(Some(through));
+        if sources == Sources::All {
+            self.last_viewed_arrival = self.last_viewed_arrival.max(Some(through));
+            return;
+        }
+
+        for (provider, checkpoint) in [
+            (Provider::Arxiv, &mut self.viewed_arxiv),
+            (Provider::OpenAlex, &mut self.viewed_openalex),
+            (Provider::EuropePmc, &mut self.viewed_europe_pmc),
+        ] {
+            if sources.allows(provider) {
+                *checkpoint = (*checkpoint).max(Some(through));
+            }
+        }
     }
 
     fn is_current(&self, request: &CoverageRequest) -> bool {

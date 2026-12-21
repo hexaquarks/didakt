@@ -200,6 +200,22 @@ def build(registry=REGISTRY):
             node = read_node(row, labels, routes)
             register(nodes, node["id"], node)
 
+    labels["europe_pmc"] = {}
+    routes["europe_pmc"] = {}
+    for row in rows(registry / "europe-pmc.tsv"):
+        key = row["key"]
+        node = nodes.get(row["id"])
+        phrases = row["phrases"].split("|")
+        if not node or not node["code"] or "europe_pmc" in node["native"]:
+            raise ValueError(f"Invalid biomedical target for {key}")
+        if not re.fullmatch(r"epmc:[a-z-]+", key) or any(
+            not re.fullmatch(r"[a-z]+( [a-z]+)*", phrase) for phrase in phrases
+        ):
+            raise ValueError(f"Invalid biomedical query for {key}")
+        register(labels["europe_pmc"], key, " OR ".join(phrases))
+        register(routes["europe_pmc"], key, node["id"])
+        node["native"]["europe_pmc"] = [key]
+
     retired = (registry / "retired.txt").read_text().casefold().splitlines()
     codes = visible_codes(nodes, retired)
 
@@ -209,6 +225,11 @@ def build(registry=REGISTRY):
             raise ValueError(f"Unmapped {provider} filters: {sorted(missing)}")
 
     aliases = searchable_aliases(registry, nodes, codes, routes["arxiv"], retired)
+    reserved = set(codes) | set(aliases) | set(retired) | set(nodes)
+    for key in routes["europe_pmc"]:
+        if key in reserved or key in routes["arxiv"] or key in routes["openalex"]:
+            raise ValueError(f"Conflicting biomedical key: {key}")
+
     validate_links(nodes, parents, routes)
 
     return {

@@ -8,7 +8,22 @@ use time::{Date, Duration};
 use tokio::sync::{Semaphore, watch};
 
 use super::{DiscoveryError, MAX_PARALLEL_PDFS, Page, Paper, SEARCH_LIMIT, Shared, Worker, works};
-use crate::discovery::OpenAlexFilter;
+use crate::discovery::{OpenAlexFilter, Provider};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArrivalFilter {
+    OpenAlex(OpenAlexFilter),
+    EuropePmc(&'static str),
+}
+
+impl ArrivalFilter {
+    pub(crate) fn provider(self) -> Provider {
+        match self {
+            Self::OpenAlex(_) => Provider::OpenAlex,
+            Self::EuropePmc(_) => Provider::EuropePmc,
+        }
+    }
+}
 
 pub(crate) const PAGE_SIZE: usize = 100;
 pub(crate) const HISTORY_DAYS: i64 = 7;
@@ -19,7 +34,7 @@ pub const LOAD_LIMIT: usize = 6;
 #[derive(Clone, Debug)]
 pub struct ArrivalRequest {
     pub generation: u64,
-    pub filter: OpenAlexFilter,
+    pub filter: ArrivalFilter,
     pub from: Date,
     pub through: Date,
     pub start: usize,
@@ -71,7 +86,14 @@ impl ArrivalRequest {
     }
 
     fn window_url(&self, from: Date, through: Date, start: usize) -> reqwest::Url {
-        let mut url = works::page_url(Some(self.filter), Some(from), through, start, PAGE_SIZE);
+        let filter = match self.filter {
+            ArrivalFilter::OpenAlex(filter) => filter,
+            ArrivalFilter::EuropePmc(key) => {
+                return super::europe::arrival_url(key, from, through, start);
+            }
+        };
+
+        let mut url = works::page_url(Some(filter), Some(from), through, start, PAGE_SIZE);
         url.query_pairs_mut()
             .append_pair("sort", "publication_date:desc");
         url
@@ -112,14 +134,18 @@ impl Worker {
     }
 
     // A shifted range head also invalidates narrower single-day pages.
-    fn invalidate_subject(&mut self, filter: OpenAlexFilter) {
-        let subject = works::subject_filter(filter);
+    fn invalidate_subject(&mut self, filter: ArrivalFilter) {
+        let subject = match filter {
+            ArrivalFilter::OpenAlex(filter) => works::subject_filter(filter),
+            ArrivalFilter::EuropePmc(key) => key.to_owned(),
+        };
         let stale: Vec<_> = self
             .pages
             .iter()
             .filter(|(url, _)| {
                 url.query_pairs().any(|(key, value)| {
-                    key == "filter" && value.split(',').any(|clause| clause == subject)
+                    (key == "filter" && value.split(',').any(|clause| clause == subject))
+                        || (key == "scope" && value == subject)
                 })
             })
             .map(|(url, _)| url.clone())
@@ -134,8 +160,15 @@ impl Worker {
         request: ArrivalRequest,
         outgoing: &mpsc::Sender<ArrivalCompletion>,
     ) -> Result<ArrivalBatch, DiscoveryError> {
+        if let ArrivalFilter::EuropePmc(key) = request.filter
+            && crate::taxonomy::subscription_route(key)
+                != Some(crate::discovery::Route::EuropePmc(Some(key)))
+        {
+            return Err("Unknown Europe PMC subject.".into());
+        }
+
         if request.from > request.through || request.start >= SEARCH_LIMIT {
-            return Err("Invalid OpenAlex date window or offset.".into());
+            return Err("Invalid publication date window or offset.".into());
         }
 
         let url = request
@@ -158,6 +191,9 @@ impl Worker {
         };
         let page = self.pages.get(&url).expect("loaded arrivals");
         let result = scan.inspect(page, request.through, request.start).await;
+        if matches!(request.filter, ArrivalFilter::EuropePmc(_)) {
+            self.shared.cache.europe.available()?;
+        }
         if result.is_err() {
             self.pages.pop(&url);
         }
@@ -240,7 +276,8 @@ impl ArrivalRequest {
             }
 
             oldest = oldest.min(date);
-            if work.copies().is_empty() || !sample.ids.insert(key.to_owned()) {
+            let has_copy = work.article.is_some() || !work.copies().is_empty();
+            if !has_copy || !sample.ids.insert(key.to_owned()) {
                 continue;
             }
             if self.known.contains(key) {
@@ -476,6 +513,7 @@ impl Scan<'_> {
         });
         let (results, older) = join(join_all(checks), missing).await;
         for result in results {
+            let result = result?;
             if let Some((offset, date)) = result.remaining {
                 batch.defer(offset, date);
                 if let Some(sample) = &mut batch.sample {
@@ -520,7 +558,7 @@ impl Scan<'_> {
 
         let available = page.meta.count.saturating_sub(start - start % PAGE_SIZE);
         if page.results.len() < available.min(PAGE_SIZE) {
-            return Err("Incomplete OpenAlex page.".into());
+            return Err("Incomplete publication page.".into());
         }
         Ok(batch)
     }
@@ -530,7 +568,7 @@ impl Scan<'_> {
         works: Candidates<'_>,
         target: usize,
         arrivals: &BTreeMap<String, Date>,
-    ) -> Verified {
+    ) -> Result<Verified, DiscoveryError> {
         let candidates = works.iter().map(|(_, work)| *work);
         let mut result = Verified::default();
         let checked = self
@@ -553,7 +591,7 @@ impl Scan<'_> {
                     result: Ok(progress),
                 });
             })
-            .await;
+            .await?;
 
         for (_, work) in &works[..checked] {
             let key = work.key().expect("planned work");
@@ -568,7 +606,7 @@ impl Scan<'_> {
             result.remaining = Some((*offset, work.publication_date().expect("planned date")));
         }
 
-        result
+        Ok(result)
     }
 }
 
@@ -606,7 +644,7 @@ mod tests {
             continuation: false,
             previous_sample: Sample::default(),
             checkpoint: None,
-            filter: OpenAlexFilter::Field("17"),
+            filter: ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17")),
             from: Date::from_calendar_date(2026, Month::December, 10).unwrap(),
             through: Date::from_calendar_date(2026, Month::December, 17).unwrap(),
             start: 0,
@@ -639,6 +677,48 @@ mod tests {
     }
 
     #[test]
+    fn europe_pmc_plans_archive_checks_without_publisher_locations() {
+        let mut check = request();
+        check.filter = ArrivalFilter::EuropePmc("epmc:cardiology");
+        let directory = tempfile::tempdir().unwrap();
+        let shared = Shared::new(
+            PdfCache::new(directory.path().to_owned()),
+            reqwest::Client::new(),
+            Quota::default(),
+        );
+        let mut wire =
+            reqwest::Url::parse("https://www.ebi.ac.uk/europepmc/webservices/rest/search").unwrap();
+        wire.query_pairs_mut()
+            .append_pair("query", concat!(
+                r#"(TITLE_ABS:"cardiology" OR TITLE_ABS:"cardiovascular" OR TITLE_ABS:"cardiac") "#,
+                "AND OPEN_ACCESS:Y AND HAS_PDF:Y AND FIRST_PDATE:[2026-12-10 TO 2026-12-17]"
+            ))
+            .append_pair("format", "json")
+            .append_pair("resultType", "core")
+            .append_pair("sort", "FIRST_PDATE_D desc")
+            .append_pair("pageSize", "100")
+            .append_pair("cursorMark", "*");
+        let row = json!({
+            "pmcid": "PMC123", "title": "Cardiology", "firstPublicationDate": "2026-12-17",
+            "hasPDF": "Y", "isOpenAccess": "Y"
+        });
+        let response = json!({"hitCount": 2, "resultList": {"result": [row, row]}});
+        shared
+            .europe
+            .responses
+            .borrow_mut()
+            .push_back((wire, serde_json::to_vec(&response).unwrap()));
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let page = runtime.block_on(shared.load_page(check.url())).unwrap();
+        let plan = check.plan(&page, check.through, 0);
+        assert_eq!(plan.groups[&check.through].len(), 1);
+        assert_eq!(plan.groups[&check.through][0].1.key(), Some("PMC123"));
+    }
+
+    #[test]
     fn refreshing_a_range_invalidates_its_scoped_pages_only() {
         let directory = tempfile::tempdir().unwrap();
         let cache = PdfCache::new(directory.path().to_owned());
@@ -649,7 +729,7 @@ mod tests {
         let first = check.window_url(today, today, 0);
         let second = check.window_url(today, today, PAGE_SIZE);
         let subject = check.filter;
-        check.filter = OpenAlexFilter::Field("27");
+        check.filter = ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"));
         let other = check.url();
 
         for url in [&first, &second, &other] {

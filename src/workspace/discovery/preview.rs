@@ -229,7 +229,10 @@ impl Preview {
             return;
         };
 
-        if matches!(demand.key.paper, PaperId::OpenAlex { .. }) {
+        if matches!(
+            demand.key.paper,
+            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }
+        ) {
             return;
         }
 

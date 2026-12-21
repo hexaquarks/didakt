@@ -1823,9 +1823,12 @@ fn paper_sources_distinguish_unknown_and_zero_and_require_one_provider() {
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Enter);
         let blocked = text(&draw(&workspace, width, height));
         assert!(blocked.contains("Keep one provider enabled"), "{blocked}");
-        assert!(blocked.contains("☑ arXiv"));
+        assert!(blocked.contains("☑ Europe PMC"));
+        assert!(blocked.contains("☐ arXiv"));
         assert!(blocked.contains("☐ OpenAlex"));
 
         press(&mut workspace, KeyCode::Esc);
@@ -1867,6 +1870,7 @@ fn tab_navigation_keeps_provider_changes_in_the_dialog_until_apply() {
         assert!(draft.contains("☑ arXiv"), "{draft}");
         assert_eq!(search_error(), initial_error);
 
+        press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Tab);
         if apply {
@@ -1930,6 +1934,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
+        click_label(&mut workspace, &providers, "☑ Europe PMC");
         click_label(&mut workspace, &providers, "☑ arXiv");
         let paused = draw(&workspace, width, height);
         assert_eq!(label_location(&paused, "☐ arXiv"), (second, arxiv));

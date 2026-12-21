@@ -282,7 +282,7 @@ function inspect(node) {
 
     for (const [source, keys] of Object.entries(node.native)) {
         for (const key of keys) {
-            const line = element("p", source === "arxiv" ? "arXiv  " : "OpenAlex  ", details);
+            const line = element("p", {arxiv: "arXiv  ", openalex: "OpenAlex  ", europe_pmc: "Europe PMC  "}[source], details);
             element("code", key, line);
             if (labels[source][key] !== node.name) {
                 element("small", "  " + labels[source][key], line);

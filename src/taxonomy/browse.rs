@@ -45,7 +45,15 @@ impl BrowseNode {
             Route::OpenAlex(Some(filter)) if self.openalex_filter() == Some(filter) => {
                 self.openalex_subscription()
             }
+            Route::EuropePmc(Some(key)) if self.europe_subscription() == Some(key) => Some(key),
             _ => None,
+        }
+    }
+
+    fn europe_subscription(&self) -> Option<&'static str> {
+        match self.scope {
+            Scope::Subject(subject) => subject.europe_pmc,
+            Scope::Topic(_) => None,
         }
     }
 
@@ -54,6 +62,7 @@ impl BrowseNode {
             .iter()
             .copied()
             .chain(self.openalex_subscription())
+            .chain(self.europe_subscription())
     }
 
     fn openalex_subscription(&self) -> Option<&'static str> {
@@ -107,7 +116,7 @@ impl BrowseNode {
         }
 
         match (&self.scope, native) {
-            (_, Some(Route::Arxiv(Some(code)))) => code,
+            (_, Some(Route::Arxiv(Some(code)) | Route::EuropePmc(Some(code)))) => code,
             (Scope::Subject(subject), Some(Route::OpenAlex(_))) => {
                 subject.openalex_key.unwrap_or(self.code)
             }
@@ -115,7 +124,24 @@ impl BrowseNode {
         }
     }
 
-    pub fn display_scope_code(&self, native: Option<Route>) -> Cow<'static, str> {
+    // Favorites store the native scope key. Only the rendered label should
+    // substitute a field code and distinguish a second provider on the row.
+    pub fn display_scope_code(
+        &self,
+        native: Option<Route>,
+        also_shown: impl Fn(&str) -> bool,
+    ) -> Cow<'static, str> {
+        if matches!(native, Some(Route::EuropePmc(_))) {
+            if self
+                .subscription_keys()
+                .any(|key| Some(key) != self.europe_subscription() && also_shown(key))
+            {
+                return format!("{} Europe PMC", self.code).into();
+            }
+
+            return self.code.into();
+        }
+
         if matches!(native, Some(Route::OpenAlex(_))) && !self.arxiv.is_empty() {
             return format!("{} OpenAlex", self.code).into();
         }
@@ -140,6 +166,12 @@ impl BrowseNode {
     pub fn native_route(&self, key: &str) -> Option<Route> {
         match self.scope {
             Scope::Subject(subject) => {
+                if let Some(code) = subject.europe_pmc
+                    && code.eq_ignore_ascii_case(key)
+                {
+                    return Some(Route::EuropePmc(Some(code)));
+                }
+
                 if subject
                     .openalex_key
                     .is_some_and(|code| code.eq_ignore_ascii_case(key))
@@ -195,6 +227,7 @@ impl BrowseTree {
             for code in iter::once(subject.code)
                 .chain(subject.aliases.iter().copied())
                 .chain(subject.openalex_key)
+                .chain(subject.europe_pmc)
             {
                 if Some(code) != subject.openalex_key {
                     terms.push(code);
@@ -253,10 +286,13 @@ impl BrowseTree {
         }
     }
 
-    pub fn openalex_subscriptions(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.tree_order
-            .iter()
-            .filter_map(|&index| self.node(index).openalex_subscription())
+    pub fn external_subscriptions(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.tree_order.iter().flat_map(|&index| {
+            let node = self.node(index);
+            node.openalex_subscription()
+                .into_iter()
+                .chain(node.europe_subscription())
+        })
     }
 
     pub fn tree_indices(&self) -> impl Iterator<Item = usize> + '_ {
@@ -436,6 +472,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn biomedical_labels_only_qualify_duplicate_subscriptions() {
+        let key = "epmc:aging";
+        let node = BrowseTree::bundled().lookup(key).unwrap();
+        let route = Route::EuropePmc(Some(key));
+        let other = node.openalex_subscription().unwrap();
+
+        assert_eq!(node.scope_code(Some(route)), key);
+        assert_eq!(node.scope_name(Some(route)), "Aging");
+        assert_eq!(
+            crate::taxonomy::subscription_details(key, &[key]).0,
+            "mol.AGI"
+        );
+        assert_eq!(
+            crate::taxonomy::subscription_details(key, &[other, key]).0,
+            "mol.AGI Europe PMC"
+        );
+    }
+
+    #[test]
     fn local_codes_keep_native_routes_and_searchable_display_labels() {
         let tree = BrowseTree::bundled();
         let subjects = [
@@ -464,7 +519,10 @@ mod tests {
             assert_eq!(node.code, label);
             assert_eq!(node.route(Feed::Recent), Some(route));
             assert_eq!(node.subscription_key(route), Some(native));
-            assert_eq!(crate::taxonomy::subscription_details(native).0, label);
+            assert_eq!(
+                crate::taxonomy::subscription_details(native, &[native]).0,
+                label
+            );
             assert_eq!(crate::taxonomy::subscription_label(native), label);
             assert_eq!(crate::taxonomy::subscription_route(label), None);
 

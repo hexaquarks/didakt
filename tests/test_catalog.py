@@ -21,6 +21,34 @@ class CatalogTests(unittest.TestCase):
     def subject(self, code):
         return self.nodes[self.data["codes"][code.casefold()]]
 
+    def test_biomedical_scopes_keep_existing_ids(self):
+        expected = {
+            "epmc:cardiology": "d033",
+            "epmc:public-health": "d062",
+            "epmc:molecular-biology": "d100",
+            "epmc:neuroscience": "d110",
+            "epmc:aging": "d091",
+            "epmc:genomics": "d401",
+        }
+        for key, subject_id in expected.items():
+            self.assertEqual(self.routes["europe_pmc"][key], subject_id)
+
+        self.assertNotIn("europe_pmc", self.subject("cs.AI")["native"])
+
+    def test_all_life_and_health_sciences_subjects_have_biomedical_queries(self):
+        for node in self.nodes.values():
+            if not node["code"]:
+                self.assertNotIn("europe_pmc", node["native"])
+                continue
+
+            ancestor = node
+            while ancestor["parent"]:
+                if ancestor["parent"] in ("d005", "d008"):
+                    self.assertIn("europe_pmc", node["native"], node["name"])
+                    break
+
+                ancestor = self.nodes[ancestor["parent"]]
+
     def test_vertical_slice(self):
         ai = self.subject("cs.AI")
         self.assertEqual(ai["name"], "Artificial Intelligence")
@@ -100,7 +128,7 @@ class CatalogTests(unittest.TestCase):
                     catalog.build(registry)
 
     def test_complete_bidirectional_lookup(self):
-        self.assertEqual(set(self.routes), {"arxiv", "openalex"})
+        self.assertEqual(set(self.routes), {"arxiv", "openalex", "europe_pmc"})
         self.assertEqual(len(self.routes["arxiv"]), 155)
         topics = [key for key in self.routes["openalex"] if key.startswith("topic:")]
         self.assertEqual(len(topics), 4516)

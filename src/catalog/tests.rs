@@ -262,7 +262,7 @@ fn only_reviewed_pairs_can_switch_in_either_direction() {
 
         for feed in [Feed::Recent, Feed::BestMatch] {
             assert_eq!(subject.route(feed), Some(arxiv));
-            let fallback = subject.route_with(feed, |provider| provider != Provider::Arxiv);
+            let fallback = subject.route_with(feed, |provider| provider == Provider::OpenAlex);
             assert_eq!(fallback, approved.then_some(openalex));
             assert_eq!(catalog.alternate(openalex, feed), approved.then_some(arxiv));
 
@@ -304,16 +304,28 @@ fn disabled_or_unavailable_providers_never_widen_scope() {
             (Feed::Hot, arxiv, None),
             (Feed::Popular, arxiv, None),
         ] {
-            let arxiv_only = subject.route_with(feed, |provider| match provider {
-                Provider::Arxiv => true,
-                Provider::OpenAlex => false,
-            });
+            let arxiv_only = subject.route_with(feed, |provider| provider == Provider::Arxiv);
             let openalex_only = subject.route_with(feed, |provider| provider == Provider::OpenAlex);
+
+            let europe_only = subject.route_with(feed, |provider| provider == Provider::EuropePmc);
+            let expected_europe = subject
+                .europe_pmc
+                .filter(|_| matches!(feed, Feed::Recent | Feed::BestMatch | Feed::MostCited))
+                .map(|key| Route::EuropePmc(Some(key)));
 
             assert_eq!(subject.route_with(feed, |_| false), None);
             assert_eq!(arxiv_only, expected_arxiv, "{} {feed:?}", subject.id);
             assert_eq!(openalex_only, expected_openalex, "{} {feed:?}", subject.id);
-            assert_eq!(subject.route(feed), expected_arxiv.or(expected_openalex));
+            assert_eq!(europe_only, expected_europe, "{} {feed:?}", subject.id);
+            assert_eq!(
+                subject.route(feed),
+                expected_arxiv.or(expected_openalex).or(expected_europe)
+            );
+
+            if let Some(route) = europe_only {
+                assert_eq!(catalog.by_route(route).unwrap().id, subject.id);
+                assert_eq!(catalog.alternate(route, feed), None);
+            }
 
             for route in [arxiv_only, openalex_only].into_iter().flatten() {
                 assert_eq!(catalog.by_route(route).unwrap().id, subject.id);

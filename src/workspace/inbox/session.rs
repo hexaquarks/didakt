@@ -11,9 +11,11 @@ use uuid::Uuid;
 
 use crate::{
     arxiv::{CoverageCompletion, CoverageRequest, CoverageResult},
-    discovery::{ArrivalBatch, ArrivalCompletion, DiscoveryError, OpenAlexQuota, Sources},
+    discovery::{
+        ArrivalBatch, ArrivalCompletion, DiscoveryError, OpenAlexQuota, Provider, Sources,
+    },
     pdf::PdfCache,
-    taxonomy::subscription_label,
+    taxonomy::{subscription_label, subscription_route},
     workspace::discovery::favorites::Membership,
 };
 
@@ -171,7 +173,7 @@ impl Follow {
             && self.checkpoint.is_some_and(|last| last.date() < at.date())
             && matches!(
                 crate::taxonomy::subscription_route(subject),
-                Some(crate::discovery::Route::OpenAlex(_))
+                Some(crate::discovery::Route::OpenAlex(_) | crate::discovery::Route::EuropePmc(_))
             )
     }
 }
@@ -474,19 +476,15 @@ impl Inbox {
     }
 
     pub(in crate::workspace) fn filter_providers(&mut self, sources: Sources, choice: Sources) {
-        self.explicit_provider = choice != Sources::Both;
+        self.explicit_provider = choice != Sources::All;
         self.set_sources(sources);
     }
 
     fn set_sources(&mut self, sources: Sources) {
         // Disabling a provider can narrow a pending visit. Only a new visit can expand it.
         if let Some(visited) = self.acknowledge_after_load {
-            self.acknowledge_after_load = match (visited, sources) {
-                (Sources::Both, _) => Some(sources),
-                (_, Sources::Both) => Some(visited),
-                _ if visited == sources => Some(visited),
-                _ => None,
-            };
+            let common = visited.intersect(sources);
+            self.acknowledge_after_load = (common != Sources::Unavailable).then_some(common);
         }
 
         let mut state = std::mem::take(&mut self.state);
@@ -561,9 +559,9 @@ impl Inbox {
                 self.problems.remove(subject);
             }
             if follow.failed_at.is_some() {
-                self.problems.entry(subject.clone()).or_insert_with(|| {
-                    RefreshStatus::Failed("Previous OpenAlex check failed".into())
-                });
+                self.problems
+                    .entry(subject.clone())
+                    .or_insert_with(|| RefreshStatus::Failed("Previous paper check failed".into()));
             }
         }
 
@@ -631,7 +629,7 @@ impl Inbox {
 
         // An explicit selection can include subjects deferred by the automatic visit.
         // Keep unrelated paging actions available when returning to All subjects.
-        let available = if let Refresh::Selected(selected) = &scope {
+        let mut available = if let Refresh::Selected(selected) = &scope {
             self.view.deferred.retain(|key| !selected.contains_key(key));
             arrivals.len()
         } else {
@@ -643,9 +641,10 @@ impl Inbox {
             CHECKS_PER_VISIT.saturating_sub(self.arrivals.running().count())
         };
 
-        for (index, check) in arrivals.into_iter().enumerate() {
-            if index < available {
+        for check in arrivals {
+            if available > 0 && !self.view.quota_blocks(&check.subject) {
                 self.queue_arrival(check);
+                available -= 1;
             } else {
                 self.view.deferred.insert(check.subject);
             }
@@ -676,8 +675,7 @@ impl Inbox {
     }
 
     pub(super) fn load_more(&mut self, day: Option<time::Date>) {
-        let paused = self.quota.is_some_and(|quota| quota.retry_in.is_some());
-        if paused || self.arrivals.running().next().is_some() {
+        if self.arrivals.running().next().is_some() {
             return;
         }
 
@@ -813,21 +811,29 @@ impl Inbox {
         });
 
         let paused = quota.retry_in.is_some();
-        if self.view.quota_paused != paused {
-            self.view.quota_paused = paused;
-            self.view.update(&self.state);
-        }
-        if paused && !self.arrivals.pending.is_empty() {
-            for check in self.arrivals.pending.drain(..) {
+        let pause_changed = self.view.quota_paused != paused;
+        self.view.quota_paused = paused;
+
+        // OpenAlex can run out of credits after a mixed batch has been queued.
+        let pending = self.arrivals.pending.len();
+        if paused {
+            self.arrivals.pending.retain(|check| {
+                if !self.view.quota_blocks(&check.subject) {
+                    return true;
+                }
+
                 self.view.checking.remove(&check.subject);
                 if !check.continuation {
-                    self.view.deferred.insert(check.subject);
+                    self.view.deferred.insert(check.subject.clone());
                 }
-            }
+                false
+            });
+        }
+
+        if pause_changed || self.arrivals.pending.len() != pending {
             self.view.update(&self.state);
             return true;
         }
-
         changed
     }
 
@@ -842,6 +848,36 @@ impl Inbox {
                         .any(|subject| keys.contains(subject))
                 })
         })
+    }
+
+    fn failure_labels(&self) -> BTreeMap<&str, String> {
+        let mut labels = BTreeMap::new();
+        let mut counts = BTreeMap::new();
+        for subject in self.write_failures.keys().chain(self.problems.keys()) {
+            if !self.view.matches_subject(subject) || labels.contains_key(subject.as_str()) {
+                continue;
+            }
+
+            let label = subscription_label(subject);
+            *counts.entry(label.clone()).or_insert(0) += 1;
+            labels.insert(subject.as_str(), label);
+        }
+
+        // Put the provider first so compact views can distinguish consecutive details.
+        for (subject, label) in &mut labels {
+            if counts[label] == 1 {
+                continue;
+            }
+
+            let provider = match subscription_route(subject).map(|route| route.provider()) {
+                Some(Provider::EuropePmc) => "Europe PMC",
+                Some(Provider::OpenAlex) => "OpenAlex",
+                Some(Provider::Arxiv) => "arXiv",
+                None => continue,
+            };
+            *label = format!("{provider} / {label}");
+        }
+        labels
     }
 
     pub fn status(&self) -> Status {
@@ -896,19 +932,20 @@ impl Inbox {
 
         let mut limited = false;
         let mut offline = None;
+        let labels = self.failure_labels();
         let mut problems: Vec<_> = self
             .write_failures
             .iter()
-            .filter(|(subject, _)| visible(subject))
-            .map(|(subject, reason)| {
-                format!("Check failed for {}. {reason}", subscription_label(subject))
+            .filter_map(|(subject, reason)| {
+                let label = labels.get(subject.as_str())?;
+                Some(format!("Check failed for {label}. {reason}"))
             })
             .collect();
         let mut failed = !problems.is_empty();
         for (subject, problem) in &self.problems {
-            if !visible(subject) {
+            let Some(label) = labels.get(subject.as_str()) else {
                 continue;
-            }
+            };
 
             let (kind, reason) = match problem {
                 RefreshStatus::Limited(reason) => {
@@ -931,12 +968,13 @@ impl Inbox {
                 }
                 _ => unreachable!("only failures are kept as problems"),
             };
-            problems.push(format!(
-                "{kind} for {}. {reason}",
-                subscription_label(subject)
-            ));
+            problems.push(format!("{kind} for {label}. {reason}"));
         }
 
+        let has_external = follows.clone().any(|(subject, _)| {
+            crate::taxonomy::subscription_route(subject)
+                .is_some_and(|route| route.provider().verifies_pdfs())
+        });
         let has_openalex = follows.clone().any(|(subject, _)| {
             matches!(
                 crate::taxonomy::subscription_route(subject),
@@ -1005,7 +1043,7 @@ impl Inbox {
             None
         };
 
-        if has_openalex && let Some(coverage) = self.view.coverage(&self.state) {
+        if has_external && let Some(coverage) = self.view.coverage(&self.state) {
             last_success = Some(coverage.into());
         }
         let quota_paused = quota_warning.is_some();
@@ -1046,7 +1084,11 @@ impl Drop for Inbox {
         let Some(id) = self.view.selected() else {
             return;
         };
-        if let Some(event) = self.state.event(id).filter(|event| event.openalex()) {
+        if let Some(event) = self
+            .state
+            .event(id)
+            .filter(|event| event.verified_external())
+        {
             let key = event.paper.id.work_id();
             if self.state.selected_work.as_deref() != Some(key) {
                 self.submit_edit(Edit::Remember(key.to_owned()));
@@ -1270,11 +1312,11 @@ mod tests {
         assert_eq!(inbox.acknowledge_after_load, Some(Sources::Arxiv));
 
         inbox.set_sources(Sources::OpenAlex);
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         assert_eq!(inbox.acknowledge_after_load, None);
 
         inbox.acknowledge_visible_arrivals();
-        assert_eq!(inbox.acknowledge_after_load, Some(Sources::Both));
+        assert_eq!(inbox.acknowledge_after_load, Some(Sources::All));
     }
 
     #[test]
@@ -1384,7 +1426,7 @@ mod tests {
         });
         assert!(inbox.arrivals.running().next().is_none());
 
-        inbox.filter_providers(Sources::Both, Sources::Both);
+        inbox.filter_providers(Sources::All, Sources::All);
         assert_eq!(inbox.view.subjects, saved);
     }
 
@@ -1406,7 +1448,7 @@ mod tests {
             let expected = mixed.then(|| BTreeSet::from(["cs.AI".to_owned()]));
             assert_eq!(inbox.view.subjects, expected);
 
-            inbox.set_sources(Sources::Both);
+            inbox.set_sources(Sources::All);
             assert_eq!(inbox.view.subjects, Some(selected));
         }
     }
@@ -1430,7 +1472,7 @@ mod tests {
         inbox.refresh_pending.push_back(scope);
 
         // Re-enable OpenAlex while the worker is reading the subscriptions.
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         inbox.apply_reply(Reply::Refreshed {
             at,
             data: Ok((state, BTreeSet::new())),
@@ -1524,7 +1566,7 @@ mod tests {
         let scope = inbox.manual_refresh();
         inbox.refresh_pending.push_back(scope);
 
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         inbox.apply_reply(Reply::Loaded(Ok(loaded)));
         inbox.apply_reply(Reply::Refreshed {
             at,
@@ -1561,7 +1603,7 @@ mod tests {
         assert!(inbox.arrivals.running().next().is_none());
         assert!(inbox.view.subjects.is_none());
 
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         assert_eq!(inbox.view.subjects, selection);
     }
 
@@ -1579,14 +1621,19 @@ mod tests {
         inbox.set_sources(Sources::Arxiv);
         assert!(inbox.arrivals.saving.is_none());
 
-        inbox.set_sources(Sources::Both);
+        inbox.set_sources(Sources::All);
         inbox.queue_refresh(at, Refresh::Automatic);
         assert!(inbox.arrivals.take(&inbox.state).is_none());
 
         let saved = serde_json::from_slice(&snapshot).unwrap();
         inbox.apply_reply(Reply::Arrivals(Ok((saved, RefreshStatus::Complete))));
         let fresh = inbox.arrivals.take(&inbox.state).unwrap();
-        assert_eq!(fresh.filter, crate::discovery::OpenAlexFilter::Field("17"));
+        assert_eq!(
+            fresh.filter,
+            crate::discovery::ArrivalFilter::OpenAlex(crate::discovery::OpenAlexFilter::Field(
+                "17"
+            ))
+        );
     }
 
     #[test]

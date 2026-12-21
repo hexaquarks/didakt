@@ -11,6 +11,7 @@ use time::Month;
 use crate::markdown;
 use crate::paper::PaperId;
 
+const EUROPE_PMC_PREFIX: &str = "didakt://europe-pmc/";
 const OPENALEX_PREFIX: &str = "didakt://openalex/";
 const SOURCE_PREFIX: &str = "didakt://arxiv/";
 const PAGE_QUERY_PREFIX: &str = "?p=";
@@ -68,6 +69,13 @@ impl SourceLink {
                 let encoded_id = utf8_percent_encode(arxiv_id, ID_PATH_ENCODING);
                 format!("{SOURCE_PREFIX}{encoded_id}/v{version}")
             }
+            PaperId::EuropePmc {
+                pmcid,
+                version,
+                pdf_digest,
+            } => {
+                format!("{EUROPE_PMC_PREFIX}{pmcid}.{version}/{pdf_digest}")
+            }
             PaperId::OpenAlex {
                 openalex_id,
                 pdf_digest,
@@ -89,7 +97,11 @@ impl SourceLink {
             None => (destination, None),
         };
 
-        let id = if let Some(path) = edition.strip_prefix(OPENALEX_PREFIX) {
+        let id = if let Some(path) = edition.strip_prefix(EUROPE_PMC_PREFIX) {
+            let (work, digest) = path.split_once('/')?;
+            let (pmcid, version) = work.split_once('.')?;
+            PaperId::europe_pmc(pmcid, version.parse().ok()?, digest)?
+        } else if let Some(path) = edition.strip_prefix(OPENALEX_PREFIX) {
             let (work, digest) = path.split_once('/')?;
             PaperId::openalex(work, digest)?
         } else {
@@ -398,6 +410,17 @@ $[math](didakt://arxiv/2611.34934/v1?p=9)$
         }
 
         assert!(SourceLink::new(paper("2611.34934", 1), None).is_some());
+    }
+
+    #[test]
+    fn europe_pmc_source_pins_the_version_digest_and_page() {
+        let digest = blake3::hash(b"original").to_hex();
+        let destination = format!("didakt://europe-pmc/PMC42.2/{digest}?p=4");
+        let source = SourceLink::parse_destination(&destination).unwrap();
+
+        assert_eq!(source.page().unwrap().get(), 4);
+        assert_eq!(extract(&source.markdown_link()), vec![source]);
+        assert!(SourceLink::parse_destination(&destination.replace(".2/", ".02/")).is_none());
     }
 
     #[test]

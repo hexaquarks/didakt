@@ -129,11 +129,12 @@ impl PdfCache {
         url: &str,
         cancelled: &AtomicBool,
     ) -> io::Result<PreviewPdf> {
-        if matches!(paper, PaperId::OpenAlex { .. }) {
+        if matches!(paper, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            let transfer = runtime.block_on(fetch_cancellable(self.stage_external(url), cancelled));
+            let transfer =
+                runtime.block_on(fetch_cancellable(self.stage_edition(paper, url), cancelled));
             runtime.shutdown_background();
 
             let staged = transfer?;

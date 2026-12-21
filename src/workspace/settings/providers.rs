@@ -13,20 +13,20 @@ use crate::{
     theme,
 };
 
-// Keep both toggles on screen even when only one provider's details fit.
+// Keep all toggles on screen even when only one provider's details fit.
 const OPENALEX_ROWS: u16 = 3;
 const ARXIV_ROWS: u16 = 2;
-const BOTH_HEIGHT: u16 = OPENALEX_ROWS + ARXIV_ROWS + 3;
-const HEADING_HEIGHT: u16 = BOTH_HEIGHT + 2;
+const EXPANDED_HEIGHT: u16 = OPENALEX_ROWS + ARXIV_ROWS + 6;
+const HEADING_HEIGHT: u16 = EXPANDED_HEIGHT + 2;
 const SPACIOUS_HEIGHT: u16 = HEADING_HEIGHT + 3;
 const MIN_DETAIL_WIDTH: u16 = 30;
 const MIN_STATUS_WIDTH: u16 = 22;
 const MAX_METER_WIDTH: usize = 24;
 const VALUE_COLUMN: usize = 18;
 
-pub(super) fn options(content: Rect) -> [Rect; 2] {
-    if content.height < 3 {
-        return Layout::horizontal([Constraint::Fill(1); 2])
+pub(super) fn options(content: Rect) -> [Rect; 3] {
+    if content.height <= 3 {
+        return Layout::horizontal([Constraint::Fill(1); 3])
             .spacing(1)
             .areas(Rect {
                 height: 1,
@@ -44,13 +44,21 @@ pub(super) fn options(content: Rect) -> [Rect; 2] {
 
     let mut second = first;
     second.y += 1;
-    if content.height >= BOTH_HEIGHT {
+    if content.height >= EXPANDED_HEIGHT {
         second.y += OPENALEX_ROWS + 1;
         if content.height >= SPACIOUS_HEIGHT {
             second.y += 2;
         }
     }
-    [first, second]
+    let mut third = second;
+    third.y += 1;
+    if content.height >= EXPANDED_HEIGHT {
+        third.y += ARXIV_ROWS;
+        if content.height >= SPACIOUS_HEIGHT {
+            third.y += 1;
+        }
+    }
+    [first, second, third]
 }
 
 impl SettingsDialog {
@@ -61,8 +69,8 @@ impl SettingsDialog {
         quota: Option<OpenAlexQuota>,
     ) {
         let content = layout.content;
-        let [openalex, arxiv] = layout.options;
-        let expanded = content.height >= BOTH_HEIGHT;
+        let [openalex, arxiv, europe] = layout.options;
+        let expanded = content.height >= EXPANDED_HEIGHT;
         let spacious = content.height >= SPACIOUS_HEIGHT;
 
         if content.height >= HEADING_HEIGHT {
@@ -71,6 +79,8 @@ impl SettingsDialog {
 
         self.draw_provider(frame, openalex, Provider::OpenAlex, "OpenAlex", expanded);
         self.draw_provider(frame, arxiv, Provider::Arxiv, "arXiv", expanded);
+
+        self.draw_provider(frame, europe, Provider::EuropePmc, "Europe PMC", expanded);
 
         let indent =
             terminal_icons::CHECKBOX_WIDTH.min(content.width.saturating_sub(MIN_DETAIL_WIDTH));
@@ -85,7 +95,11 @@ impl SettingsDialog {
 
         if expanded {
             let alex_area = details(openalex.bottom(), arxiv.y - 1);
-            let arxiv_area = details(arxiv.bottom(), content.bottom());
+            let arxiv_area = details(arxiv.bottom(), europe.y);
+            let europe_area = details(europe.bottom(), content.bottom());
+            let europe_lines =
+                provider_details(Provider::EuropePmc, quota, europe_area.width, spacious);
+            frame.render_widget(Paragraph::new(europe_lines), europe_area);
             let alex_lines = provider_details(Provider::OpenAlex, quota, alex_area.width, spacious);
             let arxiv_lines = provider_details(Provider::Arxiv, quota, arxiv_area.width, spacious);
 
@@ -96,7 +110,7 @@ impl SettingsDialog {
         }
 
         let gap = u16::from(content.height > OPENALEX_ROWS + 2);
-        let area = details(arxiv.bottom() + gap, content.bottom());
+        let area = details(europe.bottom() + gap, content.bottom());
         let mut lines = provider_details(self.detail, quota, area.width, spacious);
         let rows = ListRows::single_lines(lines.len(), area.height);
         let body = rows.body(area);
@@ -129,6 +143,11 @@ impl SettingsDialog {
             theme::title(true)
         };
 
+        let name = if provider == Provider::EuropePmc && area.width < 12 {
+            "EPMC"
+        } else {
+            name
+        };
         let label = Line::from(vec![terminal_icons::checkbox(enabled), Span::raw(name)]);
         frame.render_widget(Paragraph::new(label).style(style), area);
 
@@ -151,6 +170,7 @@ fn provider_details(
 ) -> Vec<Line<'static>> {
     let coverage = match provider {
         Provider::OpenAlex => "Papers across all fields",
+        Provider::EuropePmc => "Biomedical research",
         Provider::Arxiv => "Science and math preprints",
     };
     let mut lines = vec![Line::styled(coverage, theme::muted())];
@@ -171,6 +191,7 @@ fn provider_details(
                 lines.push(metric("Daily credits", "Unavailable"));
             }
         }
+        Provider::EuropePmc => lines.push(metric("Quota", "Unknown")),
         Provider::Arxiv => lines.push(metric("Request interval", "3 seconds")),
     }
     lines

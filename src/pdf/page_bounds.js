@@ -44,3 +44,52 @@ for (var index = 0; index < count; index++) {
 }
 
 print(JSON.stringify(bounds));
+
+// Archive metadata can point to image-only scans. Require a rendered first
+// page and a usable text layer across the article, including its body.
+function verifyReadable() {
+    var thumbnailSide = 384;
+    var first = bounds[0];
+    var scale = thumbnailSide / Math.max(first[2] - first[0], first[3] - first[1]);
+    var pixels = pdf.loadPage(0).toPixmap(Matrix.scale(scale, scale), ColorSpace.DeviceGray, false);
+    var background = pixels.getSample(0, 0, 0);
+    var visible = false;
+    for (var y = 0; y < pixels.getHeight() && !visible; y++) {
+        for (var x = 0; x < pixels.getWidth(); x++) {
+            if (pixels.getSample(x, y, 0) !== background) {
+                visible = true;
+                break;
+            }
+        }
+    }
+    if (!visible) {
+        throw new Error("Blank first page");
+    }
+
+    var minimumLetters = 500;
+    var minimumPageLetters = 100;
+    var minimumFraction = 0.8;
+    var total = 0;
+    var readable = 0;
+    for (var i = 0; i < count; i++) {
+        var letters = 0;
+        pdf.loadPage(i).toStructuredText().walk({
+            onChar: function (character) {
+                if (/[a-zA-Z]/.test(character)) {
+                    letters++;
+                }
+            }
+        });
+        total += letters;
+        if (letters >= minimumPageLetters) {
+            readable++;
+        }
+    }
+    if (total < minimumLetters || readable < count * minimumFraction) {
+        throw new Error("Insufficient article text");
+    }
+}
+
+if (scriptArgs[2] === "readable") {
+    verifyReadable();
+}

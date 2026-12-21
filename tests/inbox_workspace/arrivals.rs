@@ -1,7 +1,8 @@
 use std::process::Command;
 
 use didakt::discovery::{
-    ArrivalBatch, ArrivalCompletion, ArrivalRequest, DiscoveryError, OpenAlexFilter, OpenAlexQuota,
+    ArrivalBatch, ArrivalCompletion, ArrivalFilter, ArrivalRequest, DiscoveryError, OpenAlexFilter,
+    OpenAlexQuota,
 };
 
 use super::*;
@@ -85,7 +86,10 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     let mut workspace = launch(root);
 
     let excluded = next(&mut workspace);
-    assert_eq!(excluded.filter, OpenAlexFilter::Field("11"));
+    assert_eq!(
+        excluded.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("11"))
+    );
     deliver(
         &mut workspace,
         &excluded,
@@ -97,7 +101,10 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     );
 
     let computing = next(&mut workspace);
-    assert_eq!(computing.filter, OpenAlexFilter::Field("17"));
+    assert_eq!(
+        computing.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
+    );
     deliver(
         &mut workspace,
         &computing,
@@ -109,7 +116,10 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     );
 
     let medicine = next(&mut workspace);
-    assert_eq!(medicine.filter, OpenAlexFilter::Field("27"));
+    assert_eq!(
+        medicine.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"))
+    );
     deliver(
         &mut workspace,
         &medicine,
@@ -189,7 +199,10 @@ fn mixed_checks_reuse_verified_editions_and_keep_selection_and_flags_after_resta
     let store = InboxStore::new(&root.join("library"));
     let mut workspace = launch(root);
     let field = next(&mut workspace);
-    assert_eq!(field.filter, OpenAlexFilter::Field("17"));
+    assert_eq!(
+        field.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
+    );
 
     let request = next_request(&mut workspace);
     assert_eq!(request.subject(), "cs.AI");
@@ -221,7 +234,10 @@ fn mixed_checks_reuse_verified_editions_and_keep_selection_and_flags_after_resta
     );
 
     let overlap = next(&mut workspace);
-    assert_eq!(overlap.filter, OpenAlexFilter::Subfield("1702"));
+    assert_eq!(
+        overlap.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Subfield("1702"))
+    );
     assert!(overlap.known.contains("W123"));
     deliver(
         &mut workspace,
@@ -341,7 +357,10 @@ fn large_following_defers_work_and_quota_does_not_block_arxiv() {
     assert!(workspace.take_arrival_request().is_none());
     click_label(&mut workspace, 90, 22, "Load up to 15 across dates");
     let request = next(&mut workspace);
-    assert_eq!(request.filter, OpenAlexFilter::Field("27"));
+    assert_eq!(
+        request.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"))
+    );
     workspace.update_inbox_quota(OpenAlexQuota {
         remaining: 0,
         retry_in: Some(Duration::from_secs(120)),
@@ -442,7 +461,10 @@ fn failed_first_wave_rotates_to_deferred_subjects_and_local_expansion_is_free() 
     let mut workspace = launch(root);
     for field in ["11", "13", "17"] {
         let request = next(&mut workspace);
-        assert_eq!(request.filter, OpenAlexFilter::Field(field));
+        assert_eq!(
+            request.filter,
+            ArrivalFilter::OpenAlex(OpenAlexFilter::Field(field))
+        );
         workspace.finish_arrivals(ArrivalCompletion {
             generation: request.generation,
             result: Err(DiscoveryError::Unavailable("Offline fixture".into())),
@@ -460,7 +482,10 @@ fn failed_first_wave_rotates_to_deferred_subjects_and_local_expansion_is_free() 
     let mut workspace = launch(root);
     for (field, start) in [("27", 1), ("31", 5)] {
         let request = next(&mut workspace);
-        assert_eq!(request.filter, OpenAlexFilter::Field(field));
+        assert_eq!(
+            request.filter,
+            ArrivalFilter::OpenAlex(OpenAlexFilter::Field(field))
+        );
         let papers = (start..start + 4)
             .map(|number| arrival(&format!("W{number}"), &format!("Survey {number}")))
             .collect();
@@ -496,7 +521,99 @@ fn failed_first_wave_rotates_to_deferred_subjects_and_local_expansion_is_free() 
         !render(app, 100, 35).contains("Checking")
     });
     key(&mut workspace, KeyCode::Char('r'));
-    assert_eq!(next(&mut workspace).filter, OpenAlexFilter::Field("11"));
+    assert_eq!(
+        next(&mut workspace).filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("11"))
+    );
+}
+
+fn fail_next_check(workspace: &mut Workspace) {
+    let request = next(workspace);
+    workspace.finish_arrivals(ArrivalCompletion {
+        generation: request.generation,
+        result: Err(DiscoveryError::Unavailable(
+            "Could not reach the paper index".into(),
+        )),
+    });
+}
+
+#[test]
+fn matching_offline_details_identify_each_provider_before_the_subject() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["epmc:agriculture", "field:11"]);
+    let mut workspace = launch(profile.path());
+    fail_next_check(&mut workspace);
+    fail_next_check(&mut workspace);
+    wait(&mut workspace, |app| {
+        let screen = render(app, 120, 28);
+        screen.contains("Offline") && !screen.contains("Offline for")
+    });
+
+    key(&mut workspace, KeyCode::Char('c'));
+    let first = render(&workspace, 120, 28);
+    assert!(
+        first.contains("Offline for Europe PMC / Agriculture & Biology"),
+        "{first}"
+    );
+    assert!(render(&workspace, 58, 18).contains("Offline for Europe PMC"));
+
+    key(&mut workspace, KeyCode::Char('c'));
+    let second = render(&workspace, 120, 28);
+    assert!(
+        second.contains("Offline for OpenAlex / Agriculture & Biology"),
+        "{second}"
+    );
+    assert!(render(&workspace, 58, 18).contains("Offline for OpenAlex"));
+}
+
+#[test]
+fn one_failed_route_keeps_the_plain_subject_name() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["epmc:agriculture", "field:11"]);
+    let mut workspace = launch(profile.path());
+    fail_next_check(&mut workspace);
+    let other = next(&mut workspace);
+    deliver(&mut workspace, &other, ArrivalBatch::default());
+
+    wait(&mut workspace, |app| {
+        let screen = render(app, 120, 28);
+        screen.contains("Offline for Agriculture & Biology.") && !screen.contains("Checking")
+    });
+}
+
+#[test]
+fn openalex_pause_keeps_europe_pmc_checks_and_paging_available() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["field:17", "epmc:cardiology"]);
+    let mut workspace = launch(profile.path());
+    wait(&mut workspace, |app| {
+        render(app, 100, 26).contains("Checking 1 of 2")
+    });
+
+    workspace.update_inbox_quota(OpenAlexQuota {
+        retry_in: Some(Duration::from_secs(60)),
+        ..OpenAlexQuota::default()
+    });
+    let first = workspace.take_arrival_request().unwrap();
+    assert_eq!(first.filter, ArrivalFilter::EuropePmc("epmc:cardiology"));
+    deliver(
+        &mut workspace,
+        &first,
+        ArrivalBatch {
+            next: Some(7),
+            ..ArrivalBatch::default()
+        },
+    );
+
+    wait(&mut workspace, |app| {
+        render(app, 100, 26).contains("more across dates")
+    });
+    assert!(workspace.take_arrival_request().is_none());
+    key(&mut workspace, KeyCode::End);
+    key(&mut workspace, KeyCode::Enter);
+    let page = next(&mut workspace);
+    assert_eq!(page.filter, first.filter);
+    assert_eq!(page.start, 7);
 }
 
 #[test]
@@ -534,7 +651,10 @@ fn paused_and_failed_continuations_keep_their_window_and_rotate() {
     key(&mut workspace, KeyCode::Enter);
     let first = next(&mut workspace);
     assert_eq!(first.start, 7);
-    assert_eq!(first.filter, OpenAlexFilter::Field("17"));
+    assert_eq!(
+        first.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
+    );
     workspace.finish_arrivals(ArrivalCompletion {
         generation: first.generation,
         result: Err(DiscoveryError::Unavailable("Offline".into())),
@@ -545,7 +665,10 @@ fn paused_and_failed_continuations_keep_their_window_and_rotate() {
 
     key(&mut workspace, KeyCode::Enter);
     let second = next(&mut workspace);
-    assert_eq!(second.filter, OpenAlexFilter::Field("27"));
+    assert_eq!(
+        second.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"))
+    );
     deliver(&mut workspace, &second, ArrivalBatch::default());
     wait(&mut workspace, |app| {
         !render(app, 90, 22).contains("Checking")
@@ -566,7 +689,10 @@ fn manual_refresh_rotates_after_failures_and_recovers_in_another_workspace() {
     let mut workspace = launch(root);
     for field in ["11", "13", "17"] {
         let request = next(&mut workspace);
-        assert_eq!(request.filter, OpenAlexFilter::Field(field));
+        assert_eq!(
+            request.filter,
+            ArrivalFilter::OpenAlex(OpenAlexFilter::Field(field))
+        );
         workspace.finish_arrivals(ArrivalCompletion {
             generation: request.generation,
             result: Err(DiscoveryError::Failed("Check failed".into())),
@@ -579,7 +705,10 @@ fn manual_refresh_rotates_after_failures_and_recovers_in_another_workspace() {
 
     key(&mut workspace, KeyCode::Char('r'));
     let deferred = next(&mut workspace);
-    assert_eq!(deferred.filter, OpenAlexFilter::Field("27"));
+    assert_eq!(
+        deferred.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"))
+    );
     deliver(&mut workspace, &deferred, ArrivalBatch::default());
     for _ in 0..2 {
         let request = next(&mut workspace);
@@ -593,7 +722,10 @@ fn manual_refresh_rotates_after_failures_and_recovers_in_another_workspace() {
     let mut other = launch(root);
     key(&mut other, KeyCode::Char('r'));
     let request = next(&mut other);
-    assert_eq!(request.filter, OpenAlexFilter::Field("17"));
+    assert_eq!(
+        request.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
+    );
     deliver(
         &mut other,
         &request,
@@ -645,7 +777,10 @@ fn check_last_unread(width: u16, height: u16, subject: Option<&str>) {
     }
 
     let science = next(&mut workspace);
-    assert_eq!(science.filter, OpenAlexFilter::Field("17"));
+    assert_eq!(
+        science.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
+    );
     deliver(
         &mut workspace,
         &science,
@@ -701,7 +836,10 @@ fn check_last_unread(width: u16, height: u16, subject: Option<&str>) {
     } else {
         click_label(&mut workspace, width, height, "Load up to 15 across dates");
         let deferred = next(&mut workspace);
-        assert_eq!(deferred.filter, OpenAlexFilter::Field("27"));
+        assert_eq!(
+            deferred.filter,
+            ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"))
+        );
         assert_eq!(deferred.start, 0);
         deferred
     };
@@ -884,7 +1022,10 @@ fn check_paper_tag(subfield: &'static str, topic: &str, code: &str, name: &str) 
     subscriptions(profile.path(), &[&format!("subfield:{subfield}")]);
     let mut workspace = launch(profile.path());
     let request = next(&mut workspace);
-    assert_eq!(request.filter, OpenAlexFilter::Subfield(subfield));
+    assert_eq!(
+        request.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Subfield(subfield))
+    );
 
     let mut paper = arrival("W1703", "A bound for finite graphs");
     paper.categories = vec![topic.into()];
@@ -1123,7 +1264,10 @@ fn mixed_date_can_be_checking_before_its_first_openalex_paper() {
     subscriptions(profile.path(), &["cs.AI", "field:17"]);
     let mut workspace = launch(profile.path());
     let field = next(&mut workspace);
-    assert_eq!(field.filter, OpenAlexFilter::Field("17"));
+    assert_eq!(
+        field.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
+    );
 
     let request = next_request(&mut workspace);
     let mut native = sample_paper();
@@ -1153,7 +1297,10 @@ fn date_counts_follow_the_active_subject_through_filter_changes() {
     subscriptions(profile.path(), &["field:17", "field:27"]);
     let mut workspace = launch(profile.path());
     let science = next(&mut workspace);
-    assert_eq!(science.filter, OpenAlexFilter::Field("17"));
+    assert_eq!(
+        science.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
+    );
     deliver(
         &mut workspace,
         &science,
@@ -1169,7 +1316,10 @@ fn date_counts_follow_the_active_subject_through_filter_changes() {
     assert_eq!(day_spinners(&queued), [None], "{queued}");
 
     let medicine = next(&mut workspace);
-    assert_eq!(medicine.filter, OpenAlexFilter::Field("27"));
+    assert_eq!(
+        medicine.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"))
+    );
     deliver(
         &mut workspace,
         &medicine,
@@ -1347,7 +1497,10 @@ fn manual_refresh_uses_the_applied_subjects_for_both_providers() {
         let computing = next(&mut workspace);
         deliver(&mut workspace, &computing, ArrivalBatch::default());
         let ecology = next(&mut workspace);
-        assert_eq!(ecology.filter, OpenAlexFilter::Subfield("2302"));
+        assert_eq!(
+            ecology.filter,
+            ArrivalFilter::OpenAlex(OpenAlexFilter::Subfield("2302"))
+        );
         deliver(&mut workspace, &ecology, ArrivalBatch::default());
         wait_for_checks(&mut workspace);
         let before = store.load().unwrap();
@@ -1435,7 +1588,10 @@ fn changing_filters_during_refresh_keeps_requests_and_results_separate() {
     key(&mut workspace, KeyCode::Char('r'));
 
     let ecology = next(&mut workspace);
-    assert_eq!(ecology.filter, OpenAlexFilter::Subfield("2302"));
+    assert_eq!(
+        ecology.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Subfield("2302"))
+    );
     assert!(workspace.finish_inbox_coverage(CoverageCompletion {
         request: background,
         result: CoverageResult::Offline("Background unavailable".into()),
@@ -1446,7 +1602,10 @@ fn changing_filters_during_refresh_keeps_requests_and_results_separate() {
     }));
 
     let computing = next(&mut workspace);
-    assert_eq!(computing.filter, OpenAlexFilter::Field("17"));
+    assert_eq!(
+        computing.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
+    );
     let progress = render(&workspace, 141, 35);
     assert!(progress.contains("Checking 1 of 1"), "{progress}");
     assert!(!progress.contains("Retry"), "{progress}");
@@ -1656,7 +1815,7 @@ fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
             key(&mut workspace, KeyCode::Char('s'));
         }
 
-        let expected = OpenAlexFilter::Subfield("1702");
+        let expected = ArrivalFilter::OpenAlex(OpenAlexFilter::Subfield("1702"));
         assert_eq!(next(&mut workspace).filter, expected);
         assert!(workspace.take_inbox_request().is_none());
         drop(workspace);
