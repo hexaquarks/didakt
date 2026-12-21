@@ -40,6 +40,13 @@ def wait_for_release(name):
         time.sleep(GATE_POLL_SECONDS)
 
 
+def usage_events(name):
+    path = DIRECTORY / name
+    if path.exists():
+        for event in json.loads(path.read_text()):
+            emit(**event)
+
+
 def turn_reply(turn):
     assert turn["method"] == "turn/start"
     params = turn["params"]
@@ -51,7 +58,9 @@ def turn_reply(turn):
     (DIRECTORY / "turn").write_text(json.dumps(params))
     assert params["threadId"] == THREAD_ID
 
+    usage_events("before-ack")
     respond(turn, turn={"id": TURN_ID, "status": "inProgress", "items": []})
+    usage_events("after-ack")
     scope = {"threadId": THREAD_ID, "turnId": TURN_ID}
 
     if (DIRECTORY / "rejection-gate").exists():
@@ -111,10 +120,32 @@ def turn_reply(turn):
     notify("turn/completed", threadId=THREAD_ID, turn={"id": TURN_ID, "status": "completed"})
 
 
+def login_limits(request):
+    assert request["params"] == {"excludeResetCreditDetails": True}
+    with (DIRECTORY / "limit-reads").open("a") as reads:
+        print(request["method"], file=reads)
+
+    if (DIRECTORY / "pause-limits").exists():
+        wait_for_release("release-limits")
+
+    limits = DIRECTORY / "login-limits"
+    if limits.exists():
+        respond(request, **json.loads(limits.read_text()))
+    else:
+        emit(id=request["id"], error={"code": -32603, "message": "Quota unavailable"})
+
+
 def main():
     respond(read_request("initialize"), userAgent="didakt-fixture")
     read_request("initialized")
-    respond(read_request("account/read"), account={"type": "chatgpt"})
+
+    request = json.loads(sys.stdin.readline())
+    if request["method"] == "account/rateLimits/read":
+        login_limits(request)
+        return
+
+    assert request["method"] == "account/read"
+    respond(request, account={"type": "chatgpt"})
     respond(read_request("config/read"), config={"mcp_servers": {"fixture-mcp": {"enabled": True}}})
     thread = read_request("thread/start")
     (DIRECTORY / "thread").write_text(json.dumps(thread["params"]))

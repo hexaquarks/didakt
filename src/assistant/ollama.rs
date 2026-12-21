@@ -254,6 +254,12 @@ async fn read_answer(
                     return Err(AssistantError::InvalidReply);
                 }
 
+                let tokens = event["prompt_eval_count"]
+                    .as_u64()
+                    .zip(event["eval_count"].as_u64())
+                    .and_then(|(prompt, generated)| prompt.checked_add(generated));
+                progress.set_tokens(tokens);
+
                 return parse_answer(text.as_bytes());
             }
         }

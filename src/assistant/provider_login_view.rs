@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
 
-use crate::assistant::{ExplanationLevel, panel::draw_chat_status};
+use crate::assistant::{ExplanationLevel, panel::draw_chat_status, usage::Usage};
 use crate::{scrollbar::ListRows, theme};
 
 use super::{Command, ProviderDialog, Step};
@@ -107,10 +107,11 @@ impl ProviderDialog {
         chat: Rect,
         model: &str,
         level: Option<ExplanationLevel>,
+        usage: Usage,
     ) {
         self.scroll.borrow_mut().clear_geometry();
         let body = if self.picking_model() && !chat.is_empty() {
-            self.draw_model_panel(frame, theme::paper_side_content(chat), model, level)
+            self.draw_model_panel(frame, theme::paper_side_content(chat), model, level, usage)
         } else {
             self.draw_centered_panel(frame)
         };
@@ -143,13 +144,14 @@ impl ProviderDialog {
         chat: Rect,
         model: &str,
         level: Option<ExplanationLevel>,
+        usage: Usage,
     ) -> Rect {
         // Replace the composer while picking. Keep the committed model below the list.
         let status_height = u16::from(chat.height > 1);
         let bottom = chat.bottom() - status_height;
         let status = Rect::new(chat.x, bottom, chat.width, status_height);
         frame.render_widget(Clear, status);
-        draw_chat_status(frame, status, model, level);
+        draw_chat_status(frame, status, model, level, usage);
 
         let available = chat.height - status_height;
         let empty = self.step == Step::ChooseModel && self.models.is_empty();

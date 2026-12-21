@@ -28,10 +28,6 @@ impl Assistant {
             return;
         }
 
-        if self.active_paper.as_ref() == Some(id) {
-            self.citations.take();
-        }
-
         let restored_count = turns.len();
         turns.extend(conversation.turns.drain(shared_prefix..));
         conversation.turns = turns;
@@ -39,6 +35,11 @@ impl Assistant {
         // The file has no provider account identity. Only the local suffix can remain in prompts.
         let excluded_local_turns = conversation.history_start.saturating_sub(shared_prefix);
         conversation.history_start = restored_count + excluded_local_turns;
+
+        if self.active_paper.as_ref() == Some(id) {
+            self.citations.take();
+            self.clear_usage();
+        }
     }
 
     pub(crate) fn has_unsaved_conversations(

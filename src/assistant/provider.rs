@@ -16,6 +16,7 @@ use tokio::time::timeout;
 
 use super::AnswerProgress;
 use super::prompt::{AssistantPrompt, PromptKind};
+use super::usage::Usage;
 
 mod codex_stream;
 
@@ -295,6 +296,17 @@ impl Codex {
         }
 
         self.check_login(workspace.path()).await
+    }
+
+    pub(super) async fn login_usage(&self) -> Option<Usage> {
+        let workspace = tempfile::tempdir().ok()?;
+        let command = self.app_server_command(workspace.path());
+        let server = codex_stream::AppServer::spawn(command).ok()?;
+
+        timeout(LOGIN_STATUS_TIMEOUT, server.read_limits())
+            .await
+            .ok()?
+            .ok()
     }
 
     pub(super) async fn request(

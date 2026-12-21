@@ -3,6 +3,7 @@ mod citations;
 mod commands;
 mod findings;
 mod prompt;
+mod usage;
 
 pub(crate) use citations::CitationKey;
 pub(crate) use findings::Findings;
