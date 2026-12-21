@@ -225,6 +225,7 @@ pub(super) fn draw_fixed_regions(
     slice: PageSlice,
     area: Rect,
     regions: &[Rect],
+    dimmed: bool,
 ) {
     let font = picker.font_size();
     let key = slice.prepared_key;
@@ -240,9 +241,8 @@ pub(super) fn draw_fixed_regions(
             u32::from(region.height) * u32::from(font.height),
         );
 
-        if let Ok(protocol) =
-            picker.new_protocol(dim_bitmap(visible), region.as_size(), Default::default())
-        {
+        let pixels = if dimmed { dim_bitmap(visible) } else { visible };
+        if let Ok(protocol) = picker.new_protocol(pixels, region.as_size(), Default::default()) {
             frame.render_widget(Image::new(&protocol), region);
         }
     }

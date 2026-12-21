@@ -24,6 +24,7 @@ mod clipboard;
 mod herdr;
 mod highlights;
 mod layout;
+mod picker;
 mod raster;
 mod selection;
 mod terminal;
@@ -94,6 +95,7 @@ pub struct PageGraphics {
     displayed_area: Rect,
     painted_area: Rect,
     selection: selection::Selection,
+    picker_image: Option<picker::PickerImage>,
     wheel_anchor: Option<(Position, PageHit)>,
     rasters: HashMap<usize, Arc<DynamicImage>>,
     prepared: LruCache<PageKey, PreparedPage>,
@@ -140,6 +142,7 @@ impl PageGraphics {
             displayed_area: Rect::ZERO,
             painted_area: Rect::ZERO,
             selection: selection::Selection::default(),
+            picker_image: None,
             wheel_anchor: None,
             rasters: HashMap::new(),
             prepared: LruCache::unbounded(),
@@ -413,6 +416,7 @@ impl PageGraphics {
         self.staged_upload = None;
         self.failed_prefetch = None;
         self.clear_selection();
+        self.retire_picker();
         self.retry();
         self.rasters.clear();
 
@@ -444,6 +448,7 @@ impl PageGraphics {
         self.backdrop.regions.clear();
 
         if occluded {
+            self.dismiss_picker();
             self.painted_area = Rect::ZERO;
             self.end_drag();
         }
@@ -451,11 +456,19 @@ impl PageGraphics {
 
     pub(crate) fn begin_frame(&mut self, screen: Size) {
         self.displayed_area = Rect::ZERO;
+
+        // Either picker can claim the cached image again before flush retires it.
+        if let Some(image) = &mut self.picker_image {
+            image.area = Rect::ZERO;
+        }
+
         if !matches!(self.backend, GraphicsBackend::Herdr(_)) || self.herdr_screen == screen {
             return;
         }
 
         // Ratatui clears the terminal on resize. Herdr can reclaim regular images at that point.
+        self.dismiss_picker();
+        self.retire_picker();
         self.herdr_screen = screen;
         self.herdr_placements.clear();
         for page in self
@@ -540,6 +553,7 @@ impl PageGraphics {
         mut search: Option<&mut Search>,
     ) -> GraphicsStatus {
         if area != self.painted_area {
+            self.dismiss_picker();
             self.end_drag();
         }
         self.painted_area = Rect::ZERO;
@@ -864,6 +878,7 @@ impl PageGraphics {
     }
 
     fn paint_displayed(&mut self, frame: &mut Frame, area: Rect) -> GraphicsStatus {
+        let picker = self.selection.picker;
         let Some(displayed) = &self.displayed else {
             return GraphicsStatus::Loading;
         };
@@ -884,9 +899,22 @@ impl PageGraphics {
                     .draw(frame, slice_area, *slice, &self.backend, image);
             } else if slice.prepared_key != slice.key {
                 image.draw_zoom_preview(frame, slice_area, *slice);
+            } else if picker.intersects(slice_area) {
+                self.backdrop.draw_around_picker(
+                    frame,
+                    slice_area,
+                    *slice,
+                    &self.backend,
+                    image,
+                    picker,
+                );
             } else {
                 image.draw(frame, slice_area, slice.skip, slice.left);
             }
+        }
+
+        if !picker.is_empty() {
+            self.draw_picker(frame, picker, selection::ASK_AI_CHAT);
         }
 
         if !self.occluded {
@@ -1124,6 +1152,14 @@ impl PageGraphics {
 
     /// Called in the synchronized frame after Ratatui publishes the terminal buffer.
     pub fn flush(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        if self
+            .picker_image
+            .as_ref()
+            .is_some_and(|image| image.area.is_empty())
+        {
+            self.retire_picker();
+        }
+
         for upload in self.backdrop.uploads.drain(..) {
             writer.write_all(upload.as_bytes())?;
         }
@@ -1171,9 +1207,27 @@ impl PageGraphics {
                         .prepared
                         .peek_mut(&slice.prepared_key)
                         .expect("displayed Herdr page retained");
-                    place(page, area, *slice, 0)?;
+                    for (index, region) in
+                        picker::uncovered(area, self.selection.picker).enumerate()
+                    {
+                        let mut clipped = *slice;
+                        clipped.left += region.x - area.x;
+                        clipped.skip += region.y - area.y;
+                        place(page, region, clipped, index)?;
+                    }
                 }
             }
+        }
+
+        if let Some(picker) = &mut self.picker_image
+            && let PreparedPage::Herdr { image, .. } = &mut picker.page
+        {
+            let placement = image.full_placement(picker.area);
+            if !self.herdr_placements.contains(&placement) {
+                image.upload(writer)?;
+                placement.show(writer)?;
+            }
+            next.push(placement);
         }
 
         for previous in &self.herdr_placements {
@@ -1219,6 +1273,10 @@ impl PageGraphics {
             if let Some(page) = page {
                 replayed |= page.check_upload(writer, now)? == UploadCheck::Replayed;
             }
+        }
+
+        if let Some(picker) = &mut self.picker_image {
+            replayed |= picker.page.check_upload(writer, now)? == UploadCheck::Replayed;
         }
 
         // Send off-screen pixels after the synchronized frame. A large transfer

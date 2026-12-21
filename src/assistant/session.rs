@@ -190,14 +190,16 @@ impl Assistant {
                 conversation.delete_grapheme(true);
             }),
             (KeyCode::Home, KeyModifiers::NONE) => self.edit(|conversation| {
-                conversation.caret = conversation.draft[..conversation.caret]
+                let start = conversation.draft[..conversation.caret]
                     .rfind('\n')
                     .map_or(0, |newline| newline + 1);
+                conversation.caret = conversation.paste_boundary(start, false);
             }),
             (KeyCode::End, KeyModifiers::NONE) => self.edit(|conversation| {
-                conversation.caret += conversation.draft[conversation.caret..]
+                let offset = conversation.draft[conversation.caret..]
                     .find('\n')
                     .unwrap_or(conversation.draft.len() - conversation.caret);
+                conversation.caret = conversation.paste_boundary(conversation.caret + offset, true);
             }),
             (KeyCode::Char(character), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
                 self.edit(|conversation| conversation.push_character(character));
@@ -206,6 +208,12 @@ impl Assistant {
         }
 
         true
+    }
+
+    pub(crate) fn append_pdf_quote(&mut self, source: &str, passage: &str) {
+        self.clear_chat_selection();
+        self.clear_citation_focus();
+        self.edit(|conversation| conversation.append_quote(source, passage));
     }
 
     pub(crate) fn paste_into_draft(&mut self, text: &str) {

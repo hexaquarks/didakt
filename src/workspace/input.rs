@@ -208,6 +208,7 @@ impl Workspace {
         }
 
         self.pane_drag = None;
+        self.graphics.get_mut().dismiss_picker();
         self.graphics.get_mut().end_drag();
         self.cancel_list_drags();
         if self.confirmation.is_some() {
@@ -661,6 +662,7 @@ impl Workspace {
         self.hover.get_mut().clear();
         self.prefix.cancel();
         self.pane_drag = None;
+        self.graphics.get_mut().dismiss_picker();
         self.graphics.get_mut().end_drag();
         self.cancel_list_drags();
     }
@@ -739,11 +741,17 @@ impl Workspace {
         // Hit-test the status that was displayed before the mouse event clears the prefix.
         let prefix_was_armed = self.prefix.armed;
         let menu_was_open = self.tabs.menu_open();
-        let handled = self.handle_mouse_action(mouse, screen);
+        let asked = !menu_was_open && self.ask_about_selection(mouse, screen);
+        let dismissed = mouse.kind != MouseEventKind::Up(MouseButton::Right)
+            && self.graphics.get_mut().dismiss_picker();
+        let handled = asked
+            || (!menu_was_open && self.open_passage_picker(mouse, screen))
+            || self.handle_mouse_action(mouse, screen);
+
         self.prefix.cancel();
 
         let menu_dismissed = menu_was_open && !self.tabs.menu_open();
-        handled || hover_changed || prefix_was_armed || menu_dismissed
+        handled || dismissed || hover_changed || prefix_was_armed || menu_dismissed
     }
 
     fn update_mouse_hover(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
@@ -1069,6 +1077,54 @@ impl Workspace {
         false
     }
 
+    fn open_passage_picker(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Right)
+            || !mouse.modifiers.is_empty()
+            || !self.over_reader(mouse, screen)
+            || self.editing_pdf_search()
+            || self.prefix.armed
+            || self.active_document().is_none()
+            || self.assistant.is_pending()
+        {
+            return false;
+        }
+
+        let point = Position::new(mouse.column, mouse.row);
+        if !self.graphics.get_mut().open_picker(point) {
+            return false;
+        }
+
+        // A click in Chat or Notes can leave the PDF highlight visible.
+        self.focus_pane(Focus::Content);
+        true
+    }
+
+    fn ask_about_selection(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left)
+            || screen != self.screen.get()
+            || !self.accepts_pdf_selection_keys()
+            || self.assistant.is_pending()
+        {
+            return false;
+        }
+
+        let point = Position::new(mouse.column, mouse.row);
+        let Some((source, passage)) = self.graphics.get_mut().quote_at(point) else {
+            return false;
+        };
+        let Some((paper, _, _)) = self.active_document() else {
+            return false;
+        };
+        if self.assistant.citation_paper() != Some(&paper.id) {
+            return false;
+        }
+
+        self.graphics.get_mut().clear_selection();
+        self.select_paper_side(paper_side::PaperSideMode::Chat);
+        self.assistant.append_pdf_quote(&source, &passage);
+        true
+    }
+
     fn handle_pdf_drag(&mut self, mouse: MouseEvent) -> bool {
         let graphics = self.graphics.get_mut();
         let point = Position::new(mouse.column, mouse.row);
@@ -1363,13 +1419,17 @@ impl Workspace {
                         self.follow_page_link(link.paper_id(), page);
                     }
                 } else if self.active_document().is_some() {
+                    let inner = view::chat_pane_content(self, area);
+                    if self.assistant.remove_pdf_quote(inner, point) {
+                        return;
+                    }
+
                     self.assistant.press_citation(point);
                     self.assistant.press_chat_text(point);
 
                     // Moving the caret can remove an empty wrap row and shift the
                     // anchor. Wait for a click release when text can be dragged.
                     if self.assistant.pressed_chat_text().is_none() {
-                        let inner = view::chat_pane_content(self, area);
                         self.assistant.place_draft_caret(inner, point);
                     }
                 }

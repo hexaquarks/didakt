@@ -5,10 +5,11 @@ use std::{
 };
 
 use crossterm::event::KeyCode;
-use ratatui::layout::Position;
+use ratatui::layout::{Position, Rect};
 
 use super::{PageGraphics, PageHit, PageKey};
 use crate::{
+    action_picker,
     library::ReadingPosition,
     pdf::search::{
         Region,
@@ -16,6 +17,7 @@ use crate::{
     },
 };
 
+pub(super) const ASK_AI_CHAT: &str = "Ask AI chat";
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
 const COPYING: &str = "Copying…";
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
@@ -63,6 +65,7 @@ struct Drag {
 pub(super) struct Selection {
     last_click: Option<(Point, Instant)>,
     drag: Option<Drag>,
+    pub(super) picker: Rect,
     pages: BTreeMap<usize, Page>,
     job: Option<Extraction>,
     request: Option<Request>,
@@ -357,6 +360,13 @@ impl Selection {
             .unwrap_or_default()
     }
 
+    fn has_selected_text(&self) -> bool {
+        self.pages.iter().any(|(&page, text)| {
+            self.span(page)
+                .is_some_and(|span| !text.text(span).trim().is_empty())
+        })
+    }
+
     fn selected_text(&self) -> String {
         self.pages
             .iter()
@@ -439,6 +449,63 @@ impl Selection {
 }
 
 impl PageGraphics {
+    pub(crate) fn open_picker(&mut self, point: Position) -> bool {
+        let selection = &self.selection;
+        let selecting = selection.drag.is_some() || selection.request.is_some();
+        if selecting || !selection.has_selected_text() {
+            return false;
+        }
+
+        let area = self.painted_area;
+        let Some(hit) = self
+            .displayed
+            .as_ref()
+            .and_then(|view| view.hit(area, point))
+        else {
+            return false;
+        };
+
+        // Only the current highlight can receive a context click. A previous
+        // raster can still be visible while a new selection is being painted.
+        let cell = Point::from(hit).cell;
+        if hit.key.selection != selection.span(hit.key.page)
+            || !selection
+                .highlights(hit.key)
+                .iter()
+                .any(|line| line.intersects(cell))
+        {
+            return false;
+        }
+
+        let picker = self.picker_bounds(area, point, ASK_AI_CHAT);
+        if picker.is_empty() {
+            return false;
+        }
+
+        self.selection.picker = picker;
+        true
+    }
+
+    pub(crate) fn dismiss_picker(&mut self) -> bool {
+        !std::mem::take(&mut self.selection.picker).is_empty()
+    }
+
+    pub(crate) fn quote_at(&self, point: Position) -> Option<(String, String)> {
+        let selection = &self.selection;
+        if !action_picker::option(selection.picker).contains(point) || selection.request.is_some() {
+            return None;
+        }
+
+        let (a, b) = selection.range?;
+        let source = if a.page == b.page {
+            format!("PDF p. {}", a.page)
+        } else {
+            format!("PDF pp. {}–{}", a.page.min(b.page), a.page.max(b.page))
+        };
+        let passage = selection.selected_text();
+        (!passage.trim().is_empty()).then_some((source, passage))
+    }
+
     pub(crate) fn begin_drag(&mut self, point: Position) {
         let Some(hit) = self
             .displayed
@@ -605,6 +672,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn clear_selection(&mut self) {
+        self.dismiss_picker();
         self.selection = Selection {
             copy: self.selection.copy.take(),
             queued_copies: std::mem::take(&mut self.selection.queued_copies),
@@ -629,6 +697,7 @@ impl PageGraphics {
     // A late extraction may still complete the range and a queued copy,
     // but it must not move the reader after the user navigates elsewhere.
     pub(crate) fn stop_following_selection(&mut self) {
+        self.dismiss_picker();
         self.selection.follow_keyboard = false;
     }
 
@@ -995,6 +1064,84 @@ mod tests {
             layout: Some(layout),
             ..PageGraphics::default()
         }
+    }
+
+    #[test]
+    fn pdf_quote_only_opens_on_a_context_click_inside_the_highlight() {
+        let mut graphics = keyboard_reader(1, ReadingPosition::default());
+        let text = Page::parse(
+            r#"<page width="100" height="100">
+                <block><line>
+                    <char quad="0 0 60 0 0 40 60 40" c="A"/>
+                </line></block>
+            </page>"#,
+        )
+        .unwrap();
+        graphics.selection.pages.insert(1, text);
+
+        let point = Position::new(4, 2);
+        graphics.begin_drag(Position::new(1, 2));
+        assert!(graphics.drag_to(point));
+        assert!(!graphics.open_picker(point));
+
+        // Keep tmux auto-copy queued so the test never writes the system clipboard.
+        graphics.selection.copy = Some(CopyJob {
+            source: CopySource::Pdf,
+            worker: std::thread::spawn(|| true),
+        });
+
+        assert!(graphics.release_drag(point));
+        graphics.selection.queued_copies.clear();
+        assert!(graphics.selection.picker.is_empty());
+
+        let span = graphics.selection.span(1);
+        graphics.displayed.as_mut().unwrap().slices[0].key.selection = span;
+        assert!(!graphics.open_picker(Position::new(17, 2)));
+        assert!(graphics.open_picker(point));
+        assert!(graphics.dismiss_picker());
+        assert!(graphics.selection.picker.is_empty());
+        assert_eq!(graphics.selection.selected_text(), "A");
+        assert!(graphics.open_picker(point));
+    }
+
+    #[test]
+    fn pdf_quote_ignores_a_selected_space() {
+        let mut graphics = keyboard_reader(1, ReadingPosition::default());
+        let space = Cursor { page: 1, index: 1 };
+        graphics.selection.pages.insert(1, page("A B"));
+        graphics.selection.range = Some((space, space));
+
+        assert!(!graphics.open_picker(Position::new(10, 2)));
+        assert_eq!(graphics.selection.selected_text(), " ");
+        assert!(graphics.selection.picker.is_empty());
+    }
+
+    #[test]
+    fn pdf_quote_requires_a_completed_visible_selection() {
+        let mut graphics = keyboard_reader(2, ReadingPosition::default());
+        let point = Position::new(10, 2);
+        let first = Cursor { page: 1, index: 0 };
+        let last = Cursor { page: 2, index: 0 };
+        graphics.selection.pages.insert(1, page("A"));
+        graphics.selection.pages.insert(2, page("B"));
+        graphics.selection.range = Some((last, first));
+
+        assert!(!graphics.open_picker(point));
+        let span = graphics.selection.span(1);
+        graphics.displayed.as_mut().unwrap().slices[0].key.selection = span;
+        assert!(graphics.open_picker(point));
+        let picker = graphics.selection.picker;
+        let hit = crate::action_picker::option(picker).as_position();
+        assert!(graphics.quote_at(picker.as_position()).is_none());
+        assert!(graphics.quote_at(point).is_none());
+        assert_eq!(
+            graphics.quote_at(hit),
+            Some(("PDF pp. 1–2".into(), "A\nB".into()))
+        );
+
+        graphics.stop_following_selection();
+        assert!(graphics.quote_at(hit).is_none());
+        assert_eq!(graphics.selection.selected_text(), "A\nB");
     }
 
     #[test]

@@ -91,6 +91,18 @@ impl<'a> DraftRows<'a> {
         self.byte_in_row(visual_row, point.x.saturating_sub(content.x))
     }
 
+    // Caret clicks snap to the nearest boundary. A close button needs a painted cell.
+    pub(super) fn glyph_at(&self, input: Rect, padding: u16, point: Position) -> Option<usize> {
+        let content = input_block(padding).inner(input);
+        if !content.contains(point) {
+            return None;
+        }
+
+        let visual_row = self.first_visible + usize::from(point.y - content.y);
+        let byte = self.byte_in_row(visual_row, point.x - content.x)?;
+        (byte < self.rows[visual_row].end).then_some(byte)
+    }
+
     pub(in crate::assistant) fn vertical_target(
         &self,
         down: bool,
@@ -223,7 +235,7 @@ impl<'a> DraftRows<'a> {
         let mut spans = Vec::new();
         let mut start = row.start;
 
-        for paste in conversation.paste_ranges() {
+        for (paste, quote) in conversation.paste_ranges() {
             if paste.start >= row.end {
                 break;
             }
@@ -237,7 +249,12 @@ impl<'a> DraftRows<'a> {
             }
 
             let label = &self.text[start.max(paste.start)..row.end.min(paste.end)];
-            spans.push(Span::styled(label, Style::new().fg(theme::LAVENDER)));
+            let style = if quote {
+                Style::new().fg(theme::TEXT).bg(theme::SELECTION)
+            } else {
+                Style::new().fg(theme::LAVENDER)
+            };
+            spans.push(Span::styled(label, style));
             start = paste.end;
         }
 

@@ -9,7 +9,7 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use crate::action_picker::{self, Placement};
+use crate::action_picker;
 use crate::library::ReadingPosition;
 use crate::page_graphics::PdfViewport;
 use crate::paper::PaperId;
@@ -482,7 +482,10 @@ impl Workspace {
             if mouse.kind == MouseEventKind::Down(MouseButton::Left)
                 && let Some(menu) = menu
             {
-                let bounds = menu.bounds(screen);
+                let bounds =
+                    self.graphics
+                        .get_mut()
+                        .picker_bounds(screen, menu.anchor, Menu::LABEL);
                 if action_picker::option(bounds).contains(point) {
                     self.close_tab(menu.index);
                     return true;
@@ -568,15 +571,13 @@ impl Workspace {
 
     pub(super) fn draw_tab_menu(&self, frame: &mut Frame) {
         if let Some(menu) = &self.tabs.menu {
-            action_picker::draw(frame, menu.bounds(frame.area()), Menu::LABEL);
+            let mut graphics = self.graphics.borrow_mut();
+            let bounds = graphics.picker_bounds(frame.area(), menu.anchor, Menu::LABEL);
+            graphics.draw_picker(frame, bounds, Menu::LABEL);
         }
     }
 }
 
 impl Menu {
     const LABEL: &str = "Close";
-
-    fn bounds(&self, screen: Rect) -> Rect {
-        action_picker::position(screen, self.anchor, Self::LABEL, Placement::AtPointer)
-    }
 }
