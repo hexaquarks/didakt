@@ -443,6 +443,7 @@ impl Workspace {
                 self.focus_pane(Focus::Content);
                 self.dashboard.refresh();
                 self.refresh_projects();
+                self.reindex_project_papers();
             }
             None => self.restore_panes(PaneOrigin::saved_list()),
         }
