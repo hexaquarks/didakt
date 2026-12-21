@@ -175,7 +175,6 @@ impl Reader {
 
         self.state = match result {
             Ok((document, resume)) => {
-                self.opened_at = Some(time::OffsetDateTime::now_utc());
                 self.position = ReadingPosition {
                     page: resume.page.clamp(1, document.page_count()),
                     ..resume

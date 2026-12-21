@@ -381,6 +381,7 @@ impl Workspace {
         self.page_visit = None;
         self.park_reader();
         if self.reopen_tab(&reader, origin) {
+            self.record_reader_open();
             return;
         }
 
@@ -656,6 +657,31 @@ impl Workspace {
             .checkpoint_chat(id, self.assistant.finalized_turns(id));
     }
 
+    // Explicit opens count even when a loaded tab can be reused. Switching tabs does not.
+    fn record_reader_open(&mut self) {
+        let Some(reader) = self
+            .reader
+            .as_mut()
+            .filter(|reader| reader.document().is_some())
+        else {
+            return;
+        };
+
+        let opened_at = time::OffsetDateTime::now_utc();
+        reader.opened_at = Some(opened_at);
+        self.dashboard.queue_job(queue_worker::QueueJob::Opened(
+            reader.paper.id.clone(),
+            opened_at,
+        ));
+
+        if !matches!(self.reader_origin, Some(ReaderOrigin::Activity)) {
+            self.activity.recorder.record(activity::Event::paper(
+                activity::Action::Opened,
+                &reader.paper,
+            ));
+        }
+    }
+
     fn poll_reader(&mut self) -> bool {
         // Wait for the saved position before presenting the document.
         if self.dashboard.is_loading() {
@@ -677,19 +703,8 @@ impl Workspace {
         if let Some(outcome) = outcome {
             let resume = self.dashboard.position(&reader.paper.id);
             reader.finish_open(outcome, resume);
-            if let Some(ready_at) = reader.opened_at {
-                if !matches!(self.reader_origin, Some(ReaderOrigin::Activity)) {
-                    self.activity.recorder.record(activity::Event::paper(
-                        activity::Action::Opened,
-                        &reader.paper,
-                    ));
-                }
-                self.dashboard.queue_job(queue_worker::QueueJob::Opened(
-                    reader.paper.id.clone(),
-                    ready_at,
-                ));
-            }
             let focus_notes = reader.focus_notes_on_open;
+            self.record_reader_open();
             self.attach_notes();
 
             // In compact mode, following a citation should leave the PDF visible.

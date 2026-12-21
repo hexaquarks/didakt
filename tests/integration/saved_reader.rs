@@ -3164,6 +3164,25 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     let row = Rect::new(0, 0, screen.width, 1);
     let first = label_in(&workspace, screen, row, "First");
     assert!(first.x > 24);
+
+    // Button-only terminals have no hover change to trigger the dismissal redraw.
+    mouse(
+        &mut workspace,
+        screen,
+        first,
+        MouseEventKind::Down(MouseButton::Right),
+    );
+    assert!(render_at(&workspace, screen.width, screen.height).contains("Close"));
+
+    let outside = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column: screen.width / 2,
+        row: screen.bottom() - 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(outside, screen));
+    assert!(!render_at(&workspace, screen.width, screen.height).contains("Close"));
+
     mouse(&mut workspace, screen, first, MouseEventKind::Moved);
     assert_eq!(label_in(&workspace, screen, row, "First"), first);
     let close = label_in(&workspace, screen, row, "×");

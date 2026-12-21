@@ -43,6 +43,10 @@ pub(super) struct Parked {
 }
 
 impl Tabs {
+    pub(super) fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
     pub(super) fn restore_original(&mut self, mut original: Parked) {
         // The citation visit may have saved edits to this same paper.
         original.notes.detach();
@@ -238,14 +242,14 @@ const MAX_TAB_WIDTH: u16 = 24;
 const CLOSE_OFFSET: u16 = 2;
 const TAB_PADDING: u16 = 4; // One leading cell and space for the close button.
 
-fn tab_label(order: &[Tab], index: usize) -> String {
+fn tab_label(order: &[Tab], index: usize, overflow: bool) -> String {
     let title = &order[index].title;
     let duplicate = order
         .iter()
         .enumerate()
         .any(|(other, tab)| index != other && &tab.title == title);
 
-    if duplicate {
+    if overflow || duplicate {
         format!("{}  {title}", index + 1)
     } else {
         title.clone()
@@ -265,7 +269,7 @@ fn visible_tabs(
     let mut x = area.x;
 
     (first..first + count).map(move |index| {
-        let label = tab_label(order, index);
+        let label = tab_label(order, index, count < order.len());
         let title_width = Span::raw(label.as_str()).width().min(usize::from(limit));
         let width = (title_width as u16 + TAB_PADDING)
             .max(MIN_TAB_WIDTH)

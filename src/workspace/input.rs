@@ -735,10 +735,12 @@ impl Workspace {
 
         // Hit-test the status that was displayed before the mouse event clears the prefix.
         let prefix_was_armed = self.prefix.armed;
+        let menu_was_open = self.tabs.menu_open();
         let handled = self.handle_mouse_action(mouse, screen);
         self.prefix.cancel();
 
-        handled || hover_changed || prefix_was_armed
+        let menu_dismissed = menu_was_open && !self.tabs.menu_open();
+        handled || hover_changed || prefix_was_armed || menu_dismissed
     }
 
     fn update_mouse_hover(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
