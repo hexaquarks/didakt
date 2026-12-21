@@ -836,6 +836,40 @@ fn hovering_over_notebook_keeps_keyboard_focus_in_the_tree() {
 }
 
 #[test]
+fn pending_note_does_not_restore_a_removed_reader_bookmark() {
+    let profile = Profile::new();
+    let paper = profile.paper(1);
+    let library = Library::new(profile.library_dir());
+    library
+        .save(paper.clone(), ReadingPosition::default())
+        .unwrap();
+
+    let mut workspace = profile.workspace();
+    open(&mut workspace, paper.clone());
+    toggle_notes(&mut workspace);
+    assert!(workspace.handle_paste("Keep this draft".into()));
+
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Char('s'));
+    assert!(screen(&workspace).contains("Remove from Library?"));
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Enter);
+
+    wait_for(&mut workspace, |workspace| {
+        let frame = screen(workspace);
+        frame.contains("s  ") || frame.contains(" s  Save ")
+    });
+    assert!(workspace.flush_notes_before_quitting());
+    drop(workspace);
+
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(1)).unwrap(),
+        "Keep this draft"
+    );
+    assert!(library.load().unwrap().position(&paper.id).is_none());
+}
+
+#[test]
 fn reader_notes_retry_reloads_a_previously_unreadable_draft() {
     let profile = Profile::new();
     let path = profile.notes_path(1);

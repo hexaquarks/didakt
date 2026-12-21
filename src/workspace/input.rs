@@ -1320,7 +1320,12 @@ impl Workspace {
                     ConfirmedAction::Quit => {
                         self.quit_confirmed = self.flush_notes_before_quitting();
                     }
-                    ConfirmedAction::Remove(id, expected) => self.dashboard.remove(id, expected),
+                    ConfirmedAction::Remove(id, expected) => {
+                        // A pending note autosave would otherwise add the paper back.
+                        if self.reader.is_none() || self.flush_notes_before_leaving() {
+                            self.dashboard.remove(id, expected);
+                        }
+                    }
                 }
             }
             None => {}
