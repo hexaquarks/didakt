@@ -72,6 +72,20 @@ struct PaneOrigin {
 }
 
 impl ReaderOrigin {
+    // A parked tab can return to its list repeatedly. Browse and notebook visits
+    // instead hand their suspended state back to the caller on the first return.
+    fn list_return(&self) -> Option<Self> {
+        match self {
+            Self::Activity => Some(Self::Activity),
+            Self::AllNotes => Some(Self::AllNotes),
+            Self::Saved(origin) => Some(Self::Saved(origin.clone())),
+            Self::ReadingQueue(id) => Some(Self::ReadingQueue(id.clone())),
+            Self::Inbox => Some(Self::Inbox),
+            Self::ProjectPapers(id) => Some(Self::ProjectPapers(*id)),
+            Self::Browse(_) | Self::ProjectNotebook(_) => None,
+        }
+    }
+
     pub(super) fn notebook_source(&self) -> Option<&NotebookSourceOrigin> {
         match self {
             Self::ProjectNotebook(origin) => Some(origin),
@@ -365,6 +379,7 @@ impl Workspace {
     pub(super) fn leave_reader(&mut self, keep_reader: bool) {
         let origin = self.reader_origin.take();
         if !keep_reader {
+            self.reader_origin = origin.as_ref().and_then(ReaderOrigin::list_return);
             self.notes.detach();
             self.reset_reader();
         }

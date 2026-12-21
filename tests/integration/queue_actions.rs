@@ -307,6 +307,34 @@ fn open_browse_result(workspace: &mut Workspace, paper: &Paper) {
 }
 
 #[test]
+fn resumed_tab_returns_to_the_selected_queue_row_on_back_and_close() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, _, second) = queued_editions(profile.path());
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Enter);
+    let queue = wait(&mut workspace, &second.title);
+    click(&mut workspace, &queue, &second.title);
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, "Continue reading");
+
+    prefix(&mut workspace, ']');
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, "Continue reading");
+
+    prefix(&mut workspace, '[');
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    prefix(&mut workspace, 'w');
+    wait(&mut workspace, "Continue reading");
+
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+}
+
+#[test]
 fn browse_reuses_an_unrelated_tab_and_returns_to_the_interrupted_reader() {
     let profile = tempfile::tempdir().unwrap();
     let (mut workspace, first, second) = queued_editions(profile.path());
