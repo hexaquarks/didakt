@@ -71,6 +71,7 @@ pub(super) struct Selection {
     copied_until: Option<Instant>,
     copy: Option<std::thread::JoinHandle<bool>>,
     queued_copies: VecDeque<String>,
+    writes_before_pdf: usize,
     visible_pages: VecDeque<(usize, Region)>,
     actions: VecDeque<SelectionAction>,
     follow_keyboard: bool,
@@ -294,18 +295,9 @@ impl Selection {
 
         if let Some(job) = self.copy.take_if(|job| job.is_finished()) {
             let copied = job.join().unwrap_or(false);
-            if let Some(text) = self.queued_copies.pop_front() {
-                self.start_copy(text);
-                changed = true;
-            } else if self.message == Some(COPYING) {
-                if copied {
-                    self.message = None;
-                    self.copied_until = Some(Instant::now() + COPY_FEEDBACK_DURATION);
-                } else {
-                    self.message = Some("Copy failed");
-                }
-                changed = true;
-            }
+            self.record_copy_result(copied);
+            self.start_next_copy();
+            changed = true;
         }
 
         let Some(job) = &self.job else {
@@ -362,16 +354,48 @@ impl Selection {
             return;
         }
 
+        // Only the last PDF request updates reader feedback. Chat writes
+        // share the same clipboard but can finish before or after that job.
+        self.writes_before_pdf = self.queued_copies.len() + usize::from(self.copy.is_some());
         self.message = Some(COPYING);
         self.queue_copy(text);
     }
 
-    fn queue_copy(&mut self, text: String) {
-        if self.copy.is_some() {
-            // A slow desktop helper must finish before the latest write starts.
-            self.queued_copies.push_back(text);
+    fn record_copy_result(&mut self, copied: bool) {
+        if self.message != Some(COPYING) {
+            return;
+        }
+        if self.writes_before_pdf > 0 {
+            self.writes_before_pdf -= 1;
+            return;
+        }
+
+        if copied {
+            self.message = None;
+            self.copied_until = Some(Instant::now() + COPY_FEEDBACK_DURATION);
         } else {
-            self.start_copy(text);
+            self.message = Some("Copy failed");
+        }
+    }
+
+    fn queue_copy(&mut self, text: String) {
+        self.queued_copies.push_back(text);
+        self.start_next_copy();
+    }
+
+    fn start_next_copy(&mut self) {
+        while self.copy.is_none() {
+            let Some(text) = self.queued_copies.pop_front() else {
+                return;
+            };
+
+            self.copy = std::thread::Builder::new()
+                .name("clipboard".into())
+                .spawn(move || super::clipboard::write(&text).is_ok())
+                .ok();
+            if self.copy.is_none() {
+                self.record_copy_result(false);
+            }
         }
     }
 
@@ -383,16 +407,6 @@ impl Selection {
 
         for text in self.queued_copies.drain(..) {
             let _ = super::clipboard::write(&text);
-        }
-    }
-
-    fn start_copy(&mut self, text: String) {
-        self.copy = std::thread::Builder::new()
-            .name("pdf-copy".into())
-            .spawn(move || super::clipboard::write(&text).is_ok())
-            .ok();
-        if self.copy.is_none() && self.message == Some(COPYING) {
-            self.message = Some("Copy failed");
         }
     }
 }
@@ -991,6 +1005,26 @@ mod tests {
         graphics.copy_selection();
         graphics.shutdown(&mut std::io::sink()).unwrap();
         assert_eq!(fs::read_to_string(&paste).unwrap(), "α");
+
+        // Only the PDF result belongs in the reader, even when a chat
+        // write succeeds after a failed PDF copy or vice versa.
+        for (accepted, pdf_success) in [("chat", false), ("α", true)] {
+            let script = format!("#!/bin/sh\n[ \"$(/bin/cat)\" = \"{accepted}\" ]\n");
+            fs::write(&helper, script).unwrap();
+
+            let mut reader = keyboard_reader(2, ReadingPosition::default());
+            reader.selection.pages.insert(1, page("α"));
+            reader.extend_selection(KeyCode::Right, ReadingPosition::default());
+            reader.copy_selection();
+            reader.copy_chat_text("chat".into());
+            wait_for_clipboard(&mut reader);
+
+            assert_eq!(reader.show_copy_confirmation(), pdf_success);
+            assert_eq!(
+                reader.selection.message,
+                (!pdf_success).then_some("Copy failed")
+            );
+        }
 
         // Record every write, including those queued before the worker polls.
         fs::write(

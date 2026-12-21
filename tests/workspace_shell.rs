@@ -1471,6 +1471,35 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
 }
 
 #[test]
+fn interrupted_chat_selection_never_submits_or_clears_a_pasted_draft() {
+    let copy = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    for confirm in [copy, KeyEvent::from(KeyCode::Enter)] {
+        let profile = tempfile::tempdir().unwrap();
+        let mut workspace = offline_workspace(profile.path());
+        draw(&workspace, COLUMNS, ROWS);
+        prefix(&mut workspace, 'c');
+        assert!(workspace.handle_paste("λ".repeat(1001)));
+        draw(&workspace, COLUMNS, ROWS);
+
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+        let selected = draw(&workspace, COLUMNS, ROWS);
+        let start = label_location(&selected, "[Pasted");
+        assert_eq!(selected[start].bg, theme::FOCUS);
+
+        let resized = draw(&workspace, COMPACT_COLUMNS, ROWS);
+        let start = label_location(&resized, "[Pasted");
+        assert_ne!(resized[start].bg, theme::FOCUS);
+
+        let _ = workspace.handle_key(confirm);
+        let after = draw(&workspace, COMPACT_COLUMNS, ROWS);
+        assert_eq!(text(&after), text(&resized));
+        assert!(text(&after).contains("[Pasted Content 1001 chars]"));
+        assert!(!workspace.assistant_reply_pending());
+    }
+}
+
+#[test]
 fn quit_warns_before_discarding_a_chat_draft() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());

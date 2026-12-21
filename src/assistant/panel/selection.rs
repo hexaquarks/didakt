@@ -198,6 +198,7 @@ impl Selection {
 pub(in crate::assistant) struct ChatSelection {
     visible: VisibleText,
     active: Option<Selection>,
+    interrupted: bool,
 }
 
 impl ChatSelection {
@@ -217,6 +218,9 @@ impl ChatSelection {
         if previous.cells.get(range.clone()) != self.visible.cells.get(range.clone())
             || previous.selected_text(selection) != self.visible.selected_text(selection)
         {
+            // A resize can precede the user's confirmation key. Never turn
+            // that key into a draft submission or a destructive clear.
+            self.interrupted = matches!(selection.mode, Mode::Keyboard | Mode::Complete);
             self.active = None;
             return;
         }
@@ -258,7 +262,9 @@ pub(crate) enum SelectionAction {
 
 impl Assistant {
     pub(crate) fn clear_chat_selection(&mut self) {
-        self.selection.get_mut().active = None;
+        let state = self.selection.get_mut();
+        state.active = None;
+        state.interrupted = false;
     }
 
     pub(crate) fn press_chat_text(&mut self, point: Position) {
@@ -312,6 +318,27 @@ impl Assistant {
 
     /// Ctrl+S enters selection without taking Shift+Left/Right from the level picker.
     pub(crate) fn chat_selection_key(&mut self, key: KeyEvent) -> SelectionAction {
+        let state = self.selection.get_mut();
+        if state.interrupted {
+            match (key.code, key.modifiers) {
+                (
+                    KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Home
+                    | KeyCode::End,
+                    KeyModifiers::SHIFT,
+                ) => return SelectionAction::Handled,
+                (KeyCode::Enter | KeyCode::Esc, KeyModifiers::NONE)
+                | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+                    state.interrupted = false;
+                    return SelectionAction::Handled;
+                }
+                _ => state.interrupted = false,
+            }
+        }
+
         if key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL {
             self.clear_citation_focus();
             let state = self.selection.get_mut();
