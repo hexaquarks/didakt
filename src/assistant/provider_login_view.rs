@@ -216,6 +216,9 @@ impl ProviderDialog {
 
         let title = match self.step {
             Step::ChooseProvider => " Choose a provider ",
+            Step::ChooseMethod if self.provider == super::Provider::DeepSeek => {
+                " DeepSeek receives paper excerpts and chat "
+            }
             Step::ChooseMethod => " Choose a sign-in method ",
             Step::EnterKey => " Enter an API key ",
             Step::ChooseModel | Step::LoadingModels => " Choose a model ",

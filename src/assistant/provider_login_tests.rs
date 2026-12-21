@@ -24,6 +24,9 @@ use crate::paper::PaperId;
 
 use super::Assistant;
 
+#[path = "provider_login_deepseek_tests.rs"]
+mod deepseek;
+
 const DEADLINE: Duration = Duration::from_secs(5);
 const GEMINI_KEY: &str = "gemini-fixture-key";
 const GEMINI_MODEL: &str = "gemini-4-neon";
@@ -1025,6 +1028,7 @@ fn local(path: &std::path::Path, base: &str, store: &Arc<MemoryStore>) -> Assist
     assistant.providers.backends.store = store.clone();
     assistant.providers.backends.environment = |variable| match variable {
         "ANTHROPIC_API_KEY" => Some(ANTHROPIC_KEY.into()),
+        "DEEPSEEK_API_KEY" => Some(deepseek::KEY.into()),
         "GEMINI_API_KEY" => Some(GEMINI_KEY.into()),
         "OPENAI_API_KEY" => Some(OPENAI_KEY.into()),
         _ => None,

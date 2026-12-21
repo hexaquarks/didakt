@@ -23,6 +23,7 @@ pub enum Provider {
     Anthropic,
     Ollama,
     Gemini,
+    DeepSeek,
     Disconnected,
 }
 
@@ -33,6 +34,7 @@ impl Provider {
             Self::OpenAi => "OpenAI API",
             Self::Anthropic => "Anthropic API",
             Self::Gemini => "Gemini API",
+            Self::DeepSeek => "DeepSeek API",
             Self::Ollama => "Ollama (local)",
             Self::Disconnected => "Not connected",
         }
@@ -42,6 +44,7 @@ impl Provider {
         match self {
             Self::OpenAi => Some("OPENAI_API_KEY"),
             Self::Gemini => Some("GEMINI_API_KEY"),
+            Self::DeepSeek => Some("DEEPSEEK_API_KEY"),
             Self::Anthropic => Some("ANTHROPIC_API_KEY"),
             _ => None,
         }

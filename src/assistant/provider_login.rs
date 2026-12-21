@@ -31,6 +31,7 @@ const PROVIDERS: &[(Provider, &str)] = &[
     (Provider::Anthropic, "Anthropic / Claude"),
     (Provider::Ollama, "Ollama (local)"),
     (Provider::Gemini, "Google / Gemini"),
+    (Provider::DeepSeek, "DeepSeek API"),
 ];
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -63,6 +64,9 @@ impl Method {
             }
             Self::Environment if provider == Provider::Gemini => {
                 "Use GEMINI_API_KEY from the environment"
+            }
+            Self::Environment if provider == Provider::DeepSeek => {
+                "Use DEEPSEEK_API_KEY from the environment"
             }
             Self::Environment => "Use ANTHROPIC_API_KEY from the environment",
         }

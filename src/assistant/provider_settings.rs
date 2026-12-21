@@ -52,7 +52,7 @@ impl ProviderBackends {
                     .request(prompt, Some(&progress), admit_request)
                     .await
             }
-            Provider::OpenAi | Provider::Anthropic | Provider::Gemini => {
+            Provider::OpenAi | Provider::Anthropic | Provider::Gemini | Provider::DeepSeek => {
                 let key = self.request_key(&profile, path).await?;
 
                 self.api
