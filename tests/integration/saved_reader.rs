@@ -982,6 +982,28 @@ fn applied_search_keeps_the_empty_message_and_clear_action_in_a_short_pane() {
 }
 
 #[test]
+fn applied_search_keeps_the_query_and_count_when_its_prefix_no_longer_fits() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Atlas", "Binary stars"]);
+
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("q".into()));
+    press(&mut workspace, KeyCode::Enter);
+
+    // On a short screen the count shares the search row as its prefix loses space.
+    for (width, expected_summary) in [(23, "Search  q"), (21, "q")] {
+        let filtered = render_at(&workspace, width, 8);
+        let summary = filtered
+            .lines()
+            .find_map(|line| line.split_once("0 of 2"))
+            .map(|(summary, _)| summary.trim_matches(['"', '│', ' ']))
+            .unwrap_or_else(|| panic!("Missing filtered count at {width} columns:\n{filtered}"));
+
+        assert_eq!(summary, expected_summary, "{width} columns:\n{filtered}");
+    }
+}
+
+#[test]
 fn filtered_empty_library_shows_the_unreadable_warning_and_one_retry() {
     for (width, height) in [(160, 44), (55, 13), (36, 7)] {
         let profile = TestProfile::new();
