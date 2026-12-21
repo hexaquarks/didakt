@@ -233,15 +233,16 @@ def stream_in_terminal(binary, directory, capture_directory):
         ):
             type_text(question)
             press("Enter")
-            expect(f"> {question}", CITATION, absent=(WAITING, WRITING, CONTEXT))
+            # A draft now has the same chevron as a sent question. Wait for the cleared field too.
+            expect(f"› {question}", CITATION, "Type a question", absent=(WAITING, WRITING, CONTEXT))
 
         release.unlink()
         type_text(NAVIGATION_QUESTION)
         press("Enter")
-        expect(NAVIGATION_QUESTION, PARTIAL, WRITING, absent=(f"> {QUESTION}",))
+        expect(NAVIGATION_QUESTION, PARTIAL, WRITING, absent=(f"› {QUESTION}",))
         # Two viewport heights reach the first turn even with blank lines between turns.
         press(*(["Up"] * (2 * TERMINAL_ROWS)))
-        expect(f"> {QUESTION}", WRITING, absent=(NAVIGATION_QUESTION,))
+        expect(f"› {QUESTION}", WRITING, absent=(NAVIGATION_QUESTION,))
         capture("pending-history")
 
         press("C-x", "p", "PageDown")

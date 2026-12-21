@@ -132,10 +132,19 @@ def exercise(binary, directory, capture_directory):
         capture("before-enter")
 
         press("C-x", "?")
-        expect("Keybindings", before_enter=True)
-        assert not bracketed_paste_enabled()
+        expect("Keybindings", "Ctrl-x H/J/K/L", before_enter=True)
+
+        # Help brackets clipboard input so pasted keys cannot trigger shortcuts.
+        assert bracketed_paste_enabled()
+        tmux("set-buffer", "ignored clipboard")
+        tmux("paste-buffer", "-pt", "paste")
         press("Escape")
-        expect(edited_prefix + first_line, last_line, before_enter=True)
+        expect(
+            edited_prefix + first_line,
+            last_line,
+            absent=("Ctrl-x H/J/K/L", "ignored clipboard"),
+            before_enter=True,
+        )
         assert bracketed_paste_enabled()
 
         assert not (directory / "thread").exists()
@@ -176,4 +185,4 @@ if __name__ == "__main__":
     print("Both pasted Unicode lines remained editable, with no request before explicit Enter.")
     print("The mock App Server and saved transcript both contain the exact question.")
     print("A buffered fixture key was discarded when its masked dialog closed.")
-    print("Bracketed paste cleared under Help and on exit.")
+    print("Help ignored pasted keys and bracketed paste cleared on exit.")

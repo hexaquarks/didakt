@@ -8,7 +8,6 @@ use tokio::sync::oneshot;
 
 use crate::paper::PaperId;
 
-use super::prompt::MAX_QUESTION_BYTES;
 use super::{
     Answer, AnswerFuture, AnswerProgress, Assistant, AssistantError, AssistantPrompt,
     AssistantTransport, PaperEvidence, Passage, Provider, ReplyUpdate,
@@ -80,18 +79,257 @@ fn pasted_question_preserves_whitespace_and_normalizes_terminal_line_breaks() {
 }
 
 #[test]
-fn rejecting_an_oversized_paste_leaves_the_chat_draft_and_caret_intact() {
-    let (mut assistant, _) = fake_assistant();
+fn ctrl_j_inserts_a_line_between_a_literal_label_and_a_colored_paste() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, requests) = fake_assistant();
     let id = version(1);
+    let pages = ["Measurements".to_owned()];
+    let paper = evidence(&id, &pages, 1);
     assistant.select_paper(Some(&id));
 
-    let draft = "λ";
-    assistant.paste_into_draft(draft);
-    assistant.paste_into_draft(&"x".repeat(MAX_QUESTION_BYTES));
+    let literal = "[Pasted Content 1383 chars]";
+    let paste = "λ".repeat(1383);
+    assistant.paste_into_draft(literal);
+    assistant.paste_into_draft(&paste);
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('j'),
+        KeyModifiers::CONTROL,
+    );
+    assert_eq!(
+        assistant.conversation().unwrap().draft,
+        format!("{literal}\n{literal}")
+    );
 
-    let conversation = assistant.conversation().unwrap();
-    assert_eq!(conversation.draft, draft);
-    assert_eq!(conversation.caret, draft.len());
+    for width in [22, 60] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 18)).unwrap();
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+
+        let cells = terminal.backend().buffer().content();
+        let colored: String = cells
+            .iter()
+            .filter(|cell| cell.fg == crate::theme::LAVENDER)
+            .inspect(|cell| assert_eq!(cell.bg, crate::theme::ELEVATED))
+            .map(|cell| cell.symbol())
+            .collect();
+        assert_eq!(colored, literal);
+    }
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], format!("{literal}\n{paste}"));
+}
+
+#[test]
+fn scrolling_the_draft_leaves_the_caret_in_place_until_editing_resumes() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, _requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Measurements".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+
+    let text = format!("start\n{}end", "detail\n".repeat(30));
+    assistant.paste_into_draft(&text);
+    let mut terminal = Terminal::new(TestBackend::new(52, 17)).unwrap();
+    let mut draw = |assistant: &Assistant| {
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+        terminal.backend().to_string()
+    };
+
+    let bottom = draw(&assistant);
+    assert!(bottom.contains("end"));
+    assert!(bottom.contains('▐'));
+
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: 12,
+        row: 8,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(!assistant.handle_draft_scroll(MouseEvent { row: 0, ..wheel }));
+    for _ in 0..30 {
+        assert!(assistant.handle_draft_scroll(wheel));
+    }
+
+    let top = draw(&assistant);
+    assert!(top.contains("start"));
+    assert!(!top.contains("end"));
+    assert_eq!(assistant.conversation().unwrap().caret, text.len());
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('!'),
+        KeyModifiers::NONE,
+    );
+    assert!(draw(&assistant).contains("end!"));
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    );
+    assert!(!draw(&assistant).contains('▐'));
+    assert!(!assistant.handle_draft_scroll(wheel));
+}
+
+#[test]
+fn long_draft_expands_only_surviving_pastes_and_keeps_literal_markers() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["A telescope detected photons.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+
+    let inline = "🌞".repeat(1_000);
+    assistant.paste_into_draft(&inline);
+    assert_eq!(assistant.conversation().unwrap().draft, inline);
+
+    let marker = "[Pasted Content 1001 chars]";
+    let first = format!("{}\n", "e\u{301}".repeat(500));
+    let second = format!("{}β", "界\n".repeat(500));
+    assistant.paste_into_draft(&first);
+    assistant.paste_into_draft(&second);
+    assert_eq!(
+        assistant.conversation().unwrap().draft,
+        format!("{inline}{marker}{marker} #2")
+    );
+
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+    for character in marker.chars() {
+        key(
+            &mut assistant,
+            paper,
+            KeyCode::Char(character),
+            KeyModifiers::NONE,
+        );
+    }
+    assistant.paste_into_draft(&first);
+    key(&mut assistant, paper, KeyCode::Right, KeyModifiers::NONE);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('?'),
+        KeyModifiers::NONE,
+    );
+
+    let expected = format!("{inline}{marker}{first}{second}?");
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], expected);
+
+    key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
+    assistant.select_paper(Some(&version(2)));
+    assert!(assistant.conversation().unwrap().draft.is_empty());
+    assistant.select_paper(Some(&id));
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let retried = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(retried.input["question"], expected);
+
+    key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    );
+    assistant.paste_into_draft(marker);
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let literal = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(literal.input["question"], marker);
+}
+
+#[test]
+fn long_typed_text_and_combining_marks_are_separate_from_atomic_pastes() {
+    let (mut assistant, _) = fake_assistant();
+    let id = version(1);
+    let pages = ["Evidence".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    let typed = "界".repeat(1_001);
+
+    for character in typed.chars() {
+        key(
+            &mut assistant,
+            paper,
+            KeyCode::Char(character),
+            KeyModifiers::NONE,
+        );
+    }
+    assert_eq!(assistant.conversation().unwrap().draft, typed);
+
+    assistant.paste_into_draft(&typed);
+    assistant.paste_into_draft("\u{301}");
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+    assert!(
+        assistant
+            .conversation()
+            .unwrap()
+            .draft
+            .ends_with("[Pasted Content 1001 chars]")
+    );
+
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    key(&mut assistant, paper, KeyCode::Delete, KeyModifiers::NONE);
+    assert_eq!(assistant.conversation().unwrap().draft, typed);
+}
+
+#[test]
+fn long_draft_over_budget_can_be_edited_and_sent_again() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Evidence".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+
+    assistant.paste_into_draft("Keep this");
+    assistant.paste_into_draft(&"界".repeat(30_000));
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(!assistant.is_pending());
+    assert!(requests.try_recv().is_err());
+    assert!(
+        assistant
+            .notice()
+            .unwrap()
+            .to_string()
+            .contains("context limit")
+    );
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], "Keep this");
 }
 
 #[test]
@@ -182,6 +420,56 @@ fn a_pending_delta_renders_before_completion_and_disappears_on_switch() {
 }
 
 #[test]
+fn long_questions_show_the_start_of_the_stream_and_the_completed_answer() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    for (width, height) in [(56, 15), (46, 28)] {
+        let (mut assistant, requests) = fake_assistant();
+        let id = version(1);
+        let pages = ["A telescope detected photons.".to_owned()];
+        let paper = evidence(&id, &pages, 1);
+        assistant.select_paper(Some(&id));
+
+        let question = format!(
+            "{}What did they detect?",
+            "Observation Δ café 水\n".repeat(70)
+        );
+        assistant.paste_into_draft(&question);
+        key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+        let held = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut draw = |assistant: &Assistant| {
+            terminal
+                .draw(|frame| {
+                    assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+                })
+                .unwrap();
+            terminal.backend().to_string()
+        };
+        assert!(draw(&assistant).contains("Waiting"));
+
+        let answer = format!("Ten photons.\n\n{}", "Detail.\n\n".repeat(30));
+        let raw = serde_json::json!({
+            "passages": [{"text": &answer, "pages": [1]}],
+            "evidence_limit": ""
+        });
+        held.progress.unwrap().push(&raw.to_string()).unwrap();
+        assert!(assistant.poll());
+        let streaming = draw(&assistant);
+
+        held.reply.send(Ok(supported(&answer, 1))).unwrap();
+        finish(&mut assistant);
+        let complete = draw(&assistant);
+
+        for screen in [complete, streaming] {
+            assert!(screen.contains("Ten photons."), "{screen}");
+            assert!(screen.contains("What did they detect?"), "{screen}");
+        }
+    }
+}
+
+#[test]
 fn finalizing_a_stream_preserves_the_readers_scroll_position() {
     use ratatui::{Terminal, backend::TestBackend, style::Color};
 
@@ -204,20 +492,25 @@ fn finalizing_a_stream_preserves_the_readers_scroll_position() {
         serde_json::json!({"passages": [{"text": &answer, "pages": [1]}], "evidence_limit": ""});
     held.progress.unwrap().push(&raw.to_string()).unwrap();
     assert!(assistant.poll());
-    terminal
-        .draw(|frame| {
-            assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
-        })
-        .unwrap();
+
+    let mut draw = |assistant: &Assistant| {
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+    };
+    draw(&assistant);
 
     for _ in 0..3 {
         key(&mut assistant, paper, KeyCode::Down, KeyModifiers::NONE);
     }
     let offset = assistant.conversation().unwrap().scroll.get();
-    assert_eq!(offset, Some(3));
+    assert_eq!(offset, 3);
 
     held.reply.send(Ok(supported(&answer, 1))).unwrap();
     finish(&mut assistant);
+    draw(&assistant);
 
     assert_eq!(assistant.conversation().unwrap().scroll.get(), offset);
 }
@@ -710,6 +1003,81 @@ fn transcript_reaches_the_composer_without_coaching_rows() {
 }
 
 #[test]
+fn sent_questions_and_the_composer_share_an_aligned_accent_chevron() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["A telescope detected photons.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('Q'),
+        KeyModifiers::SHIFT,
+    );
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    request
+        .reply
+        .send(Ok(supported("Ten photons.", 1)))
+        .unwrap();
+    finish(&mut assistant);
+    assistant.paste_into_draft("Draft");
+
+    for (width, height) in [(22, 12), (68, 24)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let markers: Vec<_> = buffer
+            .content
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.symbol() == "›")
+            .collect();
+        assert_eq!(markers.len(), 2);
+
+        let columns = usize::from(width);
+        assert_eq!(markers[0].0 % columns, markers[1].0 % columns);
+        for ((index, cell), initial) in markers.into_iter().zip(["Q", "D"]) {
+            assert_eq!(cell.fg, crate::theme::FOCUS);
+            assert_eq!(buffer.content[index + 1].symbol(), " ");
+            assert_eq!(buffer.content[index + 2].symbol(), initial);
+        }
+    }
+}
+
+#[test]
+fn long_draft_moves_by_wrapped_rows_and_keeps_its_column_across_short_lines() {
+    let (mut assistant, _) = fake_assistant();
+    let id = version(1);
+    let pages = ["A telescope detected photons.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("abcdefghi\nx\n123");
+
+    let width = &assistant.conversation().unwrap().draft_width;
+    width.set(5);
+    for expected in ["abcdefghi\nx", "abcdefgh", "abc"] {
+        key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
+        assert_eq!(assistant.conversation().unwrap().caret, expected.len());
+    }
+
+    assistant.conversation().unwrap().draft_width.set(9);
+    key(&mut assistant, paper, KeyCode::Down, KeyModifiers::NONE);
+    assert_eq!(
+        assistant.conversation().unwrap().caret,
+        "abcdefghi\nx".len()
+    );
+}
+
+#[test]
 fn prompt_padding_and_trailing_cells_use_texos_prompt_background() {
     use ratatui::{Terminal, backend::TestBackend, style::Color};
 
@@ -743,7 +1111,7 @@ fn prompt_padding_and_trailing_cells_use_texos_prompt_background() {
     let prompt_cell = buffer
         .content
         .iter()
-        .position(|cell| cell.symbol() == ">")
+        .position(|cell| cell.symbol() == "›")
         .unwrap();
     let prompt_row = prompt_cell / usize::from(buffer.area.width);
     let final_column = buffer.area.right() - crate::theme::PANEL_PADDING - 1;
@@ -899,8 +1267,7 @@ fn a_submitted_question_appears_in_history_and_cancel_restores_the_draft() {
         .unwrap();
 
     let pending = terminal.backend().to_string();
-    assert!(pending.contains("> q"));
-    assert!(!pending.contains("› q"));
+    assert_eq!(pending.matches("› q").count(), 1);
     assert!(pending.contains("Waiting for Codex 0s  1 excerpt"));
 
     let activity = assistant.pending_reply().unwrap();

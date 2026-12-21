@@ -17,7 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::markdown::{self, wrap_text};
 use crate::theme;
 
-use self::composer::DraftRows;
+pub(super) use self::composer::DraftRows;
 use super::citations::{self, Link};
 use super::prompt::{ExplanationLevel, Turn};
 use super::provider::has_inline_pdf_citation;
@@ -27,14 +27,15 @@ use super::{Assistant, Provider};
 const CONTINUATION: &str = "   ";
 const MIN_COMPOSER_ROWS: u16 = 1;
 const HEADING_AND_STATUS_ROWS: u16 = 2;
-const MAX_COMPOSER_ROWS: u16 = 6;
 const INPUT_VERTICAL_PADDING: u16 = 1;
-const MIN_DRAFT_ROWS_BEFORE_HEADER_GAP: u16 = 3;
+const MIN_SPARE_ROWS_FOR_HEADER_GAP: u16 = 11;
 const MIN_PADDED_COMPOSER_WIDTH: u16 = 38;
-const MIN_HISTORY_ROWS: u16 = 6;
+const HISTORY_ROWS_BEFORE_PADDING: u16 = 6;
+const MIN_HISTORY_ROWS: u16 = 1;
 const CHAT_TAB_SPACES: &str = "    ";
 // Reserve a separator, an answer heading, its blank line, and the first body row.
-const PENDING_REPLY_ROWS: usize = 4;
+const REPLY_PREVIEW_ROWS: usize = 4;
+const SEPARATOR_AND_FIRST_LINE: usize = 2;
 const EVIDENCE_LIMIT_HEADING: &str = "Evidence limit";
 const THINKING_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -104,6 +105,7 @@ impl Assistant {
             frame,
             layout.input,
             layout.padding,
+            conversation,
             focused && !self.is_pending() && !self.citations.borrow().has_focus(),
         );
         draw_chat_status(
@@ -135,7 +137,7 @@ impl Assistant {
 
         let layout = ChatLayout::new(inner, feedback_height, conversation, false);
         if let Some(byte) = layout.draft.byte_at(layout.input, layout.padding, point) {
-            conversation.caret = byte;
+            conversation.snap_caret(byte);
         }
     }
 
@@ -207,22 +209,33 @@ impl<'a> ChatLayout<'a> {
         let heading_height = u16::from(heading_fits(inner, feedback_height));
         let status_height = u16::from(remaining > 0);
         let spare_rows = remaining.saturating_sub(heading_height + status_height);
-        let padded = inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows > MIN_HISTORY_ROWS;
+        let padded =
+            inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows > HISTORY_ROWS_BEFORE_PADDING;
 
-        let padding = if padded && spare_rows >= MIN_HISTORY_ROWS + INPUT_VERTICAL_PADDING * 2 {
-            INPUT_VERTICAL_PADDING
-        } else {
-            0
-        };
+        let padding =
+            if padded && spare_rows >= HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2 {
+                INPUT_VERTICAL_PADDING
+            } else {
+                0
+            };
 
         // Give wrapped questions room before adding a blank line under the chat tabs.
         let extra_rows = spare_rows.saturating_sub(MIN_HISTORY_ROWS + padding * 2);
         let draft_rows = MIN_COMPOSER_ROWS + extra_rows;
-        let header_gap = u16::from(padded && draft_rows > MIN_DRAFT_ROWS_BEFORE_HEADER_GAP);
-        let capacity = (draft_rows - header_gap).min(MAX_COMPOSER_ROWS);
+        let header_gap = u16::from(padded && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP);
+        let capacity = draft_rows - header_gap;
 
         let width = composer::input_block(padding).inner(inner).width;
-        let draft = DraftRows::new(&conversation.draft, conversation.caret, width);
+        let mut draft = DraftRows::new(&conversation.draft, conversation.caret, width);
+
+        // In a padded composer the scrollbar already has a column of its own.
+        let needs_track = padding == 0 && width > 1 && draft.height() > usize::from(capacity);
+        let width = width - u16::from(needs_track);
+        if needs_track {
+            draft = DraftRows::new(&conversation.draft, conversation.caret, width);
+        }
+        conversation.draft_width.set(width);
+
         let composer_rows = if question_pending {
             MIN_COMPOSER_ROWS
         } else {
@@ -246,7 +259,7 @@ impl<'a> ChatLayout<'a> {
         };
 
         let content = composer::input_block(padding).inner(input);
-        draft.fit_viewport(content.height, &conversation.draft_top_row);
+        draft.fit_viewport(content.height, &conversation.draft_scroll.borrow());
 
         Self {
             history,
@@ -254,7 +267,7 @@ impl<'a> ChatLayout<'a> {
             input,
             status,
             padding,
-            compact: !padded,
+            compact: padding == 0,
             draft,
         }
     }
@@ -344,23 +357,21 @@ fn draw_transcript(
         .saturating_sub(CONTINUATION.len() + 1)
         .max(1);
     let mut rows = Vec::new();
-    let mut default_offset = 0;
+    let mut question_start = 0;
+    let mut question_end = 0;
 
     for turn in turns {
-        default_offset = rows.len();
+        question_start = rows.len();
         rows.extend(prompt_rows(&turn.question, width, compact));
+        question_end = rows.len();
         append_reply_rows(&mut rows, &mut links, Reply::Complete(turn), width);
         rows.push(Line::default());
     }
 
     let height = usize::from(area.height);
     if let Some((question, partial_answer)) = pending {
-        let question_start = rows.len();
         rows.extend(prompt_rows(question, width, compact));
-
-        // Keep as much previous history visible as will fit above the first reply lines.
-        let reserved_end = rows.len() + PENDING_REPLY_ROWS;
-        default_offset = reserved_end.saturating_sub(height).min(question_start);
+        question_end = rows.len();
 
         if let Some(source) = partial_answer {
             append_reply_rows(&mut rows, &mut links, Reply::Partial(source), width);
@@ -369,25 +380,37 @@ fn draw_transcript(
         rows.pop();
     }
 
-    // Open each new turn at its beginning so long replies can be read in order.
+    // Keep the question's tail above the first answer lines. Reserve the same
+    // space while waiting so the first streamed text appears without a jump.
+    let question_tail = 1 + usize::from(!compact); // Include the bottom padding.
+    let mut preview_rows = height.saturating_sub(question_tail).min(REPLY_PREVIEW_ROWS);
+    if rows.len() > question_end {
+        preview_rows = preview_rows.max(SEPARATOR_AND_FIRST_LINE);
+    }
+
+    let preview_start = (question_end + preview_rows).saturating_sub(height);
+    let default_offset = if pending.is_some() {
+        preview_start
+    } else {
+        question_start.max(preview_start)
+    };
+
     let mut last_offset = rows.len().saturating_sub(height);
     if pending.is_some() {
         last_offset = last_offset.max(default_offset);
     }
 
-    let offset = conversation
-        .scroll
-        .get()
-        .map(usize::from)
-        .unwrap_or(default_offset);
+    let offset = if conversation.manual_scroll.get() {
+        conversation.scroll.get()
+    } else {
+        default_offset
+    };
     let offset = citations.update(links, area, offset.min(last_offset));
-    let offset = offset.min(usize::from(u16::MAX));
 
     // Several wheel reports can reach the bottom and reverse before the next draw.
-    conversation
-        .scroll_limit
-        .set(u16::try_from(last_offset).unwrap_or(u16::MAX));
-    conversation.scroll.set(Some(offset as u16));
+    conversation.scroll_limit.set(last_offset);
+    conversation.scroll.set(offset);
+
     for (row, line) in (area.top()..area.bottom()).zip(rows.iter().skip(offset)) {
         let row_area = Rect::new(area.x, row, area.width, 1);
         frame.buffer_mut().set_style(row_area, line.style);
@@ -517,11 +540,13 @@ fn prompt_rows(question: &str, width: usize, compact: bool) -> Vec<Line<'static>
 
     let question = display_question_text(question);
     let wrapped = wrap_text(&question, width, &[], &[]);
-    rows.extend(with_marker(
-        wrapped,
-        Span::styled(" > ", theme::muted()),
-        prompt_style,
-    ));
+    let marker = if compact {
+        Span::styled(composer::PROMPT, theme::focus_rail(true))
+    } else {
+        Span::styled(format!(" {}", composer::PROMPT), theme::focus_rail(true))
+    };
+
+    rows.extend(with_marker(wrapped, marker, prompt_style));
 
     if !compact {
         rows.push(Line::styled("", prompt_style));
@@ -539,7 +564,7 @@ fn with_marker<'a>(
         let marker = if index == 0 {
             first_marker.clone()
         } else {
-            Span::raw(CONTINUATION)
+            Span::raw(&CONTINUATION[..first_marker.width()])
         };
         line.spans.insert(0, marker);
         line.style(style)

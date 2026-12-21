@@ -179,3 +179,26 @@ fn quick_findings_skip_incomplete_or_spoofed_quotes() {
         assert!(build_findings_prompt(paper, &[]).unwrap().quote.is_none());
     }
 }
+
+#[test]
+fn large_pastes_report_missing_pages_once_in_request_order() {
+    use std::fmt::Write;
+
+    let mut question = String::new();
+    for page in (2..=10_000).rev() {
+        write!(question, "p {page} page {page} ").unwrap();
+    }
+
+    let (_, input) = pages_for(
+        &["First page".to_owned()],
+        1,
+        ExplanationLevel::Novice,
+        Action::Question(&question),
+    );
+
+    let expected: Vec<_> = (2..=10_000).rev().collect();
+    assert_eq!(
+        input["unavailable_requested_pages"],
+        serde_json::json!(expected)
+    );
+}

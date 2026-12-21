@@ -14,18 +14,15 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use unicode_segmentation::GraphemeCursor;
 
 use crate::paper::PaperId;
+use crate::scrollbar::{ListScroll, Scroll};
 
 use super::AnswerProgress;
 use super::answer_progress::preview_markdown;
 use super::commands::{Command, Suggestions};
 use super::panel::partial_reply_has_body;
-use super::prompt::{
-    Action, AssistantPrompt, ExplanationLevel, MAX_QUESTION_BYTES, PaperEvidence, Turn,
-    build_prompt,
-};
+use super::prompt::{Action, AssistantPrompt, ExplanationLevel, PaperEvidence, Turn, build_prompt};
 use super::provider::{AssistantError, AssistantTransport, render_answer};
 use super::provider_login::{LoginPoll, ProviderDialog};
 use super::provider_profile::Provider;
@@ -142,11 +139,7 @@ impl Assistant {
                         .conversation()
                         .is_some_and(|conversation| !conversation.draft.is_empty()) =>
             {
-                self.edit(|conversation| {
-                    conversation.draft.clear();
-                    conversation.caret = 0;
-                    conversation.draft_top_row.set(0);
-                });
+                self.edit(Conversation::clear_draft);
             }
             (arrow @ (KeyCode::Left | KeyCode::Right), KeyModifiers::SHIFT) => {
                 self.edit(|conversation| conversation.cycle_level(arrow == KeyCode::Right));
@@ -155,6 +148,11 @@ impl Assistant {
                 if key.kind == KeyEventKind::Press {
                     self.request(paper, RequestKind::Explain);
                 }
+            }
+            (KeyCode::Char('j'), KeyModifiers::CONTROL) => {
+                self.edit(|conversation| {
+                    conversation.insert_text("\n");
+                });
             }
             (KeyCode::Enter, KeyModifiers::NONE) => {
                 if key.kind == KeyEventKind::Press {
@@ -167,8 +165,16 @@ impl Assistant {
             (KeyCode::Right, KeyModifiers::NONE) => {
                 self.edit(|conversation| conversation.edit_or_cycle_level(true))
             }
-            (KeyCode::Up, KeyModifiers::NONE) => self.scroll_chat(false),
-            (KeyCode::Down, KeyModifiers::NONE) => self.scroll_chat(true),
+            (arrow @ (KeyCode::Up | KeyCode::Down), KeyModifiers::NONE) => {
+                let down = arrow == KeyCode::Down;
+                if self.is_pending()
+                    || !self
+                        .conversation_mut()
+                        .is_some_and(|chat| chat.move_vertically(down))
+                {
+                    self.scroll_chat(down);
+                }
+            }
             (KeyCode::Backspace, KeyModifiers::NONE) => self.edit(|conversation| {
                 conversation.delete_grapheme(false);
             }),
@@ -176,10 +182,14 @@ impl Assistant {
                 conversation.delete_grapheme(true);
             }),
             (KeyCode::Home, KeyModifiers::NONE) => self.edit(|conversation| {
-                conversation.caret = 0;
+                conversation.caret = conversation.draft[..conversation.caret]
+                    .rfind('\n')
+                    .map_or(0, |newline| newline + 1);
             }),
             (KeyCode::End, KeyModifiers::NONE) => self.edit(|conversation| {
-                conversation.caret = conversation.draft.len();
+                conversation.caret += conversation.draft[conversation.caret..]
+                    .find('\n')
+                    .unwrap_or(conversation.draft.len() - conversation.caret);
             }),
             (KeyCode::Char(character), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
                 self.edit(|conversation| conversation.push_character(character));
@@ -271,7 +281,31 @@ impl Assistant {
         self.suggestions.mouse(mouse, &draft)
     }
 
+    pub(crate) fn handle_draft_scroll(&mut self, mouse: MouseEvent) -> bool {
+        if self.is_pending() {
+            return false;
+        }
+
+        let Some(chat) = self.conversation_mut() else {
+            return false;
+        };
+
+        let scroll = chat.draft_scroll.get_mut();
+        if let Some(action) = scroll.mouse(mouse) {
+            if matches!(action, Scroll::To(_)) {
+                scroll.keep_viewport();
+            }
+            return true;
+        }
+
+        scroll.wheel(mouse)
+    }
+
     pub(crate) fn cancel_list_drag(&mut self) {
+        if let Some(chat) = self.conversation_mut() {
+            chat.draft_scroll.get_mut().cancel_drag();
+        }
+
         self.suggestions.cancel_drag();
         if let Some(dialog) = &mut self.provider_dialog {
             dialog.cancel_drag();
@@ -296,6 +330,13 @@ impl Assistant {
             (code, KeyModifiers::NONE) => code,
             _ => return false,
         };
+
+        if self
+            .conversation()
+            .is_some_and(|chat| !chat.pastes.is_empty())
+        {
+            return false;
+        }
 
         let draft = self.command_draft();
         let is_command = !draft.contains('\n') && draft.trim_start().starts_with('/');
@@ -348,6 +389,7 @@ impl Assistant {
 
     fn set_command_draft(&mut self, draft: &str) {
         if let Some(conversation) = self.conversation_mut() {
+            conversation.clear_draft();
             draft.clone_into(&mut conversation.draft);
             conversation.caret = draft.len();
         } else {
@@ -482,13 +524,9 @@ impl Assistant {
                     cited_pages,
                 };
                 conversation.turns.push(turn.clone());
-                if !pending.scrolled {
-                    conversation.scroll.set(None);
-                }
 
                 if pending.kind == RequestKind::Question {
-                    conversation.draft.clear();
-                    conversation.caret = 0;
+                    conversation.clear_draft();
                 }
 
                 ReplyUpdate::Finalized {
@@ -540,6 +578,8 @@ impl Assistant {
             return;
         }
         if let Some(conversation) = self.conversation_mut() {
+            conversation.preferred_column = None;
+            conversation.draft_scroll.get_mut().reveal_selection();
             edit(conversation);
         }
         self.suggestions = Suggestions::default();
@@ -549,20 +589,17 @@ impl Assistant {
         self.active_paper.as_ref()
     }
 
-    pub(super) fn set_chat_scroll(&mut self, offset: u16) {
-        if let Some(pending) = &mut self.pending {
-            pending.scrolled = true;
-        }
-
+    pub(super) fn set_chat_scroll(&mut self, offset: usize) {
         if let Some(conversation) = self.conversation() {
-            conversation.scroll.set(Some(offset));
+            conversation.manual_scroll.set(true);
+            conversation.scroll.set(offset);
         }
     }
 
     pub(crate) fn scroll_chat(&mut self, down: bool) {
         self.clear_citation_focus();
         if let Some(conversation) = self.conversation() {
-            let offset = conversation.scroll.get().unwrap_or_default();
+            let offset = conversation.scroll.get();
             let offset = if down {
                 offset
                     .saturating_add(1)
@@ -592,13 +629,23 @@ impl Assistant {
         let Some(conversation) = self.conversation_mut() else {
             return;
         };
-        let draft = &conversation.draft;
-        let action = match kind {
-            RequestKind::Explain => Action::Explain,
-            RequestKind::Question if draft.trim().is_empty() => return,
-            RequestKind::Question => Action::Question(draft),
-        };
         let level = conversation.selected_level.unwrap_or_default();
+
+        let question;
+        let action = match kind {
+            RequestKind::Explain => {
+                question = format!("Explain PDF p. {} ({})", paper.current_page, level.label());
+                Action::Explain
+            }
+            RequestKind::Question => {
+                question = conversation.expanded_question();
+                if question.trim().is_empty() {
+                    return;
+                }
+
+                Action::Question(&question)
+            }
+        };
 
         conversation.notice = None;
         let history = if allows_history {
@@ -610,16 +657,12 @@ impl Assistant {
             conversation.notice = Some(Notice::NoEvidence);
             return;
         };
-        let question = match action {
-            Action::Question(question) => question.to_owned(),
-            Action::Explain => format!("Explain PDF p. {} ({})", paper.current_page, level.label()),
-        };
 
         let result = self.start(paper.id, kind, question, prompt);
         let conversation = self.conversation_mut().expect("request has a conversation");
 
         match result {
-            Ok(()) => conversation.scroll.set(None),
+            Ok(()) => conversation.manual_scroll.set(false),
             Err(error) => {
                 conversation.notice = Some(Notice::Failed(error));
                 self.reply_updates.push(ReplyUpdate::Failed {
@@ -642,6 +685,10 @@ impl Assistant {
             .profile
             .as_ref()
             .map_or(Provider::Disconnected, |profile| profile.provider);
+        if provider == Provider::Codex {
+            prompt.check_codex_size()?;
+        }
+
         let supplied_page_count = prompt.supplied_pages.len();
         let reply = self.start_answer(ready(Ok(prompt)), None)?;
 
@@ -652,7 +699,6 @@ impl Assistant {
             question,
             supplied_page_count,
             reply,
-            scrolled: false,
         });
 
         Ok(())
@@ -755,82 +801,20 @@ impl Assistant {
 pub(super) struct Conversation {
     pub selected_level: Option<ExplanationLevel>,
     pub draft: String,
+    pastes: Vec<draft::Paste>,
+    pub draft_width: Cell<u16>,
+    preferred_column: Option<u16>,
     pub caret: usize,
-    pub draft_top_row: Cell<usize>,
-    pub scroll: Cell<Option<u16>>,
-    pub scroll_limit: Cell<u16>,
+    pub draft_scroll: RefCell<ListScroll>,
+    pub manual_scroll: Cell<bool>,
+    pub scroll: Cell<usize>,
+    pub scroll_limit: Cell<usize>,
     turns: Vec<Turn>,
     history_start: usize,
     notice: Option<Notice>,
 }
 
 impl Conversation {
-    fn insert_paste(&mut self, text: &str) {
-        let available_bytes = MAX_QUESTION_BYTES - self.draft.len();
-        let mut insertion = String::new();
-        let mut characters = text.chars().peekable();
-
-        while let Some(character) = characters.next() {
-            let character = match character {
-                // Terminals can send pasted line breaks as CR, LF, or CRLF.
-                '\r' => {
-                    characters.next_if_eq(&'\n');
-                    '\n'
-                }
-                '\n' | '\t' => character,
-                character if character.is_control() => continue,
-                character => character,
-            };
-
-            if insertion.len() + character.len_utf8() > available_bytes {
-                return;
-            }
-
-            insertion.push(character);
-        }
-
-        self.draft.insert_str(self.caret, &insertion);
-        self.caret += insertion.len();
-    }
-
-    fn push_character(&mut self, character: char) {
-        if self.draft.len() + character.len_utf8() <= MAX_QUESTION_BYTES && !character.is_control()
-        {
-            self.draft.insert(self.caret, character);
-            self.caret += character.len_utf8();
-        }
-    }
-
-    fn edit_or_cycle_level(&mut self, forward: bool) {
-        if self.draft.is_empty() {
-            self.cycle_level(forward);
-        } else {
-            self.caret = self.adjacent_grapheme(forward);
-        }
-    }
-
-    fn delete_grapheme(&mut self, forward: bool) {
-        let adjacent = self.adjacent_grapheme(forward);
-        let start = self.caret.min(adjacent);
-        let end = self.caret.max(adjacent);
-
-        self.draft.replace_range(start..end, "");
-        self.caret = start;
-    }
-
-    fn adjacent_grapheme(&self, forward: bool) -> usize {
-        let mut cursor = GraphemeCursor::new(self.caret, self.draft.len(), true);
-        let adjacent = if forward {
-            cursor.next_boundary(&self.draft, 0)
-        } else {
-            cursor.prev_boundary(&self.draft, 0)
-        };
-
-        adjacent
-            .expect("the full draft is available")
-            .unwrap_or(self.caret)
-    }
-
     fn cycle_level(&mut self, next: bool) {
         let levels = ExplanationLevel::ALL;
         let current_level = self.selected_level.unwrap_or_default();
@@ -876,7 +860,6 @@ pub(super) struct PendingReply {
     question: String,
     pub(super) supplied_page_count: usize,
     pub(super) reply: AnswerJob,
-    scrolled: bool,
 }
 
 type RenderedAnswer = (String, Vec<usize>);
@@ -972,4 +955,5 @@ impl Drop for AnswerJob {
 #[path = "provider_login_tests.rs"]
 mod provider_login_tests;
 
+mod draft;
 mod saved_chat;

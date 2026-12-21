@@ -1,6 +1,5 @@
 //! Visual draft rows borrow byte ranges so wrapping and clicks never rewrite the question.
 
-use std::cell::Cell;
 use std::ops::Range;
 
 use ratatui::{
@@ -13,7 +12,8 @@ use ratatui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::display_question_text;
+use super::{Conversation, display_question_text};
+use crate::scrollbar::{ListRows, ListScroll};
 use crate::theme;
 
 pub(super) const PROMPT: &str = "› ";
@@ -28,7 +28,7 @@ pub(super) fn input_block(padding: u16) -> Block<'static> {
     ))
 }
 
-pub(super) struct DraftRows<'a> {
+pub(in crate::assistant) struct DraftRows<'a> {
     text: &'a str,
     rows: Vec<Range<usize>>,
     caret_row: usize,
@@ -37,7 +37,7 @@ pub(super) struct DraftRows<'a> {
 }
 
 impl<'a> DraftRows<'a> {
-    pub(super) fn new(text: &'a str, caret: usize, width: u16) -> Self {
+    pub(in crate::assistant) fn new(text: &'a str, caret: usize, width: u16) -> Self {
         let mut rows = Vec::new();
         let mut line_start = 0;
 
@@ -64,14 +64,18 @@ impl<'a> DraftRows<'a> {
         self.rows.len()
     }
 
-    pub(super) fn fit_viewport(&mut self, height: u16, top_row: &Cell<usize>) {
+    pub(super) fn fit_viewport(&mut self, height: u16, scroll: &ListScroll) {
         let height = usize::from(height.max(1));
+        if scroll.position().detached {
+            self.first_visible = scroll.start().min(self.height().saturating_sub(height));
+            return;
+        }
+
         let earliest = (self.caret_row + 1).saturating_sub(height);
         let latest = self.caret_row.min(self.height().saturating_sub(height));
 
         // Moving the caret within the visible rows should leave the clicked text in place.
-        self.first_visible = top_row.get().clamp(earliest, latest);
-        top_row.set(self.first_visible);
+        self.first_visible = scroll.start().clamp(earliest, latest);
     }
 
     pub(super) fn byte_at(&self, input: Rect, padding: u16, point: Position) -> Option<usize> {
@@ -84,8 +88,40 @@ impl<'a> DraftRows<'a> {
         }
 
         let visual_row = self.first_visible + usize::from(point.y - content.y);
+        self.byte_in_row(visual_row, point.x.saturating_sub(content.x))
+    }
+
+    pub(in crate::assistant) fn vertical_target(
+        &self,
+        down: bool,
+        preferred_column: &mut Option<u16>,
+    ) -> Option<usize> {
+        let row = if down {
+            self.caret_row + 1
+        } else {
+            self.caret_row.checked_sub(1)?
+        };
+        let column = *preferred_column.get_or_insert(self.caret_column);
+        let byte = self.byte_in_row(row, column)?;
+
+        // A soft wrap shares its end byte with the start of the following row.
+        if self
+            .rows
+            .get(row + 1)
+            .is_some_and(|next| next.start == byte)
+        {
+            let line = &self.text[self.rows[row].clone()];
+            return line
+                .graphemes(true)
+                .next_back()
+                .map(|last| byte - last.len());
+        }
+
+        Some(byte)
+    }
+
+    fn byte_in_row(&self, visual_row: usize, click_column: u16) -> Option<usize> {
         let row = self.rows.get(visual_row)?;
-        let click_column = point.x.saturating_sub(content.x);
         let mut column = 0;
 
         for (offset, grapheme) in self.text[row.clone()].grapheme_indices(true) {
@@ -98,7 +134,16 @@ impl<'a> DraftRows<'a> {
         Some(row.end)
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame, input: Rect, padding: u16, focused: bool) {
+    pub(super) fn draw(
+        &self,
+        frame: &mut Frame,
+        input: Rect,
+        padding: u16,
+        conversation: &Conversation,
+        focused: bool,
+    ) {
+        let mut scroll = conversation.draft_scroll.borrow_mut();
+        scroll.clear_geometry();
         if input.is_empty() {
             return;
         }
@@ -130,16 +175,49 @@ impl<'a> DraftRows<'a> {
         } else {
             for (y, bytes) in (content.top()..content.bottom()).zip(&self.rows[first..]) {
                 let area = Rect::new(content.x, y, content.width, 1);
-                let text = display_question_text(&self.text[bytes.clone()]);
-                frame.render_widget(Line::styled(text, Style::new().fg(theme::TEXT)), area);
+                frame.render_widget(self.styled_row(bytes, conversation), area);
             }
         }
 
-        if focused {
+        if self.height() > usize::from(content.height) {
+            let track = Rect::new(input.x, content.y, input.width, content.height);
+            let rows = ListRows::single_lines(self.height(), content.height);
+            scroll.draw(frame, track, rows, first, focused);
+        }
+
+        if focused && (first..first + usize::from(content.height)).contains(&self.caret_row) {
             let column = self.caret_column.min(content.width - 1);
             let row = (self.caret_row - first) as u16;
             frame.set_cursor_position(Position::new(content.x + column, content.y + row));
         }
+    }
+
+    fn styled_row(&self, row: &Range<usize>, conversation: &Conversation) -> Line<'a> {
+        let mut spans = Vec::new();
+        let mut start = row.start;
+
+        for paste in conversation.paste_ranges() {
+            if paste.start >= row.end {
+                break;
+            }
+            if paste.end <= start {
+                continue;
+            }
+
+            if start < paste.start {
+                let plain = &self.text[start..paste.start];
+                spans.push(Span::raw(display_question_text(plain)));
+            }
+
+            let label = &self.text[start.max(paste.start)..row.end.min(paste.end)];
+            spans.push(Span::styled(label, Style::new().fg(theme::LAVENDER)));
+            start = paste.end;
+        }
+
+        if start < row.end {
+            spans.push(Span::raw(display_question_text(&self.text[start..row.end])));
+        }
+        Line::from(spans).style(Style::new().fg(theme::TEXT))
     }
 }
 

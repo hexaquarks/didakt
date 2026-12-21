@@ -154,9 +154,8 @@ impl fmt::Display for AssistantError {
             Self::NoPaperEvidence => {
                 formatter.write_str("No abstract or readable PDF text is available.")
             }
-            Self::ContextTooLarge => {
-                formatter.write_str("The question and excerpts exceed the assistant context limit.")
-            }
+            Self::ContextTooLarge => formatter
+                .write_str("Assistant context limit exceeded. Shorten the question and retry."),
             Self::Unavailable => {
                 formatter.write_str("The assistant could not start the request. Try again.")
             }
@@ -201,6 +200,16 @@ pub struct Codex {
     fixture_script: Option<PathBuf>,
     request_timeout: Duration,
     model: String,
+}
+
+impl AssistantPrompt {
+    pub(super) fn check_codex_size(&self) -> Result<(), AssistantError> {
+        if self.instructions.len() + self.input.len() > MAX_PROMPT_BYTES {
+            return Err(AssistantError::ContextTooLarge);
+        }
+
+        Ok(())
+    }
 }
 
 impl Default for Codex {
@@ -286,9 +295,7 @@ impl Codex {
         progress: Option<&AnswerProgress>,
         admit: impl Fn() -> Result<Option<File>, AssistantError> + Send,
     ) -> Result<Answer, AssistantError> {
-        if prompt.instructions.len() + prompt.input.len() > MAX_PROMPT_BYTES {
-            return Err(AssistantError::ContextTooLarge);
-        }
+        prompt.check_codex_size()?;
 
         let workspace = tempfile::tempdir().map_err(|_| AssistantError::Unavailable)?;
         self.check_login(workspace.path()).await?;

@@ -515,13 +515,24 @@ fn a_pending_question_leaves_short_history_visible_in_a_tall_pane() {
 
 #[test]
 fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
+    use ratatui::{Terminal, backend::TestBackend};
+
     let mut conversation = Conversation::default();
     conversation.draft = "zero\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine".into();
     conversation.caret = conversation.draft.len();
 
-    let inner = Rect::new(7, 4, 56, 15);
+    let inner = Rect::new(7, 4, 56, 11);
     let layout = ChatLayout::new(inner, 0, &conversation, false);
     let content = composer::input_block(layout.padding).inner(layout.input);
+    let mut terminal = Terminal::new(TestBackend::new(inner.right(), inner.bottom())).unwrap();
+    terminal
+        .draw(|frame| {
+            layout
+                .draft
+                .draw(frame, layout.input, layout.padding, &conversation, true);
+        })
+        .unwrap();
+
     let click = Position::new(content.x + 1, content.y);
     let first_byte = layout
         .draft
@@ -565,10 +576,10 @@ fn wrapped_clicks_map_terminal_cells_to_the_original_unicode_bytes() {
 #[test]
 fn draft_height_leaves_history_visible_at_compact_and_large_sizes() {
     let mut conversation = Conversation::default();
-    conversation.draft = "long draft ".repeat(180);
+    conversation.draft = "long draft ".repeat(400);
     conversation.caret = conversation.draft.len();
 
-    for (area, expected_rows) in [(Rect::new(0, 0, 58, 17), 4), (Rect::new(71, 0, 90, 42), 6)] {
+    for (area, expected_rows) in [(Rect::new(0, 0, 58, 17), 9), (Rect::new(71, 0, 90, 42), 34)] {
         let layout = ChatLayout::new(theme::paper_side_content(area), 0, &conversation, false);
         let content = composer::input_block(layout.padding).inner(layout.input);
         assert_eq!(content.height, expected_rows);
@@ -799,4 +810,40 @@ fn raw_or_spoofed_labels_never_create_chat_targets() {
             );
         }
     }
+}
+
+#[test]
+fn a_new_turn_after_a_long_paste_opens_beyond_terminal_coordinate_limits() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let conversation = Conversation::default();
+    let turns = [
+        Turn {
+            question: "x\n".repeat(usize::from(u16::MAX) + 20),
+            answer: "First answer".to_owned(),
+            cited_pages: Vec::new(),
+        },
+        Turn {
+            question: "Next question".to_owned(),
+            answer: "Next answer".to_owned(),
+            cited_pages: Vec::new(),
+        },
+    ];
+
+    let mut terminal = Terminal::new(TestBackend::new(35, 5)).unwrap();
+    terminal
+        .draw(|frame| {
+            draw_transcript(
+                frame,
+                frame.area(),
+                &conversation,
+                &turns,
+                None,
+                true,
+                &mut citations::Citations::default(),
+            );
+        })
+        .unwrap();
+
+    assert!(terminal.backend().to_string().contains("Next answer"));
 }
