@@ -411,14 +411,12 @@ impl Assistant {
 
         match kind {
             MouseEventKind::Drag(MouseButton::Left) => {
+                // A terminal may report a drag within a single cell. Even
+                // then the next click must be free to activate a citation.
+                state.last_click = None;
+                selection.mode = Mode::Dragging;
                 if let Some(index) = state.visible.endpoint(point) {
-                    if index == selection.anchor && matches!(selection.mode, Mode::Pressed) {
-                        return SelectionAction::Handled;
-                    }
-
-                    state.last_click = None;
                     selection.head = index;
-                    selection.mode = Mode::Dragging;
                 }
                 SelectionAction::Handled
             }
