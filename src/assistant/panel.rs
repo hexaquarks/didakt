@@ -24,6 +24,7 @@ use super::citations::{self, Link};
 use super::prompt::{ExplanationLevel, Turn};
 use super::provider::has_inline_pdf_citation;
 use super::session::{AnswerJob, Conversation, Notice, PendingReply};
+use super::usage::{Usage, UsageLabel};
 use super::{Assistant, Provider};
 
 const CONTINUATION: &str = "   ";
@@ -143,6 +144,7 @@ impl Assistant {
             layout.status,
             self.model_label(),
             conversation.selected_level,
+            self.usage,
         );
 
         if focused && !self.is_pending() {
@@ -324,13 +326,17 @@ pub(super) fn draw_chat_status(
     area: Rect,
     model: &str,
     selected_level: Option<ExplanationLevel>,
+    usage: Usage,
 ) {
     // Anchor the label independently of the draft height, including while the picker is open.
     let inset = u16::from(area.width >= MIN_PADDED_COMPOSER_WIDTH);
     let area = area.inner(Margin::new(inset, 0));
-    let model_area = if let Some(level) = selected_level {
-        let available = area.width.saturating_sub(model.cell_width());
-        let level_text = status_level_label(level, available);
+    let available = area.width.saturating_sub(model.cell_width());
+    let level = selected_level.map(|level| status_level_label(level, available));
+    let level_width = level.map_or(0, |text| text.cell_width() + 1);
+    let area = draw_usage(frame, area, model.cell_width() + level_width, usage);
+
+    let model_area = if let Some(level_text) = level {
         let label = Line::styled(format!(" {level_text}"), theme::muted());
 
         let [model_area, level_area] = Layout::horizontal([
@@ -360,6 +366,36 @@ pub(super) fn draw_chat_status(
         Span::raw(model),
     ]);
     frame.render_widget(label.style(theme::text()), model_area);
+}
+
+fn draw_usage(frame: &mut Frame, area: Rect, reserved: u16, usage: Usage) -> Rect {
+    let Some(label) = usage.label(std::time::SystemTime::now()) else {
+        return area;
+    };
+
+    let (text, accent, fallback) = match label {
+        UsageLabel::Limit(text) => (text, theme::LAVENDER, Color::Magenta),
+        UsageLabel::Tokens(text) => (text, theme::GREEN, Color::Green),
+    };
+    let width = text.cell_width();
+    const USAGE_GAP: u16 = 2;
+    if reserved + composer::PROMPT.cell_width() + USAGE_GAP + width > area.width {
+        return area;
+    }
+
+    let color = if crossterm::style::available_color_count() == u16::MAX {
+        accent
+    } else {
+        fallback
+    };
+
+    let mut remaining = area;
+    remaining.width -= width + USAGE_GAP;
+    frame.render_widget(
+        Line::styled(text, theme::text().fg(color)).right_aligned(),
+        area,
+    );
+    remaining
 }
 
 fn status_level_label(level: ExplanationLevel, available: u16) -> &'static str {

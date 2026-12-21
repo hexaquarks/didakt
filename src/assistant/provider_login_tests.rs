@@ -262,6 +262,7 @@ fn control_navigation_clamps_model_selection_and_enter_persists_it() {
         .persist(&path)
         .unwrap();
     let mut assistant = Assistant::with_profile(path.clone());
+    assistant.usage.tokens = Some(12400);
     submit(&mut assistant, "/model", None);
 
     control(&mut assistant, 'p');
@@ -279,6 +280,7 @@ fn control_navigation_clamps_model_selection_and_enter_persists_it() {
         |assistant| !assistant.provider_dialog_open(),
         "model chooser to close after saving",
     );
+    assert_eq!(assistant.usage.tokens, None);
     assert_eq!(assistant.model_label(), "GPT-6 Luna");
     assert_eq!(Profile::load(&path).unwrap().model, "gpt-6-luna");
 }
@@ -753,7 +755,9 @@ fn reconnecting_to_the_same_provider_keeps_the_transcript_and_starts_fresh_conte
 
     connect_new_openai_key(&mut assistant, OPENAI_KEY);
     ask_about_paper(&mut assistant);
+    assert_eq!(assistant.usage.tokens, Some(12400));
     connect_new_openai_key(&mut assistant, "replacement-fixture-key");
+    assert_eq!(assistant.usage.tokens, None);
     ask_about_paper(&mut assistant);
 
     let requests: Vec<_> = (0..4)
@@ -1185,6 +1189,7 @@ fn native_http_streams_show_text_while_the_completion_is_held() {
             screen.contains("The peak is 500") && screen.contains("Writing "),
             "{screen}"
         );
+        assert!(!screen.contains("12.4K"));
         assert!(!screen.contains("[PDF p. 1]"), "{screen}");
 
         release.send(()).unwrap();
@@ -1339,6 +1344,7 @@ fn check_cancelled_stream(provider: Provider, model: &str) {
     assert!(assistant.pending_answer().is_none());
 
     release.send(()).unwrap();
+    assert!(assistant.usage.tokens.is_none());
     press(&mut assistant, KeyCode::Enter, Some(paper));
     wait_for(
         &mut assistant,
@@ -1393,21 +1399,36 @@ fn await_partial(assistant: &mut Assistant) -> String {
 }
 
 fn reply_events(provider: Provider, page: usize) -> (String, String) {
+    response_events(provider, page, true)
+}
+
+fn response_events(provider: Provider, page: usize, include_usage: bool) -> (String, String) {
     let prefix = r#"{"passages":[{"text":"The peak is 500"#;
     let suffix = format!(r#" nanometers.","pages":[{page}]}}],"evidence_limit":""}}"#);
     if provider == Provider::Gemini {
         let initial = json!({"candidates": [{
             "content": {"parts": [{"thought": true, "text": "hidden"}, {"text": prefix}]}
         }]});
-        let terminal = json!({"candidates": [{
-            "content": {"parts": [{"text": suffix}]},
-            "finishReason": "STOP"
-        }]});
+        let mut terminal = json!({
+            "candidates": [{
+                "content": {"parts": [{"text": suffix}]},
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "totalTokenCount": 12400,
+                "thoughtsTokenCount": 300,
+                "cachedContentTokenCount": 1000
+            }
+        });
+
+        if !include_usage {
+            terminal.as_object_mut().unwrap().remove("usageMetadata");
+        }
 
         return (sse(vec![initial]), sse(vec![terminal]));
     }
 
-    let (initial, terminal) = if provider == Provider::OpenAi {
+    let (mut initial, mut terminal) = if provider == Provider::OpenAi {
         let text = format!("{prefix}{suffix}");
         let initial = vec![
             json!({"type": "response.created"}),
@@ -1419,6 +1440,11 @@ fn reply_events(provider: Provider, page: usize) -> (String, String) {
                 "type": "response.completed",
                 "response": {
                     "status": "completed",
+                    "usage": {
+                        "total_tokens": 12400,
+                        "input_tokens_details": {"cached_tokens": 1000},
+                        "output_tokens_details": {"reasoning_tokens": 300}
+                    },
                     "output": [{"type": "message", "content": [{"type": "output_text", "text": text}]}]
                 },
             }),
@@ -1426,18 +1452,42 @@ fn reply_events(provider: Provider, page: usize) -> (String, String) {
         (initial, terminal)
     } else {
         let initial = vec![
-            json!({"type": "message_start"}),
+            json!({
+                "type": "message_start",
+                "message": {"usage": {
+                    "input_tokens": 10000,
+                    "cache_read_input_tokens": 1000,
+                    "cache_creation_input_tokens": 400,
+                    "output_tokens": 1
+                }}
+            }),
             json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
             json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": prefix}}),
         ];
         let terminal = vec![
             json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": suffix}}),
             json!({"type": "content_block_stop", "index": 0}),
-            json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+            json!({"type": "message_delta", "usage": {"output_tokens": 200}}),
+            json!({
+                "type": "message_delta",
+                "delta": {"stop_reason": "end_turn"},
+                "usage": {"output_tokens": 1000}
+            }),
             json!({"type": "message_stop"}),
         ];
         (initial, terminal)
     };
+
+    if !include_usage {
+        for event in initial.iter_mut().chain(&mut terminal) {
+            for field in ["message", "response"] {
+                if let Some(object) = event[field].as_object_mut() {
+                    object.remove("usage");
+                }
+            }
+            event.as_object_mut().unwrap().remove("usage");
+        }
+    }
 
     (sse(initial), sse(terminal))
 }
@@ -1604,4 +1654,158 @@ fn read_request(stream: &mut TcpStream) -> Request {
     };
 
     Request { headers, body }
+}
+
+fn model_row(assistant: &Assistant) -> String {
+    use ratatui::style::Color;
+
+    let mut terminal = Terminal::new(TestBackend::new(SCREEN.width, SCREEN.height)).unwrap();
+    terminal
+        .draw(|frame| {
+            assistant.draw(frame, SCREEN, Some(1), true, Color::Blue, Color::Gray);
+        })
+        .unwrap();
+
+    let screen = terminal.backend().to_string();
+    screen
+        .lines()
+        .find(|row| row.contains(assistant.model_label()))
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn api_usage_counts_each_token_once_for_saved_and_environment_keys() {
+    for (provider, model, key) in [
+        (Provider::OpenAi, OPENAI_MODEL, OPENAI_KEY),
+        (Provider::Anthropic, ANTHROPIC_MODEL, ANTHROPIC_KEY),
+        (Provider::Gemini, GEMINI_MODEL, GEMINI_KEY),
+    ] {
+        for source in [KeySource::Saved, KeySource::Environment] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("provider.json");
+            let mut profile = Profile::new(provider, model);
+            profile.key_source = source;
+            profile.stage(&path).unwrap().persist(&path).unwrap();
+
+            let store = Arc::new(MemoryStore::default());
+            store.set(provider, &SecretString::from(key)).unwrap();
+            let (initial, terminal) = response_events(provider, 1, false);
+            let missing = sse_response(initial, terminal);
+            let (endpoint, _requests) = http_fixture(vec![reply(provider), missing]);
+            let mut assistant = local(&path, &endpoint, &store);
+            ask_about_paper(&mut assistant);
+
+            let row = model_row(&assistant);
+            assert!(row.contains("12.4K"), "{provider:?} {source:?} {row}");
+
+            ask_about_paper(&mut assistant);
+            assert_eq!(assistant.usage.tokens, None);
+            assert!(!model_row(&assistant).contains("12.4K"));
+        }
+    }
+}
+
+fn codex_row(before: Value, after: Value) -> String {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let script = root.join("codex.sh");
+    std::fs::write(
+        &script,
+        r#"
+        if [ "$1" = login ]; then
+            echo "Logged in using ChatGPT" >&2
+            exit 0
+        fi
+        exec python3 "$(/usr/bin/dirname "$0")/codex_app_server.py"
+    "#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("codex_app_server.py"),
+        include_str!("../../tests/fixtures/assistant/codex_app_server.py"),
+    )
+    .unwrap();
+    std::fs::write(root.join("before-ack"), before.to_string()).unwrap();
+    std::fs::write(root.join("after-ack"), after.to_string()).unwrap();
+
+    let codex = crate::assistant::Codex::for_test_script(script, DEADLINE);
+    let mut assistant = Assistant::new(codex);
+    ask_about_paper(&mut assistant);
+    model_row(&assistant)
+}
+
+#[test]
+fn codex_row_prefers_identified_windows_over_the_last_response() {
+    let tokens = json!({
+        "method": "thread/tokenUsage/updated",
+        "params": {
+            "threadId": "fixture-thread",
+            "turnId": "fixture-turn",
+            "tokenUsage": {
+                "total": {"totalTokens": 45000},
+                "last": {"totalTokens": 12400, "cachedInputTokens": 300}
+            }
+        }
+    });
+    let limits = |primary: Value, secondary: Value| {
+        json!({
+            "method": "account/rateLimits/updated",
+            "params": {"rateLimits": {
+                "limitId": "codex",
+                "primary": primary,
+                "secondary": secondary
+            }}
+        })
+    };
+    let weekly = json!({"windowDurationMins": 10080, "usedPercent": 30});
+    let short = json!({"windowDurationMins": 300, "usedPercent": 45});
+    let mut unrelated = limits(weekly.clone(), short.clone());
+    unrelated["params"]["rateLimits"]["limitId"] = json!("other");
+    let mut exhausted = weekly.clone();
+    exhausted["usedPercent"] = json!(100);
+
+    let early = limits(weekly.clone(), short.clone());
+    let sparse = limits(short.clone(), Value::Null);
+    let row = codex_row(json!([early]), json!([tokens, sparse]));
+    assert!(row.contains("weekly 70% left"), "{row}");
+    assert!(!row.contains("5h") && !row.contains("12.4K"));
+
+    let both = limits(short.clone(), exhausted);
+    assert!(codex_row(json!([tokens]), json!([both])).contains("weekly 0% left"));
+    assert!(codex_row(json!([sparse]), json!([tokens, unrelated])).contains("5h 55% left"));
+
+    let compacted = json!({
+        "method": "thread/compacted",
+        "params": {"threadId": "fixture-thread", "turnId": "fixture-turn"}
+    });
+    let mut late = tokens.clone();
+    late["params"]["turnId"] = json!("old");
+    let row = codex_row(json!([tokens]), json!([compacted, late]));
+    assert_eq!(row, codex_row(json!([]), json!([])));
+    assert!(codex_row(json!([compacted]), json!([tokens])).contains("12.4K"));
+}
+
+#[test]
+fn changed_login_during_generation_suppresses_the_old_count() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = stream_profile(directory.path(), Provider::OpenAi, OPENAI_MODEL);
+    let (initial, terminal) = reply_events(Provider::OpenAi, 1);
+    let (release, response) = held_stream(initial, terminal);
+    let (endpoint, _requests) = http_fixture(vec![response]);
+    let mut assistant = local(&path, &endpoint, &Arc::new(MemoryStore::default()));
+    submit_paper_question(&mut assistant);
+    assert_eq!(await_partial(&mut assistant), "The peak is 500");
+
+    let mut changed = Profile::load(&path).unwrap();
+    changed.credential_revision = Some(uuid::Uuid::new_v4());
+    changed.stage(&path).unwrap().persist(&path).unwrap();
+
+    release.send(()).unwrap();
+    wait_for(
+        &mut assistant,
+        |chat| !chat.is_pending(),
+        "reply after login change",
+    );
+    assert_eq!(assistant.usage.tokens, None);
 }

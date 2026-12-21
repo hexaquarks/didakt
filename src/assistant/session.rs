@@ -5,7 +5,7 @@ use std::future::{Future, ready};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use lru::LruCache;
@@ -27,6 +27,7 @@ use super::provider::{AssistantError, AssistantTransport, render_answer};
 use super::provider_login::{LoginPoll, ProviderDialog};
 use super::provider_profile::Provider;
 use super::provider_settings::{ProviderSettings, check_profile};
+use super::usage::Usage;
 
 const MAX_CACHED_FINDINGS: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 const MAX_IDLE_COMMAND_BYTES: usize = 32;
@@ -60,6 +61,7 @@ type FindingsCache = Arc<Mutex<LruCache<String, RenderedAnswer>>>;
 
 #[derive(Default)]
 pub struct Assistant {
+    pub(super) usage: Usage,
     findings_cache: Option<FindingsCache>,
     active_paper: Option<PaperId>,
     pub(super) selection: RefCell<super::panel::selection::ChatSelection>,
@@ -109,6 +111,7 @@ impl Assistant {
         }
 
         self.cancel();
+        self.clear_usage();
         self.active_paper = paper.cloned();
         self.selection.take();
         self.citations.take();
@@ -246,7 +249,7 @@ impl Assistant {
     pub(crate) fn draw_provider_dialog(&self, frame: &mut Frame, chat: Rect) {
         if let Some(dialog) = &self.provider_dialog {
             let level = self.conversation().and_then(|chat| chat.selected_level);
-            dialog.draw(frame, chat, self.model_label(), level);
+            dialog.draw(frame, chat, self.model_label(), level, self.usage);
         }
     }
 
@@ -456,7 +459,8 @@ impl Assistant {
             on_update(update);
         }
 
-        profile_changed || reply_changed
+        let expired = self.usage.expire(SystemTime::now());
+        profile_changed || reply_changed || expired
     }
 
     fn poll_provider_dialog(&mut self) -> bool {
@@ -468,6 +472,7 @@ impl Assistant {
             LoginPoll::Idle => false,
             LoginPoll::Redraw => true,
             LoginPoll::ModelSelected => {
+                self.clear_usage();
                 self.findings_cache = None;
                 self.provider_dialog = None;
                 true
@@ -479,7 +484,17 @@ impl Assistant {
         }
     }
 
+    fn clear_usage(&mut self) {
+        self.usage = Usage::default();
+
+        // A reply from the previous profile must not restore its usage.
+        if let Some(pending) = &mut self.pending {
+            pending.show_usage = false;
+        }
+    }
+
     fn reset_provider_history(&mut self) {
+        self.clear_usage();
         self.findings_cache = None;
 
         // Keep completed turns readable while excluding them from a new account's requests.
@@ -513,6 +528,10 @@ impl Assistant {
         let paper_id = pending.paper_id.clone();
         let update = match outcome {
             Ok((answer, cited_pages)) => {
+                if pending.show_usage {
+                    self.usage = pending.reply.usage;
+                }
+
                 let turn = Turn {
                     question: pending.question.clone(),
                     answer,
@@ -662,6 +681,7 @@ impl Assistant {
             return;
         };
 
+        self.clear_usage();
         let result = self.start(paper.id, kind, question, prompt);
         let conversation = self.conversation_mut().expect("request has a conversation");
 
@@ -697,6 +717,7 @@ impl Assistant {
         let reply = self.start_answer(ready(Ok(prompt)), None)?;
 
         self.pending = Some(PendingReply {
+            show_usage: true,
             paper_id: paper_id.clone(),
             provider,
             kind,
@@ -738,6 +759,7 @@ impl Assistant {
         let path = self.providers.path.clone();
         let (sender, result) = oneshot::channel();
         let (progress, streaming) = AnswerProgress::channel();
+        let usage = progress.usage.subscribe();
 
         let job = runtime.spawn(async move {
             let reply = async {
@@ -748,6 +770,7 @@ impl Assistant {
                 {
                     check_profile(path.as_deref(), &profile?)?;
                     return Ok(CompletedAnswer {
+                        usage: Usage::default(),
                         rendered: reply,
                         cache_entry: None,
                     });
@@ -755,12 +778,29 @@ impl Assistant {
 
                 let answer = match transport {
                     Some(transport) => transport.answer_streaming(&prompt, progress).await,
-                    None => backends.answer(profile?, &prompt, path, progress).await,
+                    None => {
+                        backends
+                            .answer(profile.clone()?, &prompt, path.clone(), progress)
+                            .await
+                    }
                 }?;
 
                 let rendered = render_answer(answer, &prompt.supplied_pages, prompt.kind)?;
 
+                // Another window may have replaced the saved login during generation.
+                let usage = match profile {
+                    Ok(profile)
+                        if findings_cache.is_none()
+                            && profile.provider != Provider::Disconnected
+                            && check_profile(path.as_deref(), &profile).is_ok() =>
+                    {
+                        *usage.borrow()
+                    }
+                    _ => Usage::default(),
+                };
+
                 Ok(CompletedAnswer {
+                    usage,
                     rendered,
                     cache_entry: findings_cache.map(|cache| (cache, prompt.input)),
                 })
@@ -770,6 +810,7 @@ impl Assistant {
         });
 
         Ok(AnswerJob {
+            usage: Usage::default(),
             job,
             result,
             streaming: Some(streaming),
@@ -858,6 +899,7 @@ enum RequestKind {
 }
 
 pub(super) struct PendingReply {
+    show_usage: bool,
     paper_id: PaperId,
     pub(super) provider: Provider,
     kind: RequestKind,
@@ -869,11 +911,13 @@ pub(super) struct PendingReply {
 type RenderedAnswer = (String, Vec<usize>);
 
 struct CompletedAnswer {
+    usage: Usage,
     rendered: RenderedAnswer,
     cache_entry: Option<(FindingsCache, String)>,
 }
 
 pub(super) struct AnswerJob {
+    usage: Usage,
     job: JoinHandle<()>,
     result: Receiver<Result<CompletedAnswer, AssistantError>>,
     streaming: Option<watch::Receiver<String>>,
@@ -919,6 +963,7 @@ impl AnswerJob {
             cache.lock().unwrap().put(input, completed.rendered.clone());
         }
 
+        self.usage = completed.usage;
         Some(Ok(completed.rendered))
     }
 

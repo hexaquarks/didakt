@@ -759,7 +759,7 @@ fn compact_status_keeps_model_versions_and_shortens_only_when_needed() {
         let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
         terminal
             .draw(|frame| {
-                draw_chat_status(frame, frame.area(), model, Some(level));
+                draw_chat_status(frame, frame.area(), model, Some(level), Usage::default());
             })
             .unwrap();
 
@@ -877,4 +877,38 @@ fn a_new_turn_after_a_long_paste_opens_beyond_terminal_coordinate_limits() {
         .unwrap();
 
     assert!(terminal.backend().to_string().contains("Next answer"));
+}
+
+#[test]
+fn usage_yields_to_the_existing_model_and_level_before_either_is_shortened() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut usage = Usage::default();
+    usage.tokens = Some(12400);
+
+    for width in [58, 32, 22] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_chat_status(
+                    frame,
+                    frame.area(),
+                    "GPT-6.3 Astra",
+                    Some(ExplanationLevel::Intermediate),
+                    usage,
+                );
+            })
+            .unwrap();
+
+        let row = terminal.backend().to_string();
+        assert!(row.contains("GPT-6.3 Astra"), "{row}");
+        match width {
+            58 => assert!(row.contains("Intermediate  12.4K \""), "{row}"),
+            32 => assert!(
+                row.contains("Intermediate") && !row.contains("12.4K"),
+                "{row}"
+            ),
+            _ => assert!(row.contains("Int.") && !row.contains("12.4K"), "{row}"),
+        }
+    }
 }

@@ -238,12 +238,19 @@ fn chat_streams_structured_text_and_rechecks_local_routing() {
         let (ollama, server) = fixture().await;
         let prompt = prompt();
         let (progress, preview) = AnswerProgress::channel();
+        let usage = progress.usage.subscribe();
         let first = r#"{"passages":[{"text":"Ridge"#;
         let last = r#" site","pages":[1]}],"evidence_limit":""}"#;
 
         let serve = async {
             server.show(LOCAL).await;
-            let stream = format!("{}{}", event(first, false), event(last, true));
+            let terminal = json!({
+                "message": {"role": "assistant", "content": last},
+                "done": true,
+                "prompt_eval_count": 12000,
+                "eval_count": 400
+            });
+            let stream = format!("{}{terminal}\n", event(first, false));
             let body = server.respond("POST /api/chat", "200 OK", &stream).await;
 
             assert_eq!(body["model"], "lab/reader:7b:local");
@@ -262,6 +269,22 @@ fn chat_streams_structured_text_and_rechecks_local_routing() {
         let (result, ()) = join(chat, serve).await;
         assert_eq!(result.unwrap().passages[0].text, "Ridge site");
         assert_eq!(*preview.borrow(), format!("{first}{last}"));
+
+        let backend = ratatui::backend::TestBackend::new(58, 1);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                crate::assistant::panel::draw_chat_status(
+                    frame,
+                    frame.area(),
+                    MODEL,
+                    None,
+                    *usage.borrow(),
+                );
+            })
+            .unwrap();
+        let row = terminal.backend().to_string();
+        assert!(row.contains(MODEL) && row.contains("12.4K"), "{row}");
     });
 }
 
