@@ -1097,16 +1097,60 @@ fn an_interrupted_saved_key_update_requires_reconnect_before_sending_a_question(
 }
 
 #[test]
-fn a_multiline_key_paste_is_rejected_as_one_masked_operation() {
-    let mut assistant = Assistant::default();
-    open_new_openai_key(&mut assistant);
-    assert!(assistant.handle_provider_dialog(Event::Paste("fixture\nsecret".into())));
+fn api_key_entry_shows_only_the_prompt_until_input_is_invalid() {
+    let profile = tempfile::tempdir().unwrap();
+    let provider_rows = [
+        "OpenAI / ChatGPT",
+        "Anthropic / Claude",
+        "Ollama (local)",
+        "Google / Gemini",
+        "DeepSeek API",
+    ];
 
-    let dialog = render_dialog(&assistant);
-    assert!(dialog.contains("Enter an API key"));
-    assert!(dialog.contains("without spaces or line breaks"));
-    assert!(!dialog.contains("fixture"));
-    assert!(!dialog.contains("secret"));
+    for (index, provider) in provider_rows.into_iter().enumerate() {
+        if provider == "Ollama (local)" {
+            continue;
+        }
+
+        let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
+        if provider == "OpenAI / ChatGPT" {
+            open_new_openai_key(&mut assistant);
+        } else {
+            submit(&mut assistant, "/login", None);
+            for _ in 0..index {
+                press(&mut assistant, KeyCode::Down, None);
+            }
+            assert!(render_dialog(&assistant).contains(&format!("› {provider}")));
+            press(&mut assistant, KeyCode::Enter, None);
+        }
+
+        let idle = render_dialog(&assistant);
+        assert!(idle.contains("Enter an API key"), "{provider}: {idle}");
+        let visible_body: Vec<_> = idle
+            .lines()
+            .filter_map(|line| {
+                let (_, after_left_border) = line.split_once('│')?;
+                let (body, _) = after_left_border.split_once('│')?;
+
+                Some(body.trim())
+            })
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(visible_body, ["›"], "{provider}: {idle}");
+
+        assert!(assistant.handle_provider_dialog(Event::Paste("fixture\nsecret".into())));
+        let invalid = render_dialog(&assistant);
+        assert!(
+            invalid.contains("Enter an API key"),
+            "{provider}: {invalid}"
+        );
+        assert!(
+            invalid.contains("without spaces or line breaks"),
+            "{provider}: {invalid}"
+        );
+        assert!(!invalid.contains("fixture"), "{provider}: {invalid}");
+        assert!(!invalid.contains("secret"), "{provider}: {invalid}");
+    }
 }
 
 fn open_new_openai_key(assistant: &mut Assistant) {
