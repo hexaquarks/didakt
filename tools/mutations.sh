@@ -33,11 +33,33 @@ base=$(git rev-parse --verify --end-of-options "$1^{commit}") || {
 patch=$(mktemp)
 trap 'rm -f "$patch"' EXIT
 
+# cargo-mutants includes the line before a deletion, even in a replacement.
+# Keep only insertions at their new line numbers so untouched neighbors stay out.
+added_lines() {
+    awk '
+        /^\+\+\+ / { destination = $0 }
+
+        /^@@ / && $3 !~ /,0$/ {
+            if (destination) {
+                print "--- /dev/null"
+                print destination
+                destination = ""
+            }
+
+            print "@@ -0,0 " $3 " @@"
+        }
+
+        /^>/ { print "+" substr($0, 2) }
+    '
+}
+
 git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ \
-    --unified=0 --diff-filter=AMR --find-renames "$base" -- "${core[@]}" > "$patch"
+    --unified=0 --inter-hunk-context=0 --output-indicator-new='>' \
+    --diff-filter=AMR --find-renames "$base" -- "${core[@]}" |
+    added_lines > "$patch"
 
 # Deletions and mode changes leave no new lines to exercise.
-if ! grep -Eq '^@@ .* \+[0-9]+(,[1-9][0-9]*)? @@' "$patch"; then
+if [[ ! -s $patch ]]; then
     echo "No changed core lines since $base. Skipping mutation testing."
     exit 0
 fi
