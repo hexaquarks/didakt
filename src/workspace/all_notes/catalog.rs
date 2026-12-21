@@ -1,11 +1,18 @@
-use std::{cmp::Reverse, fs, io, path::Path};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeSet, HashMap},
+    fs, io,
+    path::Path,
+};
 
 use time::OffsetDateTime;
 
 use crate::{
-    paper::Paper,
+    discovery::Provider,
+    paper::{Paper, PaperId},
     paper_notes::PaperNotes,
     projects::{Project, ProjectId, Projects},
+    taxonomy::BrowseTree,
     workspace::{notebook_store, research::ResearchStore},
 };
 
@@ -22,6 +29,7 @@ pub(super) struct Entry {
     pub modified: OffsetDateTime,
     pub text: String,
     searchable: String,
+    subjects: BTreeSet<&'static str>,
 }
 
 #[derive(PartialEq)]
@@ -66,6 +74,7 @@ impl Entry {
             modified,
             text,
             searchable,
+            subjects: BTreeSet::new(),
         }
     }
 
@@ -94,7 +103,19 @@ impl Entry {
         )))
     }
 
-    pub fn matches(&self, query: &str, kind: Kind, project: Option<&Project>) -> bool {
+    pub fn matches(
+        &self,
+        query: &str,
+        kind: Kind,
+        project: Option<&Project>,
+        subjects: Option<&BTreeSet<String>>,
+    ) -> bool {
+        if let Some(selected) = subjects
+            && !self.subjects.iter().any(|key| selected.contains(*key))
+        {
+            return false;
+        }
+
         if !self.searchable.contains(query) {
             return false;
         }
@@ -111,18 +132,50 @@ impl Entry {
     }
 }
 
+fn paper_subjects(categories: &[String]) -> BTreeSet<&'static str> {
+    let tree = BrowseTree::bundled();
+    let mut subjects = BTreeSet::new();
+
+    for category in categories {
+        let Some(index) = tree.index(category) else {
+            continue;
+        };
+        let node = tree.node(index);
+
+        // Shared Browse rows can represent distinct subscriptions. Only inherit
+        // broader fields across providers, never another key on the same row.
+        let Some(route) = node.native_route(category) else {
+            continue;
+        };
+        subjects.extend(node.subscription_key(route));
+
+        for parent in tree.ancestors(index) {
+            let ancestor = tree.node(parent);
+            if ancestor.field() || route.provider() == Provider::OpenAlex {
+                subjects.extend(ancestor.openalex_subscription());
+            }
+        }
+    }
+
+    subjects
+}
+
 impl Catalog {
     // Imported notes may have no metadata sidecar. Only use the exact saved edition.
-    pub(super) fn resolve_paper_titles(&mut self, saved: &crate::library::SavedPapers) {
-        let papers: std::collections::HashMap<_, _> = saved
+    pub(super) fn resolve_papers(&mut self, saved: &crate::library::SavedPapers) {
+        let papers: HashMap<_, _> = saved
             .entries()
             .iter()
             .map(|entry| (&entry.paper.id, &entry.paper))
             .collect();
 
+        let mut by_id = HashMap::new();
         for entry in &mut self.notes {
-            if let Source::Paper(paper) = &mut entry.source
-                && paper.title == paper.id.to_string()
+            let Source::Paper(paper) = &mut entry.source else {
+                continue;
+            };
+
+            if paper.title == paper.id.to_string()
                 && let Some(saved) = papers.get(&paper.id)
             {
                 paper.as_mut().clone_from(*saved);
@@ -130,6 +183,40 @@ impl Catalog {
                 entry
                     .searchable
                     .push_str(&format!("\n{}", paper.title.to_lowercase()));
+            }
+
+            let metadata = papers
+                .get(&paper.id)
+                .filter(|_| paper.categories.is_empty());
+            let categories = metadata.map_or(&paper.categories, |saved| &saved.categories);
+            entry.subjects = paper_subjects(categories);
+            by_id.insert(paper.id.clone(), entry.subjects.clone());
+        }
+
+        // Include project members without notes as well as detached notes
+        // whose metadata is no longer in the library.
+        self.resolve_notebooks(&papers, &by_id);
+    }
+
+    fn resolve_notebooks(
+        &mut self,
+        papers: &HashMap<&PaperId, &Paper>,
+        by_id: &HashMap<PaperId, BTreeSet<&'static str>>,
+    ) {
+        for entry in &mut self.notes {
+            let Source::Notebook(id) = entry.source else {
+                continue;
+            };
+            let Some(project) = self.projects.get(id) else {
+                continue;
+            };
+
+            for member in project.papers() {
+                if let Some(subjects) = by_id.get(member) {
+                    entry.subjects.extend(subjects);
+                } else if let Some(paper) = papers.get(member) {
+                    entry.subjects.extend(paper_subjects(&paper.categories));
+                }
             }
         }
     }
@@ -177,5 +264,25 @@ impl Catalog {
         });
         catalog.notes.sort_by_key(|entry| Reverse(entry.modified));
         catalog
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_notes_inherits_fields_without_merging_provider_subscriptions() {
+        let arxiv = paper_subjects(&["cs.AI".into()]);
+        assert_eq!(arxiv, BTreeSet::from(["cs.AI", "field:17"]));
+
+        let openalex = paper_subjects(&["subfield:1702".into()]);
+        assert_eq!(openalex, BTreeSet::from(["subfield:1702", "field:17"]));
+
+        let topic = paper_subjects(&["topic:T11727".into()]);
+        assert!(topic.contains("subfield:1703"));
+        assert!(topic.contains("field:17"));
+
+        assert!(paper_subjects(&["future.XY".into()]).is_empty());
     }
 }

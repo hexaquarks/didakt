@@ -124,7 +124,7 @@ enum DraftOrigin {
     Explicit,
 }
 
-pub(super) struct Picker {
+pub(in crate::workspace) struct Picker {
     title: &'static str,
     draft: Option<BTreeSet<String>>,
     origin: DraftOrigin,
@@ -141,6 +141,18 @@ pub(super) struct Picker {
 }
 
 impl Picker {
+    pub fn subject_label(active: Option<&BTreeSet<String>>, compact: bool) -> String {
+        let Some(keys) = active else {
+            return if compact { "Subjects" } else { "All subjects" }.into();
+        };
+
+        if let Some(key) = keys.first().filter(|_| keys.len() == 1) {
+            crate::taxonomy::subscription_label(key)
+        } else {
+            format!("{} subjects", keys.len())
+        }
+    }
+
     pub fn subjects(subjects: Vec<&str>, active: Option<&BTreeSet<String>>) -> Self {
         let mut entries = vec![Entry::new(
             Choice::Subject(None),
@@ -226,7 +238,7 @@ impl Picker {
         }
     }
 
-    pub fn handle(&mut self, event: Event) -> Result {
+    pub(super) fn handle(&mut self, event: Event) -> Result {
         match event {
             Event::Key(key) => return self.key(key),
             Event::Mouse(mouse) => return self.mouse(mouse),

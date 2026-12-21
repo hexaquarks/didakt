@@ -1,6 +1,6 @@
 mod arrivals;
 mod feed;
-mod picker;
+pub(super) mod picker;
 mod preview;
 pub(super) mod routes;
 pub(super) mod session;

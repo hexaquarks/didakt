@@ -105,11 +105,19 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn inbox_overlay_open(&self) -> bool {
-        self.inbox.view.picker.is_some() || self.inbox.view.preview_dialog.is_some()
+        self.all_notes.subject_picker.is_some()
+            || self.inbox.view.picker.is_some()
+            || self.inbox.view.preview_dialog.is_some()
     }
 
     pub(in crate::workspace) fn draw_inbox_overlay(&self, frame: &mut Frame) {
-        if let Some(picker) = &self.inbox.view.picker {
+        let picker = self
+            .all_notes
+            .subject_picker
+            .as_deref()
+            .or(self.inbox.view.picker.as_ref());
+
+        if let Some(picker) = picker {
             picker.draw(frame);
             picker.hover_actions(frame, &self.hover.borrow());
         } else if let Some(dialog) = &self.inbox.view.preview_dialog {
@@ -146,13 +154,18 @@ impl Workspace {
             return true;
         }
 
-        let Some(picker) = &mut self.inbox.view.picker else {
+        let notes_picker = self.all_notes.subject_picker.as_deref_mut();
+        let notes_open = notes_picker.is_some();
+        let Some(picker) = notes_picker.or(self.inbox.view.picker.as_mut()) else {
             return false;
         };
 
         match picker.handle(event) {
             picker::Result::Keep => return true,
             picker::Result::Close => {}
+            picker::Result::Apply(subjects) if notes_open => {
+                self.all_notes.apply_subjects(subjects);
+            }
             picker::Result::Apply(subjects) => {
                 self.inbox.apply_filter(subjects);
             }
@@ -161,6 +174,7 @@ impl Workspace {
             }
         }
 
+        self.all_notes.subject_picker = None;
         self.inbox.view.picker = None;
         true
     }
@@ -181,6 +195,8 @@ impl Workspace {
     pub(in crate::workspace) fn observe_follow_changes(&mut self) {
         while let Some(subject) = self.discovery.take_follow_change() {
             self.inbox.following_changed(subject);
+            let followed = self.discovery.followed_in(crate::discovery::Sources::All);
+            self.all_notes.retain_followed(&followed);
         }
     }
 

@@ -1714,6 +1714,26 @@ mod tests {
     }
 
     #[test]
+    fn all_notes_picker_does_not_replace_the_saved_inbox_filter_during_startup() {
+        let mut workspace = crate::workspace::Workspace::default();
+        workspace.inbox.awaiting_initial_state = true;
+        let picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
+        workspace.all_notes.subject_picker = Some(Box::new(picker));
+
+        let state = state_with_saved_subset();
+        let saved = state.subject_filter.clone();
+        workspace.inbox.apply_reply(Reply::Loaded(Ok(state)));
+
+        for key in [KeyCode::End, KeyCode::Char(' '), KeyCode::Enter] {
+            assert!(workspace.handle_inbox_overlay(Event::Key(key.into())));
+        }
+
+        assert!(workspace.all_notes.subject_picker.is_none());
+        assert_eq!(workspace.inbox.view.subjects, saved);
+        assert!(workspace.inbox.retriable_edits.is_empty());
+    }
+
+    #[test]
     fn opening_the_picker_during_startup_preserves_the_saved_selection() {
         let mut inbox = Inbox::default();
         inbox.awaiting_initial_state = true;

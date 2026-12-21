@@ -3,6 +3,7 @@ mod view;
 
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeSet,
     path::Path,
     sync::mpsc::{self, Receiver, TryRecvError},
 };
@@ -14,6 +15,7 @@ use crate::{paper::Paper, paper_source::PaperSource, projects::ProjectId, scroll
 
 use super::{
     Focus, Workspace,
+    inbox::picker::Picker,
     input::move_list_selection,
     keybindings::ACTIONS_KEY,
     library::search::Search,
@@ -38,6 +40,8 @@ pub(super) struct AllNotes {
     query: String,
     project: Option<ProjectId>,
     kind: Kind,
+    subjects: Option<BTreeSet<String>>,
+    pub(super) subject_picker: Option<Box<Picker>>,
     behind: Option<NotebookVisit>,
     mode: Mode,
     scroll: RefCell<ListScroll>,
@@ -99,7 +103,7 @@ impl AllNotes {
         };
 
         self.pending = None;
-        catalog.resolve_paper_titles(saved);
+        catalog.resolve_papers(saved);
         let old = std::mem::replace(&mut self.catalog, catalog);
         let previous = self
             .results
@@ -116,7 +120,7 @@ impl AllNotes {
         if self.project.is_none() || project.is_some() {
             let query = self.query.to_lowercase();
             for (index, entry) in self.catalog.notes.iter().enumerate() {
-                if entry.matches(&query, self.kind, project) {
+                if entry.matches(&query, self.kind, project, self.subjects.as_ref()) {
                     self.results.push(index);
                 }
             }
@@ -157,6 +161,29 @@ impl AllNotes {
         }
 
         *self.preview.get_mut() = preview;
+    }
+
+    pub(super) fn apply_subjects(&mut self, subjects: Option<BTreeSet<String>>) {
+        self.subjects = subjects;
+        self.mode = Mode::List;
+        self.filter(None);
+    }
+
+    pub(super) fn retain_followed(&mut self, followed: &[&str]) {
+        let Some(selected) = &mut self.subjects else {
+            return;
+        };
+
+        let previous = selected.len();
+        selected.retain(|key| followed.contains(&key.as_str()));
+        if selected.len() == previous && !followed.is_empty() {
+            return;
+        }
+
+        if selected.is_empty() {
+            self.subjects = None;
+        }
+        self.filter(None);
     }
 
     fn cycle_project(&mut self) {
@@ -483,6 +510,11 @@ impl Workspace {
                 let field = Search::new(notes.query.clone(), notes.query.clone());
                 notes.mode = Mode::Search(Box::new(field));
             }
+            KeyCode::Char('s') if notes.behind.is_none() => {
+                let subjects = self.discovery.followed_in(crate::discovery::Sources::All);
+                let picker = Picker::subjects(subjects, notes.subjects.as_ref());
+                notes.subject_picker = Some(Box::new(picker));
+            }
             KeyCode::Char('t') if notes.behind.is_none() => {
                 notes.mode = Mode::List;
                 notes.kind = notes.kind.next();
@@ -516,5 +548,22 @@ impl Workspace {
                 notes.select(next);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_notes_returns_to_all_when_the_last_selected_follow_is_removed() {
+        let mut notes = AllNotes::default();
+        notes.apply_subjects(Some(BTreeSet::from(["cs.AI".into(), "hep-ex".into()])));
+
+        notes.retain_followed(&["cs.AI", "cs.LG"]);
+        assert_eq!(notes.subjects, Some(BTreeSet::from(["cs.AI".into()])));
+
+        notes.retain_followed(&[]);
+        assert_eq!(notes.subjects, None);
     }
 }

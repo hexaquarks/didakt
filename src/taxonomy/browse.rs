@@ -65,7 +65,7 @@ impl BrowseNode {
             .chain(self.europe_subscription())
     }
 
-    fn openalex_subscription(&self) -> Option<&'static str> {
+    pub(crate) fn openalex_subscription(&self) -> Option<&'static str> {
         match self.scope {
             Scope::Subject(subject) if !self.domain() => subject.openalex_key,
             _ => None,

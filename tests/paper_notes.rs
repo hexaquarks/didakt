@@ -3282,3 +3282,89 @@ fn saved_note_link_returns_to_saved_and_keeps_the_excerpt_short() {
     press(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "n  Notes");
 }
+
+#[test]
+fn all_notes_without_follows_keeps_unclassified_notes_visible() {
+    let profile = Profile::new();
+    fs::write(profile.notes_path(1), "Unclassified").unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    type_text(&mut workspace, "s");
+    assert!(screen(&workspace).contains("All subjects"));
+
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("Unclassified"));
+}
+
+#[test]
+fn all_notes_filters_cross_listed_papers_and_project_notebooks_by_followed_subject() {
+    let profile = Profile::new();
+    let library = Library::new(profile.library_dir());
+    let mut paper = profile.paper(1);
+    paper.categories.push("cs.AI".into());
+    let mut other = profile.paper(2);
+    other.categories = vec!["cs.LG".into()];
+
+    for member in [&paper, &other] {
+        library
+            .save(member.clone(), ReadingPosition::default())
+            .unwrap();
+    }
+
+    let project = ResearchStore::new(profile.library_dir())
+        .apply_project(ProjectCommand::Create {
+            name: NOTEBOOK_PROJECT.into(),
+            papers: vec![paper.id, other.id],
+        })
+        .unwrap()
+        .id;
+    let path = profile.notebook_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "Shared notebook").unwrap();
+    fs::write(profile.notes_path(1), "Shared paper").unwrap();
+    fs::write(profile.notes_path(3), "Unclassified").unwrap();
+
+    let favorites = profile
+        .library_dir()
+        .join("workspace/discover-favorites.json");
+    let follows = r#"{"stars":{},"following":{"cs.AI":null,"field:17":null}}"#;
+    fs::write(&favorites, follows).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    assert!(screen(&workspace).contains("3 notes"));
+
+    type_text(&mut workspace, "s");
+    assert!(screen(&workspace).contains("Starred subjects"));
+    assert!(workspace.handle_paste("Computer Science".into()));
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Enter);
+
+    let filtered = screen(&workspace);
+    assert!(filtered.contains("Computer Science"), "{filtered}");
+    assert!(filtered.contains("2 notes"));
+    assert!(!filtered.contains("Unclassified"));
+
+    type_text(&mut workspace, "s");
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(screen(&workspace).contains("2 notes"));
+
+    type_text(&mut workspace, "s");
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("2 subjects"));
+    assert!(screen(&workspace).contains("2 notes"));
+
+    type_text(&mut workspace, "/shared");
+    press(&mut workspace, KeyCode::Enter);
+    type_text(&mut workspace, "ftt");
+    assert!(screen(&workspace).contains("Shared notebook"));
+    assert!(screen(&workspace).contains("1 note"));
+    assert_eq!(fs::read_to_string(favorites).unwrap(), follows);
+}
