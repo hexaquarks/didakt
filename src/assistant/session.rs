@@ -69,7 +69,7 @@ pub struct Assistant {
     pub(super) selection: RefCell<super::panel::selection::ChatSelection>,
     pub(super) citations: RefCell<super::citations::Citations>,
     conversations: HashMap<PaperId, Conversation>,
-    pending: Option<PendingReply>,
+    pending: HashMap<PaperId, PendingReply>,
     reply_updates: Vec<ReplyUpdate>,
     runtime: Option<Runtime>,
     transport: Option<Arc<dyn AssistantTransport>>,
@@ -113,6 +113,15 @@ impl Assistant {
         }
 
         self.cancel();
+        self.activate_tab(paper);
+    }
+
+    /// Tab switches leave requests running for the edition that started them.
+    pub(crate) fn activate_tab(&mut self, paper: Option<&PaperId>) {
+        if self.active_paper.as_ref() == paper {
+            return;
+        }
+
         self.clear_usage();
         self.active_paper = paper.cloned();
         self.selection.take();
@@ -416,33 +425,36 @@ impl Assistant {
         true
     }
 
+    pub(crate) fn any_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub fn is_pending(&self) -> bool {
-        self.pending.is_some()
+        self.pending_reply().is_some()
     }
 
     pub(super) fn pending_question(&self) -> Option<&str> {
-        self.pending
-            .as_ref()
+        self.pending_reply()
             .map(|pending| pending.question.as_str())
     }
 
     pub(super) fn pending_answer(&self) -> Option<&str> {
-        self.pending.as_ref()?.reply.preview()
+        self.pending_reply()?.reply.preview()
     }
 
     pub(super) fn pending_reply(&self) -> Option<&PendingReply> {
-        self.pending.as_ref()
+        self.pending.get(self.active_paper.as_ref()?)
     }
 
     pub(crate) fn advance_progress(&mut self, now: Instant) -> bool {
-        self.pending
-            .as_mut()
+        self.active_paper
+            .as_ref()
+            .and_then(|id| self.pending.get_mut(id))
             .is_some_and(|pending| pending.reply.advance_progress(now))
     }
 
     pub(super) fn is_question_pending(&self) -> bool {
-        self.pending
-            .as_ref()
+        self.pending_reply()
             .is_some_and(|pending| pending.kind == RequestKind::Question)
     }
 
@@ -527,8 +539,8 @@ impl Assistant {
         self.login_usage = JoinSet::new();
         self.usage = Usage::default();
 
-        // A reply from the previous profile must not restore its usage.
-        if let Some(pending) = &mut self.pending {
+        // Background replies may finish after the reader switches away and back.
+        for pending in self.pending.values_mut() {
             pending.show_usage = false;
         }
     }
@@ -536,6 +548,10 @@ impl Assistant {
     fn reset_provider_history(&mut self) {
         self.clear_usage();
         self.findings_cache = None;
+        let pending_ids: Vec<_> = self.pending.keys().cloned().collect();
+        for id in pending_ids {
+            self.cancel_tab(&id);
+        }
 
         // Keep completed turns readable while excluding them from a new account's requests.
         for conversation in self.conversations.values_mut() {
@@ -544,57 +560,54 @@ impl Assistant {
     }
 
     fn poll_reply(&mut self) {
-        let Some(pending) = &mut self.pending else {
-            return;
-        };
-        let Some(outcome) = pending.reply.poll_result() else {
-            if let Some(markdown) = pending.reply.poll_preview() {
-                self.reply_updates.push(ReplyUpdate::Partial {
-                    paper_id: pending.paper_id.clone(),
-                    markdown: markdown.to_owned(),
-                });
-            }
-            return;
-        };
-        let pending = self
-            .pending
-            .take()
-            .expect("the active request just completed");
-        let conversation = self
-            .conversations
-            .get_mut(&pending.paper_id)
-            .expect("request has a conversation");
-
-        let paper_id = pending.paper_id.clone();
-        let update = match outcome {
-            Ok((answer, cited_pages)) => {
-                if pending.show_usage {
-                    self.usage = pending.reply.usage;
+        self.pending.retain(|id, pending| {
+            let Some(outcome) = pending.reply.poll_result() else {
+                if let Some(markdown) = pending.reply.poll_preview() {
+                    self.reply_updates.push(ReplyUpdate::Partial {
+                        paper_id: id.clone(),
+                        markdown: markdown.to_owned(),
+                    });
                 }
 
-                let turn = Turn {
-                    question: pending.question.clone(),
-                    answer,
-                    cited_pages,
-                };
-                conversation.turns.push(turn.clone());
+                return true;
+            };
 
-                if pending.kind == RequestKind::Question {
-                    conversation.clear_draft();
-                }
+            let conversation = self
+                .conversations
+                .get_mut(id)
+                .expect("request has a conversation");
+            let paper_id = pending.paper_id.clone();
+            let update = match outcome {
+                Ok((answer, cited_pages)) => {
+                    if pending.show_usage {
+                        self.usage = pending.reply.usage;
+                    }
 
-                ReplyUpdate::Finalized {
-                    paper_id,
-                    provider: pending.provider,
-                    turn,
+                    let turn = Turn {
+                        question: pending.question.clone(),
+                        answer,
+                        cited_pages,
+                    };
+                    conversation.turns.push(turn.clone());
+
+                    if pending.kind == RequestKind::Question {
+                        conversation.clear_draft();
+                    }
+
+                    ReplyUpdate::Finalized {
+                        paper_id,
+                        provider: pending.provider,
+                        turn,
+                    }
                 }
-            }
-            Err(error) => {
-                conversation.notice = Some(Notice::Failed(error));
-                ReplyUpdate::Failed { paper_id, error }
-            }
-        };
-        self.reply_updates.push(update);
+                Err(error) => {
+                    conversation.notice = Some(Notice::Failed(error));
+                    ReplyUpdate::Failed { paper_id, error }
+                }
+            };
+            self.reply_updates.push(update);
+            false
+        });
     }
 
     pub(super) fn conversation(&self) -> Option<&Conversation> {
@@ -615,7 +628,13 @@ impl Assistant {
     }
 
     fn cancel(&mut self) {
-        if let Some(pending) = self.pending.take() {
+        if let Some(id) = self.active_paper.clone() {
+            self.cancel_tab(&id);
+        }
+    }
+
+    pub(crate) fn cancel_tab(&mut self, id: &PaperId) {
+        if let Some(pending) = self.pending.remove(id) {
             let conversation = self
                 .conversations
                 .get_mut(&pending.paper_id)
@@ -756,15 +775,18 @@ impl Assistant {
         let supplied_page_count = prompt.supplied_pages.len();
         let reply = self.start_answer(ready(Ok(prompt)), None)?;
 
-        self.pending = Some(PendingReply {
-            show_usage: true,
-            paper_id: paper_id.clone(),
-            provider,
-            kind,
-            question,
-            supplied_page_count,
-            reply,
-        });
+        self.pending.insert(
+            paper_id.clone(),
+            PendingReply {
+                show_usage: true,
+                paper_id: paper_id.clone(),
+                provider,
+                kind,
+                question,
+                supplied_page_count,
+                reply,
+            },
+        );
 
         Ok(())
     }
