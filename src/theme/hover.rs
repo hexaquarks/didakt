@@ -98,7 +98,7 @@ impl Hover {
         }
     }
 
-    fn register(&self, area: Rect, screen: Rect) -> Option<Rect> {
+    pub(crate) fn register(&self, area: Rect, screen: Rect) -> Option<Rect> {
         let area = area.intersection(screen);
         if area.is_empty() {
             return None;

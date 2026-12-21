@@ -3368,3 +3368,35 @@ fn all_notes_filters_cross_listed_papers_and_project_notebooks_by_followed_subje
     assert!(screen(&workspace).contains("1 note"));
     assert_eq!(fs::read_to_string(favorites).unwrap(), follows);
 }
+
+#[test]
+fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
+    let profile = Profile::new();
+    let path = profile.notes_path(2);
+    fs::write(&path, "Original").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    press(&mut workspace, KeyCode::Tab);
+    type_text(&mut workspace, "private draft");
+    let draft = screen(&workspace);
+    assert!(draft.contains("private draft"), "{draft}");
+
+    open(&mut workspace, profile.paper(2));
+    assert!(!screen(&workspace).contains("private draft"));
+    prefix(&mut workspace, '[');
+    assert!(screen(&workspace).contains("private draft"));
+    prefix(&mut workspace, ']');
+    toggle_notes(&mut workspace);
+
+    fs::write(&path, "External").unwrap();
+    workspace.handle_paste("Local ".into());
+    for action in ['[', 'w'] {
+        prefix(&mut workspace, action);
+        assert_eq!(
+            workspace.active_document().unwrap().0.id,
+            profile.paper(2).id
+        );
+        assert!(screen(&workspace).contains("Local Original"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "External");
+    }
+}

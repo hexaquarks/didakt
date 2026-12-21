@@ -66,6 +66,10 @@ impl Workspace {
     }
 
     pub fn accepts_paste(&self) -> bool {
+        if self.tab_menu_open() {
+            return true;
+        }
+
         if self.notes_screen() || self.notebook_screen() || self.notebook.capture.is_some() {
             return true;
         }
@@ -103,6 +107,10 @@ impl Workspace {
     }
 
     pub fn handle_paste(&mut self, mut text: String) -> bool {
+        if self.tab_menu_open() {
+            return true;
+        }
+
         if let Some(help) = &mut self.shortcuts {
             let handled = help.paste(&text);
             text.zeroize();
@@ -198,6 +206,11 @@ impl Workspace {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
         if key.kind == KeyEventKind::Release {
+            return ControlFlow::Continue(());
+        }
+
+        if self.tab_menu_open() {
+            self.tab_menu_key(key.code);
             return ControlFlow::Continue(());
         }
 
@@ -525,6 +538,7 @@ impl Workspace {
             'h' | 'j' | 'k' | 'l' => self.select_directional_pane(command, screen),
             'H' | 'J' | 'K' | 'L' => self.resize_directional_pane(command, screen),
             '=' => self.reset_pane_sizes(),
+            '[' | ']' | 'w' => self.tab_command(command),
             'c' => self.cycle_pane(false),
             'm' => self.select_paper_side(self.paper_side_mode().opposite()),
             'p' => self.focus_pane(Focus::Content),
@@ -747,6 +761,10 @@ impl Workspace {
     fn handle_mouse_action(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         if self.confirmation.is_none() && self.paper_information.is_some() {
             self.handle_paper_information(Event::Mouse(mouse));
+            return true;
+        }
+
+        if self.tab_mouse(mouse, screen) {
             return true;
         }
 

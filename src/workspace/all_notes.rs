@@ -308,6 +308,7 @@ impl Workspace {
             return;
         }
 
+        self.tabs.invalidate_note(&paper.id);
         self.all_notes.editor.visible = true;
         self.all_notes.editor.attach(&paper, None);
         self.all_notes.mode = Mode::Edit {

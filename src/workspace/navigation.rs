@@ -1,4 +1,3 @@
-use crate::page_graphics::PdfViewport;
 use crate::paper::{Paper, PaperId};
 use crate::projects::ProjectId;
 
@@ -6,9 +5,6 @@ use super::{
     Focus, Workspace, discovery, library,
     notebook::Document as NotebookDocument,
     notebook_capture::Target as NotebookTarget,
-    notes::Notes,
-    pdf_loads::LoadMode,
-    reader::Reader,
     sidebar::{self, Action, Destination},
 };
 
@@ -25,12 +21,13 @@ pub(super) enum ReaderOrigin {
 
 pub(super) struct NotebookOrigin {
     panes: PaneOrigin,
-    reader: Option<SuspendedReader>,
+    reader: Option<PaperId>,
 }
 
 pub(super) struct NotebookSourceOrigin {
     project: ProjectId,
     document: NotebookDocument,
+    pub(super) original: Option<super::paper_tabs::Parked>,
     behind: Option<NotebookOrigin>,
 }
 
@@ -50,7 +47,7 @@ enum BrowseEntry {
 pub(super) struct BrowseOrigin {
     visit: BrowseVisit,
     results: discovery::Origin,
-    behind: Option<SuspendedReader>,
+    behind: Option<PaperId>,
     reopened_reader: Option<ReopenedReader>,
 }
 
@@ -61,13 +58,6 @@ enum ReopenedReader {
     Inbox,
     ProjectPapers(ProjectId),
     ProjectNotebook(Box<NotebookSourceOrigin>),
-}
-
-struct SuspendedReader {
-    reader: Reader,
-    viewport: Option<PdfViewport>,
-    origin: Option<ReaderOrigin>,
-    notes: Notes,
 }
 
 #[derive(Clone, Copy)]
@@ -100,19 +90,6 @@ impl ReaderOrigin {
             },
             _ => None,
         }
-    }
-
-    fn take_interrupted_reader(&mut self, id: &PaperId) -> Option<SuspendedReader> {
-        let Self::Browse(origin) = self else {
-            return None;
-        };
-
-        let interrupted = origin.behind.as_mut()?;
-        if interrupted.reader.paper.id == *id {
-            return origin.behind.take();
-        }
-
-        interrupted.origin.as_mut()?.take_interrupted_reader(id)
     }
 }
 
@@ -193,8 +170,6 @@ impl Workspace {
         let behind = self.pane_origin();
         self.discovery.close_details();
         if entry != BrowseEntry::Shortcut {
-            self.reader_origin = None;
-            self.notes.detach();
             self.reset_reader();
         }
 
@@ -308,16 +283,9 @@ impl Workspace {
         self.discovery.preview.get_mut().hide();
         self.destination = visit.destination;
 
-        if visit.entry == BrowseEntry::Shortcut
-            && !self.reading_edition(&paper.id)
-            && let Some(interrupted) = self
-                .reader_origin
-                .as_mut()
-                .and_then(|origin| origin.take_interrupted_reader(&paper.id))
-        {
-            // An already visited edition keeps its position and replaces its old return address.
-            self.reset_reader();
-            self.resume_reader(interrupted);
+        if visit.entry == BrowseEntry::Shortcut && self.tabs.contains_parked(&paper.id) {
+            self.park_reader();
+            self.resume_tab(&paper.id);
         }
 
         if self.reading_edition(&paper.id) {
@@ -368,22 +336,7 @@ impl Workspace {
             return;
         }
 
-        let mut behind = None;
-        if let Some(reader) = self.reader.take() {
-            if visit.entry == BrowseEntry::Shortcut {
-                let side_mode = self.notes.visible;
-                behind = Some(SuspendedReader {
-                    reader,
-                    viewport: self.graphics.get_mut().take_viewport(),
-                    origin: self.reader_origin.take(),
-                    notes: self.notes.suspend(),
-                });
-                self.notes.visible = side_mode;
-            } else {
-                visit.behind = PaneOrigin::saved_list();
-                self.notes.detach();
-            }
-        }
+        let behind = self.park_reader();
 
         let origin = ReaderOrigin::Browse(Box::new(BrowseOrigin {
             visit,
@@ -400,20 +353,21 @@ impl Workspace {
             self.reader_origin.as_ref(),
             Some(ReaderOrigin::Browse(origin)) if origin.reopened_reader.is_some()
         );
-        let can_return = if keep_reader {
-            self.flush_notes_before_leaving()
-        } else {
-            self.prepare_paper_change()
-        };
-        if !can_return {
+        if !self.flush_notes_before_leaving() {
             return;
         }
 
+        self.leave_reader(keep_reader);
+    }
+
+    pub(super) fn leave_reader(&mut self, keep_reader: bool) {
+        let origin = self.reader_origin.take();
         if !keep_reader {
+            self.notes.detach();
             self.reset_reader();
         }
 
-        match self.reader_origin.take() {
+        match origin {
             Some(ReaderOrigin::Saved(origin)) => {
                 self.dashboard.restore(origin);
                 self.restore_panes(PaneOrigin::saved_list());
@@ -436,6 +390,9 @@ impl Workspace {
                 self.focus_pane(Focus::Content);
             }
             Some(ReaderOrigin::Browse(mut origin)) => {
+                if !keep_reader {
+                    origin.reopened_reader = None;
+                }
                 self.reader_origin = origin.reopened_reader.take().map(|reader| match reader {
                     ReopenedReader::ReadingQueue(id) => ReaderOrigin::ReadingQueue(id),
                     ReopenedReader::Activity => ReaderOrigin::Activity,
@@ -477,17 +434,10 @@ impl Workspace {
         self.dismiss_browse();
         self.notebook_origin = remember_origin.then(|| {
             let panes = self.pane_origin();
-            let reader = self.reader.take().map(|reader| SuspendedReader {
-                reader,
-                viewport: self.graphics.get_mut().take_viewport(),
-                origin: self.reader_origin.take(),
-                notes: self.notes.suspend(),
-            });
+            let reader = self.park_reader();
 
             NotebookOrigin { panes, reader }
         });
-        self.reader_origin = None;
-        self.notes.detach();
         self.reset_reader();
         self.destination = Destination::ProjectNotebook(id);
         self.notebook.appended = None;
@@ -502,7 +452,7 @@ impl Workspace {
             }
             self.restore_panes(origin.panes);
             if let Some(reader) = origin.reader {
-                self.resume_reader(reader);
+                self.resume_tab(&reader);
                 self.load_reader_chat(false);
             }
         } else if let Destination::ProjectNotebook(id) = self.destination {
@@ -519,6 +469,7 @@ impl Workspace {
         Box::new(NotebookSourceOrigin {
             project,
             document,
+            original: None,
             behind: self.notebook_origin.take(),
         })
     }
@@ -531,7 +482,7 @@ impl Workspace {
         if !source.is_some_and(|source| source.project == project) {
             return false;
         }
-        if !self.prepare_paper_change() {
+        if !self.flush_notes_before_leaving() {
             return true;
         }
 
@@ -549,6 +500,10 @@ impl Workspace {
 
     pub(super) fn restore_notebook_source(&mut self, origin: NotebookSourceOrigin) {
         self.destination = Destination::ProjectNotebook(origin.project);
+        if let Some(original) = origin.original {
+            self.tabs.restore_original(original);
+        }
+
         self.notebook_origin = origin.behind;
         self.notebook.appended = None;
         self.notebook.resume(origin.document);
@@ -559,7 +514,7 @@ impl Workspace {
     fn restore_browse(&mut self, origin: BrowseOrigin) {
         self.restore_panes(origin.visit.behind);
         if let Some(behind) = origin.behind {
-            self.resume_reader(behind);
+            self.resume_tab(&behind);
         } else {
             self.dashboard.refresh();
         }
@@ -574,23 +529,6 @@ impl Workspace {
         self.reader
             .as_ref()
             .is_some_and(|reader| reader.paper.id == *id)
-    }
-
-    fn resume_reader(&mut self, interrupted: SuspendedReader) {
-        if interrupted.reader.is_loading()
-            && let Some(loads) = &mut self.pdf_loads
-        {
-            loads.request(&interrupted.reader.paper, LoadMode::Open);
-        }
-
-        if let Some(viewport) = interrupted.viewport {
-            self.graphics.get_mut().restore_viewport(viewport);
-        }
-
-        self.page_visit = None;
-        self.reader = Some(interrupted.reader);
-        self.reader_origin = interrupted.origin;
-        self.notes = interrupted.notes;
     }
 }
 

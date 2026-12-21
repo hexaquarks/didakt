@@ -9,7 +9,7 @@ const PANE_BORDER_ROWS: u16 = 2;
 const READER_FOOTER_ROWS: u16 = 2;
 const PANE_BORDER_COLUMNS: u16 = 2;
 pub(super) const MIN_CHAT_WIDTH: u16 = super::paper_side::SEGMENTS_WIDTH + PANE_BORDER_COLUMNS;
-pub(super) const MIN_CHAT_HEIGHT: u16 = 10;
+pub(super) const MIN_CHAT_HEIGHT: u16 = 9;
 const PANE_RESIZE_CELLS: i32 = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -215,7 +215,8 @@ impl Workspace {
         if self.focus.get() != Focus::Navigation
             && let Some(reader) = &self.reader
         {
-            return PANE_BORDER_ROWS
+            return 1 // Paper tab row
+                + PANE_BORDER_ROWS
                 + READER_FOOTER_ROWS
                 + reader.minimum_compact_height(&self.dashboard);
         }
@@ -238,7 +239,8 @@ impl Workspace {
                 MIN_CHAT_WIDTH,
             ),
             Divider::ChatVertical => (
-                split.before.height,
+                // Saved split sizes include the tab row above the reader.
+                split.before.bottom(),
                 split.after.height,
                 self.minimum_upper_height(),
                 MIN_CHAT_HEIGHT,
@@ -347,7 +349,8 @@ fn splits(layout: &WorkspaceLayout) -> impl Iterator<Item = Split> {
 
         if split.horizontal() {
             before.right() == after.x
-                && before.y == after.y
+                && before.y < after.bottom()
+                && after.y < before.bottom()
                 && before.width + after.width >= 2 * MIN_PANE_WIDTH
         } else {
             before.bottom() == after.y

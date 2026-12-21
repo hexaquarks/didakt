@@ -18,6 +18,7 @@ mod notes;
 mod pane_navigation;
 mod paper_information;
 mod paper_side;
+mod paper_tabs;
 mod pdf_loading;
 mod pdf_loads;
 mod projects;
@@ -97,6 +98,7 @@ pub struct Workspace {
     discovery: discovery::Discovery,
     client: Option<Rc<crate::discovery::Client>>,
     inbox: inbox::session::Inbox,
+    tabs: paper_tabs::Tabs,
     reader: Option<reader::Reader>,
     terminal_focused: bool,
     page_visit: Option<reading_progress::PageVisit>,
@@ -150,6 +152,7 @@ impl Default for Workspace {
             discovery: discovery::Discovery::default(),
             client: None,
             inbox: inbox::session::Inbox::default(),
+            tabs: paper_tabs::Tabs::default(),
             reader: None,
             terminal_focused: true,
             page_visit: None,
@@ -289,7 +292,7 @@ impl Workspace {
     }
 
     pub fn assistant_reply_pending(&self) -> bool {
-        self.assistant.is_pending() || self.discovery.findings_pending()
+        self.assistant.any_pending() || self.discovery.findings_pending()
     }
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
@@ -376,9 +379,13 @@ impl Workspace {
     fn start_reader_instance(&mut self, mut reader: reader::Reader, origin: ReaderOrigin) {
         self.project_ui.clear_feedback();
         self.page_visit = None;
-        self.reader_origin = Some(origin);
+        self.park_reader();
+        if self.reopen_tab(&reader, origin) {
+            return;
+        }
+
         self.zoom = None;
-        self.assistant.select_paper(None);
+        self.assistant.activate_tab(None);
         self.graphics.get_mut().clear();
 
         if let Some(loads) = &mut self.pdf_loads {
@@ -453,7 +460,7 @@ impl Workspace {
             return false;
         }
 
-        self.notes.detach();
+        self.park_reader();
         true
     }
 
@@ -620,7 +627,7 @@ impl Workspace {
             .and_then(ready_document)
             .map(|(paper, _, _)| &paper.id);
 
-        self.assistant.select_paper(paper);
+        self.assistant.activate_tab(paper);
         let mut finalized_papers = Vec::new();
         let changed = self.assistant.poll_with_reply_updates(|update| {
             if let ReplyUpdate::Finalized { paper_id, .. } = update {
@@ -758,11 +765,11 @@ impl Workspace {
 
     fn reset_reader(&mut self) {
         self.project_ui.clear_feedback();
-        self.reader = None;
+        self.park_reader();
         self.last_work_pane = Focus::Content;
         self.zoom = None;
         self.graphics.get_mut().clear();
-        self.assistant.select_paper(None);
+        self.assistant.activate_tab(None);
 
         if let Some(loads) = &mut self.pdf_loads {
             loads.cancel_queued();

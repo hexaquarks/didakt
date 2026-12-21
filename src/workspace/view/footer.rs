@@ -1027,7 +1027,8 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     if pdf.height > MIN_PANE_ROWS {
         pdf_controls(workspace, &mut paper_keys);
     }
-    if side.height > MIN_PANE_ROWS {
+    // At minimum height the borderless editor needs the entire pane.
+    if side.height > MIN_SIDE_ROWS {
         if workspace.notes.visible {
             side_controls(workspace, &mut side_keys, pdf.is_empty());
         } else {

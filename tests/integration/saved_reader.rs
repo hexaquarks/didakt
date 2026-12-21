@@ -1419,6 +1419,11 @@ fn the_reader_can_retry_a_failed_open_with_the_cached_pdf() {
     workspace.open(paper);
 
     wait_for_screen(&mut workspace, "Download failed");
+    workspace.open(profile.paper("Working paper", 1));
+    wait_for_screen(&mut workspace, PAGE_ONE);
+    tab_shortcut(&mut workspace, '[');
+    wait_for_screen(&mut workspace, "Download failed");
+
     fs::write(profile.cache_dir().join("2501.02345v1.pdf"), PDF).unwrap();
     press(&mut workspace, KeyCode::Char('r'));
     wait_for_screen(&mut workspace, PAGE_ONE);
@@ -3097,4 +3102,83 @@ fn respond_pdf(mut connection: std::net::TcpStream, bytes: &[u8]) {
     )
     .unwrap();
     connection.write_all(bytes).unwrap();
+}
+
+fn tab_shortcut(workspace: &mut Workspace, command: char) {
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(workspace, KeyCode::Char(command));
+}
+
+#[test]
+fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let title = "銀河研究 with a long title";
+    let first = profile.paper(title, 1);
+    workspace.open(first.clone());
+    wait_for_screen(&mut workspace, PAGE_ONE);
+    press(&mut workspace, KeyCode::Right);
+    wait_for_screen(&mut workspace, "2 / 3");
+    press(&mut workspace, KeyCode::Char('+'));
+    let position = workspace.active_document().unwrap().2;
+
+    workspace.open(first.clone());
+    assert_eq!(workspace.active_document().unwrap().2, position);
+    for version in 2..=6 {
+        workspace.open(profile.paper(title, version));
+    }
+    wait_for_screen(&mut workspace, PAGE_ONE);
+    let compact = render_at(&workspace, 36, 14);
+    assert!(compact.contains("6  銀"), "{compact}");
+    assert!(compact.contains('…'));
+
+    tab_shortcut(&mut workspace, ']');
+    assert_eq!(workspace.active_document().unwrap().2, position);
+    for version in 2..=6 {
+        tab_shortcut(&mut workspace, ']');
+        wait_for_screen(&mut workspace, PAGE_ONE);
+        let paper = workspace.active_document().unwrap().0;
+        assert_eq!(paper.id, profile.paper(title, version).id);
+    }
+
+    for _ in 0..5 {
+        tab_shortcut(&mut workspace, 'w');
+    }
+    assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+    tab_shortcut(&mut workspace, 'w');
+    assert!(workspace.active_document().is_none());
+    assert!(render(&workspace).contains("No saved papers"));
+}
+
+#[test]
+fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    for (version, title) in [(1, "First"), (2, "Second"), (3, "Third")] {
+        workspace.open(profile.paper(title, version));
+        wait_for_screen(&mut workspace, PAGE_ONE);
+    }
+
+    let screen = Rect::new(0, 0, 144, 32);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let first = label_in(&workspace, screen, row, "First");
+    assert!(first.x > 24);
+    mouse(&mut workspace, screen, first, MouseEventKind::Moved);
+    assert_eq!(label_in(&workspace, screen, row, "First"), first);
+    let close = label_in(&workspace, screen, row, "×");
+    click(&mut workspace, screen, close);
+    assert!(!render(&workspace).contains("First"));
+
+    let second = label_in(&workspace, screen, row, "Second");
+    mouse(
+        &mut workspace,
+        screen,
+        second,
+        MouseEventKind::Down(MouseButton::Right),
+    );
+    assert!(render(&workspace).contains("Close"));
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(workspace.active_document().unwrap().0.title, "Third");
+    assert!(!render(&workspace).contains("Second"));
 }

@@ -203,10 +203,10 @@ fn reopening_the_paper_preserves_its_notes_chat_draft_and_split() {
 
         if width == COLUMNS {
             let divider = (SIDEBAR_WIDTH + 1..width)
-                .rfind(|&column| chat[(column, 0)].symbol() == "┌")
+                .rfind(|&column| chat[(column, 1)].symbol() == "┌")
                 .expect("chat beside the paper");
             assert_ne!(divider, CHAT_LEFT);
-            assert_eq!(restored[(divider, 0)].symbol(), "┌");
+            assert_eq!(restored[(divider, 1)].symbol(), "┌");
         } else if width == COMPACT_COLUMNS {
             assert_eq!(upper_pane_height(&restored), upper_pane_height(&chat));
         }
@@ -282,7 +282,11 @@ fn paper_modes_share_the_header_and_preserve_drafts_and_notes_scroll() {
         let edit = draw(&workspace, width, height);
         click_label(&mut workspace, &edit, "Notes");
         press(&mut workspace, KeyCode::Char('!'));
-        assert!(text(&draw(&workspace, width, height)).contains("!Last observation"));
+        assert!(
+            text(&draw(&workspace, width, height)).contains("!Last observation"),
+            "{}",
+            text(&draw(&workspace, width, height))
+        );
 
         let notes = draw(&workspace, width, height);
         click_label(&mut workspace, &notes, "Notes");
@@ -422,30 +426,30 @@ fn prefix_selects_adjacent_panes_and_zooms_only_the_work_area() {
     let mut workspace = offline_workspace(profile.path());
     prefix(&mut workspace, 'r');
     let initial = draw(&workspace, COLUMNS, ROWS);
-    assert_eq!(initial[(SIDEBAR_WIDTH, 0)].symbol(), "┌");
-    assert_eq!(initial[(CHAT_LEFT, 0)].symbol(), "┌");
+    assert_eq!(initial[(SIDEBAR_WIDTH, 1)].symbol(), "┌");
+    assert_eq!(initial[(CHAT_LEFT, 1)].symbol(), "┌");
     assert!(text(&initial).contains("Hide tree"));
 
     prefix(&mut workspace, 'l');
     assert_eq!(
-        draw(&workspace, COLUMNS, ROWS)[(SIDEBAR_WIDTH, 0)].fg,
+        draw(&workspace, COLUMNS, ROWS)[(SIDEBAR_WIDTH, 1)].fg,
         didakt::theme::ACCENT
     );
     prefix(&mut workspace, 'l');
     assert_eq!(
-        draw(&workspace, COLUMNS, ROWS)[(CHAT_LEFT, 0)].fg,
+        draw(&workspace, COLUMNS, ROWS)[(CHAT_LEFT, 1)].fg,
         didakt::theme::ACCENT
     );
 
     prefix(&mut workspace, 'z');
     let zoomed = draw(&workspace, COLUMNS, ROWS);
     assert!(text(&zoomed).contains("Browse"));
-    assert_eq!(zoomed[(SIDEBAR_WIDTH, 0)].symbol(), "┌");
-    assert_eq!(zoomed[(CHAT_LEFT, 0)].symbol(), "─");
+    assert_eq!(zoomed[(SIDEBAR_WIDTH, 1)].symbol(), "┌");
+    assert_eq!(zoomed[(CHAT_LEFT, 1)].symbol(), "─");
 
     prefix(&mut workspace, 'z');
     assert_eq!(
-        draw(&workspace, COLUMNS, ROWS)[(CHAT_LEFT, 0)].symbol(),
+        draw(&workspace, COLUMNS, ROWS)[(CHAT_LEFT, 1)].symbol(),
         "┌"
     );
     prefix(&mut workspace, 't');
@@ -575,8 +579,8 @@ fn resize_moves_the_adjacent_divider_in_normal_and_compact_workspaces() {
     draw(&workspace, COLUMNS, ROWS);
     prefix(&mut workspace, 'L');
     let resized = draw(&workspace, COLUMNS, ROWS);
-    assert_eq!(resized[(SIDEBAR_WIDTH + 10, 0)].symbol(), "┌");
-    assert_eq!(resized[(CHAT_LEFT, 0)].symbol(), "┌");
+    assert_eq!(resized[(SIDEBAR_WIDTH + 10, 1)].symbol(), "┌");
+    assert_eq!(resized[(CHAT_LEFT, 1)].symbol(), "┌");
 
     prefix(&mut workspace, 'p');
     let compact = draw(&workspace, COMPACT_COLUMNS, ROWS);
@@ -587,7 +591,7 @@ fn resize_moves_the_adjacent_divider_in_normal_and_compact_workspaces() {
     prefix(&mut workspace, 'c');
     prefix(&mut workspace, 'p');
     let focused = draw(&workspace, COMPACT_COLUMNS, ROWS);
-    assert_eq!(focused[(0, 0)].fg, didakt::theme::ACCENT);
+    assert_eq!(focused[(0, 1)].fg, didakt::theme::ACCENT);
     assert!(text(&focused).contains("Parity fixture"));
 }
 
@@ -607,19 +611,19 @@ fn profile_restores_wide_and_compact_dividers_and_resets_both() {
     prefix(&mut workspace, 'p');
     prefix(&mut workspace, 'H');
     let upper = upper_pane_height(&draw(&workspace, compact.width, compact.height));
-    drag_divider(&mut workspace, compact, upper, upper - 4);
+    drag_divider(&mut workspace, compact, upper, upper - 3);
 
     let preference_file = profile.path().join("library/workspace/pane-sizes.json");
     wait_for_worker(&mut workspace, |_| preference_file.is_file());
 
     let mut restored = open();
     let wide = draw(&restored, COLUMNS, ROWS);
-    assert_eq!(wide[(SIDEBAR_WIDTH + 10, 0)].symbol(), "┌");
-    assert_eq!(wide[(CHAT_LEFT - 10, 0)].symbol(), "┌");
+    assert_eq!(wide[(SIDEBAR_WIDTH + 10, 1)].symbol(), "┌");
+    assert_eq!(wide[(CHAT_LEFT - 10, 1)].symbol(), "┌");
     prefix(&mut restored, 'p');
     assert_eq!(
         upper_pane_height(&draw(&restored, compact.width, compact.height)),
-        upper - 4
+        upper - 3
     );
 
     prefix(&mut restored, '=');
@@ -628,8 +632,8 @@ fn profile_restores_wide_and_compact_dividers_and_resets_both() {
     let mut reset = open();
     prefix(&mut reset, 'p');
     let wide = draw(&reset, COLUMNS, ROWS);
-    assert_eq!(wide[(SIDEBAR_WIDTH, 0)].symbol(), "┌");
-    assert_eq!(wide[(CHAT_LEFT, 0)].symbol(), "┌");
+    assert_eq!(wide[(SIDEBAR_WIDTH, 1)].symbol(), "┌");
+    assert_eq!(wide[(CHAT_LEFT, 1)].symbol(), "┌");
     assert_eq!(
         upper_pane_height(&draw(&reset, compact.width, compact.height)),
         upper
@@ -698,7 +702,7 @@ fn compact_paper_resize_keeps_the_page_indicator_and_three_raster_rows() {
     // The shortest stacked workspace still has room for chat and a three-row PDF.
     let tight = draw(&workspace, compact.width, 21);
     assert_readable_paper(&tight);
-    assert_eq!(upper_pane_height(&tight), 10);
+    assert_eq!(upper_pane_height(&tight), 11);
 }
 
 #[test]
@@ -722,7 +726,7 @@ fn compact_library_uses_the_full_height_and_restores_the_paper_split() {
 }
 
 fn upper_pane_height(screen: &Buffer) -> u16 {
-    (1..screen.area.height)
+    (2..screen.area.height)
         .find(|&row| screen[(0, row)].symbol() == "┌")
         .expect("chat below the upper pane")
 }
@@ -1174,7 +1178,8 @@ fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
 
     let screen = draw(&workspace, COLUMNS, ROWS);
     let divider = label_location(&screen, "«").0;
-    let paper_row = |row| {
+    let paper_row = |row: u16| {
+        let row = row + 1;
         (divider + 1..CHAT_LEFT - 1)
             .map(|column| screen[(column, row)].symbol())
             .collect::<String>()
@@ -1392,7 +1397,12 @@ fn roomy_reader_separates_the_title_controls_and_raster() {
         });
 
         let screen = draw(&workspace, width, height);
-        let (_, title_row) = label_location(&screen, title);
+        let title_row = text(&screen)
+            .lines()
+            .skip(1)
+            .position(|line| line.contains(title))
+            .unwrap() as u16
+            + 1;
         let (_, controls_row) = label_location(&screen, "1/2");
         let first_pdf_row = (1..height)
             .find(|&row| screen[(raster_column, row)].bg == white)
@@ -1724,7 +1734,7 @@ fn mouse_focus_divider_and_browse_routing_follow_the_rendered_workspace() {
         screen,
     );
     let chat = draw(&workspace, COLUMNS, ROWS);
-    assert_eq!(chat[(CHAT_LEFT, 0)].fg, didakt::theme::ACCENT);
+    assert_eq!(chat[(CHAT_LEFT, 1)].fg, didakt::theme::ACCENT);
 
     workspace.handle_mouse(
         click(MouseEventKind::Down(MouseButton::Left), CHAT_LEFT, 8),
@@ -1739,7 +1749,7 @@ fn mouse_focus_divider_and_browse_routing_follow_the_rendered_workspace() {
         screen,
     );
     let resized = draw(&workspace, COLUMNS, ROWS);
-    assert_eq!(resized[(CHAT_LEFT + 6, 0)].symbol(), "┌");
+    assert_eq!(resized[(CHAT_LEFT + 6, 1)].symbol(), "┌");
 
     prefix(&mut workspace, 'n');
     let browse = draw(&workspace, COLUMNS, ROWS);
@@ -1750,7 +1760,7 @@ fn mouse_focus_divider_and_browse_routing_follow_the_rendered_workspace() {
 
     press(&mut workspace, KeyCode::Esc);
     let restored = draw(&workspace, COLUMNS, ROWS);
-    assert_eq!(restored[(CHAT_LEFT + 6, 0)].symbol(), "┌");
+    assert_eq!(restored[(CHAT_LEFT + 6, 1)].symbol(), "┌");
 
     let (column, row) = label_location(&restored, "Saved papers");
     // This list fits in the sidebar, and the reader still owns focus.
