@@ -159,7 +159,14 @@ fn paper_identity_keeps_project_removal_feedback_out_of_the_remaining_reader() {
 
     for (width, height) in [(141, 35), (58, 18)] {
         let reader = screen_at(&workspace, width, height);
-        assert!(reader.contains("Cached reading paper"), "{reader}");
+
+        // The text fallback for the bookmark can wrap the title onto a second line.
+        let mut header = reader.lines().skip(1);
+        let title = header.next().unwrap();
+        let continuation = header.next().unwrap();
+        let wrapped = title.contains("Cached reading") && continuation.contains("paper");
+        assert!(title.contains(&first.title) || wrapped, "{reader}");
+
         assert_eq!(workspace.active_document().unwrap().0.id, first.id);
         assert!(!reader.contains("Removed from"), "{reader}");
     }
