@@ -433,6 +433,7 @@ fn paper() -> Paper {
         categories: vec!["cs.AI".into()],
         pdf_url: "http://127.0.0.1:1/offline.pdf".into(),
         published_at: None,
+        publication: None,
     }
 }
 

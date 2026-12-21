@@ -331,6 +331,7 @@ mod tests {
             categories: Vec::new(),
             pdf_url: String::new(),
             published_at: None,
+            publication: None,
         };
         let path = cache.cached_path(&paper.id).unwrap();
         fs::create_dir_all(path.parent().unwrap()).unwrap();

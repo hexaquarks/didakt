@@ -6,7 +6,7 @@ use time::{Date, Duration, format_description::well_known::Iso8601};
 
 use crate::{
     discovery::{Feed, OpenAlexFilter, Query, Route},
-    paper::{Paper, PaperId},
+    paper::{Paper, PaperId, Publication},
     pdf::external_url,
 };
 
@@ -18,7 +18,7 @@ const WORKS: &str = "https://api.openalex.org/works";
 const ENGLISH: &str = "en";
 const COLUMNS: &str = concat!(
     "id,title,language,publication_date,authorships,abstract_inverted_index,",
-    "primary_topic,locations,has_content",
+    "primary_topic,locations,has_content,doi,primary_location,biblio",
 );
 
 pub(super) fn url(query: &Query) -> Option<Url> {
@@ -107,6 +107,9 @@ pub(super) struct Work {
     title: Option<String>,
     language: Option<String>,
     publication_date: Option<String>,
+    doi: Option<String>,
+    primary_location: Option<PrimaryLocation>,
+    biblio: Option<Publication>,
     authorships: Option<Vec<Authorship>>,
     abstract_inverted_index: Option<HashMap<String, Vec<usize>>>,
     primary_topic: Option<Topic>,
@@ -133,6 +136,16 @@ struct Topic {
 #[derive(Deserialize)]
 struct Content {
     pdf: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct PrimaryLocation {
+    source: Option<Source>,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    display_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -230,8 +243,18 @@ impl Work {
             .into_iter()
             .collect();
 
+        let mut publication = self.biblio.clone().unwrap_or_default();
+        publication.doi = self.doi.as_deref().map(clean);
+        publication.venue = self
+            .primary_location
+            .as_ref()
+            .and_then(|location| location.source.as_ref())
+            .and_then(|source| source.display_name.as_deref())
+            .map(clean);
+
         Paper {
             id,
+            publication: publication.into_details(),
             title,
             authors,
             summary: self.summary(),
@@ -368,6 +391,14 @@ mod tests {
             "title": " A\n  paper ",
             "language": "en",
             "publication_date": "2026-01-04",
+            "doi": "https://doi.org/10.0000/study",
+            "primary_location": {"source": {"display_name": "Field Studies"}},
+            "biblio": {
+                "volume": "12",
+                "issue": "3",
+                "first_page": "41",
+                "last_page": "58"
+            },
             "primary_topic": {"id": "https://openalex.org/T11958"},
             "authorships": [
                 {"author": {"display_name": "A Name"}},
@@ -390,6 +421,14 @@ mod tests {
         let paper = work.paper(id, copies[0].clone());
 
         assert_eq!(paper.pdf_url, "https://example.org/copy");
+        let details = paper.publication.as_ref().unwrap();
+        assert_eq!(details.doi.as_deref(), Some("10.0000/study"));
+        assert_eq!(details.venue.as_deref(), Some("Field Studies"));
+        assert_eq!(details.volume.as_deref(), Some("12"));
+        assert_eq!(details.issue.as_deref(), Some("3"));
+        assert_eq!(details.first_page.as_deref(), Some("41"));
+        assert_eq!(details.last_page.as_deref(), Some("58"));
+
         assert_eq!(paper.title, "A paper");
         assert_eq!(paper.summary, "Here again again");
         assert_eq!(paper.categories, ["topic:T11958"]);

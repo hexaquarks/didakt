@@ -1091,6 +1091,7 @@ mod tests {
             categories: Vec::new(),
             pdf_url: String::new(),
             published_at: None,
+            publication: None,
         }
     }
 

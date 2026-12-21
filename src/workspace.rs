@@ -16,6 +16,7 @@ mod notebook_sources;
 mod notebook_store;
 mod notes;
 mod pane_navigation;
+mod paper_information;
 mod paper_side;
 mod pdf_loading;
 mod pdf_loads;
@@ -75,6 +76,7 @@ pub struct Workspace {
     pane_drag: Option<PaneDrag>,
     zoom: Option<Focus>,
     prefix: Prefix,
+    paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
     settings: Option<SettingsDialog>,
     editor_settings: EditorSettings,
@@ -127,6 +129,7 @@ impl Default for Workspace {
             pane_drag: None,
             zoom: None,
             prefix: Prefix::default(),
+            paper_information: None,
             provider_picker: None,
             settings: None,
             editor_settings: EditorSettings::default(),

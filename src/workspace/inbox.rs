@@ -111,6 +111,8 @@ impl InboxEvent {
             self.paper.published_at = paper.published_at;
         }
 
+        self.paper.fill_missing_publication(paper.publication);
+
         if complete {
             if self.paper.authors.is_empty() {
                 self.paper.authors = paper.authors;

@@ -71,6 +71,7 @@ impl Workspace {
 
         // Bracket pastes on lists too, so clipboard text cannot trigger local shortcuts.
         self.shortcuts.is_some()
+            || self.paper_information.is_some()
             || self.provider_picker.is_some()
             || self.settings.is_some()
             || self.actions.is_some()
@@ -103,7 +104,10 @@ impl Workspace {
             return handled;
         }
 
-        if self.provider_picker.is_some() || self.settings.is_some() {
+        if self.paper_information.is_some()
+            || self.provider_picker.is_some()
+            || self.settings.is_some()
+        {
             text.zeroize();
             return false;
         }
@@ -204,6 +208,10 @@ impl Workspace {
         }
         if self.project_ui.has_dialog() {
             self.handle_project_key(key);
+            return ControlFlow::Continue(());
+        }
+        if self.paper_information.is_some() && !self.is_quit_shortcut(key) {
+            self.handle_paper_information(Event::Key(key));
             return ControlFlow::Continue(());
         }
         if self.handle_selection_key(key) {
@@ -651,6 +659,11 @@ impl Workspace {
     }
 
     fn handle_mouse_action(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if self.confirmation.is_none() && self.paper_information.is_some() {
+            self.handle_paper_information(Event::Mouse(mouse));
+            return true;
+        }
+
         // Rebuilding the layout and sidebar for every tick can leave a reversal
         // queued behind several frames of movement in the old direction.
         if mouse.modifiers.is_empty()
@@ -1153,8 +1166,22 @@ impl Workspace {
         }
     }
 
+    fn handle_paper_information(&mut self, event: Event) {
+        if let Some(dialog) = &mut self.paper_information
+            && dialog.handle(event)
+        {
+            self.paper_information = None;
+        }
+    }
+
     fn activate_reader_control(&mut self, key: KeyCode) {
         match key {
+            KeyCode::Char('i') => {
+                self.paper_information = self
+                    .reader
+                    .as_ref()
+                    .map(|reader| super::paper_information::Dialog::new(&reader.paper));
+            }
             KeyCode::Char('p') => self.toggle_pages(),
             KeyCode::Char('?') => self.open_shortcut_help(),
             KeyCode::Char('N' | 'n') => {

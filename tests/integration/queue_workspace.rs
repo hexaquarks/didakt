@@ -927,6 +927,7 @@ impl Profile {
             categories: Vec::new(),
             pdf_url: "http://127.0.0.1:1/offline.pdf".into(),
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
+            publication: None,
         };
         if cached {
             fs::create_dir_all(self.pdf()).unwrap();

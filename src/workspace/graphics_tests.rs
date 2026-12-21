@@ -351,6 +351,7 @@ fn pdf_toolbar_keyboard_activation_and_search_return_to_the_document() {
     press(&mut workspace, KeyCode::Enter);
     press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::BackTab);
+    press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::Enter);
     assert!(workspace.accepts_paste());
 
@@ -1100,6 +1101,7 @@ fn test_paper(id: PaperId) -> Paper {
         categories: vec!["astro-ph.GA".into()],
         pdf_url: "offline".into(),
         published_at: Some(OffsetDateTime::UNIX_EPOCH),
+        publication: None,
     }
 }
 
@@ -1398,4 +1400,148 @@ fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
         );
         press(&mut workspace, KeyCode::Esc);
     }
+}
+
+#[test]
+fn paper_information_uses_current_reader_and_restores_position_pixels_and_focus() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Right);
+    wait_for_frame(&mut workspace, |frame| {
+        frame.contains("2/2") && frame.contains(IMAGE_CELL)
+    });
+
+    let paper = &mut workspace.reader.as_mut().unwrap().paper;
+    paper.title = "Current reader".into();
+    paper.summary = format!("{}Endpoint", "Measurements from the site. ".repeat(100));
+    paper.publication = Some(Box::new(crate::paper::Publication {
+        venue: Some("Field Studies".into()),
+        volume: Some("12".into()),
+        issue: Some("3".into()),
+        first_page: Some("41".into()),
+        last_page: Some("58".into()),
+        doi: Some("10.0000/study".into()),
+    }));
+
+    let before = raster_cells(&workspace);
+    let position = workspace.reader.as_ref().unwrap().position;
+    assert!(
+        before
+            .iter()
+            .any(|cell| cell.symbol().starts_with(IMAGE_CELL))
+    );
+
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Left);
+    press(&mut workspace, KeyCode::Enter);
+    let first = render(&workspace);
+    for expected in [
+        "Paper information",
+        "Current reader",
+        "Fixture author",
+        "Field Studies",
+        "Vol. 12",
+        "Issue 3",
+        "Pages 41–58",
+        "10.0000/study",
+        "1970-01-01",
+        "astro-ph.GA",
+        "Abstract",
+    ] {
+        assert!(first.contains(expected), "{expected}");
+    }
+    assert_ne!(raster_cells(&workspace), before);
+    assert!(!first.contains("Endpoint"));
+    assert!(workspace.accepts_paste());
+    assert!(!workspace.handle_paste("q".into()));
+
+    press(&mut workspace, KeyCode::PageDown);
+    assert_ne!(render(&workspace), first);
+    press(&mut workspace, KeyCode::End);
+    assert!(render(&workspace).contains("Endpoint"));
+    press(&mut workspace, KeyCode::Home);
+    assert_eq!(render(&workspace), first);
+
+    mouse(
+        &mut workspace,
+        Position::new(40, 10),
+        MouseEventKind::ScrollDown,
+        KeyModifiers::NONE,
+    );
+    assert_ne!(render(&workspace), first);
+    press(&mut workspace, KeyCode::Home);
+    let thumb = reader_symbol(&workspace, "▐");
+    mouse(
+        &mut workspace,
+        thumb,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    mouse(
+        &mut workspace,
+        Position::new(thumb.x, HEIGHT - 1),
+        MouseEventKind::Drag(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert!(render(&workspace).contains("Endpoint"));
+
+    press(&mut workspace, KeyCode::Left);
+    press(&mut workspace, KeyCode::Esc);
+    let reader = workspace.reader.as_ref().unwrap();
+    assert_eq!(reader.toolbar_focus.get(), Some(KeyCode::Char('i')));
+    assert_eq!(reader.position, position);
+    assert!(
+        raster_cells(&workspace) == before,
+        "PDF crop changed after Escape"
+    );
+}
+
+#[test]
+fn paper_information_handles_sparse_records_and_reflows_unicode_after_resize() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    let paper = &mut workspace.reader.as_mut().unwrap().paper;
+    paper.title.clear();
+    paper.authors.clear();
+    paper.summary.clear();
+    paper.published_at = None;
+    paper.categories.clear();
+    click_toolbar(&mut workspace, KeyCode::Char('i'));
+    let sparse = render(&workspace);
+    assert!(sparse.contains("Untitled paper"));
+    assert!(!sparse.contains("Abstract"));
+    assert!(!sparse.contains("DOI"));
+    press(&mut workspace, KeyCode::Esc);
+
+    let paper = &mut workspace.reader.as_mut().unwrap().paper;
+    paper.title = "調査".repeat(65);
+    paper.authors = vec!["Zoë García".repeat(24)];
+    paper.publication = Some(Box::new(crate::paper::Publication {
+        doi: Some(format!("10.0000/{}終", "α".repeat(300))),
+        ..Default::default()
+    }));
+
+    for (width, height) in [(58, 18), (80, 24), (120, 28)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        if workspace.paper_information.is_none() {
+            press(&mut workspace, KeyCode::Enter);
+            press(&mut workspace, KeyCode::Left);
+            press(&mut workspace, KeyCode::Enter);
+        }
+
+        press(&mut workspace, KeyCode::Home);
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let top = terminal.backend().to_string();
+        assert!(top.contains("Paper information"));
+        assert!(top.contains("調査"));
+        assert!(top.contains("Zoë"));
+
+        press(&mut workspace, KeyCode::End);
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert!(terminal.backend().to_string().contains("終"));
+    }
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.paper_information.is_none());
 }

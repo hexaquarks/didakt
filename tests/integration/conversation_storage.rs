@@ -346,5 +346,6 @@ fn paper(id: PaperId) -> Paper {
         summary: "The abstract is different from the PDF.".into(),
         categories: vec!["astro-ph.GA".into()],
         published_at: Some(OffsetDateTime::UNIX_EPOCH),
+        publication: None,
     }
 }
