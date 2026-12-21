@@ -5,6 +5,7 @@ use ratatui::{
     Frame,
     layout::{Position, Rect},
     style::{Style, Stylize},
+    text::Span,
     widgets::{Block, Clear, Paragraph},
 };
 
@@ -229,20 +230,46 @@ struct Menu {
 }
 
 const MIN_TAB_WIDTH: u16 = 12;
-const MAX_TAB_WIDTH: u16 = 42;
+const MAX_TAB_WIDTH: u16 = 24;
 const CLOSE_OFFSET: u16 = 2;
-const TAB_PADDING: u16 = 5; // Two leading cells and space for the close button.
+const TAB_PADDING: u16 = 4; // One leading cell and space for the close button.
 
-fn visible_tabs(area: Rect, total: usize, active: usize) -> impl Iterator<Item = (usize, Rect)> {
+fn tab_label(order: &[Tab], index: usize) -> String {
+    let title = &order[index].title;
+    let duplicate = order
+        .iter()
+        .enumerate()
+        .any(|(other, tab)| index != other && &tab.title == title);
+
+    if duplicate {
+        format!("{}  {title}", index + 1)
+    } else {
+        title.clone()
+    }
+}
+
+fn visible_tabs(
+    area: Rect,
+    order: &[Tab],
+    active: usize,
+) -> impl Iterator<Item = (usize, Rect, String)> + '_ {
     let capacity = usize::from((area.width / MIN_TAB_WIDTH).max(1));
-    let count = capacity.min(total);
-    let first = active.saturating_sub(count / 2).min(total - count);
-    let width = (area.width / count.max(1) as u16).min(MAX_TAB_WIDTH);
+    let count = capacity.min(order.len());
+    let first = active.saturating_sub(count / 2).min(order.len() - count);
+    let gap = u16::from(count > 1);
+    let limit = (area.width / count.max(1) as u16 - gap).min(MAX_TAB_WIDTH);
+    let mut x = area.x;
 
-    (0..count).map(move |slot| {
-        let x = area.x + slot as u16 * width;
-        let gap = u16::from(count > 1);
-        (first + slot, Rect::new(x, area.y, width - gap, area.height))
+    (first..first + count).map(move |index| {
+        let label = tab_label(order, index);
+        let title_width = Span::raw(label.as_str()).width().min(usize::from(limit));
+        let width = (title_width as u16 + TAB_PADDING)
+            .max(MIN_TAB_WIDTH)
+            .min(limit);
+        let rect = Rect::new(x, area.y, width, area.height);
+        x = rect.right().saturating_add(gap);
+
+        (index, rect, label)
     })
 }
 
@@ -257,26 +284,16 @@ impl Workspace {
         }
 
         let order = &self.tabs.order;
-        for (index, rect) in visible_tabs(area, order.len(), active) {
+        for (index, rect, label) in visible_tabs(area, order, active) {
             let style = if index == active {
                 Style::new().bg(theme::ACCENT).fg(theme::CANVAS).bold()
             } else {
                 Style::new().bg(theme::SELECTION).fg(theme::TEXT)
             };
 
-            let title = &order[index].title;
-            let duplicate = order
-                .iter()
-                .enumerate()
-                .any(|(other, tab)| index != other && &tab.title == title);
-            let label = if duplicate {
-                format!("{}  {title}", index + 1)
-            } else {
-                title.to_owned()
-            };
             let available = rect.width.saturating_sub(TAB_PADDING);
             let text = super::text::truncate(&label, usize::from(available));
-            frame.render_widget(Paragraph::new(format!("  {text}")).style(style), rect);
+            frame.render_widget(Paragraph::new(format!(" {text}")).style(style), rect);
 
             if rect.width >= TAB_PADDING
                 && !self.overlay_open()
@@ -318,9 +335,9 @@ impl Workspace {
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollUp => self.tab_command('['),
             MouseEventKind::ScrollRight | MouseEventKind::ScrollDown => self.tab_command(']'),
             MouseEventKind::Down(button) => {
-                let hit = visible_tabs(area, self.tabs.order.len(), active)
-                    .find(|(_, rect)| rect.contains(point));
-                let Some((index, rect)) = hit else {
+                let hit = visible_tabs(area, &self.tabs.order, active)
+                    .find(|(_, rect, _)| rect.contains(point));
+                let Some((index, rect, _)) = hit else {
                     return true;
                 };
 

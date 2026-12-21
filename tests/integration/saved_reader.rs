@@ -3167,6 +3167,7 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     mouse(&mut workspace, screen, first, MouseEventKind::Moved);
     assert_eq!(label_in(&workspace, screen, row, "First"), first);
     let close = label_in(&workspace, screen, row, "×");
+    assert!(close.x - first.x < 12);
     click(&mut workspace, screen, close);
     assert!(!render(&workspace).contains("First"));
 
