@@ -217,7 +217,7 @@ impl<'a> DraftRows<'a> {
         if start < row.end {
             spans.push(Span::raw(display_question_text(&self.text[start..row.end])));
         }
-        Line::from(spans).style(theme::text())
+        Line::from(spans).style(Style::new().fg(theme::TEXT))
     }
 }
 

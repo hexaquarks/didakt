@@ -116,6 +116,7 @@ fn ctrl_j_inserts_a_line_between_a_literal_label_and_a_colored_paste() {
         let colored: String = cells
             .iter()
             .filter(|cell| cell.fg == crate::theme::LAVENDER)
+            .inspect(|cell| assert_eq!(cell.bg, crate::theme::ELEVATED))
             .map(|cell| cell.symbol())
             .collect();
         assert_eq!(colored, literal);
