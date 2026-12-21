@@ -43,6 +43,11 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Panes", "prefix+H/J/K/L", "Resize pane"),
     ("Panes", "prefix+=", "Reset pane sizes to defaults"),
     ("Panes", "prefix+[ / prefix+]", "Previous or next paper"),
+    (
+        "Panes",
+        "prefix+{ / prefix+}",
+        "Move paper tab left or right",
+    ),
     ("Panes", "prefix+w", "Close paper tab"),
     ("Panes", "prefix+c", "Cycle pane"),
     ("Panes", "prefix+z / prefix+u", "Zoom or restore pane"),

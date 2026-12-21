@@ -760,6 +760,9 @@ impl Workspace {
     pub fn draw(&self, frame: &mut Frame) {
         let area = frame.area();
         let resized = self.screen.replace(area) != area;
+        if resized {
+            self.tabs.cancel_press();
+        }
         self.hover.borrow_mut().begin_frame(resized);
 
         // A Library visit in compact mode can end by expanding to a hidden wide sidebar.

@@ -3394,14 +3394,16 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
 
     open(&mut workspace, profile.paper(2));
     assert!(!screen(&workspace).contains("private draft"));
-    prefix(&mut workspace, '[');
-    assert!(screen(&workspace).contains("private draft"));
+    prefix(&mut workspace, '{');
     prefix(&mut workspace, ']');
+    assert!(screen(&workspace).contains("private draft"));
+    prefix(&mut workspace, '[');
+    prefix(&mut workspace, '}');
     toggle_notes(&mut workspace);
 
     fs::write(&path, "External").unwrap();
     workspace.handle_paste("Local ".into());
-    for action in ['[', 'w'] {
+    for action in ['{', '}', '[', 'w'] {
         prefix(&mut workspace, action);
         assert_eq!(
             workspace.active_document().unwrap().0.id,
