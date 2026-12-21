@@ -286,26 +286,36 @@ impl Reader {
             ("Save", SAVED_STATUS)
         };
 
-        let bookmark = match save_status {
-            Some(SAVED_STATUS) => Line::raw(saved).fg(theme::PRIMARY_ACTION),
-            Some(message) => Line::styled(message, theme::muted()),
-            None if self.document().is_some() => theme::keycap_action("s", save, theme::text()),
-            None => Line::default(),
+        let (label, style) = match save_status {
+            Some(SAVED_STATUS) => (saved, theme::text().fg(theme::PRIMARY_ACTION)),
+            Some(message) => (message, theme::muted()),
+            None if self.document().is_some() => (save, theme::text()),
+            None => (save, theme::muted()),
         };
+        let bookmark = theme::keycap_action("s", label, style);
+        let width = bookmark.width() as u16;
 
-        // The keycap action already ends with one cell of padding.
-        let action_padding = u16::from(save_status.is_none() && self.document().is_some());
-        let padding = theme::PANEL_PADDING.saturating_sub(action_padding);
-        let gutter = (padding + bookmark.width() as u16).min(area.width.saturating_sub(1));
+        // The action includes one trailing space. Keep the title clear of the keycap too.
+        let right_padding = theme::PANEL_PADDING.saturating_sub(1);
+        let action_width = (width + right_padding).min(area.width.saturating_sub(1));
+        let gutter = (action_width + theme::PANEL_PADDING).min(area.width.saturating_sub(1));
 
-        // Mirror the bookmark gutter unless it would leave less than one gutter for the title.
-        let remaining = area.width - gutter;
-        let left = if remaining >= 2 * gutter { gutter } else { 0 };
-        let title_width = remaining - left;
         let title = Paragraph::new(render_prose(&self.paper.title))
             .style(theme::title(presentation.focused))
             .centered()
             .wrap(Wrap { trim: true });
+
+        // Center the title across the reader unless the mirrored gutter hides words.
+        let remaining = area.width - gutter;
+        let centered_width = remaining.saturating_sub(gutter);
+        let left = if centered_width >= gutter
+            && title.line_count(centered_width) <= usize::from(MAX_TITLE_ROWS)
+        {
+            gutter
+        } else {
+            theme::PANEL_PADDING.min(remaining.saturating_sub(1))
+        };
+        let title_width = remaining - left;
 
         let body_rows = if presentation.stacked_above_chat {
             self.minimum_compact_body_height(dashboard)
@@ -331,11 +341,10 @@ impl Reader {
 
         let title_area = Rect::new(heading.x + left, heading.y, title_width, heading.height);
         frame.render_widget(title, title_area);
-        let width = bookmark.width() as u16;
-        if !heading.is_empty() && width > 0 && width <= gutter {
-            let rect = Rect::new(heading.right() - gutter, heading.y, width, 1);
+        if !heading.is_empty() && width <= action_width {
+            let rect = Rect::new(heading.right() - action_width, heading.y, width, 1);
             frame.render_widget(bookmark, rect);
-            if matches!(save_status, None | Some(SAVED_STATUS)) {
+            if self.document().is_some() && matches!(save_status, None | Some(SAVED_STATUS)) {
                 self.toolbar_keys
                     .borrow_mut()
                     .push((rect, KeyCode::Char('s')));
