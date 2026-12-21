@@ -335,7 +335,7 @@ impl Reader {
         if !heading.is_empty() && width > 0 && width <= gutter {
             let rect = Rect::new(heading.right() - gutter, heading.y, width, 1);
             frame.render_widget(bookmark, rect);
-            if save_status.is_none() {
+            if matches!(save_status, None | Some(SAVED_STATUS)) {
                 self.toolbar_keys
                     .borrow_mut()
                     .push((rect, KeyCode::Char('s')));

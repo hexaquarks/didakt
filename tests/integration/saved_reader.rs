@@ -2373,8 +2373,9 @@ fn remove_from_library_confirms_the_selected_version_and_preserves_the_other_ver
         assert!(dialog.contains("Remove from Library?"), "{dialog}");
         assert!(dialog.contains("│ 2501.01234v2"), "{dialog}");
         assert!(dialog.contains("│ Galaxy survey"), "{dialog}");
+        assert!(!dialog.contains("0 active"), "{dialog}");
         assert!(
-            dialog.contains("│ 0 active, 0 archived, 0 queue"),
+            dialog.contains("The PDF, notes, and chat are kept."),
             "{dialog}"
         );
         assert!(dialog.contains("› Cancel"));

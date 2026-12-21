@@ -660,7 +660,7 @@ fn saved_confirmation_counts_active_archived_and_queue_refs_and_clears_them_toge
     app.wait("Agent evaluations");
     app.click("Budget Study", 25);
     app.press(KeyCode::Char('x'));
-    app.wait("1 active, 1 archived, 1 queue");
+    app.wait("1 active project, 1 archived project, the reading queue");
     app.press(KeyCode::Tab);
     app.press(KeyCode::Enter);
     app.wait("No saved papers");
@@ -686,7 +686,7 @@ fn saved_removal_rechecks_membership_counts_before_deleting() {
     app.wait("Budget Study");
     app.click("Budget Study", 25);
     app.press(KeyCode::Char('x'));
-    app.wait("0 active, 0 archived, 0 queue");
+    app.wait("Remove from Library?");
 
     app.store
         .apply_project(ProjectCommand::Create {
@@ -701,7 +701,7 @@ fn saved_removal_rechecks_membership_counts_before_deleting() {
 
     app.wait("Agent evaluations");
     app.press(KeyCode::Char('x'));
-    app.wait("1 active, 0 archived, 0 queue");
+    app.wait("Remove from 1 active project");
 }
 
 #[test]
@@ -712,7 +712,7 @@ fn reader_removal_requires_fresh_confirmation_when_project_membership_changes() 
     app.press(KeyCode::Enter);
     app.wait("9/9");
     app.press(KeyCode::Char('s'));
-    app.wait("0 active, 0 archived, 0 queue");
+    app.wait("Remove from Library?");
 
     app.store
         .apply_project(ProjectCommand::Create {
@@ -727,7 +727,7 @@ fn reader_removal_requires_fresh_confirmation_when_project_membership_changes() 
 
     app.wait("Agent evaluations");
     app.press(KeyCode::Char('s'));
-    app.wait("1 active, 0 archived, 0 queue");
+    app.wait("Remove from 1 active project");
     app.press(KeyCode::Right);
     app.press(KeyCode::Enter);
     app.wait_until("unbookmarked", |screen| {
@@ -754,7 +754,7 @@ fn opening_projects_from_saved_search_moves_input_to_the_project_form() {
 }
 
 #[test]
-fn tiny_saved_removal_shows_edition_and_all_counts_before_confirmation() {
+fn tiny_saved_removal_shows_edition_and_affected_projects_before_confirmation() {
     let mut app = Fixture::with_projects(|store, paper| {
         store
             .apply_project(ProjectCommand::Create {
@@ -772,7 +772,7 @@ fn tiny_saved_removal_shows_edition_and_all_counts_before_confirmation() {
     app.press(KeyCode::Char('x'));
 
     let screen = app.screen();
-    for visible in ["2611.34934v1", "1 active, 0 archived, 0 queue", "Cancel"] {
+    for visible in ["2611.34934v1", "Remove from 1 active project", "Cancel"] {
         assert!(screen.contains(visible), "Missing {visible} in:\n{screen}");
     }
 }

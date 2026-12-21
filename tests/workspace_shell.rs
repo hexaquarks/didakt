@@ -1420,7 +1420,11 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
     let first_save = library.load().unwrap();
     assert_eq!(first_save.entries().len(), 1);
 
-    press(&mut workspace, KeyCode::Char('s'));
+    let click_saved = MouseEvent {
+        column: marker,
+        ..click
+    };
+    assert!(workspace.handle_mouse(click_saved, screen));
     let dialog = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(dialog.contains("Remove from Library?"), "{dialog}");
 
