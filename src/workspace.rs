@@ -840,23 +840,44 @@ impl Workspace {
         self.discovery.set_findings(findings);
     }
 
+    fn toggle_reader_bookmark(&mut self) {
+        let Some(reader) = &self.reader else {
+            return;
+        };
+
+        let paper = &reader.paper;
+        let id = &paper.id;
+
+        // The save key also retries failed writes and chat loads.
+        if self.dashboard.save_status(id).is_some() {
+            if !self.dashboard.can_remove(id) {
+                return;
+            }
+
+            if self.dashboard.write_error(id).is_none() {
+                self.confirmation = Some(self.library_removal_confirmation(paper));
+                return;
+            }
+        }
+
+        let position = self
+            .graphics
+            .get_mut()
+            .displayed_resume_position()
+            .unwrap_or_else(|| self.dashboard.position(id));
+        self.dashboard.save(paper.clone(), position);
+
+        let id = id.clone();
+        if self.dashboard.chat_needs_reload(&id) {
+            self.load_reader_chat(true);
+        }
+        self.checkpoint_chat(&id);
+    }
+
     fn handle_content_key(&mut self, key: KeyCode) {
         if let Some(reader) = &mut self.reader {
             match reader.handle_key(key, self.graphics.get_mut()) {
-                Some(reader::Action::Save) => {
-                    let id = reader.paper.id.clone();
-                    let position = self
-                        .graphics
-                        .get_mut()
-                        .displayed_resume_position()
-                        .unwrap_or_else(|| self.dashboard.position(&id));
-                    self.dashboard.save(reader.paper.clone(), position);
-
-                    if self.dashboard.chat_needs_reload(&id) {
-                        self.load_reader_chat(true);
-                    }
-                    self.checkpoint_chat(&id);
-                }
+                Some(reader::Action::ToggleBookmark) => self.toggle_reader_bookmark(),
                 Some(reader::Action::RetryGraphics) => {
                     self.graphics.get_mut().retry();
                     self.dashboard.thumbnails.get_mut().retry_pages();

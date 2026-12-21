@@ -472,7 +472,17 @@ fn failed_chat_write_can_be_retried_without_duplicating_a_turn() {
     open(&mut workspace, &paper);
     wait_for_screen(&mut workspace, "measured signal");
     save(&mut workspace);
+    wait_for_screen(&mut workspace, "Remove from Library?");
+    press(&mut workspace, KeyCode::Right, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+
+    let library = Library::new(profile.library_dir());
+    wait_for(&mut workspace, |_| {
+        library.load().unwrap().position(&paper.id).is_none()
+    });
+    wait_for_screen(&mut workspace, "measured signal");
     drop(workspace);
+
     let turns = profile.storage().load(&paper.id).unwrap();
     assert_eq!(turns, [completed_turn(QUESTION, ANSWER, 1)]);
 }
@@ -593,6 +603,8 @@ fn streamed_cancelled_and_invalid_replies_leave_the_previous_checkpoint_intact()
     wait_for_screen(&mut workspace, "Visible partial");
 
     save(&mut workspace);
+    wait_for_screen(&mut workspace, "Remove from Library?");
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     wait_for_screen(&mut workspace, "Writing ");
     assert_eq!(profile.storage().load(&paper.id).unwrap(), existing);
 

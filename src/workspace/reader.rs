@@ -12,7 +12,7 @@ use ratatui::{
     layout::{Constraint, Layout, Position, Rect},
     style::Stylize,
     text::Line,
-    widgets::{Paragraph, Wrap},
+    widgets::Paragraph,
 };
 
 use crate::library::ReadingPosition;
@@ -37,6 +37,36 @@ const MIN_COMPACT_PDF_ROWS: u16 = 3;
 const HEADER_GAP_ROWS: u16 = 1;
 const TOOLBAR_ROWS: u16 = 1;
 const MAX_TITLE_ROWS: u16 = 2;
+
+fn title_lines(title: &str, width: u16, gutter: u16, rows: u16) -> Vec<Line<'static>> {
+    // Mirror the bookmark gutter when the whole title still fits centered.
+    let title = render_prose(title);
+    let width = usize::from(width);
+    let gutter = usize::from(gutter);
+    let options = textwrap::Options::new(width).wrap_algorithm(textwrap::WrapAlgorithm::FirstFit);
+
+    let centered_width = width.saturating_sub(2 * gutter);
+    let needs_wrap = Line::raw(title.as_ref()).width() > width - gutter;
+    if centered_width >= gutter || (centered_width > 0 && needs_wrap) {
+        let mirrored = " ".repeat(2 * gutter);
+        let centered = textwrap::wrap(&title, options.clone().initial_indent(&mirrored));
+        if centered.len() <= usize::from(rows) {
+            return centered
+                .into_iter()
+                .map(|line| Line::raw(line.trim_start().to_owned()))
+                .collect();
+        }
+    }
+
+    // Longer titles can use the full width below the bookmark.
+    let indent = " ".repeat(gutter);
+    let options = options.initial_indent(&indent);
+
+    super::text::wrapped_excerpt(&title, options, usize::from(rows))
+        .into_iter()
+        .map(|line| Line::raw(line.trim_start().to_owned()))
+        .collect()
+}
 
 pub(super) struct ReaderPresentation {
     pub(super) focused: bool,
@@ -72,7 +102,7 @@ enum LoadState {
 }
 
 pub(super) enum Action {
-    Save,
+    ToggleBookmark,
     Retry,
     RetryGraphics,
 }
@@ -200,7 +230,7 @@ impl Reader {
             }
             KeyCode::Char('[') => graphics.pan(previous.page, false),
             KeyCode::Char(']') => graphics.pan(previous.page, true),
-            KeyCode::Char('s') => return Some(Action::Save),
+            KeyCode::Char('s') => return Some(Action::ToggleBookmark),
             KeyCode::Char('r') => return Some(Action::RetryGraphics),
             KeyCode::Left | KeyCode::PageUp | KeyCode::Char('h') if previous.page > 1 => {
                 self.turn_to_page(previous.page - 1, graphics);
@@ -286,26 +316,19 @@ impl Reader {
             ("Save", SAVED_STATUS)
         };
 
-        let bookmark = match save_status {
-            Some(SAVED_STATUS) => Line::raw(saved).fg(theme::PRIMARY_ACTION),
-            Some(message) => Line::styled(message, theme::muted()),
-            None if self.document().is_some() => theme::keycap_action("s", save, theme::text()),
-            None => Line::default(),
+        let (label, style) = match save_status {
+            Some(SAVED_STATUS) => (saved, theme::text().fg(theme::PRIMARY_ACTION)),
+            Some(message) => (message, theme::muted()),
+            None if self.document().is_some() => (save, theme::text()),
+            None => (save, theme::muted()),
         };
+        let bookmark = theme::keycap_action("s", label, style);
+        let width = bookmark.width() as u16;
 
-        // The keycap action already ends with one cell of padding.
-        let action_padding = u16::from(save_status.is_none() && self.document().is_some());
-        let padding = theme::PANEL_PADDING.saturating_sub(action_padding);
-        let gutter = (padding + bookmark.width() as u16).min(area.width.saturating_sub(1));
-
-        // Mirror the bookmark gutter unless it would leave less than one gutter for the title.
-        let remaining = area.width - gutter;
-        let left = if remaining >= 2 * gutter { gutter } else { 0 };
-        let title_width = remaining - left;
-        let title = Paragraph::new(render_prose(&self.paper.title))
-            .style(theme::title(presentation.focused))
-            .centered()
-            .wrap(Wrap { trim: true });
+        // The action includes one trailing space. Keep the title clear of the keycap too.
+        let right_padding = theme::PANEL_PADDING.saturating_sub(1);
+        let action_width = (width + right_padding).min(area.width.saturating_sub(1));
+        let gutter = (action_width + theme::PANEL_PADDING).min(area.width.saturating_sub(1));
 
         let body_rows = if presentation.stacked_above_chat {
             self.minimum_compact_body_height(dashboard)
@@ -314,10 +337,13 @@ impl Reader {
         };
         let header_space = area.height.saturating_sub(body_rows + TOOLBAR_ROWS);
         let gap_rows = HEADER_GAP_ROWS.min(header_space.saturating_sub(1));
-        let title_rows = title
-            .line_count(title_width)
-            .min(usize::from(MAX_TITLE_ROWS.min(header_space - gap_rows)))
-            as u16;
+        let title = title_lines(
+            &self.paper.title,
+            area.width,
+            gutter,
+            MAX_TITLE_ROWS.min(header_space - gap_rows),
+        );
+        let title_rows = title.len() as u16;
 
         let document_gap = HEADER_GAP_ROWS.min(header_space.saturating_sub(title_rows + gap_rows));
         let [heading, gap, toolbar, _, body] = Layout::vertical([
@@ -329,13 +355,21 @@ impl Reader {
         ])
         .areas(area);
 
-        let title_area = Rect::new(heading.x + left, heading.y, title_width, heading.height);
-        frame.render_widget(title, title_area);
-        let width = bookmark.width() as u16;
-        if !heading.is_empty() && width > 0 && width <= gutter {
-            let rect = Rect::new(heading.right() - gutter, heading.y, width, 1);
+        for (row, line) in title.into_iter().enumerate() {
+            let mut line_area = Rect::new(heading.x, heading.y + row as u16, heading.width, 1);
+            if row == 0 && line.width() + 2 * usize::from(gutter) > usize::from(heading.width) {
+                line_area.width -= gutter;
+            }
+            frame.render_widget(
+                line.centered().style(theme::title(presentation.focused)),
+                line_area,
+            );
+        }
+
+        if !heading.is_empty() && width <= action_width {
+            let rect = Rect::new(heading.right() - action_width, heading.y, width, 1);
             frame.render_widget(bookmark, rect);
-            if save_status.is_none() {
+            if self.document().is_some() && matches!(save_status, None | Some(SAVED_STATUS)) {
                 self.toolbar_keys
                     .borrow_mut()
                     .push((rect, KeyCode::Char('s')));

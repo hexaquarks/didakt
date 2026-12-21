@@ -145,7 +145,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Paper", "w", "Fit PDF width"),
     ("Paper", "0", "Fit whole PDF page"),
     ("Paper", "[ / ]", "Pan PDF left / right"),
-    ("Paper", "s", "Bookmark (add to Saved papers)"),
+    ("Paper", "s", "Add or remove bookmark"),
     (
         "Paper",
         OPEN_QUEUE_HINT,

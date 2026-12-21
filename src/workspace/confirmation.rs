@@ -73,8 +73,12 @@ impl FormLayout {
         } else {
             available.min(FOOTER_HEIGHT)
         };
+
+        let body_height = inner.height.saturating_sub(footer);
+        let top_gap = u16::from(body_height > rows);
         let body = Rect {
-            height: inner.height.saturating_sub(footer),
+            y: inner.y + top_gap,
+            height: body_height - top_gap,
             ..inner
         };
 
@@ -124,21 +128,36 @@ impl Confirmation {
     }
 
     pub(super) fn remove(paper: &Paper, memberships: SavedMemberships) -> Self {
-        let finished = if memberships.finished {
-            "\nFinished status cleared"
-        } else {
-            ""
-        };
+        let mut affected = Vec::new();
+        for (count, kind) in [
+            (memberships.projects.active, "active"),
+            (memberships.projects.archived, "archived"),
+        ] {
+            if count > 0 {
+                let noun = if count == 1 { "project" } else { "projects" };
+                affected.push(format!("{count} {kind} {noun}"));
+            }
+        }
+        if memberships.queued {
+            affected.push("the reading queue".into());
+        }
+
+        // Keep the edition and consequences above long titles on short screens.
+        let mut lines = vec![paper.id.to_string()];
+        if !affected.is_empty() {
+            lines.push(format!("Remove from {}", affected.join(", ")));
+        }
+        if memberships.finished {
+            lines.push("Finished status cleared".into());
+        }
+
+        lines.push(render_prose(&paper.title).into_owned());
+        lines.push(String::new());
+        lines.push("The PDF, notes, and chat are kept.".into());
+
         Self {
             action: ConfirmedAction::Remove(paper.id.clone(), memberships),
-            message: format!(
-                "{}\nMemberships removed\n{} active, {} archived, {} queue{finished}\n\n{}\n\nThe PDF, notes, and chat are kept.",
-                paper.id,
-                memberships.projects.active,
-                memberships.projects.archived,
-                usize::from(memberships.queued),
-                render_prose(&paper.title)
-            ),
+            message: lines.join("\n"),
             submit_focused: false,
             scroll: 0,
         }

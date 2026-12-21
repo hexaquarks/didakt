@@ -159,7 +159,14 @@ fn paper_identity_keeps_project_removal_feedback_out_of_the_remaining_reader() {
 
     for (width, height) in [(141, 35), (58, 18)] {
         let reader = screen_at(&workspace, width, height);
-        assert!(reader.contains("Cached reading paper"), "{reader}");
+
+        // The text fallback for the bookmark can wrap the title onto a second line.
+        let mut header = reader.lines().skip(1);
+        let title = header.next().unwrap();
+        let continuation = header.next().unwrap();
+        let wrapped = title.contains("Cached reading") && continuation.contains("paper");
+        assert!(title.contains(&first.title) || wrapped, "{reader}");
+
         assert_eq!(workspace.active_document().unwrap().0.id, first.id);
         assert!(!reader.contains("Removed from"), "{reader}");
     }
@@ -833,6 +840,40 @@ fn hovering_over_notebook_keeps_keyboard_focus_in_the_tree() {
     );
     press(&mut workspace, KeyCode::Char('e'));
     assert!(!workspace.handle_paste("Keyboard focus belongs to the tree.".into()));
+}
+
+#[test]
+fn pending_note_does_not_restore_a_removed_reader_bookmark() {
+    let profile = Profile::new();
+    let paper = profile.paper(1);
+    let library = Library::new(profile.library_dir());
+    library
+        .save(paper.clone(), ReadingPosition::default())
+        .unwrap();
+
+    let mut workspace = profile.workspace();
+    open(&mut workspace, paper.clone());
+    toggle_notes(&mut workspace);
+    assert!(workspace.handle_paste("Keep this draft".into()));
+
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Char('s'));
+    assert!(screen(&workspace).contains("Remove from Library?"));
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Enter);
+
+    wait_for(&mut workspace, |workspace| {
+        let frame = screen(workspace);
+        frame.contains("s  ") || frame.contains(" s  Save ")
+    });
+    assert!(workspace.flush_notes_before_quitting());
+    drop(workspace);
+
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(1)).unwrap(),
+        "Keep this draft"
+    );
+    assert!(library.load().unwrap().position(&paper.id).is_none());
 }
 
 #[test]

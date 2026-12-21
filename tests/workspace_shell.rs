@@ -1204,6 +1204,43 @@ fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
 }
 
 #[test]
+fn wrapped_reader_titles_leave_space_before_the_bookmark_shortcut() {
+    let profile = tempfile::tempdir().unwrap();
+    let title = "Accelerating Video World Models at the Edge via Defect-Adaptive Reanchoring";
+    let mut workspace = offline_workspace_with_title(profile.path(), title);
+
+    let (save, saved) = if text(&draw(&workspace, COLUMNS, ROWS)).contains('') {
+        ("s  ", "s  ")
+    } else {
+        ("s  Save", "s  Saved")
+    };
+
+    for action in [save, saved] {
+        if action == saved {
+            press(&mut workspace, KeyCode::Char('s'));
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, COLUMNS, ROWS)).contains(saved)
+            });
+        }
+
+        let wide = text(&draw(&workspace, 141, 35));
+        assert!(wide.contains("Reanchoring"), "{wide}");
+
+        let compact = text(&draw(&workspace, COMPACT_COLUMNS, ROWS));
+        assert!(compact.contains("Defect-Adaptive…"), "{compact}");
+
+        for columns in [100, 120, 141, 160, 180] {
+            let screen = draw(&workspace, columns, ROWS);
+            let (key, row) = label_location(&screen, action);
+            let keycap_start = key - 1;
+            for column in keycap_start - theme::PANEL_PADDING..keycap_start {
+                assert_eq!(screen[(column, row)].symbol(), " ", "width {columns}");
+            }
+        }
+    }
+}
+
+#[test]
 fn narrow_reader_preserves_zoom_and_the_bookmark_target_before_padding() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());
@@ -1406,27 +1443,31 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
     assert!(workspace.handle_mouse(click, screen));
 
     let saving = text(&draw(&workspace, COLUMNS, ROWS));
-    assert!(saving.contains("Saving…"), "{saving}");
+    assert!(saving.contains("s  Saving…"), "{saving}");
     wait_for_worker(&mut workspace, saved_on_title_row);
 
     let saved = draw(&workspace, COLUMNS, ROWS);
-    assert!(!text(&saved).contains(action));
-    let marker = (column..CHAT_LEFT)
-        .find(|&x| saved[(x, row)].symbol() != " ")
-        .unwrap();
+    assert!(!text(&saved).contains(&format!("{action} ")));
+    assert!(text(&saved).contains(&format!("s  {saved_label}")));
+    let (marker, _) = label_location(&saved, saved_label);
+
     assert_eq!(saved[(marker, row)].fg, theme::PRIMARY_ACTION);
 
     let library = Library::new(profile.path().join("library"));
     let first_save = library.load().unwrap();
     assert_eq!(first_save.entries().len(), 1);
 
-    press(&mut workspace, KeyCode::Char('s'));
-    let resaving = text(&draw(&workspace, COLUMNS, ROWS));
-    assert!(resaving.contains("Saving…"), "{resaving}");
-    wait_for_worker(&mut workspace, saved_on_title_row);
+    let click_saved = MouseEvent {
+        column: marker,
+        ..click
+    };
+    assert!(workspace.handle_mouse(click_saved, screen));
+    let dialog = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(dialog.contains("Remove from Library?"), "{dialog}");
 
-    let second_save = library.load().unwrap();
-    assert_eq!(second_save.entries(), first_save.entries());
+    press(&mut workspace, KeyCode::Esc);
+    assert!(saved_on_title_row(&workspace));
+    assert_eq!(library.load().unwrap().entries(), first_save.entries());
 }
 
 #[test]

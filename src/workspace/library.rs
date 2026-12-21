@@ -67,7 +67,7 @@ pub(super) struct Dashboard {
     positions: HashMap<PaperId, LocalPosition>,
     pending: HashMap<PaperId, PendingSave>,
     removing: HashSet<PaperId>,
-    pub(super) removal_error: Option<String>,
+    pub(super) removal_error: Option<(PaperId, String)>,
     write_errors: HashMap<PaperId, WriteError>,
     cached_pdf: Option<CachedPdfCheck>,
     chat_checkpoints: HashMap<PaperId, ChatCheckpoint>,
@@ -471,7 +471,8 @@ impl Dashboard {
                 }
                 Reply::RemovalFailed(id, error, saved) => {
                     self.removing.remove(&id);
-                    self.removal_error = Some(format!("Could not remove {id}: {error}"));
+                    let message = format!("Could not remove {id}: {error}");
+                    self.removal_error = Some((id, message));
                     self.reconcile_load(saved);
                 }
                 Reply::ProgressUpdated(id, result) => self.finish_progress_update(id, result),
@@ -827,7 +828,8 @@ impl Dashboard {
             self.removing.insert(id);
             self.removal_error = None;
         } else {
-            self.removal_error = Some(format!("Could not remove {id}: {WORKER_UNAVAILABLE}"));
+            let message = format!("Could not remove {id}: {WORKER_UNAVAILABLE}");
+            self.removal_error = Some((id, message));
         }
     }
 
