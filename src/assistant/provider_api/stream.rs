@@ -71,7 +71,10 @@ fn openai_event(
 ) -> Result<Option<Answer>, AssistantError> {
     match event["type"].as_str() {
         Some("response.output_text.delta") => progress.push(required_text(&event["delta"])?)?,
-        Some("response.completed") => return parse_openai_answer(&event["response"]).map(Some),
+        Some("response.completed") => {
+            progress.set_tokens(event["response"]["usage"]["total_tokens"].as_u64());
+            return parse_openai_answer(&event["response"]).map(Some);
+        }
         Some("response.incomplete" | "response.refusal.delta" | "response.refusal.done") => {
             return Err(AssistantError::InvalidReply);
         }
@@ -110,7 +113,39 @@ fn parse_openai_answer(response: &Value) -> Result<Answer, AssistantError> {
 }
 
 #[derive(Default)]
+struct AnthropicUsage {
+    input: Option<u64>,
+    output: Option<u64>,
+    cache_read: Option<u64>,
+    cache_write: Option<u64>,
+}
+
+impl AnthropicUsage {
+    fn update(&mut self, usage: &Value) {
+        // Deltas repeat cumulative counts. Replace only the fields present in this event.
+        for (name, count) in [
+            ("input_tokens", &mut self.input),
+            ("output_tokens", &mut self.output),
+            ("cache_read_input_tokens", &mut self.cache_read),
+            ("cache_creation_input_tokens", &mut self.cache_write),
+        ] {
+            if let Some(value) = usage.get(name) {
+                *count = value.as_u64();
+            }
+        }
+    }
+
+    fn total(&self) -> Option<u64> {
+        self.input?
+            .checked_add(self.output?)?
+            .checked_add(self.cache_read?)?
+            .checked_add(self.cache_write?)
+    }
+}
+
+#[derive(Default)]
 struct AnthropicStream {
+    usage: AnthropicUsage,
     text: String,
     text_block: Option<u64>,
     ended: bool,
@@ -123,6 +158,16 @@ impl AnthropicStream {
         progress: &AnswerProgress,
     ) -> Result<Option<Answer>, AssistantError> {
         match event["type"].as_str() {
+            Some("message_start") => {
+                self.usage = AnthropicUsage {
+                    cache_read: Some(0),
+                    cache_write: Some(0),
+                    ..Default::default()
+                };
+                self.usage.update(&event["message"]["usage"]);
+                // The initial output count precedes generation.
+                self.usage.output = None;
+            }
             Some("content_block_start") if event["content_block"]["type"] == "text" => {
                 if self.text_block.is_some() || self.ended {
                     return Err(AssistantError::InvalidReply);
@@ -141,7 +186,12 @@ impl AnthropicStream {
             Some("content_block_stop") if self.text_block == Some(block_index(event)?) => {
                 self.text_block = None;
             }
-            Some("message_delta") if !event["delta"]["stop_reason"].is_null() => {
+            Some("message_delta") => {
+                self.usage.update(&event["usage"]);
+                if event["delta"]["stop_reason"].is_null() {
+                    return Ok(None);
+                }
+
                 if self.text_block.is_some() || event["delta"]["stop_reason"] != "end_turn" {
                     return Err(AssistantError::InvalidReply);
                 }
@@ -149,6 +199,7 @@ impl AnthropicStream {
                 self.ended = true;
             }
             Some("message_stop") if self.ended => {
+                progress.set_tokens(self.usage.total());
                 return parse_answer(self.text.as_bytes()).map(Some);
             }
             Some("message_stop") => return Err(AssistantError::InvalidReply),

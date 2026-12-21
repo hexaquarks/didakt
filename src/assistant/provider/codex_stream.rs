@@ -1,4 +1,5 @@
 use std::fs::File;
+use std::time::SystemTime;
 
 use reqwest::StatusCode;
 use serde_json::{Map, Value, json};
@@ -203,21 +204,25 @@ impl AppServer {
             if message["id"] == request_id {
                 break required_text(&result(&message)?["turn"]["id"])?.to_owned();
             }
-            if message["params"]["threadId"] == thread_id {
-                early_events.push(message);
+            if message["params"]["threadId"] == thread_id
+                || message["method"] == "account/rateLimits/updated"
+            {
+                early_events.push((message, SystemTime::now()));
             }
         };
 
         // App Server can send notifications before its turn/start acknowledgement.
         let mut reply = TurnReply::default();
-        for message in early_events {
-            if let Some(answer) = reply.event(&message, thread_id, &turn_id, progress)? {
+        for (message, observed) in early_events {
+            if let Some(answer) = reply.event(&message, thread_id, &turn_id, progress, observed)? {
                 return Ok(answer);
             }
         }
         loop {
             let message = self.read().await?;
-            if let Some(answer) = reply.event(&message, thread_id, &turn_id, progress)? {
+            if let Some(answer) =
+                reply.event(&message, thread_id, &turn_id, progress, SystemTime::now())?
+            {
                 return Ok(answer);
             }
         }
@@ -296,8 +301,19 @@ impl TurnReply {
         thread_id: &str,
         turn_id: &str,
         progress: Option<&AnswerProgress>,
+        observed: SystemTime,
     ) -> Result<Option<Answer>, AssistantError> {
         let params = &message["params"];
+        // Account notifications have no thread ID. This process serves one authenticated job.
+        if message["method"] == "account/rateLimits/updated" {
+            if let Some(progress) = progress {
+                progress.usage.send_modify(|usage| {
+                    usage.update_limits(&params["rateLimits"], observed);
+                });
+            }
+            return Ok(None);
+        }
+
         if params["threadId"] != thread_id {
             return Ok(None);
         }
@@ -321,7 +337,18 @@ impl TurnReply {
         }
 
         let item = &params["item"];
+        let compacted = method == Some("thread/compacted")
+            || (method == Some("item/completed") && item["type"] == "contextCompaction");
+        if compacted && let Some(progress) = progress {
+            progress.set_tokens(None);
+        }
+
         match method {
+            Some("thread/tokenUsage/updated") => {
+                if let Some(progress) = progress {
+                    progress.set_tokens(params["tokenUsage"]["last"]["totalTokens"].as_u64());
+                }
+            }
             Some("item/started")
                 if item["type"] == "agentMessage" && item["phase"] != "commentary" =>
             {

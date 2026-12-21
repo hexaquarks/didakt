@@ -7,17 +7,29 @@ pub(super) const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 const MAX_PARTIAL_ESCAPE_BYTES: usize = 12;
 
 /// Receives the native text deltas of a structured paper answer.
-pub struct AnswerProgress(watch::Sender<String>);
+pub struct AnswerProgress {
+    text: watch::Sender<String>,
+    pub(super) usage: watch::Sender<super::usage::Usage>,
+}
 
 impl AnswerProgress {
     pub(super) fn channel() -> (Self, watch::Receiver<String>) {
         let (sender, receiver) = watch::channel(String::new());
 
-        (Self(sender), receiver)
+        let progress = Self {
+            text: sender,
+            usage: watch::Sender::new(Default::default()),
+        };
+
+        (progress, receiver)
+    }
+
+    pub(super) fn set_tokens(&self, tokens: Option<u64>) {
+        self.usage.send_modify(|usage| usage.tokens = tokens);
     }
 
     pub(super) fn clear(&self) {
-        self.0.send_if_modified(|text| {
+        self.text.send_if_modified(|text| {
             if text.is_empty() {
                 return false;
             }
@@ -28,12 +40,12 @@ impl AnswerProgress {
     }
 
     pub fn push(&self, delta: &str) -> Result<(), AssistantError> {
-        if self.0.borrow().len() + delta.len() > MAX_ANSWER_BYTES {
+        if self.text.borrow().len() + delta.len() > MAX_ANSWER_BYTES {
             return Err(AssistantError::InvalidReply);
         }
 
         if !delta.is_empty() {
-            self.0.send_modify(|text| text.push_str(delta));
+            self.text.send_modify(|text| text.push_str(delta));
         }
 
         Ok(())

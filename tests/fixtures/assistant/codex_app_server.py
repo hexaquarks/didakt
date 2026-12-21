@@ -40,6 +40,13 @@ def wait_for_release(name):
         time.sleep(GATE_POLL_SECONDS)
 
 
+def usage_events(name):
+    path = DIRECTORY / name
+    if path.exists():
+        for event in json.loads(path.read_text()):
+            emit(**event)
+
+
 def turn_reply(turn):
     assert turn["method"] == "turn/start"
     params = turn["params"]
@@ -51,7 +58,9 @@ def turn_reply(turn):
     (DIRECTORY / "turn").write_text(json.dumps(params))
     assert params["threadId"] == THREAD_ID
 
+    usage_events("before-ack")
     respond(turn, turn={"id": TURN_ID, "status": "inProgress", "items": []})
+    usage_events("after-ack")
     scope = {"threadId": THREAD_ID, "turnId": TURN_ID}
 
     if (DIRECTORY / "rejection-gate").exists():

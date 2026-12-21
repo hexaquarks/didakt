@@ -140,7 +140,10 @@ pub(super) fn event(
 
     match candidate["finishReason"].as_str() {
         None => Ok(None),
-        Some("STOP") => parse_answer(text.as_bytes()).map(Some),
+        Some("STOP") => {
+            progress.set_tokens(event["usageMetadata"]["totalTokenCount"].as_u64());
+            parse_answer(text.as_bytes()).map(Some)
+        }
         _ => Err(AssistantError::InvalidReply),
     }
 }
