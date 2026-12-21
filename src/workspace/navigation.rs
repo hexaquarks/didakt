@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::paper::{Paper, PaperId};
 use crate::projects::ProjectId;
 
@@ -528,6 +530,7 @@ impl Workspace {
     // Only readers on this Browse return path can be resumed without a new visit.
     // Other open tabs need the current reader as their new return address.
     fn browse_interrupted(&self, id: &PaperId) -> bool {
+        let mut visited = HashSet::new();
         let mut origin = self.reader_origin.as_ref();
         while let Some(ReaderOrigin::Browse(visit)) = origin {
             let Some(behind) = &visit.behind else {
@@ -537,6 +540,10 @@ impl Workspace {
                 return self.tabs.contains_parked(id);
             }
 
+            // Restoring a notebook citation can reconnect two older return paths.
+            if !visited.insert(behind) {
+                return false;
+            }
             origin = self.tabs.parked_origin(behind);
         }
 
