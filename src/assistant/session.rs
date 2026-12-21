@@ -14,6 +14,7 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::task::JoinSet;
 
 use crate::paper::PaperId;
 use crate::scrollbar::{ListScroll, Scroll};
@@ -62,6 +63,7 @@ type FindingsCache = Arc<Mutex<LruCache<String, RenderedAnswer>>>;
 #[derive(Default)]
 pub struct Assistant {
     pub(super) usage: Usage,
+    login_usage: JoinSet<Option<Usage>>,
     findings_cache: Option<FindingsCache>,
     active_paper: Option<PaperId>,
     pub(super) selection: RefCell<super::panel::selection::ChatSelection>,
@@ -452,6 +454,7 @@ impl Assistant {
     /// Advance provider tasks and deliver reply updates in order.
     pub fn poll_with_reply_updates(&mut self, mut on_update: impl FnMut(ReplyUpdate)) -> bool {
         let profile_changed = self.poll_provider_dialog();
+        let usage_changed = self.poll_login_usage();
         self.poll_reply();
 
         let reply_changed = !self.reply_updates.is_empty();
@@ -460,7 +463,7 @@ impl Assistant {
         }
 
         let expired = self.usage.expire(SystemTime::now());
-        profile_changed || reply_changed || expired
+        profile_changed || usage_changed || reply_changed || expired
     }
 
     fn poll_provider_dialog(&mut self) -> bool {
@@ -479,12 +482,49 @@ impl Assistant {
             }
             LoginPoll::ConnectionChanged => {
                 self.reset_provider_history();
+                self.refresh_login_usage();
                 true
             }
         }
     }
 
+    fn refresh_login_usage(&mut self) {
+        let (Ok(profile), Some(runtime)) = (&self.providers.profile, &self.runtime) else {
+            return;
+        };
+        if profile.provider != Provider::Codex {
+            return;
+        }
+
+        let codex = self.providers.backends.codex.clone();
+        let profile = profile.clone();
+        let path = self.providers.path.clone();
+
+        self.login_usage.spawn_on(
+            async move {
+                check_profile(path.as_deref(), &profile).ok()?;
+                codex.login_usage().await
+            },
+            runtime.handle(),
+        );
+    }
+
+    fn poll_login_usage(&mut self) -> bool {
+        let Some(Ok(Some(usage))) = self.login_usage.try_join_next() else {
+            return false;
+        };
+
+        if !self.providers.is_current() {
+            return false;
+        }
+
+        self.usage = usage;
+        true
+    }
+
     fn clear_usage(&mut self) {
+        // Drop both in-flight and completed reads before another login or reply can use the row.
+        self.login_usage = JoinSet::new();
         self.usage = Usage::default();
 
         // A reply from the previous profile must not restore its usage.

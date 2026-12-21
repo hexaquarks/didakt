@@ -894,7 +894,7 @@ exec python3 "$fixture/codex_app_server.py"
     let path_b = directory.path().join("profile-b").join("provider.json");
     let mut other = Assistant::with_profile(path_b);
     other.providers.backends.codex = codex.clone();
-    connect_codex_in_browser(&mut other);
+    connect_codex_in_browser(&mut other, None);
 
     ask_about_paper(&mut first);
     let input = fs::read_to_string(directory.path().join("prompt-B")).unwrap();
@@ -919,7 +919,7 @@ exec python3 "$fixture/codex_app_server.py"
 
     let mut same_profile = Assistant::with_profile(path_a);
     same_profile.providers.backends.codex = codex;
-    connect_codex_in_browser(&mut same_profile);
+    connect_codex_in_browser(&mut same_profile, None);
     fs::remove_file(gate).unwrap();
 
     wait_for(
@@ -937,8 +937,8 @@ exec python3 "$fixture/codex_app_server.py"
 }
 
 #[cfg(unix)]
-fn connect_codex_in_browser(assistant: &mut Assistant) {
-    submit(assistant, "/login", None);
+fn connect_codex_in_browser(assistant: &mut Assistant, paper: Option<PaperEvidence<'_>>) {
+    submit(assistant, "/login", paper);
     press(assistant, KeyCode::Enter, None);
     press(assistant, KeyCode::Enter, None);
     wait_screen(assistant, "Connected to ChatGPT / Codex");
@@ -1706,9 +1706,18 @@ fn api_usage_counts_each_token_once_for_saved_and_environment_keys() {
     }
 }
 
-fn codex_row(before: Value, after: Value) -> String {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+#[cfg(unix)]
+fn login_paper(id: &PaperId) -> PaperEvidence<'_> {
+    PaperEvidence {
+        id,
+        title: "Fixture spectrum",
+        current_page: 1,
+        pages: &[],
+    }
+}
+
+#[cfg(unix)]
+fn fixture_codex(root: &std::path::Path) -> crate::assistant::Codex {
     let script = root.join("codex.sh");
     std::fs::write(
         &script,
@@ -1726,15 +1735,128 @@ fn codex_row(before: Value, after: Value) -> String {
         include_str!("../../tests/fixtures/assistant/codex_app_server.py"),
     )
     .unwrap();
+
+    crate::assistant::Codex::for_test_script(script, DEADLINE)
+}
+
+#[cfg(unix)]
+#[test]
+fn chatgpt_login_reads_limits_once_before_any_prompt() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let mut assistant = Assistant::with_profile(root.join("provider.json"));
+    assistant.providers.backends.codex = fixture_codex(root);
+    let id = PaperId::new("2611.01234", 2.try_into().unwrap());
+    let paper = login_paper(&id);
+    assistant.select_paper(Some(&id));
+
+    let blank = model_row(&assistant);
+
+    let limits = root.join("login-limits");
+    let reads = root.join("limit-reads");
+    let five_hour = json!({"windowDurationMins": 300, "usedPercent": 45});
+    let weekly = json!({"windowDurationMins": 10080, "usedPercent": 100});
+    let response = json!({
+        "rateLimitsByLimitId": {
+            "codex": {"primary": weekly, "secondary": five_hour}
+        }
+    });
+    std::fs::write(&limits, response.to_string()).unwrap();
+
+    connect_codex_in_browser(&mut assistant, Some(paper));
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_for(
+        &mut assistant,
+        |chat| chat.login_usage.is_empty(),
+        "weekly quota",
+    );
+    assert!(model_row(&assistant).contains("weekly 0% left"));
+    assert_eq!(std::fs::read_to_string(&reads).unwrap().lines().count(), 1);
+
+    let response = json!({"rateLimits": {"limitId": "codex", "secondary": five_hour}});
+    std::fs::write(&limits, response.to_string()).unwrap();
+    submit(&mut assistant, "/login", Some(paper));
+    press(&mut assistant, KeyCode::Enter, None);
+    // The existing Codex login follows the browser and three API key methods.
+    for _ in 0..4 {
+        press(&mut assistant, KeyCode::Down, None);
+    }
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_screen(&mut assistant, "Connected to ChatGPT / Codex");
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_for(
+        &mut assistant,
+        |chat| chat.login_usage.is_empty(),
+        "five-hour quota",
+    );
+    assert!(model_row(&assistant).contains("5h 55% left"));
+
+    std::fs::remove_file(limits).unwrap();
+    connect_codex_in_browser(&mut assistant, Some(paper));
+    wait_for(
+        &mut assistant,
+        |chat| chat.login_usage.is_empty(),
+        "failed quota read",
+    );
+    assert!(render_dialog(&assistant).contains("Connected to ChatGPT / Codex"));
+    press(&mut assistant, KeyCode::Enter, None);
+    assert_eq!(model_row(&assistant), blank);
+    assert!(assistant.notice().is_none());
+    assert_eq!(std::fs::read_to_string(reads).unwrap().lines().count(), 3);
+    assert!(!root.join("thread").exists());
+    assert!(!root.join("prompt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_slow_login_read_cannot_replace_the_first_reply() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let mut assistant = Assistant::with_profile(root.join("provider.json"));
+    assistant.providers.backends.codex = fixture_codex(root);
+    let id = PaperId::new("2611.01234", 2.try_into().unwrap());
+    let paper = login_paper(&id);
+    assistant.select_paper(Some(&id));
+
+    let response = json!({
+        "rateLimits": {
+            "limitId": "codex",
+            "primary": {"windowDurationMins": 300, "usedPercent": 45}
+        }
+    });
+    std::fs::write(root.join("login-limits"), response.to_string()).unwrap();
+    std::fs::write(root.join("pause-limits"), "").unwrap();
+
+    connect_codex_in_browser(&mut assistant, Some(paper));
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_for(
+        &mut assistant,
+        |_| root.join("limit-reads").exists(),
+        "quota request",
+    );
+    assert!(!assistant.is_pending());
+
+    submit_paper_question(&mut assistant);
+    assert!(assistant.login_usage.is_empty());
+    std::fs::write(root.join("release-limits"), "").unwrap();
+    wait_for(&mut assistant, |chat| !chat.is_pending(), "first answer");
+    assert_eq!(assistant.turns().len(), 1);
+    assert!(!model_row(&assistant).contains("% left"));
+}
+
+#[cfg(unix)]
+fn codex_row(before: Value, after: Value) -> String {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     std::fs::write(root.join("before-ack"), before.to_string()).unwrap();
     std::fs::write(root.join("after-ack"), after.to_string()).unwrap();
 
-    let codex = crate::assistant::Codex::for_test_script(script, DEADLINE);
-    let mut assistant = Assistant::new(codex);
+    let mut assistant = Assistant::new(fixture_codex(root));
     ask_about_paper(&mut assistant);
     model_row(&assistant)
 }
 
+#[cfg(unix)]
 #[test]
 fn codex_row_prefers_identified_windows_over_the_last_response() {
     let tokens = json!({

@@ -21,11 +21,27 @@ struct Window {
 }
 
 impl Usage {
-    pub fn update_limits(&mut self, limits: &Value, now: SystemTime) {
-        if limits["limitId"] != "codex" {
-            return;
+    pub fn from_login_limits(response: &Value, now: SystemTime) -> Self {
+        let mut usage = Self::default();
+        if let Some(codex) = response["rateLimitsByLimitId"].get("codex") {
+            // A named bucket can omit the redundant ID inside its snapshot.
+            if codex["limitId"].is_null() || codex["limitId"] == "codex" {
+                usage.update_windows(codex, now);
+            }
+        } else {
+            usage.update_limits(&response["rateLimits"], now);
         }
 
+        usage
+    }
+
+    pub fn update_limits(&mut self, limits: &Value, now: SystemTime) {
+        if limits["limitId"] == "codex" {
+            self.update_windows(limits, now);
+        }
+    }
+
+    fn update_windows(&mut self, limits: &Value, now: SystemTime) {
         for window in [&limits["primary"], &limits["secondary"]] {
             let slot = match window["windowDurationMins"].as_u64() {
                 Some(WEEK_MINUTES) => &mut self.weekly,
@@ -166,6 +182,23 @@ mod tests {
         ] {
             let mut usage = Usage::default();
             usage.update_limits(&json!({"limitId":"codex", "primary":invalid}), UNIX_EPOCH);
+            assert_eq!(usage.label(UNIX_EPOCH), None);
+        }
+    }
+
+    #[test]
+    fn login_ignores_ambiguous_or_unrelated_limits() {
+        let window = json!({"windowDurationMins": WEEK_MINUTES, "usedPercent": 30});
+        let unrelated = json!({"limitId": "other", "primary": window});
+
+        for response in [
+            json!({}),
+            json!({"rateLimits": {"primary": window}}),
+            json!({"rateLimits": unrelated}),
+            json!({"rateLimitsByLimitId": {"codex": unrelated}}),
+            json!({"rateLimitsByLimitId": {"codex": {"primary": "invalid"}}}),
+        ] {
+            let usage = Usage::from_login_limits(&response, UNIX_EPOCH);
             assert_eq!(usage.label(UNIX_EPOCH), None);
         }
     }

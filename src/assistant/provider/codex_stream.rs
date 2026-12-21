@@ -7,6 +7,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 
 use super::{Answer, AssistantError, MAX_REPLY_BYTES, RunningCodex, answer_schema, parse_answer};
+use crate::assistant::usage::Usage;
 use crate::assistant::{AnswerProgress, AssistantPrompt, prompt::PromptKind};
 
 const MAX_RPC_LINE_BYTES: u64 = 256 * 1024;
@@ -41,6 +42,18 @@ impl AppServer {
             next_id: 0,
             remaining_bytes: MAX_RPC_BYTES,
         })
+    }
+
+    pub(super) async fn read_limits(mut self) -> Result<Usage, AssistantError> {
+        self.initialize().await?;
+        let response = self
+            .call(
+                "account/rateLimits/read",
+                json!({"excludeResetCreditDetails": true}),
+            )
+            .await?;
+
+        Ok(Usage::from_login_limits(&response, SystemTime::now()))
     }
 
     pub(super) async fn answer(
