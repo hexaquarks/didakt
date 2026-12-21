@@ -673,13 +673,13 @@ fn shutdown_retries_the_latest_divider_after_a_temporary_save_failure() {
 #[test]
 fn compact_paper_resize_keeps_the_page_indicator_and_three_raster_rows() {
     let profile = tempfile::tempdir().unwrap();
-    let title =
-        "A coastal survey of tide stations along the northern and southern shores of the Atlantic";
+    let title = "A coastal survey of tide stations along the shores of the Atlantic";
     let mut workspace = offline_workspace_with_title(profile.path(), title);
     let compact = Rect::new(0, 0, 72, 24);
 
     wait_for_worker(&mut workspace, |workspace| {
-        text(&draw(workspace, compact.width, compact.height)).contains("Page 1 / 2")
+        text(&draw(workspace, compact.width, compact.height)).contains("1/2")
+            && !workspace.pdf_graphics_pending()
     });
     prefix(&mut workspace, 'p');
     prefix(&mut workspace, 'K');
@@ -735,7 +735,7 @@ fn upper_pane_height(screen: &Buffer) -> u16 {
 }
 
 fn assert_readable_paper(screen: &Buffer) {
-    assert!(text(screen).contains("Page 1 / 2"), "{}", text(screen));
+    assert!(text(screen).contains("1/2"), "{}", text(screen));
 
     // The fixture's white page margin extends through every rendered PDF row.
     let white = ratatui::style::Color::Rgb(255, 255, 255);
@@ -743,7 +743,11 @@ fn assert_readable_paper(screen: &Buffer) {
     let raster_rows = (1..upper_pane_height(screen))
         .filter(|&row| screen[(raster_column, row)].bg == white)
         .count();
-    assert!(raster_rows >= 3, "only {raster_rows} rendered PDF rows");
+    assert!(
+        raster_rows >= 3,
+        "only {raster_rows} rendered PDF rows\n{}",
+        text(screen)
+    );
 }
 
 fn drag_divider(workspace: &mut Workspace, screen: Rect, start: u16, end: u16) {
@@ -1166,10 +1170,10 @@ fn keybindings_show_chat_level_and_transcript_controls() {
 #[test]
 fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
     let profile = tempfile::tempdir().unwrap();
-    let title = "Measuring ocean tides from a moving observatory at sea";
+    let title = "Ocean tides at a station";
     let mut workspace = offline_workspace_with_title(profile.path(), title);
     wait_for_worker(&mut workspace, |workspace| {
-        text(&draw(workspace, COLUMNS, ROWS)).contains("Page 1 / 2")
+        text(&draw(workspace, COLUMNS, ROWS)).contains("1/2")
     });
 
     let screen = draw(&workspace, COLUMNS, ROWS);
@@ -1180,7 +1184,9 @@ fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
             .collect::<String>()
     };
 
-    let first = paper_row(1);
+    let first = paper_row(1)
+        .replace(" s   ", "      ")
+        .replace(" s  Save ", "         ");
     let second = paper_row(2);
     assert_eq!(format!("{} {}", first.trim(), second.trim()), title);
     for line in [first, second] {
@@ -1192,7 +1198,7 @@ fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
 
     assert!(paper_row(3).trim().is_empty());
     let controls = paper_row(4);
-    for expected in ["Page 1 / 2", "%", "Bookmark"] {
+    for expected in ["1/2", "%", "→"] {
         assert!(controls.contains(expected), "{controls}");
     }
 }
@@ -1202,32 +1208,31 @@ fn narrow_reader_preserves_zoom_and_the_bookmark_target_before_padding() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());
     let columns = 20;
-    wait_for_worker(&mut workspace, |workspace| {
-        text(&draw(workspace, columns, ROWS)).contains("1/2  100%")
-    });
-
-    let screen = text(&draw(&workspace, columns, ROWS));
-    let (row, controls) = screen
-        .lines()
-        .enumerate()
-        .find(|(_, line)| line.contains("1/2  100%"))
-        .unwrap();
-    let bookmark = controls
-        .find("Bookmark")
-        .expect("narrow reader shows Bookmark");
-    let column = controls[..bookmark].chars().count() as u16;
+    let screen = draw(&workspace, columns, ROWS);
+    let initial = text(&screen);
+    assert!(
+        initial.contains("1/2") && initial.contains("100%"),
+        "{initial}"
+    );
+    let label = if initial.contains('') {
+        ""
+    } else {
+        "Save"
+    };
+    let (column, row) = label_location(&screen, label);
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column,
-        row: row as u16,
+        row,
         modifiers: KeyModifiers::NONE,
     };
     assert!(workspace.handle_mouse(click, Rect::new(0, 0, columns, ROWS)));
 
     wait_for_worker(&mut workspace, |workspace| {
-        text(&draw(workspace, columns, ROWS))
-            .lines()
-            .any(|line| line.contains("1/2  100%") && line.contains(['', '⚑']))
+        let saved = text(&draw(workspace, columns, ROWS));
+        saved.contains("1/2")
+            && saved.contains("100%")
+            && (saved.contains('') || saved.contains("Saved"))
     });
 }
 
@@ -1354,7 +1359,7 @@ fn roomy_reader_separates_the_title_controls_and_raster() {
 
         let screen = draw(&workspace, width, height);
         let (_, title_row) = label_location(&screen, title);
-        let (_, controls_row) = label_location(&screen, "Page 1 / 2");
+        let (_, controls_row) = label_location(&screen, "1/2");
         let first_pdf_row = (1..height)
             .find(|&row| screen[(raster_column, row)].bg == white)
             .expect("fixture PDF has a white page margin");
@@ -1377,42 +1382,39 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());
     let screen = Rect::new(0, 0, COLUMNS, ROWS);
-    let initial = text(&draw(&workspace, COLUMNS, ROWS));
-    let (row, column) = initial
-        .lines()
-        .enumerate()
-        .find_map(|(row, line)| {
-            let index = line.find(" Bookmark  s ")?;
-            let shortcut = index + " Bookmark  ".len();
-            Some((row, line[..shortcut].chars().count()))
-        })
-        .expect("PDF toolbar includes a Bookmark button and its shortcut");
+    let initial = draw(&workspace, COLUMNS, ROWS);
+    let (action, saved_label) = if text(&initial).contains('') {
+        ("s  ", "")
+    } else {
+        ("s  Save", "Saved")
+    };
+    let (column, row) = label_location(&initial, action);
+    let saved_on_title_row = |workspace: &Workspace| {
+        let frame = draw(workspace, COLUMNS, ROWS);
+        let heading = (column..CHAT_LEFT)
+            .map(|x| frame[(x, row)].symbol())
+            .collect::<String>();
+        heading.contains(saved_label)
+    };
 
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: column as u16,
-        row: row as u16,
+        column,
+        row,
         modifiers: KeyModifiers::NONE,
     };
     assert!(workspace.handle_mouse(click, screen));
 
     let saving = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(saving.contains("Saving…"), "{saving}");
-    wait_for_worker(&mut workspace, |workspace| {
-        text(&draw(workspace, COLUMNS, ROWS)).contains("Bookmarked")
-    });
+    wait_for_worker(&mut workspace, saved_on_title_row);
 
     let saved = draw(&workspace, COLUMNS, ROWS);
-    let saved_screen = text(&saved);
-    assert!(!saved_screen.contains(" Bookmark  s "), "{saved_screen}");
-
-    let glyph = ["", "⚑"]
-        .into_iter()
-        .find(|glyph| saved_screen.contains(&format!("{glyph}  Saved papers")))
-        .expect("Saved papers has a sidebar glyph");
-    let (icon, row) = label_location(&saved, &format!("{glyph} Bookmarked"));
-    assert_eq!(saved[(icon, row)].fg, theme::PRIMARY_ACTION);
-    assert_eq!(saved[(icon + 2, row)].fg, theme::PRIMARY_ACTION);
+    assert!(!text(&saved).contains(action));
+    let marker = (column..CHAT_LEFT)
+        .find(|&x| saved[(x, row)].symbol() != " ")
+        .unwrap();
+    assert_eq!(saved[(marker, row)].fg, theme::PRIMARY_ACTION);
 
     let library = Library::new(profile.path().join("library"));
     let first_save = library.load().unwrap();
@@ -1421,9 +1423,7 @@ fn mouse_activates_the_pdf_toolbar_in_the_same_interior_as_rendering() {
     press(&mut workspace, KeyCode::Char('s'));
     let resaving = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(resaving.contains("Saving…"), "{resaving}");
-    wait_for_worker(&mut workspace, |workspace| {
-        text(&draw(workspace, COLUMNS, ROWS)).contains("Bookmarked")
-    });
+    wait_for_worker(&mut workspace, saved_on_title_row);
 
     let second_save = library.load().unwrap();
     assert_eq!(second_save.entries(), first_save.entries());

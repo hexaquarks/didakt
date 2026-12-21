@@ -93,7 +93,7 @@ def exercise(binary, directory, capture_directory):
         expect("PDF terminal fixture")
         assert not bracketed_paste_enabled()
         press("C-x", "p", "Enter")
-        expect("Page 1 / 2")
+        expect("1/2")
         press("C-j")
         press("Left")
         expect("Novice")

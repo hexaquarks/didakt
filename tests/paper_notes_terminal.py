@@ -139,7 +139,7 @@ class Screen:
     def open_paper(self):
         self.expect("PDF terminal fixture")
         self.keys("C-x", "p", "Enter")
-        self.expect("Page 2 / 2", "▀")
+        self.expect("2/2", "▀")
 
     def open_notes(self):
         self.keys("C-x", "m")
@@ -252,7 +252,7 @@ def test_vim_notes_and_offline_reopen(runner, directory):
         screen.enable_vim()
         screen.paste(MARKDOWN)
         screen.keys("M-<")
-        hybrid = screen.expect("VIM INSERT", "# Figure notes", "blue curve", "Page 2 / 2")
+        hybrid = screen.expect("VIM INSERT", "# Figure notes", "blue curve", "2/2")
         assert "**blue curve**" not in hybrid
         assert "Ctrl+L" not in hybrid
         screen.expect_note(MARKDOWN)
@@ -277,14 +277,14 @@ def test_vim_notes_and_offline_reopen(runner, directory):
         assert before.st_mtime_ns != restored.st_mtime_ns
 
         screen.keys("C-x", "m")
-        screen.expect(CHAT_DRAFT, "Page 2 / 2", "▀")
+        screen.expect(CHAT_DRAFT, "2/2", "▀")
         assert restored.st_mtime_ns == screen.note.stat().st_mtime_ns
         screen.exit_didakt()
 
     with screen:
         screen.open_paper()
         screen.open_notes()
-        screen.expect("VIM NORMAL", "blue curve", "[PDF p. 2]", "Page 2 / 2")
+        screen.expect("VIM NORMAL", "blue curve", "[PDF p. 2]", "2/2")
         assert restored.st_mtime_ns == screen.note.stat().st_mtime_ns
         screen.expect_note(MARKDOWN)
         screen.exit_didakt()
@@ -305,9 +305,9 @@ def test_compact_scroll_resize_and_paper_keys(runner, directory):
         screen.expect("# Figure notes")
 
         screen.resize(130, 26)
-        screen.expect("Figure notes", "Page 2 / 2", "▀")
+        screen.expect("Figure notes", "2/2", "▀")
         screen.keys("C-x", "p", "Left")
-        screen.expect("Page 1 / 2")
+        screen.expect("1/2")
         screen.keys("C-j")
         screen.expect("# Figure notes")
         screen.expect_note(LONG_NOTES)

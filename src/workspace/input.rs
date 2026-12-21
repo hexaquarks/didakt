@@ -17,6 +17,7 @@ use super::{
         OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
     paper_side,
+    reader::ToolbarInput,
     research::SavedMemberships,
     settings::SettingsDialog,
     shortcut_help::ShortcutHelp,
@@ -269,9 +270,19 @@ impl Workspace {
             && !self.overlay_open()
             && let Some(reader) = &mut self.reader
             && reader.document().is_some()
-            && reader.search_key(key, self.graphics.get_mut())
         {
-            return ControlFlow::Continue(());
+            match reader.toolbar_input(key) {
+                ToolbarInput::Handled => return ControlFlow::Continue(()),
+                ToolbarInput::Activate(action) => {
+                    self.activate_reader_control(action);
+                    return ControlFlow::Continue(());
+                }
+                ToolbarInput::Pass => {
+                    if reader.search_key(key, self.graphics.get_mut()) {
+                        return ControlFlow::Continue(());
+                    }
+                }
+            }
         }
 
         if (key.code, key.modifiers) == (KeyCode::Char(OPEN_QUEUE_KEY), KeyModifiers::NONE)
@@ -588,6 +599,25 @@ impl Workspace {
                 .reader
                 .as_ref()
                 .is_some_and(|reader| reader.pages.borrow().contains(point))
+    }
+
+    pub fn repeatable_toolbar_press(&self, mouse: MouseEvent, screen: Rect) -> bool {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left)
+            || !mouse.modifiers.is_empty()
+            || !self.over_reader(mouse, screen)
+        {
+            return false;
+        }
+
+        let point = Position::new(mouse.column, mouse.row);
+        let action = self
+            .reader
+            .as_ref()
+            .and_then(|reader| reader.toolbar_key(point));
+        matches!(
+            action,
+            Some(KeyCode::Left | KeyCode::Right | KeyCode::Char('+' | '-'))
+        )
     }
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
@@ -966,10 +996,9 @@ impl Workspace {
             KeyCode::Insert => key.modifiers == KeyModifiers::CONTROL,
             KeyCode::Enter => {
                 key.modifiers.is_empty()
-                    && self
-                        .reader
-                        .as_ref()
-                        .is_some_and(|reader| !reader.pages.borrow().focused)
+                    && self.reader.as_ref().is_some_and(|reader| {
+                        !reader.pages.borrow().focused && reader.toolbar_focus.get().is_none()
+                    })
             }
             _ => false,
         };
@@ -1118,6 +1147,30 @@ impl Workspace {
         }
     }
 
+    fn activate_reader_control(&mut self, key: KeyCode) {
+        match key {
+            KeyCode::Char('p') => self.toggle_pages(),
+            KeyCode::Char('?') => self.open_shortcut_help(),
+            KeyCode::Char('N' | 'n') => {
+                if let Some(reader) = &mut self.reader {
+                    reader.search_key(key.into(), self.graphics.get_mut());
+                }
+            }
+            KeyCode::Esc | KeyCode::Char('/') => {
+                if self.handle_selection_key(key.into()) {
+                    return;
+                }
+
+                let reader = self.reader.as_mut().expect("reader control");
+                reader.toolbar_focus.set(None);
+                if !reader.search_key(key.into(), self.graphics.get_mut()) && key == KeyCode::Esc {
+                    self.return_from_paper();
+                }
+            }
+            _ => self.handle_content_key(key),
+        }
+    }
+
     fn handle_pane_click(&mut self, focus: Focus, area: Rect, point: Position) {
         self.focus_pane(focus);
 
@@ -1125,7 +1178,7 @@ impl Workspace {
             Focus::Navigation => self.handle_sidebar_click(point),
             Focus::Content if self.inbox_screen() => {}
             Focus::Content => {
-                let Some(reader) = &self.reader else {
+                let Some(reader) = &mut self.reader else {
                     if self.on_reading_queue() {
                         if self.dashboard.queue.click(point) {
                             self.open_selected_paper_notes();
@@ -1137,11 +1190,10 @@ impl Workspace {
                     return;
                 };
 
-                reader.pages.borrow_mut().focused = false;
+                reader.pages.get_mut().focused = false;
+                reader.toolbar_focus.set(None);
                 match reader.toolbar_key(point) {
-                    Some(KeyCode::Char('p')) => self.toggle_pages(),
-                    Some(KeyCode::Esc) => self.return_from_paper(),
-                    Some(key) => self.handle_content_key(key),
+                    Some(key) => self.activate_reader_control(key),
                     None if self.editing_pdf_search() => {}
                     None => {
                         self.graphics.get_mut().begin_drag(point);

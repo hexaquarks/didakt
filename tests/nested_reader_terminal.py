@@ -226,7 +226,7 @@ def test_nested_herdr_retains_visible_pdf_pixels(directory):
             expect("cs.AS", PAPER_TITLE)
 
             def visible_page(label):
-                expect("Page 1 / 2", PAPER_TITLE)
+                expect("1/2", PAPER_TITLE)
                 if snapshot:
                     pixels = eventually(snapshot, lambda count: count >= MIN_RED_PIXELS, label)
                     print(f"{label} had {pixels} red Ghostty pixels")

@@ -212,7 +212,7 @@ fn findings_click_uses_cached_physical_pages_without_touching_reader_chat() {
     let (mut workspace, requests) = findings_workspace(workspace);
     let paper_id = workspace.selected_paper().unwrap().id.clone();
     press(&mut workspace, KeyCode::Enter);
-    wait_for_discovery_text(&mut workspace, "Page 1 / 3");
+    wait_for_discovery_text(&mut workspace, "1/3");
     assert_eq!(
         workspace.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)),
         ControlFlow::Continue(())
@@ -3521,7 +3521,8 @@ fn browse_focus_routes_enter_once_and_preserves_the_selected_paper() {
         find_label_after_draw(&workspace, &mut terminal, "(2/2)");
 
         press(&mut workspace, KeyCode::Enter);
-        find_label_after_draw(&workspace, &mut terminal, "9901234v2");
+        find_label_after_draw(&workspace, &mut terminal, "Historical survey");
+        find_label_after_draw(&workspace, &mut terminal, "Retry");
         press(&mut workspace, KeyCode::Esc);
         find_label_after_draw(&workspace, &mut terminal, "(2/2)");
         assert_eq!(workspace.selected_paper().unwrap().id, selection);
@@ -3578,7 +3579,7 @@ fn wide_picker_click_on_a_wrapped_title_previews_before_opening() {
 
     press(&mut workspace, KeyCode::Enter);
     let reader = render(&workspace, 128, 38);
-    assert!(reader.contains("9901234v2"), "{reader}");
+    assert!(reader.contains(original_title), "{reader}");
     assert!(!reader.contains("(2/2)"), "{reader}");
 }
 

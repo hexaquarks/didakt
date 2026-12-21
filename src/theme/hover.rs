@@ -143,6 +143,7 @@ impl Hover {
 
             // A shortcut pair keeps its label on the existing surface, even for filled labels.
             cell.bg = match cell.bg {
+                HOVER_ROW if !has_keycap => HOVER_KEYCAP,
                 BUTTON if !has_keycap => HOVER_BUTTON,
                 ACCENT if !has_keycap => HOVER_ACCENT,
                 PRIMARY_ACTION if !has_keycap => HOVER_PRIMARY,

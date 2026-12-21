@@ -19,11 +19,15 @@ use tempfile::TempDir;
 use time::OffsetDateTime;
 
 const PDF: &[u8] = include_bytes!("../fixtures/physical-pages.pdf");
-const PAGE_ONE: &str = "Page 1 / 3";
+const PAGE_ONE: &str = "1 / 3";
 const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const SCREEN_WIDTH: u16 = 120;
 const SCREEN_HEIGHT: u16 = 18;
+
+fn has_save_action(screen: &str) -> bool {
+    screen.contains("s  ") || screen.contains("s  Save ")
+}
 
 #[test]
 fn reader_keys_turn_pages_scroll_and_return_to_the_dashboard() {
@@ -33,8 +37,8 @@ fn reader_keys_turn_pages_scroll_and_return_to_the_dashboard() {
 
     wait_for_screen(&mut workspace, PAGE_ONE);
     let ready = render(&workspace);
-    assert!(ready.contains("2501.01234v1"));
-    assert!(ready.contains(" Bookmark  s "));
+    assert!(ready.contains("Galaxy paper"));
+    assert!(has_save_action(&ready));
     assert!(!ready.contains(" PDF path  p "));
 
     press(&mut workspace, KeyCode::Down);
@@ -42,12 +46,12 @@ fn reader_keys_turn_pages_scroll_and_return_to_the_dashboard() {
     assert!(render(&workspace).contains(PAGE_ONE));
 
     press(&mut workspace, KeyCode::Right);
-    wait_for_screen(&mut workspace, "Page 2 / 3");
+    wait_for_screen(&mut workspace, "2 / 3");
     let screen = render(&workspace);
     assert!(!screen.contains("extractable text"));
 
     press(&mut workspace, KeyCode::PageDown);
-    wait_for_screen(&mut workspace, "Page 3 / 3");
+    wait_for_screen(&mut workspace, "3 / 3");
 
     press(&mut workspace, KeyCode::Esc);
     assert!(render(&workspace).contains("No saved papers"));
@@ -587,7 +591,7 @@ fn saved_resume_and_actions_live_above_the_global_status_bar() {
 
     let resume = dashboard_label(&workspace, screen, "Resume p. 2");
     click(&mut workspace, screen, resume);
-    wait_for_screen(&mut workspace, "Page 2 / 3");
+    wait_for_screen(&mut workspace, "2 / 3");
 }
 
 #[test]
@@ -1209,36 +1213,19 @@ fn dashboard_reopens_the_saved_version_offline_with_page_and_scroll_position() {
     wait_for_screen(&mut workspace, PAGE_ONE);
 
     press(&mut workspace, KeyCode::Char('s'));
-    wait_for_screen(&mut workspace, "Bookmarked");
-
-    let wide = render(&workspace);
-    let marker = [" Bookmarked", "⚑ Bookmarked"]
-        .into_iter()
-        .find(|marker| wide.contains(marker))
-        .expect("reader shows the Saved papers icon");
-
-    let narrow = render_at(&workspace, 24, 12);
-    assert!(narrow.contains("1/3  100% Bookmarked"), "{narrow}");
-
-    let version = first.id.to_string();
-    let compact = render_at(&workspace, 68, 12);
-    let metadata = format!("1/3  100%  {version} {marker}");
-    assert!(compact.contains(&metadata), "{compact}");
-
-    let version_before_icon = (40..=69).any(|width| {
-        let tight = render_at(&workspace, width, 12);
-        let roomier = render_at(&workspace, width + 1, 12);
-
-        tight.contains(&version)
-            && tight.contains("Bookmarked")
-            && !tight.contains(marker)
-            && roomier.contains(&version)
-            && roomier.contains(marker)
+    wait_until_screen(&mut workspace, |screen| {
+        screen.lines().any(|line| {
+            line.contains("Galaxy paper") && (line.contains('') || line.contains("Saved"))
+        })
     });
-    assert!(
-        version_before_icon,
-        "The paper version takes priority over the marker"
-    );
+
+    for width in [24, 68] {
+        let screen = render_at(&workspace, width, 12);
+        assert!(screen.contains('') || screen.contains("Saved"), "{screen}");
+        for label in ["1/3", "100%"] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    }
 
     render(&workspace);
     press(&mut workspace, KeyCode::Char('s'));
@@ -1283,7 +1270,7 @@ fn a_saved_refresh_reopens_at_the_other_sessions_latest_position() {
     wait_for_screen(&mut first, PAGE_ONE);
     first.record_pdf_presentation();
     press(&mut first, KeyCode::Right);
-    wait_for_screen(&mut first, "Page 2 / 3");
+    wait_for_screen(&mut first, "2 / 3");
     first.record_pdf_presentation();
     press(&mut first, KeyCode::Esc);
     wait_for_screen(&mut first, "Resume p. 2");
@@ -1293,9 +1280,9 @@ fn a_saved_refresh_reopens_at_the_other_sessions_latest_position() {
     press(&mut second, KeyCode::Tab);
     wait_for_screen(&mut second, "Resume p. 2");
     press(&mut second, KeyCode::Enter);
-    wait_for_screen(&mut second, "Page 2 / 3");
+    wait_for_screen(&mut second, "2 / 3");
     press(&mut second, KeyCode::Right);
-    wait_for_screen(&mut second, "Page 3 / 3");
+    wait_for_screen(&mut second, "3 / 3");
     second.record_pdf_presentation();
     drop(second);
     let latest = library.load().unwrap().position(&id).unwrap();
@@ -1306,7 +1293,7 @@ fn a_saved_refresh_reopens_at_the_other_sessions_latest_position() {
     press(&mut first, KeyCode::Enter);
     wait_for_screen(&mut first, "Resume p. 3");
     press(&mut first, KeyCode::Enter);
-    wait_for_screen(&mut first, "Page 3 / 3");
+    wait_for_screen(&mut first, "3 / 3");
     assert_eq!(first.active_document().unwrap().2, latest);
 }
 
@@ -1334,7 +1321,7 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
     workspace.record_pdf_presentation();
     press(&mut workspace, KeyCode::Right);
     wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("Page 2 / 3")
+        screen.contains("2 / 3")
     });
     workspace.record_pdf_presentation();
 
@@ -1345,7 +1332,7 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
     });
     press(&mut workspace, KeyCode::Enter);
     wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("Page 2 / 3")
+        screen.contains("2 / 3")
     });
     workspace.record_pdf_presentation();
 
@@ -1360,7 +1347,7 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
     assert!(render_at(&workspace, wide.width, wide.height).contains("Retry"));
     press(&mut workspace, KeyCode::Char('r'));
     wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("Page 2 / 3") && screen.contains("Retry")
+        screen.contains("2 / 3") && screen.contains("Retry")
     });
     workspace.record_pdf_presentation();
 
@@ -1425,16 +1412,22 @@ fn compact_reader_keeps_page_controls_and_can_return_to_dashboard() {
     wait_for_screen(&mut workspace, PAGE_ONE);
 
     press(&mut workspace, KeyCode::Right);
-    wait_for_screen(&mut workspace, "Page 2 / 3");
+    wait_for_screen(&mut workspace, "2 / 3");
     let compact = render_at(&workspace, 40, 12);
-    assert!(compact.contains("2/3  100%"));
+    assert!(compact.contains("2/3") && compact.contains("100%"));
     assert!(!compact.contains("extractable text"));
-    assert!(compact.contains("Bookmark"), "{compact}");
+    assert!(has_save_action(&compact), "{compact}");
 
     let narrow = render_at(&workspace, 20, 12);
-    assert!(narrow.contains("Galaxy paper"), "{narrow}");
-    assert!(narrow.contains("2/3  100%"), "{narrow}");
-    assert!(narrow.contains("Bookmark"), "{narrow}");
+    assert!(
+        narrow.contains("Galaxy") && narrow.contains("paper"),
+        "{narrow}"
+    );
+    assert!(
+        narrow.contains("2/3") && narrow.contains("100%"),
+        "{narrow}"
+    );
+    assert!(has_save_action(&narrow), "{narrow}");
 
     press(&mut workspace, KeyCode::Esc);
     let dashboard = render_at(&workspace, 40, 12);
@@ -2420,17 +2413,17 @@ fn turning_a_page_reconciles_an_externally_removed_version() {
     click(&mut workspace, wide, second);
     press(&mut workspace, KeyCode::Enter);
     wait_for_screen(&mut workspace, PAGE_ONE);
-    assert!(render(&workspace).contains("Bookmarked"));
+    assert!(!has_save_action(&render(&workspace)));
 
     let library = Library::new(profile.library_dir());
     let id = workspace.active_document().unwrap().0.id.clone();
     library.remove(&id).unwrap();
 
     press(&mut workspace, KeyCode::Right);
-    wait_for_screen(&mut workspace, "Page 2 / 3");
+    wait_for_screen(&mut workspace, "2 / 3");
     workspace.record_pdf_presentation();
     let deadline = Instant::now() + WAIT_FOR_WORKER;
-    while render(&workspace).contains("Bookmarked") {
+    while !has_save_action(&render(&workspace)) {
         assert!(
             Instant::now() < deadline,
             "Removed version still shows Bookmarked"
@@ -2647,7 +2640,9 @@ fn wait_until_screen_at(
     loop {
         workspace.poll();
         let screen = render_at(workspace, width, height);
-        if ready(&screen) {
+        // The toolbar can show the requested page before its pixels are ready.
+        let displaying_page = workspace.active_document().is_some();
+        if ready(&screen) && (!displaying_page || !workspace.pdf_graphics_pending()) {
             return screen;
         }
 
@@ -2879,7 +2874,7 @@ fn a_six_row_reader_keeps_space_for_body_and_open_errors() {
     wait_for_screen(&mut workspace, PAGE_ONE);
 
     let ready = render_at(&workspace, 42, 6);
-    assert!(ready.contains("Page 1 / 3"));
+    assert!(ready.contains("1/3"), "{ready}");
     assert!(!ready.contains("An original fixture"));
 
     let unavailable = profile.paper(long_title, 2);

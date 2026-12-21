@@ -62,10 +62,10 @@ fn queueing_an_unsaved_ready_reader_checkpoints_the_displayed_page_on_first_save
 
     let mut workspace = Workspace::with_profile(library_path.clone(), cache).unwrap();
     workspace.open(paper.clone());
-    wait(&mut workspace, "Page 1 / 9");
+    wait(&mut workspace, "1/9");
     for page in 2..=9 {
         key(&mut workspace, KeyCode::Right);
-        wait(&mut workspace, &format!("Page {page} / 9"));
+        wait(&mut workspace, &format!("{page}/9"));
     }
 
     key(&mut workspace, KeyCode::Char('a'));
@@ -100,10 +100,10 @@ fn save_and_queue_from_browse_starts_the_exact_live_reader_at_its_displayed_page
 
     let mut workspace = Workspace::with_profile(library_path.clone(), cache.clone()).unwrap();
     workspace.open(paper.clone());
-    wait(&mut workspace, "Page 1 / 9");
+    wait(&mut workspace, "1/9");
     for page in 2..=9 {
         key(&mut workspace, KeyCode::Right);
-        wait(&mut workspace, &format!("Page {page} / 9"));
+        wait(&mut workspace, &format!("{page}/9"));
     }
 
     prefix(&mut workspace, 'n');
@@ -135,7 +135,7 @@ fn save_and_queue_from_browse_starts_the_exact_live_reader_at_its_displayed_page
     wait(&mut workspace, "o  Open queue");
     assert_eq!(workspace.selected_paper().unwrap().id, paper.id);
     key(&mut workspace, KeyCode::Esc);
-    wait(&mut workspace, "Page 9 / 9");
+    wait(&mut workspace, "9/9");
     drop(workspace);
 
     let library = Library::new(library_path.clone());
@@ -156,7 +156,7 @@ fn save_and_queue_from_browse_starts_the_exact_live_reader_at_its_displayed_page
     key(&mut restarted, KeyCode::Enter);
     wait(&mut restarted, "Continue reading");
     key(&mut restarted, KeyCode::Enter);
-    wait(&mut restarted, "Page 9 / 9");
+    wait(&mut restarted, "9/9");
     assert_eq!(restarted.active_document().unwrap().0.id, paper.id);
 }
 
@@ -193,7 +193,7 @@ fn retry_uses_a_reader_that_became_ready_after_the_add_failed() {
     wait(&mut workspace, "Couldn’t add to queue");
 
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "Page 9 / 9");
+    wait(&mut workspace, "9/9");
     wait(&mut workspace, "Could not record successful open");
     fs::remove_file(research_file).unwrap();
     let competing_position = ReadingPosition {
@@ -255,7 +255,7 @@ fn queue_input_is_owned_by_its_destination_after_leaving_a_saved_search() {
     wait(&mut workspace, "Up next");
 
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "Page 1 / 9");
+    wait(&mut workspace, "1/9");
 }
 
 #[test]
@@ -293,10 +293,10 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
     wait(&mut workspace, &second.title);
     key(&mut workspace, KeyCode::Down);
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "Page 1 / 9");
+    wait(&mut workspace, "1/9");
     assert_eq!(workspace.active_document().unwrap().0.id, second.id);
     key(&mut workspace, KeyCode::Right);
-    wait(&mut workspace, "Page 2 / 9");
+    wait(&mut workspace, "2/9");
 
     prefix(&mut workspace, 'n');
     wait(&mut workspace, "Agriculture & Biology");
@@ -310,21 +310,21 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
     });
     wait(&mut workspace, &second.title);
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "Page 2 / 9");
+    wait(&mut workspace, "2/9");
 
     key(&mut workspace, KeyCode::Esc);
     let browse = wait(&mut workspace, &second.title);
-    assert!(!browse.contains("Page 2 / 9"));
+    assert!(!browse.contains("2/9"));
     assert_eq!(workspace.selected_paper().unwrap().id, second.id);
 
     key(&mut workspace, KeyCode::Esc);
-    wait(&mut workspace, "Page 2 / 9");
+    wait(&mut workspace, "2/9");
     assert_eq!(workspace.active_document().unwrap().0.id, second.id);
 
     key(&mut workspace, KeyCode::Esc);
     wait(&mut workspace, "Continue reading");
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, " / 9");
+    wait(&mut workspace, "/9");
     assert_eq!(workspace.active_document().unwrap().0.id, second.id);
 }
 
@@ -475,7 +475,7 @@ fn wait(workspace: &mut Workspace, expected: &str) -> String {
         workspace.poll();
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
         let screen = terminal.backend().to_string();
-        if screen.contains(expected) {
+        if screen.contains(expected) && !workspace.pdf_graphics_pending() {
             return screen;
         }
 

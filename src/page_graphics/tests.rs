@@ -332,7 +332,7 @@ fn repeated_wheel_ticks_keep_the_original_point_at_triple_scale() {
         position,
     );
 
-    for _ in 0..10 {
+    for _ in (100..300).step_by(10) {
         position = graphics.zoom_at(&pdf.document, pointer, true).unwrap();
         settle_viewport(
             &mut terminal,
@@ -399,6 +399,67 @@ fn selection_hits_respect_both_crops_at_a_narrow_seam() {
 }
 
 #[test]
+fn zoom_steps_return_to_fit_width_from_an_uneven_page_fit() {
+    let area = Size::new(100, 87);
+    let cell = FontSize::new(10, 20);
+    let pages = [crate::pdf::PageDimensions {
+        height_over_width: 2.0,
+    }];
+    let layout = |zoom| DocumentLayout::new(area, cell, &pages, zoom, false);
+    let mut current = layout(Zoom::FitPage);
+    assert_eq!(current.zoom_percent(1), 87);
+
+    for expected in [90, 100, 110] {
+        current = layout(current.step_zoom(1, true));
+        assert_eq!(current.zoom_percent(1), expected);
+    }
+
+    for expected in [100, 90, 87] {
+        current = layout(current.step_zoom(1, false));
+        assert_eq!(current.zoom_percent(1), expected);
+    }
+    assert!(current.zoom == Zoom::FitPage);
+}
+
+#[test]
+fn zoom_in_at_the_grid_limit_preserves_the_scale_on_other_pages() {
+    use crate::pdf::PageDimensions;
+
+    let cell = FontSize::new(10, 20);
+    let pages = [
+        PageDimensions {
+            height_over_width: 0.5,
+        },
+        PageDimensions {
+            height_over_width: 4.0,
+        },
+    ];
+    let requested = Zoom::Percent(290);
+    let area = Size::new(100, 25);
+    let layout = DocumentLayout::new(area, cell, &pages, requested, false);
+
+    assert_eq!(layout.zoom_percent(1), 290);
+    assert!(layout.zoom_percent(2) < layout.zoom_percent(1));
+    assert!(layout.step_zoom(2, true) == requested);
+
+    let mut graphics = PageGraphics::for_test();
+    graphics.layout = Some(layout);
+    assert!(graphics.can_zoom(1, true));
+    assert!(!graphics.can_zoom(2, true));
+    assert!(graphics.can_zoom(2, false));
+
+    let wide = Size::new(135, 25);
+    graphics.layout = Some(DocumentLayout::new(
+        wide,
+        cell,
+        &pages,
+        Zoom::Percent(220),
+        false,
+    ));
+    assert!(!graphics.can_zoom(1, true));
+}
+
+#[test]
 fn zoom_out_uses_the_visible_scale_and_never_enlarges_a_landscape_page() {
     use crate::pdf::PageDimensions;
 
@@ -417,7 +478,9 @@ fn zoom_out_uses_the_visible_scale_and_never_enlarges_a_landscape_page() {
     let Zoom::Percent(smaller) = layout.step_zoom(1, false) else {
         panic!("One decrement from maximum should still be above whole-page fit");
     };
-    assert_eq!(smaller + 20, visible);
+    assert!(smaller < visible);
+    assert!(visible - smaller <= 10);
+    assert_eq!(smaller % 10, 0);
 
     let portrait_zoom = Zoom::Percent(60);
     let layout = DocumentLayout::new(area, cell, &pages, portrait_zoom, false);

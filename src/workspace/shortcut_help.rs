@@ -141,6 +141,8 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Paper", "←/→, PgUp/PgDn or h/l", "Turn page"),
     ("Paper", "↑/↓ or j/k", "Scroll page"),
     ("Paper", "+ or = / -", "PDF zoom in / out"),
+    ("Paper", "Enter", "Focus PDF toolbar or activate control"),
+    ("Paper", "w", "Fit PDF width"),
     ("Paper", "0", "Fit whole PDF page"),
     ("Paper", "[ / ]", "Pan PDF left / right"),
     ("Paper", "s", "Bookmark (add to Saved papers)"),
