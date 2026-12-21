@@ -63,11 +63,11 @@ enum ReopenedReader {
 }
 
 #[derive(Clone, Copy)]
-struct PaneOrigin {
-    destination: Destination,
-    focus: Focus,
-    last_work_pane: Focus,
-    zoom: Option<Focus>,
+pub(super) struct PaneOrigin {
+    pub(super) destination: Destination,
+    pub(super) focus: Focus,
+    pub(super) last_work_pane: Focus,
+    pub(super) zoom: Option<Focus>,
     sidebar: Option<(sidebar::Origin, bool)>,
 }
 
@@ -110,7 +110,7 @@ impl ReaderOrigin {
 }
 
 impl Workspace {
-    fn pane_origin(&self) -> PaneOrigin {
+    pub(super) fn pane_origin(&self) -> PaneOrigin {
         let focus = self.focus.get();
         PaneOrigin {
             destination: self.destination,
@@ -309,7 +309,7 @@ impl Workspace {
         self.destination = visit.destination;
 
         if visit.entry == BrowseEntry::Shortcut && self.browse_interrupted(&paper.id) {
-            self.park_reader();
+            self.park_reader_with_panes(visit.behind);
             self.resume_tab(&paper.id);
         }
 
@@ -361,7 +361,7 @@ impl Workspace {
             return;
         }
 
-        let behind = self.park_reader();
+        let behind = self.park_reader_with_panes(visit.behind);
 
         let origin = ReaderOrigin::Browse(Box::new(BrowseOrigin {
             visit,

@@ -15,6 +15,7 @@ use crate::page_graphics::PdfViewport;
 use crate::paper::PaperId;
 use crate::theme;
 
+use super::navigation::PaneOrigin;
 use super::{Destination, Focus, LoadMode, Notes, ReaderOrigin, Workspace, reader::Reader};
 
 #[derive(Default)]
@@ -82,6 +83,11 @@ impl Workspace {
     // Call only after the normal note flush gate. Browse and notebook return addresses
     // refer to an edition, so closing it cannot resurrect a second copy of its editor.
     pub(super) fn park_reader(&mut self) -> Option<PaperId> {
+        self.park_reader_with_panes(self.pane_origin())
+    }
+
+    // Browse temporarily owns focus, so it passes the panes it covered.
+    pub(super) fn park_reader_with_panes(&mut self, panes: PaneOrigin) -> Option<PaperId> {
         self.dismiss_tab_menu();
         let reader = self.reader.take()?;
         let id = reader.paper.id.clone();
@@ -95,12 +101,12 @@ impl Workspace {
             notes,
             reset_input_mode: false,
             origin: self.reader_origin.take(),
-            destination: self.destination,
-            focus: match self.focus.get() {
-                Focus::Navigation => self.last_work_pane,
+            destination: panes.destination,
+            focus: match panes.focus {
+                Focus::Navigation => panes.last_work_pane,
                 focus => focus,
             },
-            zoom: self.zoom,
+            zoom: panes.zoom,
         };
 
         self.tabs.parked.insert(id.clone(), tab);

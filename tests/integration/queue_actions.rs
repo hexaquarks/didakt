@@ -334,22 +334,45 @@ fn resumed_tab_returns_to_the_selected_queue_row_on_back_and_close() {
     assert_eq!(workspace.active_document().unwrap().0.id, second.id);
 }
 
+fn zoom_queue_chat(workspace: &mut Workspace, first: &Paper) {
+    key(workspace, KeyCode::Down);
+    key(workspace, KeyCode::Enter);
+    let queue = wait(workspace, &first.title);
+    click(workspace, &queue, &first.title);
+    key(workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(workspace, WIDTH, HEIGHT, "1/9");
+
+    prefix(workspace, 'l');
+    prefix(workspace, 'z');
+    let zoomed = wait(workspace, "AI Chat");
+    assert!(!zoomed.contains("Pages"));
+}
+
+#[test]
+fn switching_back_from_browse_restores_the_interrupted_chat() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, first, second) = queued_editions(profile.path());
+    zoom_queue_chat(&mut workspace, &first);
+
+    open_browse_result(&mut workspace, &second);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    prefix(&mut workspace, '[');
+    let zoomed = wait(&mut workspace, "AI Chat");
+    assert!(!zoomed.contains("Pages"));
+    workspace.handle_paste("restored draft".into());
+    wait(&mut workspace, "restored draft");
+
+    prefix(&mut workspace, ']');
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+}
+
 #[test]
 fn closing_the_zoomed_reader_behind_browse_restores_a_usable_list() {
     for same_edition in [false, true] {
         let profile = tempfile::tempdir().unwrap();
         let (mut workspace, first, second) = queued_editions(profile.path());
-        key(&mut workspace, KeyCode::Down);
-        key(&mut workspace, KeyCode::Enter);
-        let queue = wait(&mut workspace, &first.title);
-        click(&mut workspace, &queue, &first.title);
-        key(&mut workspace, KeyCode::Enter);
-        pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
-
-        prefix(&mut workspace, 'l');
-        prefix(&mut workspace, 'z');
-        let zoomed = wait(&mut workspace, "AI Chat");
-        assert!(!zoomed.contains("Pages"));
+        zoom_queue_chat(&mut workspace, &first);
 
         let result = if same_edition { &first } else { &second };
         open_browse_result(&mut workspace, result);
