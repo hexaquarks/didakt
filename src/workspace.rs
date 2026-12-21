@@ -270,6 +270,12 @@ impl Workspace {
         crate::page_graphics::sync_frame(writer, passthrough, |writer| draw(self, writer))
     }
 
+    /// The physical page occupying most of the reader once the requested view is visible.
+    pub fn visible_pdf_page(&self) -> Option<usize> {
+        let reader = self.reader.as_ref()?;
+        self.graphics.borrow().visible_page_for(reader.position)
+    }
+
     pub fn pdf_graphics_pending(&self) -> bool {
         self.reader.as_ref().is_some_and(|reader| {
             reader

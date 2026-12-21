@@ -832,6 +832,7 @@ fn focused_toolbar_activates_instead_of_copying_selected_text() {
 fn pdf_toolbar_can_reverse_a_failed_turn_while_the_first_page_is_still_visible() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);
+    assert_eq!(workspace.visible_pdf_page(), Some(1));
     workspace.graphics.get_mut().fail_page_for_test(2);
 
     click_toolbar(&mut workspace, KeyCode::Right);
@@ -840,6 +841,7 @@ fn pdf_toolbar_can_reverse_a_failed_turn_while_the_first_page_is_still_visible()
     assert!(frame.contains(IMAGE_CELL));
     let displayed = workspace.graphics.borrow().displayed_position().unwrap();
     assert_eq!(displayed.page, 1);
+    assert_eq!(workspace.visible_pdf_page(), None);
     assert!(toolbar_control(&workspace, KeyCode::Right).is_none());
 
     click_toolbar(&mut workspace, KeyCode::Left);

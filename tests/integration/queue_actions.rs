@@ -1,4 +1,4 @@
-use std::{fs, num::NonZeroU32, time::Instant};
+use std::{fs, num::NonZeroU32};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use didakt::{
@@ -10,7 +10,9 @@ use didakt::{
         research::{QueueCommand, ResearchStore},
     },
 };
-use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+use ratatui::layout::Rect;
+
+use super::pdf_screen;
 
 #[test]
 fn saved_actions_add_the_exact_edition_and_offer_open_queue_without_resetting_progress() {
@@ -293,10 +295,10 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
     wait(&mut workspace, &second.title);
     key(&mut workspace, KeyCode::Down);
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "1/9");
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
     assert_eq!(workspace.active_document().unwrap().0.id, second.id);
     key(&mut workspace, KeyCode::Right);
-    wait(&mut workspace, "2/9");
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
 
     prefix(&mut workspace, 'n');
     wait(&mut workspace, "Agriculture & Biology");
@@ -310,7 +312,7 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
     });
     wait(&mut workspace, &second.title);
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "2/9");
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
 
     key(&mut workspace, KeyCode::Esc);
     let browse = wait(&mut workspace, &second.title);
@@ -318,13 +320,13 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
     assert_eq!(workspace.selected_paper().unwrap().id, second.id);
 
     key(&mut workspace, KeyCode::Esc);
-    wait(&mut workspace, "2/9");
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
     assert_eq!(workspace.active_document().unwrap().0.id, second.id);
 
     key(&mut workspace, KeyCode::Esc);
     wait(&mut workspace, "Continue reading");
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "/9");
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "/9");
     assert_eq!(workspace.active_document().unwrap().0.id, second.id);
 }
 
@@ -469,18 +471,9 @@ fn key(workspace: &mut Workspace, code: KeyCode) {
     let _ = workspace.handle_key(KeyEvent::from(code));
 }
 
+#[track_caller]
 fn wait(workspace: &mut Workspace, expected: &str) -> String {
-    let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-    loop {
-        workspace.poll();
-        terminal.draw(|frame| workspace.draw(frame)).unwrap();
-        let screen = terminal.backend().to_string();
-        if screen.contains(expected) && !workspace.pdf_graphics_pending() {
-            return screen;
-        }
-
-        assert!(Instant::now() < deadline, "Missing {expected:?}:\n{screen}");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    pdf_screen::wait_for_screen(workspace, WIDTH, HEIGHT, expected, |workspace| {
+        !workspace.pdf_graphics_pending()
+    })
 }
