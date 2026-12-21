@@ -46,7 +46,7 @@ impl Assistant {
         &self,
         persisted_turns: impl Fn(&PaperId) -> usize,
     ) -> bool {
-        self.is_pending()
+        !self.pending.is_empty()
             || self.conversations.iter().any(|(id, conversation)| {
                 !conversation.draft.is_empty() || conversation.turns.len() > persisted_turns(id)
             })

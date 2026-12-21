@@ -1419,6 +1419,11 @@ fn the_reader_can_retry_a_failed_open_with_the_cached_pdf() {
     workspace.open(paper);
 
     wait_for_screen(&mut workspace, "Download failed");
+    workspace.open(profile.paper("Working paper", 1));
+    wait_for_screen(&mut workspace, PAGE_ONE);
+    tab_shortcut(&mut workspace, '[');
+    wait_for_screen(&mut workspace, "Download failed");
+
     fs::write(profile.cache_dir().join("2501.02345v1.pdf"), PDF).unwrap();
     press(&mut workspace, KeyCode::Char('r'));
     wait_for_screen(&mut workspace, PAGE_ONE);
@@ -3097,4 +3102,132 @@ fn respond_pdf(mut connection: std::net::TcpStream, bytes: &[u8]) {
     )
     .unwrap();
     connection.write_all(bytes).unwrap();
+}
+
+fn tab_shortcut(workspace: &mut Workspace, command: char) {
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(workspace, KeyCode::Char(command));
+}
+
+#[test]
+fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let title = "銀河研究 with a long title";
+    let first = profile.paper(title, 1);
+    workspace.open(first.clone());
+    wait_for_screen(&mut workspace, PAGE_ONE);
+    press(&mut workspace, KeyCode::Right);
+    wait_for_screen(&mut workspace, "2 / 3");
+    press(&mut workspace, KeyCode::Char('+'));
+    let position = workspace.active_document().unwrap().2;
+
+    workspace.open(first.clone());
+    assert_eq!(workspace.active_document().unwrap().2, position);
+    for version in 2..=6 {
+        workspace.open(profile.paper(title, version));
+    }
+    wait_for_screen(&mut workspace, PAGE_ONE);
+    let compact = render_at(&workspace, 36, 14);
+    assert!(compact.contains("6  銀"), "{compact}");
+    assert!(compact.contains('…'));
+
+    tab_shortcut(&mut workspace, ']');
+    assert_eq!(workspace.active_document().unwrap().2, position);
+    for version in 2..=6 {
+        tab_shortcut(&mut workspace, ']');
+        wait_for_screen(&mut workspace, PAGE_ONE);
+        let paper = workspace.active_document().unwrap().0;
+        assert_eq!(paper.id, profile.paper(title, version).id);
+    }
+
+    for _ in 0..5 {
+        tab_shortcut(&mut workspace, 'w');
+    }
+    assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+    tab_shortcut(&mut workspace, 'w');
+    assert!(workspace.active_document().is_none());
+    assert!(render(&workspace).contains("No saved papers"));
+}
+
+#[test]
+fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    for (version, title) in [(1, "First"), (2, "Second"), (3, "Third")] {
+        workspace.open(profile.paper(title, version));
+        wait_for_screen(&mut workspace, PAGE_ONE);
+    }
+
+    let screen = Rect::new(0, 0, 144, 32);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let first = label_in(&workspace, screen, row, "First");
+    assert!(first.x > 24);
+
+    let edge = label_in(&workspace, screen, row, "▐");
+    assert_eq!(edge.x + 1, first.x);
+    assert_eq!(label_in(&workspace, screen, screen, "┌").x, edge.x);
+
+    // Button-only terminals have no hover change to trigger the dismissal redraw.
+    mouse(
+        &mut workspace,
+        screen,
+        first,
+        MouseEventKind::Down(MouseButton::Right),
+    );
+    assert_eq!(label_in(&workspace, screen, row, "┌"), first);
+    let option = label_in(&workspace, screen, screen, "Close");
+    assert_eq!(option.y, first.y + 1);
+
+    let outside = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column: screen.width / 2,
+        row: screen.bottom() - 1,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(outside, screen));
+    assert!(!render_at(&workspace, screen.width, screen.height).contains("Close"));
+
+    mouse(&mut workspace, screen, first, MouseEventKind::Moved);
+    assert_eq!(label_in(&workspace, screen, row, "First"), first);
+    let close = label_in(&workspace, screen, row, "×");
+    assert!(close.x - first.x < 12);
+    click(&mut workspace, screen, close);
+    assert!(!render(&workspace).contains("First"));
+
+    let second = label_in(&workspace, screen, row, "Second");
+    let third = label_in(&workspace, screen, row, "Third");
+    let open_menu = |workspace: &mut Workspace| {
+        mouse(
+            workspace,
+            screen,
+            second,
+            MouseEventKind::Down(MouseButton::Right),
+        );
+        assert!(render(workspace).contains("Close"));
+    };
+
+    let active_style = |workspace: &Workspace| {
+        let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        terminal.backend().buffer()[third].style()
+    };
+    let normal = active_style(&workspace);
+    open_menu(&mut workspace);
+    assert_eq!(active_style(&workspace), normal);
+
+    let left_padding = Position::new(second.x - 1, second.y);
+    click(&mut workspace, screen, left_padding);
+    assert_eq!(workspace.active_document().unwrap().0.title, "Second");
+
+    open_menu(&mut workspace);
+    tab_shortcut(&mut workspace, ']');
+    assert_eq!(workspace.active_document().unwrap().0.title, "Third");
+    assert!(!render(&workspace).contains("Close"));
+
+    open_menu(&mut workspace);
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(workspace.active_document().unwrap().0.title, "Third");
+    assert!(!render(&workspace).contains("Second"));
 }

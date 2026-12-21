@@ -1281,3 +1281,35 @@ fn a_submitted_question_appears_in_history_and_cancel_restores_the_draft() {
     assert!(cancelled.contains("› q"));
     assert!(cancelled.contains("Request cancelled."));
 }
+
+#[test]
+fn tab_replies_finish_out_of_order_without_changing_the_other_conversation() {
+    let (mut assistant, requests) = fake_assistant();
+    let first = version(1);
+    let second = version(2);
+    let pages = ["Photons.".to_owned()];
+
+    let mut explain = |id: &PaperId| {
+        assistant.activate_tab(Some(id));
+        let paper = evidence(id, &pages, 1);
+        assistant.explain(paper);
+        requests.recv_timeout(FIXTURE_TIMEOUT).unwrap()
+    };
+
+    let earlier = explain(&first);
+    let later = explain(&second);
+    later.reply.send(Ok(supported("Second.", 1))).unwrap();
+    finish(&mut assistant);
+    assert!(assistant.turns()[0].answer.starts_with("Second."));
+
+    assistant.activate_tab(Some(&first));
+    assert!(assistant.is_pending());
+    assert!(assistant.turns().is_empty());
+    earlier.reply.send(Ok(supported("First.", 1))).unwrap();
+    finish(&mut assistant);
+    assert!(assistant.turns()[0].answer.starts_with("First."));
+
+    assistant.activate_tab(Some(&second));
+    assert_eq!(assistant.turns().len(), 1);
+    assert!(assistant.turns()[0].answer.starts_with("Second."));
+}

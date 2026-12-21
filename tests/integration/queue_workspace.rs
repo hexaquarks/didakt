@@ -657,6 +657,32 @@ fn full_page_coverage_stays_active_after_undoing_finish() {
 }
 
 #[test]
+fn explicitly_reopening_a_loaded_tab_updates_continue_reading_order() {
+    let profile = Profile::new();
+    let first = "First sequence";
+    let second = "Second sequence";
+    profile.save_and_queue("2611.10001", first, 2, true);
+    profile.save_and_queue("2611.10002", second, 3, true);
+
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    for (title, page) in [(first, "2/9"), (second, "3/9"), (first, "2/9")] {
+        let screen = wait(&mut workspace, title);
+        click(&mut workspace, &screen, title, WIDTH, HEIGHT);
+        key(&mut workspace, KeyCode::Enter);
+        wait(&mut workspace, page);
+        key(&mut workspace, KeyCode::Esc);
+        wait(&mut workspace, "Continue reading");
+
+        if title == second {
+            wait_for_order(&mut workspace, second, first);
+        }
+    }
+
+    wait_for_order(&mut workspace, first, second);
+}
+
+#[test]
 fn queue_reopens_at_saved_position_and_restores_finish_through_undo() {
     let profile = Profile::new();
     let edition = profile.save_and_queue("2611.34934", "Reading sequence", 9, true);

@@ -18,6 +18,7 @@ mod notes;
 mod pane_navigation;
 mod paper_information;
 mod paper_side;
+mod paper_tabs;
 mod pdf_loading;
 mod pdf_loads;
 mod projects;
@@ -97,6 +98,7 @@ pub struct Workspace {
     discovery: discovery::Discovery,
     client: Option<Rc<crate::discovery::Client>>,
     inbox: inbox::session::Inbox,
+    tabs: paper_tabs::Tabs,
     reader: Option<reader::Reader>,
     terminal_focused: bool,
     page_visit: Option<reading_progress::PageVisit>,
@@ -150,6 +152,7 @@ impl Default for Workspace {
             discovery: discovery::Discovery::default(),
             client: None,
             inbox: inbox::session::Inbox::default(),
+            tabs: paper_tabs::Tabs::default(),
             reader: None,
             terminal_focused: true,
             page_visit: None,
@@ -289,7 +292,7 @@ impl Workspace {
     }
 
     pub fn assistant_reply_pending(&self) -> bool {
-        self.assistant.is_pending() || self.discovery.findings_pending()
+        self.assistant.any_pending() || self.discovery.findings_pending()
     }
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
@@ -376,9 +379,14 @@ impl Workspace {
     fn start_reader_instance(&mut self, mut reader: reader::Reader, origin: ReaderOrigin) {
         self.project_ui.clear_feedback();
         self.page_visit = None;
-        self.reader_origin = Some(origin);
+        self.park_reader();
+        if self.reopen_tab(&reader, origin) {
+            self.record_reader_open();
+            return;
+        }
+
         self.zoom = None;
-        self.assistant.select_paper(None);
+        self.assistant.activate_tab(None);
         self.graphics.get_mut().clear();
 
         if let Some(loads) = &mut self.pdf_loads {
@@ -453,7 +461,7 @@ impl Workspace {
             return false;
         }
 
-        self.notes.detach();
+        self.park_reader();
         true
     }
 
@@ -620,7 +628,7 @@ impl Workspace {
             .and_then(ready_document)
             .map(|(paper, _, _)| &paper.id);
 
-        self.assistant.select_paper(paper);
+        self.assistant.activate_tab(paper);
         let mut finalized_papers = Vec::new();
         let changed = self.assistant.poll_with_reply_updates(|update| {
             if let ReplyUpdate::Finalized { paper_id, .. } = update {
@@ -649,6 +657,31 @@ impl Workspace {
             .checkpoint_chat(id, self.assistant.finalized_turns(id));
     }
 
+    // Explicit opens count even when a loaded tab can be reused. Switching tabs does not.
+    fn record_reader_open(&mut self) {
+        let Some(reader) = self
+            .reader
+            .as_mut()
+            .filter(|reader| reader.document().is_some())
+        else {
+            return;
+        };
+
+        let opened_at = time::OffsetDateTime::now_utc();
+        reader.opened_at = Some(opened_at);
+        self.dashboard.queue_job(queue_worker::QueueJob::Opened(
+            reader.paper.id.clone(),
+            opened_at,
+        ));
+
+        if !matches!(self.reader_origin, Some(ReaderOrigin::Activity)) {
+            self.activity.recorder.record(activity::Event::paper(
+                activity::Action::Opened,
+                &reader.paper,
+            ));
+        }
+    }
+
     fn poll_reader(&mut self) -> bool {
         // Wait for the saved position before presenting the document.
         if self.dashboard.is_loading() {
@@ -670,19 +703,8 @@ impl Workspace {
         if let Some(outcome) = outcome {
             let resume = self.dashboard.position(&reader.paper.id);
             reader.finish_open(outcome, resume);
-            if let Some(ready_at) = reader.opened_at {
-                if !matches!(self.reader_origin, Some(ReaderOrigin::Activity)) {
-                    self.activity.recorder.record(activity::Event::paper(
-                        activity::Action::Opened,
-                        &reader.paper,
-                    ));
-                }
-                self.dashboard.queue_job(queue_worker::QueueJob::Opened(
-                    reader.paper.id.clone(),
-                    ready_at,
-                ));
-            }
             let focus_notes = reader.focus_notes_on_open;
+            self.record_reader_open();
             self.attach_notes();
 
             // In compact mode, following a citation should leave the PDF visible.
@@ -758,11 +780,11 @@ impl Workspace {
 
     fn reset_reader(&mut self) {
         self.project_ui.clear_feedback();
-        self.reader = None;
+        self.park_reader();
         self.last_work_pane = Focus::Content;
         self.zoom = None;
         self.graphics.get_mut().clear();
-        self.assistant.select_paper(None);
+        self.assistant.activate_tab(None);
 
         if let Some(loads) = &mut self.pdf_loads {
             loads.cancel_queued();
@@ -924,9 +946,13 @@ impl Workspace {
     fn open_selected_paper_notes(&mut self) {
         self.handle_content_key(KeyCode::Enter);
         if let Some(reader) = &mut self.reader {
-            // The side pane can only take focus once its document has loaded.
-            reader.focus_notes_on_open = true;
             self.notes.visible = true;
+            if reader.document().is_some() {
+                self.attach_notes();
+                self.focus_pane(Focus::Assistant);
+            } else {
+                reader.focus_notes_on_open = true;
+            }
         }
     }
 

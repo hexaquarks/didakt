@@ -92,7 +92,7 @@ pub(super) struct Reader {
 
 enum ReaderPurpose {
     Reading,
-    Pinned(PaperSource),
+    Pinned(Box<PaperSource>),
 }
 
 enum LoadState {
@@ -128,7 +128,7 @@ impl Reader {
 
     pub(super) fn for_source(source: PaperSource) -> Self {
         let mut reader = Self::new(source.opening_paper());
-        reader.purpose = ReaderPurpose::Pinned(source);
+        reader.purpose = ReaderPurpose::Pinned(Box::new(source));
         reader
     }
 
@@ -175,7 +175,6 @@ impl Reader {
 
         self.state = match result {
             Ok((document, resume)) => {
-                self.opened_at = Some(time::OffsetDateTime::now_utc());
                 self.position = ReadingPosition {
                     page: resume.page.clamp(1, document.page_count()),
                     ..resume

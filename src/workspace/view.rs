@@ -36,6 +36,7 @@ const MIN_BROWSE_FRAME_COLUMNS: u16 = 18;
 
 #[derive(Default)]
 pub(super) struct WorkspaceLayout {
+    pub(super) tabs: Rect,
     pub(super) tree: Rect,
     pub(super) paper: Rect,
     pub(super) chat: Rect,
@@ -77,6 +78,10 @@ impl Workspace {
             }
         }
 
+        if self.reader.is_some() && self.browse.is_none() {
+            layout.reserve_tabs();
+        }
+
         footer::place(self, &mut layout);
         layout
     }
@@ -87,6 +92,27 @@ pub(super) fn fits_wide_panes(area: Rect) -> bool {
 }
 
 impl WorkspaceLayout {
+    fn reserve_tabs(&mut self) {
+        let Some(area) = [self.paper, self.chat]
+            .into_iter()
+            .filter(|pane| !pane.is_empty())
+            .reduce(Rect::union)
+        else {
+            return;
+        };
+        if area.height <= 1 {
+            return;
+        }
+
+        self.tabs = Rect { height: 1, ..area };
+        for pane in [&mut self.paper, &mut self.chat] {
+            if !pane.is_empty() && pane.y == area.y {
+                pane.y += 1;
+                pane.height -= 1;
+            }
+        }
+    }
+
     fn with_sizes(area: Rect, workspace: &Workspace) -> Self {
         let focus = workspace.focus.get();
         let sizes = workspace.pane_sizes;
@@ -291,6 +317,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         discovery::view::footer_controls(workspace, &mut layout.footer);
         draw_browse_note_recovery(frame, &layout);
     } else {
+        workspace.draw_tabs(frame, layout.tabs);
         draw_paper(frame, &layout, workspace);
         draw_right_pane(frame, &layout, workspace);
     }
@@ -319,6 +346,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
             .draw_command_suggestions(frame, pane_content(chat));
     }
 
+    workspace.draw_tab_menu(frame);
     overlays::draw(frame, workspace, &layout);
     workspace.graphics.borrow_mut().finish_backdrop(frame);
 }
@@ -657,7 +685,7 @@ pub(super) fn notes_content(area: Rect, notice: Option<&str>) -> Rect {
 
 fn paper_side_inner(area: Rect) -> Rect {
     let inner = pane_content(area);
-    if inner.height >= 2 { inner } else { area }
+    if inner.height >= 4 { inner } else { area }
 }
 
 pub(super) fn chat_pane_content(workspace: &Workspace, area: Rect) -> Rect {

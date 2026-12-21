@@ -1,3 +1,4 @@
+mod action_picker;
 pub mod arxiv;
 pub mod assistant;
 pub mod catalog;

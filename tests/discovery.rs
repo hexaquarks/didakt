@@ -908,6 +908,7 @@ fn nested_browse_restores_each_result_and_the_interrupted_chat_draft() {
     press(&mut workspace, KeyCode::End);
     press(&mut workspace, KeyCode::Enter);
     wait_for_document(&mut workspace, second);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
     press(&mut workspace, KeyCode::Right);
 
     let request = search(&mut workspace, "second round trip");
@@ -920,7 +921,7 @@ fn nested_browse_restores_each_result_and_the_interrupted_chat_draft() {
     press(&mut workspace, KeyCode::End);
     press(&mut workspace, KeyCode::Enter);
     wait_for_document(&mut workspace, second);
-    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    assert_eq!(workspace.active_document().unwrap().2.page, 3);
 
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(&workspace.selected_paper().unwrap().id, second);

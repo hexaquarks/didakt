@@ -260,11 +260,9 @@ fn queue_input_is_owned_by_its_destination_after_leaving_a_saved_search() {
     wait(&mut workspace, "1/9");
 }
 
-#[test]
-fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
-    let profile = tempfile::tempdir().unwrap();
-    let library_path = profile.path().join("library");
-    let cache = profile.path().join("pdf");
+fn queued_editions(profile: &std::path::Path) -> (Workspace, Paper, Paper) {
+    let library_path = profile.join("library");
+    let cache = profile.join("pdf");
     fs::create_dir_all(&cache).unwrap();
 
     let first = paper();
@@ -290,6 +288,186 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
 
     let mut workspace = Workspace::with_profile(library_path, cache).unwrap();
     wait(&mut workspace, "Saved papers");
+    (workspace, first, second)
+}
+
+fn open_browse_result(workspace: &mut Workspace, paper: &Paper) {
+    prefix(workspace, 'n');
+    wait(workspace, "Agriculture & Biology");
+    key(workspace, KeyCode::Char('/'));
+    key(workspace, KeyCode::Char('x'));
+    key(workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    workspace.finish_discovery(Completion {
+        generation: request.generation,
+        result: Ok(FeedResults::Papers(vec![paper.clone()])),
+    });
+    wait(workspace, &paper.title);
+    key(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn resumed_tab_returns_to_the_selected_queue_row_on_back_and_close() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, _, second) = queued_editions(profile.path());
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Enter);
+    let queue = wait(&mut workspace, &second.title);
+    click(&mut workspace, &queue, &second.title);
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, "Continue reading");
+
+    prefix(&mut workspace, ']');
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, "Continue reading");
+
+    prefix(&mut workspace, '[');
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    prefix(&mut workspace, 'w');
+    wait(&mut workspace, "Continue reading");
+
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+}
+
+fn zoom_queue_chat(workspace: &mut Workspace, first: &Paper) {
+    key(workspace, KeyCode::Down);
+    key(workspace, KeyCode::Enter);
+    let queue = wait(workspace, &first.title);
+    click(workspace, &queue, &first.title);
+    key(workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(workspace, WIDTH, HEIGHT, "1/9");
+
+    prefix(workspace, 'l');
+    prefix(workspace, 'z');
+    let zoomed = wait(workspace, "AI Chat");
+    assert!(!zoomed.contains("Pages"));
+}
+
+#[test]
+fn switching_back_from_browse_restores_the_interrupted_chat() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, first, second) = queued_editions(profile.path());
+    zoom_queue_chat(&mut workspace, &first);
+
+    open_browse_result(&mut workspace, &second);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    prefix(&mut workspace, '[');
+    let zoomed = wait(&mut workspace, "AI Chat");
+    assert!(!zoomed.contains("Pages"));
+    workspace.handle_paste("restored draft".into());
+    wait(&mut workspace, "restored draft");
+
+    prefix(&mut workspace, ']');
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+}
+
+#[test]
+fn leaving_browse_through_saved_papers_preserves_the_interrupted_chat() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, first, _) = queued_editions(profile.path());
+    zoom_queue_chat(&mut workspace, &first);
+
+    prefix(&mut workspace, 'n');
+    let browse = wait(&mut workspace, "Agriculture & Biology");
+    click(&mut workspace, &browse, "Saved papers");
+    assert!(workspace.active_document().is_none());
+
+    prefix(&mut workspace, ']');
+    let zoomed = wait(&mut workspace, "AI Chat");
+    assert!(!zoomed.contains("Pages"));
+    assert!(workspace.handle_paste("restored draft".into()));
+    wait(&mut workspace, "restored draft");
+}
+
+#[test]
+fn closing_the_zoomed_reader_behind_browse_restores_a_usable_list() {
+    for same_edition in [false, true] {
+        let profile = tempfile::tempdir().unwrap();
+        let (mut workspace, first, second) = queued_editions(profile.path());
+        zoom_queue_chat(&mut workspace, &first);
+
+        let result = if same_edition { &first } else { &second };
+        open_browse_result(&mut workspace, result);
+        pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+        if same_edition {
+            prefix(&mut workspace, 'w');
+        } else {
+            let tabs = wait(&mut workspace, "Inference budgets");
+            click_button(
+                &mut workspace,
+                &tabs,
+                "Inference budgets",
+                MouseButton::Right,
+            );
+            wait(&mut workspace, "Close");
+            key(&mut workspace, KeyCode::Enter);
+            key(&mut workspace, KeyCode::Esc);
+        }
+
+        wait(&mut workspace, &result.title);
+        key(&mut workspace, KeyCode::Esc);
+        wait(&mut workspace, "Continue reading");
+        pdf_screen::wait_for_screen(&mut workspace, 64, 17, "Continue reading", |_| true);
+
+        key(&mut workspace, KeyCode::Enter);
+        pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+    }
+}
+
+#[test]
+fn browse_reuses_an_unrelated_tab_and_returns_to_the_interrupted_reader() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, first, second) = queued_editions(profile.path());
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Enter);
+    let queue = wait(&mut workspace, &first.title);
+    click(&mut workspace, &queue, &first.title);
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Esc);
+
+    let queue = wait(&mut workspace, "Continue reading");
+    click(&mut workspace, &queue, &second.title);
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Right);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
+
+    prefix(&mut workspace, 'z');
+    let expanded = wait(&mut workspace, "2 / 9");
+    assert!(!expanded.contains("AI Chat"));
+
+    open_browse_result(&mut workspace, &first);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+    wait(&mut workspace, "AI Chat");
+
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, &first.title);
+    key(&mut workspace, KeyCode::Esc);
+    let restored = wait(&mut workspace, "2 / 9");
+    assert!(!restored.contains("AI Chat"));
+
+    prefix(&mut workspace, 'z');
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+
+    key(&mut workspace, KeyCode::Esc);
+    let queue = wait(&mut workspace, "Continue reading");
+    assert!(queue.find(&first.title).unwrap() < queue.find(&second.title).unwrap());
+}
+
+#[test]
+fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, _, second) = queued_editions(profile.path());
     key(&mut workspace, KeyCode::Down);
     key(&mut workspace, KeyCode::Enter);
     wait(&mut workspace, &second.title);
@@ -300,18 +478,7 @@ fn reopening_the_same_edition_from_browse_returns_to_the_selected_queue_row() {
     key(&mut workspace, KeyCode::Right);
     pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
 
-    prefix(&mut workspace, 'n');
-    wait(&mut workspace, "Agriculture & Biology");
-    key(&mut workspace, KeyCode::Char('/'));
-    key(&mut workspace, KeyCode::Char('x'));
-    key(&mut workspace, KeyCode::Enter);
-    let request = workspace.take_discovery_update().unwrap();
-    workspace.finish_discovery(Completion {
-        generation: request.generation,
-        result: Ok(FeedResults::Papers(vec![second.clone()])),
-    });
-    wait(&mut workspace, &second.title);
-    key(&mut workspace, KeyCode::Enter);
+    open_browse_result(&mut workspace, &second);
     pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
 
     key(&mut workspace, KeyCode::Esc);
@@ -443,6 +610,10 @@ const WIDTH: u16 = 120;
 const HEIGHT: u16 = 28;
 
 fn click(workspace: &mut Workspace, screen: &str, text: &str) {
+    click_button(workspace, screen, text, MouseButton::Left);
+}
+
+fn click_button(workspace: &mut Workspace, screen: &str, text: &str, button: MouseButton) {
     let (row, x) = screen
         .lines()
         .enumerate()
@@ -453,7 +624,7 @@ fn click(workspace: &mut Workspace, screen: &str, text: &str) {
         .unwrap();
     workspace.handle_mouse(
         MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
+            kind: MouseEventKind::Down(button),
             column: x as u16,
             row: row as u16,
             modifiers: KeyModifiers::NONE,

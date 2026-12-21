@@ -161,7 +161,7 @@ fn paper_identity_keeps_project_removal_feedback_out_of_the_remaining_reader() {
         let reader = screen_at(&workspace, width, height);
 
         // The text fallback for the bookmark can wrap the title onto a second line.
-        let mut header = reader.lines().skip(1);
+        let mut header = reader.lines().skip(2); // Skip the tab row and reader border.
         let title = header.next().unwrap();
         let continuation = header.next().unwrap();
         let wrapped = title.contains("Cached reading") && continuation.contains("paper");
@@ -2672,6 +2672,17 @@ fn note_icon_and_label_open_the_unselected_edition_with_editor_focus() {
         for click_icon in [false, true] {
             let profile = Profile::new();
             let mut workspace = paper_lists_with_notes(&profile, queue);
+
+            // Exercise both a cold open and a return to an already loaded tab.
+            if click_icon {
+                click_label(&mut workspace, "Edition 2");
+                press(&mut workspace, KeyCode::Enter);
+                wait_for_document(&mut workspace, &profile.paper(2).id);
+                press(&mut workspace, KeyCode::Esc);
+                wait_for(&mut workspace, |app| !screen(app).contains("Refreshing"));
+                click_label(&mut workspace, "Edition 1");
+            }
+
             let area = Rect::new(0, 0, 120, 28);
             wait_for(&mut workspace, |app| screen(app).contains(" Notes"));
 
@@ -3367,4 +3378,79 @@ fn all_notes_filters_cross_listed_papers_and_project_notebooks_by_followed_subje
     assert!(screen(&workspace).contains("Shared notebook"));
     assert!(screen(&workspace).contains("1 note"));
     assert_eq!(fs::read_to_string(favorites).unwrap(), follows);
+}
+
+#[test]
+fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
+    let profile = Profile::new();
+    let path = profile.notes_path(2);
+    fs::write(&path, "Original").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    press(&mut workspace, KeyCode::Tab);
+    type_text(&mut workspace, "private draft");
+    let draft = screen(&workspace);
+    assert!(draft.contains("private draft"), "{draft}");
+
+    open(&mut workspace, profile.paper(2));
+    assert!(!screen(&workspace).contains("private draft"));
+    prefix(&mut workspace, '[');
+    assert!(screen(&workspace).contains("private draft"));
+    prefix(&mut workspace, ']');
+    toggle_notes(&mut workspace);
+
+    fs::write(&path, "External").unwrap();
+    workspace.handle_paste("Local ".into());
+    for action in ['[', 'w'] {
+        prefix(&mut workspace, action);
+        assert_eq!(
+            workspace.active_document().unwrap().0.id,
+            profile.paper(2).id
+        );
+        assert!(screen(&workspace).contains("Local Original"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "External");
+    }
+}
+
+#[test]
+fn paper_tabs_clear_parked_vim_selections_when_switching_to_standard() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "First\nSecond").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(2));
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+    type_text(&mut workspace, "G0v");
+    assert!(screen(&workspace).contains("VIM VISUAL"));
+
+    prefix(&mut workspace, '[');
+    change_notes_mode(&mut workspace, KeyCode::Left);
+    prefix(&mut workspace, ']');
+    press(&mut workspace, KeyCode::Backspace);
+    assert!(screen(&workspace).contains("FirstSecond"));
+
+    prefix(&mut workspace, '[');
+    assert_eq!(fs::read_to_string(path).unwrap(), "FirstSecond");
+}
+
+#[test]
+fn paper_tabs_save_counted_vim_inserts_completed_on_resume() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(2));
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+    type_text(&mut workspace, "3ix");
+
+    prefix(&mut workspace, '[');
+    change_notes_mode(&mut workspace, KeyCode::Left);
+    prefix(&mut workspace, ']');
+    assert!(screen(&workspace).contains("xxx"));
+
+    prefix(&mut workspace, '[');
+    assert_eq!(fs::read_to_string(path).unwrap(), "xxx");
 }

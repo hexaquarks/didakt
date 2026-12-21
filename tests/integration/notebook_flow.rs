@@ -42,6 +42,72 @@ fn notebook_links_open_the_cached_page_after_unlinking_a_saved_paper() {
 }
 
 #[test]
+fn browse_after_restoring_a_cited_tab_returns_to_the_latest_reader() {
+    let fixture = Fixture::new();
+    fixture.write_notebook("[Replication notes](didakt://arxiv/2610.90002/v1?p=1)");
+    let mut workspace = fixture.workspace();
+    workspace.open(fixture.a.clone());
+    wait_for_page(&mut workspace, 2);
+    open_browse_result(&mut workspace, &fixture.b);
+    wait_for_page(&mut workspace, 3);
+
+    // The citation keeps B's original return path to A while A opens from the citation.
+    open_notebook(&mut workspace);
+    click(&mut workspace, "Replication notes");
+    wait_for_page(&mut workspace, 1);
+    open_browse_result(&mut workspace, &fixture.a);
+    wait_for_page(&mut workspace, 2);
+
+    let third = fixture.cached_paper("2610.90003", "Inference controls");
+    open_browse_result(&mut workspace, &third);
+    wait_for_page(&mut workspace, 1);
+    prefix(&mut workspace, '[');
+    assert_eq!(workspace.active_document().unwrap().0.id, fixture.b.id);
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Agent evaluations / Notebook");
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Agent evaluations / Papers");
+    prefix(&mut workspace, '[');
+    assert_eq!(workspace.active_document().unwrap().0.id, third.id);
+
+    let fourth = fixture.cached_paper("2610.90004", "Inference comparison");
+    open_browse_result(&mut workspace, &fourth);
+    wait_for_page(&mut workspace, 1);
+    assert_eq!(workspace.active_document().unwrap().0.id, fourth.id);
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, &fourth.title);
+    key(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.active_document().unwrap().0.id, third.id);
+}
+
+#[test]
+fn paper_tabs_reload_notes_edited_during_a_notebook_visit() {
+    let fixture = Fixture::new();
+    fixture.write_notebook("[Replication notes](didakt://arxiv/2610.90002/v1?p=1)");
+    let mut workspace = fixture.workspace();
+    workspace.open(fixture.b.clone());
+    wait_for_page(&mut workspace, 3);
+    prefix(&mut workspace, 'm');
+    assert!(workspace.handle_paste("First observation".into()));
+
+    workspace.open(fixture.a.clone());
+    wait_for_page(&mut workspace, 2);
+    open_notebook(&mut workspace);
+    click(&mut workspace, "Replication notes");
+    wait_for_page(&mut workspace, 1);
+    wait_for_text(&mut workspace, "First observation");
+    prefix(&mut workspace, 'l');
+    assert!(workspace.handle_paste("Revised finding".into()));
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Agent evaluations / Notebook");
+
+    key(&mut workspace, KeyCode::Esc);
+    prefix(&mut workspace, ']');
+    wait_for_page(&mut workspace, 3);
+    wait_for_text(&mut workspace, "Revised finding");
+}
+
+#[test]
 fn reader_actions_capture_the_displayed_page_and_restore_the_reader_after_opening_notebook() {
     let fixture = Fixture::new();
     let mut workspace = fixture.workspace();
@@ -339,6 +405,14 @@ impl Fixture {
             a,
             b,
         }
+    }
+
+    fn cached_paper(&self, id: &str, title: &str) -> Paper {
+        let mut paper = self.a.clone();
+        paper.id = PaperId::new(id, NonZeroU32::MIN);
+        paper.title = title.into();
+        fs::write(self.cache.join(format!("{}.pdf", paper.id)), PROFILE_PDF).unwrap();
+        paper
     }
 
     fn workspace(&self) -> Workspace {

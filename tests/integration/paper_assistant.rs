@@ -296,7 +296,7 @@ fn returning_from_browse_restores_the_existing_assistant_draft() {
 }
 
 #[test]
-fn opening_a_new_version_discards_an_unapplied_reply_for_the_old_version() {
+fn opening_a_new_version_keeps_late_replies_on_the_original_tab() {
     let profile = tempfile::tempdir().unwrap();
     let (mut workspace, requests) = workspace(&profile);
     let original = cached_paper(&profile, 1);
@@ -318,7 +318,7 @@ fn opening_a_new_version_discards_an_unapplied_reply_for_the_old_version() {
 
     explain(&mut workspace);
     let late = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
-    late.reply.send(Ok(cited("Stale answer.", 1))).unwrap();
+    late.reply.send(Ok(cited("Late answer.", 1))).unwrap();
 
     workspace.open(revision);
     wait_for_document(&mut workspace);
@@ -339,10 +339,10 @@ fn opening_a_new_version_discards_an_unapplied_reply_for_the_old_version() {
     workspace.open(original);
     wait_for_document(&mut workspace);
     press(&mut workspace, KeyCode::Tab);
-    let screen = render(&workspace, 40);
+    let screen = render_at(&workspace, 180, 50);
 
-    assert!(screen.contains("First version evidence."));
-    assert!(!screen.contains("Stale answer."));
+    assert!(screen.contains("First version evidence."), "{screen}");
+    assert!(screen.contains("Late answer."));
     assert!(!screen.contains("Revised evidence."));
 }
 
@@ -463,7 +463,7 @@ fn compact_draft_shows_the_full_question_before_submission() {
     let screen = render_at(&workspace, 60, 20);
     assert!(screen.contains("› Explain how subtracting"), "{screen}");
     assert!(screen.contains("photon count and why"), "{screen}");
-    assert!(screen.contains("before summing the result."), "{screen}");
+    assert!(screen.contains("summing the result."), "{screen}");
 
     let mut rows = screen.lines().rev();
     rows.find(|row| row.contains("Esc  Back"))

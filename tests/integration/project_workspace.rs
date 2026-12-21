@@ -274,6 +274,54 @@ fn project_papers_show_reading_status_and_resume_from_the_card_list() {
 }
 
 #[test]
+fn tab_return_to_project_restores_its_papers_before_the_next_poll() {
+    let mut app = Fixture::new();
+    let second = app.cached_unsaved_paper("Second study");
+    app.library
+        .save(second.clone(), ReadingPosition::default())
+        .unwrap();
+
+    for (name, paper) in [
+        ("First group", app.paper.clone()),
+        ("Second group", second.id),
+    ] {
+        app.store
+            .apply_project(ProjectCommand::Create {
+                name: name.into(),
+                papers: vec![paper],
+            })
+            .unwrap();
+    }
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.wait("First group");
+    app.click("First group", 0);
+    app.wait("Last read p. 9");
+    app.press(KeyCode::Enter);
+    app.wait("9/9");
+
+    app.click("Second group", 0);
+    app.wait("Second group / Papers");
+    app.press(KeyCode::Enter);
+    app.wait("1/9");
+
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = app.workspace.handle_key(prefix);
+    app.press(KeyCode::Char('['));
+    app.press(KeyCode::Esc);
+
+    // A burst of keyboard input can arrive before the project refresh completes.
+    let screen = app.render();
+    assert!(screen.contains("First group / Papers"), "{screen}");
+    assert!(screen.contains("Budget Study"), "{screen}");
+
+    app.press(KeyCode::Enter);
+    app.wait("9/9");
+    assert_eq!(app.workspace.active_document().unwrap().0.id, app.paper);
+}
+
+#[test]
 fn create_add_unlink_archive_and_restore_keep_saved_paper_and_other_project() {
     let mut app = Fixture::new();
 
