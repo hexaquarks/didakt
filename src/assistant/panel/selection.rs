@@ -1,7 +1,10 @@
 //! Selection is limited to graphemes in the last painted chat viewport.
 //! Byte ranges refer to displayed text, never raw Markdown or expanded pastes.
 
-use std::ops::Range;
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::{
@@ -15,6 +18,21 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::Assistant;
 use crate::{markdown::Continuation, theme};
+
+// Match the PDF reader's interval between consecutive clicks.
+const MULTI_CLICK_INTERVAL: Duration = Duration::from_millis(450);
+
+#[derive(Clone, Copy)]
+enum ClickUnit {
+    Word,
+    Paragraph,
+}
+
+struct LastClick {
+    index: usize,
+    time: Instant,
+    next: ClickUnit,
+}
 
 #[derive(Default)]
 pub(super) struct VisibleText {
@@ -127,6 +145,45 @@ impl VisibleText {
         self.text.get(bytes)
     }
 
+    fn click_selection(&self, index: usize, unit: ClickUnit) -> Option<Selection> {
+        let offset = self.cells.get(index)?.bytes.start;
+
+        // Soft wraps were joined during painting. Real newlines separate
+        // paragraphs, including the boundaries between prompts and replies.
+        let bytes = match unit {
+            ClickUnit::Word => self
+                .text
+                .split_word_bound_indices()
+                .find_map(|(start, word)| {
+                    let range = start..start + word.len();
+                    range.contains(&offset).then_some(range)
+                })?,
+            ClickUnit::Paragraph => {
+                let start = self.text[..offset]
+                    .rfind('\n')
+                    .map_or(0, |newline| newline + 1);
+                let rest = &self.text[offset..];
+                let end = offset + rest.find('\n').unwrap_or(rest.len());
+                start..end
+            }
+        };
+
+        let anchor = self
+            .cells
+            .iter()
+            .position(|cell| cell.bytes.end > bytes.start)?;
+        let head = self
+            .cells
+            .iter()
+            .rposition(|cell| cell.bytes.start < bytes.end)?;
+
+        Some(Selection {
+            anchor,
+            head,
+            mode: Mode::Complete,
+        })
+    }
+
     fn hit(&self, point: Position) -> Option<usize> {
         self.cells
             .iter()
@@ -199,6 +256,7 @@ pub(in crate::assistant) struct ChatSelection {
     visible: VisibleText,
     active: Option<Selection>,
     interrupted: bool,
+    last_click: Option<LastClick>,
 }
 
 impl ChatSelection {
@@ -211,6 +269,13 @@ impl ChatSelection {
         // Appending streamed words is safe. If the selected cells moved or
         // changed, cancel instead of copying whatever replaced them.
         let previous = std::mem::replace(&mut self.visible, visible);
+        if let Some(click) = &self.last_click
+            && (previous.cells.get(click.index) != self.visible.cells.get(click.index)
+                || !self.visible.text.starts_with(&previous.text))
+        {
+            self.last_click = None;
+        }
+
         let Some(selection) = self.active else {
             return;
         };
@@ -231,6 +296,31 @@ impl ChatSelection {
                 frame.buffer_mut().set_style(glyph.area, style);
             }
         }
+    }
+
+    fn release_click(&mut self, index: usize) -> SelectionAction {
+        let previous = self
+            .last_click
+            .take()
+            .filter(|click| click.index == index && click.time.elapsed() <= MULTI_CLICK_INTERVAL);
+        let unit = previous.map(|click| click.next);
+        let next = match unit {
+            None => Some(ClickUnit::Word),
+            Some(ClickUnit::Word) => Some(ClickUnit::Paragraph),
+            Some(ClickUnit::Paragraph) => None,
+        };
+        self.last_click = next.map(|next| LastClick {
+            index,
+            time: Instant::now(),
+            next,
+        });
+
+        let Some(unit) = unit else {
+            return SelectionAction::Pass;
+        };
+
+        self.active = self.visible.click_selection(index, unit);
+        self.finish()
     }
 
     fn finish(&mut self) -> SelectionAction {
@@ -272,6 +362,19 @@ impl Assistant {
         let state = self.selection.get_mut();
         state.active = None;
         state.interrupted = false;
+        state.last_click = None;
+    }
+
+    pub(crate) fn begin_chat_click(&mut self, point: Position) {
+        let state = self.selection.get_mut();
+        state.active = None;
+        state.interrupted = false;
+
+        if let Some(click) = &state.last_click
+            && state.visible.hit(point) != Some(click.index)
+        {
+            state.last_click = None;
+        }
     }
 
     pub(crate) fn press_chat_text(&mut self, point: Position) {
@@ -309,6 +412,11 @@ impl Assistant {
         match kind {
             MouseEventKind::Drag(MouseButton::Left) => {
                 if let Some(index) = state.visible.endpoint(point) {
+                    if index == selection.anchor && matches!(selection.mode, Mode::Pressed) {
+                        return SelectionAction::Handled;
+                    }
+
+                    state.last_click = None;
                     selection.head = index;
                     selection.mode = Mode::Dragging;
                 }
@@ -316,7 +424,13 @@ impl Assistant {
             }
             MouseEventKind::Up(MouseButton::Left) => {
                 if matches!(selection.mode, Mode::Pressed) {
+                    let anchor = selection.anchor;
                     state.active = None;
+                    if state.visible.hit(point) == Some(anchor) {
+                        return state.release_click(anchor);
+                    }
+
+                    state.last_click = None;
                     return SelectionAction::Pass;
                 }
 
@@ -336,6 +450,8 @@ impl Assistant {
     /// Ctrl+S enters selection without taking Shift+Left/Right from the level picker.
     pub(crate) fn chat_selection_key(&mut self, key: KeyEvent) -> SelectionAction {
         let state = self.selection.get_mut();
+        state.last_click = None;
+
         if state.interrupted {
             match (key.code, key.modifiers) {
                 (
@@ -449,6 +565,89 @@ mod tests {
             cells.first().unwrap().area.as_position(),
             cells.last().unwrap().area.as_position(),
         )
+    }
+
+    fn click(assistant: &mut Assistant, point: Position) -> SelectionAction {
+        assistant.begin_chat_click(point);
+        assistant.press_chat_text(point);
+        assistant.drag_chat_text(RELEASE, point)
+    }
+
+    #[test]
+    fn repeated_clicks_select_a_word_then_the_wrapped_reply_paragraph() {
+        let mut assistant = Assistant::default();
+        let answer = "They counted **photons**.\n\nAnother paragraph.";
+        paint(&assistant, 17, answer);
+        let point = {
+            let state = assistant.selection.borrow();
+            let offset = state.visible.text.find("photons").unwrap();
+            let glyph = state
+                .visible
+                .cells
+                .iter()
+                .find(|cell| cell.bytes.start == offset)
+                .unwrap();
+            glyph.area.as_position()
+        };
+
+        assert_eq!(click(&mut assistant, point), SelectionAction::Pass);
+        assert_eq!(
+            click(&mut assistant, point),
+            SelectionAction::Copy("photons".into())
+        );
+
+        let screen = paint(&assistant, 17, answer);
+        assert_eq!(screen.buffer()[point].bg, theme::FOCUS);
+        assert_ne!(
+            screen.buffer()[Position::new(point.x + "photons".len() as u16, point.y)].bg,
+            theme::FOCUS
+        );
+
+        assert_eq!(
+            click(&mut assistant, point),
+            SelectionAction::Copy("They counted photons.".into())
+        );
+        assert_eq!(click(&mut assistant, point), SelectionAction::Pass);
+    }
+
+    #[test]
+    fn draft_clicks_preserve_combining_marks_and_stop_at_a_real_newline() {
+        let mut assistant = Assistant::default();
+        let draft = DraftRows::new("界 e\u{301}abc\nnext", 0, 4);
+        let visible = &mut assistant.selection.get_mut().visible;
+        draft.map_selection(visible, Rect::new(0, 0, 7, 4), 0, 4);
+        let point = visible.cells[2].area.as_position();
+
+        assert_eq!(click(&mut assistant, point), SelectionAction::Pass);
+        assert_eq!(
+            click(&mut assistant, point),
+            SelectionAction::Copy("e\u{301}abc".into())
+        );
+        assert_eq!(
+            click(&mut assistant, point),
+            SelectionAction::Copy("界 e\u{301}abc".into())
+        );
+    }
+
+    #[test]
+    fn only_consecutive_clicks_on_the_same_glyph_count() {
+        let mut assistant = Assistant::default();
+        paint(&assistant, 40, "One");
+        let (start, end) = endpoints(&assistant);
+        assert_eq!(click(&mut assistant, start), SelectionAction::Pass);
+        assert_eq!(click(&mut assistant, end), SelectionAction::Pass);
+
+        let last = assistant.selection.get_mut().last_click.as_mut().unwrap();
+        last.time -= MULTI_CLICK_INTERVAL;
+        assert_eq!(click(&mut assistant, end), SelectionAction::Pass);
+
+        paint(&assistant, 40, "Two");
+        assert_eq!(click(&mut assistant, end), SelectionAction::Pass);
+        paint(&assistant, 40, "Two more");
+        assert_eq!(
+            click(&mut assistant, end),
+            SelectionAction::Copy("Two".into())
+        );
     }
 
     #[test]

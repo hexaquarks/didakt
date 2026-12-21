@@ -722,7 +722,8 @@ impl Workspace {
         }
 
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
-            self.assistant.clear_chat_selection();
+            self.assistant
+                .begin_chat_click(Position::new(mouse.column, mouse.row));
             self.sidebar.cancel_scroll_drag();
             self.dashboard.cancel_scroll_drag();
         }
