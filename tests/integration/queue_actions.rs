@@ -368,6 +368,24 @@ fn switching_back_from_browse_restores_the_interrupted_chat() {
 }
 
 #[test]
+fn leaving_browse_through_saved_papers_preserves_the_interrupted_chat() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, first, _) = queued_editions(profile.path());
+    zoom_queue_chat(&mut workspace, &first);
+
+    prefix(&mut workspace, 'n');
+    let browse = wait(&mut workspace, "Agriculture & Biology");
+    click(&mut workspace, &browse, "Saved papers");
+    assert!(workspace.active_document().is_none());
+
+    prefix(&mut workspace, ']');
+    let zoomed = wait(&mut workspace, "AI Chat");
+    assert!(!zoomed.contains("Pages"));
+    assert!(workspace.handle_paste("restored draft".into()));
+    wait(&mut workspace, "restored draft");
+}
+
+#[test]
 fn closing_the_zoomed_reader_behind_browse_restores_a_usable_list() {
     for same_edition in [false, true] {
         let profile = tempfile::tempdir().unwrap();

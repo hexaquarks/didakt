@@ -111,6 +111,11 @@ impl ReaderOrigin {
 
 impl Workspace {
     pub(super) fn pane_origin(&self) -> PaneOrigin {
+        // Sidebar navigation can park a reader while Browse still covers it.
+        if let Some(visit) = &self.browse {
+            return visit.behind;
+        }
+
         let focus = self.focus.get();
         PaneOrigin {
             destination: self.destination,
