@@ -1881,6 +1881,31 @@ fn fixture_codex(root: &std::path::Path) -> crate::assistant::Codex {
 
 #[cfg(unix)]
 #[test]
+fn failed_chatgpt_login_returns_to_method_selection_without_switching_to_a_key() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("provider.json");
+    let script = directory.path().join("failed-login.sh");
+    std::fs::write(&script, "exit 1\n").unwrap();
+
+    let mut assistant = Assistant::with_profile(profile.clone());
+    assistant.providers.backends.codex = crate::assistant::Codex::for_test_script(script, DEADLINE);
+
+    submit(&mut assistant, "/login", None);
+    press(&mut assistant, KeyCode::Enter, None);
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_screen(&mut assistant, "Sign in with ChatGPT using codex login");
+
+    let dialog = render_dialog(&assistant);
+    assert!(dialog.contains("› Sign in with ChatGPT"));
+    assert!(!profile.exists());
+
+    press(&mut assistant, KeyCode::Down, None);
+    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("Enter an API key"));
+}
+
+#[cfg(unix)]
+#[test]
 fn chatgpt_login_reads_limits_once_before_any_prompt() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
