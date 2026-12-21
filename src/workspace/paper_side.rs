@@ -8,8 +8,6 @@ use crate::theme;
 
 const SEGMENT_PADDING: &str = " ";
 const SEPARATOR: &str = " | ";
-const HEADER_GAP: &str = "  ";
-const COMPACT_HEADER_GAP: &str = " ";
 const CHAT_WIDTH: u16 = segment_width(PaperSideMode::Chat);
 const NOTES_OFFSET: u16 = CHAT_WIDTH + SEPARATOR.len() as u16;
 pub(super) const SEGMENTS_WIDTH: u16 = NOTES_OFFSET + segment_width(PaperSideMode::Notes);
@@ -74,27 +72,17 @@ pub(super) fn segments(area: Rect) -> [(PaperSideMode, Rect); 2] {
     ]
 }
 
-pub(super) fn draw_heading(frame: &mut Frame, area: Rect, active: PaperSideMode, page: usize) {
+pub(super) fn draw_heading(frame: &mut Frame, area: Rect, active: PaperSideMode) {
     if area.is_empty() {
         return;
     }
 
-    let mut heading = Line::from(vec![
+    let heading = Line::from(vec![
         PaperSideMode::Chat.segment(active),
         Span::styled(SEPARATOR, theme::muted()),
         PaperSideMode::Notes.segment(active),
     ]);
-    let context_width = usize::from(area.width);
-    let context = Span::styled(format!("PDF {page}"), theme::muted());
-    let context_gap = if heading.width() + HEADER_GAP.len() + context.width() <= context_width {
-        HEADER_GAP
-    } else {
-        COMPACT_HEADER_GAP
-    };
-    if heading.width() + context_gap.len() + context.width() <= context_width {
-        heading.push_span(context_gap);
-        heading.push_span(context);
-    }
+
     frame.render_widget(heading, area);
 }
 

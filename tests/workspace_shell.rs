@@ -269,17 +269,6 @@ fn paper_modes_share_the_header_and_preserve_drafts_and_notes_scroll() {
         assert_eq!(assert_mode_header(&notes, "Notes"), header);
         assert!(!text(&notes).contains("Draft questio!n"));
 
-        assert_eq!(
-            text(&chat).contains("PDF 2"),
-            width >= 36,
-            "{width}x{height}"
-        );
-        assert_eq!(
-            text(&notes).contains("PDF 2"),
-            width >= 36,
-            "{width}x{height}"
-        );
-
         let mut markdown = String::from("# Observations\n\n");
 
         // Give Notes enough rows to scroll in the widest layout.
@@ -333,6 +322,10 @@ fn assert_mode_header(screen: &Buffer, active: &str) -> (u16, u16) {
     let screenshot = text(screen);
     assert_eq!(screenshot.matches(title).count(), 1, "{screenshot}");
     let (column, row) = label_location(screen, title);
+
+    let heading = screenshot.lines().nth(usize::from(row)).unwrap();
+    let (_, suffix) = heading.split_once(title).unwrap();
+    assert!(!suffix.trim_start().starts_with("PDF "), "{heading}");
 
     for label in ["AI Chat", "Notes"] {
         let start = column + title.find(label).unwrap() as u16;
