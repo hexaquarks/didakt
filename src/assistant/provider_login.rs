@@ -26,7 +26,11 @@ use super::provider_settings::{ProviderSettings, save_connection};
 #[path = "provider_login_view.rs"]
 mod view;
 
-const PROVIDERS: &[&str] = &["OpenAI / ChatGPT", "Anthropic / Claude"];
+const PROVIDERS: &[(Provider, &str)] = &[
+    (Provider::OpenAi, "OpenAI / ChatGPT"),
+    (Provider::Anthropic, "Anthropic / Claude"),
+    (Provider::Gemini, "Google / Gemini"),
+];
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Method {
@@ -44,7 +48,7 @@ const OPENAI_METHODS: &[Method] = &[
     Method::Environment,
     Method::CodexExisting,
 ];
-const ANTHROPIC_METHODS: &[Method] = &[Method::NewKey, Method::SavedKey, Method::Environment];
+const API_KEY_METHODS: &[Method] = &[Method::NewKey, Method::SavedKey, Method::Environment];
 
 impl Method {
     fn label(self, provider: Provider) -> &'static str {
@@ -55,6 +59,9 @@ impl Method {
             Self::SavedKey => "Use the saved API key",
             Self::Environment if provider == Provider::OpenAi => {
                 "Use OPENAI_API_KEY from the environment"
+            }
+            Self::Environment if provider == Provider::Gemini => {
+                "Use GEMINI_API_KEY from the environment"
             }
             Self::Environment => "Use ANTHROPIC_API_KEY from the environment",
         }
@@ -340,22 +347,26 @@ impl ProviderDialog {
     }
 
     fn methods(&self) -> &[Method] {
-        if self.provider == Provider::Anthropic {
-            ANTHROPIC_METHODS
-        } else {
+        if self.provider == Provider::OpenAi {
             OPENAI_METHODS
+        } else {
+            API_KEY_METHODS
         }
     }
 
     fn choices(&self) -> Vec<&str> {
         match self.step {
-            Step::ChooseProvider => PROVIDERS.to_vec(),
+            Step::ChooseProvider => PROVIDERS.iter().map(|(_, label)| *label).collect(),
             Step::ChooseMethod => self
                 .methods()
                 .iter()
                 .map(|method| method.label(self.provider))
                 .collect(),
-            Step::ChooseModel => self.models.iter().map(|id| model_label(id)).collect(),
+            Step::ChooseModel => self
+                .models
+                .iter()
+                .map(|id| model_label(self.provider, id))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -374,11 +385,7 @@ impl ProviderDialog {
 
         match self.step {
             Step::ChooseProvider => {
-                self.provider = if self.selected == 0 {
-                    Provider::OpenAi
-                } else {
-                    Provider::Anthropic
-                };
+                self.provider = PROVIDERS[self.selected].0;
                 self.selected = 0;
                 self.step = Step::ChooseMethod;
             }
@@ -578,7 +585,7 @@ fn connection_message(profile: &Profile, warning: Option<AssistantError>) -> Str
     format!(
         "Connected to {} with {}.",
         profile.provider.label(),
-        model_label(&profile.model)
+        model_label(profile.provider, &profile.model)
     )
 }
 

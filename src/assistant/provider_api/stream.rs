@@ -40,6 +40,7 @@ pub(super) async fn read_answer(
     });
     let events = chunks.eventsource();
     pin_mut!(events);
+    let mut gemini = String::new();
     let mut anthropic = AnthropicStream::default();
 
     while let Some(event) = events.next().await {
@@ -51,6 +52,7 @@ pub(super) async fn read_answer(
             serde_json::from_str(&event.data).map_err(|_| AssistantError::InvalidReply)?;
         let answer = match provider {
             Provider::OpenAi => openai_event(&value, progress)?,
+            Provider::Gemini => super::gemini::event(&value, &mut gemini, progress)?,
             Provider::Anthropic => anthropic.event(&value, progress)?,
             _ => return Err(AssistantError::ProviderDisconnected),
         };

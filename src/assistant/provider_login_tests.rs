@@ -25,6 +25,8 @@ use crate::paper::PaperId;
 use super::Assistant;
 
 const DEADLINE: Duration = Duration::from_secs(5);
+const GEMINI_KEY: &str = "gemini-fixture-key";
+const GEMINI_MODEL: &str = "gemini-4-neon";
 const OPENAI_KEY: &str = "openai-fixture-key";
 const ANTHROPIC_KEY: &str = "anthropic-fixture-key";
 const OPENAI_MODEL: &str = "gpt-6.3-astra";
@@ -66,7 +68,6 @@ fn control_navigation_clamps_provider_and_method_selections_and_leaves_key_entry
     control(&mut assistant, 'p');
     assert!(render_dialog(&assistant).contains("› OpenAI / ChatGPT"));
     control(&mut assistant, 'n');
-    control(&mut assistant, 'n');
     assert!(render_dialog(&assistant).contains("› Anthropic / Claude"));
     press(&mut assistant, KeyCode::Enter, None);
     assert!(render_dialog(&assistant).contains("› Sign in with a new API key"));
@@ -90,6 +91,75 @@ fn control_navigation_clamps_provider_and_method_selections_and_leaves_key_entry
     assert!(dialog.contains("Enter an API key"));
     assert!(dialog.contains("› ****** "));
     assert!(!dialog.contains(navigation_letters));
+}
+
+#[test]
+fn gemini_sign_in_shows_only_padded_method_choices() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
+    submit(&mut assistant, "/login", None);
+    for _ in 0..3 {
+        press(&mut assistant, KeyCode::Down, None);
+    }
+    press(&mut assistant, KeyCode::Enter, None);
+
+    for (width, height) in [(120, 28), (80, 24), (60, 17), (57, 17), (57, 7)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| assistant.draw_provider_dialog(frame, frame.area()))
+            .unwrap();
+
+        let image = terminal.backend().to_string();
+        let lines: Vec<_> = image.lines().collect();
+        let row = |label: &str| lines.iter().position(|line| line.contains(label)).unwrap();
+        let first = row("› Sign in");
+        let last = row("Use GEMINI_API_KEY");
+        assert!(!image.contains("Google receives"), "{image}");
+        assert_eq!(last, first + 2);
+
+        assert_eq!(first, row("Choose a sign-in method") + 2);
+        assert_eq!(row("╰"), last + 2);
+        assert!(lines[first].contains("│   › Sign in"), "{image}");
+
+        let padding = Position::new(width / 2, (last + 1) as u16);
+        let click = mouse_at(padding, MouseEventKind::Down(MouseButton::Left));
+        assert!(assistant.handle_provider_dialog(Event::Mouse(click)));
+        assert!(render_dialog(&assistant).contains("› Sign in"));
+    }
+
+    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("Enter an API key"));
+}
+
+#[test]
+fn narrow_sign_in_keeps_the_selected_environment_label_visible() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
+    submit(&mut assistant, "/login", None);
+    for _ in 0..3 {
+        press(&mut assistant, KeyCode::Down, None);
+    }
+    press(&mut assistant, KeyCode::Enter, None);
+    press(&mut assistant, KeyCode::Down, None);
+    press(&mut assistant, KeyCode::Down, None);
+
+    for (width, height) in [(54, 5), (48, 6), (48, 4)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| assistant.draw_provider_dialog(frame, frame.area()))
+            .unwrap();
+
+        let image = terminal.backend().to_string();
+        assert!(
+            image.contains("› Use GEMINI_API_KEY from the environment"),
+            "{image}"
+        );
+        assert_eq!(
+            image.contains("Sign in with a new API key"),
+            height >= 5,
+            "{image}"
+        );
+    }
 }
 
 #[test]
@@ -361,6 +431,110 @@ fn openai_new_key_login_sends_grounded_questions_and_can_be_reused_after_restart
 }
 
 #[test]
+fn gemini_login_recovers_from_invalid_keys_and_routes_only_to_the_selected_model() {
+    let profile = tempfile::tempdir().unwrap();
+    let path = profile.path().join("provider.json");
+    let store = Arc::new(MemoryStore::default());
+    let invalid = json!({"error": {
+        "message": "private diagnostic",
+        "details": [{"reason": "API_KEY_INVALID"}]
+    }});
+    let first_page = json!({
+        "models": [
+            {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["countTokens"]},
+            {"name": "models/unlisted", "supportedGenerationMethods": ["generateContent"]}
+        ],
+        "nextPageToken": "next"
+    });
+    let second_page = json!({"models": [{
+        "name": format!("models/{GEMINI_MODEL}"),
+        "supportedGenerationMethods": ["generateContent"]
+    }]});
+    let (endpoint, requests) = http_fixture(vec![
+        json_response(400, invalid),
+        json_response(200, first_page),
+        json_response(200, second_page),
+        reply(Provider::Gemini),
+        reply(Provider::Gemini),
+    ]);
+    let mut assistant = local(&path, &endpoint, &store);
+
+    submit(&mut assistant, "/login", None);
+    for _ in 0..4 {
+        press(&mut assistant, KeyCode::Down, None);
+    }
+    assert!(render_dialog(&assistant).contains("› Google / Gemini"));
+    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("› Sign in with a new API key"));
+    press(&mut assistant, KeyCode::Enter, None);
+    submit(&mut assistant, "rejected-key", None);
+    wait_screen(&mut assistant, "invalid or rejected");
+    let error = render_dialog(&assistant);
+    assert!(!error.contains("private diagnostic"));
+    assert!(!error.contains("rejected-key"));
+    assert!(!path.exists());
+    assert!(store.get(Provider::Gemini).unwrap().is_none());
+    let failed = requests.recv_timeout(DEADLINE).unwrap();
+    assert!(failed.headers.starts_with("get /models "));
+
+    assert!(assistant.handle_provider_dialog(Event::Paste(GEMINI_KEY.into())));
+    assert!(!render_dialog(&assistant).contains(GEMINI_KEY));
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_screen(&mut assistant, "› Gemini Neon");
+    let picker = render_dialog(&assistant);
+    assert!(!picker.contains("unlisted"));
+    assert!(!picker.contains("Gemini 2.5 Pro"));
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_screen(&mut assistant, "Connected to Gemini API");
+    assert!(!std::fs::read_to_string(&path).unwrap().contains(GEMINI_KEY));
+
+    let mut reopened = local(&path, &endpoint, &store);
+    assert_eq!(reopened.model_label(), "Gemini Neon");
+    ask_about_paper(&mut reopened);
+    ask_about_paper(&mut reopened);
+
+    for route in ["get /models ", "get /models?pagetoken=next "] {
+        let catalog = requests.recv_timeout(DEADLINE).unwrap();
+        assert!(catalog.headers.starts_with(route));
+        assert_gemini_headers(&catalog);
+        assert!(catalog.body.is_null());
+    }
+
+    for history in 0..=1 {
+        let question = requests.recv_timeout(DEADLINE).unwrap();
+        assert_gemini_headers(&question);
+        let route = format!("post /models/{GEMINI_MODEL}:streamgeneratecontent?alt=sse ");
+        assert!(question.headers.starts_with(&route));
+
+        let body = question.body;
+        let input = body["contents"][0]["parts"][0]["text"].as_str().unwrap();
+        assert_grounded(input);
+        let evidence: Value = serde_json::from_str(input).unwrap();
+        assert_eq!(
+            evidence["earlier_dialogue"].as_array().unwrap().len(),
+            history
+        );
+        let instructions = &body["systemInstruction"]["parts"][0]["text"];
+        assert_chat_instructions(instructions.as_str().unwrap());
+        assert_eq!(
+            body["generationConfig"]["responseJsonSchema"],
+            answer_schema()
+        );
+    }
+}
+
+fn assert_gemini_headers(request: &Request) {
+    assert!(
+        request
+            .headers
+            .contains(&format!("x-goog-api-key: {GEMINI_KEY}"))
+    );
+    assert!(!request.headers.contains("authorization:"));
+    assert!(!request.headers.contains("x-api-key:"));
+    assert!(!request.body.to_string().contains(GEMINI_KEY));
+}
+
+#[test]
 fn anthropic_environment_login_paginates_without_using_the_saved_key() {
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path().join("provider.json");
@@ -433,6 +607,54 @@ fn anthropic_environment_login_paginates_without_using_the_saved_key() {
     wait_screen(&mut assistant, "Disconnected from the provider");
     let saved = store.get(Provider::Anthropic).unwrap().unwrap();
     assert_eq!(saved.expose_secret(), "different-saved-key");
+}
+
+#[test]
+fn empty_model_picker_aligns_wrapped_feedback_and_keeps_the_status_separate() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = stream_profile(directory.path(), Provider::OpenAi, OPENAI_MODEL);
+    let (endpoint, _requests) = http_fixture(vec![json_response(200, json!({"data": []}))]);
+    let mut assistant = local(&path, &endpoint, &Arc::new(MemoryStore::default()));
+
+    submit(&mut assistant, "/model", None);
+    wait_screen(&mut assistant, "No supported models");
+
+    for height in [12, 6, 4] {
+        let mut terminal = Terminal::new(TestBackend::new(36, height)).unwrap();
+        terminal
+            .draw(|frame| assistant.draw_provider_dialog(frame, frame.area()))
+            .unwrap();
+
+        let screen = terminal.backend().to_string();
+        let lines: Vec<_> = screen.lines().collect();
+        let row = |text: &str| {
+            lines
+                .iter()
+                .position(|line| line.contains(text))
+                .unwrap_or_else(|| panic!("{screen}"))
+        };
+        let first = row("No supported");
+        let last = row("account.");
+        let status = row(OPENAI_LABEL);
+
+        assert_eq!(last, first + 1, "{screen}");
+        assert!(last < status, "{screen}");
+        if height >= 6 {
+            let title = row("Choose a model");
+            assert_eq!(first, title + 2, "{screen}");
+            assert_eq!(status, last + 2, "{screen}");
+            assert_eq!(
+                lines[title].find("Choose"),
+                lines[first].find("No"),
+                "{screen}"
+            );
+            assert_eq!(
+                lines[title].find("Choose"),
+                lines[last].find("available"),
+                "{screen}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -803,6 +1025,7 @@ fn local(path: &std::path::Path, base: &str, store: &Arc<MemoryStore>) -> Assist
     assistant.providers.backends.store = store.clone();
     assistant.providers.backends.environment = |variable| match variable {
         "ANTHROPIC_API_KEY" => Some(ANTHROPIC_KEY.into()),
+        "GEMINI_API_KEY" => Some(GEMINI_KEY.into()),
         "OPENAI_API_KEY" => Some(OPENAI_KEY.into()),
         _ => None,
     };
@@ -917,6 +1140,7 @@ fn assert_grounded(input: &str) {
 #[test]
 fn native_http_streams_show_text_while_the_completion_is_held() {
     for (provider, model, waiting) in [
+        (Provider::Gemini, GEMINI_MODEL, "Waiting for Gemini"),
         (Provider::OpenAi, OPENAI_MODEL, "Waiting for OpenAI"),
         (Provider::Anthropic, ANTHROPIC_MODEL, "Waiting for Claude"),
     ] {
@@ -933,7 +1157,12 @@ fn native_http_streams_show_text_while_the_completion_is_held() {
         assert!(pending.activity_label(40).contains(waiting));
 
         let request = requests.recv_timeout(DEADLINE).unwrap();
-        assert_eq!(request.body["stream"], true, "{provider:?}");
+        if provider == Provider::Gemini {
+            assert!(request.headers.contains(":streamgeneratecontent?alt=sse "));
+        } else {
+            assert_eq!(request.body["stream"], true, "{provider:?}");
+        }
+
         assert_eq!(await_partial(&mut assistant), "The peak is 500");
         assert!(assistant.is_pending());
         assert!(assistant.turns().is_empty());
@@ -1023,6 +1252,18 @@ fn a_native_http_error_clears_partial_text_and_preserves_the_question() {
 
     for (provider, model, event, expected) in [
         (
+            Provider::Gemini,
+            GEMINI_MODEL,
+            json!({"candidates": [{"finishReason": "MAX_TOKENS"}]}),
+            AssistantError::InvalidReply,
+        ),
+        (
+            Provider::Gemini,
+            GEMINI_MODEL,
+            json!({"error": {"status": "RESOURCE_EXHAUSTED"}}),
+            AssistantError::ProviderQuota,
+        ),
+        (
             Provider::OpenAi,
             OPENAI_MODEL,
             openai,
@@ -1064,9 +1305,13 @@ fn a_native_http_error_clears_partial_text_and_preserves_the_question() {
 
 #[test]
 fn a_late_http_completion_cannot_finalize_a_cancelled_request() {
-    let provider = Provider::OpenAi;
+    check_cancelled_stream(Provider::OpenAi, OPENAI_MODEL);
+    check_cancelled_stream(Provider::Gemini, GEMINI_MODEL);
+}
+
+fn check_cancelled_stream(provider: Provider, model: &str) {
     let profile = tempfile::tempdir().unwrap();
-    let path = stream_profile(profile.path(), provider, OPENAI_MODEL);
+    let path = stream_profile(profile.path(), provider, model);
     let (initial, terminal) = reply_events(provider, 99);
     let (release, response) = held_stream(initial, terminal);
     let (endpoint, _requests) = http_fixture(vec![response, reply(provider)]);
@@ -1150,6 +1395,18 @@ fn await_partial(assistant: &mut Assistant) -> String {
 fn reply_events(provider: Provider, page: usize) -> (String, String) {
     let prefix = r#"{"passages":[{"text":"The peak is 500"#;
     let suffix = format!(r#" nanometers.","pages":[{page}]}}],"evidence_limit":""}}"#);
+    if provider == Provider::Gemini {
+        let initial = json!({"candidates": [{
+            "content": {"parts": [{"thought": true, "text": "hidden"}, {"text": prefix}]}
+        }]});
+        let terminal = json!({"candidates": [{
+            "content": {"parts": [{"text": suffix}]},
+            "finishReason": "STOP"
+        }]});
+
+        return (sse(vec![initial]), sse(vec![terminal]));
+    }
+
     let (initial, terminal) = if provider == Provider::OpenAi {
         let text = format!("{prefix}{suffix}");
         let initial = vec![
@@ -1189,10 +1446,11 @@ fn sse(events: Vec<Value>) -> String {
     events
         .into_iter()
         .map(|event| {
-            format!(
-                "event: {}\r\ndata: {event}\r\n\r\n",
-                event["type"].as_str().unwrap()
-            )
+            let data = format!("data: {event}\r\n\r\n");
+            match event["type"].as_str() {
+                Some(name) => format!("event: {name}\r\n{data}"),
+                None => data,
+            }
         })
         .collect()
 }

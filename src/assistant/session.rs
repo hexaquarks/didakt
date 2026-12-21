@@ -97,7 +97,7 @@ impl Assistant {
     pub fn model_label(&self) -> &str {
         match &self.providers.profile {
             Ok(profile) if profile.provider == Provider::Disconnected => "Not connected",
-            Ok(profile) => super::provider_api::model_label(&profile.model),
+            Ok(profile) => super::provider_api::model_label(profile.provider, &profile.model),
             Err(_) => "Provider preferences unavailable",
         }
     }
