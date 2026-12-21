@@ -58,12 +58,12 @@ fn login_opens_from_the_open_papers_chat_composer() {
 
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
-    let methods = render(&workspace, 120);
-    assert!(methods.contains("ANTHROPIC_API_KEY"), "{methods}");
-    assert!(methods.contains("Use the saved API key"), "{methods}");
+    let entry = render(&workspace, 120);
+    assert!(entry.contains("Enter an API key"), "{entry}");
+    assert!(!entry.contains("ANTHROPIC_API_KEY"), "{entry}");
 
     press(&mut workspace, KeyCode::Esc);
-    assert!(!render(&workspace, 120).contains("ANTHROPIC_API_KEY"));
+    assert!(!render(&workspace, 120).contains("Enter an API key"));
     assert!(!root.join("library/assistant/provider.json").exists());
 }
 

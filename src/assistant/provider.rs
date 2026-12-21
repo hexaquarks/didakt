@@ -173,14 +173,11 @@ impl fmt::Display for AssistantError {
             ),
             Self::InterruptedKeyUpdate => formatter
                 .write_str("A saved API key update was interrupted. Use /login to reconnect."),
-            Self::MissingApiKey => {
-                formatter.write_str("The selected API key is missing. Use /login to reconnect.")
-            }
+            Self::MissingApiKey => formatter.write_str("No API key found. Use /login to sign in."),
             Self::ProviderCredentials => formatter
                 .write_str("The API key was invalid or rejected. Check the key and try again."),
-            Self::CredentialStore => formatter.write_str(
-                "Could not access the OS credential store. Try the environment variable in /login.",
-            ),
+            Self::CredentialStore => formatter
+                .write_str("Could not access the OS credential store. Check access and retry."),
             Self::NoProviderModels => {
                 formatter.write_str("No supported models are available for this account.")
             }
@@ -280,19 +277,19 @@ impl Codex {
         self
     }
 
-    pub(super) async fn connect(&self, browser: bool) -> Result<(), AssistantError> {
+    pub(super) async fn connect(&self) -> Result<(), AssistantError> {
         let workspace = tempfile::tempdir().map_err(|_| AssistantError::Unavailable)?;
-        if browser {
-            let mut command = self.command(workspace.path());
-            command.arg("login");
-            let mut process = RunningCodex::spawn(command)?;
-            let status = timeout(BROWSER_LOGIN_TIMEOUT, process.child.wait())
-                .await
-                .map_err(|_| AssistantError::ProviderTimeout)?
-                .map_err(|_| AssistantError::LoginRequired)?;
-            if !status.success() {
-                return Err(AssistantError::LoginRequired);
-            }
+
+        let mut command = self.command(workspace.path());
+        command.arg("login");
+        let mut process = RunningCodex::spawn(command)?;
+
+        let status = timeout(BROWSER_LOGIN_TIMEOUT, process.child.wait())
+            .await
+            .map_err(|_| AssistantError::ProviderTimeout)?
+            .map_err(|_| AssistantError::LoginRequired)?;
+        if !status.success() {
+            return Err(AssistantError::LoginRequired);
         }
 
         self.check_login(workspace.path()).await

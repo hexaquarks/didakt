@@ -122,8 +122,8 @@ def test_slash_login(binary, directory):
 
         type_text("/login")
         press("Enter", "Enter")
-        expect_screen("Use the existing Codex login")
-        press("Down", "Down", "Down", "Down", "Enter")
+        expect_screen("Choose a sign-in method", "› Sign in with ChatGPT", "Use an API key")
+        press("Enter")
         expect_screen("Connected to ChatGPT / Codex with GPT-6.3 Astra")
         preferences_path = profile / "library" / "assistant" / "provider.json"
         preferences = json.loads(preferences_path.read_text())
@@ -169,7 +169,6 @@ def test_slash_login(binary, directory):
         tmux("resize-window", "-t", "paper-chat", "-x", "120", "-y", "24")
         expect_screen("1/2", "GPT-6.2 Sol")
 
-        press("C-j")
         type_text("/model")
         press("Enter")
         expect_screen("Choose a model", "› GPT-6.2 Sol", "GPT-6.3 Astra")

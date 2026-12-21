@@ -52,7 +52,7 @@ fn saved_key_login_and_follow_up_use_only_the_selected_deepseek_model() {
     assert!(render_dialog(&assistant).contains("› DeepSeek API"));
     press(&mut assistant, KeyCode::Enter, None);
     assert!(render_dialog(&assistant).contains("DeepSeek receives paper excerpts and chat"));
-    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("Enter an API key"));
     assert!(assistant.handle_provider_dialog(Event::Paste(KEY.into())));
     assert!(!render_dialog(&assistant).contains(KEY));
     press(&mut assistant, KeyCode::Enter, None);

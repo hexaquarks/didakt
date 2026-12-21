@@ -18,9 +18,7 @@ use crate::scrollbar::{ListScroll, Scroll, clamp_selection};
 use super::commands::Command;
 use super::provider::AssistantError;
 use super::provider_api::{codex_models, model_label};
-use super::provider_profile::{
-    KeySource, MAX_API_KEY_BYTES, Profile, Provider, resolve_key, validate_key,
-};
+use super::provider_profile::{MAX_API_KEY_BYTES, Profile, Provider, validate_key};
 use super::provider_settings::{ProviderSettings, admit_login, save_connection};
 
 #[path = "provider_login_view.rs"]
@@ -37,45 +35,16 @@ const PROVIDERS: &[(Provider, &str)] = &[
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Method {
     CodexBrowser,
-    CodexExisting,
     NewKey,
-    SavedKey,
-    Environment,
 }
 
-const OPENAI_METHODS: &[Method] = &[
-    Method::CodexBrowser,
-    Method::NewKey,
-    Method::SavedKey,
-    Method::Environment,
-    Method::CodexExisting,
-];
-const API_KEY_METHODS: &[Method] = &[Method::NewKey, Method::SavedKey, Method::Environment];
+const OPENAI_METHODS: &[Method] = &[Method::CodexBrowser, Method::NewKey];
 
 impl Method {
-    fn label(self, provider: Provider) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
-            Self::CodexBrowser => "Sign in with ChatGPT (opens browser via Codex)",
-            Self::CodexExisting => "Use the existing Codex login",
-            Self::NewKey => "Sign in with a new API key",
-            Self::SavedKey => "Use the saved API key",
-            Self::Environment if provider == Provider::OpenAi => {
-                "Use OPENAI_API_KEY from the environment"
-            }
-            Self::Environment if provider == Provider::Gemini => {
-                "Use GEMINI_API_KEY from the environment"
-            }
-            Self::Environment if provider == Provider::DeepSeek => {
-                "Use DEEPSEEK_API_KEY from the environment"
-            }
-            Self::Environment => "Use ANTHROPIC_API_KEY from the environment",
-        }
-    }
-
-    fn source(self) -> KeySource {
-        match self {
-            Self::Environment => KeySource::Environment,
-            _ => KeySource::Saved,
+            Self::CodexBrowser => "Sign in with ChatGPT",
+            Self::NewKey => "Use an API key",
         }
     }
 }
@@ -96,7 +65,6 @@ pub(super) struct ProviderDialog {
     command: Command,
     step: Step,
     provider: Provider,
-    method: Method,
     key: Zeroizing<String>,
     key_rejected: bool,
     models: Vec<String>,
@@ -130,7 +98,6 @@ impl ProviderDialog {
             command: Command::Login,
             step: Step::ChooseProvider,
             provider: Provider::OpenAi,
-            method: Method::SavedKey,
             key: Zeroizing::new(String::new()),
             key_rejected: false,
             models: Vec::new(),
@@ -179,10 +146,6 @@ impl ProviderDialog {
             }
         };
         self.provider = profile.provider;
-        self.method = match profile.key_source {
-            KeySource::Saved => Method::SavedKey,
-            KeySource::Environment => Method::Environment,
-        };
 
         if self.provider == Provider::Codex {
             self.choose_models(codex_models(), settings);
@@ -351,22 +314,10 @@ impl ProviderDialog {
         self.message = message.into();
     }
 
-    fn methods(&self) -> &[Method] {
-        if self.provider == Provider::OpenAi {
-            OPENAI_METHODS
-        } else {
-            API_KEY_METHODS
-        }
-    }
-
     fn choices(&self) -> Vec<&str> {
         match self.step {
             Step::ChooseProvider => PROVIDERS.iter().map(|(_, label)| *label).collect(),
-            Step::ChooseMethod => self
-                .methods()
-                .iter()
-                .map(|method| method.label(self.provider))
-                .collect(),
+            Step::ChooseMethod => OPENAI_METHODS.iter().map(|method| method.label()).collect(),
             Step::ChooseModel => self
                 .models
                 .iter()
@@ -393,10 +344,15 @@ impl ProviderDialog {
                 self.provider = PROVIDERS[self.selected].0;
                 self.selected = 0;
 
-                if self.provider == Provider::Ollama {
-                    self.start_models(settings, runtime);
-                } else {
-                    self.step = Step::ChooseMethod;
+                match self.provider {
+                    Provider::OpenAi => self.step = Step::ChooseMethod,
+                    Provider::Ollama => self.start_models(settings, runtime),
+                    Provider::Anthropic | Provider::Gemini | Provider::DeepSeek => {
+                        self.step = Step::EnterKey;
+                    }
+                    Provider::Codex | Provider::Disconnected => {
+                        unreachable!("not in provider list")
+                    }
                 }
             }
             Step::ChooseMethod => self.activate_method(settings, runtime),
@@ -410,21 +366,18 @@ impl ProviderDialog {
     }
 
     fn activate_method(&mut self, settings: &ProviderSettings, runtime: &Runtime) {
-        self.method = self.methods()[self.selected];
         self.message.clear();
 
-        match self.method {
-            Method::CodexBrowser | Method::CodexExisting => {
+        match OPENAI_METHODS[self.selected] {
+            Method::CodexBrowser => {
                 let codex = settings.backends.codex.clone();
-                let browser = self.method == Method::CodexBrowser;
                 self.job = Some(LoginJob::spawn(runtime, async move {
-                    codex.connect(browser).await?;
+                    codex.connect().await?;
                     Ok(Outcome::CodexVerified)
                 }));
                 self.step = Step::ConnectingCodex;
             }
             Method::NewKey => self.step = Step::EnterKey,
-            Method::SavedKey | Method::Environment => self.start_models(settings, runtime),
         }
     }
 
@@ -454,18 +407,10 @@ impl ProviderDialog {
 
         let previous = settings.profile.clone();
         let path = settings.path.clone();
-        let source = self.method.source();
-        let entered =
-            (self.method == Method::NewKey).then(|| SecretString::from(self.key.to_string()));
+        let key = SecretString::from(self.key.to_string());
 
         self.job = Some(LoginJob::spawn(runtime, async move {
-            let key = match entered {
-                Some(key) => {
-                    validate_key(&key)?;
-                    key
-                }
-                None => resolve_key(provider, source, backends.store, backends.environment).await?,
-            };
+            validate_key(&key)?;
 
             let models = backends
                 .api
@@ -493,8 +438,14 @@ impl ProviderDialog {
             self.start_models(settings, runtime);
             return;
         };
-        let mut profile = Profile::new(self.provider, model);
-        profile.key_source = self.method.source();
+
+        let profile = match (&self.command, &settings.profile) {
+            (Command::Model, Ok(active)) => Profile {
+                model: model.clone(),
+                ..active.clone()
+            },
+            _ => Profile::new(self.provider, model),
+        };
 
         self.save(profile, settings, runtime);
     }
@@ -513,8 +464,7 @@ impl ProviderDialog {
         let path = settings.path.clone();
         let store = Arc::clone(&settings.backends.store);
         let command = self.command;
-        let entered =
-            (self.method == Method::NewKey).then(|| SecretString::from(self.key.to_string()));
+        let entered = (!self.key.is_empty()).then(|| SecretString::from(self.key.to_string()));
 
         self.job = Some(LoginJob::spawn(runtime, async move {
             tokio::task::spawn_blocking(move || {
@@ -578,14 +528,9 @@ impl ProviderDialog {
         self.message = error.to_string();
         self.step = match self.step {
             Step::ConnectingCodex => Step::ChooseMethod,
-            Step::LoadingModels if self.method == Method::NewKey => Step::EnterKey,
             Step::LoadingModels
-                if self.method == Method::SavedKey
-                    && self.command == Command::Login
-                    && error == AssistantError::MissingApiKey =>
+                if self.command == Command::Login && self.provider.key_variable().is_some() =>
             {
-                self.method = Method::NewKey;
-                self.message = "No API key is saved. Enter a key to load models.".into();
                 Step::EnterKey
             }
             Step::LoadingModels => {
