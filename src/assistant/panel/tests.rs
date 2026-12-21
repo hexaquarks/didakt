@@ -528,7 +528,7 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     conversation.caret = conversation.draft.len();
 
     let inner = Rect::new(7, 4, 56, 11);
-    let layout = ChatLayout::new(inner, 0, &conversation, false);
+    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
     let content = composer::input_block(layout.padding).inner(layout.input);
     let mut terminal = Terminal::new(TestBackend::new(inner.right(), inner.bottom())).unwrap();
     terminal
@@ -552,7 +552,7 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     assert!(first_byte > "zero".len());
 
     conversation.caret = first_byte;
-    let layout = ChatLayout::new(inner, 0, &conversation, false);
+    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
     assert_eq!(
         layout.draft.byte_at(layout.input, layout.padding, click),
         Some(first_byte)
@@ -590,11 +590,13 @@ fn draft_height_leaves_history_visible_at_compact_and_large_sizes() {
     conversation.draft = "long draft ".repeat(400);
     conversation.caret = conversation.draft.len();
 
-    for (area, expected_rows) in [(Rect::new(0, 0, 58, 17), 9), (Rect::new(71, 0, 90, 42), 34)] {
-        let layout = ChatLayout::new(theme::paper_side_content(area), 0, &conversation, false);
+    for (area, expected_rows) in [(Rect::new(0, 0, 58, 17), 8), (Rect::new(71, 0, 90, 42), 33)] {
+        let inner = theme::paper_side_content(area);
+        let layout = ChatLayout::new(inner, 0, &conversation, false, true);
         let content = composer::input_block(layout.padding).inner(layout.input);
         assert_eq!(content.height, expected_rows);
         assert!(layout.history.height >= MIN_HISTORY_ROWS);
+        assert_eq!(layout.input.y, layout.history.bottom() + 1);
 
         let last_cell = Position::new(content.right() - 1, content.bottom() - 1);
         assert_eq!(
@@ -604,6 +606,24 @@ fn draft_height_leaves_history_visible_at_compact_and_large_sizes() {
             Some(conversation.draft.len())
         );
     }
+}
+
+#[test]
+fn short_panes_keep_the_last_history_row_and_usable_input() {
+    let conversation = Conversation::default();
+    let inner = Rect::new(0, 0, 40, 4);
+    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+
+    assert_eq!(layout.history.height, MIN_HISTORY_ROWS);
+    assert_eq!(layout.input.y, layout.history.bottom() + 1);
+    assert_eq!(layout.input.height, MIN_COMPOSER_ROWS);
+    assert!(layout.status.is_empty());
+
+    let inner = Rect::new(0, 0, 40, 2);
+    let layout = ChatLayout::new(inner, 1, &conversation, true, true);
+
+    assert_eq!(layout.feedback.height, 1);
+    assert_eq!(layout.input.height, MIN_COMPOSER_ROWS);
 }
 
 #[test]
