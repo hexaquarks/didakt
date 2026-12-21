@@ -125,6 +125,22 @@ impl ProviderBackends {
     }
 }
 
+pub(super) fn admit_login(
+    path: Option<&Path>,
+    previous: &Result<Profile, AssistantError>,
+) -> Result<Option<File>, AssistantError> {
+    let lock = path.map(lock_profile).transpose()?;
+
+    // A new login can repair unreadable preferences, but must not race another login.
+    if let Some(path) = path
+        && Profile::load(path) != *previous
+    {
+        return Err(AssistantError::ProviderPreferencesChanged);
+    }
+
+    Ok(lock)
+}
+
 fn lock_current_profile(
     path: Option<&Path>,
     expected: &Profile,
@@ -201,12 +217,8 @@ pub(super) fn save_connection(
     command: Command,
     store: &dyn SecretStore,
 ) -> Result<Option<AssistantError>, AssistantError> {
-    let _lock = path.map(lock_profile).transpose()?;
-    if let Some(path) = path
-        && Profile::load(path) != previous
-    {
-        return Err(AssistantError::ProviderPreferencesChanged);
-    }
+    let _lock = admit_login(path, &previous)?;
+
     let interrupted = path.map(key_update_pending).transpose()?.unwrap_or(false);
     if command == Command::Model && interrupted {
         return Err(AssistantError::InterruptedKeyUpdate);

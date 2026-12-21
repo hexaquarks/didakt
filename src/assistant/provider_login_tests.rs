@@ -460,7 +460,7 @@ fn gemini_login_recovers_from_invalid_keys_and_routes_only_to_the_selected_model
     let mut assistant = local(&path, &endpoint, &store);
 
     submit(&mut assistant, "/login", None);
-    for _ in 0..4 {
+    for _ in 0..3 {
         press(&mut assistant, KeyCode::Down, None);
     }
     assert!(render_dialog(&assistant).contains("› Google / Gemini"));
