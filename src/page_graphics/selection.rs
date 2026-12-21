@@ -70,12 +70,24 @@ pub(super) struct Selection {
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     copy: Option<std::thread::JoinHandle<bool>>,
-    queued_copies: VecDeque<String>,
-    writes_before_pdf: usize,
+    queued_copies: VecDeque<ClipboardWrite>,
     visible_pages: VecDeque<(usize, Region)>,
     actions: VecDeque<SelectionAction>,
     follow_keyboard: bool,
     reveal: Option<(usize, Region)>,
+}
+
+enum ClipboardWrite {
+    Chat(String),
+    Pdf(String),
+}
+
+impl ClipboardWrite {
+    fn text(&self) -> &str {
+        match self {
+            Self::Chat(text) | Self::Pdf(text) => text,
+        }
+    }
 }
 
 enum SelectionAction {
@@ -354,19 +366,23 @@ impl Selection {
             return;
         }
 
-        // Only the last PDF request updates reader feedback. Chat writes
-        // share the same clipboard but can finish before or after that job.
-        self.writes_before_pdf = self.queued_copies.len() + usize::from(self.copy.is_some());
+        // Repeated PDF shortcuts replace the pending reader write. Keep
+        // every completed chat selection in order, even with a slow helper.
+        self.queued_copies
+            .retain(|write| matches!(write, ClipboardWrite::Chat(_)));
         self.message = Some(COPYING);
-        self.queue_copy(text);
+        self.queue_copy(ClipboardWrite::Pdf(text));
     }
 
     fn record_copy_result(&mut self, copied: bool) {
-        if self.message != Some(COPYING) {
-            return;
-        }
-        if self.writes_before_pdf > 0 {
-            self.writes_before_pdf -= 1;
+        // While a newer PDF copy is waiting, this result belongs to an
+        // older request or a chat selection and cannot update the reader.
+        if self.message != Some(COPYING)
+            || self
+                .queued_copies
+                .iter()
+                .any(|write| matches!(write, ClipboardWrite::Pdf(_)))
+        {
             return;
         }
 
@@ -378,20 +394,20 @@ impl Selection {
         }
     }
 
-    fn queue_copy(&mut self, text: String) {
-        self.queued_copies.push_back(text);
+    fn queue_copy(&mut self, write: ClipboardWrite) {
+        self.queued_copies.push_back(write);
         self.start_next_copy();
     }
 
     fn start_next_copy(&mut self) {
         while self.copy.is_none() {
-            let Some(text) = self.queued_copies.pop_front() else {
+            let Some(write) = self.queued_copies.pop_front() else {
                 return;
             };
 
             self.copy = std::thread::Builder::new()
                 .name("clipboard".into())
-                .spawn(move || super::clipboard::write(&text).is_ok())
+                .spawn(move || super::clipboard::write(write.text()).is_ok())
                 .ok();
             if self.copy.is_none() {
                 self.record_copy_result(false);
@@ -405,8 +421,8 @@ impl Selection {
             let _ = job.join();
         }
 
-        for text in self.queued_copies.drain(..) {
-            let _ = super::clipboard::write(&text);
+        for write in self.queued_copies.drain(..) {
+            let _ = super::clipboard::write(write.text());
         }
     }
 }
@@ -586,7 +602,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn copy_chat_text(&mut self, text: String) {
-        self.selection.queue_copy(text);
+        self.selection.queue_copy(ClipboardWrite::Chat(text));
     }
 
     pub(crate) fn copy_selection(&mut self) {
@@ -802,6 +818,38 @@ mod tests {
     }
 
     #[test]
+    fn rapid_pdf_copies_keep_only_the_latest_request_after_chat_writes() {
+        let position = ReadingPosition::default();
+        let mut reader = keyboard_reader(2, position);
+        reader.selection.pages.insert(1, page("α"));
+        reader.extend_selection(KeyCode::Right, position);
+
+        let (release, blocked) = std::sync::mpsc::channel();
+        reader.selection.copy = Some(std::thread::spawn(move || blocked.recv().is_ok()));
+        for _ in 0..10 {
+            reader.copy_selection();
+        }
+        assert_eq!(reader.selection.queued_copies.len(), 1);
+
+        reader.copy_chat_text("first".into());
+        reader.copy_chat_text("second".into());
+        reader.selection.pages.insert(2, page("β"));
+        reader.extend_selection(KeyCode::Right, position);
+        reader.copy_selection();
+
+        let pending: Vec<_> = reader
+            .selection
+            .queued_copies
+            .iter()
+            .map(ClipboardWrite::text)
+            .collect();
+        assert_eq!(pending, ["first", "second", "α\nβ"]);
+
+        release.send(()).unwrap();
+        assert!(reader.selection.copy.take().unwrap().join().unwrap());
+    }
+
+    #[test]
     fn changing_documents_preserves_the_clipboard_write_order() {
         let mut graphics = PageGraphics::default();
         graphics.selection.copy = Some(std::thread::spawn(|| true));
@@ -810,7 +858,11 @@ mod tests {
         graphics.clear();
 
         assert_eq!(
-            graphics.selection.queued_copies.front().map(String::as_str),
+            graphics
+                .selection
+                .queued_copies
+                .front()
+                .map(ClipboardWrite::text),
             Some("second selection")
         );
         assert!(graphics.selection.copy.unwrap().join().unwrap());
