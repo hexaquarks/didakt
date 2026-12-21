@@ -74,17 +74,37 @@ pub(super) fn segments(area: Rect) -> [(PaperSideMode, Rect); 2] {
     ]
 }
 
-pub(super) fn draw_heading(frame: &mut Frame, area: Rect, active: PaperSideMode, page: usize) {
+pub(super) fn draw_heading(
+    frame: &mut Frame,
+    area: Rect,
+    active: PaperSideMode,
+    page: usize,
+    copied: bool,
+) {
     if area.is_empty() {
         return;
     }
 
+    let heading = heading_line(active, page, usize::from(area.width), copied);
+    frame.render_widget(heading, area);
+}
+
+fn heading_line(active: PaperSideMode, page: usize, width: usize, copied: bool) -> Line<'static> {
     let mut heading = Line::from(vec![
         PaperSideMode::Chat.segment(active),
         Span::styled(SEPARATOR, theme::muted()),
         PaperSideMode::Notes.segment(active),
     ]);
-    let context_width = usize::from(area.width);
+
+    // Reserve a gap and a checkmark before deciding whether the page number fits.
+    const MIN_CONFIRMATION_WIDTH: usize = 2;
+    let show_confirmation = active == PaperSideMode::Chat && copied;
+    let context_width = if show_confirmation {
+        width.saturating_sub(MIN_CONFIRMATION_WIDTH)
+    } else {
+        width
+    };
+
     let context = Span::styled(format!("PDF {page}"), theme::muted());
     let context_gap = if heading.width() + HEADER_GAP.len() + context.width() <= context_width {
         HEADER_GAP
@@ -95,7 +115,16 @@ pub(super) fn draw_heading(frame: &mut Frame, area: Rect, active: PaperSideMode,
         heading.push_span(context_gap);
         heading.push_span(context);
     }
-    frame.render_widget(heading, area);
+
+    if show_confirmation {
+        let remaining = width.saturating_sub(heading.width());
+        let confirmation = theme::copy_confirmation(remaining.saturating_sub(1));
+        if remaining >= confirmation.width() {
+            heading.push_span(" ".repeat(remaining - confirmation.width()));
+            heading.push_span(confirmation);
+        }
+    }
+    heading
 }
 
 impl super::Workspace {
@@ -105,5 +134,29 @@ impl super::Workspace {
         } else {
             PaperSideMode::Chat
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_confirmation_is_green_and_keeps_tabs_in_place() {
+        for (width, label) in [(40, "✓ Copied"), (28, "✓"), (20, "✓")] {
+            let line = heading_line(PaperSideMode::Chat, 7, width, true);
+            assert_eq!(line.width(), width);
+            assert!(line.to_string().starts_with(" AI Chat  |  Notes "));
+
+            let confirmation = line.spans.last().unwrap();
+            assert_eq!(confirmation.content, label);
+            assert_eq!(confirmation.style.fg, Some(theme::READING_FILL));
+        }
+
+        let chat = heading_line(PaperSideMode::Chat, 7, 40, false);
+        assert!(!chat.to_string().contains('✓'));
+
+        let notes = heading_line(PaperSideMode::Notes, 7, 40, true);
+        assert!(!notes.to_string().contains('✓'));
     }
 }

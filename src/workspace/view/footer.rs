@@ -1087,8 +1087,6 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
 
 fn selection_controls(footer: &mut PaneFooter, queued: bool, copied: bool) {
     let width = footer.width;
-    let style = theme::text().fg(theme::READING_FILL);
-    let mut confirmation = Span::styled("✓ Copied", style);
 
     // Keep the keycaps and their mouse targets stable while feedback comes and goes.
     let mut minimum =
@@ -1096,9 +1094,7 @@ fn selection_controls(footer: &mut PaneFooter, queued: bool, copied: bool) {
     if queued {
         minimum += theme::keycap(OPEN_QUEUE_HINT).width() + CONTROL_GAP;
     }
-    if width < minimum + CONTROL_GAP + confirmation.width() {
-        confirmation = Span::styled("✓", style);
-    }
+    let confirmation = theme::copy_confirmation(width.saturating_sub(minimum + CONTROL_GAP));
     if width >= minimum + CONTROL_GAP + confirmation.width() {
         footer.width -= confirmation.width() + CONTROL_GAP;
     }

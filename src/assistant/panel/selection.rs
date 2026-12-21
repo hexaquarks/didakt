@@ -261,6 +261,13 @@ pub(crate) enum SelectionAction {
 }
 
 impl Assistant {
+    pub(crate) fn has_completed_chat_selection(&self) -> bool {
+        self.selection
+            .borrow()
+            .active
+            .is_some_and(|selection| matches!(selection.mode, Mode::Complete))
+    }
+
     pub(crate) fn clear_chat_selection(&mut self) {
         let state = self.selection.get_mut();
         state.active = None;

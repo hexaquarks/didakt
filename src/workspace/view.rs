@@ -579,7 +579,9 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
 
     if let Some(page) = current_page {
         let heading = paper_side_heading(workspace, area);
-        paper_side::draw_heading(frame, heading, active, page);
+        let copied = workspace.assistant.has_completed_chat_selection()
+            && workspace.graphics.borrow().show_chat_copy_confirmation();
+        paper_side::draw_heading(frame, heading, active, page, copied);
         if !workspace.overlay_open() {
             let hover = workspace.hover.borrow();
             if workspace.notes.visible {
