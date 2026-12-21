@@ -9,7 +9,7 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use crate::action_picker;
+use crate::action_picker::{self, Placement};
 use crate::library::ReadingPosition;
 use crate::page_graphics::PdfViewport;
 use crate::paper::PaperId;
@@ -297,15 +297,26 @@ impl Workspace {
 
         let order = &self.tabs.order;
         for (index, rect, label) in visible_tabs(area, order, active) {
-            let style = if index == active {
-                Style::new().bg(theme::ACCENT).fg(theme::CANVAS).bold()
+            let (fill, title) = if index == active {
+                (theme::ACCENT, Style::new().fg(theme::CANVAS).bold())
             } else {
-                Style::new().bg(theme::SELECTION).fg(theme::TEXT)
+                (theme::SELECTION, Style::new().fg(theme::TEXT))
             };
 
             let available = rect.width.saturating_sub(TAB_PADDING);
             let text = super::text::truncate(&label, usize::from(available));
-            frame.render_widget(Paragraph::new(format!(" {text}")).style(style), rect);
+            frame.render_widget(
+                Paragraph::new(format!(" {text}")).style(title.bg(fill)),
+                rect,
+            );
+
+            // The reader border runs through the center of its first cell.
+            if rect.x == area.x {
+                frame.buffer_mut()[(rect.x, rect.y)]
+                    .set_symbol("▐")
+                    .set_fg(fill)
+                    .set_bg(theme::CANVAS);
+            }
 
             if rect.width >= TAB_PADDING
                 && !self.overlay_open()
@@ -409,6 +420,6 @@ impl Menu {
     const LABEL: &str = "Close";
 
     fn bounds(&self, screen: Rect) -> Rect {
-        action_picker::position(screen, self.anchor, Self::LABEL, true)
+        action_picker::position(screen, self.anchor, Self::LABEL, Placement::AtPointer)
     }
 }
