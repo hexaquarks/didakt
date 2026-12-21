@@ -64,7 +64,7 @@ fn control_navigation_clamps_slash_suggestions() {
 }
 
 #[test]
-fn control_navigation_clamps_provider_and_method_selections_and_leaves_key_entry_alone() {
+fn control_navigation_clamps_provider_selection_and_leaves_key_entry_alone() {
     let profile = tempfile::tempdir().unwrap();
     let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
     submit(&mut assistant, "/login", None);
@@ -73,18 +73,7 @@ fn control_navigation_clamps_provider_and_method_selections_and_leaves_key_entry
     control(&mut assistant, 'n');
     assert!(render_dialog(&assistant).contains("› Anthropic / Claude"));
     press(&mut assistant, KeyCode::Enter, None);
-    assert!(render_dialog(&assistant).contains("› Sign in with a new API key"));
 
-    control(&mut assistant, 'p');
-    assert!(render_dialog(&assistant).contains("› Sign in with a new API key"));
-    for _ in 0..3 {
-        control(&mut assistant, 'n');
-    }
-    assert!(render_dialog(&assistant).contains("› Use ANTHROPIC_API_KEY"));
-
-    control(&mut assistant, 'p');
-    press(&mut assistant, KeyCode::Up, None);
-    press(&mut assistant, KeyCode::Enter, None);
     let navigation_letters = "jkhlnp";
     type_text(&mut assistant, navigation_letters, None);
     control(&mut assistant, 'n');
@@ -97,13 +86,10 @@ fn control_navigation_clamps_provider_and_method_selections_and_leaves_key_entry
 }
 
 #[test]
-fn gemini_sign_in_shows_only_padded_method_choices() {
+fn openai_sign_in_shows_only_chatgpt_and_api_key() {
     let profile = tempfile::tempdir().unwrap();
     let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
     submit(&mut assistant, "/login", None);
-    for _ in 0..3 {
-        press(&mut assistant, KeyCode::Down, None);
-    }
     press(&mut assistant, KeyCode::Enter, None);
 
     for (width, height) in [(120, 28), (80, 24), (60, 17), (57, 17), (57, 7)] {
@@ -116,9 +102,12 @@ fn gemini_sign_in_shows_only_padded_method_choices() {
         let lines: Vec<_> = image.lines().collect();
         let row = |label: &str| lines.iter().position(|line| line.contains(label)).unwrap();
         let first = row("› Sign in");
-        let last = row("Use GEMINI_API_KEY");
-        assert!(!image.contains("Google receives"), "{image}");
-        assert_eq!(last, first + 2);
+        let last = row("Use an API key");
+        assert!(
+            !image.contains("saved") && !image.contains("OPENAI_API_KEY"),
+            "{image}"
+        );
+        assert_eq!(last, first + 1);
 
         assert_eq!(first, row("Choose a sign-in method") + 2);
         assert_eq!(row("╰"), last + 2);
@@ -130,21 +119,11 @@ fn gemini_sign_in_shows_only_padded_method_choices() {
         assert!(render_dialog(&assistant).contains("› Sign in"));
     }
 
-    press(&mut assistant, KeyCode::Enter, None);
-    assert!(render_dialog(&assistant).contains("Enter an API key"));
-}
-
-#[test]
-fn narrow_sign_in_keeps_the_selected_environment_label_visible() {
-    let profile = tempfile::tempdir().unwrap();
-    let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
-    submit(&mut assistant, "/login", None);
-    for _ in 0..3 {
-        press(&mut assistant, KeyCode::Down, None);
-    }
-    press(&mut assistant, KeyCode::Enter, None);
-    press(&mut assistant, KeyCode::Down, None);
-    press(&mut assistant, KeyCode::Down, None);
+    control(&mut assistant, 'p');
+    assert!(render_dialog(&assistant).contains("› Sign in with ChatGPT"));
+    control(&mut assistant, 'n');
+    control(&mut assistant, 'n');
+    assert!(render_dialog(&assistant).contains("› Use an API key"));
 
     for (width, height) in [(54, 5), (48, 6), (48, 4)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -153,24 +132,19 @@ fn narrow_sign_in_keeps_the_selected_environment_label_visible() {
             .unwrap();
 
         let image = terminal.backend().to_string();
-        assert!(
-            image.contains("› Use GEMINI_API_KEY from the environment"),
-            "{image}"
-        );
-        assert_eq!(
-            image.contains("Sign in with a new API key"),
-            height >= 5,
-            "{image}"
-        );
+        assert!(image.contains("› Use an API key"), "{image}");
+        assert!(image.contains("Sign in with ChatGPT"), "{image}");
     }
+
+    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("Enter an API key"));
 }
 
 #[test]
-fn the_method_picker_scrollbar_consumes_clicks_without_starting_sign_in() {
+fn the_provider_scrollbar_consumes_clicks_without_starting_sign_in() {
     let profile = tempfile::tempdir().unwrap();
     let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
     submit(&mut assistant, "/login", None);
-    press(&mut assistant, KeyCode::Enter, None);
 
     let screen = Rect::new(0, 0, 64, 4);
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
@@ -185,8 +159,8 @@ fn the_method_picker_scrollbar_consumes_clicks_without_starting_sign_in() {
         .draw(|frame| assistant.draw_provider_dialog(frame, frame.area()))
         .unwrap();
     let image = terminal.backend().to_string();
-    assert!(image.contains("Choose a sign-in method"), "{image}");
-    assert!(image.contains("Use the existing Codex login"), "{image}");
+    assert!(image.contains("Choose a provider"), "{image}");
+    assert!(!image.contains("Enter an API key"), "{image}");
     assert_eq!(terminal.backend().buffer()[track].symbol(), "▐");
 
     let mut tall_terminal = Terminal::new(TestBackend::new(64, 16)).unwrap();
@@ -416,14 +390,16 @@ fn openai_new_key_login_sends_grounded_questions_and_can_be_reused_after_restart
     submit(&mut reopened, "/model", None);
     wait_screen(&mut reopened, &format!("› {OPENAI_LABEL}"));
     press(&mut reopened, KeyCode::Esc, None);
-    submit(&mut reopened, "/login", None);
-    press(&mut reopened, KeyCode::Enter, None);
-    press(&mut reopened, KeyCode::Down, None);
-    press(&mut reopened, KeyCode::Down, None);
-    press(&mut reopened, KeyCode::Enter, None);
+    open_new_openai_key(&mut reopened);
+    let empty = render_dialog(&reopened);
+    assert!(empty.contains("Enter an API key"));
+    assert!(!empty.contains('*'));
+    submit(&mut reopened, "replacement-fixture-key", None);
     wait_screen(&mut reopened, &format!("› {OPENAI_LABEL}"));
     press(&mut reopened, KeyCode::Enter, None);
     wait_screen(&mut reopened, "Connected to OpenAI API");
+    let replacement = store.get(Provider::OpenAi).unwrap().unwrap();
+    assert_eq!(replacement.expose_secret(), "replacement-fixture-key");
     assert_ne!(Profile::load(&path).unwrap().credential_revision, revision);
     press(&mut reopened, KeyCode::Esc, None);
     submit(&mut reopened, "/logout", None);
@@ -470,8 +446,7 @@ fn gemini_login_recovers_from_invalid_keys_and_routes_only_to_the_selected_model
     }
     assert!(render_dialog(&assistant).contains("› Google / Gemini"));
     press(&mut assistant, KeyCode::Enter, None);
-    assert!(render_dialog(&assistant).contains("› Sign in with a new API key"));
-    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("Enter an API key"));
     submit(&mut assistant, "rejected-key", None);
     wait_screen(&mut assistant, "invalid or rejected");
     let error = render_dialog(&assistant);
@@ -540,13 +515,14 @@ fn assert_gemini_headers(request: &Request) {
 }
 
 #[test]
-fn anthropic_environment_login_paginates_without_using_the_saved_key() {
+fn anthropic_environment_profile_prefers_the_saved_key_for_every_page_and_answer() {
     let profile = tempfile::tempdir().unwrap();
-    let path = profile.path().join("provider.json");
+    let path = stream_profile(profile.path(), Provider::Anthropic, ANTHROPIC_MODEL);
     let store = Arc::new(MemoryStore::default());
     store
-        .set(Provider::Anthropic, &"different-saved-key".into())
+        .set(Provider::Anthropic, &"saved-claude-key".into())
         .unwrap();
+
     let (endpoint, requests) = http_fixture(vec![
         json_response(
             200,
@@ -566,26 +542,20 @@ fn anthropic_environment_login_paginates_without_using_the_saved_key() {
     ]);
     let mut assistant = local(&path, &endpoint, &store);
 
-    submit(&mut assistant, "/login", None);
-    press(&mut assistant, KeyCode::Down, None);
-    press(&mut assistant, KeyCode::Enter, None);
-    press(&mut assistant, KeyCode::Down, None);
-    press(&mut assistant, KeyCode::Down, None);
-    press(&mut assistant, KeyCode::Enter, None);
+    submit(&mut assistant, "/model", None);
     wait_screen(&mut assistant, &format!("› {ANTHROPIC_LABEL}"));
     press(&mut assistant, KeyCode::Enter, None);
-    wait_screen(&mut assistant, "Connected to Anthropic API");
-    assert_eq!(assistant.model_label(), ANTHROPIC_LABEL);
-    assert_eq!(
-        Profile::load(&path).unwrap().key_source,
-        KeySource::Environment
+    wait_for(
+        &mut assistant,
+        |app| !app.provider_dialog_open(),
+        "model selection",
     );
+    assert_eq!(assistant.model_label(), ANTHROPIC_LABEL);
     assert!(
         !std::fs::read_to_string(&path)
             .unwrap()
-            .contains(ANTHROPIC_KEY)
+            .contains("saved-claude-key")
     );
-    press(&mut assistant, KeyCode::Esc, None);
 
     ask_about_paper(&mut assistant);
     let first = requests.recv_timeout(DEADLINE).unwrap();
@@ -603,15 +573,14 @@ fn anthropic_environment_login_paginates_without_using_the_saved_key() {
     assert!(system.ends_with(&answer_schema().to_string()));
 
     for request in [first, second, question] {
-        assert!(request.headers.contains("x-api-key: anthropic-fixture-key"));
+        assert!(request.headers.contains("x-api-key: saved-claude-key"));
         assert!(request.headers.contains("anthropic-version: 2023-06-01"));
         assert!(!request.headers.contains("authorization:"));
     }
 
     submit(&mut assistant, "/logout", None);
     wait_screen(&mut assistant, "Disconnected from the provider");
-    let saved = store.get(Provider::Anthropic).unwrap().unwrap();
-    assert_eq!(saved.expose_secret(), "different-saved-key");
+    assert!(store.get(Provider::Anthropic).unwrap().is_none());
 }
 
 #[test]
@@ -805,6 +774,136 @@ fn a_replaced_saved_key_cannot_be_used_by_a_stale_window() {
         "stale provider error",
     );
     assert!(first.turns().is_empty());
+}
+
+#[test]
+fn saved_profile_without_a_stored_key_uses_the_environment_after_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("provider.json");
+    let profile = Profile::new(Provider::OpenAi, OPENAI_MODEL);
+    profile.stage(&path).unwrap().persist(&path).unwrap();
+
+    let store = Arc::new(MemoryStore::default());
+    let catalog = json!({"data": [{"id": OPENAI_MODEL}]});
+    let (endpoint, requests) =
+        http_fixture(vec![json_response(200, catalog), reply(Provider::OpenAi)]);
+
+    let mut assistant = local(&path, &endpoint, &store);
+    submit(&mut assistant, "/model", None);
+    wait_screen(&mut assistant, &format!("› {OPENAI_LABEL}"));
+    press(&mut assistant, KeyCode::Esc, None);
+
+    let mut reopened = local(&path, &endpoint, &store);
+    ask_about_paper(&mut reopened);
+
+    for _ in 0..2 {
+        let request = requests.recv_timeout(DEADLINE).unwrap();
+        assert!(
+            request
+                .headers
+                .contains("authorization: bearer openai-fixture-key")
+        );
+    }
+    assert!(store.get(Provider::OpenAi).unwrap().is_none());
+    assert_eq!(Profile::load(&path).unwrap(), profile);
+}
+
+#[test]
+fn a_rejected_saved_key_never_retries_with_the_environment() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = stream_profile(directory.path(), Provider::OpenAi, OPENAI_MODEL);
+    let store = Arc::new(MemoryStore::default());
+    store
+        .set(Provider::OpenAi, &"rejected-saved-key".into())
+        .unwrap();
+
+    let (endpoint, requests, remaining) = observed_http_fixture(vec![json_response(
+        401,
+        json!({"error": "rejected-saved-key"}),
+    )]);
+    let mut assistant = local(&path, &endpoint, &store);
+    submit_paper_question(&mut assistant);
+    wait_for(
+        &mut assistant,
+        |app| !app.is_pending(),
+        "credential rejection",
+    );
+
+    let request = requests.recv_timeout(DEADLINE).unwrap();
+    assert!(
+        request
+            .headers
+            .contains("authorization: bearer rejected-saved-key")
+    );
+    assert_no_extra_connection(&remaining);
+    assert!(assistant.turns().is_empty());
+    let message = assistant.notice().unwrap().to_string();
+    assert!(message.contains("invalid or rejected"));
+    assert!(!message.contains("rejected-saved-key"));
+}
+
+#[test]
+fn missing_and_locked_credentials_block_discovery_until_recovery() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = stream_profile(directory.path(), Provider::OpenAi, OPENAI_MODEL);
+    let store = Arc::new(MemoryStore::default());
+    let (endpoint, _, remaining) = observed_http_fixture(Vec::new());
+    let mut assistant = local(&path, &endpoint, &store);
+    assistant.providers.backends.environment = |_| None;
+
+    submit(&mut assistant, "/model", None);
+    wait_screen(&mut assistant, "No API key found");
+    assert!(render_dialog(&assistant).contains("/login"));
+    press(&mut assistant, KeyCode::Esc, None);
+
+    store.set(Provider::OpenAi, &"invalid key".into()).unwrap();
+    let mut invalid = local(&path, &endpoint, &store);
+    submit(&mut invalid, "/model", None);
+    wait_screen(&mut invalid, "invalid or rejected");
+    assert!(!render_dialog(&invalid).contains("invalid key"));
+    store.delete(Provider::OpenAi).unwrap();
+
+    let mut reopened = local(&path, &endpoint, &store);
+    reopened.providers.backends.store = Arc::new(LockedStore);
+    submit(&mut reopened, "/model", None);
+    wait_screen(&mut reopened, "credential store");
+    assert_no_extra_connection(&remaining);
+
+    let catalog = json!({"data": [{"id": OPENAI_MODEL}]});
+    let (endpoint, _requests) = http_fixture(vec![json_response(200, catalog)]);
+    reopened.providers.backends.api = ApiProviders::for_fixture(endpoint);
+    reopened.providers.backends.store = store;
+    press(&mut reopened, KeyCode::Enter, None);
+    wait_screen(&mut reopened, &format!("› {OPENAI_LABEL}"));
+}
+
+#[test]
+fn cancelling_after_discovery_keeps_the_previous_key_and_profile() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = stream_profile(directory.path(), Provider::OpenAi, OPENAI_MODEL);
+    let previous = Profile::load(&path).unwrap();
+    let store = Arc::new(MemoryStore::default());
+    store.set(Provider::OpenAi, &"original-key".into()).unwrap();
+
+    let catalog = json!({"data": [{"id": OPENAI_MODEL}]});
+    let (endpoint, requests) = http_fixture(vec![json_response(200, catalog)]);
+    let mut assistant = local(&path, &endpoint, &store);
+    open_new_openai_key(&mut assistant);
+    assert!(assistant.handle_provider_dialog(Event::Paste("candidate-key".into())));
+    assert!(!render_dialog(&assistant).contains("candidate-key"));
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_screen(&mut assistant, &format!("› {OPENAI_LABEL}"));
+    press(&mut assistant, KeyCode::Esc, None);
+
+    let request = requests.recv_timeout(DEADLINE).unwrap();
+    assert!(
+        request
+            .headers
+            .contains("authorization: bearer candidate-key")
+    );
+    assert_eq!(Profile::load(&path).unwrap(), previous);
+    let saved = store.get(Provider::OpenAi).unwrap().unwrap();
+    assert_eq!(saved.expose_secret(), "original-key");
 }
 
 #[test]
@@ -1525,6 +1624,22 @@ fn sse_response(initial: String, terminal: String) -> FixtureResponse {
     }
 }
 
+struct LockedStore;
+
+impl SecretStore for LockedStore {
+    fn get(&self, _: Provider) -> Result<Option<SecretString>, AssistantError> {
+        Err(AssistantError::CredentialStore)
+    }
+
+    fn set(&self, _: Provider, _: &SecretString) -> Result<(), AssistantError> {
+        panic!("A locked store must not be overwritten");
+    }
+
+    fn delete(&self, _: Provider) -> Result<(), AssistantError> {
+        panic!("A locked store must not be cleared");
+    }
+}
+
 #[derive(Default)]
 struct MemoryStore(Mutex<Vec<(Provider, SecretString)>>);
 
@@ -1580,10 +1695,20 @@ fn json_response(status: u16, response: Value) -> FixtureResponse {
 }
 
 fn http_fixture(responses: Vec<FixtureResponse>) -> (String, mpsc::Receiver<Request>) {
+    let (endpoint, requests, _) = observed_http_fixture(responses);
+    (endpoint, requests)
+}
+
+fn observed_http_fixture(
+    responses: Vec<FixtureResponse>,
+) -> (String, mpsc::Receiver<Request>, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
+    let remaining = listener.try_clone().unwrap();
+
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let (sender, receiver) = mpsc::channel();
+
     thread::spawn(move || {
         for response in responses {
             let mut stream = accept(&listener);
@@ -1611,7 +1736,15 @@ fn http_fixture(responses: Vec<FixtureResponse>) -> (String, mpsc::Receiver<Requ
         }
     });
 
-    (endpoint, receiver)
+    (endpoint, receiver, remaining)
+}
+
+// All expected responses have completed. A stale client must not even connect.
+fn assert_no_extra_connection(listener: &TcpListener) {
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }
 
 fn accept(listener: &TcpListener) -> TcpStream {
@@ -1693,7 +1826,10 @@ fn api_usage_counts_each_token_once_for_saved_and_environment_keys() {
             profile.stage(&path).unwrap().persist(&path).unwrap();
 
             let store = Arc::new(MemoryStore::default());
-            store.set(provider, &SecretString::from(key)).unwrap();
+            if source == KeySource::Saved {
+                store.set(provider, &SecretString::from(key)).unwrap();
+            }
+
             let (initial, terminal) = response_events(provider, 1, false);
             let missing = sse_response(initial, terminal);
             let (endpoint, _requests) = http_fixture(vec![reply(provider), missing]);
@@ -1745,6 +1881,31 @@ fn fixture_codex(root: &std::path::Path) -> crate::assistant::Codex {
 
 #[cfg(unix)]
 #[test]
+fn failed_chatgpt_login_returns_to_method_selection_without_switching_to_a_key() {
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("provider.json");
+    let script = directory.path().join("failed-login.sh");
+    std::fs::write(&script, "exit 1\n").unwrap();
+
+    let mut assistant = Assistant::with_profile(profile.clone());
+    assistant.providers.backends.codex = crate::assistant::Codex::for_test_script(script, DEADLINE);
+
+    submit(&mut assistant, "/login", None);
+    press(&mut assistant, KeyCode::Enter, None);
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_screen(&mut assistant, "Sign in with ChatGPT using codex login");
+
+    let dialog = render_dialog(&assistant);
+    assert!(dialog.contains("› Sign in with ChatGPT"));
+    assert!(!profile.exists());
+
+    press(&mut assistant, KeyCode::Down, None);
+    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("Enter an API key"));
+}
+
+#[cfg(unix)]
+#[test]
 fn chatgpt_login_reads_limits_once_before_any_prompt() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -1779,14 +1940,8 @@ fn chatgpt_login_reads_limits_once_before_any_prompt() {
 
     let response = json!({"rateLimits": {"limitId": "codex", "secondary": five_hour}});
     std::fs::write(&limits, response.to_string()).unwrap();
-    submit(&mut assistant, "/login", Some(paper));
-    press(&mut assistant, KeyCode::Enter, None);
-    // The existing Codex login follows the browser and three API key methods.
-    for _ in 0..4 {
-        press(&mut assistant, KeyCode::Down, None);
-    }
-    press(&mut assistant, KeyCode::Enter, None);
-    wait_screen(&mut assistant, "Connected to ChatGPT / Codex");
+
+    connect_codex_in_browser(&mut assistant, Some(paper));
     press(&mut assistant, KeyCode::Enter, None);
     wait_for(
         &mut assistant,

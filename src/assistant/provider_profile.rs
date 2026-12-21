@@ -1,7 +1,6 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Arc;
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -250,22 +249,22 @@ pub(super) fn validate_key(key: &SecretString) -> Result<(), AssistantError> {
     Ok(())
 }
 
-pub(super) async fn resolve_key(
+pub(super) fn resolve_key(
     provider: Provider,
-    source: KeySource,
-    store: Arc<dyn SecretStore>,
+    store: &dyn SecretStore,
     read_environment: fn(&str) -> Option<String>,
 ) -> Result<SecretString, AssistantError> {
     let variable = provider
         .key_variable()
         .ok_or(AssistantError::ProviderCredentials)?;
-    let key = match source {
-        KeySource::Environment => read_environment(variable).map(SecretString::from),
-        KeySource::Saved => tokio::task::spawn_blocking(move || store.get(provider))
-            .await
-            .map_err(|_| AssistantError::CredentialStore)??,
-    }
-    .ok_or(AssistantError::MissingApiKey)?;
+
+    // Only a missing entry permits fallback. A locked store or invalid key must stay visible.
+    let key = match store.get(provider)? {
+        Some(saved) => saved,
+        None => read_environment(variable)
+            .map(SecretString::from)
+            .ok_or(AssistantError::MissingApiKey)?,
+    };
     validate_key(&key)?;
 
     Ok(key)

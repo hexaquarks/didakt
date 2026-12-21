@@ -9,9 +9,7 @@ use super::commands::Command;
 use super::prompt::AssistantPrompt;
 use super::provider::{Answer, AssistantError, Codex};
 use super::provider_api::ApiProviders;
-use super::provider_profile::{
-    KeySource, Keychain, Profile, Provider, SecretStore, resolve_key, validate_key,
-};
+use super::provider_profile::{Keychain, Profile, Provider, SecretStore, resolve_key};
 
 #[derive(Clone)]
 pub(super) struct ProviderBackends {
@@ -93,32 +91,19 @@ impl ProviderBackends {
         path: Option<&Path>,
     ) -> Result<SecretString, AssistantError> {
         let store = Arc::clone(&self.store);
-        let Some(path) = path.filter(|_| profile.key_source == KeySource::Saved) else {
-            return resolve_key(
-                profile.provider,
-                profile.key_source,
-                store,
-                self.environment,
-            )
-            .await;
-        };
+        let environment = self.environment;
         let expected = profile.clone();
-        let path = path.to_owned();
+        let path = path.map(Path::to_owned);
 
         tokio::task::spawn_blocking(move || {
             // Read preferences and the associated key together. Another window can replace both.
-            let _lock = lock_profile(&path)?;
-            if key_update_pending(&path)? {
+            let path = path.as_deref();
+            let _lock = lock_current_profile(path, &expected)?;
+            if path.map(key_update_pending).transpose()?.unwrap_or(false) {
                 return Err(AssistantError::InterruptedKeyUpdate);
             }
-            check_profile(Some(&path), &expected)?;
 
-            let key = store
-                .get(expected.provider)?
-                .ok_or(AssistantError::MissingApiKey)?;
-            validate_key(&key)?;
-
-            Ok(key)
+            resolve_key(expected.provider, store.as_ref(), environment)
         })
         .await
         .map_err(|_| AssistantError::CredentialStore)?
@@ -285,7 +270,7 @@ fn clear_key_update(profile: &Path) -> Result<(), AssistantError> {
 }
 
 fn delete_saved_key(profile: &Profile, store: &dyn SecretStore) -> Result<(), AssistantError> {
-    if profile.provider.key_variable().is_some() && profile.key_source == KeySource::Saved {
+    if profile.provider.key_variable().is_some() {
         store.delete(profile.provider)?;
     }
 

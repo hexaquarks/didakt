@@ -11,7 +11,7 @@ use ratatui::{
 use crate::assistant::{ExplanationLevel, panel::draw_chat_status, usage::Usage};
 use crate::{scrollbar::ListRows, theme};
 
-use super::{Command, ProviderDialog, Step};
+use super::{Command, OPENAI_METHODS, ProviderDialog, Step};
 
 const DIALOG_WIDTH: u16 = 62;
 const MESSAGE_ROWS: u16 = 3;
@@ -45,7 +45,12 @@ impl ProviderDialog {
             0
         };
 
-        let required = rows.max(MESSAGE_ROWS).saturating_add(2 + extra);
+        let content_rows = if self.step == Step::ChooseMethod {
+            rows
+        } else {
+            rows.max(MESSAGE_ROWS)
+        };
+        let required = content_rows.saturating_add(2 + extra);
         let spare = screen.height.saturating_sub(required);
         let padding = u16::from(self.step == Step::ChooseMethod && spare >= 2);
         let height = screen.height.min(required + 2 * padding);
@@ -69,7 +74,7 @@ impl ProviderDialog {
         }
 
         let padded_width = width.saturating_sub(2 * theme::PANEL_PADDING);
-        if height < self.methods().len() as u16 + self.error_rows(padded_width) {
+        if height < OPENAI_METHODS.len() as u16 + self.error_rows(padded_width) {
             return 0;
         }
 
@@ -218,9 +223,6 @@ impl ProviderDialog {
 
         let title = match self.step {
             Step::ChooseProvider => " Choose a provider ",
-            Step::ChooseMethod if self.provider == super::Provider::DeepSeek => {
-                " DeepSeek receives paper excerpts and chat "
-            }
             Step::ChooseMethod => " Choose a sign-in method ",
             Step::EnterKey => " Enter an API key ",
             Step::ChooseModel | Step::LoadingModels => " Choose a model ",
@@ -283,6 +285,16 @@ impl ProviderDialog {
             body.width,
             body.height.saturating_sub(1),
         );
+        if self.provider == super::Provider::DeepSeek && self.message.is_empty() {
+            draw_text(
+                frame,
+                below_input,
+                "DeepSeek receives paper excerpts and chat",
+                theme::muted(),
+            );
+            return;
+        }
+
         draw_text(
             frame,
             below_input,
@@ -342,7 +354,7 @@ impl ProviderDialog {
 
         let mut height = body.height - message_rows;
         if self.step == Step::ChooseMethod {
-            height = height.min(self.methods().len() as u16);
+            height = height.min(OPENAI_METHODS.len() as u16);
         }
 
         Rect { height, ..body }
