@@ -232,6 +232,12 @@ class Terminal:
     def image(self):
         return graphic(self.reader_frame())
 
+    def cancel_bookmark_removal(self, preceding_keys=b""):
+        self.send(preceding_keys + b"s")
+        self.wait_frame(lambda frame: b"Remove from Library?" in frame)
+        self.send(b"\x1b")
+        self.wait(FRAME_END)
+
     def quit(self):
         self.send(b"q")
         self.wait(LEAVE_SCREEN)
@@ -445,8 +451,8 @@ def test_resume(binary, profile):
             frame = terminal.wait_frame(viewport_frame)
             assert starts_at_row(frame, row)
             assert graphic(frame) is None, "A warm scroll uploaded a replacement image"
-        terminal.send(b"s")
-        terminal.wait(FRAME_END)
+
+        terminal.cancel_bookmark_removal()
         terminal.quit()
 
     position = json.loads(record.read_text())["position"]
@@ -585,8 +591,7 @@ def test_zoom_pan_and_resume_use_the_same_physical_page(binary, profile):
         drag_output = terminal.wait(lambda data: b"No selectable" in data and b"text" in data)
         assert not viewport_frame(drag_output)
 
-        terminal.send(b"s")
-        terminal.wait(FRAME_END)
+        terminal.cancel_bookmark_removal()
         terminal.quit()
 
     position = json.loads(record.read_text())["position"]
@@ -703,7 +708,7 @@ def test_resume_tracks_the_presented_page_during_a_pending_turn(binary, profile)
         'exec "$mutool" "$@"\n',
     )
 
-    for save_pending in (True, False):
+    for cancel_removal in (True, False):
         with launch(binary, profile, shim=shim) as terminal:
             page_two = terminal.image()
             terminal.send(RIGHT)
@@ -713,12 +718,12 @@ def test_resume_tracks_the_presented_page_during_a_pending_turn(binary, profile)
                 assert time.monotonic() < deadline, "Page 3 raster never started"
                 time.sleep(0.01)
 
-            if save_pending:
-                terminal.send(b"s")
+            if cancel_removal:
+                terminal.cancel_bookmark_removal()
             terminal.quit()
 
         position = json.loads(record.read_text())["position"]
-        assert position["page"] == 2, (save_pending, position)
+        assert position["page"] == 2, (cancel_removal, position)
         pending.unlink()
 
     with launch(binary, profile) as terminal:
@@ -806,12 +811,12 @@ def test_queued_wheel_reports_do_not_gain_speed_while_draining(binary, profile):
     with launch(binary, profile) as terminal:
         terminal.image()
 
-        # One write simulates a backlog after a slow frame. Save must see the
-        # exact distance, even when the loop needs multiple frames to catch up.
+        # Send the bookmark key in the same write so the loop must drain all
+        # queued wheel reports before opening the confirmation.
         down_ticks = 36
         up_ticks = 16
-        terminal.send(WHEEL_DOWN_PAPER * down_ticks + WHEEL_UP_PAPER * up_ticks + b"s")
-        terminal.wait(FRAME_END)
+        wheel_reports = WHEEL_DOWN_PAPER * down_ticks + WHEEL_UP_PAPER * up_ticks
+        terminal.cancel_bookmark_removal(wheel_reports)
         terminal.quit()
 
     position = json.loads(record.read_text())["position"]
@@ -830,8 +835,7 @@ def test_wheel_burst_reverses_across_the_seam_before_the_next_key(binary, profil
         assert kitty_row(0) in moved
         assert graphic(moved) is None
 
-        terminal.send(b"s")
-        terminal.wait(FRAME_END)
+        terminal.cancel_bookmark_removal()
         terminal.quit()
 
     position = json.loads(record.read_text())["position"]
@@ -886,8 +890,7 @@ def test_rapid_reader_ticks_move_one_row_each_even_with_pointer_drift(binary, pr
         step(pointer_move + shifted_down, SCROLL_STEPS)
         step(UP, SCROLL_STEPS - 1)
 
-        terminal.send(b"s")
-        terminal.wait(FRAME_END)
+        terminal.cancel_bookmark_removal()
         terminal.quit()
 
     position = json.loads(record.read_text())["position"]
@@ -910,7 +913,7 @@ def test_reader_wheel_chain_clamps_at_the_top_before_reversing(binary, profile):
             + move_left
             + WHEEL_DOWN_PAPER
         )
-        terminal.send(swipe + DOWN + b"s")
+        terminal.send(swipe + DOWN)
         terminal.wait(lambda data: kitty_row(2) in data and viewport_frame(data))
         terminal.quit()
 
