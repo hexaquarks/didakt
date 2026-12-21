@@ -105,6 +105,7 @@ impl Assistant {
             frame,
             layout.input,
             layout.padding,
+            conversation,
             focused && !self.is_pending() && !self.citations.borrow().has_focus(),
         );
         draw_chat_status(
@@ -225,8 +226,16 @@ impl<'a> ChatLayout<'a> {
         let capacity = draft_rows - header_gap;
 
         let width = composer::input_block(padding).inner(inner).width;
+        let mut draft = DraftRows::new(&conversation.draft, conversation.caret, width);
+
+        // In a padded composer the scrollbar already has a column of its own.
+        let needs_track = padding == 0 && width > 1 && draft.height() > usize::from(capacity);
+        let width = width - u16::from(needs_track);
+        if needs_track {
+            draft = DraftRows::new(&conversation.draft, conversation.caret, width);
+        }
         conversation.draft_width.set(width);
-        let draft = DraftRows::new(&conversation.draft, conversation.caret, width);
+
         let composer_rows = if question_pending {
             MIN_COMPOSER_ROWS
         } else {
@@ -250,7 +259,7 @@ impl<'a> ChatLayout<'a> {
         };
 
         let content = composer::input_block(padding).inner(input);
-        draft.fit_viewport(content.height, &conversation.draft_top_row);
+        draft.fit_viewport(content.height, &conversation.draft_scroll.borrow());
 
         Self {
             history,

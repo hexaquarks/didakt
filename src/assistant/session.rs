@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::paper::PaperId;
+use crate::scrollbar::{ListScroll, Scroll};
 
 use super::AnswerProgress;
 use super::answer_progress::preview_markdown;
@@ -148,6 +149,11 @@ impl Assistant {
                     self.request(paper, RequestKind::Explain);
                 }
             }
+            (KeyCode::Char('j'), KeyModifiers::CONTROL) => {
+                self.edit(|conversation| {
+                    conversation.insert_text("\n");
+                });
+            }
             (KeyCode::Enter, KeyModifiers::NONE) => {
                 if key.kind == KeyEventKind::Press {
                     self.request(paper, RequestKind::Question);
@@ -275,7 +281,31 @@ impl Assistant {
         self.suggestions.mouse(mouse, &draft)
     }
 
+    pub(crate) fn handle_draft_scroll(&mut self, mouse: MouseEvent) -> bool {
+        if self.is_pending() {
+            return false;
+        }
+
+        let Some(chat) = self.conversation_mut() else {
+            return false;
+        };
+
+        let scroll = chat.draft_scroll.get_mut();
+        if let Some(action) = scroll.mouse(mouse) {
+            if matches!(action, Scroll::To(_)) {
+                scroll.keep_viewport();
+            }
+            return true;
+        }
+
+        scroll.wheel(mouse)
+    }
+
     pub(crate) fn cancel_list_drag(&mut self) {
+        if let Some(chat) = self.conversation_mut() {
+            chat.draft_scroll.get_mut().cancel_drag();
+        }
+
         self.suggestions.cancel_drag();
         if let Some(dialog) = &mut self.provider_dialog {
             dialog.cancel_drag();
@@ -549,6 +579,7 @@ impl Assistant {
         }
         if let Some(conversation) = self.conversation_mut() {
             conversation.preferred_column = None;
+            conversation.draft_scroll.get_mut().reveal_selection();
             edit(conversation);
         }
         self.suggestions = Suggestions::default();
@@ -774,7 +805,7 @@ pub(super) struct Conversation {
     pub draft_width: Cell<u16>,
     preferred_column: Option<u16>,
     pub caret: usize,
-    pub draft_top_row: Cell<usize>,
+    pub draft_scroll: RefCell<ListScroll>,
     pub manual_scroll: Cell<bool>,
     pub scroll: Cell<usize>,
     pub scroll_limit: Cell<usize>,

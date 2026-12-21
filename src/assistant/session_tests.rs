@@ -79,6 +79,115 @@ fn pasted_question_preserves_whitespace_and_normalizes_terminal_line_breaks() {
 }
 
 #[test]
+fn ctrl_j_inserts_a_line_between_a_literal_label_and_a_colored_paste() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Measurements".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+
+    let literal = "[Pasted Content 1383 chars]";
+    let paste = "λ".repeat(1383);
+    assistant.paste_into_draft(literal);
+    assistant.paste_into_draft(&paste);
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('j'),
+        KeyModifiers::CONTROL,
+    );
+    assert_eq!(
+        assistant.conversation().unwrap().draft,
+        format!("{literal}\n{literal}")
+    );
+
+    for width in [22, 60] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 18)).unwrap();
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+
+        let cells = terminal.backend().buffer().content();
+        let colored: String = cells
+            .iter()
+            .filter(|cell| cell.fg == crate::theme::LAVENDER)
+            .map(|cell| cell.symbol())
+            .collect();
+        assert_eq!(colored, literal);
+    }
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], format!("{literal}\n{paste}"));
+}
+
+#[test]
+fn scrolling_the_draft_leaves_the_caret_in_place_until_editing_resumes() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, _requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Measurements".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+
+    let text = format!("start\n{}end", "detail\n".repeat(30));
+    assistant.paste_into_draft(&text);
+    let mut terminal = Terminal::new(TestBackend::new(52, 17)).unwrap();
+    let mut draw = |assistant: &Assistant| {
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+        terminal.backend().to_string()
+    };
+
+    let bottom = draw(&assistant);
+    assert!(bottom.contains("end"));
+    assert!(bottom.contains('▐'));
+
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: 12,
+        row: 8,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(!assistant.handle_draft_scroll(MouseEvent { row: 0, ..wheel }));
+    for _ in 0..30 {
+        assert!(assistant.handle_draft_scroll(wheel));
+    }
+
+    let top = draw(&assistant);
+    assert!(top.contains("start"));
+    assert!(!top.contains("end"));
+    assert_eq!(assistant.conversation().unwrap().caret, text.len());
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('!'),
+        KeyModifiers::NONE,
+    );
+    assert!(draw(&assistant).contains("end!"));
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    );
+    assert!(!draw(&assistant).contains('▐'));
+    assert!(!assistant.handle_draft_scroll(wheel));
+}
+
+#[test]
 fn long_draft_expands_only_surviving_pastes_and_keeps_literal_markers() {
     let (mut assistant, requests) = fake_assistant();
     let id = version(1);

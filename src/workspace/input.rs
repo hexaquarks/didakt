@@ -924,8 +924,13 @@ impl Workspace {
             }
             return true;
         }
-        if !layout.chat.is_empty() && !self.notes.visible && self.focus.get() == Focus::Assistant {
-            return self.assistant.handle_command_mouse(mouse);
+        if !layout.chat.is_empty() && !self.notes.visible {
+            if self.assistant.handle_draft_scroll(mouse) {
+                return true;
+            }
+            if self.focus.get() == Focus::Assistant {
+                return self.assistant.handle_command_mouse(mouse);
+            }
         }
 
         false

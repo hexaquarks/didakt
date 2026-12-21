@@ -515,6 +515,8 @@ fn a_pending_question_leaves_short_history_visible_in_a_tall_pane() {
 
 #[test]
 fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
+    use ratatui::{Terminal, backend::TestBackend};
+
     let mut conversation = Conversation::default();
     conversation.draft = "zero\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine".into();
     conversation.caret = conversation.draft.len();
@@ -522,6 +524,15 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     let inner = Rect::new(7, 4, 56, 11);
     let layout = ChatLayout::new(inner, 0, &conversation, false);
     let content = composer::input_block(layout.padding).inner(layout.input);
+    let mut terminal = Terminal::new(TestBackend::new(inner.right(), inner.bottom())).unwrap();
+    terminal
+        .draw(|frame| {
+            layout
+                .draft
+                .draw(frame, layout.input, layout.padding, &conversation, true);
+        })
+        .unwrap();
+
     let click = Position::new(content.x + 1, content.y);
     let first_byte = layout
         .draft

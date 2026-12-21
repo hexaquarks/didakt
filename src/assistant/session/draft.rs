@@ -20,8 +20,12 @@ impl Conversation {
         self.draft.clear();
         self.pastes.clear();
         self.caret = 0;
-        self.draft_top_row.set(0);
+        self.draft_scroll = Default::default();
         self.preferred_column = None;
+    }
+
+    pub(in crate::assistant) fn paste_ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.pastes.iter().map(|paste| paste.range.clone())
     }
 
     pub(super) fn expanded_question(&self) -> String {
@@ -80,7 +84,7 @@ impl Conversation {
     }
 
     // Keep paste ranges in display order, including when inserting between two labels.
-    fn insert_text(&mut self, text: &str) -> usize {
+    pub(super) fn insert_text(&mut self, text: &str) -> usize {
         let index = self
             .pastes
             .partition_point(|paste| paste.range.end <= self.caret);
@@ -100,6 +104,7 @@ impl Conversation {
             return false;
         }
 
+        self.draft_scroll.get_mut().reveal_selection();
         let rows = DraftRows::new(&self.draft, self.caret, width);
         let Some(byte) = rows.vertical_target(down, &mut self.preferred_column) else {
             return false;
@@ -138,6 +143,7 @@ impl Conversation {
 
     pub(in crate::assistant) fn snap_caret(&mut self, byte: usize) {
         self.preferred_column = None;
+        self.draft_scroll.get_mut().reveal_selection();
         self.caret = self.paste_boundary(byte, false);
     }
 
