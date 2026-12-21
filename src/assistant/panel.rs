@@ -245,13 +245,10 @@ impl<'a> ChatLayout<'a> {
         let mut status_height = u16::from(remaining > 0);
         let spare_rows = remaining.saturating_sub(heading_height + status_height);
         let has_history_row = has_transcript && spare_rows >= MIN_HISTORY_ROWS;
-        let history_rows = if has_history_row { MIN_HISTORY_ROWS } else { 0 };
-        let composer_gap = u16::from(
-            (has_history_row || feedback_height > 0) && remaining > heading_height + history_rows,
-        );
+        let composer_gap = u16::from(has_history_row);
 
         // On the shortest panes, keep the last transcript row and the input before the model status.
-        if composer_gap > spare_rows.saturating_sub(history_rows) {
+        if has_history_row && spare_rows == MIN_HISTORY_ROWS {
             status_height = 0;
         }
 
