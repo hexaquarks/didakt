@@ -28,7 +28,7 @@ use hybrid::{Cursor, Hybrid, LineNumbers, LinkedPaper};
 
 use super::{
     EditorInputMode,
-    keybindings::{EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, EDITOR_SAVE_KEY},
+    keybindings::{EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, NOTES_RETRY_KEY},
     notebook_sources::{self, SourceLink},
     view::draw_empty_state,
 };
@@ -404,13 +404,14 @@ impl Notes {
     pub(super) fn editor_command(&mut self, command: char) {
         if command == EDITOR_RECOVERY_KEY {
             self.recover_failed_draft();
-        } else if command == EDITOR_SAVE_KEY
+        } else if command == NOTES_RETRY_KEY
+            && self.can_retry()
             && let Some(draft) = &mut self.draft
         {
             if draft.editor.is_err() {
                 draft.editor = read_editor(&draft.store, &draft.paper, draft.page_count);
             } else {
-                draft.save_now();
+                draft.retry_save();
             }
         }
     }
@@ -485,14 +486,11 @@ impl Notes {
         Err(io::Error::new(save_error.kind(), reason))
     }
 
-    pub(super) fn save_label(&self) -> &'static str {
-        if let Some(draft) = &self.draft
-            && draft.editor.is_err()
-        {
-            "Retry"
-        } else {
-            "Save"
-        }
+    pub(super) fn can_retry(&self) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            draft.editor.is_err()
+                || matches!(draft.save, SaveState::Failed(_) | SaveState::Recovered(_))
+        })
     }
 
     pub(super) fn error(&self) -> Option<String> {
@@ -948,7 +946,7 @@ impl Draft {
         self.persist()
     }
 
-    fn save_now(&mut self) {
+    fn retry_save(&mut self) {
         let SaveState::Recovered(path) = &self.save else {
             let _ = self.flush();
             return;

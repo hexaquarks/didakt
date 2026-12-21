@@ -25,8 +25,7 @@ use super::{
     EditorInputMode,
     input::{is_list_navigation, move_list_selection},
     keybindings::{
-        ACTIONS_KEY, EDITOR_PREVIEW_HINT, EDITOR_PREVIEW_KEY, EDITOR_RECOVERY_HINT,
-        EDITOR_RECOVERY_KEY, EDITOR_SAVE_HINT, EDITOR_SAVE_KEY, NOTEBOOK_SOURCES_HINT,
+        ACTIONS_KEY, EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, NOTEBOOK_SOURCES_HINT,
         NOTEBOOK_SOURCES_KEY,
     },
     notebook_capture::{Capture, Target},
@@ -68,7 +67,6 @@ pub(super) struct Document {
     baseline: Option<String>,
     edit: Option<MarkdownEditor>,
     input_mode: EditorInputMode,
-    edit_preview: bool,
     typing: bool,
     selected_control: usize,
     edit_from_list: bool,
@@ -107,8 +105,7 @@ struct SourceRows {
 #[derive(Clone, Copy)]
 enum Control {
     Key(KeyCode),
-    Preview,
-    Save,
+    Retry,
     Recover,
     Sources,
 }
@@ -210,7 +207,6 @@ impl Notebook {
             baseline: None,
             edit: None,
             input_mode: EditorInputMode::Standard,
-            edit_preview: false,
             typing: false,
             selected_control: 0,
             edit_from_list: false,
@@ -303,13 +299,11 @@ impl Notebook {
             return;
         }
 
-        if !doc.typing || (doc.edit_preview && command != EDITOR_RECOVERY_KEY) {
+        if !doc.typing {
             return;
         }
 
         match command {
-            EDITOR_PREVIEW_KEY => self.toggle_preview(),
-            EDITOR_SAVE_KEY => self.save(SaveIntent::Save),
             NOTEBOOK_SOURCES_KEY => doc.open_sources(),
             EDITOR_RECOVERY_KEY => self.recover(),
             _ => {}
@@ -333,9 +327,9 @@ impl Notebook {
             return Navigation::Close;
         };
 
-        // The preview and footer own letters only while the editor has no input focus.
+        // Footer shortcuts must not intercept typing or Vim commands.
         if doc.edit.is_some()
-            && (!doc.typing || doc.edit_preview)
+            && !doc.typing
             && key.modifiers.is_empty()
             && let KeyCode::Char(letter) = key.code
         {
@@ -348,9 +342,7 @@ impl Notebook {
 
         if key.code == KeyCode::Esc && key.modifiers == KeyModifiers::NONE {
             if let Some(editor) = &mut doc.edit {
-                if doc.edit_preview {
-                    self.toggle_preview();
-                } else if let Some(changed) = editor.escape() {
+                if let Some(changed) = editor.escape() {
                     doc.typing = true;
                     if changed {
                         doc.record_edit();
@@ -370,8 +362,8 @@ impl Notebook {
 
         if let Some(editor) = &mut doc.edit {
             let writing = doc.input_mode == EditorInputMode::Standard || editor.inserting();
-            let navigate_with_tab = (!doc.typing || doc.edit_preview || !writing)
-                && matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
+            let navigate_with_tab =
+                (!doc.typing || !writing) && matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
 
             if navigate_with_tab {
                 doc.typing = !doc.typing;
@@ -393,8 +385,6 @@ impl Notebook {
                     }
                     _ => {}
                 }
-            } else if doc.edit_preview {
-                doc.preview.get_mut().handle_key(key);
             } else if doc.typing && editor.handle_key(key, doc.input_mode) {
                 doc.record_edit();
             }
@@ -430,7 +420,7 @@ impl Notebook {
         let Some(doc) = self
             .document
             .as_mut()
-            .filter(|doc| doc.typing && !doc.edit_preview && doc.sources.is_none())
+            .filter(|doc| doc.typing && doc.sources.is_none())
         else {
             return false;
         };
@@ -468,7 +458,6 @@ impl Notebook {
         !self.editor_blocked()
             && self.document.as_ref().is_some_and(|doc| {
                 doc.typing
-                    && !doc.edit_preview
                     && doc.sources.is_none()
                     && doc.edit.as_ref().is_some_and(MarkdownEditor::inserting)
             })
@@ -487,17 +476,6 @@ impl Notebook {
         self.document
             .as_ref()
             .is_some_and(|doc| doc.sources.is_some())
-    }
-
-    pub(super) fn toggle_preview(&mut self) {
-        if self.editor_blocked() {
-            return;
-        }
-        if let Some(doc) = self.document.as_mut().filter(|doc| doc.edit.is_some()) {
-            doc.edit_preview = !doc.edit_preview;
-            doc.typing = true;
-            doc.sync_preview();
-        }
     }
 
     pub(super) fn recover(&mut self) {
@@ -527,7 +505,7 @@ impl Notebook {
             return false;
         }
 
-        // Both the preview and the Sources list can open a citation before autosave.
+        // A citation can open before the autosave deadline.
         doc.open_after_save = Some(source.clone());
         self.save(SaveIntent::Save);
         true
@@ -594,7 +572,7 @@ impl Notebook {
 
     fn save(&mut self, intent: SaveIntent) {
         if let Some(job) = &mut self.job {
-            // Apply explicit saves or Back to the latest draft after the current write finishes.
+            // Apply a retry, source navigation or Back to the latest draft after the current write finishes.
             if let JobKind::BackgroundSave { next } = &mut job.kind
                 && *next != Some(SaveIntent::Exit)
                 && intent != SaveIntent::Autosave
@@ -979,9 +957,7 @@ impl Notebook {
         let Some(doc) = self.document.as_mut().filter(|doc| doc.loaded) else {
             return Navigation::Stay;
         };
-        if let Some(editor) = &mut doc.edit
-            && !doc.edit_preview
-        {
+        if let Some(editor) = &mut doc.edit {
             if matches!(
                 mouse.kind,
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
@@ -1032,14 +1008,13 @@ impl Notebook {
             return sources.scrollbar_mouse(mouse);
         }
 
-        (doc.edit.is_none() || doc.edit_preview) && doc.preview.get_mut().scrollbar_mouse(mouse)
+        doc.edit.is_none() && doc.preview.get_mut().scrollbar_mouse(mouse)
     }
 
     fn run_control(&mut self, control: Control) -> Navigation {
         match control {
             Control::Key(key) => return self.keyboard(key.into()),
-            Control::Preview => self.toggle_preview(),
-            Control::Save => {
+            Control::Retry => {
                 if let Some(doc) = self.document.as_mut().filter(|doc| doc.edit.is_some()) {
                     doc.typing = true;
                 }
@@ -1059,9 +1034,7 @@ impl Notebook {
 
 impl Document {
     fn draw_writing(&self, frame: &mut Frame, body: Rect, focused: bool) {
-        if let Some(editor) = &self.edit
-            && !self.edit_preview
-        {
+        if let Some(editor) = &self.edit {
             editor.draw(
                 frame,
                 body,
@@ -1115,7 +1088,6 @@ impl Document {
         self.edit = None;
         self.open_after_save = None;
         self.edit_from_list = false;
-        self.edit_preview = false;
         self.typing = false;
         self.autosave_at = None;
         self.sync_preview();
@@ -1131,9 +1103,7 @@ impl Document {
     }
 
     fn writing_context(&self) -> WritingContext {
-        if let Some(editor) = &self.edit
-            && !self.edit_preview
-        {
+        if let Some(editor) = &self.edit {
             return WritingContext::Draft(Box::new(editor.snapshot()));
         }
 
@@ -1219,12 +1189,10 @@ impl Document {
             ];
         }
         if let Some(editor) = &self.edit {
-            let direct = !self.typing || self.edit_preview;
             if self.failed {
                 return vec![
-                    (if direct { "r" } else { "" }, "Retry", Control::Save),
+                    (if self.typing { "" } else { "r" }, "Retry", Control::Retry),
                     (
-                        // Preview uses k to scroll up until the footer takes focus.
                         if self.typing {
                             EDITOR_RECOVERY_HINT
                         } else {
@@ -1236,30 +1204,16 @@ impl Document {
                 ];
             }
 
-            let mut buttons = Vec::new();
-            if self.edit_preview {
-                buttons.push(("e", "Edit", Control::Preview));
+            let escape = editor.escape_label().unwrap_or("Back");
+            let sources = if self.typing {
+                NOTEBOOK_SOURCES_HINT
             } else {
-                let escape = editor.escape_label().unwrap_or("Back");
-                buttons.push(("Esc", escape, Control::Key(KeyCode::Esc)));
-                buttons.push((
-                    if direct { "p" } else { EDITOR_PREVIEW_HINT },
-                    "Preview",
-                    Control::Preview,
-                ));
-            }
-
-            buttons.push((
-                if direct { "s" } else { EDITOR_SAVE_HINT },
-                "Save",
-                Control::Save,
-            ));
-            buttons.push((
-                if direct { "g" } else { NOTEBOOK_SOURCES_HINT },
-                "Sources",
-                Control::Sources,
-            ));
-            return buttons;
+                "g"
+            };
+            return vec![
+                ("Esc", escape, Control::Key(KeyCode::Esc)),
+                (sources, "Sources", Control::Sources),
+            ];
         }
 
         let empty = self.is_empty();
@@ -1284,7 +1238,6 @@ impl Document {
         self.failed = true;
         self.autosave_at = None;
         if self.edit.is_some() {
-            self.edit_preview = false;
             self.typing = true;
         }
     }
@@ -1562,8 +1515,8 @@ fn draw_controls(
         let line = if key.is_empty() {
             let style = match code {
                 Control::Key(KeyCode::Null) => theme::muted(),
-                Control::Save if focused => theme::selected_control(theme::PRIMARY_ACTION),
-                Control::Save => theme::primary_action(),
+                Control::Retry if focused => theme::selected_control(theme::PRIMARY_ACTION),
+                Control::Retry => theme::primary_action(),
                 _ if focused => theme::selected_control(theme::TEXT),
                 _ => theme::title(false),
             };

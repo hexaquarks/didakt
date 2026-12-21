@@ -170,7 +170,7 @@ def project_notebook(runner, directory, *, vim):
     with screen:
         open_notebook(screen)
         screen.keys("e")
-        screen.expect(PARENT, "Preview", "Ctrl-x g")
+        screen.expect(PARENT, "Ctrl-x g")
         if vim:
             screen.enable_vim()
 
@@ -178,9 +178,9 @@ def project_notebook(runner, directory, *, vim):
 
         # The footer still works from the keyboard while Tab edits Markdown.
         screen.keys("C-x", "a", "Right", "Enter")
-        screen.expect("e  Edit")
-        screen.keys("e")
-        screen.expect("Preview")
+        screen.expect("No notebook citations")
+        screen.keys("Escape")
+        screen.expect("Ctrl-x g")
         screen.keys("Escape")
         if vim:
             screen.expect("VIM NORMAL")

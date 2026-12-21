@@ -16,8 +16,8 @@ use crate::{
 
 use super::keybindings::{
     ABSTRACT_HINT, ACTIONS_HINT, ADD_PAPERS_HINT, CLEAR_SAVED_FILTERS_HINT, EDITOR_ACTIONS_HINT,
-    EDITOR_PREVIEW_HINT, EDITOR_RECOVERY_HINT, EDITOR_SAVE_HINT, NOTEBOOK_SOURCES_HINT,
-    OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
+    EDITOR_RECOVERY_HINT, NOTEBOOK_SOURCES_HINT, NOTES_RETRY_HINT, OPEN_QUEUE_HINT, Prefix,
+    REMOVE_PAPER_HINT,
 };
 
 const HELP_WIDTH: u16 = 90;
@@ -176,7 +176,6 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         "↑ or Ctrl+P",
         "Select previous item",
     ),
-    ("Notes and Notebook", EDITOR_SAVE_HINT, "Save now or retry"),
     (
         "Notes and Notebook",
         EDITOR_RECOVERY_HINT,
@@ -204,24 +203,21 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Notes and Notebook (Vim)", "/ or ?", "Find next / previous"),
     ("Notes and Notebook (Vim)", "n / N", "Next / previous match"),
     ("Paper notes", EDITOR_ACTIONS_HINT, "Reader actions"),
+    ("Paper notes", NOTES_RETRY_HINT, "Retry after an error"),
     ("Notebook", "o / Ctrl-x o", "Open after appending"),
-    ("Notebook (controls)", "p / e", "Preview / edit"),
-    ("Notebook (controls)", "s / g", "Save / sources"),
+    ("Notebook (controls)", "g", "Show Sources"),
     ("Notebook (controls)", "r / k", "Retry / keep recovery copy"),
     ("Notebook", "p", "Project paper notes"),
     ("Notebook", "e / g", "Edit / show Sources"),
     ("Notebook", "Enter", "Write the first note"),
     ("Notebook", "r", "Retry loading"),
-    ("Notebook (editing)", EDITOR_PREVIEW_HINT, "Preview"),
     ("Notebook (editing)", NOTEBOOK_SOURCES_HINT, "Show Sources"),
     (
         "Notebook (editing)",
         EDITOR_ACTIONS_HINT,
         "Focus editor / footer",
     ),
-    ("Notebook (editing)", "Esc", "Back or save and exit"),
-    ("Notebook (preview)", "Esc", "Return to editor"),
-    ("Notebook (preview)", "j / k or ↓ / ↑", "Scroll down / up"),
+    ("Notebook (editing)", "Esc", "Back or finish editing"),
     ("Notebook (footer)", "← / → / Enter", "Choose / activate"),
     ("Notebook Sources", "j / k or ↓ / ↑", "Select a citation"),
     ("Notebook Sources", "Enter / Esc", "Open reader / go back"),

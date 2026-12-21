@@ -138,21 +138,23 @@ fn same_edition_browse_detour_keeps_the_notebook_source_picker() {
 }
 
 #[test]
-fn following_a_link_from_edit_preview_cannot_restore_stale_editable_text() {
+fn following_a_source_from_the_editor_cannot_restore_stale_editable_text() {
     let fixture = Fixture::new();
     fixture.write_notebook("[Budget result](didakt://arxiv/2610.90001/v1?p=2)");
     let mut workspace = fixture.workspace();
     open_notebook(&mut workspace);
     wait_for_text(&mut workspace, "Budget result");
     key(&mut workspace, KeyCode::Char('e'));
-    prefix(&mut workspace, 'v');
-    click(&mut workspace, "Budget result");
+    prefix(&mut workspace, 'g');
+    key(&mut workspace, KeyCode::Enter);
     wait_for_page(&mut workspace, 2);
 
     let external = "A newer finding was added while the source was open.";
     fixture.write_notebook(external);
     key(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, external);
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "e  Edit");
     key(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "Agent evaluations / Papers");
     assert_eq!(
