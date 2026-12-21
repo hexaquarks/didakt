@@ -279,22 +279,13 @@ impl ProviderDialog {
                 ..body
             },
         );
+
         let below_input = Rect::new(
             body.x,
             body.y + body.height.min(1),
             body.width,
             body.height.saturating_sub(1),
         );
-        if self.provider == super::Provider::DeepSeek && self.message.is_empty() {
-            draw_text(
-                frame,
-                below_input,
-                "DeepSeek receives paper excerpts and chat",
-                theme::muted(),
-            );
-            return;
-        }
-
         draw_text(
             frame,
             below_input,
