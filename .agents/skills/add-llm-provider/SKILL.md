@@ -1,0 +1,69 @@
+---
+name: add-llm-provider
+description: Add or verify a local or hosted LLM provider for Didakt AI Chat. Use for provider discovery, authentication, routing, streamed paper answers, or provider-specific failure recovery.
+---
+
+# Add a Didakt AI Chat provider
+
+## Establish the contract
+
+Compare the provider's current API documentation with maintained clients such as Aider and OpenCode.
+Check the actual authentication, model discovery, streaming and structured output paths. Record which
+data leaves the device, which endpoint receives it, and what happens if the model disappears.
+
+Trace `src/assistant/provider_login.rs`, `provider_profile.rs`, `provider_settings.rs` and `provider_api.rs`
+before editing. Keep one owner for the registry, settings, picker and routing when providers land together.
+Agree on the exact shared base and isolate each adapter and its tests. Exercise existing Codex and Claude
+routes after adding a row. A positional navigation test can silently start selecting a different provider.
+
+Keep stable model IDs separate from display labels and transport selectors. Persist provider, model and
+credential source in preferences. Keep secrets out of preferences, URLs, captures, logs and error messages.
+Recheck the selected profile before each request, including pagination and inference. Follow the existing
+`send_request` admission pattern so a changed profile stops dispatch without holding a lock over network I/O.
+Fail visibly if the selected route fails. Never silently substitute a model, account or provider.
+
+## Apply the relevant provider lessons
+
+### Local Ollama
+
+- Follow `src/assistant/ollama.rs`. Skip cloud login and API keys. Use numeric loopback on port 11434
+  with proxies and redirects disabled. Check `/api/tags` and `/api/show` for installed completion models.
+  Reject cloud selectors, remote metadata and embedding-only models. A local endpoint can expose cloud aliases.
+- Repeat the capability and locality check immediately before sending paper text. An alias can change
+  after discovery. Force `:local` on show and chat requests and keep the suffix out of the picker and saved ID.
+  Test a missing model, a remote alias and a stopped service. Assert that rejected models receive no paper.
+- Parse NDJSON across arbitrary byte boundaries, including split UTF-8. Bound metadata and stream size.
+  Reject errors, truncation and missing completion. Cancel by dropping the request future.
+
+### Hosted Gemini
+
+- Follow `src/assistant/provider_api/gemini.rs`. Offer a new key, a saved Keychain key or
+  `GEMINI_API_KEY` inherited when Didakt starts. Send the key only in the sensitive `x-goog-api-key` header.
+- Bound pages and total bytes for `v1beta/models`. Follow `nextPageToken`, strip `models/`, and intersect
+  `generateContent` results with supported structured text models. Media generators can advertise the
+  same method. Revalidate the selected ID before dispatch.
+- Use `streamGenerateContent?alt=sse`, `systemInstruction`, the grounded user input with history and
+  `responseJsonSchema`. Ignore thought parts. Require a successful `STOP` before accepting the answer.
+  Test blocked output, quota, invalid key, access denial, unavailable model and network failure.
+  HTTP 400 can carry `API_KEY_INVALID`. Read machine reasons and discard raw diagnostics.
+
+## Verify with a synthetic paper
+
+1. Use a disposable library and explicit PDF path, a fake key for hosted mocks and loopback-only networking.
+   Check the mock port is free. On macOS the sandbox rule accepts `localhost:11434` while the adapter
+   connects to `127.0.0.1:11434`. Keep real profiles and credentials out of the fixture.
+2. Drive the app through `/login`, selection, a question with a known page answer, a follow-up, restart
+   and `/model`. Verify system instructions and user input arrive separately, history arrives once, and
+   streamed text reaches the UI. Validate the final answer with the shared schema, parser and supplied pages.
+3. Cancel mid-stream, check the socket closes and no turn is saved, then retry. Inject malformed output,
+   stale settings and provider failures. Check draft retention, recovery and absence of leaked secrets.
+   Inspect wide, compact and short terminals. Empty pickers should reserve no list rows. Align wrapped
+   errors with the heading, leave one gap and keep status separate.
+4. Report mock transport, real access and answer quality separately. Live tests require authorization for
+   the provider, data, credentials, downloads and any cost. A mock cannot establish free-tier availability.
+   If blocked, record the exact missing prerequisite.
+
+A local Llama 3.2 3B run produced zero correct cited answers across ten synthetic questions despite
+successful transport. A direct plain-text control answered correctly and a structured control returned
+empty passages. When this happens, compare the same excerpt and question with and without the schema,
+then inspect the actual app prompt and citations. Keep the cause open until isolated.
