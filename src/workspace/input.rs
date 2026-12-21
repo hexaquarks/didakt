@@ -6,7 +6,11 @@ use crossterm::event::{
 use ratatui::layout::{Position, Rect};
 use zeroize::Zeroize;
 
-use crate::{assistant::CitationKey, paper::Paper, scrollbar::is_wheel};
+use crate::{
+    assistant::{CitationKey, SelectionAction},
+    paper::Paper,
+    scrollbar::is_wheel,
+};
 
 use super::{
     Destination, Focus, Workspace,
@@ -474,6 +478,17 @@ impl Workspace {
         Confirmation::remove(paper, memberships)
     }
 
+    fn apply_chat_selection(&mut self, action: SelectionAction) -> bool {
+        match action {
+            SelectionAction::Pass => false,
+            SelectionAction::Handled => true,
+            SelectionAction::Copy(text) => {
+                self.graphics.get_mut().copy_chat_text(text);
+                true
+            }
+        }
+    }
+
     fn handle_right_pane_key(&mut self, key: KeyEvent) -> bool {
         if self.notes.visible {
             let mode = self.editor_input_mode();
@@ -481,6 +496,11 @@ impl Workspace {
             self.ensure_noted_paper();
             handled
         } else {
+            let action = self.assistant.chat_selection_key(key);
+            if self.apply_chat_selection(action) {
+                return true;
+            }
+
             match self.assistant.citation_key(key) {
                 CitationKey::Pass => self.handle_assistant_key(key),
                 CitationKey::Handled => true,
@@ -518,6 +538,7 @@ impl Workspace {
 
         if mode != self.paper_side_mode() {
             self.assistant.clear_citation_focus();
+            self.assistant.clear_chat_selection();
             self.notes.visible = mode == paper_side::PaperSideMode::Notes;
             self.attach_notes();
         }
@@ -685,6 +706,7 @@ impl Workspace {
         }
 
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            self.assistant.clear_chat_selection();
             self.sidebar.cancel_scroll_drag();
             self.dashboard.cancel_scroll_drag();
         }
@@ -816,6 +838,13 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Drag(MouseButton::Left) {
             self.assistant.clear_citation_focus();
         }
+        if self.paper_side_has_focus() && !self.notes.visible && self.screen.get() == screen {
+            let action = self.assistant.drag_chat_text(mouse.kind, point);
+            if self.apply_chat_selection(action) {
+                return true;
+            }
+        }
+
         if mouse.kind == MouseEventKind::Up(MouseButton::Left)
             && let Some(page) = self.assistant.release_citation(point)
             && self.screen.get() == screen
@@ -1246,6 +1275,7 @@ impl Workspace {
                 } else if self.active_document().is_some() {
                     let inner = view::chat_pane_content(self, area);
                     self.assistant.press_citation(point);
+                    self.assistant.press_chat_text(point);
                     self.assistant.place_draft_caret(inner, point);
                 }
             }

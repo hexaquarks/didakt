@@ -55,6 +55,7 @@ impl Workspace {
 
         if previous == Focus::Assistant {
             self.assistant.clear_citation_focus();
+            self.assistant.clear_chat_selection();
         }
 
         if focus == Focus::Navigation {

@@ -70,7 +70,7 @@ pub(super) struct Selection {
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     copy: Option<std::thread::JoinHandle<bool>>,
-    next_copy: Option<String>,
+    queued_copies: VecDeque<String>,
     visible_pages: VecDeque<(usize, Region)>,
     actions: VecDeque<SelectionAction>,
     follow_keyboard: bool,
@@ -294,7 +294,7 @@ impl Selection {
 
         if let Some(job) = self.copy.take_if(|job| job.is_finished()) {
             let copied = job.join().unwrap_or(false);
-            if let Some(text) = self.next_copy.take() {
+            if let Some(text) = self.queued_copies.pop_front() {
                 self.start_copy(text);
                 changed = true;
             } else if self.message == Some(COPYING) {
@@ -363,9 +363,13 @@ impl Selection {
         }
 
         self.message = Some(COPYING);
+        self.queue_copy(text);
+    }
+
+    fn queue_copy(&mut self, text: String) {
         if self.copy.is_some() {
             // A slow desktop helper must finish before the latest write starts.
-            self.next_copy = Some(text);
+            self.queued_copies.push_back(text);
         } else {
             self.start_copy(text);
         }
@@ -377,7 +381,7 @@ impl Selection {
             let _ = job.join();
         }
 
-        if let Some(text) = self.next_copy.take() {
+        for text in self.queued_copies.drain(..) {
             let _ = super::clipboard::write(&text);
         }
     }
@@ -562,9 +566,13 @@ impl PageGraphics {
     pub(crate) fn clear_selection(&mut self) {
         self.selection = Selection {
             copy: self.selection.copy.take(),
-            next_copy: self.selection.next_copy.take(),
+            queued_copies: std::mem::take(&mut self.selection.queued_copies),
             ..Selection::default()
         };
+    }
+
+    pub(crate) fn copy_chat_text(&mut self, text: String) {
+        self.selection.queue_copy(text);
     }
 
     pub(crate) fn copy_selection(&mut self) {
@@ -783,12 +791,12 @@ mod tests {
     fn changing_documents_preserves_the_clipboard_write_order() {
         let mut graphics = PageGraphics::default();
         graphics.selection.copy = Some(std::thread::spawn(|| true));
-        graphics.selection.next_copy = Some("second selection".to_string());
+        graphics.copy_chat_text("second selection".to_string());
 
         graphics.clear();
 
         assert_eq!(
-            graphics.selection.next_copy.as_deref(),
+            graphics.selection.queued_copies.front().map(String::as_str),
             Some("second selection")
         );
         assert!(graphics.selection.copy.unwrap().join().unwrap());
@@ -982,7 +990,20 @@ mod tests {
         graphics.extend_selection(KeyCode::Left, ReadingPosition::default());
         graphics.copy_selection();
         graphics.shutdown(&mut std::io::sink()).unwrap();
-        assert_eq!(fs::read_to_string(paste).unwrap(), "α");
+        assert_eq!(fs::read_to_string(&paste).unwrap(), "α");
+
+        // Record every write, including those queued before the worker polls.
+        fs::write(
+            &helper,
+            "#!/bin/sh\n/bin/cat >> \"$DIDAKT_TEST_CLIPBOARD_DIR/paste\"\n",
+        )
+        .unwrap();
+        let mut chat = PageGraphics::default();
+        for selection in ["one", "two", "three"] {
+            chat.copy_chat_text(selection.to_owned());
+        }
+        chat.shutdown(&mut std::io::sink()).unwrap();
+        assert_eq!(fs::read_to_string(paste).unwrap(), "αonetwothree");
     }
 
     #[cfg(unix)]

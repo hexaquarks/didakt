@@ -4,7 +4,7 @@ use ratatui::style::Modifier;
 const STRUCTURED_REPLY: &str = include_str!("../../../tests/fixtures/assistant/structured.md");
 
 fn answer_rows(reply: Reply<'_>, width: usize) -> Vec<Line<'static>> {
-    layout_reply(reply, width, &mut Vec::new())
+    layout_reply(reply, width, &mut Vec::new(), &mut SoftWraps::default())
 }
 
 fn contents(row: &Line<'_>) -> String {
@@ -441,7 +441,13 @@ fn a_partial_code_fence_header_survives_blank_lines() {
 
     for source in chunks {
         let mut rows = Vec::new();
-        append_reply_rows(&mut rows, &mut Vec::new(), Reply::Partial(source), 60);
+        append_reply_rows(
+            &mut rows,
+            &mut SoftWraps::default(),
+            &mut Vec::new(),
+            Reply::Partial(source),
+            60,
+        );
 
         assert!(rows.iter().any(|row| contents(row) == " • ```rust"));
     }
@@ -527,9 +533,14 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     let mut terminal = Terminal::new(TestBackend::new(inner.right(), inner.bottom())).unwrap();
     terminal
         .draw(|frame| {
-            layout
-                .draft
-                .draw(frame, layout.input, layout.padding, &conversation, true);
+            layout.draft.draw(
+                frame,
+                layout.input,
+                layout.padding,
+                &conversation,
+                true,
+                true,
+            );
         })
         .unwrap();
 
@@ -802,7 +813,7 @@ fn raw_or_spoofed_labels_never_create_chat_targets() {
 
         for reply in [Reply::Partial(source), Reply::Complete(&turn)] {
             let mut links = Vec::new();
-            let rows = layout_reply(reply, 40, &mut links);
+            let rows = layout_reply(reply, 40, &mut links, &mut SoftWraps::default());
             assert!(links.is_empty(), "{source}");
             assert!(
                 !rows.iter().any(|line| contents(line).contains("[p. 1]")),
