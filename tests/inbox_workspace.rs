@@ -514,6 +514,32 @@ fn a_one_row_inbox_keeps_the_selected_date_clickable() {
 }
 
 #[test]
+fn timeline_keeps_the_selected_paper_during_a_one_column_resize() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    seed(&library);
+
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+    open_inbox(&mut workspace);
+    let (normal_width, normal_height) = (80, 24);
+    wait(&mut workspace, |workspace| {
+        render(workspace, normal_width, normal_height).contains("▌│• Galaxies")
+    });
+
+    // The header and status leave a single feed row in this terminal.
+    let mut terminal = Terminal::new(TestBackend::new(1, 3)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert_eq!(terminal.backend().buffer()[(0, 1)].symbol(), "│");
+
+    // With a text column available beside the stripe, show the title instead of the rail.
+    let narrow = render(&workspace, 2, 12);
+    assert!(narrow.contains("▌G"), "{narrow}");
+
+    let restored = render(&workspace, normal_width, normal_height);
+    assert!(restored.contains("▌│• Galaxies"), "{restored}");
+}
+
+#[test]
 fn inbox_reveals_five_papers_then_loads_the_next_ten_in_place() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
