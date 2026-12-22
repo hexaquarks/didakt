@@ -35,6 +35,7 @@ mod worker;
 pub(crate) use annotations::Ink;
 use herdr::HerdrPlacement;
 use layout::{DocumentLayout, PageHit, PageKey, Viewport, Zoom};
+pub(crate) use picker::PaletteAction;
 pub(crate) use selection::PassageAction;
 use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough, UploadCheck};
 pub(crate) use terminal::{KITTY_PLACEHOLDER, sync_frame};
@@ -100,7 +101,7 @@ pub struct PageGraphics {
     painted_area: Rect,
     annotations: annotations::Annotations,
     pub(crate) ink: Ink,
-    pub(crate) palette: Option<Ink>,
+    pub(crate) palette: Option<PaletteAction>,
     pub(crate) palette_anchor: Option<Position>,
     pub(crate) palette_area: Rect,
     pending_drags: VecDeque<(selection::Selection, Option<Ink>)>,
@@ -952,7 +953,7 @@ impl PageGraphics {
         if let Some(focused) = self.palette {
             self.draw_palette(frame, focused);
         } else if !picker.is_empty() {
-            self.draw_picker(frame, picker, self.selection.picker_actions());
+            self.draw_picker(frame, picker, self.selection.picker_label);
         }
 
         if !self.occluded {

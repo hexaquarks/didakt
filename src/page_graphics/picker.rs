@@ -9,6 +9,31 @@ use ratatui::{
 use super::{GraphicsBackend, Ink, PageGraphics, PreparedPage};
 use crate::{action_picker, theme};
 
+const CLEAR_LABEL: &str = "Clear all…";
+const ACTION_ROWS: u16 = Ink::ALL.len() as u16 + 1;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PaletteAction {
+    Color(Ink),
+    Clear,
+}
+
+impl PaletteAction {
+    fn index(self) -> usize {
+        match self {
+            Self::Color(ink) => Ink::ALL.iter().position(|color| *color == ink).unwrap(),
+            Self::Clear => Ink::ALL.len(),
+        }
+    }
+
+    fn at(index: usize) -> Self {
+        Ink::ALL
+            .get(index)
+            .copied()
+            .map_or(Self::Clear, Self::Color)
+    }
+}
+
 pub(super) struct PickerImage {
     pub(super) page: PreparedPage,
     pub(super) area: Rect,
@@ -39,37 +64,70 @@ impl PageGraphics {
 
         // Use the spacer below the toolbar before covering any page text.
         let y = anchor.y.min(area.y);
-        let height = (Ink::ALL.len() as u16).min(area.bottom() - y);
+        let height = (ACTION_ROWS + 1).min(area.bottom() - y);
         Rect::new(x, y, width, height)
     }
 
-    // In short readers scroll enough to keep the focused color visible.
-    fn palette_rows(&self, focused: Ink) -> impl Iterator<Item = (Rect, Ink)> {
-        let index = Ink::ALL.iter().position(|ink| *ink == focused).unwrap();
-        let first = (index + 1).saturating_sub(usize::from(self.palette_area.height));
-        self.palette_area
-            .rows()
-            .zip(Ink::ALL.into_iter().skip(first))
+    pub(crate) fn can_clear_highlights(&self) -> bool {
+        self.highlight_count() > 0 && !self.highlight_pending()
     }
 
-    pub(crate) fn palette_color_at(&self, point: Position) -> Option<Ink> {
+    pub(crate) fn move_palette(&mut self, focused: PaletteAction, forward: bool) {
+        let count = Ink::ALL.len() + usize::from(self.can_clear_highlights());
+        let step = if forward { 1 } else { count - 1 };
+        self.palette = Some(PaletteAction::at((focused.index() + step) % count));
+    }
+
+    // Short readers give up the divider first, then scroll with keyboard focus.
+    fn palette_rows(
+        &self,
+        focused: PaletteAction,
+    ) -> impl Iterator<Item = (Rect, Option<PaletteAction>)> {
+        let height = usize::from(self.palette_area.height);
+        let first = (focused.index() + 1).saturating_sub(height);
+        let divider = self.palette_area.height > ACTION_ROWS;
+        let colors = Ink::ALL
+            .into_iter()
+            .map(|ink| Some(PaletteAction::Color(ink)));
+        let rows = colors
+            .chain(divider.then_some(None))
+            .chain([Some(PaletteAction::Clear)]);
+
+        self.palette_area.rows().zip(rows.skip(first))
+    }
+
+    pub(crate) fn palette_action_at(&self, point: Position) -> Option<PaletteAction> {
         self.palette_rows(self.palette?)
-            .find_map(|(row, ink)| row.contains(point).then_some(ink))
+            .find_map(|(row, action)| row.contains(point).then_some(action).flatten())
     }
 
-    pub(super) fn draw_palette(&self, frame: &mut Frame, focused: Ink) {
+    pub(super) fn draw_palette(&self, frame: &mut Frame, focused: PaletteAction) {
         frame.render_widget(Clear, self.palette_area);
-        for (row, ink) in self.palette_rows(focused) {
-            let [red, green, blue] = ink.rgb();
-            let check = if ink == self.ink { "✓" } else { " " };
-            let background = if ink == focused {
+        for (row, action) in self.palette_rows(focused) {
+            let background = if action == Some(focused) {
                 theme::SELECTION
             } else {
                 theme::HOVER_ROW
             };
 
-            let mut line = Line::from(" ■ ".fg(Color::Rgb(red, green, blue)));
-            line.push_span(format!("{:<8}{check}  ", ink.name()).fg(theme::TEXT));
+            let line = match action {
+                Some(PaletteAction::Color(ink)) => {
+                    let [red, green, blue] = ink.rgb();
+                    let check = if ink == self.ink { "✓" } else { " " };
+                    let mut line = Line::from(" ■ ".fg(Color::Rgb(red, green, blue)));
+                    line.push_span(format!("{:<8}{check}", ink.name()).fg(theme::TEXT));
+                    line
+                }
+                Some(PaletteAction::Clear) => {
+                    let color = if self.can_clear_highlights() {
+                        theme::TEXT
+                    } else {
+                        theme::MUTED
+                    };
+                    Line::from(format!(" {CLEAR_LABEL}")).fg(color)
+                }
+                None => Line::from("─".repeat(usize::from(row.width))).fg(theme::MUTED),
+            };
             frame.render_widget(line.bg(background), row);
         }
     }
@@ -114,6 +172,26 @@ impl PageGraphics {
         }
 
         let active = point.and_then(|point| self.picker_row_at(point));
+        self.set_picker_row(active)
+    }
+
+    pub(crate) fn picker_open(&self) -> bool {
+        !self.selection.picker.is_empty()
+    }
+
+    pub(crate) fn move_picker(&mut self, forward: bool) {
+        let count = self.selection.picker_label.lines().count();
+        let row = match (self.selection.active_row, forward) {
+            (Some(index), true) => (index + 1) % count,
+            (Some(index), false) => (index + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count - 1,
+        };
+        self.set_picker_row(Some(row));
+    }
+
+    fn set_picker_row(&mut self, active: Option<usize>) -> bool {
+        let area = self.selection.picker;
         if active == self.selection.active_row {
             return false;
         }

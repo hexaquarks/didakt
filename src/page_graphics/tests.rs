@@ -709,6 +709,7 @@ fn pdf_quote_herdr_restores_the_page_after_dismissing_the_picker() {
         Position::new(5, 2),
         super::selection::PASSAGE_ACTIONS,
     );
+    graphics.selection.picker_label = super::selection::PASSAGE_ACTIONS;
     graphics.selection.picker = picker;
     wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
 
