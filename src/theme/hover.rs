@@ -13,7 +13,7 @@ use super::{
 
 const HOVER_DIALOG_ROW: Color = Color::Rgb(37, 39, 52);
 const HOVER_KEYCAP: Color = Color::Rgb(53, 57, 66);
-const HOVER_BUTTON: Color = Color::Rgb(44, 46, 52);
+pub(crate) const HOVER_BUTTON: Color = Color::Rgb(44, 46, 52);
 const HOVER_TEXT: Color = Color::Rgb(248, 249, 255);
 const HOVER_ACCENT: Color = Color::Rgb(172, 222, 255);
 const HOVER_PRIMARY: Color = Color::Rgb(183, 235, 139);
