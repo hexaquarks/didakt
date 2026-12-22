@@ -89,6 +89,17 @@ impl Annotations {
         lines
     }
 
+    fn removal_target(&self, selected: &Passage) -> Option<&Highlight> {
+        if let Some(exact) = self.marks.iter().find(|mark| mark.pages == *selected) {
+            return Some(exact);
+        }
+
+        self.marks
+            .iter()
+            .rev()
+            .find(|mark| overlaps(selected, &mark.pages))
+    }
+
     pub(super) fn update(&mut self, pages: Passage, color: Option<Ink>) -> io::Result<bool> {
         let Some((library, id)) = &self.store else {
             return Err(io::Error::other("No library"));
@@ -107,12 +118,7 @@ impl Annotations {
         } else {
             // Only remove a mark the reader saw. A newer overlapping mark
             // may have been written by another session since we opened.
-            let Some(target) = self
-                .marks
-                .iter()
-                .rev()
-                .find(|mark| overlaps(&pages, &mark.pages))
-            else {
+            let Some(target) = self.removal_target(&pages) else {
                 return Ok(false);
             };
 
@@ -183,9 +189,21 @@ fn overlaps(selected: &Passage, saved: &Passage) -> bool {
         saved.get(page).is_some_and(|regions| {
             lines
                 .iter()
-                .any(|line| regions.iter().any(|region| line.intersects(*region)))
+                .any(|line| regions.iter().any(|region| shares_text(line, region)))
         })
     })
+}
+
+fn shares_text(line: &Region, other: &Region) -> bool {
+    if !line.intersects(*other) {
+        return false;
+    }
+
+    // MuPDF font boxes can extend into adjacent lines. Require the overlap
+    // to reach the middle of the shorter box, allowing mixed font sizes.
+    let overlap = line.bottom.min(other.bottom) - line.top.max(other.top);
+    let shorter = (line.bottom - line.top).min(other.bottom - other.top);
+    overlap >= shorter / 2.0
 }
 
 #[cfg(test)]
@@ -232,6 +250,48 @@ mod tests {
 
         let other = PaperId::new(id.work_id(), NonZeroU32::new(2).unwrap());
         assert!(Annotations::open(directory.path(), &other).marks.is_empty());
+    }
+
+    #[test]
+    fn highlight_removal_ignores_adjacent_font_margins() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2401.12345", NonZeroU32::MIN);
+        let mut session = Annotations::open(directory.path(), &id);
+
+        let title = passage(1);
+        let caption = Region {
+            top: 0.39,
+            bottom: 0.49,
+            ..title[&1][0]
+        };
+        let below = BTreeMap::from([(1, vec![caption])]);
+        session.update(title.clone(), Some(Ink::Yellow)).unwrap();
+        session.update(below, Some(Ink::Green)).unwrap();
+
+        assert!(session.update(title.clone(), None).unwrap());
+        let mut reopened = Annotations::open(directory.path(), &id);
+        assert_eq!(reopened.lines(1), vec![(caption, Ink::Green)]);
+
+        assert!(!reopened.update(title, None).unwrap());
+        assert_eq!(reopened.lines(1), vec![(caption, Ink::Green)]);
+    }
+
+    #[test]
+    fn highlight_removal_prefers_an_exact_match_before_partial_overlap() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2401.12345", NonZeroU32::MIN);
+        let mut session = Annotations::open(directory.path(), &id);
+
+        let mut shorter = passage(1);
+        shorter.get_mut(&1).unwrap()[0].right = 0.3;
+        session.update(passage(1), Some(Ink::Yellow)).unwrap();
+        session.update(shorter.clone(), Some(Ink::Pink)).unwrap();
+
+        assert!(session.update(passage(1), None).unwrap());
+        assert_eq!(session.lines(1), vec![(shorter[&1][0], Ink::Pink)]);
+
+        assert!(session.update(passage(1), None).unwrap());
+        assert!(session.lines(1).is_empty());
     }
 
     #[test]
