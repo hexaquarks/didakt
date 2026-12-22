@@ -876,6 +876,70 @@ fn pdf_toolbar_keyboard_activation_and_search_return_to_the_document() {
 }
 
 #[test]
+fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
+    const FIT_BUTTON_WIDTH: u16 = 7;
+    const INFO_BUTTON_WIDTH: u16 = 3;
+
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let reader = workspace.reader.as_ref().unwrap();
+
+    let fit_controls = if super::terminal_icons::ascii_fit_width() {
+        "w |<->|  0 |⤢| "
+    } else {
+        " w |⟷|   0 |⤢| "
+    };
+
+    for width in [80, 121, 180] {
+        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+        let rendered = terminal
+            .draw(|frame| {
+                reader.draw(
+                    frame,
+                    frame.area(),
+                    super::reader::ReaderPresentation {
+                        focused: true,
+                        pages_visible: true,
+                        stacked_above_chat: false,
+                    },
+                    &workspace.dashboard,
+                    &mut workspace.graphics.borrow_mut(),
+                    &workspace.pdf_loading,
+                );
+            })
+            .unwrap();
+
+        let info = rendered
+            .area
+            .positions()
+            .find(|&point| reader.toolbar_key(point) == Some(KeyCode::Char('i')))
+            .unwrap();
+        let row = info.y;
+        let margin = crate::theme::PANEL_PADDING;
+        assert_eq!(rendered.buffer[(margin + 1, row)].symbol(), "←");
+        assert_eq!(width - info.x - INFO_BUTTON_WIDTH, margin);
+
+        let line: String = (0..width)
+            .map(|x| rendered.buffer[(x, row)].symbol())
+            .collect();
+        let (prefix, _) = line.split_once(fit_controls).unwrap();
+        let start = prefix.chars().count() as u16;
+
+        for (offset, key) in [(0, 'w'), (FIT_BUTTON_WIDTH + 1, '0')] {
+            let left = start + offset;
+            let end = left + FIT_BUTTON_WIDTH;
+            for x in left..end {
+                assert_eq!(
+                    reader.toolbar_key(Position::new(x, row)),
+                    Some(KeyCode::Char(key))
+                );
+            }
+            assert_eq!(reader.toolbar_key(Position::new(end, row)), None);
+        }
+    }
+}
+
+#[test]
 fn pdf_toolbar_returns_arrows_to_the_document_when_resize_hides_fit() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);
