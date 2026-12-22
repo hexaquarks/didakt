@@ -1090,7 +1090,7 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
 
     if graphics.palette.is_some() {
         pdf_actions(footer, queued, "Cancel");
-    } else if selection.is_some_and(|(_, active)| active) {
+    } else if selection.is_some_and(|(_, active)| active) || graphics.has_unsaved_highlights() {
         selection_controls(footer, queued, graphics.show_copy_confirmation());
     } else if searching || selection.is_some() {
         pdf_actions(footer, queued, "Clear");

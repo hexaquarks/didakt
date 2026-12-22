@@ -1260,7 +1260,9 @@ impl Workspace {
                     .and_then(|reader| reader.palette_anchor());
                 graphics.palette = Some(graphics.ink);
             }
-            KeyCode::Char('h') if selected => graphics.change_highlight(Some(graphics.ink)),
+            KeyCode::Char('h') if selected || graphics.has_unsaved_highlights() => {
+                graphics.change_highlight(Some(graphics.ink));
+            }
             KeyCode::Char('u') if selected => graphics.change_highlight(None),
             _ => return false,
         }

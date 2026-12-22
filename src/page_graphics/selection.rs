@@ -811,6 +811,10 @@ impl PageGraphics {
             .any(|action| matches!(action, SelectionAction::Highlight(_)))
     }
 
+    pub(crate) fn has_unsaved_highlights(&self) -> bool {
+        !self.selection.unsaved_drags.is_empty()
+    }
+
     pub(crate) fn change_highlight(&mut self, color: Option<super::Ink>) {
         self.selection
             .actions
@@ -883,12 +887,17 @@ impl PageGraphics {
     }
 
     fn save_highlight(&mut self, color: Option<super::Ink>) {
-        if !self.selection.has_selected_text() {
+        // A click may have cleared the visible range before a queued write failed.
+        let retrying = self.has_unsaved_highlights();
+        if let Err(error) = self.flush_released_drags() {
+            self.report_highlight_error(error.kind());
             return;
         }
 
-        if let Err(error) = self.flush_released_drags() {
-            self.report_highlight_error(error.kind());
+        if !self.selection.has_selected_text() {
+            if retrying {
+                self.selection.message = None;
+            }
             return;
         }
 
@@ -1373,6 +1382,48 @@ mod tests {
 
         graphics.open_highlights(Some(directory.path()), &id);
         assert!(graphics.annotations.lines(1).is_empty());
+    }
+
+    #[test]
+    fn retry_after_a_click_saves_the_original_highlight_without_a_selection() {
+        use crate::{page_graphics::Ink, paper::PaperId};
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let position = ReadingPosition::default();
+        let mut graphics = keyboard_reader(1, position);
+        graphics.path = Some("tests/fixtures/pixel-smoke.pdf".into());
+        graphics.open_highlights(Some(directory.path()), &id);
+
+        let library = crate::library::Library::new(directory.path().to_owned());
+        let lock = library.try_lock_writes().unwrap();
+        graphics.extend_selection(KeyCode::Right, position);
+        graphics.extend_selection(KeyCode::Right, position);
+        graphics.change_highlight(Some(Ink::Green));
+
+        let point = Position::new(2, 1);
+        graphics.begin_drag(point);
+        assert!(graphics.release_drag(point));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while graphics.highlight_pending() {
+            assert!(Instant::now() < deadline);
+            graphics.poll();
+            std::thread::yield_now();
+        }
+
+        assert_eq!(graphics.selection_status(), Some(("Library busy", false)));
+        assert!(graphics.has_unsaved_highlights());
+        let original = graphics.selection.unsaved_drags[0].0[&1][0];
+
+        drop(lock);
+        graphics.change_highlight(Some(Ink::Yellow));
+        assert_eq!(graphics.selection_status(), None);
+        assert!(!graphics.has_unsaved_highlights());
+
+        graphics.open_highlights(Some(directory.path()), &id);
+        assert_eq!(graphics.annotations.lines(1), [(original, Ink::Green)]);
     }
 
     #[test]
