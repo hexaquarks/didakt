@@ -1,5 +1,5 @@
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::Mode;
@@ -32,7 +32,13 @@ impl Sandbox {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().canonicalize().unwrap().join("home");
-        fs::create_dir(&home).unwrap();
+
+        // A group-writable umask must not turn the success fixture into an unsafe home.
+        fs::DirBuilder::new()
+            .mode(Mode::RWXU.bits() as _)
+            .create(&home)
+            .unwrap();
+        assert_eq!(mode(&home), Mode::RWXU);
 
         Self {
             profile: root.path().join("library/assistant/provider.json"),
@@ -349,4 +355,44 @@ fn a_stale_consent_cannot_overwrite_another_windows_key() {
     press(&mut second, KeyCode::Enter, None);
     wait_screen(&mut second, "changed in another window");
     assert_eq!(sandbox.key(), saved);
+}
+
+#[test]
+fn group_writable_home_blocks_even_an_explicit_save() {
+    let sandbox = Sandbox::new();
+    let unsafe_mode = Mode::RWXU | Mode::WGRP;
+    fs::set_permissions(
+        &sandbox.home,
+        fs::Permissions::from_mode(unsafe_mode.bits() as _),
+    )
+    .unwrap();
+
+    let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    wait_screen(&mut app, "› Cancel");
+    press(&mut app, KeyCode::Down, None);
+    press(&mut app, KeyCode::Enter, None);
+    wait_screen(&mut app, "ownership");
+    assert!(!sandbox.keys().exists());
+    assert!(!sandbox.profile.exists());
+}
+
+#[test]
+fn copying_preferences_to_another_library_does_not_grant_key_access() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+
+    let mut other = Sandbox::new();
+    other.home = sandbox.home.clone();
+    fs::create_dir_all(other.profile.parent().unwrap()).unwrap();
+    fs::copy(&sandbox.profile, &other.profile).unwrap();
+
+    let mut reopened = other.app(&endpoint);
+    submit(&mut reopened, "/model", None);
+    wait_screen(&mut reopened, "ownership");
+    assert!(sandbox.key().is_file());
 }
