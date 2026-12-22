@@ -6,7 +6,10 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use super::{super::text::truncate, Reader};
+use super::{
+    super::{terminal_icons, text::truncate},
+    Reader,
+};
 use crate::{page_graphics::PageGraphics, theme};
 
 pub(in crate::workspace) enum ToolbarInput {
@@ -51,6 +54,17 @@ type Group = Vec<Item>;
 
 fn content_width(groups: &[Group]) -> usize {
     groups.iter().flatten().map(|item| item.line.width()).sum()
+}
+
+fn fit_width_button(ascii: bool) -> Item {
+    if !ascii {
+        return Item::button(KeyCode::Char('w'), "w", "|⟷| ", true);
+    }
+
+    // Spend the two outer padding cells on the longer arrow, keeping the same hit area.
+    let mut button = Item::button(KeyCode::Char('w'), "w", "|<->|", true);
+    button.line.spans[0].content = "w ".into();
+    button
 }
 
 fn highlight_controls(graphics: &PageGraphics) -> Group {
@@ -144,7 +158,7 @@ impl Reader {
             return;
         }
 
-        let icon = if super::super::terminal_icons::ghostty_icons_available() {
+        let icon = if terminal_icons::ghostty_icons_available() {
             ""
         } else {
             "ⓘ"
@@ -165,9 +179,20 @@ impl Reader {
         };
 
         let spare = available.saturating_sub(content_width(&groups));
-        let gap = spare / groups.len();
-        let mut x = area.x + ((spare - gap * (groups.len() - 1)) / 2) as u16;
-        'controls: for group in groups {
+        let (margin, spacing) = if show_info {
+            // Reserve one gap per group, including the gap before Info.
+            let margin = theme::PANEL_PADDING.min((spare.saturating_sub(groups.len()) / 2) as u16);
+            (margin, spare - 2 * usize::from(margin))
+        } else {
+            let gap = spare / groups.len();
+            let margin = (spare - gap * (groups.len() - 1)) / 2;
+            (margin as u16, spare)
+        };
+
+        let gap = spacing / groups.len();
+        let extra_cells = spacing % groups.len();
+        let mut x = area.x + margin;
+        'controls: for (index, group) in groups.into_iter().enumerate() {
             for item in group {
                 // A clipped keycap can leave only its blank padding as a focus target.
                 let width = item.line.width();
@@ -180,11 +205,12 @@ impl Reader {
                 self.draw_item(frame, rect, item, previous_focus);
                 x += width;
             }
-            x = x.saturating_add(gap as u16);
+            let extra = u16::from(show_info && index < extra_cells);
+            x = x.saturating_add(gap as u16 + extra);
         }
 
         if show_info {
-            let rect = Rect::new(controls_end, area.y, info_width, 1);
+            let rect = Rect::new(controls_end - margin, area.y, info_width, 1);
             self.draw_item(frame, rect, info, previous_focus);
         }
     }
@@ -281,12 +307,15 @@ impl Reader {
         ];
 
         let mut groups = vec![navigation(" / "), zoom_controls];
-        let fit = vec![
-            Item::button(KeyCode::Char('w'), "w", "Fit width", true),
-            Item::button(KeyCode::Char('0'), "0", "Fit page", true),
-        ];
+
+        // Keep the space between the two hover targets outside both buttons.
         let fit_index = groups.len();
-        groups.push(fit);
+        groups.push(vec![
+            fit_width_button(terminal_icons::ascii_fit_width()),
+            Item::value(Line::raw(" ")),
+            Item::button(KeyCode::Char('0'), "0", "|⤢| ", true),
+        ]);
+        groups.push(highlight_controls(graphics));
 
         if !pages_visible {
             let can_toggle = self.pages.borrow().can_toggle();
@@ -305,15 +334,6 @@ impl Reader {
             groups.remove(fit_index);
             groups[0] = navigation("/");
             groups.push(vec![Item::button(KeyCode::Char('?'), "?", "", true)]);
-        }
-
-        let highlight_index = if compact { fit_index } else { fit_index + 1 };
-        groups.insert(highlight_index, highlight_controls(graphics));
-
-        if !compact && content_width(&groups) + groups.len() > available {
-            for button in &mut groups[fit_index] {
-                button.line.spans.truncate(1);
-            }
         }
 
         if content_width(&groups) + groups.len() > available {
@@ -380,6 +400,17 @@ fn search_groups(query: &str, status: String, available: usize) -> Vec<Group> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pdf_toolbar_fit_width_keeps_the_same_target_in_kitty() {
+        let unicode = fit_width_button(false);
+        let ascii = fit_width_button(true);
+
+        assert_eq!(unicode.line.to_string(), " w |⟷| ");
+        assert_eq!(ascii.line.to_string(), "w |<->|");
+        assert_eq!(ascii.line.width(), unicode.line.width());
+        assert_eq!(ascii.action, unicode.action);
+    }
 
     #[test]
     fn narrow_find_preserves_search_feedback_before_controls() {
