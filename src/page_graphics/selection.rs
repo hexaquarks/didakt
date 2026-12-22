@@ -811,6 +811,10 @@ impl PageGraphics {
             .any(|action| matches!(action, SelectionAction::Highlight(_)))
     }
 
+    pub(crate) fn highlight_needs_attention(&self) -> bool {
+        self.has_unsaved_highlights() || self.selection.message.is_some()
+    }
+
     pub(crate) fn has_unsaved_highlights(&self) -> bool {
         !self.selection.unsaved_drags.is_empty()
     }

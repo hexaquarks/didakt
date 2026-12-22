@@ -619,6 +619,28 @@ fn failed_highlight_during_find_keeps_the_original_selection_for_retry() {
 }
 
 #[test]
+fn pending_highlight_quits_after_saving_despite_a_new_selection() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let character = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(character);
+    press(&mut workspace, KeyCode::Char('h'));
+
+    let line = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(line);
+    press(&mut workspace, KeyCode::Char('q'));
+    assert!(!workspace.quit_confirmed());
+
+    wait_for_pdf(&mut workspace);
+    workspace.poll();
+    let directory = profile.path().join("library/highlights");
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 1);
+    assert!(workspace.quit_confirmed());
+}
+
+#[test]
 fn pending_highlight_survives_immediate_close_and_quit() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (profile, mut workspace, _) = open_reader_fixture(pdf);

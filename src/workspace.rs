@@ -589,8 +589,8 @@ impl Workspace {
             return;
         }
 
-        // A successful highlight clears the selection. Keep failures visible for retry.
-        if pending.wait_for_highlight && graphics.selection_status().is_some() {
+        // A new range may already be selected when the previous highlight finishes.
+        if pending.wait_for_highlight && graphics.highlight_needs_attention() {
             self.pending_quit = None;
             return;
         }
