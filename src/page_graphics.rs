@@ -813,7 +813,7 @@ impl PageGraphics {
             return;
         }
 
-        let Some(key) = self.layout.as_ref().and_then(|layout| layout.key(neighbor)) else {
+        let Some(key) = self.neighbor_key(neighbor) else {
             return;
         };
 
@@ -1001,6 +1001,12 @@ impl PageGraphics {
         self.layout = Some(layout);
     }
 
+    fn neighbor_key(&self, page: usize) -> Option<PageKey> {
+        let mut key = self.layout.as_ref()?.key(page)?;
+        key.annotations = self.annotations.revision(page);
+        Some(key)
+    }
+
     fn candidate_pages(&mut self, desired: &Viewport) -> Vec<PageKey> {
         // A fast swipe can return to the displayed frame without ever painting
         // the far page. Remember the last motion across worker completion redraws.
@@ -1013,19 +1019,18 @@ impl PageGraphics {
             self.last_requested = desired.position;
         }
 
-        let layout = self.layout.as_ref().expect("layout for the visible pane");
         let mut keys: Vec<_> = desired.slices.iter().map(|slice| slice.key).collect();
-        let previous = layout.key(desired.position.page - 1);
-        let next = keys.last().and_then(|last| layout.key(last.page + 1));
+        let previous = self.neighbor_key(desired.position.page - 1);
+        let next = keys
+            .last()
+            .and_then(|last| self.neighbor_key(last.page + 1));
         let neighbors = if self.prefetch_previous {
             [previous, next]
         } else {
             [next, previous]
         };
-        for mut neighbor in neighbors.into_iter().flatten() {
-            neighbor.annotations = self.annotations.revision(neighbor.page);
-            keys.push(neighbor);
-        }
+
+        keys.extend(neighbors.into_iter().flatten());
 
         keys
     }

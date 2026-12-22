@@ -550,10 +550,24 @@ fn fallback_draws_both_image_only_pages_in_one_frame() {
     assert!(green > red && green > blue, "Wrong lower page color");
 }
 
-#[test]
-fn citation_pixels_ignore_the_previous_readers_highlights() {
+fn save_test_highlight(graphics: &mut PageGraphics, page: usize) {
     use crate::pdf::search::Region;
 
+    let line = Region {
+        left: 0.1,
+        top: 0.2,
+        right: 0.9,
+        bottom: 0.4,
+    };
+    let passage = std::collections::BTreeMap::from([(page, vec![line])]);
+    graphics
+        .annotations
+        .update(passage, Some(super::Ink::Green))
+        .unwrap();
+}
+
+#[test]
+fn citation_pixels_ignore_the_previous_readers_highlights() {
     let pdf = load_fixture();
     let render = |mut graphics: PageGraphics| {
         let mut terminal = Terminal::new(TestBackend::new(20, 40)).unwrap();
@@ -575,17 +589,7 @@ fn citation_pixels_ignore_the_previous_readers_highlights() {
     let mut graphics = PageGraphics::default();
     graphics.open_highlights(Some(directory.path()), &id);
 
-    let line = Region {
-        left: 0.1,
-        top: 0.2,
-        right: 0.9,
-        bottom: 0.4,
-    };
-    let passage = std::collections::BTreeMap::from([(1, vec![line])]);
-    graphics
-        .annotations
-        .update(passage, Some(super::Ink::Green))
-        .unwrap();
+    save_test_highlight(&mut graphics, 1);
     graphics.clear();
 
     let clean = render(PageGraphics::default());
@@ -1026,19 +1030,30 @@ fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
     backend.tmux = true;
     backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
 
+    let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    graphics.open_highlights(Some(directory.path()), &id);
+    save_test_highlight(&mut graphics, 2);
+
     let home = ReadingPosition::default();
     settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
 
     let layout = graphics.layout.as_ref().unwrap();
-    let neighbor = layout.key(2).unwrap();
+    let mut neighbor = layout.key(2).unwrap();
+    neighbor.annotations = graphics.annotations.revision(2);
+    assert!(neighbor.annotations.is_some());
+
     let approaching = layout.viewport(ReadingPosition {
         pdf_scroll_row: 4,
         ..home
     });
-    let crossing = layout.viewport(ReadingPosition {
+    let mut crossing = layout.viewport(ReadingPosition {
         pdf_scroll_row: 11,
         ..home
     });
+
+    let second_page = crossing.slices.last_mut().unwrap();
+    second_page.key = neighbor;
+    second_page.prepared_key = neighbor;
 
     graphics.stage_approaching_page(&approaching);
     let upload = graphics.staged_upload.as_ref().unwrap();
