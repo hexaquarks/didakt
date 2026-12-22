@@ -222,12 +222,25 @@ pub(super) fn record_revisions(
     pending: &Profile,
 ) -> Result<(), AssistantError> {
     for profile in previous.into_iter().chain([pending]) {
-        if profile.key_source == KeySource::PrivateFile {
-            profile
-                .stage(path)?
-                .persist_noclobber(record_path(path, profile)?)
-                .map_err(|_| AssistantError::ProviderPreferences)?;
+        if profile.key_source != KeySource::PrivateFile {
+            continue;
         }
+
+        let record = record_path(path, profile)?;
+
+        // Cleanup already validated the active record under the library lock.
+        if Some(profile) == previous
+            && record
+                .try_exists()
+                .map_err(|_| AssistantError::ProviderPreferences)?
+        {
+            continue;
+        }
+
+        profile
+            .stage(path)?
+            .persist_noclobber(record)
+            .map_err(|_| AssistantError::ProviderPreferences)?;
     }
 
     Ok(())
@@ -286,10 +299,16 @@ pub(super) fn finish_cleanup(
     };
 
     for (record, candidate) in records {
-        let is_retired = active.provider != candidate.provider
-            || active.credential_revision != candidate.credential_revision;
-        if is_retired
-            && supports_private_files
+        // Keep the active reference so logout can retire the key even if
+        // provider.json later becomes unreadable. The record contains no secret.
+        if active.key_source == KeySource::PrivateFile
+            && active.provider == candidate.provider
+            && active.credential_revision == candidate.credential_revision
+        {
+            continue;
+        }
+
+        if supports_private_files
             && let Some(retired) = PrivateKey::open_if_present(home, Some(path), &candidate, false)?
         {
             retired.remove_if_present()?;
@@ -408,8 +427,11 @@ mod tests {
                 assert_eq!(new.path.exists(), committed == &replacement);
             }
             assert!(unrelated.read().is_ok());
-            assert!(!record_path(&path, &previous).unwrap().exists());
-            assert!(!record_path(&path, &replacement).unwrap().exists());
+
+            for candidate in [&previous, &replacement] {
+                let record = record_path(&path, candidate).unwrap();
+                assert_eq!(record.exists(), candidate == committed);
+            }
 
             if !logout {
                 let active = PrivateKey::open(Some(&home), Some(&path), &reopened, false).unwrap();

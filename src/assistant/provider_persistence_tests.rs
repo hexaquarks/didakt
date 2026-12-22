@@ -59,15 +59,24 @@ impl Sandbox {
     }
 
     fn assert_cleanup_finished(&self) {
+        let profile = Profile::load(&self.profile).unwrap();
+        let mut expected =
+            (profile.key_source == KeySource::PrivateFile).then(|| self.private_record());
+
         let directory = self.profile.parent().unwrap();
         for entry in directory.read_dir().unwrap() {
-            let name = entry.unwrap().file_name();
+            let entry = entry.unwrap();
+            let name = entry.file_name();
             assert_ne!(name, "provider-key-update");
-            assert!(!name.to_string_lossy().starts_with("provider-private-"));
+            if name.to_string_lossy().starts_with("provider-private-") {
+                assert_eq!(expected.take(), Some(entry.path()));
+            }
         }
+
+        assert!(expected.is_none());
     }
 
-    fn record_private_revision(&self) -> PathBuf {
+    fn private_record(&self) -> PathBuf {
         let revision = Profile::load(&self.profile)
             .unwrap()
             .credential_revision
@@ -75,7 +84,7 @@ impl Sandbox {
         let record = self
             .profile
             .with_file_name(format!("provider-private-{revision}"));
-        fs::copy(&self.profile, &record).unwrap();
+        assert!(record.is_file());
         record
     }
 
@@ -520,7 +529,7 @@ fn reconnect_after_interrupted_logout_retires_only_the_disconnected_key() {
     drop(app);
 
     // Interrupt logout after committing disconnection but before deleting the file.
-    let cleanup = sandbox.record_private_revision();
+    let cleanup = sandbox.private_record();
     let disconnected = Profile::new(Provider::Disconnected, "");
     disconnected
         .stage(&sandbox.profile)
@@ -655,7 +664,7 @@ fn interrupted_private_repair_can_resume_with_corrupt_preferences() {
         drop(app);
 
         // A pending revision can outlive a crash on either side of the key write.
-        let record = sandbox.record_private_revision();
+        let record = sandbox.private_record();
         let pending = sandbox.key();
         if !wrote_key {
             fs::remove_file(&pending).unwrap();
@@ -678,6 +687,15 @@ fn interrupted_private_repair_can_resume_with_corrupt_preferences() {
 
 #[test]
 fn logout_finishes_interrupted_private_repair_after_disconnection() {
+    check_logout_with_corrupt_preferences(true);
+}
+
+#[test]
+fn logout_retires_a_completed_private_save_after_preferences_are_corrupted() {
+    check_logout_with_corrupt_preferences(false);
+}
+
+fn check_logout_with_corrupt_preferences(interrupted: bool) {
     let sandbox = Sandbox::new();
     let mut other = Sandbox::new();
     other.home = sandbox.home.clone();
@@ -692,9 +710,12 @@ fn logout_finishes_interrupted_private_repair_after_disconnection() {
     drop(app);
 
     let pending = sandbox.key();
-    sandbox.record_private_revision();
+
+    if interrupted {
+        sandbox.private_record();
+        fs::write(sandbox.profile.with_file_name("provider-key-update"), b"").unwrap();
+    }
     fs::write(&sandbox.profile, b"{").unwrap();
-    fs::write(sandbox.profile.with_file_name("provider-key-update"), b"").unwrap();
 
     let mut independent = other.app(&endpoint);
     choose(&mut independent, 4, "DeepSeek Flash", "other-library");
