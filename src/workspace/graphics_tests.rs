@@ -550,6 +550,9 @@ fn successive_keyboard_highlights_match_with_or_without_a_pause() {
         let character = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
         let _ = workspace.handle_key(character);
         press(&mut workspace, KeyCode::Char('h'));
+
+        // A repeated shortcut belongs to this range, even during extraction.
+        press(&mut workspace, KeyCode::Char('h'));
         if pause {
             wait_for_pdf(&mut workspace);
         }

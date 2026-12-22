@@ -591,9 +591,10 @@ impl PageGraphics {
             return;
         }
 
-        // tmux can queue auto-copy ahead of the highlight while text is loading.
+        // Keep earlier actions such as tmux auto-copy. Highlight consumes this
+        // range, so later shortcuts must not carry over to the next selection.
         let mut preceding = VecDeque::new();
-        while let Some(action) = self.selection.actions.pop_front() {
+        for action in std::mem::take(&mut self.selection.actions) {
             let SelectionAction::Highlight(color) = action else {
                 preceding.push_back(action);
                 continue;
