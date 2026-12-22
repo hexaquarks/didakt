@@ -269,14 +269,18 @@ pub(super) fn save_connection(
         return Err(AssistantError::InterruptedKeyUpdate);
     }
 
-    let staged = path.map(|path| profile.stage(path)).transpose()?;
     let old = previous.as_ref().ok();
-    let update = match (command, new_key, old) {
-        (Command::Login, Some(key), _) => {
+    if command == Command::Logout
+        && let Some(active) = old
+        && active.provider.key_variable().is_some()
+    {
+        return disconnect_key(path, active, profile, backends);
+    }
+
+    let staged = path.map(|path| profile.stage(path)).transpose()?;
+    let update = match (command, new_key) {
+        (Command::Login, Some(key)) => {
             Some(KeyUpdate::prepare(path, profile, Some(key), backends)?)
-        }
-        (Command::Logout, _, Some(active)) if active.provider.key_variable().is_some() => {
-            Some(KeyUpdate::prepare(path, active, None, backends)?)
         }
         _ => None,
     };
@@ -284,9 +288,7 @@ pub(super) fn save_connection(
     if let Some(change) = &update {
         // A crash between writes must never authorize a request with the wrong key.
         if !interrupted && let Some(path) = path {
-            File::create_new(key_update_path(path))
-                .and_then(|marker| marker.sync_all())
-                .map_err(|_| AssistantError::ProviderPreferences)?;
+            begin_key_update(path, File::sync_all)?;
         }
 
         if let Err(error) = change.apply(new_key) {
@@ -312,7 +314,7 @@ pub(super) fn save_connection(
     }
 
     let mut warning = None;
-    if command == Command::Login || update.is_some() {
+    if command == Command::Login {
         warning = path.and_then(|path| clear_key_update(path).err());
     }
 
@@ -329,6 +331,36 @@ pub(super) fn save_connection(
     Ok(warning)
 }
 
+fn disconnect_key(
+    path: Option<&Path>,
+    active: &Profile,
+    disconnected: &Profile,
+    backends: &ProviderBackends,
+) -> Result<Option<AssistantError>, AssistantError> {
+    let change = KeyUpdate::prepare(path, active, None, backends)?;
+    let rollback = path.map(|path| active.stage(path)).transpose()?;
+
+    // A crash during deletion must leave requests disabled, even if the key is already gone.
+    if let Some(path) = path {
+        disconnected
+            .stage(path)?
+            .persist(path)
+            .map_err(|_| AssistantError::ProviderPreferences)?;
+    }
+
+    if let Err(error) = change.apply(None) {
+        change.recover_failed_write(None)?;
+        if let Some((file, path)) = rollback.zip(path) {
+            file.persist(path)
+                .map_err(|_| AssistantError::InterruptedKeyUpdate)?;
+        }
+
+        return Err(error);
+    }
+
+    Ok(path.and_then(|path| clear_key_update(path).err()))
+}
+
 enum KeyUpdate<'a> {
     Native {
         store: &'a dyn SecretStore,
@@ -336,10 +368,7 @@ enum KeyUpdate<'a> {
         previous: Option<SecretString>,
     },
     #[cfg(unix)]
-    File {
-        file: PrivateKey,
-        previous: Option<SecretString>,
-    },
+    File(PrivateKey),
 }
 
 impl<'a> KeyUpdate<'a> {
@@ -371,12 +400,11 @@ impl<'a> KeyUpdate<'a> {
                     profile,
                     key.is_some(),
                 )?;
-                let previous = if key.is_none() {
-                    Some(file.read()?)
-                } else {
-                    None
-                };
-                return Ok(Self::File { file, previous });
+                if key.is_none() {
+                    file.read()?;
+                }
+
+                return Ok(Self::File(file));
             }
         }
 
@@ -411,7 +439,7 @@ impl<'a> KeyUpdate<'a> {
                 Ok(())
             }
             #[cfg(unix)]
-            Self::File { file, .. } => match key {
+            Self::File(file) => match key {
                 Some(key) => file.write(key),
                 None => file.remove(),
             },
@@ -441,7 +469,7 @@ impl<'a> KeyUpdate<'a> {
             }
             // File operations commit in a single rename or unlink.
             #[cfg(unix)]
-            Self::File { .. } => Ok(()),
+            Self::File(_) => Ok(()),
         }
     }
 
@@ -449,7 +477,7 @@ impl<'a> KeyUpdate<'a> {
         match self {
             Self::Native { previous, .. } => self.apply(previous.as_ref()),
             #[cfg(unix)]
-            Self::File { previous, .. } => self.apply(previous.as_ref()),
+            Self::File(file) => file.remove(),
         }
         .map_err(|_| AssistantError::InterruptedKeyUpdate)
     }
@@ -457,6 +485,23 @@ impl<'a> KeyUpdate<'a> {
 
 fn key_update_path(profile: &Path) -> PathBuf {
     profile.with_file_name("provider-key-update")
+}
+
+fn begin_key_update(
+    profile: &Path,
+    sync: impl FnOnce(&File) -> std::io::Result<()>,
+) -> Result<(), AssistantError> {
+    let directory = profile
+        .parent()
+        .ok_or(AssistantError::ProviderPreferences)?;
+    let marker = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|_| AssistantError::ProviderPreferences)?;
+    sync(marker.as_file()).map_err(|_| AssistantError::ProviderPreferences)?;
+    marker
+        .persist_noclobber(key_update_path(profile))
+        .map_err(|_| AssistantError::ProviderPreferences)?;
+
+    Ok(())
 }
 
 fn key_update_pending(profile: &Path) -> Result<bool, AssistantError> {
@@ -498,4 +543,21 @@ fn lock_profile(path: &Path) -> Result<File, AssistantError> {
         Err(TryLockError::WouldBlock) => Err(AssistantError::ProviderPreferencesBusy),
         Err(TryLockError::Error(_)) => Err(AssistantError::ProviderPreferences),
     }
+}
+
+#[test]
+fn failed_marker_sync_preserves_request_admission_and_existing_markers() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("provider.json");
+    let active = Profile::new(Provider::DeepSeek, "deepseek-flash");
+    active.stage(&path).unwrap().persist(&path).unwrap();
+
+    let fail_sync = |_: &File| Err(std::io::Error::other("synthetic sync failure"));
+    assert!(begin_key_update(&path, fail_sync).is_err());
+    assert!(!key_update_pending(&path).unwrap());
+    assert!(lock_current_profile(Some(&path), &active).is_ok());
+
+    begin_key_update(&path, File::sync_all).unwrap();
+    assert!(begin_key_update(&path, fail_sync).is_err());
+    assert!(key_update_pending(&path).unwrap());
 }

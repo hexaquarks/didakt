@@ -373,9 +373,18 @@ fn group_writable_home_blocks_even_an_explicit_save() {
     wait_screen(&mut app, "› Cancel");
     press(&mut app, KeyCode::Down, None);
     press(&mut app, KeyCode::Enter, None);
-    wait_screen(&mut app, "ownership");
+    wait_screen(&mut app, "home directory");
     assert!(!sandbox.keys().exists());
     assert!(!sandbox.profile.exists());
+
+    fs::set_permissions(
+        &sandbox.home,
+        fs::Permissions::from_mode(Mode::RWXU.bits() as _),
+    )
+    .unwrap();
+    press(&mut app, KeyCode::Enter, None);
+    consent(&mut app);
+    assert!(sandbox.key().is_file());
 }
 
 #[test]
@@ -395,4 +404,72 @@ fn copying_preferences_to_another_library_does_not_grant_key_access() {
     submit(&mut reopened, "/model", None);
     wait_screen(&mut reopened, "ownership");
     assert!(sandbox.key().is_file());
+}
+
+#[test]
+fn plaintext_keys_never_enter_an_existing_checkout() {
+    for kind in ["directory", "file", "dangling symlink"] {
+        let sandbox = Sandbox::new();
+        fs::DirBuilder::new()
+            .mode(Mode::RWXU.bits() as _)
+            .create(sandbox.keys())
+            .unwrap();
+        let git = sandbox.keys().join(".git");
+        match kind {
+            "directory" => fs::create_dir(&git).unwrap(),
+            "file" => fs::write(&git, "gitdir: elsewhere").unwrap(),
+            _ => symlink("missing", &git).unwrap(),
+        }
+
+        let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+        let mut app = sandbox.app(&endpoint);
+        choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+        wait_screen(&mut app, "› Cancel");
+        press(&mut app, KeyCode::Down, None);
+        press(&mut app, KeyCode::Enter, None);
+        wait_screen(&mut app, "outside projects");
+        assert_eq!(sandbox.key(), git);
+        assert!(!sandbox.profile.exists());
+    }
+}
+
+struct RefusingDelete(PathBuf);
+
+impl SecretStore for RefusingDelete {
+    fn get(&self, _: Provider) -> Result<Option<SecretString>, AssistantError> {
+        Ok(Some("prior".into()))
+    }
+
+    fn set(&self, _: Provider, _: &SecretString) -> Result<(), AssistantError> {
+        panic!("the prior key is intact")
+    }
+
+    fn delete(&self, _: Provider) -> Result<(), AssistantError> {
+        assert_eq!(Profile::load(&self.0)?.provider, Provider::Disconnected);
+        Err(AssistantError::CredentialStore)
+    }
+}
+
+#[test]
+fn logout_disconnects_before_deletion_and_restores_a_refused_logout() {
+    let sandbox = Sandbox::new();
+    let active = Profile::new(Provider::DeepSeek, "deepseek-flash");
+    active
+        .stage(&sandbox.profile)
+        .unwrap()
+        .persist(&sandbox.profile)
+        .unwrap();
+
+    let (endpoint, _requests) = http_fixture(vec![]);
+    let mut app = sandbox.app(&endpoint);
+    app.providers.backends.store = Arc::new(RefusingDelete(sandbox.profile.clone()));
+    submit(&mut app, "/logout", None);
+    wait_screen(&mut app, "credential store");
+    assert_eq!(Profile::load(&sandbox.profile).unwrap(), active);
+    assert!(
+        !sandbox
+            .profile
+            .with_file_name("provider-key-update")
+            .exists()
+    );
 }

@@ -131,6 +131,8 @@ pub enum AssistantError {
     CredentialStore,
     NoSecretService,
     ServiceRestored,
+    UnsafeKeyHome,
+    KeyInProject,
     PrivateKeyFile,
     NoProviderModels,
     ProviderModel,
@@ -193,6 +195,10 @@ impl fmt::Display for AssistantError {
                 .write_str("Secret Service is available again. Retry to save there."),
             Self::NoSecretService => formatter
                 .write_str("Secret Service is missing. Start it or reconnect with /login."),
+            Self::UnsafeKeyHome => formatter
+                .write_str("Check home directory ownership and remove group and public write access."),
+            Self::KeyInProject => formatter
+                .write_str("Keep ~/.didakt-keys outside projects and libraries, then retry."),
             Self::PrivateKeyFile => formatter
                 .write_str("Check ownership and permissions in ~/.didakt-keys, then retry."),
             Self::NoProviderModels => {

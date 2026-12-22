@@ -36,7 +36,7 @@ impl PrivateKey {
         let account = Keychain::new(Some(path)).account(profile.provider)?;
         let revision = profile.credential_revision.ok_or(PrivateKeyFile)?;
 
-        check_location(home, library, &directory).map_err(|_| PrivateKeyFile)?;
+        check_location(home, library, &directory)?;
         if create {
             match fs::DirBuilder::new()
                 .mode(DIRECTORY_MODE.bits() as _)
@@ -65,6 +65,8 @@ impl PrivateKey {
             use std::os::fd::AsRawFd;
             PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
         };
+
+        reject_checkout(&directory)?;
 
         Ok(Self {
             path: directory.join(format!("{account}-{revision}")),
@@ -112,25 +114,42 @@ impl PrivateKey {
     }
 }
 
-fn check_location(home: &Path, library: &Path, directory: &Path) -> io::Result<()> {
-    let metadata = home.symlink_metadata()?;
+fn check_location(home: &Path, library: &Path, directory: &Path) -> Result<(), AssistantError> {
+    let metadata = home
+        .symlink_metadata()
+        .map_err(|_| AssistantError::UnsafeKeyHome)?;
+    let canonical_home = home
+        .canonicalize()
+        .map_err(|_| AssistantError::UnsafeKeyHome)?;
     let writable_by_others = Mode::WGRP | Mode::WOTH;
 
-    let cwd = std::env::current_dir()?;
-    let inside_project = home.ancestors().any(|parent| parent.join(".git").exists())
-        || (cwd.parent().is_some() && home != cwd && directory.starts_with(cwd));
-
-    if home.canonicalize()? != home
+    if canonical_home != home
         || !metadata.is_dir()
         || metadata.uid() != geteuid().as_raw()
         || Mode::from_raw_mode(metadata.mode() as _).intersects(writable_by_others)
-        || directory.starts_with(library.canonicalize()?)
-        || inside_project
     {
-        return Err(io::ErrorKind::PermissionDenied.into());
+        return Err(AssistantError::UnsafeKeyHome);
+    }
+
+    let cwd = std::env::current_dir().map_err(|_| PrivateKeyFile)?;
+    let inside_project = cwd.parent().is_some() && home != cwd && directory.starts_with(cwd);
+    let library = library.canonicalize().map_err(|_| PrivateKeyFile)?;
+    if inside_project || directory.starts_with(library) {
+        return Err(AssistantError::KeyInProject);
+    }
+
+    for parent in home.ancestors() {
+        reject_checkout(parent)?;
     }
 
     Ok(())
+}
+
+fn reject_checkout(directory: &Path) -> Result<(), AssistantError> {
+    match directory.join(".git").symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        _ => Err(AssistantError::KeyInProject),
+    }
 }
 
 fn private(metadata: &fs::Metadata, expected: Mode) -> bool {
