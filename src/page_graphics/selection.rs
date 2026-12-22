@@ -1502,7 +1502,12 @@ mod tests {
         assert_eq!(saved.len(), 2);
         assert_eq!(saved[0].1, Ink::Yellow);
         assert_eq!(saved[1].1, Ink::Green);
-        assert!(saved[0].0.bottom < saved[1].0.top);
+
+        // MuPDF versions differ in how much line spacing the font boxes include.
+        // Check that the title is above the caption even if their margins overlap.
+        let (title, caption) = (saved[0].0, saved[1].0);
+        assert!(title.top < caption.top, "{saved:?}");
+        assert!(title.bottom < caption.bottom, "{saved:?}");
     }
 
     #[test]
