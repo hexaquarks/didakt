@@ -209,6 +209,50 @@ fn assistant_shortcuts_use_the_loaded_pdf_and_all_five_skills() {
 }
 
 #[test]
+fn chat_uses_the_library_level_until_the_reader_overrides_it() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, requests) = workspace(&profile);
+    workspace.open(cached_paper(&profile, 1));
+    wait_for_document(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+    assert!(workspace.handle_paste("keep the draft".into()));
+
+    let advance_default = |workspace: &mut Workspace| {
+        prefix(workspace, 's');
+        press(workspace, KeyCode::Enter);
+        for _ in 0..3 {
+            press(workspace, KeyCode::Down);
+        }
+        press(workspace, KeyCode::Right);
+        press(workspace, KeyCode::Tab);
+        press(workspace, KeyCode::Tab);
+        press(workspace, KeyCode::Enter);
+    };
+
+    advance_default(&mut workspace);
+    let screen = render(&workspace, 120);
+    assert!(
+        screen.contains("Advanced") && screen.contains("keep the draft"),
+        "{screen}"
+    );
+    prefix(&mut workspace, 'd');
+    advance_default(&mut workspace);
+    let screen = render(&workspace, 120);
+    assert!(
+        screen.contains("Intermediate") && screen.contains("keep the draft"),
+        "{screen}"
+    );
+
+    explain(&mut workspace);
+    let request = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert!(
+        request
+            .instructions
+            .contains("method, evidence, and assumptions")
+    );
+}
+
+#[test]
 fn prefix_commands_change_chat_level_without_moving_the_draft_caret() {
     let profile = tempfile::tempdir().unwrap();
     let (mut workspace, requests) = workspace(&profile);

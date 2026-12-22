@@ -1180,7 +1180,7 @@ fn chat_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     side_controls(workspace, footer, standalone);
     footer.width = width;
 
-    if workspace.assistant.has_completed_chat_selection()
+    if workspace.assistant.chat_selection_requested_copy()
         && workspace.graphics.borrow().show_chat_copy_confirmation()
     {
         let used = footer.lines.first().map_or(0, Line::width);

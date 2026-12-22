@@ -1,0 +1,299 @@
+use crossterm::event::{Event, KeyCode};
+use ratatui::{
+    Frame,
+    layout::{Position, Rect},
+    text::Line,
+};
+
+use super::{Control, EditorInputMode, PdfFit, SECTION_HEIGHT, SettingsDialog, draw_heading};
+use crate::{scrollbar::ListRows, theme};
+
+const GROUPED_ROW_OFFSETS: [u16; 4] = [2, 3, 7, 8];
+const SPACIOUS_ROW_OFFSETS: [u16; 4] = [2, 4, 8, 10];
+const SPACIOUS_HEIGHT: u16 = 12;
+// Align both radio columns using the widest pair that fits.
+const RADIO_PREFIX: u16 = 2;
+const RADIO_GAP: u16 = 2;
+const MODE_COLUMN: u16 = RADIO_PREFIX + "Standard".len() as u16 + RADIO_GAP;
+const FIT_COLUMN: u16 = RADIO_PREFIX + "Fit width".len() as u16 + RADIO_GAP;
+const MODE_WIDTH: u16 = MODE_COLUMN + RADIO_PREFIX + "Vim".len() as u16;
+const FIT_WIDTH: u16 = FIT_COLUMN + RADIO_PREFIX + "Fit page".len() as u16;
+const COMPACT_COLUMN: u16 = 12;
+const MIN_COLUMN: u16 = 16;
+const MAX_COLUMN: u16 = 21;
+const FULL_WIDTH: u16 = MIN_COLUMN + MODE_WIDTH;
+const LEVEL_WIDTH: u16 = "Intermediate".len() as u16 + 2;
+pub(super) const MIN_WIDTH: u16 = 24;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Preference {
+    InputMode,
+    AutoCopy,
+    PdfFit,
+    ChatLevel,
+}
+
+impl Preference {
+    const ALL: [Self; 4] = [
+        Self::InputMode,
+        Self::AutoCopy,
+        Self::PdfFit,
+        Self::ChatLevel,
+    ];
+
+    pub(super) fn next(self) -> Control {
+        match self {
+            Self::InputMode => Control::Row(Self::AutoCopy),
+            Self::AutoCopy => Control::Row(Self::PdfFit),
+            Self::PdfFit => Control::Row(Self::ChatLevel),
+            Self::ChatLevel => Control::Cancel,
+        }
+    }
+
+    pub(super) fn previous(self) -> Control {
+        match self {
+            Self::InputMode => Control::General,
+            Self::AutoCopy => Control::Row(Self::InputMode),
+            Self::PdfFit => Control::Row(Self::AutoCopy),
+            Self::ChatLevel => Control::Row(Self::PdfFit),
+        }
+    }
+
+    fn label(self, compact: bool) -> &'static str {
+        match (self, compact) {
+            (Self::InputMode, false) => "Input mode",
+            (Self::AutoCopy, false) => "Auto-copy text",
+            (Self::PdfFit, false) => "Open PDFs at",
+            (Self::ChatLevel, false) => "Chat level",
+            (Self::InputMode, true) => "Mode",
+            (Self::AutoCopy, true) => "Auto-copy",
+            (Self::PdfFit, true) => "PDF",
+            (Self::ChatLevel, true) => "Level",
+        }
+    }
+}
+
+struct Row {
+    preference: Preference,
+    area: Rect,
+    choices: Vec<(Rect, String, bool)>,
+}
+
+fn stepper(area: Rect, label: &str) -> Vec<(Rect, String, bool)> {
+    let text = if area.width >= label.len() as u16 + 4 {
+        format!("‹ {label} ›")
+    } else {
+        format!("‹{label}›")
+    };
+    let width = Line::raw(&text).width() as u16;
+    vec![(Rect::new(area.x, area.y, width, 1), text, true)]
+}
+
+impl SettingsDialog {
+    pub(super) fn change(&mut self, preference: Preference, forward: bool) {
+        self.general_scroll.get_mut().reveal_selection();
+        let draft = &mut self.draft;
+
+        match preference {
+            Preference::InputMode => draft.input_mode = draft.input_mode.toggle(),
+            Preference::AutoCopy => draft.auto_copy = !draft.auto_copy,
+            Preference::PdfFit => {
+                draft.pdf_fit = match draft.pdf_fit {
+                    PdfFit::Width => PdfFit::Page,
+                    PdfFit::Page => PdfFit::Width,
+                };
+            }
+            Preference::ChatLevel => draft.chat_level = draft.chat_level.step(forward),
+        }
+    }
+
+    fn choices(&self, preference: Preference, area: Rect) -> Vec<(Rect, String, bool)> {
+        let draft = &self.draft;
+        let (labels, first_selected) = match preference {
+            Preference::InputMode => (
+                [
+                    EditorInputMode::Standard.label(),
+                    EditorInputMode::Vim.label(),
+                ],
+                draft.input_mode == EditorInputMode::Standard,
+            ),
+            Preference::AutoCopy => (["On", "Off"], draft.auto_copy),
+            Preference::PdfFit => (["Fit width", "Fit page"], draft.pdf_fit == PdfFit::Width),
+            Preference::ChatLevel => return stepper(area, draft.chat_level.label()),
+        };
+
+        let second_column = if area.width >= FIT_WIDTH {
+            FIT_COLUMN
+        } else if area.width >= MODE_WIDTH && preference != Preference::PdfFit {
+            MODE_COLUMN
+        } else {
+            let current = if first_selected { labels[0] } else { labels[1] };
+            return stepper(area, current);
+        };
+
+        let mut choices = Vec::new();
+        let options = [
+            (area.x, labels[0], first_selected),
+            (area.x + second_column, labels[1], !first_selected),
+        ];
+        for (x, label, selected) in options {
+            let mark = if selected { "●" } else { "○" };
+            let rect = Rect::new(x, area.y, label.len() as u16 + RADIO_PREFIX, 1);
+            choices.push((rect, format!("{mark} {label}"), selected));
+        }
+        choices
+    }
+
+    pub(super) fn scroll_general(&mut self, event: &Event) -> bool {
+        let scroll = self.general_scroll.get_mut();
+        match event {
+            Event::Key(key) if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) => {
+                let selected = match self.focus {
+                    Control::Row(row) => row as usize,
+                    _ => scroll.start(),
+                };
+                if let Some(index) = scroll.page(selected, key.code == KeyCode::PageDown) {
+                    self.select(Control::Row(Preference::ALL[index]));
+                }
+                true
+            }
+            Event::Mouse(mouse) => scroll.wheel(*mouse) || scroll.mouse(*mouse).is_some(),
+            _ => false,
+        }
+    }
+
+    fn general_rows(&self, content: Rect) -> Vec<Row> {
+        let rows = ListRows::single_lines(Preference::ALL.len(), content.height);
+        let body = rows.body(content);
+        let selected = match self.focus {
+            Control::Row(row) => Some(row as usize),
+            Control::General => Some(0),
+            _ => None,
+        };
+        let visible = self.general_scroll.borrow().visible(&rows, selected);
+        let compact = body.width < FULL_WIDTH;
+        let column = if compact {
+            COMPACT_COLUMN
+        } else {
+            (body.width / 2).clamp(MIN_COLUMN, MAX_COLUMN)
+        };
+        let mut result = Vec::new();
+
+        for (offset, index) in visible.enumerate() {
+            let preference = Preference::ALL[index];
+            let y = if body.height >= SPACIOUS_HEIGHT {
+                body.y + SPACIOUS_ROW_OFFSETS[index]
+            } else if body.height >= SECTION_HEIGHT {
+                body.y + GROUPED_ROW_OFFSETS[index]
+            } else {
+                body.y + offset as u16
+            };
+            let area = Rect::new(body.x, y, body.width, 1);
+            let mut x = body.x + column;
+            if preference == Preference::ChatLevel {
+                x = x.min(body.right() - LEVEL_WIDTH);
+            }
+
+            let values = Rect::new(x, y, body.right() - x, 1);
+            let choices = self.choices(preference, values);
+
+            result.push(Row {
+                preference,
+                area,
+                choices,
+            });
+        }
+        result
+    }
+
+    pub(super) fn click_general(&mut self, content: Rect, point: Position) {
+        for row in self.general_rows(content) {
+            if !row.area.contains(point) {
+                continue;
+            }
+
+            self.select(Control::Row(row.preference));
+            for (area, _, selected) in &row.choices {
+                if !area.contains(point) {
+                    continue;
+                }
+
+                if row.choices.len() == 1 {
+                    // Only the leading arrow steps backwards.
+                    self.change(row.preference, point.x != area.x);
+                } else if !selected {
+                    self.change(row.preference, true);
+                }
+            }
+        }
+    }
+
+    pub(super) fn hover_general(&self, frame: &mut Frame, hover: &theme::Hover, content: Rect) {
+        for row in self.general_rows(content) {
+            hover.paint_all(frame, row.choices.into_iter().map(|(area, _, _)| area));
+        }
+    }
+
+    pub(super) fn draw_general(&self, frame: &mut Frame, content: Rect) {
+        if content.height >= SECTION_HEIGHT {
+            let offsets = if content.height >= SPACIOUS_HEIGHT {
+                SPACIOUS_ROW_OFFSETS
+            } else {
+                GROUPED_ROW_OFFSETS
+            };
+            let second = offsets[Preference::PdfFit as usize] - 2;
+
+            draw_heading(frame, content, "Editing");
+            draw_heading(
+                frame,
+                Rect {
+                    y: content.y + second,
+                    height: 1,
+                    ..content
+                },
+                "Reading and chat",
+            );
+        }
+
+        let rows = self.general_rows(content);
+        let Some(first) = rows.first() else {
+            return;
+        };
+        let geometry = ListRows::single_lines(Preference::ALL.len(), content.height);
+        let focused = matches!(self.focus, Control::Row(_));
+        self.general_scroll.borrow_mut().draw(
+            frame,
+            content,
+            geometry,
+            first.preference as usize,
+            focused,
+        );
+
+        for row in rows {
+            let focused = self.focus == Control::Row(row.preference);
+            let pointer = if focused { theme::LIST_POINTER } else { " " };
+            // At the first width that fits both modes, only Auto-copy text needs shortening.
+            let compact = row.area.width < FULL_WIDTH
+                || (row.area.width == FULL_WIDTH && row.preference == Preference::AutoCopy);
+            let label = row.preference.label(compact);
+
+            if focused {
+                frame
+                    .buffer_mut()
+                    .set_style(row.area, theme::selected_control(theme::TEXT));
+            }
+
+            let style = theme::title(focused);
+            frame.render_widget(Line::styled(format!("{pointer} {label}"), style), row.area);
+
+            for (area, text, selected) in row.choices {
+                let style = if selected {
+                    theme::page_title(true)
+                } else {
+                    theme::title(false)
+                };
+                frame.render_widget(Line::styled(text, style), area);
+            }
+        }
+    }
+}

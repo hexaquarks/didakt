@@ -220,7 +220,8 @@ impl Workspace {
         ));
         dashboard.refresh_note_summaries();
         dashboard.request_projects();
-        Ok(Self {
+
+        let mut workspace = Self {
             activity,
             all_notes,
             notes,
@@ -234,7 +235,9 @@ impl Workspace {
             discovery,
             assistant,
             ..Self::default()
-        })
+        };
+        workspace.apply_reading_defaults();
+        Ok(workspace)
     }
 
     /// Substitute a transport for an isolated profile or deterministic session.
@@ -256,6 +259,7 @@ impl Workspace {
             .get_mut()
             .set_renderer(graphics.thumbnail_renderer());
         *self.graphics.get_mut() = graphics;
+        self.apply_reading_defaults();
     }
 
     /// Let Ghostty synchronize the reader directly. Asking tmux to synchronize

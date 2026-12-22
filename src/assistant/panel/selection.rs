@@ -180,7 +180,9 @@ impl VisibleText {
         Some(Selection {
             anchor,
             head,
-            mode: Mode::Complete,
+            mode: Mode::Complete {
+                copy_requested: false,
+            },
         })
     }
 
@@ -235,7 +237,7 @@ enum Mode {
     Pressed,
     Dragging,
     Keyboard,
-    Complete,
+    Complete { copy_requested: bool },
 }
 
 #[derive(Clone, Copy)]
@@ -285,7 +287,7 @@ impl ChatSelection {
         {
             // A resize can precede the user's confirmation key. Never turn
             // that key into a draft submission or a destructive clear.
-            self.interrupted = matches!(selection.mode, Mode::Keyboard | Mode::Complete);
+            self.interrupted = matches!(selection.mode, Mode::Keyboard | Mode::Complete { .. });
             self.active = None;
             return;
         }
@@ -298,7 +300,7 @@ impl ChatSelection {
         }
     }
 
-    fn release_click(&mut self, index: usize) -> SelectionAction {
+    fn release_click(&mut self, index: usize, auto_copy: bool) -> SelectionAction {
         let previous = self
             .last_click
             .take()
@@ -320,10 +322,10 @@ impl ChatSelection {
         };
 
         self.active = self.visible.click_selection(index, unit);
-        self.finish()
+        self.finish(auto_copy)
     }
 
-    fn finish(&mut self) -> SelectionAction {
+    fn finish(&mut self, copy_requested: bool) -> SelectionAction {
         let Some(selection) = self.active.take() else {
             return SelectionAction::Pass;
         };
@@ -336,10 +338,14 @@ impl ChatSelection {
         }
 
         self.active = Some(Selection {
-            mode: Mode::Complete,
+            mode: Mode::Complete { copy_requested },
             ..selection
         });
-        SelectionAction::Copy(text.to_owned())
+        if copy_requested {
+            SelectionAction::Copy(text.to_owned())
+        } else {
+            SelectionAction::Handled
+        }
     }
 }
 
@@ -351,11 +357,15 @@ pub(crate) enum SelectionAction {
 }
 
 impl Assistant {
-    pub(crate) fn has_completed_chat_selection(&self) -> bool {
-        self.selection
-            .borrow()
-            .active
-            .is_some_and(|selection| matches!(selection.mode, Mode::Complete))
+    pub(crate) fn chat_selection_requested_copy(&self) -> bool {
+        self.selection.borrow().active.is_some_and(|selection| {
+            matches!(
+                selection.mode,
+                Mode::Complete {
+                    copy_requested: true
+                }
+            )
+        })
     }
 
     pub(crate) fn clear_chat_selection(&mut self) {
@@ -400,6 +410,7 @@ impl Assistant {
         &mut self,
         kind: MouseEventKind,
         point: Position,
+        auto_copy: bool,
     ) -> SelectionAction {
         let state = self.selection.get_mut();
         let Some(selection) = state.active.as_mut() else {
@@ -425,7 +436,7 @@ impl Assistant {
                     let anchor = selection.anchor;
                     state.active = None;
                     if state.visible.hit(point) == Some(anchor) {
-                        return state.release_click(anchor);
+                        return state.release_click(anchor, auto_copy);
                     }
 
                     state.last_click = None;
@@ -436,7 +447,7 @@ impl Assistant {
                     && index != selection.anchor
                 {
                     selection.head = index;
-                    return state.finish();
+                    return state.finish(auto_copy);
                 }
                 state.active = None;
                 SelectionAction::Handled
@@ -494,8 +505,8 @@ impl Assistant {
         match (key.code, key.modifiers) {
             (KeyCode::Esc, KeyModifiers::NONE) => state.active = None,
             (KeyCode::Enter, KeyModifiers::NONE) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
-                if matches!(selection.mode, Mode::Keyboard) {
-                    return state.finish();
+                if matches!(selection.mode, Mode::Keyboard | Mode::Complete { .. }) {
+                    return state.finish(true);
                 }
                 state.active = None;
             }
@@ -566,7 +577,7 @@ mod tests {
     fn click(assistant: &mut Assistant, point: Position) -> SelectionAction {
         assistant.begin_chat_click(point);
         assistant.press_chat_text(point);
-        assistant.drag_chat_text(RELEASE, point)
+        assistant.drag_chat_text(RELEASE, point, true)
     }
 
     #[test]
@@ -655,7 +666,7 @@ mod tests {
 
         assistant.press_chat_text(end);
         assert_eq!(
-            assistant.drag_chat_text(DRAG, start),
+            assistant.drag_chat_text(DRAG, start, true),
             SelectionAction::Handled
         );
         let screen = paint(&assistant, 17, answer);
@@ -665,13 +676,39 @@ mod tests {
         let expected =
             "What did they count?\nThey counted photons.\n\n```rust\nlet n = 42;\n  n + 1\n```";
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, start),
+            assistant.drag_chat_text(RELEASE, start, true),
             SelectionAction::Copy(expected.into())
         );
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, start),
+            assistant.drag_chat_text(RELEASE, start, true),
             SelectionAction::Pass
         );
+    }
+
+    #[test]
+    fn manual_copy_keeps_the_mouse_range_without_reporting_an_automatic_write() {
+        for key in [
+            KeyEvent::from(KeyCode::Enter),
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        ] {
+            let mut assistant = Assistant::default();
+            paint(&assistant, 40, "Photons");
+            let (start, end) = endpoints(&assistant);
+
+            assistant.press_chat_text(start);
+            assistant.drag_chat_text(DRAG, end, false);
+            assert_eq!(
+                assistant.drag_chat_text(RELEASE, end, false),
+                SelectionAction::Handled
+            );
+            assert!(!assistant.chat_selection_requested_copy());
+
+            assert_eq!(
+                assistant.chat_selection_key(key),
+                SelectionAction::Copy("What did they count?\nPhotons".into())
+            );
+            assert!(assistant.chat_selection_requested_copy());
+        }
     }
 
     #[test]
@@ -683,21 +720,24 @@ mod tests {
 
         assistant.press_chat_text(start);
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, start),
+            assistant.drag_chat_text(RELEASE, start, true),
             SelectionAction::Pass
         );
 
         assistant.press_chat_text(gutter);
-        assert_eq!(assistant.drag_chat_text(DRAG, end), SelectionAction::Pass);
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, end),
+            assistant.drag_chat_text(DRAG, end, true),
+            SelectionAction::Pass
+        );
+        assert_eq!(
+            assistant.drag_chat_text(RELEASE, end, true),
             SelectionAction::Pass
         );
 
         assistant.press_chat_text(start);
-        assistant.drag_chat_text(DRAG, end);
+        assistant.drag_chat_text(DRAG, end, true);
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, Position::new(31, end.y)),
+            assistant.drag_chat_text(RELEASE, Position::new(31, end.y), true),
             SelectionAction::Handled
         );
     }
@@ -708,19 +748,19 @@ mod tests {
         paint(&assistant, 40, "One");
         let (start, end) = endpoints(&assistant);
         assistant.press_chat_text(start);
-        assistant.drag_chat_text(DRAG, end);
+        assistant.drag_chat_text(DRAG, end, true);
         paint(&assistant, 40, "One more word");
         let expected = "What did they count?\nOne";
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, end),
+            assistant.drag_chat_text(RELEASE, end, true),
             SelectionAction::Copy(expected.into())
         );
 
         assistant.press_chat_text(start);
-        assistant.drag_chat_text(DRAG, end);
+        assistant.drag_chat_text(DRAG, end, true);
         paint(&assistant, 12, "One more word");
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, end),
+            assistant.drag_chat_text(RELEASE, end, true),
             SelectionAction::Pass
         );
     }
@@ -752,20 +792,20 @@ mod tests {
             if offset == 0 {
                 let (start, end) = endpoints(&assistant);
                 assistant.press_chat_text(start);
-                assistant.drag_chat_text(DRAG, end);
+                assistant.drag_chat_text(DRAG, end, true);
             }
         }
 
         let (start, end) = endpoints(&assistant);
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, end),
+            assistant.drag_chat_text(RELEASE, end, true),
             SelectionAction::Pass
         );
 
         assistant.press_chat_text(start);
-        assistant.drag_chat_text(DRAG, end);
+        assistant.drag_chat_text(DRAG, end, true);
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, end),
+            assistant.drag_chat_text(RELEASE, end, true),
             SelectionAction::Copy("second\nthird\nfourth".into())
         );
     }
@@ -788,10 +828,10 @@ mod tests {
 
         let (start, end) = endpoints(&assistant);
         assistant.press_chat_text(start);
-        assistant.drag_chat_text(DRAG, end);
+        assistant.drag_chat_text(DRAG, end, true);
         let label = "[Pasted Content 1001 chars]";
         assert_eq!(
-            assistant.drag_chat_text(RELEASE, end),
+            assistant.drag_chat_text(RELEASE, end, true),
             SelectionAction::Copy(label.into())
         );
         assert_eq!(assistant.conversation().unwrap().draft, label);

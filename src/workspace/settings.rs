@@ -1,3 +1,4 @@
+mod general;
 mod providers;
 
 use std::{
@@ -10,30 +11,33 @@ use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
-    text::Line,
+    text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 use serde::{Deserialize, Serialize};
 
 use super::{Workspace, workspace_state};
 use crate::{
+    assistant::ExplanationLevel,
     discovery::{OpenAlexQuota, Provider, Sources},
     scrollbar::ListScroll,
     theme,
 };
+use general::Preference;
 
 const DIALOG_WIDTH: u16 = 76;
-const DIALOG_HEIGHT: u16 = 22;
+const DIALOG_HEIGHT: u16 = 20;
 const SIDEBAR_WIDTH: u16 = 17;
-const STACKED_WIDTH: u16 = 57;
+const STACKED_WIDTH: u16 = 61;
 const PADDED_HEIGHT: u16 = 19;
-const EDITOR_CHOICES_WIDTH: u16 = 31;
 const LAST_PROVIDER: &str = "Keep one provider enabled";
+const SECTION_HEIGHT: u16 = 9;
+const FOOTER_RULE_HEIGHT: u16 = 16;
 const STACKED_MENU_GAP_HEIGHT: u16 = 6;
 const PROVIDER_LABEL: &str = "Paper provider";
-const EDITOR_LABEL: &str = "Editor";
+const GENERAL_LABEL: &str = "General";
 const MENU_ROW_WIDTH: u16 =
-    (EDITOR_LABEL.len() + PROVIDER_LABEL.len() + KEYBINDINGS_LABEL.len() + 2) as u16;
+    (GENERAL_LABEL.len() + PROVIDER_LABEL.len() + KEYBINDINGS_LABEL.len() + 2) as u16;
 const CANCEL_LABEL: &str = "Cancel";
 const APPLY_LABEL: &str = "Apply";
 const KEYBINDINGS_LABEL: &str = "Keybindings";
@@ -63,15 +67,39 @@ impl EditorInputMode {
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PdfFit {
+    #[default]
+    Width,
+    Page,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
 pub(super) struct EditorSettings {
-    #[serde(default)]
     pub(super) input_mode: EditorInputMode,
-    #[serde(default)]
     pub(super) sources: Sources,
     #[serde(default, deserialize_with = "screen_choice")]
     pub(super) browse_provider: Sources,
     #[serde(default, deserialize_with = "screen_choice")]
     pub(super) inbox_provider: Sources,
+    pub(super) auto_copy: bool,
+    pdf_fit: PdfFit,
+    chat_level: ExplanationLevel,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            input_mode: EditorInputMode::default(),
+            sources: Sources::default(),
+            browse_provider: Sources::default(),
+            inbox_provider: Sources::default(),
+            auto_copy: true,
+            pdf_fit: PdfFit::default(),
+            chat_level: ExplanationLevel::default(),
+        }
+    }
 }
 
 // "both" meant All in the picker, but records two explicit switches in Settings.
@@ -98,7 +126,8 @@ impl EditorSettings {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Control {
-    Editor,
+    General,
+    Row(Preference),
     Sources,
     Keybindings,
     Source(Provider),
@@ -111,6 +140,7 @@ pub(super) struct SettingsDialog {
     focus: Control,
     show_sources: bool,
     detail: Provider,
+    general_scroll: RefCell<ListScroll>,
     details_scroll: RefCell<ListScroll>,
     error: Option<&'static str>,
 }
@@ -144,22 +174,27 @@ pub(super) fn dialog_area(screen: Rect) -> Rect {
 }
 
 impl SettingsLayout {
-    fn new(screen: Rect, sources: bool) -> Self {
+    fn usable(&self) -> bool {
+        self.content.width >= general::MIN_WIDTH && self.content.height > 0
+    }
+
+    fn new(screen: Rect) -> Self {
         let dialog = dialog_area(screen);
         let width = dialog.width;
         let stacked = width < STACKED_WIDTH;
         let inset = if width < MENU_ROW_WIDTH + 4 { 1 } else { 2 };
         let inner = dialog.inner(Margin::new(inset, 1));
         let padded = dialog.height >= PADDED_HEIGHT;
-        let [_, body, actions] = Layout::vertical([
+        let [_, body, _, actions] = Layout::vertical([
             Constraint::Length(u16::from(padded)),
             Constraint::Min(0),
+            Constraint::Length(u16::from(dialog.height >= FOOTER_RULE_HEIGHT)),
             Constraint::Length(1),
         ])
         .areas(inner);
 
         let (sidebar, divider, content) = if stacked {
-            let (menu, content) = stacked_menu(body);
+            let (menu, content) = stacked_menu(body, dialog);
             (menu, Rect::default(), content)
         } else {
             let gap = if width >= DIALOG_WIDTH { 2 } else { 1 };
@@ -170,33 +205,21 @@ impl SettingsLayout {
             ])
             .spacing(gap)
             .areas(body);
-            divider.height += actions.height;
+            divider.height = actions.bottom() - divider.y;
 
-            let [editor, providers, keys, _] = Layout::vertical([
+            let grouped = menu.height >= SECTION_HEIGHT;
+            let [general, providers, _, keys, _] = Layout::vertical([
                 Constraint::Length(1),
                 Constraint::Length(1),
+                Constraint::Length(u16::from(grouped)),
                 Constraint::Length(1),
                 Constraint::Min(0),
             ])
             .areas(menu);
-            ([editor, providers, keys], divider, content)
+            ([general, providers, keys], divider, content)
         };
 
-        let options = if sources {
-            providers::options(content)
-        } else {
-            let offset = content.height.saturating_sub(1).min(2);
-            let row = Rect::new(
-                content.x,
-                content.y + offset,
-                content.width.min(EDITOR_CHOICES_WIDTH),
-                1,
-            );
-            let [first, second] = Layout::horizontal([Constraint::Fill(1); 2])
-                .spacing(1)
-                .areas(row);
-            [first, second, Rect::default()]
-        };
+        let options = providers::options(with_marker_space(content, dialog));
 
         let footer = if stacked {
             actions
@@ -209,8 +232,8 @@ impl SettingsLayout {
         };
         let [mut error, cancel, apply] = Layout::horizontal([
             Constraint::Min(0),
-            Constraint::Length(CANCEL_LABEL.len() as u16 + 2),
-            Constraint::Length(APPLY_LABEL.len() as u16 + 2),
+            Constraint::Length(CANCEL_LABEL.len() as u16 + 4),
+            Constraint::Length(APPLY_LABEL.len() as u16 + 4),
         ])
         .spacing(1)
         .areas(footer);
@@ -233,7 +256,15 @@ impl SettingsLayout {
     }
 }
 
-fn stacked_menu(body: Rect) -> ([Rect; 3], Rect) {
+fn with_marker_space(mut area: Rect, dialog: Rect) -> Rect {
+    if area.x == dialog.x + 1 && area.width > 0 {
+        area.x += 1;
+        area.width -= 1;
+    }
+    area
+}
+
+fn stacked_menu(body: Rect, dialog: Rect) -> ([Rect; 3], Rect) {
     let single_row = body.width >= MENU_ROW_WIDTH;
     let [menu, content] = Layout::vertical([
         Constraint::Length(if single_row { 1 } else { 2 }),
@@ -242,9 +273,16 @@ fn stacked_menu(body: Rect) -> ([Rect; 3], Rect) {
     .spacing(u16::from(body.height >= STACKED_MENU_GAP_HEIGHT))
     .areas(body);
 
+    // At exactly 36 columns, wrapping would hide provider details on six-line screens.
+    let menu = if menu.width == MENU_ROW_WIDTH {
+        menu
+    } else {
+        with_marker_space(menu, dialog)
+    };
+
     if single_row {
         let sidebar = Layout::horizontal([
-            Constraint::Length(EDITOR_LABEL.len() as u16),
+            Constraint::Length(GENERAL_LABEL.len() as u16),
             Constraint::Length(PROVIDER_LABEL.len() as u16),
             Constraint::Length(KEYBINDINGS_LABEL.len() as u16),
         ])
@@ -254,23 +292,38 @@ fn stacked_menu(body: Rect) -> ([Rect; 3], Rect) {
     }
 
     let [top, bottom] = Layout::vertical([Constraint::Length(1); 2]).areas(menu);
-    let [editor, keys] = Layout::horizontal([Constraint::Length(9), Constraint::Min(0)]).areas(top);
-    ([editor, bottom, keys], content)
+    let [general, providers] = Layout::horizontal([
+        Constraint::Length(GENERAL_LABEL.len() as u16 + 2),
+        Constraint::Min(0),
+    ])
+    .areas(top);
+    ([general, providers, bottom], content)
 }
 
 impl SettingsDialog {
     pub(super) fn new(draft: EditorSettings) -> Self {
         Self {
             draft,
-            focus: Control::Editor,
+            focus: Control::General,
             show_sources: false,
             detail: Provider::OpenAlex,
+            general_scroll: RefCell::default(),
             details_scroll: RefCell::default(),
             error: None,
         }
     }
 
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<SettingsAction> {
+        // Keyboard input can arrive before the first frame supplies a terminal size.
+        if screen != Rect::ZERO && !SettingsLayout::new(screen).usable() {
+            return matches!(event, Event::Key(key) if key.code == KeyCode::Esc)
+                .then_some(SettingsAction::Cancel);
+        }
+
+        if !self.show_sources && self.scroll_general(&event) {
+            return None;
+        }
+
         if self.show_sources && self.scroll_details(&event) {
             return None;
         }
@@ -308,8 +361,12 @@ impl SettingsDialog {
 
     fn select(&mut self, control: Control) {
         self.focus = control;
+        if matches!(control, Control::General | Control::Row(_)) {
+            self.general_scroll.get_mut().reveal_selection();
+        }
+
         match control {
-            Control::Editor => {
+            Control::General => {
                 self.error = None;
                 self.show_sources = false;
             }
@@ -327,12 +384,24 @@ impl SettingsDialog {
         use Provider::*;
 
         let side_by_side = || {
-            let [first, second, _] = SettingsLayout::new(screen, true).options;
+            let [first, second, _] = SettingsLayout::new(screen).options;
             first.y == second.y
         };
-        let page = if self.show_sources { Sources } else { Editor };
+
+        let page = if self.show_sources { Sources } else { General };
+
+        if let Row(row) = self.focus {
+            match key {
+                KeyCode::Left | KeyCode::Char('h') => return self.change(row, false),
+                KeyCode::Right | KeyCode::Char('l') => return self.change(row, true),
+                _ => {}
+            }
+        }
+
         let target = match key {
             KeyCode::Tab => match self.focus {
+                Row(row) => row.next(),
+                General => Row(Preference::InputMode),
                 Sources => Source(OpenAlex),
                 Source(OpenAlex) => Source(Arxiv),
                 Source(Arxiv) => Source(EuropePmc),
@@ -343,14 +412,16 @@ impl SettingsDialog {
             KeyCode::BackTab => match self.focus {
                 Apply => Cancel,
                 Cancel if self.show_sources => Source(EuropePmc),
-                Cancel => page,
+                Cancel => Row(Preference::ChatLevel),
+                Row(row) => row.previous(),
                 Source(Arxiv) => Source(OpenAlex),
                 Source(EuropePmc) => Source(Arxiv),
                 Source(OpenAlex) => Sources,
                 _ => Apply,
             },
             KeyCode::Down | KeyCode::Char('j') => match self.focus {
-                Editor => Sources,
+                Row(row) => row.next(),
+                General => Sources,
                 Sources => Keybindings,
                 Source(OpenAlex) => Source(Arxiv),
                 Source(Arxiv) => Source(EuropePmc),
@@ -358,18 +429,15 @@ impl SettingsDialog {
                 _ => Cancel,
             },
             KeyCode::Up | KeyCode::Char('k') => match self.focus {
-                Editor => Apply,
-                Sources => Editor,
+                Row(row) => row.previous(),
+                General => Apply,
+                Sources => General,
                 Keybindings | Source(OpenAlex) => Sources,
                 Source(Arxiv) => Source(OpenAlex),
                 Source(EuropePmc) => Source(Arxiv),
                 Cancel | Apply => page,
             },
             KeyCode::Left | KeyCode::Char('h') => match self.focus {
-                Editor => {
-                    self.draft.input_mode = EditorInputMode::Standard;
-                    return;
-                }
                 Source(EuropePmc) if side_by_side() => Source(Arxiv),
                 Source(Arxiv) if side_by_side() => Source(OpenAlex),
                 Source(_) => Sources,
@@ -377,10 +445,7 @@ impl SettingsDialog {
                 _ => return,
             },
             KeyCode::Right | KeyCode::Char('l') => match self.focus {
-                Editor => {
-                    self.draft.input_mode = EditorInputMode::Vim;
-                    return;
-                }
+                General => Row(Preference::InputMode),
                 Sources => Source(self.detail),
                 Source(Arxiv) if side_by_side() => Source(EuropePmc),
                 Source(OpenAlex) if side_by_side() => Source(Arxiv),
@@ -393,12 +458,12 @@ impl SettingsDialog {
     }
 
     fn handle_click(&mut self, screen: Rect, point: Position) -> Option<SettingsAction> {
-        let layout = SettingsLayout::new(screen, self.show_sources);
-        let [editor, sources, keys] = layout.sidebar;
+        let layout = SettingsLayout::new(screen);
+        let [general, sources, keys] = layout.sidebar;
         let [first, second, third] = layout.options;
 
-        if editor.contains(point) {
-            self.select(Control::Editor);
+        if general.contains(point) {
+            self.select(Control::General);
         } else if sources.contains(point) {
             self.select(Control::Sources);
         } else if keys.contains(point) {
@@ -409,32 +474,26 @@ impl SettingsDialog {
         } else if layout.apply.contains(point) {
             self.select(Control::Apply);
             return self.activate();
+        } else if !self.show_sources {
+            self.click_general(layout.content, point);
         } else if first.contains(point) || second.contains(point) || third.contains(point) {
-            if self.show_sources {
-                let provider = if first.contains(point) {
-                    Provider::OpenAlex
-                } else if third.contains(point) {
-                    Provider::EuropePmc
-                } else {
-                    Provider::Arxiv
-                };
-                self.select(Control::Source(provider));
-                return self.activate();
-            }
-
-            self.select(Control::Editor);
-            self.draft.input_mode = if first.contains(point) {
-                EditorInputMode::Standard
+            let provider = if first.contains(point) {
+                Provider::OpenAlex
+            } else if third.contains(point) {
+                Provider::EuropePmc
             } else {
-                EditorInputMode::Vim
+                Provider::Arxiv
             };
+            self.select(Control::Source(provider));
+            return self.activate();
         }
         None
     }
 
     fn activate(&mut self) -> Option<SettingsAction> {
         match self.focus {
-            Control::Editor => self.draft.input_mode = self.draft.input_mode.toggle(),
+            Control::General => self.select(Control::Row(Preference::InputMode)),
+            Control::Row(row) => self.change(row, true),
             Control::Sources => self.select(Control::Source(self.detail)),
             Control::Source(provider) => {
                 if let Some(next) = self.draft.sources.toggle(provider) {
@@ -452,14 +511,21 @@ impl SettingsDialog {
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
-        let layout = SettingsLayout::new(frame.area(), self.show_sources);
+        let layout = SettingsLayout::new(frame.area());
+        if !layout.usable() {
+            return;
+        }
         hover.paint_all(frame, layout.sidebar);
-        hover.paint_all(frame, layout.options);
+        if self.show_sources {
+            hover.paint_all(frame, layout.options);
+        } else {
+            self.hover_general(frame, hover, layout.content);
+        }
         hover.paint_all(frame, [layout.cancel, layout.apply]);
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, quota: Option<OpenAlexQuota>) {
-        let layout = SettingsLayout::new(frame.area(), self.show_sources);
+        let layout = SettingsLayout::new(frame.area());
         frame.render_widget(Clear, layout.dialog);
         frame.render_widget(
             Block::bordered()
@@ -470,42 +536,30 @@ impl SettingsDialog {
             layout.dialog,
         );
 
+        if !layout.usable() {
+            frame.render_widget(
+                Line::raw("Resize terminal"),
+                layout.dialog.inner(Margin::new(1, 1)),
+            );
+            return;
+        }
+
         frame.render_widget(
             Block::new()
                 .borders(Borders::LEFT)
                 .border_style(theme::muted()),
             layout.divider,
         );
-        let monochrome = crossterm::style::Colored::ansi_color_disabled_memoized();
-        let menu = [
-            (Control::Editor, EDITOR_LABEL, !self.show_sources),
-            (Control::Sources, PROVIDER_LABEL, self.show_sources),
-            (Control::Keybindings, KEYBINDINGS_LABEL, false),
-        ];
-        for (area, (control, label, active)) in layout.sidebar.into_iter().zip(menu) {
-            let focused = self.focus == control;
-            let style = if focused {
-                theme::selected_control(theme::TEXT)
-            } else if active {
-                theme::page_title(true)
-            } else {
-                theme::title(false)
-            };
-
-            let item = if layout.divider.is_empty() {
-                label.to_owned()
-            } else if focused || (!monochrome && active && self.focus != Control::Keybindings) {
-                format!("{} {label}", theme::LIST_POINTER)
-            } else {
-                format!("  {label}")
-            };
-            frame.render_widget(Paragraph::new(item).style(style), area);
-        }
+        self.draw_menu(frame, &layout);
 
         if self.show_sources {
             self.draw_sources(frame, &layout, quota);
         } else {
-            self.draw_editor(frame, &layout);
+            self.draw_general(frame, layout.content);
+        }
+
+        if layout.dialog.height >= FOOTER_RULE_HEIGHT {
+            draw_rule(frame, layout.content, layout.cancel.y - 1);
         }
 
         draw_control(
@@ -525,22 +579,59 @@ impl SettingsDialog {
             frame.render_widget(Line::styled(message, style), layout.error);
         }
 
-        if monochrome {
-            self.draw_focus_marker(frame, &layout);
+        self.draw_focus_marker(frame, &layout);
+    }
+
+    fn draw_menu(&self, frame: &mut Frame, layout: &SettingsLayout) {
+        let content = layout.content;
+        if layout.divider.is_empty()
+            && layout.sidebar[2].bottom() < content.y
+            && content.height < SECTION_HEIGHT
+        {
+            draw_rule(frame, content, content.y - 1);
+        }
+
+        let menu = [
+            (Control::General, GENERAL_LABEL, !self.show_sources),
+            (Control::Sources, PROVIDER_LABEL, self.show_sources),
+            (Control::Keybindings, KEYBINDINGS_LABEL, false),
+        ];
+        for (area, (control, label, active)) in layout.sidebar.into_iter().zip(menu) {
+            let focused = self.focus == control;
+            let style = if focused {
+                theme::selected_control(theme::TEXT)
+            } else if active {
+                theme::page_title(true)
+            } else {
+                theme::title(false)
+            };
+
+            let item = if layout.divider.is_empty() {
+                label.to_owned()
+            } else {
+                let marker = if focused { theme::LIST_POINTER } else { " " };
+                let suffix = if control == Control::Keybindings {
+                    "…"
+                } else {
+                    ""
+                };
+                format!("{marker} {label}{suffix}")
+            };
+            frame.render_widget(Paragraph::new(item).style(style), area);
         }
     }
 
     // Without colors a terminal can reset reverse video before drawing the label.
     fn draw_focus_marker(&self, frame: &mut Frame, layout: &SettingsLayout) {
         let area = match self.focus {
-            Control::Cancel => layout.cancel,
-            Control::Apply => layout.apply,
+            Control::Cancel | Control::Apply => return,
             Control::Source(Provider::OpenAlex) => layout.options[0],
             Control::Source(Provider::Arxiv) => layout.options[1],
             Control::Source(Provider::EuropePmc) => layout.options[2],
             // The vertical menu already marks the focused item.
             _ if !layout.divider.is_empty() => return,
-            Control::Editor => layout.sidebar[0],
+            Control::Row(_) => return,
+            Control::General => layout.sidebar[0],
             Control::Sources => layout.sidebar[1],
             Control::Keybindings => layout.sidebar[2],
         };
@@ -548,44 +639,57 @@ impl SettingsDialog {
             return;
         }
 
-        let x = if matches!(self.focus, Control::Cancel | Control::Apply) {
-            area.x
+        let (x, pointer) = if area.x == layout.dialog.x + 1 && self.focus == Control::General {
+            (area.right(), "❮")
         } else {
-            area.x.saturating_sub(1)
+            // Tight horizontal menus can have just one cell between labels.
+            let spaced = area.x.saturating_sub(2);
+            let x = if spaced > layout.dialog.x
+                && frame.buffer_mut()[(spaced, area.y)].symbol() == " "
+            {
+                spaced
+            } else {
+                area.x.saturating_sub(1)
+            };
+            (x, theme::LIST_POINTER)
         };
         let marker = Rect::new(x, area.y, 1, 1);
-        frame.render_widget(Line::raw(theme::LIST_POINTER), marker);
-    }
-
-    fn draw_editor(&self, frame: &mut Frame, layout: &SettingsLayout) {
-        frame.render_widget(
-            Line::styled("Input mode", theme::title(true)),
-            layout.content,
-        );
-        let modes = [EditorInputMode::Standard, EditorInputMode::Vim];
-        for (area, mode) in layout.options.into_iter().zip(modes) {
-            let selected = mode == self.draft.input_mode;
-            let label = if selected {
-                format!("[{}]", mode.label())
-            } else {
-                mode.label().to_owned()
-            };
-            let style = if selected {
-                theme::selected_control(theme::TEXT)
-            } else {
-                theme::title(false).bg(theme::SELECTION)
-            };
-            frame.render_widget(Paragraph::new(label).centered().style(style), area);
-        }
+        frame.render_widget(Line::raw(pointer), marker);
     }
 }
 
+fn draw_rule(frame: &mut Frame, column: Rect, y: u16) {
+    let area = Rect::new(column.x, y, column.width, 1);
+    let rule = "─".repeat(area.width as usize);
+    frame.render_widget(Line::styled(rule, theme::muted().fg(theme::DIVIDER)), area);
+}
+
+fn draw_heading(frame: &mut Frame, area: Rect, label: &str) {
+    let remaining = (area.width as usize).saturating_sub(label.len() + 1);
+    let heading = Line::from(vec![
+        Span::styled(label, theme::page_title(true)),
+        Span::styled(
+            format!(" {}", "─".repeat(remaining)),
+            theme::muted().fg(theme::DIVIDER),
+        ),
+    ]);
+    frame.render_widget(heading, area);
+}
+
 fn draw_control(frame: &mut Frame, area: Rect, label: &str, focused: bool) {
-    let style = if focused {
+    let style = if label == APPLY_LABEL {
         theme::primary_action()
+    } else if focused {
+        theme::focus_rail(true).bg(theme::SELECTION)
     } else {
-        theme::title(false).bg(theme::SELECTION)
+        theme::title(false).bg(theme::KEYCAP)
     };
+    let label = if focused {
+        format!("{} {label}", theme::LIST_POINTER)
+    } else {
+        label.to_owned()
+    };
+
     frame.render_widget(
         Paragraph::new(label)
             .alignment(Alignment::Center)
@@ -638,7 +742,15 @@ impl Workspace {
         }
 
         self.editor_settings = settings;
+        self.apply_reading_defaults();
         Ok(())
+    }
+
+    pub(super) fn apply_reading_defaults(&mut self) {
+        self.assistant.default_level = self.editor_settings.chat_level;
+        self.graphics
+            .get_mut()
+            .set_initial_fit_page(self.editor_settings.pdf_fit == PdfFit::Page);
     }
 
     pub(super) fn handle_settings(&mut self, event: Event, screen: Rect) -> bool {

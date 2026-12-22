@@ -608,12 +608,11 @@ impl PageGraphics {
         self.selection.drag = None;
     }
 
-    pub(crate) fn release_drag(&mut self, point: Position) -> bool {
+    pub(crate) fn release_drag(&mut self, point: Position, auto_copy: bool) -> bool {
         let handled = self.drag_to(point);
         self.end_drag();
 
-        // macOS terminals can consume Cmd+C before tmux delivers it to the reader.
-        if handled && cfg!(target_os = "macos") && super::terminal::in_tmux_pane() {
+        if handled && auto_copy {
             self.copy_mouse_selection();
         }
 
@@ -1146,14 +1145,19 @@ mod tests {
         assert!(graphics.drag_to(point));
         assert!(!graphics.open_picker(point, true));
 
-        // Keep tmux auto-copy queued so the test never writes the system clipboard.
+        // Keep manual copy queued so the test never writes the system clipboard.
         graphics.selection.copy = Some(CopyJob {
             source: CopySource::Pdf,
             worker: std::thread::spawn(|| true),
         });
 
-        assert!(graphics.release_drag(point));
-        graphics.selection.queued_copies.clear();
+        assert!(graphics.release_drag(point, false));
+        assert!(graphics.selection.queued_copies.is_empty());
+        graphics.copy_selection();
+        assert_eq!(
+            graphics.selection.queued_copies.pop_front().unwrap().text,
+            "A"
+        );
         assert!(graphics.selection.picker.is_empty());
 
         let span = graphics.selection.span(1);

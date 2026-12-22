@@ -143,7 +143,7 @@ impl Assistant {
             frame,
             layout.status,
             self.model_label(),
-            conversation.selected_level,
+            self.status_level(),
             self.usage,
         );
 
