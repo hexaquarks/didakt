@@ -531,7 +531,9 @@ impl PageGraphics {
     }
 
     pub(crate) fn request_note(&mut self) {
-        self.selection.pending_note = self.selection.drag.is_none();
+        // Notes and Highlight both consume the range. Keep the first request while text loads.
+        self.selection.pending_note =
+            self.selection.drag.is_none() && !self.selection_has_queued_highlight();
     }
 
     pub(crate) fn take_requested_note(&mut self) -> Option<String> {
@@ -820,6 +822,10 @@ impl PageGraphics {
     }
 
     pub(crate) fn change_highlight(&mut self, color: Option<super::Ink>) {
+        if self.selection.pending_note {
+            return;
+        }
+
         self.selection
             .actions
             .push_back(SelectionAction::Highlight(color));

@@ -2025,6 +2025,35 @@ fn passage_notes_keep_unsaved_edits_and_reuse_spacing_across_reopens() {
 }
 
 #[test]
+fn the_first_action_claims_the_range_while_pdf_text_loads() {
+    use crate::paper_notes::PaperNotes;
+
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    for (first, second) in [('t', 'h'), ('h', 't')] {
+        let (profile, mut workspace, id) = open_reader_fixture(pdf);
+        wait_for_pdf(&mut workspace);
+
+        let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+        let _ = workspace.handle_key(select);
+        press(&mut workspace, KeyCode::Char(first));
+        press(&mut workspace, KeyCode::Char(second));
+        wait_for_pdf(&mut workspace);
+
+        workspace.notes.flush().unwrap();
+        let library = profile.path().join("library");
+        let notes = PaperNotes::new(&library).read(&id).unwrap();
+        let highlights = library.join("highlights");
+        if first == 't' {
+            assert_eq!(notes.unwrap().trim().chars().count(), 1);
+            assert!(!highlights.exists());
+        } else {
+            assert!(notes.is_none());
+            assert_eq!(fs::read_dir(highlights).unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
 fn passage_notes_wait_for_keyboard_extraction_and_append_once() {
     use crate::paper_notes::PaperNotes;
 
