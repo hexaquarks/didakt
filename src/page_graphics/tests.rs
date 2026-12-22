@@ -640,16 +640,25 @@ fn pdf_quote_herdr_restores_the_page_after_dismissing_the_picker() {
     let picker = graphics.picker_bounds(
         graphics.displayed_area,
         Position::new(5, 2),
-        super::selection::ASK_AI_CHAT,
+        super::selection::PASSAGE_ACTIONS,
     );
     graphics.selection.picker = picker;
     wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
 
-    assert_eq!(picker.as_size(), ratatui::layout::Size::new(12, 2));
+    assert_eq!(picker.as_size(), ratatui::layout::Size::new(12, 3));
     assert_eq!(graphics.picker_image.as_ref().unwrap().area, picker);
     graphics.flush(&mut Vec::new()).unwrap();
     assert!(graphics.herdr_placements != original);
 
+    let copy = Position::new(picker.x + 1, picker.y + 1);
+    assert!(graphics.hover_picker(Some(copy)));
+    assert_eq!(graphics.selection.active_row, Some(1));
+    assert!(!graphics.hover_picker(Some(copy)));
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+    graphics.flush(&mut Vec::new()).unwrap();
+
+    assert!(graphics.hover_picker(None));
+    assert_eq!(graphics.selection.active_row, None);
     assert!(graphics.dismiss_picker());
     graphics.begin_frame(graphics.herdr_screen);
     wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);

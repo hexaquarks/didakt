@@ -17,7 +17,16 @@ use crate::{
     },
 };
 
-pub(super) const ASK_AI_CHAT: &str = "Ask AI chat";
+const ACTIONS_WITHOUT_CHAT: &str = "Copy\nAdd to notes";
+pub(super) const PASSAGE_ACTIONS: &str = "Ask AI chat\nCopy\nAdd to notes";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PassageAction {
+    Ask { source: String, passage: String },
+    Copy,
+    AddToNotes(String),
+}
+
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
 const COPYING: &str = "Copying…";
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
@@ -66,6 +75,9 @@ pub(super) struct Selection {
     last_click: Option<(Point, Instant)>,
     drag: Option<Drag>,
     pub(super) picker: Rect,
+    pub(super) active_row: Option<usize>,
+    hide_chat: bool,
+    pending_note: bool,
     pages: BTreeMap<usize, Page>,
     job: Option<Extraction>,
     request: Option<Request>,
@@ -128,6 +140,14 @@ impl Request {
 }
 
 impl Selection {
+    pub(super) fn picker_actions(&self) -> &'static str {
+        if self.hide_chat {
+            ACTIONS_WITHOUT_CHAT
+        } else {
+            PASSAGE_ACTIONS
+        }
+    }
+
     fn take_reveal(&mut self) -> Option<(usize, Region)> {
         self.reveal.take().filter(|_| self.follow_keyboard)
     }
@@ -449,7 +469,7 @@ impl Selection {
 }
 
 impl PageGraphics {
-    pub(crate) fn open_picker(&mut self, point: Position) -> bool {
+    pub(crate) fn open_picker(&mut self, point: Position, chat_available: bool) -> bool {
         let selection = &self.selection;
         let selecting = selection.drag.is_some() || selection.request.is_some();
         if selecting || !selection.has_selected_text() {
@@ -477,12 +497,15 @@ impl PageGraphics {
             return false;
         }
 
-        let picker = self.picker_bounds(area, point, ASK_AI_CHAT);
+        // Keep the same rows under the pointer if a reply finishes while the menu is open.
+        self.selection.hide_chat = !chat_available;
+        let picker = self.picker_bounds(area, point, self.selection.picker_actions());
         if picker.is_empty() {
             return false;
         }
 
         self.selection.picker = picker;
+        self.selection.active_row = Some(0);
         true
     }
 
@@ -490,20 +513,57 @@ impl PageGraphics {
         !std::mem::take(&mut self.selection.picker).is_empty()
     }
 
-    pub(crate) fn quote_at(&self, point: Position) -> Option<(String, String)> {
-        let selection = &self.selection;
-        if !action_picker::option(selection.picker).contains(point) || selection.request.is_some() {
+    pub(crate) fn request_note(&mut self) {
+        self.selection.pending_note = self.selection.drag.is_none();
+    }
+
+    pub(crate) fn take_requested_note(&mut self) -> Option<String> {
+        if !self.selection.pending_note || self.selection.request.is_some() {
             return None;
         }
 
-        let (a, b) = selection.range?;
+        self.selection.pending_note = false;
+        self.selected_passage()
+    }
+
+    pub(crate) fn selected_passage(&self) -> Option<String> {
+        let selection = &self.selection;
+        if selection.request.is_some() || selection.drag.is_some() {
+            return None;
+        }
+
+        let passage = selection.selected_text();
+        (!passage.trim().is_empty()).then_some(passage)
+    }
+
+    pub(super) fn picker_row_at(&self, point: Position) -> Option<usize> {
+        let actions = self.selection.picker_actions();
+        let rows = action_picker::menu_rows(self.selection.picker, actions);
+        if !rows.contains(point) {
+            return None;
+        }
+
+        Some(usize::from(point.y - rows.y))
+    }
+
+    pub(crate) fn passage_action_at(&self, point: Position) -> Option<PassageAction> {
+        let row = self.picker_row_at(point)?;
+        let actions = self.selection.picker_actions();
+        let (a, b) = self.selection.range?;
+        let passage = self.selected_passage()?;
+        match actions.lines().nth(row)? {
+            "Copy" => return Some(PassageAction::Copy),
+            "Add to notes" => return Some(PassageAction::AddToNotes(passage)),
+            "Ask AI chat" => {}
+            _ => return None,
+        }
+
         let source = if a.page == b.page {
             format!("PDF p. {}", a.page)
         } else {
             format!("PDF pp. {}–{}", a.page.min(b.page), a.page.max(b.page))
         };
-        let passage = selection.selected_text();
-        (!passage.trim().is_empty()).then_some((source, passage))
+        Some(PassageAction::Ask { source, passage })
     }
 
     pub(crate) fn begin_drag(&mut self, point: Position) {
@@ -698,10 +758,12 @@ impl PageGraphics {
     // but it must not move the reader after the user navigates elsewhere.
     pub(crate) fn stop_following_selection(&mut self) {
         self.dismiss_picker();
+        self.selection.pending_note = false;
         self.selection.follow_keyboard = false;
     }
 
     pub(crate) fn extend_selection(&mut self, key: KeyCode, position: ReadingPosition) {
+        self.selection.pending_note = false;
         self.selection.follow_keyboard = true;
         self.selection
             .actions
@@ -1082,7 +1144,7 @@ mod tests {
         let point = Position::new(4, 2);
         graphics.begin_drag(Position::new(1, 2));
         assert!(graphics.drag_to(point));
-        assert!(!graphics.open_picker(point));
+        assert!(!graphics.open_picker(point, true));
 
         // Keep tmux auto-copy queued so the test never writes the system clipboard.
         graphics.selection.copy = Some(CopyJob {
@@ -1096,12 +1158,12 @@ mod tests {
 
         let span = graphics.selection.span(1);
         graphics.displayed.as_mut().unwrap().slices[0].key.selection = span;
-        assert!(!graphics.open_picker(Position::new(17, 2)));
-        assert!(graphics.open_picker(point));
+        assert!(!graphics.open_picker(Position::new(17, 2), true));
+        assert!(graphics.open_picker(point, true));
         assert!(graphics.dismiss_picker());
         assert!(graphics.selection.picker.is_empty());
         assert_eq!(graphics.selection.selected_text(), "A");
-        assert!(graphics.open_picker(point));
+        assert!(graphics.open_picker(point, true));
     }
 
     #[test]
@@ -1111,7 +1173,7 @@ mod tests {
         graphics.selection.pages.insert(1, page("A B"));
         graphics.selection.range = Some((space, space));
 
-        assert!(!graphics.open_picker(Position::new(10, 2)));
+        assert!(!graphics.open_picker(Position::new(10, 2), true));
         assert_eq!(graphics.selection.selected_text(), " ");
         assert!(graphics.selection.picker.is_empty());
     }
@@ -1126,21 +1188,48 @@ mod tests {
         graphics.selection.pages.insert(2, page("B"));
         graphics.selection.range = Some((last, first));
 
-        assert!(!graphics.open_picker(point));
+        assert!(!graphics.open_picker(point, true));
         let span = graphics.selection.span(1);
         graphics.displayed.as_mut().unwrap().slices[0].key.selection = span;
-        assert!(graphics.open_picker(point));
+        assert!(graphics.open_picker(point, true));
         let picker = graphics.selection.picker;
-        let hit = crate::action_picker::option(picker).as_position();
-        assert!(graphics.quote_at(picker.as_position()).is_none());
-        assert!(graphics.quote_at(point).is_none());
+        let hit = action_picker::menu_rows(picker, PASSAGE_ACTIONS).as_position();
+        assert!(graphics.passage_action_at(picker.as_position()).is_none());
+        assert!(graphics.passage_action_at(Position::ORIGIN).is_none());
         assert_eq!(
-            graphics.quote_at(hit),
-            Some(("PDF pp. 1–2".into(), "A\nB".into()))
+            graphics.passage_action_at(hit),
+            Some(PassageAction::Ask {
+                source: "PDF pp. 1–2".into(),
+                passage: "A\nB".into(),
+            })
+        );
+
+        assert_eq!(
+            graphics.passage_action_at(Position::new(hit.x, hit.y + 1)),
+            Some(PassageAction::Copy)
+        );
+        assert_eq!(
+            graphics.passage_action_at(Position::new(hit.x, hit.y + 2)),
+            Some(PassageAction::AddToNotes("A\nB".into()))
+        );
+
+        let last = Position::new(hit.x, hit.y + 2);
+        assert!(graphics.hover_picker(Some(last)));
+        assert_eq!(graphics.selection.active_row, Some(2));
+
+        graphics.dismiss_picker();
+        assert!(graphics.open_picker(point, false));
+        assert_eq!(graphics.selection.active_row, Some(0));
+        let rows = action_picker::menu_rows(graphics.selection.picker, ACTIONS_WITHOUT_CHAT);
+        let hit = rows.as_position();
+        assert_eq!(graphics.passage_action_at(hit), Some(PassageAction::Copy));
+        assert_eq!(
+            graphics.passage_action_at(Position::new(hit.x, hit.y + 1)),
+            Some(PassageAction::AddToNotes("A\nB".into()))
         );
 
         graphics.stop_following_selection();
-        assert!(graphics.quote_at(hit).is_none());
+        assert!(graphics.passage_action_at(hit).is_none());
         assert_eq!(graphics.selection.selected_text(), "A\nB");
     }
 

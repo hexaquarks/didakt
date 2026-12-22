@@ -806,7 +806,7 @@ fn pdf_quote_from_reader_opens_a_draft_only_after_clicking_the_action() {
     assert!(!graphics.dismiss_picker());
     let title = pane
         .positions()
-        .find(|&point| graphics.open_picker(point))
+        .find(|&point| graphics.open_picker(point, true))
         .expect("the selected title should be visible");
     graphics.dismiss_picker();
 
@@ -814,12 +814,24 @@ fn pdf_quote_from_reader_opens_a_draft_only_after_clicking_the_action() {
     let right = MouseEventKind::Down(MouseButton::Right);
     mouse(&mut workspace, title, right, KeyModifiers::NONE);
     let picker = render(&workspace);
-    assert!(workspace.graphics.borrow().quote_at(action).is_some());
+    assert!(
+        workspace
+            .graphics
+            .borrow()
+            .passage_action_at(action)
+            .is_some()
+    );
     assert!(!picker.contains("PDF p. 1"));
 
     let outside = pane.as_position();
     mouse(&mut workspace, outside, right, KeyModifiers::NONE);
-    assert!(workspace.graphics.borrow().quote_at(action).is_none());
+    assert!(
+        workspace
+            .graphics
+            .borrow()
+            .passage_action_at(action)
+            .is_none()
+    );
 
     mouse(&mut workspace, title, right, KeyModifiers::NONE);
     render(&workspace);
@@ -1592,4 +1604,172 @@ fn paper_information_handles_sparse_records_and_reflows_unicode_after_resize() {
     }
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.paper_information.is_none());
+}
+
+#[test]
+fn passage_notes_keep_unsaved_edits_and_reuse_spacing_across_reopens() {
+    use super::{EditorInputMode, notes::Notes};
+    use crate::paper_notes::PaperNotes;
+
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let pdf = profile.path().join("pdf");
+    let paper = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
+    let other = PaperId::new("2501.02345", NonZeroU32::MIN);
+    let store = PaperNotes::with_profile(&library, &pdf);
+    let open = || {
+        let mut notes = Notes::with_profile(&library, &pdf);
+        notes.visible = true;
+        notes.attach(&paper, Some(2));
+        notes
+    };
+
+    let mut notes = open();
+    assert!(notes.append_passage(&paper.id, "First\nline", EditorInputMode::Standard));
+    assert!(notes.handle_paste("Unsaved λ", EditorInputMode::Standard));
+    assert!(!notes.append_passage(&other, "Unrelated", EditorInputMode::Standard));
+    assert!(notes.append_passage(&paper.id, "Second", EditorInputMode::Standard));
+    assert!(notes.append_passage(&paper.id, "Third", EditorInputMode::Standard));
+    assert!(notes.poll(Instant::now() + super::notes::AUTOSAVE_DELAY));
+
+    let expected = "\nFirst\nline\n\nUnsaved λ\n\nSecond\n\nThird\n\n";
+    assert_eq!(store.read(&paper.id).unwrap().unwrap(), expected);
+    assert!(store.read(&other).unwrap().is_none());
+
+    let mut reopened = open();
+    assert!(reopened.append_passage(&paper.id, "Fourth", EditorInputMode::Standard));
+    reopened.flush().unwrap();
+    assert_eq!(
+        store.read(&paper.id).unwrap().unwrap(),
+        format!("{expected}Fourth\n\n")
+    );
+}
+
+#[test]
+fn passage_notes_wait_for_keyboard_extraction_and_append_once() {
+    use crate::paper_notes::PaperNotes;
+
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    press(&mut workspace, KeyCode::Char('t'));
+
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while !workspace.notes.visible {
+        workspace.poll();
+        assert!(Instant::now() < deadline, "Passage did not reach Notes");
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    workspace.poll();
+    workspace.notes.flush().unwrap();
+    let store = PaperNotes::new(&profile.path().join("library"));
+    let text = store.read(&id).unwrap().unwrap();
+    assert_eq!(text.trim().chars().count(), 1);
+    assert_eq!(text, format!("\n{}\n\n", text.trim()));
+}
+
+#[test]
+fn passage_notes_load_errors_keep_the_pdf_selection_for_retry() {
+    use crate::paper_notes::PaperNotes;
+
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let store = PaperNotes::new(&profile.path().join("library"));
+    let path = store.path(&id).unwrap();
+    fs::create_dir_all(&path).unwrap();
+
+    let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    press(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Notes"));
+
+    assert!(workspace.notes.error().is_some());
+    assert!(workspace.graphics.get_mut().selected_passage().is_some());
+    assert!(path.is_dir());
+}
+
+#[test]
+fn passage_notes_target_only_the_current_tab_and_recover_from_save_failure() {
+    use crate::paper_notes::PaperNotes;
+
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, first) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let second = PaperId::new("2501.02345", NonZeroU32::MIN);
+    let pdf_dir = profile.path().join("pdf");
+    fs::write(pdf_dir.join(format!("{second}.pdf")), pdf).unwrap();
+    let store = PaperNotes::with_profile(&profile.path().join("library"), &pdf_dir);
+    let path = store.path(&second).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "Existing\n").unwrap();
+
+    open_browse_detour(&mut workspace, "second", test_paper(second.clone()));
+    wait_for_pdf(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().0.id, second);
+
+    let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    let passage = workspace.graphics.get_mut().selected_passage().unwrap();
+    press(&mut workspace, KeyCode::Char('t'));
+    assert!(workspace.graphics.get_mut().selected_passage().is_none());
+
+    fs::write(&path, "External edit").unwrap();
+    assert!(workspace.notes.flush().is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "External edit");
+
+    fs::write(&path, "Existing\n").unwrap();
+    workspace.notes.flush().unwrap();
+
+    workspace.tab_command('[');
+    assert_eq!(workspace.active_document().unwrap().0.id, first);
+    assert!(store.read(&first).unwrap().is_none());
+    assert_eq!(
+        store.read(&second).unwrap().unwrap(),
+        format!("Existing\n\n{passage}\n\n")
+    );
+}
+
+#[test]
+fn passage_notes_vim_undo_keeps_the_previous_insert_group_intact() {
+    use super::{EditorInputMode::Vim, notes::Notes};
+    use crate::paper_notes::PaperNotes;
+
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let pdf = profile.path().join("pdf");
+    let paper = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
+    let store = PaperNotes::with_profile(&library, &pdf);
+    let mut notes = Notes::with_profile(&library, &pdf);
+    notes.visible = true;
+    notes.attach(&paper, Some(2));
+
+    for ch in "iabc".chars() {
+        notes.handle_key(KeyCode::Char(ch).into(), Vim);
+    }
+    notes.handle_key(KeyCode::Esc.into(), Vim);
+    notes.handle_key(KeyCode::Char('v').into(), Vim);
+    assert!(notes.append_passage(&paper.id, "First\nline", Vim));
+
+    assert!(notes.selection().is_empty());
+
+    let mut edit = |key| {
+        notes.handle_key(key, Vim);
+        notes.flush().unwrap();
+        store.read(&paper.id).unwrap().unwrap_or_default()
+    };
+
+    let undo = KeyEvent::from(KeyCode::Char('u'));
+    let redo = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+    assert_eq!(edit(undo), "abc");
+    assert_eq!(edit(undo), "");
+    assert_eq!(edit(redo), "abc");
+    assert_eq!(edit(redo), "abc\n\nFirst\nline\n\n");
 }
