@@ -369,7 +369,7 @@ fn daily_announcements_reach_the_inbox_with_observation_time_and_limited_coverag
     }));
     let screen = wait_for_announcement(&mut restarted, "Offline for cs.AS");
     assert!(
-        screen.contains("▌   A replacement announcement"),
+        screen.contains("▌│  A replacement announcement"),
         "{screen}"
     );
     assert!(!screen.contains("✓ Checked"), "{screen}");
