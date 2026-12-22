@@ -234,6 +234,10 @@ pub(super) fn finish_cleanup(
     path: &Path,
     active: Option<&Profile>,
 ) -> Result<(), AssistantError> {
+    // A library copied from Linux can reference a private key that never existed on macOS.
+    // Linux still needs a verified home before it can retire a local key.
+    let supports_private_files = cfg!(target_os = "linux") || home.is_some();
+
     for name in [PREVIOUS, PENDING] {
         let record = path.with_file_name(name);
         match record.symlink_metadata() {
@@ -251,6 +255,7 @@ pub(super) fn finish_cleanup(
         let is_retired = active.provider != candidate.provider
             || active.credential_revision != candidate.credential_revision;
         if is_retired
+            && supports_private_files
             && let Some(retired) = PrivateKey::open_if_present(home, Some(path), &candidate, false)?
         {
             retired.remove_if_present()?;

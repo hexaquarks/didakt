@@ -546,3 +546,44 @@ fn native_reconnect_retires_a_missing_private_directory() {
     submit(&mut app, "/logout", None);
     wait_screen(&mut app, "Disconnected");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn copied_private_profile_allows_explicit_native_reconnection_on_mac() {
+    let original = Sandbox::new();
+    let copy = Sandbox::new();
+    let (endpoint, requests) = http_fixture((0..4).map(|_| catalog(Provider::DeepSeek)).collect());
+    let mut app = original.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+    drop(app);
+
+    fs::create_dir_all(copy.profile.parent().unwrap()).unwrap();
+    fs::copy(&original.profile, &copy.profile).unwrap();
+    let mut reopened = copy.app(&endpoint);
+    reopened.providers.backends.private_home = None;
+    reopened.providers.backends.store = Arc::new(MemoryStore::default());
+
+    choose(&mut reopened, 4, "DeepSeek Flash", "replacement");
+    wait_screen(&mut reopened, "Connected to DeepSeek API");
+    press(&mut reopened, KeyCode::Esc, None);
+    for name in ["provider-key-update", "provider-private-previous"] {
+        assert!(!copy.profile.with_file_name(name).try_exists().unwrap());
+    }
+
+    submit(&mut reopened, "/model", None);
+    wait_screen(&mut reopened, "› DeepSeek Flash");
+    press(&mut reopened, KeyCode::Esc, None);
+
+    choose(&mut reopened, 4, "DeepSeek Flash", "second-key");
+    wait_screen(&mut reopened, "Connected to DeepSeek API");
+    press(&mut reopened, KeyCode::Esc, None);
+    for expected in ["synthetic-key", "replacement", "replacement", "second-key"] {
+        let request = requests.recv_timeout(DEADLINE).unwrap();
+        assert!(request.headers.contains(expected));
+    }
+
+    submit(&mut reopened, "/logout", None);
+    wait_screen(&mut reopened, "Disconnected");
+    assert!(fs::read_to_string(original.key()).unwrap() == "synthetic-key");
+}
