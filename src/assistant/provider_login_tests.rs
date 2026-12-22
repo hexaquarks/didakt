@@ -1145,7 +1145,11 @@ fn api_key_entry_shows_only_the_prompt_until_input_is_invalid() {
             "{provider}: {invalid}"
         );
         assert!(
-            invalid.contains("without spaces or line breaks"),
+            invalid.contains("No spaces or line breaks."),
+            "{provider}: {invalid}"
+        );
+        assert!(
+            invalid.contains("Press Backspace to type again."),
             "{provider}: {invalid}"
         );
         assert!(!invalid.contains("fixture"), "{provider}: {invalid}");

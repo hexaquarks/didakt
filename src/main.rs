@@ -109,9 +109,16 @@ fn run_events(
         let provider_paste_ended = provider_paste_active && !accepts_provider_paste;
         provider_paste_active = accepts_provider_paste;
 
-        // Wait for one idle poll before revealing chat. A credential paste may span multiple reads.
+        // Redraw the new focus even if the old field's paste is incomplete.
+        // The parser can still recognize and discard its remaining bytes.
         if provider_paste_ended || discard_buffered_paste {
+            // Claim a split Escape before polling for its continuation.
+            event::discard_pending_paste();
             discard_buffered_paste = pending_event.is_some() || event::poll(EVENT_POLL_INTERVAL)?;
+
+            if !discard_buffered_paste {
+                event::discard_pending_paste();
+            }
         }
 
         if !discard_buffered_paste {

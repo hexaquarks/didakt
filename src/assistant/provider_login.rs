@@ -278,11 +278,11 @@ impl ProviderDialog {
             }
             KeyCode::Char(character) if !self.key_rejected => {
                 if self.key.len() == MAX_API_KEY_BYTES {
-                    self.reject_key("The API key is too long. Press Backspace to start again.");
+                    self.reject_key("The API key is too long.");
                     return;
                 }
                 if !character.is_ascii_graphic() {
-                    self.reject_key("Enter an API key without spaces or line breaks.");
+                    self.reject_key("No spaces or line breaks.");
                     return;
                 }
                 self.key.push(character);
@@ -298,7 +298,7 @@ impl ProviderDialog {
             return;
         }
         if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
-            self.reject_key("Enter an API key without spaces or line breaks.");
+            self.reject_key("No spaces or line breaks.");
             return;
         }
 
@@ -311,7 +311,7 @@ impl ProviderDialog {
     fn reject_key(&mut self, message: &str) {
         self.key.zeroize();
         self.key_rejected = true;
-        self.message = message.into();
+        self.message = format!("{message} Press Backspace to type again.");
     }
 
     fn choices(&self) -> Vec<&str> {

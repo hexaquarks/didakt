@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import secrets
 import shlex
 import subprocess
 import tempfile
@@ -48,7 +49,7 @@ def test_slash_login(binary, directory):
     codex_home = home / ".codex"
     codex_home.mkdir(parents=True)
     environment.update(HOME=str(home), CODEX_HOME=str(codex_home))
-    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CODEX_API_KEY"):
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "CODEX_API_KEY"):
         environment.pop(name, None)
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         environment[name] = "http://127.0.0.1:9"
@@ -57,10 +58,11 @@ def test_slash_login(binary, directory):
     browser_log = fake_codex(directory, codex_home)
     environment["PATH"] = os.pathsep.join([str(directory), environment["PATH"]])
 
-    def tmux(*arguments, check=True):
+    def tmux(*arguments, check=True, stdin=None):
         return subprocess.run(
             ["tmux", "-S", socket, "-f", "/dev/null", *arguments],
             env=environment,
+            input=stdin,
             text=True,
             capture_output=True,
             check=check,
@@ -83,7 +85,7 @@ def test_slash_login(binary, directory):
 
         raise AssertionError(f"No {label!r} to click in:\n{screen}")
 
-    def expect_screen(*visible, absent=()):
+    def expect_screen(*visible, absent=(), sensitive=False):
         deadline = time.monotonic() + TIMEOUT
         while time.monotonic() < deadline:
             screen = tmux("capture-pane", "-pt", "paper-chat")
@@ -91,7 +93,67 @@ def test_slash_login(binary, directory):
                 return screen
             time.sleep(SCREEN_POLL_SECONDS)
 
+        if sensitive:
+            raise AssertionError(f"Timed out waiting for {visible!r}")
+
         raise AssertionError(f"Expected {visible!r}, excluding {absent!r}. Screen:\n{screen}")
+
+    def paste(text, *, preserve_newlines=False):
+        # Ask tmux to bracket the bytes only if the running app enabled paste mode.
+        assert tmux("display-message", "-pt", "paper-chat", "#{bracket_paste_flag}").strip() == "1"
+        tmux("load-buffer", "-", stdin=text)
+        flags = "-dpr" if preserve_newlines else "-dp"
+        tmux("paste-buffer", flags, "-t", "paper-chat")
+
+    def select_login_option(label):
+        screen = expect_screen(label)
+        rows = screen.splitlines()
+        selected = next(index for index, line in enumerate(rows) if "› " in line)
+        target = next(index for index, line in enumerate(rows) if label in line)
+
+        if target > selected:
+            press(*["Down"] * (target - selected))
+        expect_screen(f"› {label}")
+        press("Enter")
+
+    def check_key_paste(provider):
+        type_text("/login")
+        press("Enter")
+        select_login_option(provider)
+        if provider == "OpenAI / ChatGPT":
+            select_login_option("Use an API key")
+        expect_screen("Enter an API key")
+
+        # Different lengths make replacement distinguishable from appending or ignoring the paste.
+        first = secrets.token_hex(8)
+        replacement = secrets.token_hex(12)
+
+        def expect_private(*visible, absent=()):
+            hidden = (first, replacement, "Loading available models", *absent)
+            expect_screen(*visible, absent=hidden, sensitive=True)
+
+        paste(f"{first}\n{replacement}")
+        expect_private("No spaces or line breaks.", "Press Backspace to type again.")
+        type_text("abc")
+        expect_private("Press Backspace", absent=("*",))
+
+        press("BSpace")
+        type_text("abc")
+        expect_private("***", absent=("Press Backspace", "****"))
+
+        paste(f"{first} {replacement}")
+        expect_private("Press Backspace", absent=("***",))
+        press("Enter")
+
+        paste(first + "\n")
+        expect_private("Enter an API key", "*" * len(first))
+
+        paste(replacement + "\r\n", preserve_newlines=True)
+        mask = "*" * len(replacement)
+        expect_private("Enter an API key", mask, absent=(mask + "*",))
+
+        press("Escape")
+        expect_private("AI Chat  |  Notes", absent=("Enter an API key",))
 
     try:
         launch = shlex.join([str(binary), str(profile)])
@@ -145,16 +207,8 @@ def test_slash_login(binary, directory):
         assert preferences["model"] == "gpt-6.2-sol"
         assert preferences["credential_revision"] == initial_revision
 
-        type_text("/login")
-        press("Enter", "Enter", "Down", "Enter")
-        expect_screen("Enter an API key")
-        tmux("set-buffer", "bad-fixture-key\nwith-a-second-line")
-        tmux("paste-buffer", "-pt", "paper-chat")
-        expect_screen("Enter an API key", "without spaces or line breaks", absent=("bad-fixture-key",))
-        tmux("set-buffer", "next-fixture-key\n")
-        tmux("paste-buffer", "-pt", "paper-chat")
-        expect_screen("Enter an API key", "****************", absent=("next-fixture-key", "Loading available models"))
-        press("Escape")
+        for provider in ("OpenAI / ChatGPT", "Anthropic / Claude", "Google / Gemini", "DeepSeek API"):
+            check_key_paste(provider)
 
         type_text("/login")
         press("Enter", "Enter", "Enter")
