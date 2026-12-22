@@ -89,44 +89,79 @@ impl Annotations {
         lines
     }
 
-    fn removal_target(&self, selected: &Passage) -> Option<&Highlight> {
-        if let Some(exact) = self.marks.iter().find(|mark| mark.pages == *selected) {
+    pub(super) fn count(&self) -> usize {
+        self.marks.len()
+    }
+
+    pub(super) fn passage_at(&self, page: usize, cell: Region) -> Option<&Passage> {
+        let mark = self.marks.iter().rev().find(|mark| {
+            mark.pages
+                .get(&page)
+                .is_some_and(|lines| lines.iter().any(|line| line.intersects(cell)))
+        })?;
+
+        Some(&mark.pages)
+    }
+
+    pub(super) fn clear(&mut self) -> io::Result<bool> {
+        self.edit(|marks, visible| {
+            // Other sessions may have added or recolored marks since confirmation.
+            marks.retain(|mark| !visible.contains(mark));
+            true
+        })
+    }
+
+    fn removal_target<'a>(visible: &'a [Highlight], selected: &Passage) -> Option<&'a Highlight> {
+        if let Some(exact) = visible.iter().find(|mark| mark.pages == *selected) {
             return Some(exact);
         }
 
-        self.marks
+        visible
             .iter()
             .rev()
             .find(|mark| overlaps(selected, &mark.pages))
     }
 
     pub(super) fn update(&mut self, pages: Passage, color: Option<Ink>) -> io::Result<bool> {
+        validate(&pages)?;
+
+        self.edit(|marks, visible| {
+            if let Some(color) = color {
+                marks.retain(|mark| mark.pages != pages);
+                marks.push(Highlight { pages, color });
+            } else {
+                // Only remove a mark the reader saw. A newer overlapping mark
+                // may have been written by another session since we opened.
+                let Some(target) = Self::removal_target(visible, &pages) else {
+                    return false;
+                };
+
+                let Some(index) = marks.iter().position(|mark| mark == target) else {
+                    return false;
+                };
+
+                marks.remove(index);
+            }
+
+            true
+        })
+    }
+
+    fn edit(
+        &mut self,
+        apply: impl FnOnce(&mut Vec<Highlight>, &[Highlight]) -> bool,
+    ) -> io::Result<bool> {
         let Some((library, id)) = &self.store else {
             return Err(io::Error::other("No library"));
         };
-
-        validate(&pages)?;
 
         // Merge with other sessions under the existing library lock. A failed
         // read must never turn a damaged file into an empty collection.
         let _lock = library.try_lock_writes()?;
         let mut marks = read(library, id)?;
 
-        if let Some(color) = color {
-            marks.retain(|mark| mark.pages != pages);
-            marks.push(Highlight { pages, color });
-        } else {
-            // Only remove a mark the reader saw. A newer overlapping mark
-            // may have been written by another session since we opened.
-            let Some(target) = self.removal_target(&pages) else {
-                return Ok(false);
-            };
-
-            let Some(index) = marks.iter().position(|mark| mark == target) else {
-                return Ok(false);
-            };
-
-            marks.remove(index);
+        if !apply(&mut marks, &self.marks) {
+            return Ok(false);
         }
 
         let directory = library.directory().join("highlights");
@@ -250,6 +285,41 @@ mod tests {
 
         let other = PaperId::new(id.work_id(), NonZeroU32::new(2).unwrap());
         assert!(Annotations::open(directory.path(), &other).marks.is_empty());
+    }
+
+    #[test]
+    fn clear_highlights_is_atomic_and_limited_to_the_visible_paper_and_marks() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2401.12345", NonZeroU32::MIN);
+        let other = PaperId::new("2401.12346", NonZeroU32::MIN);
+        let mut session = Annotations::open(directory.path(), &id);
+        let mut second = Annotations::open(directory.path(), &other);
+        second.update(passage(1), Some(Ink::Pink)).unwrap();
+
+        let mut across_pages = passage(1);
+        across_pages.extend(passage(2));
+        session.update(across_pages, Some(Ink::Green)).unwrap();
+        session.update(passage(3), Some(Ink::Yellow)).unwrap();
+        assert_eq!(session.count(), 2);
+
+        let library = Library::new(directory.path().to_owned());
+        let lock = library.try_lock_writes().unwrap();
+        assert_eq!(
+            session.clear().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert_eq!(session.count(), 2);
+        assert_eq!(Annotations::open(directory.path(), &id).count(), 2);
+        drop(lock);
+
+        let mut concurrent = Annotations::open(directory.path(), &id);
+        concurrent.update(passage(4), Some(Ink::Purple)).unwrap();
+        session.clear().unwrap();
+
+        let reopened = Annotations::open(directory.path(), &id);
+        assert_eq!(reopened.count(), 1);
+        assert_eq!(reopened.lines(4)[0].1, Ink::Purple);
+        assert_eq!(Annotations::open(directory.path(), &other).count(), 1);
     }
 
     #[test]

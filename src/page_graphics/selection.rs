@@ -24,6 +24,7 @@ pub(super) const PASSAGE_ACTIONS: &str = "Ask AI chat\nHighlight\nCopy\nAdd to n
 pub(crate) enum PassageAction {
     Ask { source: String, passage: String },
     Highlight,
+    RemoveHighlight,
     Copy,
     AddToNotes(String),
 }
@@ -77,7 +78,8 @@ pub(super) struct Selection {
     drag: Option<Drag>,
     pub(super) picker: Rect,
     pub(super) active_row: Option<usize>,
-    hide_chat: bool,
+    pub(super) picker_label: &'static str,
+    removal: Option<Point>,
     pending_note: bool,
     pages: BTreeMap<usize, Page>,
     job: Option<Extraction>,
@@ -143,14 +145,6 @@ impl Request {
 }
 
 impl Selection {
-    pub(super) fn picker_actions(&self) -> &'static str {
-        if self.hide_chat {
-            ACTIONS_WITHOUT_CHAT
-        } else {
-            PASSAGE_ACTIONS
-        }
-    }
-
     fn take_reveal(&mut self) -> Option<(usize, Region)> {
         self.reveal.take().filter(|_| self.follow_keyboard)
     }
@@ -489,7 +483,7 @@ impl PageGraphics {
     pub(crate) fn open_picker(&mut self, point: Position, chat_available: bool) -> bool {
         let selection = &self.selection;
         let selecting = selection.drag.is_some() || selection.request.is_some();
-        if selecting || self.selection_has_queued_highlight() || !selection.has_selected_text() {
+        if selecting || self.highlight_pending() {
             return false;
         }
 
@@ -502,31 +496,55 @@ impl PageGraphics {
             return false;
         };
 
-        // Only the current highlight can receive a context click. A previous
-        // raster can still be visible while a new selection is being painted.
-        let cell = Point::from(hit).cell;
-        if hit.key.selection != selection.span(hit.key.page) {
-            return false;
+        // A previous raster can still be visible while the new one is being painted.
+        let target = Point::from(hit);
+        let selected = selection.has_selected_text()
+            && hit.key.selection == selection.span(target.page)
+            && selection
+                .highlights(hit.key)
+                .iter()
+                .any(|line| line.intersects(target.cell));
+        let saved = hit.key.annotations == self.annotations.revision(target.page)
+            && self
+                .annotations
+                .passage_at(target.page, target.cell)
+                .is_some();
+
+        // Freeze the rows even if an assistant reply arrives while the menu is open.
+        let mut label = match (selected, saved, chat_available) {
+            (false, false, _) => return false,
+            (false, true, _) => "Remove highlight",
+            (true, false, true) => PASSAGE_ACTIONS,
+            (true, false, false) => ACTIONS_WITHOUT_CHAT,
+            (true, true, true) => "Ask AI chat\nHighlight\nCopy\nAdd to notes\nRemove highlight",
+            (true, true, false) => "Highlight\nCopy\nAdd to notes\nRemove highlight",
+        };
+
+        let mut picker = self.picker_bounds(area, point, label);
+
+        // Keep the existing selection menu when the extra row would hide it.
+        if picker.is_empty() && selected && saved {
+            label = if chat_available {
+                PASSAGE_ACTIONS
+            } else {
+                ACTIONS_WITHOUT_CHAT
+            };
+            picker = self.picker_bounds(area, point, label);
         }
 
-        let lines = selection.highlights(hit.key);
-        if !lines.iter().any(|line| line.intersects(cell)) {
-            return false;
-        }
-
-        // Keep the same rows under the pointer if a reply finishes while the menu is open.
-        self.selection.hide_chat = !chat_available;
-        let picker = self.picker_bounds(area, point, self.selection.picker_actions());
         if picker.is_empty() {
             return false;
         }
 
+        self.selection.picker_label = label;
+        self.selection.removal = saved.then_some(target);
         self.selection.picker = picker;
         self.selection.active_row = Some(0);
         true
     }
 
     pub(crate) fn dismiss_picker(&mut self) -> bool {
+        self.selection.removal = None;
         !std::mem::take(&mut self.selection.picker).is_empty()
     }
 
@@ -556,21 +574,38 @@ impl PageGraphics {
     }
 
     pub(super) fn picker_row_at(&self, point: Position) -> Option<usize> {
-        let actions = self.selection.picker_actions();
+        let actions = self.selection.picker_label;
         let rows = action_picker::menu_rows(self.selection.picker, actions);
         if !rows.contains(point) {
             return None;
+        }
+
+        // Both rows of a native single-action button activate the same action.
+        if !actions.contains('\n') {
+            return Some(0);
         }
 
         Some(usize::from(point.y - rows.y))
     }
 
     pub(crate) fn passage_action_at(&self, point: Position) -> Option<PassageAction> {
-        let row = self.picker_row_at(point)?;
-        let actions = self.selection.picker_actions();
+        self.passage_action(self.picker_row_at(point)?)
+    }
+
+    pub(crate) fn focused_passage_action(&self) -> Option<PassageAction> {
+        self.passage_action(self.selection.active_row?)
+    }
+
+    fn passage_action(&self, row: usize) -> Option<PassageAction> {
+        let actions = self.selection.picker_label;
+        let action = actions.lines().nth(row)?;
+        if action == "Remove highlight" {
+            return Some(PassageAction::RemoveHighlight);
+        }
+
         let (a, b) = self.selection.range?;
         let passage = self.selected_passage()?;
-        match actions.lines().nth(row)? {
+        match action {
             "Highlight" => return Some(PassageAction::Highlight),
             "Copy" => return Some(PassageAction::Copy),
             "Add to notes" => return Some(PassageAction::AddToNotes(passage)),
@@ -821,6 +856,30 @@ impl PageGraphics {
         !self.selection.unsaved_drags.is_empty()
     }
 
+    pub(crate) fn highlight_count(&self) -> usize {
+        self.annotations.count()
+    }
+
+    pub(crate) fn clear_highlights(&mut self) {
+        let result = self.annotations.clear();
+        self.finish_highlight_edit(result);
+    }
+
+    pub(crate) fn remove_clicked_highlight(&mut self) {
+        let Some(target) = self.selection.removal.take() else {
+            return;
+        };
+
+        // A cell can touch only the edge of a line. Remove the hit passage
+        // exactly instead of treating the cell as a text selection.
+        let Some(passage) = self.annotations.passage_at(target.page, target.cell) else {
+            return;
+        };
+
+        let result = self.annotations.update(passage.clone(), None);
+        self.finish_highlight_edit(result);
+    }
+
     pub(crate) fn change_highlight(&mut self, color: Option<super::Ink>) {
         if self.selection.pending_note {
             return;
@@ -911,8 +970,18 @@ impl PageGraphics {
             return;
         }
 
-        match self.annotations.update(self.selection.passage(), color) {
-            Ok(true) => self.clear_selection(),
+        let result = self.annotations.update(self.selection.passage(), color);
+
+        // Edits to selected text consume it. Menu removal can target unrelated text.
+        if matches!(result, Ok(true)) {
+            self.clear_selection();
+        }
+        self.finish_highlight_edit(result);
+    }
+
+    fn finish_highlight_edit(&mut self, result: std::io::Result<bool>) {
+        match result {
+            Ok(true) => self.selection.message = None,
             Ok(false) => self.selection.message = Some("No highlight"),
             Err(error) => self.report_highlight_error(error.kind()),
         }
@@ -1539,6 +1608,106 @@ mod tests {
         graphics.change_highlight(ink);
         assert!(graphics.selection_has_queued_highlight());
         assert!(!graphics.open_picker(point, true));
+    }
+
+    #[test]
+    fn saved_highlight_picker_keeps_selection_actions_in_short_readers() {
+        use super::super::Ink;
+        use crate::paper::PaperId;
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let point = Position::new(4, 2);
+
+        // The short menu drops its borders before dropping the removal action.
+        for height in [4, 5, 6, 7] {
+            let mut graphics = reader_with_height(1, ReadingPosition::default(), height);
+            graphics.open_highlights(Some(directory.path()), &id);
+            graphics.selection.pages.insert(1, page("A"));
+            let cursor = Cursor { page: 1, index: 0 };
+            graphics.selection.range = Some((cursor, cursor));
+
+            let passage = graphics.selection.passage();
+            graphics
+                .annotations
+                .update(passage, Some(Ink::Yellow))
+                .unwrap();
+
+            let key = &mut graphics.displayed.as_mut().unwrap().slices[0].key;
+            key.selection = graphics.selection.span(1);
+            key.annotations = graphics.annotations.revision(1);
+
+            assert!(graphics.open_picker(point, true));
+            let actions = graphics
+                .selection
+                .picker
+                .positions()
+                .filter_map(|position| graphics.passage_action_at(position))
+                .collect::<Vec<_>>();
+            assert!(actions.contains(&PassageAction::Copy));
+            assert_eq!(
+                actions.contains(&PassageAction::RemoveHighlight),
+                height >= 5
+            );
+
+            if height >= 5 {
+                graphics.move_picker(false);
+                assert_eq!(
+                    graphics.focused_passage_action(),
+                    Some(PassageAction::RemoveHighlight)
+                );
+                graphics.remove_clicked_highlight();
+                assert_eq!(graphics.selected_passage().as_deref(), Some("A"));
+                assert_eq!(graphics.highlight_count(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn saved_highlight_picker_removes_only_the_newest_visible_overlap() {
+        use super::super::Ink;
+        use crate::paper::PaperId;
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let mut graphics = picker_reader(1);
+        graphics.open_highlights(Some(directory.path()), &id);
+
+        let first = Region {
+            left: 0.1,
+            top: 0.1,
+            right: 0.6,
+            bottom: 0.4,
+        };
+        let second = Region {
+            right: 0.5,
+            ..first
+        };
+        for (region, ink) in [(first, Ink::Yellow), (second, Ink::Green)] {
+            let pages = BTreeMap::from([(1, vec![region])]);
+            graphics.annotations.update(pages, Some(ink)).unwrap();
+        }
+
+        let point = Position::new(4, 2);
+        assert!(!graphics.open_picker(point, true));
+        graphics.displayed.as_mut().unwrap().slices[0]
+            .key
+            .annotations = graphics.annotations.revision(1);
+        assert!(graphics.open_picker(point, true));
+
+        graphics.selection.pages.insert(2, page("B"));
+        let cursor = Cursor { page: 2, index: 0 };
+        graphics.selection.range = Some((cursor, cursor));
+
+        graphics.remove_clicked_highlight();
+        assert_eq!(graphics.annotations.lines(1), vec![(first, Ink::Yellow)]);
+        assert_eq!(graphics.selected_passage().as_deref(), Some("B"));
+
+        graphics.clear_highlights();
+        assert_eq!(graphics.highlight_count(), 0);
+        assert_eq!(graphics.selected_passage().as_deref(), Some("B"));
     }
 
     #[test]

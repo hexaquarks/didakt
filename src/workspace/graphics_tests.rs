@@ -18,7 +18,7 @@ use super::Workspace;
 use crate::{
     discovery::{Completion, FeedResults},
     library::{Library, ReadingPosition},
-    page_graphics::{Ink, PageGraphics},
+    page_graphics::{Ink, PageGraphics, PaletteAction},
     paper::{Paper, PaperId},
 };
 
@@ -337,9 +337,141 @@ fn highlight_palette_accepts_both_shift_tab_encodings() {
         let _ = workspace.handle_key(KeyEvent::new(key, KeyModifiers::SHIFT));
 
         assert!(workspace.focus.get() == super::Focus::Content);
-        assert_eq!(workspace.graphics.borrow().palette, Some(Ink::Purple));
+        let focused = workspace.graphics.borrow().palette;
+        assert!(focused == Some(PaletteAction::Color(Ink::Purple)));
         press(&mut workspace, KeyCode::Esc);
     }
+}
+
+#[test]
+fn clear_highlights_requires_confirmation_and_defaults_to_cancel() {
+    let (_profile, mut workspace, id) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    press(&mut workspace, KeyCode::Char('c'));
+    let picker = render(&workspace);
+    assert!(picker.contains("Clear all…"));
+    assert!(picker.contains("Yellow  ✓"));
+
+    let palette = workspace.graphics.borrow().palette_area;
+    let clear = Position::new(palette.x + 1, palette.bottom() - 1);
+    mouse(
+        &mut workspace,
+        clear,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert!(workspace.confirmation.is_none());
+
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    press(&mut workspace, KeyCode::Char('h'));
+    wait_for_pdf(&mut workspace);
+
+    for cancel in [KeyCode::Enter, KeyCode::Esc] {
+        press(&mut workspace, KeyCode::Char('c'));
+        press(&mut workspace, KeyCode::Up);
+        press(&mut workspace, KeyCode::Enter);
+        let dialog = render(&workspace);
+        assert!(dialog.contains("Clear 1 highlight from this paper?"));
+        assert!(!dialog.contains(&id.to_string()));
+
+        press(&mut workspace, cancel);
+        assert!(workspace.confirmation.is_none());
+        assert_eq!(workspace.graphics.borrow().highlight_count(), 1);
+        wait_for_pdf(&mut workspace);
+    }
+
+    click_toolbar(&mut workspace, KeyCode::Char('c'));
+    render(&workspace);
+    mouse(
+        &mut workspace,
+        clear,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert!(workspace.confirmation.is_some());
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_pdf(&mut workspace);
+    assert_eq!(workspace.graphics.borrow().highlight_count(), 0);
+}
+
+#[test]
+fn right_click_removes_a_saved_highlight_without_a_selection() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let highlight = open_highlight_picker(&mut workspace);
+    mouse(
+        &mut workspace,
+        highlight,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    wait_for_pdf(&mut workspace);
+    assert!(!workspace.pdf_selection_active());
+
+    let screen = Rect::new(0, 0, WIDTH, HEIGHT);
+    let point = screen
+        .positions()
+        .find(|&point| workspace.graphics.get_mut().open_picker(point, true))
+        .expect("painted saved highlight");
+    workspace.graphics.get_mut().dismiss_picker();
+    mouse(
+        &mut workspace,
+        point,
+        MouseEventKind::Down(MouseButton::Right),
+        KeyModifiers::NONE,
+    );
+    render(&workspace);
+
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.graphics.borrow().highlight_count(), 1);
+
+    mouse(
+        &mut workspace,
+        point,
+        MouseEventKind::Down(MouseButton::Right),
+        KeyModifiers::NONE,
+    );
+    render(&workspace);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_pdf(&mut workspace);
+    assert_eq!(workspace.graphics.borrow().highlight_count(), 0);
+}
+
+#[test]
+fn click_remove_highlight_in_the_context_menu() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    open_highlight_picker(&mut workspace);
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_pdf(&mut workspace);
+
+    let screen = Rect::new(0, 0, WIDTH, HEIGHT);
+    assert!(
+        screen
+            .positions()
+            .any(|point| workspace.graphics.get_mut().open_picker(point, true))
+    );
+    render(&workspace);
+    let remove = screen
+        .positions()
+        .find(|&point| {
+            workspace.graphics.borrow().passage_action_at(point)
+                == Some(crate::page_graphics::PassageAction::RemoveHighlight)
+        })
+        .expect("Remove highlight in context menu");
+    mouse(
+        &mut workspace,
+        remove,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    wait_for_pdf(&mut workspace);
+    assert_eq!(workspace.graphics.borrow().highlight_count(), 0);
 }
 
 #[test]

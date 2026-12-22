@@ -24,6 +24,7 @@ const CANCEL_LABEL: &str = "Cancel";
 
 pub(super) enum ConfirmedAction {
     Quit,
+    ClearHighlights(PaperId, usize),
     Remove(PaperId, SavedMemberships),
 }
 
@@ -127,6 +128,20 @@ impl Confirmation {
         }
     }
 
+    pub(super) fn clear_highlights(id: PaperId, count: usize) -> Self {
+        let noun = if count == 1 {
+            "highlight"
+        } else {
+            "highlights"
+        };
+        Self {
+            message: format!("Clear {count} {noun} from this paper?"),
+            action: ConfirmedAction::ClearHighlights(id, count),
+            submit_focused: false,
+            scroll: 0,
+        }
+    }
+
     pub(super) fn remove(paper: &Paper, memberships: SavedMemberships) -> Self {
         let mut affected = Vec::new();
         for (count, kind) in [
@@ -169,6 +184,7 @@ impl Confirmation {
 
     fn labels(&self) -> (&'static str, &'static str) {
         match self.action {
+            ConfirmedAction::ClearHighlights(..) => (" Clear highlights? ", "Clear all"),
             ConfirmedAction::Quit => (" Quit Didakt? ", "Quit & discard"),
             ConfirmedAction::Remove(..) => (" Remove from Library? ", "Remove"),
         }

@@ -8,7 +8,7 @@ use zeroize::Zeroize;
 
 use crate::{
     assistant::{CitationKey, SelectionAction},
-    page_graphics::{Ink, PassageAction},
+    page_graphics::{Ink, PaletteAction, PassageAction},
     paper::Paper,
     scrollbar::is_wheel,
 };
@@ -209,7 +209,7 @@ impl Workspace {
         }
 
         self.pane_drag = None;
-        if self.graphics.get_mut().dismiss_picker() && key.code == KeyCode::Esc {
+        if self.handle_passage_picker_key(key) {
             return ControlFlow::Continue(());
         }
         self.graphics.get_mut().end_drag();
@@ -785,9 +785,9 @@ impl Workspace {
             let point = Position::new(mouse.column, mouse.row);
             if button == MouseButton::Left
                 && self.screen.get() == screen
-                && let Some(ink) = self.graphics.get_mut().palette_color_at(point)
+                && let Some(action) = self.graphics.get_mut().palette_action_at(point)
             {
-                self.choose_highlight_color(ink);
+                self.choose_palette_action(action);
             } else {
                 self.graphics.get_mut().palette = None;
             }
@@ -1130,6 +1130,34 @@ impl Workspace {
                 .is_some_and(|(paper, _, _)| self.assistant.citation_paper() == Some(&paper.id))
     }
 
+    fn handle_passage_picker_key(&mut self, key: KeyEvent) -> bool {
+        if !self.graphics.get_mut().picker_open() {
+            return false;
+        }
+
+        if key.modifiers.is_empty() && self.accepts_pdf_selection_keys() {
+            match key.code {
+                KeyCode::Up | KeyCode::Down => {
+                    self.graphics
+                        .get_mut()
+                        .move_picker(key.code == KeyCode::Down);
+                    return true;
+                }
+                KeyCode::Enter => {
+                    if let Some(action) = self.graphics.get_mut().focused_passage_action() {
+                        self.apply_passage_action(action);
+                    }
+                    self.graphics.get_mut().dismiss_picker();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
+        self.graphics.get_mut().dismiss_picker();
+        key.code == KeyCode::Esc
+    }
+
     fn activate_passage_action(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         if mouse.kind != MouseEventKind::Down(MouseButton::Left)
             || screen != self.screen.get()
@@ -1143,7 +1171,13 @@ impl Workspace {
             return false;
         };
 
+        self.apply_passage_action(action);
+        true
+    }
+
+    fn apply_passage_action(&mut self, action: PassageAction) {
         match action {
+            PassageAction::RemoveHighlight => self.graphics.get_mut().remove_clicked_highlight(),
             PassageAction::Highlight => {
                 let graphics = self.graphics.get_mut();
                 graphics.change_highlight(Some(graphics.ink));
@@ -1158,8 +1192,6 @@ impl Workspace {
                 }
             }
         }
-
-        true
     }
 
     pub(super) fn finish_requested_note(&mut self) {
@@ -1214,6 +1246,23 @@ impl Workspace {
             && self.accepts_pdf_selection_keys()
     }
 
+    fn choose_palette_action(&mut self, action: PaletteAction) {
+        let graphics = self.graphics.get_mut();
+        graphics.palette = None;
+
+        let PaletteAction::Color(ink) = action else {
+            let count = graphics.highlight_count();
+            if graphics.can_clear_highlights()
+                && let Some((paper, _, _)) = self.active_document()
+            {
+                self.confirmation = Some(Confirmation::clear_highlights(paper.id.clone(), count));
+            }
+            return;
+        };
+
+        self.choose_highlight_color(ink);
+    }
+
     fn choose_highlight_color(&mut self, ink: Ink) {
         let graphics = self.graphics.get_mut();
         graphics.palette = None;
@@ -1229,18 +1278,14 @@ impl Workspace {
     fn highlight_key(&mut self, key: KeyCode) -> bool {
         let graphics = self.graphics.get_mut();
         if let Some(focused) = graphics.palette.take() {
-            let colors = Ink::ALL;
-            let index = colors.iter().position(|ink| *ink == focused).unwrap();
-            let count = colors.len();
-
             match key {
                 KeyCode::Up | KeyCode::Left | KeyCode::BackTab => {
-                    graphics.palette = Some(colors[(index + count - 1) % count]);
+                    graphics.move_palette(focused, false);
                 }
                 KeyCode::Down | KeyCode::Right | KeyCode::Tab => {
-                    graphics.palette = Some(colors[(index + 1) % count]);
+                    graphics.move_palette(focused, true);
                 }
-                KeyCode::Enter => self.choose_highlight_color(focused),
+                KeyCode::Enter => self.choose_palette_action(focused),
                 KeyCode::Esc | KeyCode::Char('c') => {}
                 KeyCode::Char(digit) => {
                     let Some((_, ink)) = Ink::choices().find(|&(key, _)| key == digit) else {
@@ -1262,7 +1307,7 @@ impl Workspace {
                     .reader
                     .as_ref()
                     .and_then(|reader| reader.palette_anchor());
-                graphics.palette = Some(graphics.ink);
+                graphics.palette = Some(PaletteAction::Color(graphics.ink));
             }
             KeyCode::Char('h') if selected || graphics.has_unsaved_highlights() => {
                 graphics.change_highlight(Some(graphics.ink));
@@ -1685,6 +1730,18 @@ impl Workspace {
             Some(DialogAction::Submit) => {
                 let confirmed = self.confirmation.take().expect("confirmation is open");
                 match confirmed.into_action() {
+                    ConfirmedAction::ClearHighlights(id, count) => {
+                        let same_paper = self
+                            .active_document()
+                            .is_some_and(|(paper, _, _)| paper.id == id);
+                        let graphics = self.graphics.get_mut();
+                        if same_paper
+                            && graphics.highlight_count() == count
+                            && graphics.can_clear_highlights()
+                        {
+                            graphics.clear_highlights();
+                        }
+                    }
                     ConfirmedAction::Quit => {
                         self.quit_confirmed = self.flush_notes_before_quitting();
                     }
