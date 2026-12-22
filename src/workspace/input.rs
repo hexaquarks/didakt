@@ -8,6 +8,7 @@ use zeroize::Zeroize;
 
 use crate::{
     assistant::{CitationKey, SelectionAction},
+    page_graphics::PassageAction,
     paper::Paper,
     scrollbar::is_wheel,
 };
@@ -741,10 +742,10 @@ impl Workspace {
         // Hit-test the status that was displayed before the mouse event clears the prefix.
         let prefix_was_armed = self.prefix.armed;
         let menu_was_open = self.tabs.menu_open();
-        let asked = !menu_was_open && self.ask_about_selection(mouse, screen);
+        let activated = !menu_was_open && self.activate_passage_action(mouse, screen);
         let dismissed = mouse.kind != MouseEventKind::Up(MouseButton::Right)
             && self.graphics.get_mut().dismiss_picker();
-        let handled = asked
+        let handled = activated
             || (!menu_was_open && self.open_passage_picker(mouse, screen))
             || self.handle_mouse_action(mouse, screen);
 
@@ -757,11 +758,13 @@ impl Workspace {
     fn update_mouse_hover(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         let position = Position::new(mouse.column, mouse.row);
         let point = (self.screen.get() == screen && screen.contains(position)).then_some(position);
+        let picker_changed =
+            mouse.kind == MouseEventKind::Moved && self.graphics.get_mut().hover_picker(point);
         let controls_changed = self.hover.get_mut().move_to(point);
         let sidebar_point = if self.overlay_open() { None } else { point };
         let sidebar_changed = self.sidebar.hover(sidebar_point);
 
-        controls_changed || sidebar_changed
+        picker_changed || controls_changed || sidebar_changed
     }
 
     fn handle_mouse_action(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
@@ -1084,13 +1087,13 @@ impl Workspace {
             || self.editing_pdf_search()
             || self.prefix.armed
             || self.active_document().is_none()
-            || self.assistant.is_pending()
         {
             return false;
         }
 
         let point = Position::new(mouse.column, mouse.row);
-        if !self.graphics.get_mut().open_picker(point) {
+        let chat_available = self.can_quote_passage();
+        if !self.graphics.get_mut().open_picker(point, chat_available) {
             return false;
         }
 
@@ -1099,30 +1102,58 @@ impl Workspace {
         true
     }
 
-    fn ask_about_selection(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+    fn can_quote_passage(&self) -> bool {
+        !self.assistant.is_pending()
+            && self
+                .active_document()
+                .is_some_and(|(paper, _, _)| self.assistant.citation_paper() == Some(&paper.id))
+    }
+
+    fn activate_passage_action(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         if mouse.kind != MouseEventKind::Down(MouseButton::Left)
             || screen != self.screen.get()
             || !self.accepts_pdf_selection_keys()
-            || self.assistant.is_pending()
         {
             return false;
         }
 
         let point = Position::new(mouse.column, mouse.row);
-        let Some((source, passage)) = self.graphics.get_mut().quote_at(point) else {
+        let Some(action) = self.graphics.get_mut().passage_action_at(point) else {
             return false;
         };
-        let Some((paper, _, _)) = self.active_document() else {
-            return false;
-        };
-        if self.assistant.citation_paper() != Some(&paper.id) {
-            return false;
+
+        match action {
+            PassageAction::Copy => self.graphics.get_mut().copy_selection(),
+            PassageAction::AddToNotes(passage) => self.add_passage_to_notes(&passage),
+            PassageAction::Ask { source, passage } => {
+                if self.can_quote_passage() {
+                    self.graphics.get_mut().clear_selection();
+                    self.select_paper_side(paper_side::PaperSideMode::Chat);
+                    self.assistant.append_pdf_quote(&source, &passage);
+                }
+            }
         }
 
-        self.graphics.get_mut().clear_selection();
-        self.select_paper_side(paper_side::PaperSideMode::Chat);
-        self.assistant.append_pdf_quote(&source, &passage);
         true
+    }
+
+    pub(super) fn finish_requested_note(&mut self) {
+        if let Some(passage) = self.graphics.get_mut().take_requested_note()
+            && self.accepts_pdf_selection_keys()
+        {
+            self.add_passage_to_notes(&passage);
+        }
+    }
+
+    fn add_passage_to_notes(&mut self, passage: &str) {
+        self.select_paper_side(paper_side::PaperSideMode::Notes);
+        if let Some(reader) = &self.reader
+            && self
+                .notes
+                .append_passage(&reader.paper.id, passage, self.editor_input_mode())
+        {
+            self.graphics.get_mut().clear_selection();
+        }
     }
 
     fn handle_pdf_drag(&mut self, mouse: MouseEvent) -> bool {
@@ -1178,6 +1209,12 @@ impl Workspace {
         };
         if key.code == KeyCode::Esc && key.modifiers.is_empty() {
             graphics.clear_selection();
+            return true;
+        }
+
+        if key.code == KeyCode::Char('t') && key.modifiers.is_empty() && can_copy {
+            graphics.request_note();
+            self.finish_requested_note();
             return true;
         }
 

@@ -302,6 +302,21 @@ impl Vim {
         Some(self.selection(widget)?.text(widget.lines()).as_text())
     }
 
+    pub(super) fn finish_before_append(&mut self, widget: &mut TextArea<'_>) {
+        self.prompt = None;
+        self.escape(widget);
+        self.goal_column = None;
+    }
+
+    // A direct TextArea append is one edit, separate from the preceding Vim command.
+    pub(super) fn record_append(&mut self, before: DataCursor, after: DataCursor) {
+        self.history.record(UndoGroup {
+            before,
+            after,
+            steps: 1,
+        });
+    }
+
     pub(super) fn reset(&mut self, widget: &mut TextArea<'_>) -> bool {
         let modified = self.finish_insert_group(widget, true);
         *self = Self::default();

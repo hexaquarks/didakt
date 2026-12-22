@@ -33,6 +33,7 @@ mod worker;
 
 use herdr::HerdrPlacement;
 use layout::{DocumentLayout, PageHit, PageKey, Viewport, Zoom};
+pub(crate) use selection::PassageAction;
 use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough, UploadCheck};
 pub(crate) use terminal::{KITTY_PLACEHOLDER, sync_frame};
 pub(crate) use thumbnail::{PdfRevision, Thumbnail, ThumbnailRenderer};
@@ -914,7 +915,7 @@ impl PageGraphics {
         }
 
         if !picker.is_empty() {
-            self.draw_picker(frame, picker, selection::ASK_AI_CHAT);
+            self.draw_picker(frame, picker, self.selection.picker_actions());
         }
 
         if !self.occluded {

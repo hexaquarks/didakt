@@ -255,6 +255,50 @@ impl Notes {
         self.page_editor(paper).is_some()
     }
 
+    pub(super) fn append_passage(
+        &mut self,
+        paper: &PaperId,
+        passage: &str,
+        mode: EditorInputMode,
+    ) -> bool {
+        let Some(draft) = &mut self.draft else {
+            return false;
+        };
+        if &draft.paper.id != paper {
+            return false;
+        }
+
+        let Ok(editor) = &mut draft.editor else {
+            return false;
+        };
+
+        let markdown = &mut editor.markdown;
+        if mode == EditorInputMode::Vim {
+            markdown.vim.finish_before_append(markdown.widget.get_mut());
+        }
+
+        // Leave a blank line before the passage and another before the next edit.
+        let text = markdown.source();
+        let separator = if text.ends_with("\n\n") {
+            ""
+        } else if text.is_empty() || text.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
+
+        let before = markdown.widget.get_mut().cursor();
+        markdown.append(&format!("{separator}{passage}\n\n"));
+
+        if mode == EditorInputMode::Vim {
+            let after = markdown.widget.get_mut().cursor();
+            markdown.vim.record_append(before, after);
+        }
+
+        draft.mark_changed();
+        true
+    }
+
     pub(super) fn insert_page_link(&mut self, source: &SourceLink, mode: EditorInputMode) {
         let Some(editor) = self.page_editor(source.paper_id()) else {
             return;

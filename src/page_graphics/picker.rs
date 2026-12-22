@@ -10,6 +10,7 @@ pub(super) struct PickerImage {
     pub(super) page: PreparedPage,
     pub(super) area: Rect,
     label: &'static str,
+    active: Option<usize>,
 }
 
 impl PageGraphics {
@@ -21,18 +22,19 @@ impl PageGraphics {
     ) -> Rect {
         let native = !matches!(self.backend, GraphicsBackend::Halfblocks(_));
         let bounds = action_picker::position(area, anchor, label, native);
-        if bounds.is_empty() || bounds.height != action_picker::IMAGE_HEIGHT {
+        if bounds.is_empty() || bounds.height != action_picker::image_height(label) {
             return bounds;
         }
 
         if let Some(image) = &self.picker_image
             && image.label == label
+            && image.active == Some(0)
         {
             return bounds;
         }
 
         self.retire_picker();
-        let Some(page) = self.prepare_picker(label, bounds.as_size()) else {
+        let Some(page) = self.prepare_picker(label, bounds.as_size(), Some(0)) else {
             return action_picker::position(area, anchor, label, false);
         };
 
@@ -40,12 +42,48 @@ impl PageGraphics {
             page,
             area: Rect::ZERO,
             label,
+            active: Some(0),
         });
         bounds
     }
 
-    fn prepare_picker(&self, label: &str, size: Size) -> Option<PreparedPage> {
-        let raster = action_picker::raster(label, size)?;
+    pub(crate) fn hover_picker(&mut self, point: Option<Position>) -> bool {
+        let area = self.selection.picker;
+        if area.is_empty() {
+            return false;
+        }
+
+        let active = point.and_then(|point| self.picker_row_at(point));
+        if active == self.selection.active_row {
+            return false;
+        }
+
+        if let Some(image) = &self.picker_image {
+            let label = image.label;
+            let Some(page) = self.prepare_picker(label, area.as_size(), active) else {
+                return false;
+            };
+
+            self.retire_picker();
+            self.picker_image = Some(PickerImage {
+                page,
+                area,
+                label,
+                active,
+            });
+        }
+
+        self.selection.active_row = active;
+        true
+    }
+
+    fn prepare_picker(
+        &self,
+        label: &str,
+        size: Size,
+        active: Option<usize>,
+    ) -> Option<PreparedPage> {
+        let raster = action_picker::raster(label, size, active)?;
         let bounds = self.backend.reader_bounds(size);
         let fitted = raster.resize_exact(bounds.0, bounds.1, image::imageops::FilterType::Lanczos3);
         self.backend
@@ -64,7 +102,12 @@ impl PageGraphics {
             image.area = area;
             image.page.draw(frame, area, 0, 0);
         } else {
-            action_picker::draw_text(frame, area, label);
+            let active = if label.contains('\n') {
+                self.selection.active_row
+            } else {
+                Some(0)
+            };
+            action_picker::draw_text(frame, area, label, active);
         }
     }
 

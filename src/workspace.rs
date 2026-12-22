@@ -506,6 +506,8 @@ impl Workspace {
             selection_moved = true;
         }
 
+        self.finish_requested_note();
+
         let citation_changed = self.poll_citation();
         let search_changed = self
             .reader

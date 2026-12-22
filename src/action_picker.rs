@@ -12,8 +12,7 @@ use crate::theme;
 
 const BORDER: u16 = 1;
 const SIDE_PADDING: u16 = 1;
-const TEXT_HEIGHT: u16 = BORDER * 2 + 1;
-pub(crate) const IMAGE_HEIGHT: u16 = 2;
+const SINGLE_ACTION_HEIGHT: u16 = 2;
 
 // The strip contains printable ASCII in order. Three glyphs fit in two cells.
 // Keep the frame, padding and text on the same grid when scaling to terminal pixels.
@@ -21,18 +20,36 @@ const CELL_WIDTH: u32 = 36;
 const CELL_HEIGHT: u32 = 80;
 const GLYPH_WIDTH: u32 = 24;
 
+pub(crate) fn image_height(label: &str) -> u16 {
+    // Keep the original two-cell button for Close. In a menu, each hit
+    // target must align with a full terminal row, even on native graphics.
+    (label.lines().count() as u16).max(SINGLE_ACTION_HEIGHT)
+}
+
 pub(crate) fn position(area: Rect, anchor: Position, label: &str, graphics: bool) -> Rect {
-    let text_width = label.cell_width();
-    let size = if graphics && label.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+    let text_width = label
+        .lines()
+        .map(CellWidth::cell_width)
+        .max()
+        .unwrap_or_default();
+    let size = if graphics
+        && label
+            .lines()
+            .flat_map(str::bytes)
+            .all(|byte| (b' '..=b'~').contains(&byte))
+    {
         let pixels = u32::from(text_width) * GLYPH_WIDTH;
         let columns = pixels.div_ceil(CELL_WIDTH) as u16;
-        Size::new(columns + 2 * (BORDER + SIDE_PADDING), IMAGE_HEIGHT)
+        Size::new(columns + 2 * (BORDER + SIDE_PADDING), image_height(label))
     } else {
         let minimum = text_width + BORDER * 2;
         if area.width < minimum {
             return Rect::ZERO;
         }
-        Size::new((minimum + SIDE_PADDING * 2).min(area.width), TEXT_HEIGHT)
+        Size::new(
+            (minimum + SIDE_PADDING * 2).min(area.width),
+            label.lines().count() as u16 + BORDER * 2,
+        )
     };
 
     if area.width < size.width || area.height < size.height {
@@ -44,7 +61,7 @@ pub(crate) fn position(area: Rect, anchor: Position, label: &str, graphics: bool
 
 pub(crate) fn option(area: Rect) -> Rect {
     // The compact action straddles the row boundary. Either row accepts a click.
-    let vertical = if area.height == IMAGE_HEIGHT {
+    let vertical = if area.height == SINGLE_ACTION_HEIGHT {
         0
     } else {
         BORDER
@@ -52,17 +69,40 @@ pub(crate) fn option(area: Rect) -> Rect {
     area.inner(Margin::new(BORDER, vertical))
 }
 
-pub(crate) fn draw_text(frame: &mut Frame, area: Rect, label: &str) {
+pub(crate) fn menu_rows(area: Rect, label: &str) -> Rect {
+    if area.height == image_height(label) {
+        area.inner(Margin::new(BORDER, 0))
+    } else {
+        option(area)
+    }
+}
+
+pub(crate) fn draw_text(frame: &mut Frame, area: Rect, label: &str, active: Option<usize>) {
     let border = Block::bordered()
         .style(theme::dialog())
         .border_style(theme::dialog_title());
     frame.render_widget(Clear, area);
     frame.render_widget(border, area);
 
-    let row = option(area);
+    let rows = menu_rows(area, label);
     let selected = theme::dialog().bg(theme::ACCENT).fg(theme::ELEVATED);
-    frame.buffer_mut().set_style(row, selected);
-    frame.render_widget(Line::raw(label).centered(), row);
+    if let Some(row) = active.and_then(|index| rows.rows().nth(index)) {
+        frame.buffer_mut().set_style(row, selected);
+    }
+
+    let padded = label
+        .lines()
+        .all(|line| line.cell_width() + 2 * SIDE_PADDING <= rows.width);
+    for (row, text) in rows.rows().zip(label.lines()) {
+        let line = if rows.height == 1 {
+            Line::raw(text).centered()
+        } else if padded {
+            Line::raw(format!(" {text}"))
+        } else {
+            Line::raw(text)
+        };
+        frame.render_widget(line, row);
+    }
 }
 
 fn opaque(color: Color) -> Option<Rgba<u8>> {
@@ -73,7 +113,7 @@ fn opaque(color: Color) -> Option<Rgba<u8>> {
     Some(Rgba([red, green, blue, u8::MAX]))
 }
 
-pub(crate) fn raster(label: &str, size: Size) -> Option<DynamicImage> {
+pub(crate) fn raster(label: &str, size: Size, active: Option<usize>) -> Option<DynamicImage> {
     let ink = opaque(theme::ELEVATED)?;
     let accent = opaque(theme::ACCENT)?;
     let width = u32::from(size.width) * CELL_WIDTH;
@@ -89,29 +129,56 @@ pub(crate) fn raster(label: &str, size: Size) -> Option<DynamicImage> {
     const INNER_INSET: u32 = OUTER_INSET + STROKE;
     inset(OUTER_INSET, OUTER_INSET, accent);
     inset(INNER_INSET, INNER_INSET, ink);
-    inset(CELL_WIDTH, CELL_HEIGHT / 2, accent);
+    if !label.contains('\n') {
+        inset(CELL_WIDTH, CELL_HEIGHT / 2, accent);
+    } else if let Some(row) = active.filter(|&row| row < usize::from(size.height)) {
+        let top = (row as u32 * CELL_HEIGHT).max(INNER_INSET);
+        let bottom = ((row as u32 + 1) * CELL_HEIGHT).min(height - INNER_INSET);
+        let fill = RgbaImage::from_pixel(width - 2 * CELL_WIDTH, bottom - top, accent);
+        imageops::replace(&mut canvas, &fill, CELL_WIDTH.into(), top.into());
+    }
 
-    paint_label(&mut canvas, label, ink)?;
+    paint_label(&mut canvas, label, active)?;
     Some(canvas.into())
 }
 
-fn paint_label(canvas: &mut RgbaImage, label: &str, ink: Rgba<u8>) -> Option<()> {
+fn paint_label(canvas: &mut RgbaImage, label: &str, active: Option<usize>) -> Option<()> {
     let mut glyphs = image::load_from_memory(include_bytes!("picker-glyphs.png"))
         .ok()?
         .into_rgba8();
-    for pixel in glyphs.pixels_mut() {
-        let alpha = pixel[3];
-        *pixel = ink;
-        pixel[3] = alpha;
-    }
+    let multiline = label.contains('\n');
+    for (row, text) in label.lines().enumerate() {
+        let ink = if !multiline || active == Some(row) {
+            opaque(theme::ELEVATED)?
+        } else {
+            opaque(theme::TEXT)?
+        };
+        for pixel in glyphs.pixels_mut() {
+            let alpha = pixel[3];
+            *pixel = ink;
+            pixel[3] = alpha;
+        }
 
-    let mut x = (canvas.width() - label.len() as u32 * GLYPH_WIDTH) / 2;
-    let y = (canvas.height() - glyphs.height()) / 2;
-    for byte in label.bytes() {
-        let offset = u32::from(byte - b' ') * GLYPH_WIDTH;
-        let glyph = glyphs.view(offset, 0, GLYPH_WIDTH, glyphs.height());
-        imageops::overlay(canvas, &*glyph, x.into(), y.into());
-        x += GLYPH_WIDTH;
+        let (mut x, y) = if multiline {
+            let top = row as u32 * CELL_HEIGHT;
+            (
+                CELL_WIDTH + GLYPH_WIDTH / 2,
+                top + (CELL_HEIGHT - glyphs.height()) / 2,
+            )
+        } else {
+            let width = text.len() as u32 * GLYPH_WIDTH;
+            (
+                (canvas.width() - width) / 2,
+                (canvas.height() - glyphs.height()) / 2,
+            )
+        };
+
+        for byte in text.bytes() {
+            let offset = u32::from(byte - b' ') * GLYPH_WIDTH;
+            let glyph = glyphs.view(offset, 0, GLYPH_WIDTH, glyphs.height());
+            imageops::overlay(canvas, &*glyph, x.into(), y.into());
+            x += GLYPH_WIDTH;
+        }
     }
 
     Some(())
@@ -130,7 +197,7 @@ mod tests {
         for (label, width) in [("Close", 8), ("Ask AI chat", 12)] {
             let menu = position(area, click, label, true);
             assert_eq!(menu, Rect::new(click.x, click.y, width, 2));
-            assert!(raster(label, menu.as_size()).is_some());
+            assert!(raster(label, menu.as_size(), Some(0)).is_some());
 
             let clamped = position(area, corner, label, true);
             assert_eq!(clamped.right(), area.right());
@@ -145,6 +212,59 @@ mod tests {
     }
 
     #[test]
+    fn menu_rows_fit_above_the_lower_corner_in_both_renderers() {
+        let area = Rect::new(2, 3, 24, 10);
+        let corner = Position::new(area.right() - 1, area.bottom() - 1);
+        let label = "Ask AI chat\nCopy\nAdd to notes";
+
+        for native in [true, false] {
+            let menu = position(area, corner, label, native);
+            let rows = menu_rows(menu, label);
+            assert_eq!(menu.bottom(), area.bottom());
+            assert_eq!(menu.right(), area.right());
+            assert_eq!(rows.height, 3);
+            assert_eq!(rows.y - menu.y, u16::from(!native));
+            assert!(!rows.contains(corner));
+
+            let short = Rect::new(area.x, area.y, area.width, menu.height - 1);
+            assert!(position(short, corner, label, native).is_empty());
+        }
+    }
+
+    #[test]
+    fn only_the_active_row_has_an_accent_background() {
+        let area = Rect::new(0, 0, 24, 10);
+        let label = "Ask AI chat\nCopy\nAdd to notes";
+        let native = position(area, Position::ORIGIN, label, true);
+        let text = position(area, Position::ORIGIN, label, false);
+        let backend = ratatui::backend::TestBackend::new(area.width, area.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        for active in [Some(0), Some(1), Some(2), None] {
+            let image = raster(label, native.as_size(), active).unwrap();
+            let frame = terminal
+                .draw(|frame| draw_text(frame, text, label, active))
+                .unwrap();
+
+            for (index, row) in menu_rows(text, label).rows().enumerate() {
+                let (background, foreground) = if active == Some(index) {
+                    (theme::ACCENT, theme::ELEVATED)
+                } else {
+                    (theme::ELEVATED, theme::TEXT)
+                };
+
+                let cell = &frame.buffer[(row.x + SIDE_PADDING, row.y)];
+                assert_eq!(cell.bg, background);
+                assert_eq!(cell.fg, foreground);
+
+                // Sample the padding beside the text, away from the glyphs.
+                let y = index as u32 * CELL_HEIGHT + CELL_HEIGHT / 2;
+                assert_eq!(image.get_pixel(CELL_WIDTH, y), opaque(background).unwrap());
+            }
+        }
+    }
+
+    #[test]
     fn text_terminal_keeps_a_border_and_single_cell_padding() {
         let area = Rect::new(0, 0, 24, 10);
         let label = "Ask AI chat";
@@ -152,7 +272,7 @@ mod tests {
         let backend = ratatui::backend::TestBackend::new(area.width, area.height);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         let frame = terminal
-            .draw(|frame| draw_text(frame, menu, label))
+            .draw(|frame| draw_text(frame, menu, label, Some(0)))
             .unwrap();
 
         let row: String = (menu.x..menu.right())
