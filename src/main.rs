@@ -110,11 +110,10 @@ fn run_events(
         provider_paste_active = accepts_provider_paste;
 
         if provider_paste_ended || discard_buffered_paste {
-            discard_buffered_paste = poll_buffered_paste(
-                pending_event.is_some(),
-                event::poll,
-                event::discard_pending_paste,
-            )?;
+            use crossterm::event::{discard_pending_paste, poll};
+
+            let queued = pending_event.is_some();
+            discard_buffered_paste = poll_buffered_paste(queued, poll, discard_pending_paste)?;
         }
 
         if !discard_buffered_paste {
@@ -584,17 +583,17 @@ mod tests {
     }
 
     #[test]
-    fn buffered_paste_protects_an_already_queued_event_without_polling() {
-        let mut claimed = false;
-        let buffered = poll_buffered_paste(
-            true,
-            |_| panic!("the event is already queued"),
-            || claimed = true,
-        )
-        .unwrap();
+    fn buffered_paste_drains_queued_input_before_propagating_poll_errors() {
+        let mut claims = 0;
+        let failed_poll = |_: Duration| Err(io::Error::from(io::ErrorKind::BrokenPipe));
 
-        assert!(claimed);
+        let buffered = poll_buffered_paste(true, failed_poll, || claims += 1).unwrap();
         assert!(buffered);
+        assert_eq!(claims, 1);
+
+        let error = poll_buffered_paste(false, failed_poll, || claims += 1).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(claims, 2);
     }
 
     fn wheel_down() -> MouseEvent {
