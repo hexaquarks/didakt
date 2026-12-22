@@ -309,7 +309,7 @@ fn failed_native_replacement_restores_the_key_or_blocks_requests() {
     for (refuse_restore, discard_staging, error) in [
         (false, false, "credential store"),
         (true, false, "update was interrupted"),
-        (false, true, "provider preferences"),
+        (false, true, "Could not load or save provider preferences"),
     ] {
         let sandbox = Sandbox::new();
         let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
