@@ -1,0 +1,280 @@
+use std::{collections::BTreeMap, fs, io, path::Path};
+
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+use crate::{library::Library, paper::PaperId, paper_files, pdf::search::Region};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) enum Ink {
+    #[default]
+    Yellow,
+    Green,
+    Pink,
+    Purple,
+}
+
+impl Ink {
+    pub(crate) const ALL: [Self; 4] = [Self::Yellow, Self::Green, Self::Pink, Self::Purple];
+
+    pub(crate) fn choices() -> impl Iterator<Item = (char, Self)> {
+        ('1'..='9').zip(Self::ALL)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Yellow => "Yellow",
+            Self::Green => "Green",
+            Self::Pink => "Pink",
+            Self::Purple => "Purple",
+        }
+    }
+
+    pub(crate) fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::Yellow => [255, 245, 101],
+            Self::Green => [139, 238, 149],
+            Self::Pink => [255, 154, 192],
+            Self::Purple => [207, 160, 255],
+        }
+    }
+}
+
+// One passage can span several physical pages. Coordinates are fractions of
+// the uncropped page, independent of the terminal and current zoom.
+pub(super) type Passage = BTreeMap<usize, Vec<Region>>;
+
+#[derive(Deserialize, PartialEq, Serialize)]
+struct Highlight {
+    color: Ink,
+    pages: Passage,
+}
+
+#[derive(Default)]
+pub(super) struct Annotations {
+    store: Option<(Library, PaperId)>,
+    marks: Vec<Highlight>,
+    revision: u64,
+    pub(super) unreadable: bool,
+}
+
+impl Annotations {
+    pub(super) fn open(directory: &Path, id: &PaperId) -> Self {
+        let library = Library::new(directory.to_owned());
+        let result = read(&library, id);
+
+        Self {
+            store: Some((library, id.clone())),
+            unreadable: result.is_err(),
+            marks: result.unwrap_or_default(),
+            revision: 1,
+        }
+    }
+
+    pub(super) fn revision(&self, page: usize) -> u64 {
+        if self.marks.iter().any(|mark| mark.pages.contains_key(&page)) {
+            self.revision
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn lines(&self, page: usize) -> Vec<(Region, Ink)> {
+        let mut lines = Vec::new();
+        for mark in &self.marks {
+            if let Some(regions) = mark.pages.get(&page) {
+                lines.extend(regions.iter().map(|line| (*line, mark.color)));
+            }
+        }
+        lines
+    }
+
+    pub(super) fn update(&mut self, pages: Passage, color: Option<Ink>) -> io::Result<bool> {
+        let Some((library, id)) = &self.store else {
+            return Err(io::Error::other("No library"));
+        };
+
+        validate(&pages)?;
+
+        // Merge with other sessions under the existing library lock. A failed
+        // read must never turn a damaged file into an empty collection.
+        let _lock = library.try_lock_writes()?;
+        let mut marks = read(library, id)?;
+
+        if let Some(color) = color {
+            marks.retain(|mark| mark.pages != pages);
+            marks.push(Highlight { pages, color });
+        } else {
+            // Only remove a mark the reader saw. A newer overlapping mark
+            // may have been written by another session since we opened.
+            let Some(target) = self
+                .marks
+                .iter()
+                .rev()
+                .find(|mark| overlaps(&pages, &mark.pages))
+            else {
+                return Ok(false);
+            };
+
+            let Some(index) = marks.iter().position(|mark| mark == target) else {
+                return Ok(false);
+            };
+
+            marks.remove(index);
+        }
+
+        let directory = library.directory().join("highlights");
+        fs::create_dir_all(&directory)?;
+
+        let mut file = NamedTempFile::new_in(&directory)?;
+        serde_json::to_writer(&mut file, &marks)?;
+        file.persist(directory.join(filename(id)?))?;
+
+        self.marks = marks;
+        self.unreadable = false;
+        self.revision += 1;
+        Ok(true)
+    }
+}
+
+fn filename(id: &PaperId) -> io::Result<String> {
+    Ok(format!("{}.json", paper_files::file_stem(id)?))
+}
+
+fn read(library: &Library, id: &PaperId) -> io::Result<Vec<Highlight>> {
+    let path = library.directory().join("highlights").join(filename(id)?);
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+
+    let marks: Vec<Highlight> = serde_json::from_slice(&bytes)?;
+    for mark in &marks {
+        validate(&mark.pages)?;
+    }
+
+    Ok(marks)
+}
+
+fn validate(pages: &Passage) -> io::Result<()> {
+    if pages.is_empty()
+        || pages
+            .iter()
+            .any(|(&page, lines)| page == 0 || lines.is_empty() || !lines.iter().all(valid_region))
+    {
+        return Err(io::Error::other("Invalid highlight geometry"));
+    }
+
+    Ok(())
+}
+
+fn valid_region(line: &Region) -> bool {
+    0.0 <= line.left
+        && line.left < line.right
+        && line.right <= 1.0
+        && 0.0 <= line.top
+        && line.top < line.bottom
+        && line.bottom <= 1.0
+}
+
+fn overlaps(selected: &Passage, saved: &Passage) -> bool {
+    selected.iter().any(|(page, lines)| {
+        saved.get(page).is_some_and(|regions| {
+            lines
+                .iter()
+                .any(|line| regions.iter().any(|region| line.intersects(*region)))
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU32;
+
+    fn passage(page: usize) -> Passage {
+        let line = Region {
+            left: 0.1,
+            top: 0.3,
+            right: 0.5,
+            bottom: 0.4,
+        };
+        BTreeMap::from([(page, vec![line])])
+    }
+
+    #[test]
+    fn highlights_merge_sessions_reopen_and_isolate_editions() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2401.12345", NonZeroU32::MIN);
+        let mut first = Annotations::open(directory.path(), &id);
+        let mut second = Annotations::open(directory.path(), &id);
+
+        let mut across_pages = passage(1);
+        across_pages.extend(passage(2));
+        first
+            .update(across_pages.clone(), Some(Ink::Green))
+            .unwrap();
+        second.update(passage(3), Some(Ink::Pink)).unwrap();
+
+        let mut reopened = Annotations::open(directory.path(), &id);
+        assert_eq!(reopened.lines(1), vec![(across_pages[&1][0], Ink::Green)]);
+        assert_eq!(reopened.lines(2), reopened.lines(1));
+        assert_eq!(reopened.lines(3)[0].1, Ink::Pink);
+
+        reopened.update(across_pages, Some(Ink::Purple)).unwrap();
+        assert_eq!(reopened.lines(1).len(), 1);
+        assert_eq!(reopened.lines(2)[0].1, Ink::Purple);
+
+        assert!(reopened.update(passage(2), None).unwrap());
+        assert!(reopened.lines(1).is_empty());
+        assert_eq!(reopened.lines(3)[0].1, Ink::Pink);
+
+        let other = PaperId::new(id.work_id(), NonZeroU32::new(2).unwrap());
+        assert!(Annotations::open(directory.path(), &other).marks.is_empty());
+    }
+
+    #[test]
+    fn highlight_removal_preserves_an_unseen_overlap() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2401.12345", NonZeroU32::MIN);
+        let mut first = Annotations::open(directory.path(), &id);
+        first.update(passage(1), Some(Ink::Green)).unwrap();
+
+        let mut second = Annotations::open(directory.path(), &id);
+        let mut shorter = passage(1);
+        shorter.get_mut(&1).unwrap()[0].right = 0.3;
+        second.update(shorter.clone(), Some(Ink::Pink)).unwrap();
+
+        assert!(first.update(passage(1), None).unwrap());
+        let reopened = Annotations::open(directory.path(), &id);
+        assert_eq!(reopened.lines(1), vec![(shorter[&1][0], Ink::Pink)]);
+    }
+
+    #[test]
+    fn highlights_preserve_damaged_files_and_can_retry_a_busy_library() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2401.12345", NonZeroU32::MIN);
+        let library = Library::new(directory.path().to_owned());
+        let mut session = Annotations::open(directory.path(), &id);
+
+        let lock = library.try_lock_writes().unwrap();
+        let error = session.update(passage(1), Some(Ink::Pink)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(session.marks.is_empty());
+
+        drop(lock);
+
+        session.update(passage(1), Some(Ink::Green)).unwrap();
+        let path = directory
+            .path()
+            .join("highlights")
+            .join(filename(&id).unwrap());
+        fs::write(&path, "damaged").unwrap();
+
+        assert!(Annotations::open(directory.path(), &id).unreadable);
+        assert!(session.update(passage(1), None).is_err());
+        assert_eq!(session.lines(1)[0].1, Ink::Green);
+        assert_eq!(fs::read_to_string(path).unwrap(), "damaged");
+    }
+}
