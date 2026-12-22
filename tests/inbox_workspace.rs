@@ -489,6 +489,31 @@ fn yesterday_selection_and_collapse_survive_a_later_today_arrival() {
 }
 
 #[test]
+fn a_one_row_inbox_keeps_the_selected_date_clickable() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let today = OffsetDateTime::now_utc().replace_time(time::Time::from_hms(12, 0, 0).unwrap());
+    write_followed_subjects(&library);
+    save_inbox_batch(&library, today - Span::days(1), "Yesterday", 1, 1);
+    save_inbox_batch(&library, today, "Today", 2, 1);
+
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+    open_inbox(&mut workspace);
+    let (width, height) = (80, 5);
+    wait(&mut workspace, |workspace| {
+        render(workspace, width, height).contains("▌│• Today paper 1")
+    });
+
+    press(&mut workspace, KeyCode::Down, KeyModifiers::NONE);
+    let selected = render(&workspace, width, height);
+    assert!(selected.contains("▌▼"), "{selected}");
+
+    click_label(&mut workspace, width, height, "▼");
+    let collapsed = render(&workspace, width, height);
+    assert!(collapsed.contains("▌▶"), "{collapsed}");
+}
+
+#[test]
 fn inbox_reveals_five_papers_then_loads_the_next_ten_in_place() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");

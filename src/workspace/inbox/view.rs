@@ -1342,7 +1342,7 @@ impl InboxView {
                                 row.date, *open, *total, *unread, *external, year, columns,
                             );
                             let mut lines = Vec::new();
-                            if index > 0 {
+                            if index > 0 && area.height > 1 {
                                 lines.push(Line::default());
                             }
                             lines.push(line);
