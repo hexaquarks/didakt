@@ -274,7 +274,13 @@ pub(super) fn save_connection(
     if command != Command::Model
         && let Some(path) = path
     {
-        private_key::finish_cleanup(backends.private_home.as_deref(), path, old)?;
+        // A missing file loads as the default profile. It cannot prove that
+        // the previous key was retired before this login reaches consent.
+        let saved = path
+            .try_exists()
+            .map_err(|_| AssistantError::ProviderPreferences)?;
+        let committed = if saved { old } else { None };
+        private_key::finish_cleanup(backends.private_home.as_deref(), path, committed)?;
     }
 
     if command == Command::Logout

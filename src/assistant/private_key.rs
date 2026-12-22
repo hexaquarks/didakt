@@ -39,9 +39,16 @@ impl PrivateKey {
     ) -> Result<Option<Self>, AssistantError> {
         let home = home.ok_or(PrivateKeyFile)?;
         let path = path.ok_or(PrivateKeyFile)?;
-        let library = path.parent().and_then(Path::parent).ok_or(PrivateKeyFile)?;
+
+        // A library alias must resolve to the same private key. The profile
+        // itself may not exist yet, and native account names must stay unchanged.
+        let preferences = path.parent().ok_or(PrivateKeyFile)?;
+        let canonical = preferences.canonicalize().map_err(|_| PrivateKeyFile)?;
+        let library = preferences.parent().ok_or(PrivateKeyFile)?;
+        let profile_path = canonical.join(path.file_name().ok_or(PrivateKeyFile)?);
+
         let directory = home.join(".didakt-keys");
-        let account = Keychain::new(Some(path)).account(profile.provider)?;
+        let account = Keychain::new(Some(&profile_path)).account(profile.provider)?;
         let revision = profile.credential_revision.ok_or(PrivateKeyFile)?;
 
         check_location(home, library, &directory)?;

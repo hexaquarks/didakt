@@ -23,7 +23,7 @@ impl SecretStore for AbsentService {
 }
 
 struct Sandbox {
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     profile: PathBuf,
     home: PathBuf,
 }
@@ -42,7 +42,7 @@ impl Sandbox {
 
         Self {
             profile: root.path().join("library/assistant/provider.json"),
-            _root: root,
+            root,
             home,
         }
     }
@@ -731,4 +731,74 @@ fn check_logout_with_corrupt_preferences(interrupted: bool) {
     sandbox.assert_cleanup_finished();
     assert!(!pending.exists());
     assert!(fs::read_to_string(other.key()).unwrap() == "other-library");
+}
+
+#[test]
+fn private_key_survives_missing_preferences_until_a_change_commits() {
+    let sandbox = Sandbox::new();
+    let (endpoint, requests) = http_fixture((0..4).map(|_| catalog(Provider::DeepSeek)).collect());
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+    drop(app);
+
+    let key = sandbox.key();
+    let record = sandbox.private_record();
+    let backup = sandbox.profile.with_extension("backup");
+    fs::rename(&sandbox.profile, &backup).unwrap();
+
+    let mut reopened = sandbox.app(&endpoint);
+    choose(&mut reopened, 4, "DeepSeek Flash", "replacement");
+    wait_screen(&mut reopened, "› Cancel");
+    press(&mut reopened, KeyCode::Enter, None);
+    assert!(key.exists() && record.exists());
+
+    reopened.providers.backends.store = Arc::new(LockedStore);
+    choose(&mut reopened, 4, "DeepSeek Flash", "replacement");
+    wait_screen(&mut reopened, "credential store");
+    assert!(key.exists() && record.exists());
+    drop(reopened);
+
+    fs::rename(backup, &sandbox.profile).unwrap();
+    let mut restored = sandbox.app(&endpoint);
+    submit(&mut restored, "/model", None);
+    wait_screen(&mut restored, "› DeepSeek Flash");
+    for expected in [
+        "synthetic-key",
+        "replacement",
+        "replacement",
+        "synthetic-key",
+    ] {
+        let request = requests.recv_timeout(DEADLINE).unwrap();
+        assert!(request.headers.contains(expected));
+    }
+}
+
+#[test]
+fn private_key_replacement_through_a_library_alias_retires_the_original() {
+    let mut sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![
+        catalog(Provider::DeepSeek),
+        catalog(Provider::DeepSeek),
+    ]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+    drop(app);
+
+    let original = sandbox.key();
+    let root = sandbox.root.path();
+    symlink(root.join("library"), root.join("alias")).unwrap();
+    sandbox.profile = root.join("alias/assistant/provider.json");
+
+    let mut reopened = sandbox.app(&endpoint);
+    choose(&mut reopened, 4, "DeepSeek Flash", "replacement");
+    consent(&mut reopened);
+    assert!(!original.exists());
+    assert!(fs::read_to_string(sandbox.key()).unwrap() == "replacement");
+
+    submit(&mut reopened, "/logout", None);
+    wait_screen(&mut reopened, "Disconnected");
+    sandbox.assert_cleanup_finished();
+    assert!(sandbox.keys().read_dir().unwrap().next().is_none());
 }
