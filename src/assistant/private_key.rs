@@ -6,11 +6,10 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{Mode, OFlags};
 use rustix::process::geteuid;
 use secrecy::{ExposeSecret, SecretString};
-use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
 
 use super::super::provider_profile::{Keychain, MAX_API_KEY_BYTES, validate_key};
-use super::{AssistantError, Profile};
+use super::{AssistantError, KeySource, Profile};
 use AssistantError::PrivateKeyFile;
 
 // Reject extra permissions, including special mode bits, even on an existing file.
@@ -58,7 +57,7 @@ impl PrivateKey {
             return Err(PrivateKeyFile);
         }
 
-        // Keep tempfile and all subsequent operations inside the verified Linux directory,
+        // Keep operations inside the verified Linux directory,
         // even if its name is replaced after the ownership check.
         #[cfg(target_os = "linux")]
         let directory = {
@@ -92,21 +91,30 @@ impl PrivateKey {
         Ok(key)
     }
 
-    // The profile lock serializes writers. Only the committed revision can select this file.
     pub(super) fn write(&self, key: &SecretString) -> Result<(), AssistantError> {
         validate_key(key)?;
-        let mut staging = NamedTempFile::new_in(self.path.parent().ok_or(PrivateKeyFile)?)
+
+        // This unique revision is already recorded for crash recovery. Publish it
+        // only by atomically replacing the profile after these writes complete.
+        let mut staging = File::options()
+            .create_new(true)
+            .write(true)
+            .mode(FILE_MODE.bits() as _)
+            .open(&self.path)
             .map_err(|_| PrivateKeyFile)?;
-        check_file(staging.as_file())?;
+        check_file(&staging)?;
         staging
             .write_all(key.expose_secret().as_bytes())
             .map_err(|_| PrivateKeyFile)?;
-        staging.as_file().sync_all().map_err(|_| PrivateKeyFile)?;
-        staging
-            .persist_noclobber(&self.path)
-            .map_err(|_| PrivateKeyFile)?;
+        staging.sync_all().map_err(|_| PrivateKeyFile)
+    }
 
-        Ok(())
+    fn remove_if_present(&self) -> Result<(), AssistantError> {
+        match self.path.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Ok(metadata) if private_file(&metadata) => self.remove(),
+            _ => Err(PrivateKeyFile),
+        }
     }
 
     pub(super) fn remove(&self) -> Result<(), AssistantError> {
@@ -156,11 +164,135 @@ fn private(metadata: &fs::Metadata, expected: Mode) -> bool {
     metadata.uid() == geteuid().as_raw() && Mode::from_raw_mode(metadata.mode() as _) == expected
 }
 
+fn private_file(metadata: &fs::Metadata) -> bool {
+    metadata.is_file() && metadata.nlink() == 1 && private(metadata, FILE_MODE)
+}
+
 fn check_file(file: &File) -> Result<(), AssistantError> {
     let metadata = file.metadata().map_err(|_| PrivateKeyFile)?;
-    if !metadata.is_file() || metadata.nlink() != 1 || !private(&metadata, FILE_MODE) {
+    if !private_file(&metadata) {
         return Err(PrivateKeyFile);
     }
 
     Ok(())
+}
+
+// Each record is a validated, non-secret profile. The committed profile decides
+// which revision survives a crash on either side of the atomic profile rename.
+const PREVIOUS: &str = "provider-private-previous";
+const PENDING: &str = "provider-private-pending";
+
+pub(super) fn record_revisions(
+    path: &Path,
+    previous: Option<&Profile>,
+    pending: &Profile,
+) -> Result<(), AssistantError> {
+    for (name, profile) in [(PREVIOUS, previous), (PENDING, Some(pending))] {
+        if let Some(profile) = profile
+            && profile.key_source == KeySource::PrivateFile
+        {
+            profile
+                .stage(path)?
+                .persist_noclobber(path.with_file_name(name))
+                .map_err(|_| AssistantError::ProviderPreferences)?;
+        }
+    }
+
+    Ok(())
+}
+
+pub(super) fn finish_cleanup(
+    home: Option<&Path>,
+    path: &Path,
+    active: Option<&Profile>,
+) -> Result<(), AssistantError> {
+    for name in [PREVIOUS, PENDING] {
+        let record = path.with_file_name(name);
+        match record.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Ok(metadata) if metadata.is_file() => {}
+            _ => return Err(AssistantError::ProviderPreferences),
+        }
+
+        let active = active.ok_or(AssistantError::ProviderPreferences)?;
+        let candidate = Profile::load(&record)?;
+        if candidate.key_source != KeySource::PrivateFile {
+            return Err(AssistantError::ProviderPreferences);
+        }
+
+        if active.provider != candidate.provider
+            || active.credential_revision != candidate.credential_revision
+        {
+            let retired = PrivateKey::open(home, Some(path), &candidate, false)?;
+            retired.remove_if_present()?;
+        }
+
+        fs::remove_file(record).map_err(|_| AssistantError::ProviderPreferences)?;
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assistant::provider_profile::Provider;
+    use uuid::Uuid;
+
+    fn revision() -> Profile {
+        let mut profile = Profile::new(Provider::DeepSeek, "deepseek-flash");
+        profile.key_source = KeySource::PrivateFile;
+        profile.credential_revision = Some(Uuid::new_v4());
+        profile
+    }
+
+    fn save_key(home: &Path, path: &Path, profile: &Profile) -> PrivateKey {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = PrivateKey::open(Some(home), Some(path), profile, true).unwrap();
+        file.write(&"synthetic".into()).unwrap();
+        file
+    }
+
+    #[test]
+    fn interrupted_cleanup_keeps_the_committed_revision_and_other_libraries() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().canonicalize().unwrap().join("home");
+        fs::DirBuilder::new()
+            .mode(DIRECTORY_MODE.bits() as _)
+            .create(&home)
+            .unwrap();
+
+        let path = root.path().join("library/assistant/provider.json");
+        let other = root.path().join("other/assistant/provider.json");
+        let previous = revision();
+        let replacement = revision();
+        let disconnected = Profile::new(Provider::Disconnected, "");
+        let unrelated = save_key(&home, &other, &previous);
+
+        for committed in [&previous, &replacement, &disconnected] {
+            let old = save_key(&home, &path, &previous);
+            let logout = committed.provider == Provider::Disconnected;
+            let pending = if logout { &disconnected } else { &replacement };
+            record_revisions(&path, Some(&previous), pending).unwrap();
+            let new = (!logout).then(|| save_key(&home, &path, pending));
+            committed.stage(&path).unwrap().persist(&path).unwrap();
+
+            // Reopen after the process died before removing either file.
+            let reopened = Profile::load(&path).unwrap();
+            finish_cleanup(Some(&home), &path, Some(&reopened)).unwrap();
+            assert_eq!(old.path.exists(), committed == &previous);
+            if let Some(new) = &new {
+                assert_eq!(new.path.exists(), committed == &replacement);
+            }
+            assert!(unrelated.read().is_ok());
+            assert!(!path.with_file_name(PREVIOUS).exists());
+            assert!(!path.with_file_name(PENDING).exists());
+
+            if !logout {
+                let active = PrivateKey::open(Some(&home), Some(&path), &reopened, false).unwrap();
+                assert!(active.read().is_ok());
+                active.remove().unwrap();
+            }
+        }
+    }
 }

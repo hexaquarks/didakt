@@ -473,3 +473,39 @@ fn logout_disconnects_before_deletion_and_restores_a_refused_logout() {
             .exists()
     );
 }
+
+#[test]
+fn reconnect_after_interrupted_logout_retires_only_the_disconnected_key() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![
+        catalog(Provider::DeepSeek),
+        catalog(Provider::DeepSeek),
+    ]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+    let retired = sandbox.key();
+    drop(app);
+
+    // Interrupt logout after committing disconnection but before deleting the file.
+    let cleanup = sandbox.profile.with_file_name("provider-private-previous");
+    fs::copy(&sandbox.profile, &cleanup).unwrap();
+    let disconnected = Profile::new(Provider::Disconnected, "");
+    disconnected
+        .stage(&sandbox.profile)
+        .unwrap()
+        .persist(&sandbox.profile)
+        .unwrap();
+
+    let mut reopened = sandbox.app(&endpoint);
+    assert_eq!(reopened.providers.profile, Ok(disconnected));
+    choose(&mut reopened, 4, "DeepSeek Flash", "synthetic-key-2");
+    consent(&mut reopened);
+    assert!(!retired.exists());
+    assert!(!cleanup.exists());
+    assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key-2");
+
+    submit(&mut reopened, "/logout", None);
+    wait_screen(&mut reopened, "Disconnected");
+    assert!(sandbox.keys().read_dir().unwrap().next().is_none());
+}

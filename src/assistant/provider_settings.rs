@@ -270,6 +270,13 @@ pub(super) fn save_connection(
     }
 
     let old = previous.as_ref().ok();
+    #[cfg(unix)]
+    if command != Command::Model
+        && let Some(path) = path
+    {
+        private_key::finish_cleanup(backends.private_home.as_deref(), path, old)?;
+    }
+
     if command == Command::Logout
         && let Some(active) = old
         && active.provider.key_variable().is_some()
@@ -284,6 +291,13 @@ pub(super) fn save_connection(
         }
         _ => None,
     };
+
+    #[cfg(unix)]
+    if command == Command::Login
+        && let Some(path) = path
+    {
+        private_key::record_revisions(path, old, profile)?;
+    }
 
     if let Some(change) = &update {
         // A crash between writes must never authorize a request with the wrong key.
@@ -313,22 +327,25 @@ pub(super) fn save_connection(
         return Err(AssistantError::ProviderPreferences);
     }
 
-    let mut warning = None;
     if command == Command::Login {
-        warning = path.and_then(|path| clear_key_update(path).err());
+        return Ok(finish_key_update(path, profile, backends).err());
     }
 
-    #[cfg(unix)]
-    if command == Command::Login
-        && let Some(old) = old
-        && old.key_source == KeySource::PrivateFile
-    {
-        let cleanup = PrivateKey::open(backends.private_home.as_deref(), path, old, false)
-            .and_then(|file| file.remove());
-        warning = warning.or(cleanup.err());
+    Ok(None)
+}
+
+fn finish_key_update(
+    path: Option<&Path>,
+    profile: &Profile,
+    backends: &ProviderBackends,
+) -> Result<(), AssistantError> {
+    if let Some(path) = path {
+        #[cfg(unix)]
+        private_key::finish_cleanup(backends.private_home.as_deref(), path, Some(profile))?;
+        clear_key_update(path)?;
     }
 
-    Ok(warning)
+    Ok(())
 }
 
 fn disconnect_key(
@@ -342,6 +359,8 @@ fn disconnect_key(
 
     // A crash during deletion must leave requests disabled, even if the key is already gone.
     if let Some(path) = path {
+        #[cfg(unix)]
+        private_key::record_revisions(path, Some(active), disconnected)?;
         disconnected
             .stage(path)?
             .persist(path)
@@ -358,7 +377,7 @@ fn disconnect_key(
         return Err(error);
     }
 
-    Ok(path.and_then(|path| clear_key_update(path).err()))
+    Ok(finish_key_update(path, disconnected, backends).err())
 }
 
 enum KeyUpdate<'a> {
@@ -467,7 +486,7 @@ impl<'a> KeyUpdate<'a> {
 
                 self.restore()
             }
-            // File operations commit in a single rename or unlink.
+            // Unpublished revisions stay recorded for cleanup on the next save.
             #[cfg(unix)]
             Self::File(_) => Ok(()),
         }
