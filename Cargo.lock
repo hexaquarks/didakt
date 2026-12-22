@@ -748,6 +748,8 @@ dependencies = [
  "codex-mermaid",
  "copilot-sdk",
  "crossterm",
+ "dbus",
+ "dbus-secret-service",
  "directories",
  "eventsource-stream",
  "flate2",

@@ -129,6 +129,9 @@ pub enum AssistantError {
     MissingApiKey,
     ProviderCredentials,
     CredentialStore,
+    NoSecretService,
+    ServiceRestored,
+    PrivateKeyFile,
     NoProviderModels,
     ProviderModel,
     ProviderQuota,
@@ -180,8 +183,18 @@ impl fmt::Display for AssistantError {
             Self::MissingApiKey => formatter.write_str("No API key found. Use /login to sign in."),
             Self::ProviderCredentials => formatter
                 .write_str("The API key was invalid or rejected. Check the key and try again."),
+            #[cfg(target_os = "linux")]
             Self::CredentialStore => formatter
-                .write_str("Could not access the OS credential store. Check access and retry."),
+                .write_str("Check the session bus and unlock the OS credential store, then retry."),
+            #[cfg(not(target_os = "linux"))]
+            Self::CredentialStore => formatter
+                .write_str("Unlock the OS credential store and allow access, then retry."),
+            Self::ServiceRestored => formatter
+                .write_str("Secret Service is available again. Retry to save there."),
+            Self::NoSecretService => formatter
+                .write_str("Secret Service is missing. Start it or reconnect with /login."),
+            Self::PrivateKeyFile => formatter
+                .write_str("Check ownership and permissions in ~/.didakt-keys, then retry."),
             Self::NoProviderModels => {
                 formatter.write_str("No supported models are available for this account.")
             }
