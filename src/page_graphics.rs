@@ -1177,8 +1177,14 @@ impl PageGraphics {
         let matches = key
             .highlight
             .and_then(|_| search?.highlight(key.page).map(|(_, hits)| hits));
+
+        // Notebook citations share this renderer but have no reader annotation key.
+        let saved = match key.annotations {
+            Some(_) => self.annotations.lines(key.page),
+            None => Vec::new(),
+        };
         let marks = highlights::Marks {
-            saved: self.annotations.lines(key.page),
+            saved,
             matches,
             selection: self.selection.highlights(key),
         };

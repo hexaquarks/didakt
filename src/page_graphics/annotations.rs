@@ -71,11 +71,11 @@ impl Annotations {
         }
     }
 
-    pub(super) fn revision(&self, page: usize) -> u64 {
+    pub(super) fn revision(&self, page: usize) -> Option<u64> {
         if self.marks.iter().any(|mark| mark.pages.contains_key(&page)) {
-            self.revision
+            Some(self.revision)
         } else {
-            0
+            None
         }
     }
 

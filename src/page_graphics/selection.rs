@@ -489,7 +489,7 @@ impl PageGraphics {
     pub(crate) fn open_picker(&mut self, point: Position, chat_available: bool) -> bool {
         let selection = &self.selection;
         let selecting = selection.drag.is_some() || selection.request.is_some();
-        if selecting || !selection.has_selected_text() {
+        if selecting || self.selection_has_queued_highlight() || !selection.has_selected_text() {
             return false;
         }
 
@@ -1519,6 +1519,27 @@ mod tests {
         let (title, caption) = (saved[0].0, saved[1].0);
         assert!(title.top < caption.top, "{saved:?}");
         assert!(title.bottom < caption.bottom, "{saved:?}");
+    }
+
+    #[test]
+    fn a_queued_highlight_keeps_the_picker_from_consuming_its_range() {
+        let mut graphics = picker_reader(1);
+        graphics.selection.pages.insert(1, page("A"));
+        let cursor = Cursor { page: 1, index: 0 };
+        graphics.selection.range = Some((cursor, cursor));
+        graphics.displayed.as_mut().unwrap().slices[0].key.selection = graphics.selection.span(1);
+
+        let point = Position::new(4, 2);
+        assert!(graphics.open_picker(point, true));
+        graphics.dismiss_picker();
+
+        let ink = Some(graphics.ink);
+        graphics
+            .pending_drags
+            .push_back((Selection::default(), ink));
+        graphics.change_highlight(ink);
+        assert!(graphics.selection_has_queued_highlight());
+        assert!(!graphics.open_picker(point, true));
     }
 
     #[test]

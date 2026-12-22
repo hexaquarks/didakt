@@ -551,6 +551,51 @@ fn fallback_draws_both_image_only_pages_in_one_frame() {
 }
 
 #[test]
+fn citation_pixels_ignore_the_previous_readers_highlights() {
+    use crate::pdf::search::Region;
+
+    let pdf = load_fixture();
+    let render = |mut graphics: PageGraphics| {
+        let mut terminal = Terminal::new(TestBackend::new(20, 40)).unwrap();
+        let deadline = Instant::now() + WAIT_FOR_RASTER;
+        while graphics.displayed.is_none() {
+            terminal
+                .draw(|frame| {
+                    graphics.draw_citation(frame, frame.area(), &pdf.document, 1);
+                })
+                .unwrap();
+            assert!(Instant::now() < deadline, "Citation never rendered");
+            thread::sleep(POLL_INTERVAL);
+        }
+        terminal.backend().buffer().clone()
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let id = PaperId::new("2501.01235", std::num::NonZeroU32::MIN);
+    let mut graphics = PageGraphics::default();
+    graphics.open_highlights(Some(directory.path()), &id);
+
+    let line = Region {
+        left: 0.1,
+        top: 0.2,
+        right: 0.9,
+        bottom: 0.4,
+    };
+    let passage = std::collections::BTreeMap::from([(1, vec![line])]);
+    graphics
+        .annotations
+        .update(passage, Some(super::Ink::Green))
+        .unwrap();
+    graphics.clear();
+
+    let clean = render(PageGraphics::default());
+    assert!(
+        render(graphics) == clean,
+        "Reader marks leaked into a citation"
+    );
+}
+
+#[test]
 fn citation_preview_only_paints_the_selected_page_even_when_two_fit() {
     let pdf = load_fixture();
     let mut terminal = Terminal::new(TestBackend::new(20, 40)).unwrap();
