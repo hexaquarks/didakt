@@ -18,7 +18,9 @@ use serde_json::{Value, json};
 use crate::assistant::prompt::{AssistantPrompt, PromptKind};
 use crate::assistant::provider::answer_schema;
 use crate::assistant::provider_api::ApiProviders;
-use crate::assistant::provider_profile::{KeySource, Profile, Provider, SecretStore};
+use crate::assistant::provider_profile::{
+    KeySource, MAX_API_KEY_BYTES, Profile, Provider, SecretStore,
+};
 use crate::assistant::{AssistantError, PaperEvidence, ReplyUpdate};
 use crate::paper::PaperId;
 
@@ -1154,6 +1156,36 @@ fn api_key_entry_shows_only_the_prompt_until_input_is_invalid() {
         );
         assert!(!invalid.contains("fixture"), "{provider}: {invalid}");
         assert!(!invalid.contains("secret"), "{provider}: {invalid}");
+    }
+}
+
+#[test]
+fn typed_key_errors_block_fragments_until_backspace() {
+    let profile = tempfile::tempdir().unwrap();
+    for (input, reason) in [
+        ("a b".to_owned(), "No spaces or line breaks."),
+        (
+            "x".repeat(MAX_API_KEY_BYTES + 1),
+            "The API key is too long.",
+        ),
+    ] {
+        let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
+        open_new_openai_key(&mut assistant);
+
+        type_text(&mut assistant, &input, None);
+        let rejected = render_dialog(&assistant);
+        assert!(rejected.contains(reason));
+        assert!(rejected.contains("Press Backspace to type again."));
+        assert!(!rejected.contains('*'));
+
+        type_text(&mut assistant, "tail", None);
+        assert_eq!(render_dialog(&assistant), rejected);
+
+        press(&mut assistant, KeyCode::Backspace, None);
+        type_text(&mut assistant, "ok", None);
+        let recovered = render_dialog(&assistant);
+        assert!(recovered.contains("**"));
+        assert!(!recovered.contains(reason));
     }
 }
 

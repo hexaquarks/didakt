@@ -109,16 +109,12 @@ fn run_events(
         let provider_paste_ended = provider_paste_active && !accepts_provider_paste;
         provider_paste_active = accepts_provider_paste;
 
-        // Redraw the new focus even if the old field's paste is incomplete.
-        // The parser can still recognize and discard its remaining bytes.
         if provider_paste_ended || discard_buffered_paste {
-            // Claim a split Escape before polling for its continuation.
-            event::discard_pending_paste();
-            discard_buffered_paste = pending_event.is_some() || event::poll(EVENT_POLL_INTERVAL)?;
-
-            if !discard_buffered_paste {
-                event::discard_pending_paste();
-            }
+            discard_buffered_paste = poll_buffered_paste(
+                pending_event.is_some(),
+                event::poll,
+                event::discard_pending_paste,
+            )?;
         }
 
         if !discard_buffered_paste {
@@ -214,6 +210,23 @@ fn run_events(
     }
 
     Ok(())
+}
+
+fn poll_buffered_paste(
+    has_pending_event: bool,
+    poll: impl FnOnce(Duration) -> io::Result<bool>,
+    mut discard_pending_paste: impl FnMut(),
+) -> io::Result<bool> {
+    // Claim a split Escape before polling for its continuation.
+    discard_pending_paste();
+    if has_pending_event || poll(EVENT_POLL_INTERVAL)? {
+        return Ok(true);
+    }
+
+    // An idle poll can still have consumed part of a paste. Let the parser
+    // discard its remaining bytes so we can redraw the new focus now.
+    discard_pending_paste();
+    Ok(false)
 }
 
 fn read_input(pending: &mut Option<Event>) -> io::Result<Event> {
@@ -547,6 +560,42 @@ fn disable_workspace_input(writer: &mut impl io::Write) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
+
+    #[test]
+    fn buffered_paste_claims_partial_frames_before_polling_and_after_idle() {
+        use std::cell::Cell;
+
+        for ready in [true, false] {
+            let claims = Cell::new(0);
+            let buffered = poll_buffered_paste(
+                false,
+                |interval| {
+                    assert_eq!(claims.get(), 1);
+                    assert_eq!(interval, EVENT_POLL_INTERVAL);
+                    Ok(ready)
+                },
+                || claims.set(claims.get() + 1),
+            )
+            .unwrap();
+
+            assert_eq!(buffered, ready);
+            assert_eq!(claims.get(), if ready { 1 } else { 2 });
+        }
+    }
+
+    #[test]
+    fn buffered_paste_protects_an_already_queued_event_without_polling() {
+        let mut claimed = false;
+        let buffered = poll_buffered_paste(
+            true,
+            |_| panic!("the event is already queued"),
+            || claimed = true,
+        )
+        .unwrap();
+
+        assert!(claimed);
+        assert!(buffered);
+    }
 
     fn wheel_down() -> MouseEvent {
         MouseEvent {
