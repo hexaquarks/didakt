@@ -415,6 +415,8 @@ impl Reader {
             Line::raw("PDF failed").fg(theme::ERROR)
         } else if let Some((message, _)) = graphics.selection_status() {
             Line::styled(message, theme::title(false))
+        } else if graphics.highlights_unreadable() {
+            Line::raw("Highlights unavailable").fg(theme::ERROR)
         } else {
             Line::default()
         };

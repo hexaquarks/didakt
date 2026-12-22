@@ -568,6 +568,55 @@ fn fallback_draws_both_image_only_pages_in_one_frame() {
     assert!(green > red && green > blue, "Wrong lower page color");
 }
 
+fn save_test_highlight(graphics: &mut PageGraphics, page: usize) {
+    use crate::pdf::search::Region;
+
+    let line = Region {
+        left: 0.1,
+        top: 0.2,
+        right: 0.9,
+        bottom: 0.4,
+    };
+    let passage = std::collections::BTreeMap::from([(page, vec![line])]);
+    graphics
+        .annotations
+        .update(passage, Some(super::Ink::Green))
+        .unwrap();
+}
+
+#[test]
+fn citation_pixels_ignore_the_previous_readers_highlights() {
+    let pdf = load_fixture();
+    let render = |mut graphics: PageGraphics| {
+        let mut terminal = Terminal::new(TestBackend::new(20, 40)).unwrap();
+        let deadline = Instant::now() + WAIT_FOR_RASTER;
+        while graphics.displayed.is_none() {
+            terminal
+                .draw(|frame| {
+                    graphics.draw_citation(frame, frame.area(), &pdf.document, 1);
+                })
+                .unwrap();
+            assert!(Instant::now() < deadline, "Citation never rendered");
+            thread::sleep(POLL_INTERVAL);
+        }
+        terminal.backend().buffer().clone()
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let id = PaperId::new("2501.01235", std::num::NonZeroU32::MIN);
+    let mut graphics = PageGraphics::default();
+    graphics.open_highlights(Some(directory.path()), &id);
+
+    save_test_highlight(&mut graphics, 1);
+    graphics.clear();
+
+    let clean = render(PageGraphics::default());
+    assert!(
+        render(graphics) == clean,
+        "Reader marks leaked into a citation"
+    );
+}
+
 #[test]
 fn citation_preview_only_paints_the_selected_page_even_when_two_fit() {
     let pdf = load_fixture();
@@ -663,14 +712,14 @@ fn pdf_quote_herdr_restores_the_page_after_dismissing_the_picker() {
     graphics.selection.picker = picker;
     wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
 
-    assert_eq!(picker.as_size(), ratatui::layout::Size::new(12, 3));
+    assert_eq!(picker.as_size(), ratatui::layout::Size::new(12, 4));
     assert_eq!(graphics.picker_image.as_ref().unwrap().area, picker);
     graphics.flush(&mut Vec::new()).unwrap();
     assert!(graphics.herdr_placements != original);
 
-    let copy = Position::new(picker.x + 1, picker.y + 1);
+    let copy = Position::new(picker.x + 1, picker.y + 2);
     assert!(graphics.hover_picker(Some(copy)));
-    assert_eq!(graphics.selection.active_row, Some(1));
+    assert_eq!(graphics.selection.active_row, Some(2));
     assert!(!graphics.hover_picker(Some(copy)));
     wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
     graphics.flush(&mut Vec::new()).unwrap();
@@ -999,19 +1048,30 @@ fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
     backend.tmux = true;
     backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
 
+    let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    graphics.open_highlights(Some(directory.path()), &id);
+    save_test_highlight(&mut graphics, 2);
+
     let home = ReadingPosition::default();
     settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
 
     let layout = graphics.layout.as_ref().unwrap();
-    let neighbor = layout.key(2).unwrap();
+    let mut neighbor = layout.key(2).unwrap();
+    neighbor.annotations = graphics.annotations.revision(2);
+    assert!(neighbor.annotations.is_some());
+
     let approaching = layout.viewport(ReadingPosition {
         pdf_scroll_row: 4,
         ..home
     });
-    let crossing = layout.viewport(ReadingPosition {
+    let mut crossing = layout.viewport(ReadingPosition {
         pdf_scroll_row: 11,
         ..home
     });
+
+    let second_page = crossing.slices.last_mut().unwrap();
+    second_page.key = neighbor;
+    second_page.prepared_key = neighbor;
 
     graphics.stage_approaching_page(&approaching);
     let upload = graphics.staged_upload.as_ref().unwrap();

@@ -21,7 +21,7 @@ mod worker;
 const BATCH_PAGES: usize = 4;
 const GEOMETRY_PAGES: usize = 12;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Region {
     pub left: f32,
     pub top: f32,

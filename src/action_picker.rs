@@ -5,7 +5,7 @@ use ratatui::{
     layout::{Margin, Position, Rect, Size},
     style::Color,
     text::Line,
-    widgets::{Block, Clear},
+    widgets::{Block, Borders, Clear},
 };
 
 use crate::theme;
@@ -46,10 +46,16 @@ pub(crate) fn position(area: Rect, anchor: Position, label: &str, graphics: bool
         if area.width < minimum {
             return Rect::ZERO;
         }
-        Size::new(
-            (minimum + SIDE_PADDING * 2).min(area.width),
-            label.lines().count() as u16 + BORDER * 2,
-        )
+
+        // In a short reader, keep one hit row per action and omit the top and bottom edges.
+        let rows = label.lines().count() as u16;
+        let framed = rows + BORDER * 2;
+        let height = if rows > 1 && framed > area.height {
+            rows
+        } else {
+            framed
+        };
+        Size::new((minimum + SIDE_PADDING * 2).min(area.width), height)
     };
 
     if area.width < size.width || area.height < size.height {
@@ -78,13 +84,19 @@ pub(crate) fn menu_rows(area: Rect, label: &str) -> Rect {
 }
 
 pub(crate) fn draw_text(frame: &mut Frame, area: Rect, label: &str, active: Option<usize>) {
-    let border = Block::bordered()
+    let rows = menu_rows(area, label);
+    let borders = if rows.height == area.height {
+        Borders::LEFT | Borders::RIGHT
+    } else {
+        Borders::ALL
+    };
+    let border = Block::new()
+        .borders(borders)
         .style(theme::dialog())
         .border_style(theme::dialog_title());
     frame.render_widget(Clear, area);
     frame.render_widget(border, area);
 
-    let rows = menu_rows(area, label);
     let selected = theme::dialog().bg(theme::ACCENT).fg(theme::ELEVATED);
     if let Some(row) = active.and_then(|index| rows.rows().nth(index)) {
         frame.buffer_mut().set_style(row, selected);
@@ -226,7 +238,7 @@ mod tests {
             assert_eq!(rows.y - menu.y, u16::from(!native));
             assert!(!rows.contains(corner));
 
-            let short = Rect::new(area.x, area.y, area.width, menu.height - 1);
+            let short = Rect::new(area.x, area.y, area.width, rows.height - 1);
             assert!(position(short, corner, label, native).is_empty());
         }
     }

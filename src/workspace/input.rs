@@ -8,7 +8,7 @@ use zeroize::Zeroize;
 
 use crate::{
     assistant::{CitationKey, SelectionAction},
-    page_graphics::PassageAction,
+    page_graphics::{Ink, PassageAction},
     paper::Paper,
     scrollbar::is_wheel,
 };
@@ -209,7 +209,9 @@ impl Workspace {
         }
 
         self.pane_drag = None;
-        self.graphics.get_mut().dismiss_picker();
+        if self.graphics.get_mut().dismiss_picker() && key.code == KeyCode::Esc {
+            return ControlFlow::Continue(());
+        }
         self.graphics.get_mut().end_drag();
         self.cancel_list_drags();
         if self.confirmation.is_some() {
@@ -777,6 +779,21 @@ impl Workspace {
             return true;
         }
 
+        if self.graphics.get_mut().palette.is_some()
+            && let MouseEventKind::Down(button) = mouse.kind
+        {
+            let point = Position::new(mouse.column, mouse.row);
+            if button == MouseButton::Left
+                && self.screen.get() == screen
+                && let Some(ink) = self.graphics.get_mut().palette_color_at(point)
+            {
+                self.choose_highlight_color(ink);
+            } else {
+                self.graphics.get_mut().palette = None;
+            }
+            return true;
+        }
+
         // Rebuilding the layout and sidebar for every tick can leave a reversal
         // queued behind several frames of movement in the old direction.
         if mouse.modifiers.is_empty()
@@ -1099,6 +1116,8 @@ impl Workspace {
             return false;
         }
 
+        self.graphics.get_mut().palette = None;
+
         // A click in Chat or Notes can leave the PDF highlight visible.
         self.focus_pane(Focus::Content);
         true
@@ -1125,6 +1144,10 @@ impl Workspace {
         };
 
         match action {
+            PassageAction::Highlight => {
+                let graphics = self.graphics.get_mut();
+                graphics.change_highlight(Some(graphics.ink));
+            }
             PassageAction::Copy => self.graphics.get_mut().copy_selection(),
             PassageAction::AddToNotes(passage) => self.add_passage_to_notes(&passage),
             PassageAction::Ask { source, passage } => {
@@ -1191,9 +1214,81 @@ impl Workspace {
             && self.accepts_pdf_selection_keys()
     }
 
+    fn choose_highlight_color(&mut self, ink: Ink) {
+        let graphics = self.graphics.get_mut();
+        graphics.palette = None;
+        graphics.ink = ink;
+        if graphics
+            .selection_status()
+            .is_some_and(|(_, active)| active)
+        {
+            graphics.change_highlight(Some(ink));
+        }
+    }
+
+    fn highlight_key(&mut self, key: KeyCode) -> bool {
+        let graphics = self.graphics.get_mut();
+        if let Some(focused) = graphics.palette.take() {
+            let colors = Ink::ALL;
+            let index = colors.iter().position(|ink| *ink == focused).unwrap();
+            let count = colors.len();
+
+            match key {
+                KeyCode::Up | KeyCode::Left | KeyCode::BackTab => {
+                    graphics.palette = Some(colors[(index + count - 1) % count]);
+                }
+                KeyCode::Down | KeyCode::Right | KeyCode::Tab => {
+                    graphics.palette = Some(colors[(index + 1) % count]);
+                }
+                KeyCode::Enter => self.choose_highlight_color(focused),
+                KeyCode::Esc | KeyCode::Char('c') => {}
+                KeyCode::Char(digit) => {
+                    let Some((_, ink)) = Ink::choices().find(|&(key, _)| key == digit) else {
+                        return false;
+                    };
+                    self.choose_highlight_color(ink);
+                }
+                _ => return false,
+            }
+            return true;
+        }
+
+        let selected = graphics
+            .selection_status()
+            .is_some_and(|(_, active)| active);
+        match key {
+            KeyCode::Char('c') => {
+                graphics.palette_anchor = self
+                    .reader
+                    .as_ref()
+                    .and_then(|reader| reader.palette_anchor());
+                graphics.palette = Some(graphics.ink);
+            }
+            KeyCode::Char('h') if selected || graphics.has_unsaved_highlights() => {
+                graphics.change_highlight(Some(graphics.ink));
+            }
+            KeyCode::Char('u') if selected => graphics.change_highlight(None),
+            _ => return false,
+        }
+
+        if let Some(reader) = &mut self.reader {
+            reader.toolbar_focus.set(None);
+        }
+        true
+    }
+
     fn handle_selection_key(&mut self, key: KeyEvent) -> bool {
         if !self.accepts_pdf_selection_keys() {
             return false;
+        }
+
+        let highlight_key = match (key.code, key.modifiers) {
+            (code, KeyModifiers::NONE) => Some(code),
+            (KeyCode::Tab | KeyCode::BackTab, KeyModifiers::SHIFT) => Some(KeyCode::BackTab),
+            _ => None,
+        };
+        if highlight_key.is_some_and(|code| self.highlight_key(code)) {
+            return true;
         }
 
         let graphics = self.graphics.get_mut();
@@ -1244,7 +1339,12 @@ impl Workspace {
         }
 
         if key.code == KeyCode::Char('/') && key.modifiers.is_empty() {
-            graphics.clear_selection();
+            // Keep the original range for retry if writing fails during Find.
+            if graphics.highlight_pending() {
+                graphics.stop_following_selection();
+            } else {
+                graphics.clear_selection();
+            }
         }
         false
     }
@@ -1317,6 +1417,11 @@ impl Workspace {
         if self.browse.is_none() && self.reader.is_some() {
             if layout.paper.contains(point) {
                 self.focus_pane(Focus::Content);
+
+                if matches!(command, view::StatusCommand::Key(KeyCode::Char('h'))) {
+                    self.highlight_key(KeyCode::Char('h'));
+                    return;
+                }
 
                 if matches!(command, view::StatusCommand::Key(KeyCode::Esc)) {
                     if self.handle_selection_key(KeyCode::Esc.into()) {
@@ -1391,6 +1496,15 @@ impl Workspace {
     }
 
     fn activate_reader_control(&mut self, key: KeyCode) {
+        // The square opens the same menu as the arrow when there is nothing to mark.
+        if key == KeyCode::Char('h') && !self.pdf_selection_active() {
+            self.highlight_key(KeyCode::Char('c'));
+            return;
+        }
+        if self.highlight_key(key) {
+            return;
+        }
+
         match key {
             KeyCode::Char('i') => {
                 self.paper_information = self
@@ -1445,6 +1559,7 @@ impl Workspace {
                     Some(key) => self.activate_reader_control(key),
                     None if self.editing_pdf_search() => {}
                     None => {
+                        self.graphics.get_mut().palette = None;
                         self.graphics.get_mut().begin_drag(point);
                     }
                 }

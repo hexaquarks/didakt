@@ -1,10 +1,13 @@
 use ratatui::{
     Frame,
     layout::{Position, Rect, Size},
+    style::{Color, Stylize},
+    text::Line,
+    widgets::Clear,
 };
 
-use super::{GraphicsBackend, PageGraphics, PreparedPage};
-use crate::action_picker;
+use super::{GraphicsBackend, Ink, PageGraphics, PreparedPage};
+use crate::{action_picker, theme};
 
 pub(super) struct PickerImage {
     pub(super) page: PreparedPage,
@@ -14,6 +17,63 @@ pub(super) struct PickerImage {
 }
 
 impl PageGraphics {
+    pub(super) fn overlay_bounds(&self) -> Rect {
+        if self.palette.is_some() {
+            self.palette_area
+        } else {
+            self.selection.picker
+        }
+    }
+
+    pub(super) fn palette_bounds(&self, area: Rect) -> Rect {
+        if self.palette.is_none() || self.occluded {
+            return Rect::ZERO;
+        }
+
+        // Leave room for a swatch, the longest color name and the current-color check.
+        const MENU_WIDTH: u16 = 14;
+        let width = MENU_WIDTH.min(area.width);
+        let centered = Position::new(area.x + (area.width - width) / 2, area.y);
+        let anchor = self.palette_anchor.unwrap_or(centered);
+        let x = anchor.x.clamp(area.x, area.right() - width);
+
+        // Use the spacer below the toolbar before covering any page text.
+        let y = anchor.y.min(area.y);
+        let height = (Ink::ALL.len() as u16).min(area.bottom() - y);
+        Rect::new(x, y, width, height)
+    }
+
+    // In short readers scroll enough to keep the focused color visible.
+    fn palette_rows(&self, focused: Ink) -> impl Iterator<Item = (Rect, Ink)> {
+        let index = Ink::ALL.iter().position(|ink| *ink == focused).unwrap();
+        let first = (index + 1).saturating_sub(usize::from(self.palette_area.height));
+        self.palette_area
+            .rows()
+            .zip(Ink::ALL.into_iter().skip(first))
+    }
+
+    pub(crate) fn palette_color_at(&self, point: Position) -> Option<Ink> {
+        self.palette_rows(self.palette?)
+            .find_map(|(row, ink)| row.contains(point).then_some(ink))
+    }
+
+    pub(super) fn draw_palette(&self, frame: &mut Frame, focused: Ink) {
+        frame.render_widget(Clear, self.palette_area);
+        for (row, ink) in self.palette_rows(focused) {
+            let [red, green, blue] = ink.rgb();
+            let check = if ink == self.ink { "✓" } else { " " };
+            let background = if ink == focused {
+                theme::SELECTION
+            } else {
+                theme::HOVER_ROW
+            };
+
+            let mut line = Line::from(" ■ ".fg(Color::Rgb(red, green, blue)));
+            line.push_span(format!("{:<8}{check}  ", ink.name()).fg(theme::TEXT));
+            frame.render_widget(line.bg(background), row);
+        }
+    }
+
     pub(crate) fn picker_bounds(
         &mut self,
         area: Rect,
@@ -22,7 +82,7 @@ impl PageGraphics {
     ) -> Rect {
         let native = !matches!(self.backend, GraphicsBackend::Halfblocks(_));
         let bounds = action_picker::position(area, anchor, label, native);
-        if bounds.is_empty() || bounds.height != action_picker::image_height(label) {
+        if !native || bounds.is_empty() || bounds.height != action_picker::image_height(label) {
             return bounds;
         }
 

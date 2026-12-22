@@ -51,6 +51,7 @@ impl Workspace {
             reader.pages.get_mut().focused = false;
             reader.toolbar_focus.set(None);
             reader.cancel_search_field();
+            self.graphics.get_mut().palette = None;
         }
 
         if previous == Focus::Assistant {
