@@ -207,26 +207,66 @@ fn check_file(file: &File) -> Result<(), AssistantError> {
 
 // Each record is a validated, non-secret profile. The committed profile decides
 // which revision survives a crash on either side of the atomic profile rename.
-const PREVIOUS: &str = "provider-private-previous";
-const PENDING: &str = "provider-private-pending";
+const RECORD_PREFIX: &str = "provider-private-";
+
+fn record_path(path: &Path, profile: &Profile) -> Result<PathBuf, AssistantError> {
+    let revision = profile
+        .credential_revision
+        .ok_or(AssistantError::ProviderPreferences)?;
+    Ok(path.with_file_name(format!("{RECORD_PREFIX}{revision}")))
+}
 
 pub(super) fn record_revisions(
     path: &Path,
     previous: Option<&Profile>,
     pending: &Profile,
 ) -> Result<(), AssistantError> {
-    for (name, profile) in [(PREVIOUS, previous), (PENDING, Some(pending))] {
-        if let Some(profile) = profile
-            && profile.key_source == KeySource::PrivateFile
-        {
+    for profile in previous.into_iter().chain([pending]) {
+        if profile.key_source == KeySource::PrivateFile {
             profile
                 .stage(path)?
-                .persist_noclobber(path.with_file_name(name))
+                .persist_noclobber(record_path(path, profile)?)
                 .map_err(|_| AssistantError::ProviderPreferences)?;
         }
     }
 
     Ok(())
+}
+
+fn cleanup_records(path: &Path) -> Result<Vec<(PathBuf, Profile)>, AssistantError> {
+    let directory = path.parent().ok_or(AssistantError::ProviderPreferences)?;
+    let entries = fs::read_dir(directory).map_err(|_| AssistantError::ProviderPreferences)?;
+    let mut records = Vec::new();
+
+    for entry in entries {
+        let entry = entry.map_err(|_| AssistantError::ProviderPreferences)?;
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(RECORD_PREFIX)
+        {
+            continue;
+        }
+
+        let record = entry.path();
+        let metadata = record
+            .symlink_metadata()
+            .map_err(|_| AssistantError::ProviderPreferences)?;
+        if !metadata.is_file() {
+            return Err(AssistantError::ProviderPreferences);
+        }
+
+        let candidate = Profile::load(&record)?;
+        if candidate.key_source != KeySource::PrivateFile
+            || record_path(path, &candidate)? != record
+        {
+            return Err(AssistantError::ProviderPreferences);
+        }
+
+        records.push((record, candidate));
+    }
+
+    Ok(records)
 }
 
 pub(super) fn finish_cleanup(
@@ -238,20 +278,14 @@ pub(super) fn finish_cleanup(
     // Linux still needs a verified home before it can retire a local key.
     let supports_private_files = cfg!(target_os = "linux") || home.is_some();
 
-    for name in [PREVIOUS, PENDING] {
-        let record = path.with_file_name(name);
-        match record.symlink_metadata() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Ok(metadata) if metadata.is_file() => {}
-            _ => return Err(AssistantError::ProviderPreferences),
-        }
+    // During repair we cannot tell which key survived. Keep each record until
+    // a new profile commits, even if another repair is interrupted first.
+    let records = cleanup_records(path)?;
+    let Some(active) = active else {
+        return Ok(());
+    };
 
-        let active = active.ok_or(AssistantError::ProviderPreferences)?;
-        let candidate = Profile::load(&record)?;
-        if candidate.key_source != KeySource::PrivateFile {
-            return Err(AssistantError::ProviderPreferences);
-        }
-
+    for (record, candidate) in records {
         let is_retired = active.provider != candidate.provider
             || active.credential_revision != candidate.credential_revision;
         if is_retired
@@ -313,7 +347,7 @@ mod tests {
             finish_cleanup(Some(&home), &path, Some(&disconnected)),
             Err(PrivateKeyFile)
         );
-        assert!(path.with_file_name(PREVIOUS).exists());
+        assert!(record_path(&path, &old).unwrap().exists());
     }
 
     #[test]
@@ -374,8 +408,8 @@ mod tests {
                 assert_eq!(new.path.exists(), committed == &replacement);
             }
             assert!(unrelated.read().is_ok());
-            assert!(!path.with_file_name(PREVIOUS).exists());
-            assert!(!path.with_file_name(PENDING).exists());
+            assert!(!record_path(&path, &previous).unwrap().exists());
+            assert!(!record_path(&path, &replacement).unwrap().exists());
 
             if !logout {
                 let active = PrivateKey::open(Some(&home), Some(&path), &reopened, false).unwrap();

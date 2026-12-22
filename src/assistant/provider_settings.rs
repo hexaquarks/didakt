@@ -318,7 +318,7 @@ pub(super) fn save_connection(
         && file.persist(path).is_err()
     {
         if let Some(change) = update {
-            change.restore()?;
+            change.rollback_committed_key(new_key)?;
             if !interrupted {
                 clear_key_update(path)?;
             }
@@ -484,7 +484,8 @@ impl<'a> KeyUpdate<'a> {
                     return Err(AssistantError::InterruptedKeyUpdate);
                 }
 
-                self.restore()
+                self.apply(previous.as_ref())
+                    .map_err(|_| AssistantError::InterruptedKeyUpdate)
             }
             // File writes discard failed revisions directly. Failed deletion leaves the old profile intact.
             #[cfg(unix)]
@@ -492,13 +493,18 @@ impl<'a> KeyUpdate<'a> {
         }
     }
 
-    fn restore(&self) -> Result<(), AssistantError> {
+    fn rollback_committed_key(
+        &self,
+        attempted: Option<&SecretString>,
+    ) -> Result<(), AssistantError> {
         match self {
-            Self::Native { previous, .. } => self.apply(previous.as_ref()),
+            // Other native clients do not share our profile lock. Recheck before undoing the write.
+            Self::Native { .. } => self.recover_failed_write(attempted),
             #[cfg(unix)]
-            Self::File(file) => file.remove(),
+            Self::File(file) => file
+                .remove()
+                .map_err(|_| AssistantError::InterruptedKeyUpdate),
         }
-        .map_err(|_| AssistantError::InterruptedKeyUpdate)
     }
 }
 

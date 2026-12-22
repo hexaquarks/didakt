@@ -58,6 +58,27 @@ impl Sandbox {
         path
     }
 
+    fn assert_cleanup_finished(&self) {
+        let directory = self.profile.parent().unwrap();
+        for entry in directory.read_dir().unwrap() {
+            let name = entry.unwrap().file_name();
+            assert_ne!(name, "provider-key-update");
+            assert!(!name.to_string_lossy().starts_with("provider-private-"));
+        }
+    }
+
+    fn record_private_revision(&self) -> PathBuf {
+        let revision = Profile::load(&self.profile)
+            .unwrap()
+            .credential_revision
+            .unwrap();
+        let record = self
+            .profile
+            .with_file_name(format!("provider-private-{revision}"));
+        fs::copy(&self.profile, &record).unwrap();
+        record
+    }
+
     fn app(&self, endpoint: &str) -> Assistant {
         let mut app = local(&self.profile, endpoint, &Arc::default());
         app.providers.backends.private_home = Some(self.home.clone());
@@ -270,12 +291,22 @@ fn replacement_and_switch_retire_only_the_previous_private_revision() {
 struct FailingWrite {
     store: MemoryStore,
     refuse_restore: bool,
+    external_change: bool,
     discard_staging: Option<PathBuf>,
 }
 
 impl SecretStore for FailingWrite {
     fn get(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError> {
-        self.store.get(provider)
+        let saved = self.store.get(provider)?;
+        if self.external_change
+            && saved
+                .as_ref()
+                .is_some_and(|key| key.expose_secret() == "replacement")
+        {
+            // Simulate an external client changing the verified key before profile commit.
+            self.store.set(provider, &"external".into())?;
+        }
+        Ok(saved)
     }
 
     fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError> {
@@ -317,6 +348,7 @@ fn failed_native_replacement_restores_the_key_or_blocks_requests() {
         let store = Arc::new(FailingWrite {
             store: MemoryStore::default(),
             refuse_restore,
+            external_change: false,
             discard_staging: discard_staging.then(|| sandbox.profile.parent().unwrap().to_owned()),
         });
         store
@@ -488,8 +520,7 @@ fn reconnect_after_interrupted_logout_retires_only_the_disconnected_key() {
     drop(app);
 
     // Interrupt logout after committing disconnection but before deleting the file.
-    let cleanup = sandbox.profile.with_file_name("provider-private-previous");
-    fs::copy(&sandbox.profile, &cleanup).unwrap();
+    let cleanup = sandbox.record_private_revision();
     let disconnected = Profile::new(Provider::Disconnected, "");
     disconnected
         .stage(&sandbox.profile)
@@ -526,13 +557,7 @@ fn native_reconnect_retires_a_missing_private_directory() {
     wait_screen(&mut app, "Connected to DeepSeek API");
     press(&mut app, KeyCode::Esc, None);
 
-    for name in [
-        "provider-key-update",
-        "provider-private-previous",
-        "provider-private-pending",
-    ] {
-        assert!(!sandbox.profile.with_file_name(name).try_exists().unwrap());
-    }
+    sandbox.assert_cleanup_finished();
     assert!(!sandbox.keys().try_exists().unwrap());
 
     submit(&mut app, "/model", None);
@@ -567,9 +592,7 @@ fn copied_private_profile_allows_explicit_native_reconnection_on_mac() {
     choose(&mut reopened, 4, "DeepSeek Flash", "replacement");
     wait_screen(&mut reopened, "Connected to DeepSeek API");
     press(&mut reopened, KeyCode::Esc, None);
-    for name in ["provider-key-update", "provider-private-previous"] {
-        assert!(!copy.profile.with_file_name(name).try_exists().unwrap());
-    }
+    copy.assert_cleanup_finished();
 
     submit(&mut reopened, "/model", None);
     wait_screen(&mut reopened, "› DeepSeek Flash");
@@ -586,4 +609,69 @@ fn copied_private_profile_allows_explicit_native_reconnection_on_mac() {
     submit(&mut reopened, "/logout", None);
     wait_screen(&mut reopened, "Disconnected");
     assert!(fs::read_to_string(original.key()).unwrap() == "synthetic-key");
+}
+
+#[test]
+fn failed_profile_commit_preserves_an_external_native_replacement() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+    let mut app = sandbox.app(&endpoint);
+    let store = Arc::new(FailingWrite {
+        store: MemoryStore::default(),
+        refuse_restore: false,
+        external_change: true,
+        discard_staging: Some(sandbox.profile.parent().unwrap().to_owned()),
+    });
+    store
+        .store
+        .set(Provider::DeepSeek, &"prior".into())
+        .unwrap();
+    app.providers.backends.store = store.clone();
+
+    choose(&mut app, 4, "DeepSeek Flash", "replacement");
+    wait_screen(&mut app, "update was interrupted");
+    assert!(
+        sandbox
+            .profile
+            .with_file_name("provider-key-update")
+            .exists()
+    );
+    assert!(!sandbox.profile.exists());
+    let saved = store.get(Provider::DeepSeek).unwrap().unwrap();
+    assert!(saved.expose_secret() == "external");
+}
+
+#[test]
+fn interrupted_private_repair_can_resume_with_corrupt_preferences() {
+    for wrote_key in [false, true] {
+        let sandbox = Sandbox::new();
+        let (endpoint, _requests) = http_fixture(vec![
+            catalog(Provider::DeepSeek),
+            catalog(Provider::DeepSeek),
+        ]);
+        let mut app = sandbox.app(&endpoint);
+        choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+        consent(&mut app);
+        drop(app);
+
+        // A pending revision can outlive a crash on either side of the key write.
+        let record = sandbox.record_private_revision();
+        let pending = sandbox.key();
+        if !wrote_key {
+            fs::remove_file(&pending).unwrap();
+        }
+        fs::write(&sandbox.profile, b"{").unwrap();
+        fs::write(sandbox.profile.with_file_name("provider-key-update"), b"").unwrap();
+
+        let mut reopened = sandbox.app(&endpoint);
+        choose(&mut reopened, 4, "DeepSeek Flash", "replacement");
+        wait_screen(&mut reopened, "› Cancel");
+        assert_eq!(pending.exists(), wrote_key);
+        assert!(record.exists());
+
+        consent(&mut reopened);
+        sandbox.assert_cleanup_finished();
+        assert!(!pending.exists());
+        assert!(fs::read_to_string(sandbox.key()).unwrap() == "replacement");
+    }
 }
