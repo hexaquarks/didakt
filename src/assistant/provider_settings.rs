@@ -2,20 +2,29 @@ use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 
 use super::AnswerProgress;
 use super::commands::Command;
 use super::prompt::AssistantPrompt;
 use super::provider::{Answer, AssistantError, Codex};
 use super::provider_api::ApiProviders;
-use super::provider_profile::{Keychain, Profile, Provider, SecretStore, resolve_key};
+use super::provider_profile::{
+    KeySource, Keychain, Profile, Provider, SecretStore, resolve_key, validate_key,
+};
+
+#[cfg(unix)]
+#[path = "private_key.rs"]
+mod private_key;
+#[cfg(unix)]
+use private_key::PrivateKey;
 
 #[derive(Clone)]
 pub(super) struct ProviderBackends {
     pub(super) codex: Codex,
     pub(super) api: ApiProviders,
     pub(super) store: Arc<dyn SecretStore>,
+    pub(super) private_home: Option<PathBuf>,
     pub(super) environment: fn(&str) -> Option<String>,
 }
 
@@ -25,6 +34,11 @@ impl Default for ProviderBackends {
             codex: Codex::default(),
             api: ApiProviders::default(),
             store: Arc::new(Keychain::new(None)),
+            private_home: if cfg!(target_os = "linux") {
+                std::env::home_dir()
+            } else {
+                None
+            },
             environment: |name| std::env::var(name).ok(),
         }
     }
@@ -113,23 +127,42 @@ impl ProviderBackends {
         profile: &Profile,
         path: Option<&Path>,
     ) -> Result<SecretString, AssistantError> {
-        let store = Arc::clone(&self.store);
-        let environment = self.environment;
+        let backends = self.clone();
         let expected = profile.clone();
         let path = path.map(Path::to_owned);
 
         tokio::task::spawn_blocking(move || {
             // Read preferences and the associated key together. Another window can replace both.
             let path = path.as_deref();
-            let _lock = lock_current_profile(path, &expected)?;
-            if path.map(key_update_pending).transpose()?.unwrap_or(false) {
-                return Err(AssistantError::InterruptedKeyUpdate);
+            let lock = lock_current_profile(path, &expected)?;
+            let key = backends.read_key(&expected, path);
+
+            // A child process can inherit the descriptor until exec. Release the lock
+            // before request admission tries to acquire it again.
+            if let Some(lock) = lock {
+                lock.unlock()
+                    .map_err(|_| AssistantError::ProviderPreferences)?;
             }
 
-            resolve_key(expected.provider, store.as_ref(), environment)
+            key
         })
         .await
         .map_err(|_| AssistantError::CredentialStore)?
+    }
+
+    fn read_key(
+        &self,
+        profile: &Profile,
+        path: Option<&Path>,
+    ) -> Result<SecretString, AssistantError> {
+        if profile.key_source == KeySource::PrivateFile {
+            #[cfg(unix)]
+            return PrivateKey::open(self.private_home.as_deref(), path, profile, false)?.read();
+            #[cfg(not(unix))]
+            return Err(AssistantError::PrivateKeyFile);
+        }
+
+        resolve_key(profile.provider, self.store.as_ref(), self.environment)
     }
 }
 
@@ -155,6 +188,11 @@ fn lock_current_profile(
 ) -> Result<Option<File>, AssistantError> {
     let lock = path.map(lock_profile).transpose()?;
     check_profile(path, expected)?;
+    if expected.provider.key_variable().is_some()
+        && path.map(key_update_pending).transpose()?.unwrap_or(false)
+    {
+        return Err(AssistantError::InterruptedKeyUpdate);
+    }
 
     Ok(lock)
 }
@@ -223,38 +261,48 @@ pub(super) fn save_connection(
     profile: &Profile,
     new_key: Option<&SecretString>,
     command: Command,
-    store: &dyn SecretStore,
+    backends: &ProviderBackends,
 ) -> Result<Option<AssistantError>, AssistantError> {
     let _lock = admit_login(path, &previous)?;
-
     let interrupted = path.map(key_update_pending).transpose()?.unwrap_or(false);
     if command == Command::Model && interrupted {
         return Err(AssistantError::InterruptedKeyUpdate);
     }
 
     let staged = path.map(|path| profile.stage(path)).transpose()?;
-    let mut previous_key = None;
-    if let Some(key) = new_key {
-        previous_key = store.get(profile.provider)?;
-        // The keychain and preferences are separate stores. A crash between their writes
-        // must not let a window submit its existing chat with the replacement key.
-        if let Some(path) = path {
-            File::create(key_update_path(path))
+    let old = previous.as_ref().ok();
+    let update = match (command, new_key, old) {
+        (Command::Login, Some(key), _) => {
+            Some(KeyUpdate::prepare(path, profile, Some(key), backends)?)
+        }
+        (Command::Logout, _, Some(active)) if active.provider.key_variable().is_some() => {
+            Some(KeyUpdate::prepare(path, active, None, backends)?)
+        }
+        _ => None,
+    };
+
+    if let Some(change) = &update {
+        // A crash between writes must never authorize a request with the wrong key.
+        if !interrupted && let Some(path) = path {
+            File::create_new(key_update_path(path))
                 .and_then(|marker| marker.sync_all())
                 .map_err(|_| AssistantError::ProviderPreferences)?;
         }
-        store.set(profile.provider, key)?;
+
+        if let Err(error) = change.apply(new_key) {
+            change.recover_failed_write(new_key)?;
+            if !interrupted && let Some(path) = path {
+                clear_key_update(path)?;
+            }
+            return Err(error);
+        }
     }
 
     if let Some((file, path)) = staged.zip(path)
         && file.persist(path).is_err()
     {
-        // Restore the key if the preferences cannot be replaced.
-        if new_key.is_some() {
-            match previous_key {
-                Some(key) => store.set(profile.provider, &key)?,
-                None => store.delete(profile.provider)?,
-            }
+        if let Some(change) = update {
+            change.restore()?;
             if !interrupted {
                 clear_key_update(path)?;
             }
@@ -263,15 +311,148 @@ pub(super) fn save_connection(
         return Err(AssistantError::ProviderPreferences);
     }
 
-    let cleanup_error = match command {
-        Command::Login => path.and_then(|path| clear_key_update(path).err()),
-        Command::Logout => previous
-            .ok()
-            .and_then(|old| delete_saved_key(&old, store).err()),
-        Command::Model => None,
-    };
+    let mut warning = None;
+    if command == Command::Login || update.is_some() {
+        warning = path.and_then(|path| clear_key_update(path).err());
+    }
 
-    Ok(cleanup_error)
+    #[cfg(unix)]
+    if command == Command::Login
+        && let Some(old) = old
+        && old.key_source == KeySource::PrivateFile
+    {
+        let cleanup = PrivateKey::open(backends.private_home.as_deref(), path, old, false)
+            .and_then(|file| file.remove());
+        warning = warning.or(cleanup.err());
+    }
+
+    Ok(warning)
+}
+
+enum KeyUpdate<'a> {
+    Native {
+        store: &'a dyn SecretStore,
+        provider: Provider,
+        previous: Option<SecretString>,
+    },
+    #[cfg(unix)]
+    File {
+        file: PrivateKey,
+        previous: Option<SecretString>,
+    },
+}
+
+impl<'a> KeyUpdate<'a> {
+    fn prepare(
+        path: Option<&Path>,
+        profile: &Profile,
+        key: Option<&SecretString>,
+        backends: &'a ProviderBackends,
+    ) -> Result<Self, AssistantError> {
+        let store = backends.store.as_ref();
+        let provider = profile.provider;
+        if profile.key_source == KeySource::PrivateFile {
+            #[cfg(not(unix))]
+            return Err(AssistantError::PrivateKeyFile);
+            #[cfg(unix)]
+            {
+                // Consent applies only while the service is still confirmed absent.
+                if key.is_some() {
+                    match store.get_for_login(provider) {
+                        Err(AssistantError::NoSecretService) => {}
+                        Err(error) => return Err(error),
+                        Ok(_) => return Err(AssistantError::ServiceRestored),
+                    }
+                }
+
+                let file = PrivateKey::open(
+                    backends.private_home.as_deref(),
+                    path,
+                    profile,
+                    key.is_some(),
+                )?;
+                let previous = if key.is_none() {
+                    Some(file.read()?)
+                } else {
+                    None
+                };
+                return Ok(Self::File { file, previous });
+            }
+        }
+
+        let previous = store.get_for_login(provider)?;
+        if let Some(saved) = &previous {
+            validate_key(saved).map_err(|_| AssistantError::CredentialStore)?;
+        }
+        Ok(Self::Native {
+            store,
+            provider,
+            previous,
+        })
+    }
+
+    fn apply(&self, key: Option<&SecretString>) -> Result<(), AssistantError> {
+        match self {
+            Self::Native {
+                store, provider, ..
+            } => {
+                match key {
+                    Some(key) => store.set(*provider, key)?,
+                    None => store.delete(*provider)?,
+                }
+                let saved = store
+                    .get_for_login(*provider)
+                    .map_err(|_| AssistantError::CredentialStore)?;
+                if saved.as_ref().map(ExposeSecret::expose_secret)
+                    != key.map(ExposeSecret::expose_secret)
+                {
+                    return Err(AssistantError::CredentialStore);
+                }
+                Ok(())
+            }
+            #[cfg(unix)]
+            Self::File { file, .. } => match key {
+                Some(key) => file.write(key),
+                None => file.remove(),
+            },
+        }
+    }
+
+    fn recover_failed_write(&self, attempted: Option<&SecretString>) -> Result<(), AssistantError> {
+        match self {
+            Self::Native {
+                store,
+                provider,
+                previous,
+            } => {
+                // A store may report failure after accepting a write. Only undo our own value.
+                let saved = store
+                    .get_for_login(*provider)
+                    .map_err(|_| AssistantError::InterruptedKeyUpdate)?;
+                let current = saved.as_ref().map(ExposeSecret::expose_secret);
+                if current == previous.as_ref().map(ExposeSecret::expose_secret) {
+                    return Ok(());
+                }
+                if current != attempted.map(ExposeSecret::expose_secret) {
+                    return Err(AssistantError::InterruptedKeyUpdate);
+                }
+
+                self.restore()
+            }
+            // File operations commit in a single rename or unlink.
+            #[cfg(unix)]
+            Self::File { .. } => Ok(()),
+        }
+    }
+
+    fn restore(&self) -> Result<(), AssistantError> {
+        match self {
+            Self::Native { previous, .. } => self.apply(previous.as_ref()),
+            #[cfg(unix)]
+            Self::File { previous, .. } => self.apply(previous.as_ref()),
+        }
+        .map_err(|_| AssistantError::InterruptedKeyUpdate)
+    }
 }
 
 fn key_update_path(profile: &Path) -> PathBuf {
@@ -279,9 +460,11 @@ fn key_update_path(profile: &Path) -> PathBuf {
 }
 
 fn key_update_pending(profile: &Path) -> Result<bool, AssistantError> {
-    key_update_path(profile)
-        .try_exists()
-        .map_err(|_| AssistantError::ProviderPreferences)
+    match key_update_path(profile).symlink_metadata() {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        _ => Err(AssistantError::ProviderPreferences),
+    }
 }
 
 fn clear_key_update(profile: &Path) -> Result<(), AssistantError> {
@@ -292,18 +475,19 @@ fn clear_key_update(profile: &Path) -> Result<(), AssistantError> {
     }
 }
 
-fn delete_saved_key(profile: &Profile, store: &dyn SecretStore) -> Result<(), AssistantError> {
-    if profile.provider.key_variable().is_some() {
-        store.delete(profile.provider)?;
-    }
-
-    Ok(())
-}
-
 fn lock_profile(path: &Path) -> Result<File, AssistantError> {
     let directory = path.parent().ok_or(AssistantError::ProviderPreferences)?;
     fs::create_dir_all(directory).map_err(|_| AssistantError::ProviderPreferences)?;
-    let lock = File::options()
+    let mut options = File::options();
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+    }
+
+    let lock = options
         .write(true)
         .create(true)
         .truncate(false)

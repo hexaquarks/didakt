@@ -1,0 +1,352 @@
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+use rustix::fs::Mode;
+
+use super::*;
+
+struct AbsentService;
+
+impl SecretStore for AbsentService {
+    fn get(&self, _: Provider) -> Result<Option<SecretString>, AssistantError> {
+        Err(AssistantError::NoSecretService)
+    }
+
+    fn set(&self, _: Provider, _: &SecretString) -> Result<(), AssistantError> {
+        panic!("unavailable native service")
+    }
+
+    fn delete(&self, _: Provider) -> Result<(), AssistantError> {
+        panic!("unavailable native service")
+    }
+}
+
+struct Sandbox {
+    _root: tempfile::TempDir,
+    profile: PathBuf,
+    home: PathBuf,
+}
+
+impl Sandbox {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().canonicalize().unwrap().join("home");
+        fs::create_dir(&home).unwrap();
+
+        Self {
+            profile: root.path().join("library/assistant/provider.json"),
+            _root: root,
+            home,
+        }
+    }
+
+    fn keys(&self) -> PathBuf {
+        self.home.join(".didakt-keys")
+    }
+
+    fn key(&self) -> PathBuf {
+        let mut keys = self.keys().read_dir().unwrap();
+        let path = keys.next().unwrap().unwrap().path();
+        assert!(keys.next().is_none());
+        path
+    }
+
+    fn app(&self, endpoint: &str) -> Assistant {
+        let mut app = local(&self.profile, endpoint, &Arc::default());
+        app.providers.backends.private_home = Some(self.home.clone());
+        app.providers.backends.store = Arc::new(AbsentService);
+        app.providers.backends.environment = |_| panic!("unexpected environment fallback");
+        app
+    }
+}
+
+fn render(app: &Assistant, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| app.draw_provider_dialog(frame, frame.area()))
+        .unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(!screen.contains("synthetic-key"));
+    screen
+}
+
+fn catalog(provider: Provider) -> FixtureResponse {
+    let body = match provider {
+        Provider::OpenAi => json!({"data": [{"id": OPENAI_MODEL}]}),
+        Provider::Anthropic => json!({"data": [{"id": ANTHROPIC_MODEL}], "has_more": false}),
+        Provider::Gemini => json!({"models": [{
+            "name": format!("models/{GEMINI_MODEL}"),
+            "supportedGenerationMethods": ["generateContent"]
+        }]}),
+        Provider::DeepSeek => json!({"data": [{"id": "deepseek-flash"}]}),
+        _ => unreachable!(),
+    };
+    json_response(200, body)
+}
+
+fn choose(app: &mut Assistant, index: usize, model: &str, key: &str) {
+    if index == 0 {
+        open_new_openai_key(app);
+    } else {
+        submit(app, "/login", None);
+        for _ in 0..index {
+            press(app, KeyCode::Down, None);
+        }
+        press(app, KeyCode::Enter, None);
+    }
+
+    assert!(app.handle_provider_dialog(Event::Paste(key.into())));
+    press(app, KeyCode::Enter, None);
+    wait_screen(app, &format!("› {model}"));
+    press(app, KeyCode::Enter, None);
+}
+
+fn consent(app: &mut Assistant) {
+    wait_screen(app, "› Cancel");
+    press(app, KeyCode::Down, None);
+    press(app, KeyCode::Enter, None);
+    wait_screen(app, "Connected to");
+    press(app, KeyCode::Esc, None);
+}
+
+#[test]
+fn consent_is_explicit_for_each_provider_and_restart_keeps_the_approved_key() {
+    for (provider, index, model) in [
+        (Provider::OpenAi, 0, OPENAI_LABEL),
+        (Provider::Anthropic, 1, ANTHROPIC_LABEL),
+        (Provider::Gemini, 3, "Gemini Neon"),
+        (Provider::DeepSeek, 4, "DeepSeek Flash"),
+    ] {
+        let sandbox = Sandbox::new();
+        let (endpoint, requests) = http_fixture((0..3).map(|_| catalog(provider)).collect());
+        let mut app = sandbox.app(&endpoint);
+
+        choose(&mut app, index, model, "synthetic-key");
+        wait_screen(&mut app, "› Cancel");
+        for (width, height) in [(120, 32), (58, 14)] {
+            let screen = render(&app, width, height);
+            assert!(screen.contains("plaintext"));
+            assert!(screen.contains("~/.didakt-keys"));
+            assert!(screen.contains("› Cancel"));
+            assert!(screen.contains("Save plaintext key"));
+        }
+        press(&mut app, KeyCode::Enter, None);
+        assert!(!sandbox.keys().exists());
+        assert!(!sandbox.profile.exists());
+
+        choose(&mut app, index, model, "synthetic-key");
+        consent(&mut app);
+        assert_eq!(mode(&sandbox.keys()), Mode::RWXU);
+        assert_eq!(mode(&sandbox.key()), Mode::RUSR | Mode::WUSR);
+        assert!(
+            !fs::read_to_string(&sandbox.profile)
+                .unwrap()
+                .contains("synthetic-key")
+        );
+
+        let mut reopened = sandbox.app(&endpoint);
+        reopened.providers.backends.store = Arc::new(LockedStore);
+        submit(&mut reopened, "/model", None);
+        wait_screen(&mut reopened, &format!("› {model}"));
+        for _ in 0..3 {
+            let request = requests.recv_timeout(DEADLINE).unwrap();
+            assert!(request.headers.contains("synthetic-key"));
+        }
+        press(&mut reopened, KeyCode::Esc, None);
+        submit(&mut reopened, "/logout", None);
+        wait_screen(&mut reopened, "Disconnected");
+        assert!(sandbox.keys().read_dir().unwrap().next().is_none());
+    }
+}
+
+fn mode(path: &Path) -> Mode {
+    Mode::from_raw_mode(path.metadata().unwrap().mode() as _)
+}
+
+#[test]
+fn locked_flash_retry_and_service_return_never_silently_write_plaintext() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+    let mut app = sandbox.app(&endpoint);
+    app.providers.backends.store = Arc::new(LockedStore);
+
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    wait_screen(&mut app, "credential store");
+    assert!(render_dialog(&app).contains("› DeepSeek Flash"));
+    assert!(
+        !sandbox
+            .profile
+            .with_file_name("provider-key-update")
+            .exists()
+    );
+
+    app.providers.backends.store = Arc::new(AbsentService);
+    press(&mut app, KeyCode::Enter, None);
+    wait_screen(&mut app, "› Cancel");
+    press(&mut app, KeyCode::Down, None);
+    assert!(!render(&app, 20, 5).contains("Save plaintext key"));
+    press(&mut app, KeyCode::Enter, None);
+    assert!(render_dialog(&app).contains("› Save plaintext key"));
+
+    let store = Arc::new(MemoryStore::default());
+    app.providers.backends.store = store.clone();
+    press(&mut app, KeyCode::Enter, None);
+    wait_screen(&mut app, "› DeepSeek Flash");
+    assert!(!sandbox.keys().exists());
+    assert!(!sandbox.profile.exists());
+
+    press(&mut app, KeyCode::Enter, None);
+    wait_screen(&mut app, "Connected to DeepSeek API");
+    assert!(store.get(Provider::DeepSeek).unwrap().is_some());
+}
+
+#[test]
+fn unsafe_missing_and_corrupt_private_files_do_not_fall_back() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![catalog(Provider::OpenAi)]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 0, OPENAI_LABEL, "synthetic-key");
+    consent(&mut app);
+
+    let key = sandbox.key();
+    let check = || {
+        let mut reopened = sandbox.app(&endpoint);
+        reopened.providers.backends.store = Arc::new(LockedStore);
+        submit(&mut reopened, "/model", None);
+        wait_screen(&mut reopened, "ownership");
+    };
+
+    let permissions = key.metadata().unwrap().permissions();
+    fs::set_permissions(&key, fs::Permissions::from_mode(Mode::RWXU.bits() as _)).unwrap();
+    check();
+    fs::set_permissions(&key, permissions).unwrap();
+    fs::write(&key, "invalid key").unwrap();
+    check();
+    fs::remove_file(&key).unwrap();
+    check();
+    symlink(&sandbox.profile, &key).unwrap();
+    check();
+
+    let moved = sandbox.home.join("moved");
+    fs::rename(sandbox.keys(), &moved).unwrap();
+    symlink(moved, sandbox.keys()).unwrap();
+    check();
+}
+
+#[test]
+fn replacement_and_switch_retire_only_the_previous_private_revision() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![
+        catalog(Provider::OpenAi),
+        catalog(Provider::OpenAi),
+        catalog(Provider::DeepSeek),
+    ]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 0, OPENAI_LABEL, "synthetic-key");
+    consent(&mut app);
+    let first = sandbox.key();
+
+    choose(&mut app, 0, OPENAI_LABEL, "synthetic-key-2");
+    wait_screen(&mut app, "› Cancel");
+    assert!(first.exists());
+    consent(&mut app);
+    assert!(!first.exists());
+    let second = sandbox.key();
+    assert!(fs::read_to_string(&second).unwrap() == "synthetic-key-2");
+
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key-3");
+    consent(&mut app);
+    assert!(!second.exists());
+    assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key-3");
+}
+
+struct FailingWrite {
+    store: MemoryStore,
+    refuse_restore: bool,
+    discard_staging: Option<PathBuf>,
+}
+
+impl SecretStore for FailingWrite {
+    fn get(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError> {
+        self.store.get(provider)
+    }
+
+    fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError> {
+        if key.expose_secret() == "replacement" {
+            self.store.set(provider, key)?;
+            if let Some(directory) = &self.discard_staging {
+                for entry in directory.read_dir().unwrap() {
+                    let entry = entry.unwrap();
+                    if entry.file_name().to_string_lossy().starts_with(".tmp") {
+                        fs::remove_file(entry.path()).unwrap();
+                    }
+                }
+                return Ok(());
+            }
+
+            return Err(AssistantError::CredentialStore);
+        }
+        if self.refuse_restore {
+            return Err(AssistantError::CredentialStore);
+        }
+        self.store.set(provider, key)
+    }
+
+    fn delete(&self, _: Provider) -> Result<(), AssistantError> {
+        panic!("the prior key must be restored")
+    }
+}
+
+#[test]
+fn failed_native_replacement_restores_the_key_or_blocks_requests() {
+    for (refuse_restore, discard_staging, error) in [
+        (false, false, "credential store"),
+        (true, false, "update was interrupted"),
+        (false, true, "provider preferences"),
+    ] {
+        let sandbox = Sandbox::new();
+        let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+        let mut app = sandbox.app(&endpoint);
+        let store = Arc::new(FailingWrite {
+            store: MemoryStore::default(),
+            refuse_restore,
+            discard_staging: discard_staging.then(|| sandbox.profile.parent().unwrap().to_owned()),
+        });
+        store
+            .store
+            .set(Provider::DeepSeek, &"prior".into())
+            .unwrap();
+        app.providers.backends.store = store.clone();
+
+        choose(&mut app, 4, "DeepSeek Flash", "replacement");
+        wait_screen(&mut app, error);
+        assert!(!sandbox.profile.exists());
+        assert!(!sandbox.keys().exists());
+        let marker = sandbox.profile.with_file_name("provider-key-update");
+        assert_eq!(marker.exists(), refuse_restore);
+        let current = store.get(Provider::DeepSeek).unwrap().unwrap();
+        assert_eq!(current.expose_secret() == "prior", !refuse_restore);
+    }
+}
+
+#[test]
+fn a_stale_consent_cannot_overwrite_another_windows_key() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) =
+        http_fixture(vec![catalog(Provider::OpenAi), catalog(Provider::OpenAi)]);
+    let mut first = sandbox.app(&endpoint);
+    let mut second = sandbox.app(&endpoint);
+
+    for app in [&mut first, &mut second] {
+        choose(app, 0, OPENAI_LABEL, "synthetic-key");
+        wait_screen(app, "› Cancel");
+    }
+
+    consent(&mut first);
+    let saved = sandbox.key();
+    press(&mut second, KeyCode::Down, None);
+    press(&mut second, KeyCode::Enter, None);
+    wait_screen(&mut second, "changed in another window");
+    assert_eq!(sandbox.key(), saved);
+}

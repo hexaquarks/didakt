@@ -29,6 +29,10 @@ use super::Assistant;
 #[path = "provider_login_deepseek_tests.rs"]
 mod deepseek;
 
+#[cfg(unix)]
+#[path = "provider_persistence_tests.rs"]
+mod persistence;
+
 const DEADLINE: Duration = Duration::from_secs(5);
 const GEMINI_KEY: &str = "gemini-fixture-key";
 const GEMINI_MODEL: &str = "gemini-4-neon";

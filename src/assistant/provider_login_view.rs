@@ -19,6 +19,10 @@ const ERROR_ROWS: u16 = 2;
 const MODEL_LABEL_INSET: u16 = 3;
 const MODEL_HEADING_ROWS: u16 = 2;
 const CURRENT_MODEL_SUFFIX: &str = " (current)";
+const FILE_WARNING: &str = concat!(
+    "Secret Service is unavailable. Save your API key as unencrypted plaintext ",
+    "in ~/.didakt-keys? Anyone with access to your account can read it."
+);
 const CLOSE_BUTTON_LABEL: &str = " Close ";
 
 impl ProviderDialog {
@@ -44,6 +48,8 @@ impl ProviderDialog {
             let message_rows = message.line_count(text_width);
 
             u16::try_from(message_rows.saturating_add(1)).unwrap_or(u16::MAX)
+        } else if matches!(self.step, Step::ConfirmFile(_)) {
+            wrapped_rows(FILE_WARNING, inner_width) + 1 + self.choices().len() as u16
         } else if self.step == Step::ConnectingCopilot
             && let Some(prompt) = self.login_prompt()
         {
@@ -289,6 +295,7 @@ impl ProviderDialog {
 
         let title = match self.step {
             Step::ChooseProvider => " Choose a provider ",
+            Step::ConfirmFile(_) => " Save API key? ",
             Step::ChooseMethod if self.provider == super::Provider::Copilot => {
                 let disclosure = " GitHub Copilot receives paper excerpts and chat ";
                 let width = Block::bordered().inner(area).width;
@@ -315,6 +322,26 @@ impl ProviderDialog {
                 .style(theme::dialog()),
             area,
         );
+
+        if matches!(self.step, Step::ConfirmFile(_)) {
+            let rows = wrapped_rows(FILE_WARNING, body.width);
+            let choices = self.choices();
+            let fits = choices
+                .iter()
+                .all(|label| provider_row(label, false).width() <= usize::from(body.width));
+            if !fits || body.height < rows + 1 + choices.len() as u16 {
+                draw_text(
+                    frame,
+                    body,
+                    "Enlarge to review or Esc to cancel.",
+                    theme::dialog(),
+                );
+                return Rect::default();
+            }
+
+            draw_text(frame, body, FILE_WARNING, theme::dialog());
+            return Rect::new(body.x, body.y + rows + 1, body.width, choices.len() as u16);
+        }
 
         let account_rows = self
             .centered_account_rows(body.width)
