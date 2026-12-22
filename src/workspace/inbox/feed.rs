@@ -188,7 +188,7 @@ pub(super) fn day_line(
     year: i32,
     width: usize,
 ) -> Line<'static> {
-    let arrow = if open { "▼" } else { "▶" };
+    let arrow = day_marker(open).content;
     let heading = format!("{arrow} {}", date_label(date, year));
     let heading = Span::styled(truncate(&heading, width), theme::title(true));
     let mut line = Line::from(heading);
@@ -221,6 +221,18 @@ pub(super) fn day_line(
     line
 }
 
+pub(super) fn day_marker(open: bool) -> Span<'static> {
+    if open {
+        Span::styled("▼", theme::focus_rail(true))
+    } else {
+        Span::styled("▶", theme::muted())
+    }
+}
+
+pub(super) fn timeline_rail() -> Span<'static> {
+    Span::styled("│", theme::muted().fg(theme::DIVIDER))
+}
+
 pub(super) fn paper_lines(
     state: &InboxState,
     event: &InboxEvent,
@@ -238,15 +250,18 @@ pub(super) fn paper_lines(
         .enumerate()
         .map(|(index, title)| {
             let unread = !event.is_read() && index == 0 && indent == PAPER_TITLE_PREFIX;
-            let marker = if unread {
-                " • ".to_owned()
-            } else {
-                " ".repeat(indent)
-            };
-            Line::from(vec![
-                Span::styled(marker, theme::attention(unread)),
-                Span::raw(title),
-            ])
+            let mut line = Line::default();
+            if indent > 0 {
+                line.push_span(timeline_rail());
+                if unread {
+                    line.push_span(Span::styled("• ", theme::attention(true)));
+                } else {
+                    line.push_span(Span::raw(" ".repeat(indent - 1)));
+                }
+            }
+            line.push_span(Span::raw(title));
+
+            line
         })
         .collect();
 
@@ -270,12 +285,17 @@ pub(super) fn paper_lines(
             None,
         );
 
-        metadata.spans.insert(0, Span::raw(" ".repeat(indent)));
+        if indent > 0 {
+            metadata
+                .spans
+                .splice(0..0, [timeline_rail(), Span::raw(" ".repeat(indent - 1))]);
+        }
+
         lines.push(metadata.not_bold());
     }
 
     if lines.is_empty() {
-        lines.push(Line::default());
+        lines.push(Line::from(timeline_rail()));
     }
 
     lines
