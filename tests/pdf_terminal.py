@@ -85,10 +85,13 @@ path = "main.rs"
 
 [dependencies]
 didakt = {{ path = {json.dumps(str(source_root))} }}
-crossterm = "0.29"
+crossterm = "=0.29.0"
 ratatui = {{ version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }}
 signal-hook = {{ version = "0.3", default-features = false }}
 zeroize = "1"
+
+[patch.crates-io]
+crossterm = {{ path = {json.dumps(str(source_root / "vendor/crossterm"))} }}
 """)
     shutil.copyfile(source_root / "Cargo.lock", directory / "Cargo.lock")
     if target is None:

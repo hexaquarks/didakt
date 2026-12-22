@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import secrets
 import shlex
 import signal
 import subprocess
@@ -23,6 +24,12 @@ PASTED_TEXT = "α peaks\nβ fades"
 CARET_EDIT = " slowly"
 EXIT_MARKER = "Fixture app exited"
 BUFFERED_KEY = "buffered-fixture-key"
+SHORT_PAUSE_SECONDS = 0.18
+LONG_PAUSE_SECONDS = 0.65
+ESCAPE_AND_OPENER = b"\x1b\x1b[200~"
+FOCUS_GAINED = b"\x1b[I"
+PARTIAL_OPENER = b"\x1b\x1b[2"
+PASTE_END = b"\x1b[201~"
 
 
 def exercise(binary, directory, capture_directory):
@@ -45,10 +52,11 @@ def exercise(binary, directory, capture_directory):
     environment["CODEX_HOME"] = str(directory / "codex-home")
     environment["PATH"] = os.pathsep.join([str(directory), environment["PATH"]])
 
-    def tmux(*arguments, check=True):
+    def tmux(*arguments, check=True, stdin=None):
         return subprocess.run(
             ["tmux", "-S", socket, "-f", "/dev/null", *arguments],
             env=environment,
+            input=stdin,
             text=True,
             capture_output=True,
             check=check,
@@ -61,9 +69,56 @@ def exercise(binary, directory, capture_directory):
         tmux("send-keys", "-t", "paste", "-l", text)
 
     def send_input_bytes(data):
-        tmux("send-keys", "-Ht", "paste", *data.hex(" ").split())
+        # Keep synthetic credentials out of command arguments.
+        tmux("source-file", "-", stdin=f"send-keys -Ht paste {data.hex(' ')}\n")
 
-    def expect(*visible, absent=(), before_enter=False):
+    def open_key_field():
+        type_text("/login")
+        press("Enter", "Enter", "Down", "Enter")
+        expect("Enter an API key")
+        assert bracketed_paste_enabled()
+
+    def check_escape_before_paste(
+        *,
+        first_fragment=None,
+        delay_seconds=0,
+        queued_text="",
+        extra_paste=False,
+        between_pastes=b"",
+    ):
+        open_key_field()
+        marker = secrets.token_hex(8)
+        packet = ESCAPE_AND_OPENER + marker.encode("ascii") + PASTE_END + queued_text.encode("ascii")
+
+        if extra_paste:
+            # The first paste can finish while the next opener is still buffered.
+            packet = ESCAPE_AND_OPENER + PASTE_END + between_pastes + packet[1:]
+
+        # A pause inside the opener or before the payload must not end the paste.
+        if first_fragment is not None:
+            assert packet.startswith(first_fragment)
+            send_input_bytes(first_fragment)
+            time.sleep(delay_seconds)
+            packet = packet.removeprefix(first_fragment)
+
+        send_input_bytes(packet)
+
+        expect(
+            f"› {queued_text}" if queued_text else "Type a question",
+            absent=("Enter an API key", marker, "[200~"),
+            before_enter=True,
+            sensitive=True,
+        )
+
+        fresh_paste = "fresh draft"
+        tmux("set-buffer", fresh_paste)
+        tmux("paste-buffer", "-dpt", "paste")
+        draft = queued_text + fresh_paste
+        expect(f"› {draft}", before_enter=True, sensitive=True)
+        press(*["BSpace"] * len(draft))
+        expect("Type a question", before_enter=True, sensitive=True)
+
+    def expect(*visible, absent=(), before_enter=False, sensitive=False):
         deadline = time.monotonic() + TIMEOUT
         while time.monotonic() < deadline:
             screen = tmux("capture-pane", "-pt", "paste")
@@ -73,6 +128,9 @@ def exercise(binary, directory, capture_directory):
                 return
 
             time.sleep(SCREEN_POLL_SECONDS)
+
+        if sensitive:
+            raise AssertionError("Escape with queued paste did not preserve the expected chat draft")
 
         raise AssertionError(f"Expected {visible!r}. Screen:\n{screen}")
 
@@ -97,15 +155,60 @@ def exercise(binary, directory, capture_directory):
         press("C-j")
         press("Left")
         expect("Novice")
-        type_text("/login")
-        press("Enter", "Enter", "Down", "Enter")
-        expect("Enter an API key")
-        assert bracketed_paste_enabled()
+
+        # Dismissing Help must not make a literal bracket wait for another key.
+        press("C-x", "?")
+        expect("Keybindings", "Ctrl-x H/J/K/L", before_enter=True)
+        press("Escape")
+        expect("Type a question", absent=("Ctrl-x H/J/K/L",), before_enter=True)
+        type_text("[")
+        expect("› [", before_enter=True)
+        press("BSpace")
+        expect("Type a question", before_enter=True)
+
+        check_escape_before_paste()
+        check_escape_before_paste(first_fragment=ESCAPE_AND_OPENER, delay_seconds=SHORT_PAUSE_SECONDS)
+        check_escape_before_paste(first_fragment=PARTIAL_OPENER, delay_seconds=SHORT_PAUSE_SECONDS)
+        check_escape_before_paste(
+            first_fragment=ESCAPE_AND_OPENER,
+            delay_seconds=LONG_PAUSE_SECONDS,
+            queued_text="typed",
+        )
+        check_escape_before_paste(
+            first_fragment=ESCAPE_AND_OPENER + PASTE_END + b"\x1b[2",
+            delay_seconds=LONG_PAUSE_SECONDS,
+            extra_paste=True,
+        )
+
+        # A focus report between queued frames must not release the second paste.
+        for between_pastes in (b"", FOCUS_GAINED):
+            check_escape_before_paste(
+                first_fragment=ESCAPE_AND_OPENER,
+                delay_seconds=LONG_PAUSE_SECONDS,
+                queued_text="typed",
+                extra_paste=True,
+                between_pastes=between_pastes,
+            )
+
+        for cancel in (b"\x1b", b"\x1b\x1b"):
+            open_key_field()
+            send_input_bytes(cancel)
+            expect("Type a question", absent=("Enter an API key",), before_enter=True, sensitive=True)
+
+            # A lone Escape could have been the first byte of the opener.
+            time.sleep(LONG_PAUSE_SECONDS)
+            marker = secrets.token_hex(8)
+            send_input_bytes(b"[200~" + marker.encode("ascii") + PASTE_END + b"typed")
+            expect("› typed", absent=(marker, "[200~"), before_enter=True, sensitive=True)
+            press(*["BSpace"] * len("typed"))
+
+        open_key_field()
 
         # Queue Ctrl+C and split the old field's paste over two writes before typing the draft.
         queued_draft = "Compare "
         key_prefix, key_suffix = BUFFERED_KEY.split("-", maxsplit=1)
         send_input_bytes(f"\x03\x1b[200~{key_prefix}".encode("ascii"))
+        time.sleep(LONG_PAUSE_SECONDS)
         send_input_bytes(f"-{key_suffix}\x1b[201~{queued_draft}".encode("ascii"))
         type_text(DRAFT_PREFIX.removeprefix(queued_draft) + DRAFT_SUFFIX)
         expect(f"› {DRAFT_PREFIX}{DRAFT_SUFFIX}", absent=(BUFFERED_KEY,), before_enter=True)
