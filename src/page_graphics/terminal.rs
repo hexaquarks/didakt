@@ -682,12 +682,6 @@ fn wrap_passthrough(sequence: &str, tmux: bool) -> String {
     format!("{start}{}{end}", sequence.replace(char::from(ESC), escape))
 }
 
-pub(super) fn in_tmux_pane() -> bool {
-    // TERM alone can be forwarded over SSH without a local tmux session.
-    !env::var("TERM_PROGRAM").is_ok_and(|program| program == "herdr")
-        && TmuxPane::current().is_some()
-}
-
 fn query_terminal(
     options: QueryStdioOptions,
 ) -> Option<(GraphicsBackend, Option<TmuxPassthrough>)> {

@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::Conversation;
+use super::{Conversation, ExplanationLevel};
 use crate::assistant::panel::DraftRows;
 
 const QUOTE_PREVIEW_GRAPHEMES: usize = 48;
@@ -219,9 +219,9 @@ impl Conversation {
         true
     }
 
-    pub(super) fn edit_or_cycle_level(&mut self, forward: bool) {
+    pub(super) fn edit_or_cycle_level(&mut self, forward: bool, default_level: ExplanationLevel) {
         if self.draft.is_empty() {
-            self.cycle_level(forward);
+            self.cycle_level(forward, default_level);
         } else {
             self.caret = self.adjacent_grapheme(forward);
         }

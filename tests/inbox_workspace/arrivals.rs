@@ -216,7 +216,7 @@ fn mixed_checks_reuse_verified_editions_and_keep_selection_and_flags_after_resta
         result: CoverageResult::Complete(vec![native]),
     });
     wait(&mut workspace, |app| {
-        render(app, 95, 24).contains("▌   Native paper")
+        render(app, 95, 24).contains("▌│  Native paper")
     });
 
     let paper = arrival("W123", "Field survey");
@@ -252,7 +252,7 @@ fn mixed_checks_reuse_verified_editions_and_keep_selection_and_flags_after_resta
         store.load().unwrap().events()["W123"].subjects.len() == 2
     });
     let feed = render(&workspace, 95, 24);
-    assert!(feed.contains("▌   Native paper"), "{feed}");
+    assert!(feed.contains("▌│  Native paper"), "{feed}");
     assert!(feed.contains("2 papers"), "{feed}");
     assert!(feed.contains("cs  Fixture author"), "{feed}");
     assert!(!feed.contains("field:17"), "{feed}");
@@ -279,7 +279,7 @@ fn mixed_checks_reuse_verified_editions_and_keep_selection_and_flags_after_resta
     key(&mut workspace, KeyCode::Enter);
     wait(&mut workspace, |app| app.active_document().is_some());
     key(&mut workspace, KeyCode::Esc);
-    assert!(render(&workspace, 58, 18).contains("▌ • Field survey"));
+    assert!(render(&workspace, 58, 18).contains("▌│• Field survey"));
 
     key(&mut workspace, KeyCode::End);
     key(&mut workspace, KeyCode::Enter);
@@ -298,7 +298,7 @@ fn mixed_checks_reuse_verified_editions_and_keep_selection_and_flags_after_resta
         },
     );
     wait(&mut workspace, |app| {
-        render(app, 95, 24).contains("▌   Older result")
+        render(app, 95, 24).contains("▌│  Older result")
     });
 
     key(&mut workspace, KeyCode::Char('r'));
@@ -859,7 +859,7 @@ fn check_last_unread(width: u16, height: u16, subject: Option<&str>) {
         },
     );
     wait(&mut workspace, |app| {
-        render(app, width, height).contains("▌ • Next paper")
+        render(app, width, height).contains("▌│• Next paper")
     });
     let selected = render(&workspace, width, height);
     assert!(!selected.contains("Marked read"), "{selected}");
@@ -1097,7 +1097,7 @@ fn streamed_publication_days_keep_selection_through_filters_and_restart() {
             },
         );
         wait(&mut workspace, |app| {
-            render(app, 100, 35).contains("▌   Yesterday")
+            render(app, 100, 35).contains("▌│  Yesterday")
         });
     }
 
@@ -1117,17 +1117,17 @@ fn streamed_publication_days_keep_selection_through_filters_and_restart() {
     let screen = render(&workspace, 100, 35);
     assert_eq!(screen.matches("1 paper").count(), 2, "{screen}");
     assert_eq!(screen.matches("2 papers").count(), 1, "{screen}");
-    assert!(screen.contains("▌   Yesterday"), "{screen}");
+    assert!(screen.contains("▌│  Yesterday"), "{screen}");
 
     key(&mut workspace, KeyCode::Char('f'));
     assert!(render(&workspace, 100, 35).contains("No unread papers"));
     key(&mut workspace, KeyCode::Char('f'));
-    assert!(render(&workspace, 100, 35).contains("▌   Yesterday"));
+    assert!(render(&workspace, 100, 35).contains("▌│  Yesterday"));
     drop(workspace);
 
     let mut reopened = launch(root);
     wait(&mut reopened, |app| {
-        render(app, 100, 35).contains("▌   Yesterday")
+        render(app, 100, 35).contains("▌│  Yesterday")
     });
     assert!(reopened.take_arrival_request().is_none());
 }
@@ -1180,7 +1180,7 @@ fn expanded_days_explain_exhaustion_and_unavailable_pdfs_separately() {
 
     for width in [34, 31, 29] {
         let narrow = render(&workspace, width, 19);
-        assert!(narrow.contains("     !  Some PDFs failed"), "{narrow}");
+        assert!(narrow.contains(" │   !  Some PDFs failed"), "{narrow}");
     }
 
     key(&mut workspace, KeyCode::Left);

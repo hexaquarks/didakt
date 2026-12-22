@@ -109,9 +109,11 @@ fn run_events(
         let provider_paste_ended = provider_paste_active && !accepts_provider_paste;
         provider_paste_active = accepts_provider_paste;
 
-        // Wait for one idle poll before revealing chat. A credential paste may span multiple reads.
         if provider_paste_ended || discard_buffered_paste {
-            discard_buffered_paste = pending_event.is_some() || event::poll(EVENT_POLL_INTERVAL)?;
+            use crossterm::event::{discard_pending_paste, poll};
+
+            let queued = pending_event.is_some();
+            discard_buffered_paste = poll_buffered_paste(queued, poll, discard_pending_paste)?;
         }
 
         if !discard_buffered_paste {
@@ -207,6 +209,23 @@ fn run_events(
     }
 
     Ok(())
+}
+
+fn poll_buffered_paste(
+    has_pending_event: bool,
+    poll: impl FnOnce(Duration) -> io::Result<bool>,
+    mut discard_pending_paste: impl FnMut(),
+) -> io::Result<bool> {
+    // Claim a split Escape before polling for its continuation.
+    discard_pending_paste();
+    if has_pending_event || poll(EVENT_POLL_INTERVAL)? {
+        return Ok(true);
+    }
+
+    // An idle poll can still have consumed part of a paste. Let the parser
+    // discard its remaining bytes so we can redraw the new focus now.
+    discard_pending_paste();
+    Ok(false)
 }
 
 fn read_input(pending: &mut Option<Event>) -> io::Result<Event> {
@@ -540,6 +559,42 @@ fn disable_workspace_input(writer: &mut impl io::Write) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
+
+    #[test]
+    fn buffered_paste_claims_partial_frames_before_polling_and_after_idle() {
+        use std::cell::Cell;
+
+        for ready in [true, false] {
+            let claims = Cell::new(0);
+            let buffered = poll_buffered_paste(
+                false,
+                |interval| {
+                    assert_eq!(claims.get(), 1);
+                    assert_eq!(interval, EVENT_POLL_INTERVAL);
+                    Ok(ready)
+                },
+                || claims.set(claims.get() + 1),
+            )
+            .unwrap();
+
+            assert_eq!(buffered, ready);
+            assert_eq!(claims.get(), if ready { 1 } else { 2 });
+        }
+    }
+
+    #[test]
+    fn buffered_paste_drains_queued_input_before_propagating_poll_errors() {
+        let mut claims = 0;
+        let failed_poll = |_: Duration| Err(io::Error::from(io::ErrorKind::BrokenPipe));
+
+        let buffered = poll_buffered_paste(true, failed_poll, || claims += 1).unwrap();
+        assert!(buffered);
+        assert_eq!(claims, 1);
+
+        let error = poll_buffered_paste(false, failed_poll, || claims += 1).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(claims, 2);
+    }
 
     fn wheel_down() -> MouseEvent {
         MouseEvent {

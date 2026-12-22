@@ -5,7 +5,7 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use super::{Control, PROVIDER_LABEL, SettingsDialog, SettingsLayout};
+use super::{Control, SettingsDialog, SettingsLayout, draw_heading};
 use crate::workspace::terminal_icons;
 use crate::{
     discovery::{OpenAlexQuota, Provider},
@@ -26,12 +26,18 @@ const VALUE_COLUMN: usize = 18;
 
 pub(super) fn options(content: Rect) -> [Rect; 3] {
     if content.height <= 3 {
-        return Layout::horizontal([Constraint::Fill(1); 3])
-            .spacing(1)
-            .areas(Rect {
-                height: 1,
-                ..content
-            });
+        // OpenAlex needs more space than arXiv and the compact EPMC label.
+        let openalex_width = terminal_icons::CHECKBOX_WIDTH + "OpenAlex".len() as u16;
+        return Layout::horizontal([
+            Constraint::Length(openalex_width),
+            Constraint::Fill(1),
+            Constraint::Fill(1),
+        ])
+        .spacing(1)
+        .areas(Rect {
+            height: 1,
+            ..content
+        });
     }
 
     let mut first = Rect {
@@ -74,7 +80,7 @@ impl SettingsDialog {
         let spacious = content.height >= SPACIOUS_HEIGHT;
 
         if content.height >= HEADING_HEIGHT {
-            frame.render_widget(Line::styled(PROVIDER_LABEL, theme::title(true)), content);
+            draw_heading(frame, content, "Paper sources");
         }
 
         self.draw_provider(frame, openalex, Provider::OpenAlex, "OpenAlex", expanded);

@@ -955,7 +955,9 @@ impl Workspace {
                 released_chat_press = self.finish_chat_press();
             }
 
-            let action = self.assistant.drag_chat_text(mouse.kind, point);
+            let action =
+                self.assistant
+                    .drag_chat_text(mouse.kind, point, self.editor_settings.auto_copy);
             if self.apply_chat_selection(action) {
                 return true;
             }
@@ -1185,7 +1187,9 @@ impl Workspace {
 
         match mouse.kind {
             MouseEventKind::Drag(MouseButton::Left) => graphics.drag_to(point),
-            MouseEventKind::Up(MouseButton::Left) => graphics.release_drag(point),
+            MouseEventKind::Up(MouseButton::Left) => {
+                graphics.release_drag(point, self.editor_settings.auto_copy)
+            }
             _ => {
                 graphics.end_drag();
                 false
