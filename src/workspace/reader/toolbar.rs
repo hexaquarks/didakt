@@ -1,8 +1,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
-    layout::Rect,
-    style::{Style, Stylize},
+    layout::{Position, Rect},
+    style::{Color, Style, Stylize},
     text::{Line, Span},
 };
 
@@ -53,7 +53,22 @@ fn content_width(groups: &[Group]) -> usize {
     groups.iter().flatten().map(|item| item.line.width()).sum()
 }
 
+fn highlight_controls(graphics: &PageGraphics) -> Group {
+    let mut square = Item::button(KeyCode::Char('h'), "■", "", true);
+    let [red, green, blue] = graphics.ink.rgb();
+    square.line.spans[0].style.fg = Some(Color::Rgb(red, green, blue));
+
+    let arrow = Item::button(KeyCode::Char('c'), "▾", "", true);
+    vec![square, arrow]
+}
+
 impl Reader {
+    pub(in crate::workspace) fn palette_anchor(&self) -> Option<Position> {
+        self.toolbar_keys.borrow().iter().find_map(|(rect, key)| {
+            (*key == KeyCode::Char('h')).then_some(Position::new(rect.x, rect.bottom()))
+        })
+    }
+
     pub(in crate::workspace) fn toolbar_input(&mut self, key: KeyEvent) -> ToolbarInput {
         // Use the actions from the last paint so compact layouts skip hidden controls.
         let actions = self.toolbar_order.get_mut();
@@ -200,7 +215,12 @@ impl Reader {
                     theme::METADATA
                 };
                 for span in &mut item.line.spans {
-                    span.style = theme::selected_control(color);
+                    let foreground = if span.content.trim() == "■" {
+                        span.style.fg.unwrap_or(color)
+                    } else {
+                        color
+                    };
+                    span.style = theme::selected_control(foreground);
                 }
             }
         }
@@ -267,6 +287,7 @@ impl Reader {
         ];
         let fit_index = groups.len();
         groups.push(fit);
+
         if !pages_visible {
             let can_toggle = self.pages.borrow().can_toggle();
             groups.push(vec![Item::button(
@@ -278,12 +299,23 @@ impl Reader {
         }
         groups.push(vec![Item::button(KeyCode::Char('/'), "/", "Find", true)]);
 
-        // In compact panes the same fit shortcuts remain available through Help.
-        if content_width(&groups) + groups.len() > available {
+        // Keep the reader's page counter stable as the highlight color changes.
+        let compact = content_width(&groups) + groups.len() > available;
+        if compact {
             groups.remove(fit_index);
             groups[0] = navigation("/");
             groups.push(vec![Item::button(KeyCode::Char('?'), "?", "", true)]);
         }
+
+        let highlight_index = if compact { fit_index } else { fit_index + 1 };
+        groups.insert(highlight_index, highlight_controls(graphics));
+
+        if !compact && content_width(&groups) + groups.len() > available {
+            for button in &mut groups[fit_index] {
+                button.line.spans.truncate(1);
+            }
+        }
+
         if content_width(&groups) + groups.len() > available {
             for item in groups.iter_mut().flatten() {
                 if matches!(item.action, Some(KeyCode::Char('p' | '/'))) {

@@ -1,4 +1,4 @@
-use image::{DynamicImage, Rgb, RgbImage};
+use image::{DynamicImage, GenericImageView, Pixel, Rgb, RgbImage};
 use std::sync::Arc;
 
 use crate::pdf::search::{PageMatches, Region};
@@ -10,6 +10,7 @@ const CYAN: Rgb<u8> = Rgb([89, 225, 244]);
 const OUTLINE: Rgb<u8> = Rgb([0, 117, 151]);
 
 pub(super) struct Marks {
+    pub saved: Vec<(Region, super::Ink)>,
     pub matches: Option<Arc<PageMatches>>,
     pub selection: Vec<Region>,
 }
@@ -20,40 +21,52 @@ impl Marks {
         source: &Arc<DynamicImage>,
         current: Option<usize>,
     ) -> Arc<DynamicImage> {
-        if self.matches.is_none() && self.selection.is_empty() {
+        if self.saved.is_empty() && self.matches.is_none() && self.selection.is_empty() {
             return Arc::clone(source);
         }
 
         let mut image = source.to_rgb8();
+
+        // Each layer samples clean pixels so overlapping highlights keep the
+        // newest color and temporary selections never darken saved passages.
+        for (line, color) in &self.saved {
+            mark(&mut image, source, *line, Rgb(color.rgb()), false);
+        }
+
         if let Some(matches) = &self.matches {
-            mark_matches(&mut image, matches, current);
+            mark_matches(&mut image, source, matches, current);
         }
 
         for line in &self.selection {
-            mark(&mut image, *line, SELECTION, false);
+            mark(&mut image, source, *line, SELECTION, false);
         }
 
         Arc::new(DynamicImage::ImageRgb8(image))
     }
 }
 
-fn mark_matches(image: &mut RgbImage, matches: &PageMatches, current: Option<usize>) {
+fn mark_matches(
+    image: &mut RgbImage,
+    source: &DynamicImage,
+    matches: &PageMatches,
+    current: Option<usize>,
+) {
     for (index, hit) in matches.hits.iter().enumerate() {
         if Some(index) != current {
             for line in &hit.lines {
-                mark(image, *line, AMBER, false);
+                mark(image, source, *line, AMBER, false);
             }
         }
     }
 
     if let Some(hit) = current.and_then(|index| matches.hits.get(index)) {
         for line in &hit.lines {
-            mark(image, *line, CYAN, true);
+            mark(image, source, *line, CYAN, true);
         }
     }
 }
 
-fn mark(image: &mut RgbImage, region: Region, tint: Rgb<u8>, current: bool) {
+fn mark(image: &mut RgbImage, source: &DynamicImage, region: Region, tint: Rgb<u8>, current: bool) {
     let width = image.width();
     let height = image.height();
     let padding = (width / PIXELS_PER_PADDING_PIXEL).max(1);
@@ -70,6 +83,7 @@ fn mark(image: &mut RgbImage, region: Region, tint: Rgb<u8>, current: bool) {
                 *pixel = OUTLINE;
             } else {
                 // Multiply by the highlight color to preserve the printed ink.
+                *pixel = source.get_pixel(x, y).to_rgb();
                 for (channel, color) in pixel.0.iter_mut().zip(tint.0) {
                     *channel = (u16::from(*channel) * u16::from(color) / u16::from(u8::MAX)) as u8;
                 }
@@ -82,6 +96,39 @@ fn mark(image: &mut RgbImage, region: Region, tint: Rgb<u8>, current: bool) {
 mod tests {
     use super::*;
     use crate::pdf::search::Hit;
+
+    #[test]
+    fn overlapping_highlights_reveal_the_original_color_after_selection() {
+        use crate::page_graphics::Ink;
+
+        let paper = RgbImage::from_pixel(100, 100, Rgb([255; 3]));
+        let source = Arc::new(DynamicImage::ImageRgb8(paper));
+        let first = Region {
+            left: 0.1,
+            top: 0.2,
+            right: 0.6,
+            bottom: 0.4,
+        };
+        let second = Region {
+            left: 0.4,
+            right: 0.8,
+            ..first
+        };
+        let mut marks = Marks {
+            saved: vec![(first, Ink::Pink), (second, Ink::Green)],
+            matches: None,
+            selection: vec![second],
+        };
+
+        let selected = marks.paint(&source, None);
+        assert_eq!(selected.get_pixel(50, 30).to_rgb(), SELECTION);
+
+        marks.selection.clear();
+        let saved = marks.paint(&source, None);
+        assert_eq!(saved.get_pixel(20, 30).to_rgb(), Rgb(Ink::Pink.rgb()));
+        assert_eq!(saved.get_pixel(50, 30).to_rgb(), Rgb(Ink::Green.rgb()));
+        assert_eq!(source.get_pixel(50, 30).to_rgb(), Rgb([255; 3]));
+    }
 
     #[test]
     fn pdf_search_keeps_clean_pixels_and_marks_current_and_other_hits_differently() {
@@ -105,7 +152,7 @@ mod tests {
         }
 
         let mut marked = source.to_rgb8();
-        mark_matches(&mut marked, &matches, Some(0));
+        mark_matches(&mut marked, &source, &matches, Some(0));
         assert_eq!(marked[(25, 25)], ink);
         assert_eq!(marked[(26, 25)], CYAN);
         assert_eq!(marked[(19, 25)], OUTLINE);

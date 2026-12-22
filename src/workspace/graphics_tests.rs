@@ -18,7 +18,7 @@ use super::Workspace;
 use crate::{
     discovery::{Completion, FeedResults},
     library::{Library, ReadingPosition},
-    page_graphics::PageGraphics,
+    page_graphics::{Ink, PageGraphics},
     paper::{Paper, PaperId},
 };
 
@@ -325,6 +325,314 @@ fn finishing_a_reader_swipe_keeps_the_full_wheel_distance_for_the_next_input() {
     assert!(workspace.finish_reader_scroll());
     assert!(!workspace.finish_reader_scroll());
     assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 3);
+}
+
+#[test]
+fn highlight_toolbar_supports_mouse_keyboard_and_cancel() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    click_toolbar(&mut workspace, KeyCode::Char('c'));
+    let choices = render(&workspace);
+    for color in Ink::ALL {
+        assert!(choices.contains(color.name()), "{choices}");
+    }
+
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.graphics.borrow().ink, Ink::Yellow);
+
+    press(&mut workspace, KeyCode::Char('c'));
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(workspace.graphics.borrow().ink, Ink::Green);
+
+    render(&workspace);
+    click_toolbar(&mut workspace, KeyCode::Char('h'));
+    render(&workspace);
+    let palette = workspace.graphics.borrow().palette_area;
+    mouse(
+        &mut workspace,
+        Position::new(palette.x, palette.y + 2),
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert_eq!(workspace.graphics.borrow().ink, Ink::Pink);
+
+    assert!(!render(&workspace).contains("Highlight"));
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    assert!(render(&workspace).contains("Highlight"));
+
+    click_toolbar(&mut workspace, KeyCode::Char('c'));
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.pdf_selection_active());
+    assert_eq!(workspace.graphics.borrow().ink, Ink::Pink);
+
+    click_toolbar(&mut workspace, KeyCode::Char('h'));
+    wait_for_pdf(&mut workspace);
+    assert!(!workspace.pdf_selection_active());
+    assert!(!render(&workspace).contains("Highlight"));
+    assert!(workspace.active_document().is_some());
+}
+
+#[test]
+fn highlight_color_choice_applies_to_selection_and_footer_reuses_it() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    click_toolbar(&mut workspace, KeyCode::Char('c'));
+    render(&workspace);
+    let palette = workspace.graphics.borrow().palette_area;
+    mouse(
+        &mut workspace,
+        Position::new(palette.x, palette.y + 1),
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    wait_for_pdf(&mut workspace);
+    assert!(!workspace.pdf_selection_active());
+    assert_eq!(workspace.graphics.borrow().ink, Ink::Green);
+
+    let path = profile.path().join("library/highlights").join(format!(
+        "{}.json",
+        crate::paper_files::file_stem(&id).unwrap()
+    ));
+    let marks: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(marks[0]["color"], "Green");
+
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+    let point = layout
+        .paper
+        .positions()
+        .find(|&point| {
+            matches!(
+                super::view::status_command(&mut layout, &workspace, point),
+                Some(super::view::StatusCommand::Key(KeyCode::Char('h')))
+            )
+        })
+        .expect("clickable Highlight in the reader footer");
+    mouse(
+        &mut workspace,
+        point,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    wait_for_pdf(&mut workspace);
+    assert!(!workspace.pdf_selection_active());
+    assert_eq!(workspace.graphics.borrow().ink, Ink::Green);
+}
+
+fn open_highlight_picker(workspace: &mut Workspace) -> Position {
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(workspace, |frame| frame.contains("Selected"));
+
+    let screen = Rect::new(0, 0, WIDTH, HEIGHT);
+    let point = screen
+        .positions()
+        .find(|&point| workspace.graphics.get_mut().open_picker(point, true))
+        .expect("painted selection");
+    workspace.graphics.get_mut().dismiss_picker();
+    mouse(
+        workspace,
+        point,
+        MouseEventKind::Down(MouseButton::Right),
+        KeyModifiers::NONE,
+    );
+    render(workspace);
+
+    screen
+        .positions()
+        .find(|&point| {
+            workspace.graphics.borrow().passage_action_at(point)
+                == Some(crate::page_graphics::PassageAction::Highlight)
+        })
+        .expect("Highlight in passage picker")
+}
+
+#[test]
+fn highlight_picker_uses_current_ink_and_expires_on_tab_switch_and_close() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, first) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    press(&mut workspace, KeyCode::Char('c'));
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Enter);
+    let highlight = open_highlight_picker(&mut workspace);
+    mouse(
+        &mut workspace,
+        highlight,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    wait_for_pdf(&mut workspace);
+    assert!(!workspace.pdf_selection_active());
+    assert!(workspace.graphics.borrow().palette.is_none());
+
+    let directory = profile.path().join("library/highlights");
+    let path = directory.join(format!(
+        "{}.json",
+        crate::paper_files::file_stem(&first).unwrap()
+    ));
+    let saved = fs::read(&path).unwrap();
+    let marks: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(marks[0]["color"], "Green");
+
+    let second = PaperId::new(first.work_id(), NonZeroU32::new(2).unwrap());
+    fs::write(
+        profile.path().join("pdf").join(format!("{second}.pdf")),
+        pdf,
+    )
+    .unwrap();
+    workspace.open(test_paper(second.clone()));
+    wait_for_pdf(&mut workspace);
+
+    let stale = open_highlight_picker(&mut workspace);
+    workspace.tab_command('[');
+    wait_for_pdf(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().0.id, first);
+    assert!(
+        workspace
+            .graphics
+            .borrow()
+            .passage_action_at(stale)
+            .is_none()
+    );
+    assert!(!workspace.pdf_selection_active());
+
+    let stale = open_highlight_picker(&mut workspace);
+    workspace.tab_command('w');
+    wait_for_pdf(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().0.id, second);
+    assert!(
+        workspace
+            .graphics
+            .borrow()
+            .passage_action_at(stale)
+            .is_none()
+    );
+    assert_eq!(fs::read(path).unwrap(), saved);
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 1);
+}
+
+#[test]
+fn pending_highlight_survives_opening_find() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    press(&mut workspace, KeyCode::Char('h'));
+    assert!(workspace.graphics.borrow().highlight_pending());
+
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(!workspace.pdf_selection_active());
+    wait_for_pdf(&mut workspace);
+
+    let directory = profile.path().join("library/highlights");
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 1);
+}
+
+#[test]
+fn failed_highlight_during_find_keeps_the_original_selection_for_retry() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let library = Library::new(profile.path().join("library"));
+    let lock = library.try_lock_writes().unwrap();
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    press(&mut workspace, KeyCode::Char('h'));
+    press(&mut workspace, KeyCode::Char('/'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Library busy"));
+
+    drop(lock);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.pdf_selection_active());
+    press(&mut workspace, KeyCode::Char('h'));
+    wait_for_pdf(&mut workspace);
+    assert!(!workspace.pdf_selection_active());
+
+    let directory = library.directory().join("highlights");
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 1);
+}
+
+#[test]
+fn pending_highlight_survives_immediate_close_and_quit() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    press(&mut workspace, KeyCode::Char('h'));
+    assert!(workspace.graphics.borrow().highlight_pending());
+
+    workspace.tab_command('w');
+    assert!(workspace.active_document().is_some());
+    press(&mut workspace, KeyCode::Char('q'));
+    assert!(!workspace.quit_confirmed());
+
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while !workspace.quit_confirmed() {
+        assert!(Instant::now() < deadline);
+        workspace.poll();
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    let directory = profile.path().join("library/highlights");
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 1);
+}
+
+#[test]
+fn highlight_keyboard_retries_the_same_selection_after_lock_contention() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let library = Library::new(profile.path().join("library"));
+    let lock = library.try_lock_writes().unwrap();
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    press(&mut workspace, KeyCode::Char('h'));
+    press(&mut workspace, KeyCode::Char('q'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Library busy"));
+    workspace.poll();
+    assert!(!workspace.quit_confirmed());
+    assert!(workspace.pdf_selection_active());
+
+    drop(lock);
+    press(&mut workspace, KeyCode::Char('h'));
+    wait_for_pdf(&mut workspace);
+    assert!(!workspace.pdf_selection_active());
+
+    let directory = library.directory().join("highlights");
+    let path = directory.join(format!(
+        "{}.json",
+        crate::paper_files::file_stem(&id).unwrap()
+    ));
+    let marks: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(marks[0]["color"], "Yellow");
+
+    let _ = workspace.handle_key(select);
+    press(&mut workspace, KeyCode::Char('u'));
+    wait_for_frame(&mut workspace, |_| fs::read(&path).unwrap() == b"[]");
+    assert_eq!(
+        fs::read(profile.path().join("pdf").join(format!("{id}.pdf"))).unwrap(),
+        pdf
+    );
 }
 
 #[test]

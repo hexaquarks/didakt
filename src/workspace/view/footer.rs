@@ -1077,10 +1077,10 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
 
     let searching = reader.is_some_and(|reader| reader.search.borrow().is_some());
     let graphics = workspace.graphics.borrow();
-    let selected = graphics.selection_status().is_some();
+    let selection = graphics.selection_status();
 
     if !ready {
-        if searching || selected {
+        if searching || selection.is_some() {
             pdf_back_control(footer, queued, "Clear");
         } else {
             footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Back");
@@ -1088,10 +1088,14 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
         return;
     }
 
-    if selected {
+    if graphics.palette.is_some() {
+        pdf_actions(footer, queued, "Cancel");
+    } else if selection.is_some_and(|(_, active)| active) {
         selection_controls(footer, queued, graphics.show_copy_confirmation());
+    } else if searching || selection.is_some() {
+        pdf_actions(footer, queued, "Clear");
     } else {
-        pdf_actions(footer, queued, if searching { "Clear" } else { "Back" });
+        pdf_actions(footer, queued, "Back");
     }
 }
 
@@ -1104,13 +1108,32 @@ fn selection_controls(footer: &mut PaneFooter, queued: bool, copied: bool) {
     if queued {
         minimum += theme::keycap(OPEN_QUEUE_HINT).width() + CONTROL_GAP;
     }
+
+    let mut highlight = theme::shortcuts(&[("h", "Highlight")]);
+    let check = theme::copy_confirmation(0);
+    if width < minimum + highlight.width() + check.width() + 2 * CONTROL_GAP {
+        highlight = Line::from(theme::keycap("h"));
+    }
+    let reserved = highlight.width() + CONTROL_GAP;
+    let show_highlight = width >= minimum + reserved;
+    if show_highlight {
+        minimum += reserved;
+    }
+
     let confirmation = theme::copy_confirmation(width.saturating_sub(minimum + CONTROL_GAP));
     if width >= minimum + CONTROL_GAP + confirmation.width() {
         footer.width -= confirmation.width() + CONTROL_GAP;
     }
 
+    if show_highlight {
+        footer.width -= reserved;
+    }
+
     pdf_actions(footer, queued, "Clear");
     footer.width = width;
+    if show_highlight {
+        footer.push(highlight, Some(StatusCommand::Key(KeyCode::Char('h'))));
+    }
 
     if copied {
         append_copy_confirmation(footer, confirmation);
@@ -1515,15 +1538,17 @@ mod tests {
 
                 let original = selected.lines[0].to_string();
                 let result = copied.lines[0].to_string();
-                let expected = if queued && width == 24 {
-                    "✓"
-                } else {
-                    "✓ Copied"
+                let confirmation = match (width, queued) {
+                    (58, _) | (30, true) => "✓ Copied",
+                    _ => "✓",
                 };
-
                 assert!(result.starts_with(&original));
-                assert!(result.ends_with(expected));
-                assert_eq!(copied.actions.len(), if queued { 3 } else { 2 });
+                assert!(result.ends_with(confirmation), "{result}");
+                assert_eq!(copied.actions.len(), if queued { 4 } else { 3 });
+                assert!(original.contains(" h "));
+                if width >= 33 {
+                    assert!(original.contains("Highlight"));
+                }
                 assert_eq!(copied.lines[0].width(), usize::from(width));
             }
         }

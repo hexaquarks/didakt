@@ -104,6 +104,7 @@ pub struct Workspace {
     page_visit: Option<reading_progress::PageVisit>,
     pdf_loads: Option<PdfLoads>,
     pdf_loading: pdf_loading::PdfLoading,
+    library_directory: Option<PathBuf>,
     graphics: RefCell<PageGraphics>,
     assistant: Assistant,
     all_notes: all_notes::AllNotes,
@@ -116,6 +117,7 @@ pub struct Workspace {
 }
 
 struct PendingQuit {
+    wait_for_highlight: bool,
     notes: Vec<PaperId>,
 }
 
@@ -158,6 +160,7 @@ impl Default for Workspace {
             page_visit: None,
             pdf_loads: None,
             pdf_loading: pdf_loading::PdfLoading::default(),
+            library_directory: None,
             graphics: RefCell::default(),
             assistant: Assistant::default(),
             all_notes: all_notes::AllNotes::default(),
@@ -214,13 +217,14 @@ impl Workspace {
         discovery.record_activity(activity.recorder.clone());
 
         let dashboard =
-            library::Dashboard::new(library_dir, sizes_path, pane_sizes, cache.clone())?;
+            library::Dashboard::new(library_dir.clone(), sizes_path, pane_sizes, cache.clone())?;
         dashboard.send(library_worker::Request::RecordActivity(
             activity.recorder.clone(),
         ));
         dashboard.refresh_note_summaries();
         dashboard.request_projects();
         Ok(Self {
+            library_directory: Some(library_dir),
             activity,
             all_notes,
             notes,
@@ -396,6 +400,9 @@ impl Workspace {
             reader.finish_open(Err(error), ReadingPosition::default());
         }
 
+        self.graphics
+            .get_mut()
+            .open_highlights(self.library_directory.as_deref(), &reader.paper.id);
         self.reader = Some(reader);
         self.focus_pane(Focus::Content);
     }
@@ -413,6 +420,11 @@ impl Workspace {
 
     /// Keep the current paper and surface its draft if a write fails.
     pub fn flush_notes_before_leaving(&mut self) -> bool {
+        // Parking a tab drops its extraction worker and the active selection.
+        !self.graphics.get_mut().highlight_pending() && self.flush_note_edits()
+    }
+
+    fn flush_note_edits(&mut self) -> bool {
         if self.all_notes.editing() && !self.finish_note_edit() {
             self.dismiss_browse();
             self.focus_pane(Focus::Content);
@@ -441,15 +453,22 @@ impl Workspace {
         false
     }
 
-    /// Wait for membership before closing if it carries a note or reading progress.
+    /// Let released highlights and pending library writes finish before closing.
     pub fn flush_notes_before_quitting(&mut self) -> bool {
-        if !self.flush_notes_before_leaving() {
+        if !self.flush_note_edits() {
             return false;
         }
 
         let notes = self.dashboard.notes_waiting_for_membership();
-        if !notes.is_empty() || self.dashboard.has_positions_waiting_for_membership() {
-            self.pending_quit = Some(PendingQuit { notes });
+        let wait_for_highlight = self.graphics.get_mut().highlight_pending();
+        if wait_for_highlight
+            || !notes.is_empty()
+            || self.dashboard.has_positions_waiting_for_membership()
+        {
+            self.pending_quit = Some(PendingQuit {
+                notes,
+                wait_for_highlight,
+            });
             return false;
         }
 
@@ -564,6 +583,17 @@ impl Workspace {
         let Some(pending) = &self.pending_quit else {
             return;
         };
+
+        let graphics = self.graphics.get_mut();
+        if graphics.highlight_pending() {
+            return;
+        }
+
+        // A successful highlight clears the selection. Keep failures visible for retry.
+        if pending.wait_for_highlight && graphics.selection_status().is_some() {
+            self.pending_quit = None;
+            return;
+        }
 
         let note_pending = pending
             .notes

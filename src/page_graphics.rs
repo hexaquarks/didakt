@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     io::{self, Write},
     num::NonZeroU32,
     path::PathBuf,
@@ -19,6 +19,7 @@ use crate::{
     pdf::{PdfDocument, search::Search},
 };
 
+mod annotations;
 mod backdrop;
 mod clipboard;
 mod herdr;
@@ -31,6 +32,7 @@ mod terminal;
 mod thumbnail;
 mod worker;
 
+pub(crate) use annotations::Ink;
 use herdr::HerdrPlacement;
 use layout::{DocumentLayout, PageHit, PageKey, Viewport, Zoom};
 pub(crate) use selection::PassageAction;
@@ -95,6 +97,12 @@ pub struct PageGraphics {
     zoom_preview_until: Option<Instant>,
     displayed_area: Rect,
     painted_area: Rect,
+    annotations: annotations::Annotations,
+    pub(crate) ink: Ink,
+    pub(crate) palette: Option<Ink>,
+    pub(crate) palette_anchor: Option<Position>,
+    pub(crate) palette_area: Rect,
+    pending_drags: VecDeque<(selection::Selection, Option<Ink>)>,
     selection: selection::Selection,
     picker_image: Option<picker::PickerImage>,
     wheel_anchor: Option<(Position, PageHit)>,
@@ -142,6 +150,12 @@ impl PageGraphics {
             zoom_preview_until: None,
             displayed_area: Rect::ZERO,
             painted_area: Rect::ZERO,
+            annotations: annotations::Annotations::default(),
+            ink: Ink::default(),
+            palette: None,
+            palette_anchor: None,
+            palette_area: Rect::ZERO,
+            pending_drags: VecDeque::new(),
             selection: selection::Selection::default(),
             picker_image: None,
             wheel_anchor: None,
@@ -386,7 +400,8 @@ impl PageGraphics {
     }
 
     pub fn is_pending(&self) -> bool {
-        self.selection.pending()
+        !self.pending_drags.is_empty()
+            || self.selection.pending()
             || !self.jobs.is_empty()
             || self.wheel_scroll.is_some()
             || self.zoom_preview_until.is_some()
@@ -405,6 +420,18 @@ impl PageGraphics {
         self.layout = Some(viewport.layout);
     }
 
+    pub(crate) fn open_highlights(
+        &mut self,
+        directory: Option<&std::path::Path>,
+        id: &crate::paper::PaperId,
+    ) {
+        self.palette = None;
+        self.palette_area = Rect::ZERO;
+        self.annotations = directory
+            .map(|path| annotations::Annotations::open(path, id))
+            .unwrap_or_default();
+    }
+
     pub fn clear(&mut self) {
         self.wheel_scroll = None;
         self.path = None;
@@ -416,6 +443,7 @@ impl PageGraphics {
         self.displayed_area = Rect::ZERO;
         self.staged_upload = None;
         self.failed_prefetch = None;
+        self.pending_drags.clear();
         self.clear_selection();
         self.retire_picker();
         self.retry();
@@ -449,6 +477,7 @@ impl PageGraphics {
         self.backdrop.regions.clear();
 
         if occluded {
+            self.palette = None;
             self.dismiss_picker();
             self.painted_area = Rect::ZERO;
             self.end_drag();
@@ -554,6 +583,7 @@ impl PageGraphics {
         mut search: Option<&mut Search>,
     ) -> GraphicsStatus {
         if area != self.painted_area {
+            self.palette = None;
             self.dismiss_picker();
             self.end_drag();
         }
@@ -596,6 +626,7 @@ impl PageGraphics {
         }
 
         for slice in &mut desired.slices {
+            slice.key.annotations = self.annotations.revision(slice.key.page);
             slice.key.selection = self.selection.span(slice.key.page);
             slice.prepared_key = slice.key;
         }
@@ -727,6 +758,7 @@ impl PageGraphics {
                 .filter(|(key, page)| {
                     key.page == slice.key.page
                         && key.highlight == slice.key.highlight
+                        && key.annotations == slice.key.annotations
                         && key.selection == slice.key.selection
                         && page.uploaded_id().is_some()
                 })
@@ -879,7 +911,8 @@ impl PageGraphics {
     }
 
     fn paint_displayed(&mut self, frame: &mut Frame, area: Rect) -> GraphicsStatus {
-        let picker = self.selection.picker;
+        self.palette_area = self.palette_bounds(area);
+        let picker = self.overlay_bounds();
         let Some(displayed) = &self.displayed else {
             return GraphicsStatus::Loading;
         };
@@ -914,7 +947,9 @@ impl PageGraphics {
             }
         }
 
-        if !picker.is_empty() {
+        if let Some(focused) = self.palette {
+            self.draw_palette(frame, focused);
+        } else if !picker.is_empty() {
             self.draw_picker(frame, picker, self.selection.picker_actions());
         }
 
@@ -987,7 +1022,10 @@ impl PageGraphics {
         } else {
             [next, previous]
         };
-        keys.extend(neighbors.into_iter().flatten());
+        for mut neighbor in neighbors.into_iter().flatten() {
+            neighbor.annotations = self.annotations.revision(neighbor.page);
+            keys.push(neighbor);
+        }
 
         keys
     }
@@ -1055,7 +1093,8 @@ impl PageGraphics {
         // The footer reads selection state before the page paints. Advancing
         // it during paint could consume a copy confirmation without a redraw.
         let selection_changed = self.selection.poll(self.path.as_deref());
-        self.poll_rasters() || selection_changed
+        let saved = self.poll_pending_drags();
+        self.poll_rasters() || selection_changed || saved
     }
 
     fn poll_rasters(&mut self) -> bool {
@@ -1139,6 +1178,7 @@ impl PageGraphics {
             .highlight
             .and_then(|_| search?.highlight(key.page).map(|(_, hits)| hits));
         let marks = highlights::Marks {
+            saved: self.annotations.lines(key.page),
             matches,
             selection: self.selection.highlights(key),
         };
@@ -1201,6 +1241,7 @@ impl PageGraphics {
                 }
             }
         } else if let Some(displayed) = &self.displayed {
+            let picker = self.overlay_bounds();
             for slice in &displayed.slices {
                 let area = slice.area(self.displayed_area);
                 if !area.is_empty() {
@@ -1208,9 +1249,7 @@ impl PageGraphics {
                         .prepared
                         .peek_mut(&slice.prepared_key)
                         .expect("displayed Herdr page retained");
-                    for (index, region) in
-                        picker::uncovered(area, self.selection.picker).enumerate()
-                    {
+                    for (index, region) in picker::uncovered(area, picker).enumerate() {
                         let mut clipped = *slice;
                         clipped.left += region.x - area.x;
                         clipped.skip += region.y - area.y;

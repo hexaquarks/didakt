@@ -156,6 +156,9 @@ impl Workspace {
             self.graphics.get_mut().restore_viewport(viewport);
         }
 
+        self.graphics
+            .get_mut()
+            .open_highlights(self.library_directory.as_deref(), id);
         self.reader = Some(tab.reader);
         self.reader_origin = tab.origin;
         self.notes = tab.notes;

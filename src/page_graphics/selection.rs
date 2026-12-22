@@ -17,12 +17,13 @@ use crate::{
     },
 };
 
-const ACTIONS_WITHOUT_CHAT: &str = "Copy\nAdd to notes";
-pub(super) const PASSAGE_ACTIONS: &str = "Ask AI chat\nCopy\nAdd to notes";
+const ACTIONS_WITHOUT_CHAT: &str = "Highlight\nCopy\nAdd to notes";
+pub(super) const PASSAGE_ACTIONS: &str = "Ask AI chat\nHighlight\nCopy\nAdd to notes";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PassageAction {
     Ask { source: String, passage: String },
+    Highlight,
     Copy,
     AddToNotes(String),
 }
@@ -89,6 +90,7 @@ pub(super) struct Selection {
     queued_copies: VecDeque<ClipboardWrite>,
     visible_pages: VecDeque<(usize, Region)>,
     actions: VecDeque<SelectionAction>,
+    unsaved_drags: VecDeque<(super::annotations::Passage, Option<super::Ink>)>,
     follow_keyboard: bool,
     reveal: Option<(usize, Region)>,
 }
@@ -112,6 +114,7 @@ struct CopyJob {
 enum SelectionAction {
     Extend(KeyCode, ReadingPosition),
     Copy,
+    Highlight(Option<super::Ink>),
 }
 
 #[derive(Clone, Copy)]
@@ -387,6 +390,20 @@ impl Selection {
         })
     }
 
+    fn passage(&self) -> super::annotations::Passage {
+        let mut pages = super::annotations::Passage::new();
+        for (&page, text) in &self.pages {
+            if let Some(span) = self.span(page) {
+                let lines = text.highlights(span);
+                if !lines.is_empty() {
+                    pages.insert(page, lines);
+                }
+            }
+        }
+
+        pages
+    }
+
     fn selected_text(&self) -> String {
         self.pages
             .iter()
@@ -488,12 +505,12 @@ impl PageGraphics {
         // Only the current highlight can receive a context click. A previous
         // raster can still be visible while a new selection is being painted.
         let cell = Point::from(hit).cell;
-        if hit.key.selection != selection.span(hit.key.page)
-            || !selection
-                .highlights(hit.key)
-                .iter()
-                .any(|line| line.intersects(cell))
-        {
+        if hit.key.selection != selection.span(hit.key.page) {
+            return false;
+        }
+
+        let lines = selection.highlights(hit.key);
+        if !lines.iter().any(|line| line.intersects(cell)) {
             return false;
         }
 
@@ -552,6 +569,7 @@ impl PageGraphics {
         let (a, b) = self.selection.range?;
         let passage = self.selected_passage()?;
         match actions.lines().nth(row)? {
+            "Highlight" => return Some(PassageAction::Highlight),
             "Copy" => return Some(PassageAction::Copy),
             "Add to notes" => return Some(PassageAction::AddToNotes(passage)),
             "Ask AI chat" => {}
@@ -566,7 +584,32 @@ impl PageGraphics {
         Some(PassageAction::Ask { source, passage })
     }
 
+    fn preserve_pending_highlight(&mut self) {
+        // tmux can queue auto-copy ahead of the highlight while text is loading.
+        let mut preceding = VecDeque::new();
+        while let Some(action) = self.selection.actions.pop_front() {
+            let SelectionAction::Highlight(color) = action else {
+                preceding.push_back(action);
+                continue;
+            };
+
+            let pending = Selection {
+                job: self.selection.job.take(),
+                request: self.selection.request.take(),
+                pages: std::mem::take(&mut self.selection.pages),
+                range: self.selection.range.take(),
+                visible_pages: std::mem::take(&mut self.selection.visible_pages),
+                actions: preceding,
+                ..Selection::default()
+            };
+            self.pending_drags.push_back((pending, color));
+            return;
+        }
+    }
+
     pub(crate) fn begin_drag(&mut self, point: Position) {
+        self.preserve_pending_highlight();
+
         let Some(hit) = self
             .displayed
             .as_ref()
@@ -749,6 +792,107 @@ impl PageGraphics {
         self.selection.chat_copied_until.is_some()
     }
 
+    pub(crate) fn highlights_unreadable(&self) -> bool {
+        self.annotations.unreadable
+    }
+
+    pub(crate) fn highlight_pending(&self) -> bool {
+        !self.pending_drags.is_empty()
+            || self
+                .selection
+                .actions
+                .iter()
+                .any(|action| matches!(action, SelectionAction::Highlight(_)))
+    }
+
+    pub(crate) fn change_highlight(&mut self, color: Option<super::Ink>) {
+        self.selection
+            .actions
+            .push_back(SelectionAction::Highlight(color));
+        self.apply_selection_actions();
+    }
+
+    pub(super) fn poll_pending_drags(&mut self) -> bool {
+        let mut changed = false;
+        while let Some((selection, ink)) = self.pending_drags.front_mut() {
+            selection.poll(self.path.as_deref());
+
+            // Finish earlier keystrokes in order, even if extending the range
+            // starts another extraction on the following page.
+            while selection.request.is_none() {
+                match selection.actions.pop_front() {
+                    Some(SelectionAction::Extend(key, position)) => {
+                        selection.move_selection(
+                            key,
+                            position,
+                            self.path.as_deref(),
+                            self.layout.as_ref(),
+                        );
+                    }
+                    Some(SelectionAction::Copy) if selection.has_selected_text() => {
+                        self.selection
+                            .queue_copy(CopySource::Pdf, selection.selected_text());
+                    }
+                    _ => break,
+                }
+            }
+
+            if selection.request.is_some() {
+                break;
+            }
+
+            if !selection.has_selected_text() {
+                self.selection.message = selection.message;
+            } else {
+                self.selection
+                    .unsaved_drags
+                    .push_back((selection.passage(), *ink));
+                if let Err(error) = self.flush_released_drags() {
+                    self.report_highlight_error(error.kind());
+                }
+            }
+
+            self.pending_drags.pop_front();
+            changed = true;
+        }
+        changed
+    }
+
+    // Keep failed writes with the current selection so retrying it saves
+    // earlier releases in order. Cancelling the selection discards retries.
+    fn flush_released_drags(&mut self) -> std::io::Result<()> {
+        while let Some((passage, ink)) = self.selection.unsaved_drags.front() {
+            self.annotations.update(passage.clone(), *ink)?;
+            self.selection.unsaved_drags.pop_front();
+        }
+        Ok(())
+    }
+
+    fn report_highlight_error(&mut self, kind: std::io::ErrorKind) {
+        self.selection.message = Some(if kind == std::io::ErrorKind::WouldBlock {
+            "Library busy"
+        } else {
+            "Highlight failed"
+        });
+    }
+
+    fn save_highlight(&mut self, color: Option<super::Ink>) {
+        if !self.selection.has_selected_text() {
+            return;
+        }
+
+        if let Err(error) = self.flush_released_drags() {
+            self.report_highlight_error(error.kind());
+            return;
+        }
+
+        match self.annotations.update(self.selection.passage(), color) {
+            Ok(true) => self.clear_selection(),
+            Ok(false) => self.selection.message = Some("No highlight"),
+            Err(error) => self.report_highlight_error(error.kind()),
+        }
+    }
+
     pub(crate) fn copy_selection(&mut self) {
         self.selection.actions.push_back(SelectionAction::Copy);
         self.apply_selection_actions();
@@ -774,47 +918,62 @@ impl PageGraphics {
     // Copy must see the range at the time it was requested, even if more
     // keystrokes arrive while MuPDF is still extracting the page.
     fn apply_selection_actions(&mut self) {
-        while self.selection.request.is_none() {
+        while self.pending_drags.is_empty() && self.selection.request.is_none() {
             let Some(action) = self.selection.actions.pop_front() else {
                 break;
             };
 
             match action {
+                SelectionAction::Highlight(color) => self.save_highlight(color),
                 SelectionAction::Copy => self.selection.copy_text(),
-                SelectionAction::Extend(key, position) => self.move_selection(key, position),
+                SelectionAction::Extend(key, position) => {
+                    self.selection.move_selection(
+                        key,
+                        position,
+                        self.path.as_deref(),
+                        self.layout.as_ref(),
+                    );
+                }
             }
         }
     }
+}
 
-    fn move_selection(&mut self, key: KeyCode, position: ReadingPosition) {
-        let (Some(path), Some(layout)) = (&self.path, &self.layout) else {
+impl Selection {
+    fn move_selection(
+        &mut self,
+        key: KeyCode,
+        position: ReadingPosition,
+        path: Option<&Path>,
+        layout: Option<&super::DocumentLayout>,
+    ) {
+        let (Some(path), Some(layout)) = (path, layout) else {
             return;
         };
 
-        self.selection.last_click = None;
+        self.last_click = None;
 
-        let Some((anchor, head)) = self.selection.range else {
+        let Some((anchor, head)) = self.range else {
             // A page turn can precede its first painted frame. Follow the keyboard destination.
             let view = layout.viewport(position);
-            self.selection.visible_pages = view
+            self.visible_pages = view
                 .slices
                 .iter()
                 .map(|slice| (slice.key.page, slice.visible_region(view.size.width)))
                 .collect();
 
-            if let Some((page, bounds)) = self.selection.visible_pages.pop_front() {
-                self.selection
-                    .request(path, Request::Keyboard(page, bounds, key));
+            if let Some((page, bounds)) = self.visible_pages.pop_front() {
+                self.request(path, Request::Keyboard(page, bounds, key));
             }
             return;
         };
 
-        let page = &self.selection.pages[&head.page];
-        self.selection.message = None;
-        self.selection.copied_until = None;
+        let page = &self.pages[&head.page];
+        self.message = None;
+        self.copied_until = None;
         if let Some(index) = page.step(head.index, key) {
-            self.selection.range = Some((anchor, Cursor { index, ..head }));
-            self.selection.reveal = Some((head.page, page.region(index)));
+            self.range = Some((anchor, Cursor { index, ..head }));
+            self.reveal = Some((head.page, page.region(index)));
         } else {
             let forward = matches!(key, KeyCode::Right | KeyCode::Down);
             let target = if forward {
@@ -823,7 +982,7 @@ impl PageGraphics {
                 head.page - 1
             };
             if layout.key(target).is_some() {
-                self.selection.request(
+                self.request(
                     path,
                     Request::Extend {
                         anchor,
@@ -1103,12 +1262,25 @@ mod tests {
     }
 
     fn keyboard_reader(page_count: usize, displayed: ReadingPosition) -> PageGraphics {
+        reader_with_height(page_count, displayed, 5)
+    }
+
+    fn picker_reader(page_count: usize) -> PageGraphics {
+        // Four actions, two frame rows and space for the selected line.
+        reader_with_height(page_count, ReadingPosition::default(), 7)
+    }
+
+    fn reader_with_height(
+        page_count: usize,
+        displayed: ReadingPosition,
+        rows: u16,
+    ) -> PageGraphics {
         use super::super::layout::{DocumentLayout, Zoom};
         use crate::pdf::PageDimensions;
         use ratatui::layout::Rect;
         use ratatui_image::FontSize;
 
-        let area = Rect::new(0, 0, 20, 5);
+        let area = Rect::new(0, 0, 20, rows);
         let page = PageDimensions {
             height_over_width: 1.0,
         };
@@ -1129,8 +1301,176 @@ mod tests {
     }
 
     #[test]
-    fn pdf_quote_only_opens_on_a_context_click_inside_the_highlight() {
+    fn new_drag_preserves_keyboard_extensions_before_a_pending_highlight() {
+        use crate::paper::PaperId;
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let position = ReadingPosition::default();
+        let mut graphics = keyboard_reader(1, position);
+        graphics.path = Some("tests/fixtures/pixel-smoke.pdf".into());
+        graphics.open_highlights(Some(directory.path()), &id);
+
+        graphics.extend_selection(KeyCode::Right, position);
+        graphics.extend_selection(KeyCode::Right, position);
+        graphics.change_highlight(Some(graphics.ink));
+        graphics.begin_drag(Position::new(2, 1));
+
+        const TIMEOUT: Duration = Duration::from_secs(10);
+        let deadline = Instant::now() + TIMEOUT;
+        while graphics.is_pending() {
+            assert!(Instant::now() < deadline);
+            graphics.poll();
+            graphics.selection_scroll(position);
+            std::thread::yield_now();
+        }
+
+        graphics.clear_selection();
+        graphics.extend_selection(KeyCode::Right, position);
+        while graphics.selection.request.is_some() {
+            assert!(Instant::now() < deadline);
+            graphics.poll();
+            std::thread::yield_now();
+        }
+        graphics.extend_selection(KeyCode::Right, position);
+        assert_eq!(graphics.selection.selected_text(), "FI");
+
+        let saved = graphics.annotations.lines(1);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].0, graphics.selection.passage()[&1][0]);
+
+        graphics.clear_selection();
+        graphics.extend_selection(KeyCode::Right, position);
+        graphics.extend_selection(KeyCode::Right, position);
+        graphics.change_highlight(None);
+        assert!(graphics.highlight_pending());
+
+        graphics.begin_drag(Position::new(2, 1));
+        while graphics.highlight_pending() {
+            assert!(Instant::now() < deadline);
+            graphics.poll();
+            std::thread::yield_now();
+        }
+
+        graphics.open_highlights(Some(directory.path()), &id);
+        assert!(graphics.annotations.lines(1).is_empty());
+    }
+
+    #[test]
+    fn successive_highlight_drags_save_in_release_order_before_the_first_poll() {
+        check_highlight_drags(false);
+    }
+
+    #[test]
+    fn retrying_after_library_contention_saves_both_highlight_drags() {
+        check_highlight_drags(true);
+    }
+
+    fn check_highlight_drags(hold_lock: bool) {
+        use crate::{page_graphics::Ink, paper::PaperId};
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
         let mut graphics = keyboard_reader(1, ReadingPosition::default());
+        graphics.path = Some("tests/fixtures/pixel-smoke.pdf".into());
+        graphics.open_highlights(Some(directory.path()), &id);
+
+        let library = crate::library::Library::new(directory.path().to_owned());
+        let lock = hold_lock.then(|| library.try_lock_writes().unwrap());
+
+        // Drag across the title and caption without polling either extraction.
+        graphics.begin_drag(Position::new(2, 0));
+        assert!(graphics.release_drag(Position::new(9, 0)));
+
+        // Simulate tmux auto-copy while the title is still being extracted.
+        graphics.copy_selection();
+        graphics.change_highlight(Some(graphics.ink));
+        assert!(graphics.selection.request.is_some());
+
+        graphics.ink = Ink::Green;
+        graphics.begin_drag(Position::new(2, 1));
+        assert!(graphics.drag_to(Position::new(9, 1)));
+        graphics.end_drag();
+        graphics.change_highlight(Some(graphics.ink));
+
+        const TIMEOUT: Duration = Duration::from_secs(10);
+        let deadline = Instant::now() + TIMEOUT;
+
+        // Block clipboard dispatch and inspect the first write in memory.
+        graphics.selection.copy = Some(CopyJob {
+            source: CopySource::Pdf,
+            worker: std::thread::spawn(|| true),
+        });
+
+        while !graphics.pending_drags.is_empty() {
+            assert!(Instant::now() < deadline);
+            graphics.poll_pending_drags();
+            std::thread::yield_now();
+        }
+
+        let title = graphics.selection.queued_copies.pop_front().unwrap();
+        assert!(!title.text.is_empty());
+
+        while graphics.is_pending() {
+            assert!(Instant::now() < deadline);
+            graphics.poll();
+            graphics.selection_scroll(ReadingPosition::default());
+            std::thread::yield_now();
+        }
+
+        if let Some(lock) = lock {
+            assert_eq!(graphics.selection_status(), Some(("Library busy", true)));
+            assert!(graphics.annotations.lines(1).is_empty());
+
+            drop(lock);
+            graphics.change_highlight(Some(graphics.ink));
+        }
+
+        graphics.open_highlights(Some(directory.path()), &id);
+        let saved = graphics.annotations.lines(1);
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].1, Ink::Yellow);
+        assert_eq!(saved[1].1, Ink::Green);
+        assert!(saved[0].0.bottom < saved[1].0.top);
+    }
+
+    #[test]
+    fn multiline_highlight_picker_opens_at_the_clicked_cell() {
+        let mut graphics = picker_reader(1);
+        let text = Page::parse(
+            r#"<page width="100" height="100">
+                <block>
+                    <line><char quad="0 0 100 0 0 8 100 8" c="A"/></line>
+                    <line><char quad="0 10 100 10 0 18 100 18" c="B"/></line>
+                    <line><char quad="0 40 100 40 0 48 100 48" c="C"/></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+        graphics.selection.pages.insert(1, text);
+        let start = Cursor { page: 1, index: 0 };
+        let end = Cursor { page: 1, index: 2 };
+        graphics.selection.range = Some((start, end));
+        graphics.displayed.as_mut().unwrap().slices[0].key.selection = graphics.selection.span(1);
+
+        for point in [Position::new(4, 0), Position::new(3, 1)] {
+            assert!(graphics.open_picker(point, true));
+            assert_eq!(graphics.selection.picker.as_position(), point);
+            graphics.dismiss_picker();
+        }
+
+        let edge = Position::new(19, 4);
+        assert!(graphics.open_picker(edge, true));
+        let picker = graphics.selection.picker;
+        assert_eq!(picker.right(), graphics.painted_area.right());
+        assert_eq!(picker.bottom(), graphics.painted_area.bottom());
+    }
+
+    #[test]
+    fn pdf_quote_only_opens_on_a_context_click_inside_the_highlight() {
+        let mut graphics = picker_reader(1);
         let text = Page::parse(
             r#"<page width="100" height="100">
                 <block><line>
@@ -1168,7 +1508,7 @@ mod tests {
 
     #[test]
     fn pdf_quote_ignores_a_selected_space() {
-        let mut graphics = keyboard_reader(1, ReadingPosition::default());
+        let mut graphics = picker_reader(1);
         let space = Cursor { page: 1, index: 1 };
         graphics.selection.pages.insert(1, page("A B"));
         graphics.selection.range = Some((space, space));
@@ -1180,7 +1520,7 @@ mod tests {
 
     #[test]
     fn pdf_quote_requires_a_completed_visible_selection() {
-        let mut graphics = keyboard_reader(2, ReadingPosition::default());
+        let mut graphics = picker_reader(2);
         let point = Position::new(10, 2);
         let first = Cursor { page: 1, index: 0 };
         let last = Cursor { page: 2, index: 0 };
@@ -1204,33 +1544,38 @@ mod tests {
             })
         );
 
-        assert_eq!(
-            graphics.passage_action_at(Position::new(hit.x, hit.y + 1)),
-            Some(PassageAction::Copy)
-        );
-        assert_eq!(
-            graphics.passage_action_at(Position::new(hit.x, hit.y + 2)),
-            Some(PassageAction::AddToNotes("A\nB".into()))
-        );
+        let highlight = Position::new(hit.x, hit.y + 1);
+        assert_passage_actions(&graphics, highlight);
 
-        let last = Position::new(hit.x, hit.y + 2);
+        let last = Position::new(hit.x, hit.y + 3);
         assert!(graphics.hover_picker(Some(last)));
-        assert_eq!(graphics.selection.active_row, Some(2));
+        assert_eq!(graphics.selection.active_row, Some(3));
 
         graphics.dismiss_picker();
         assert!(graphics.open_picker(point, false));
         assert_eq!(graphics.selection.active_row, Some(0));
         let rows = action_picker::menu_rows(graphics.selection.picker, ACTIONS_WITHOUT_CHAT);
         let hit = rows.as_position();
-        assert_eq!(graphics.passage_action_at(hit), Some(PassageAction::Copy));
-        assert_eq!(
-            graphics.passage_action_at(Position::new(hit.x, hit.y + 1)),
-            Some(PassageAction::AddToNotes("A\nB".into()))
-        );
+        assert_passage_actions(&graphics, hit);
 
         graphics.stop_following_selection();
         assert!(graphics.passage_action_at(hit).is_none());
         assert_eq!(graphics.selection.selected_text(), "A\nB");
+    }
+
+    fn assert_passage_actions(graphics: &PageGraphics, first: Position) {
+        let copy = Position::new(first.x, first.y + 1);
+        let append = Position::new(first.x, first.y + 2);
+
+        assert_eq!(
+            graphics.passage_action_at(first),
+            Some(PassageAction::Highlight)
+        );
+        assert_eq!(graphics.passage_action_at(copy), Some(PassageAction::Copy));
+        assert_eq!(
+            graphics.passage_action_at(append),
+            Some(PassageAction::AddToNotes("A\nB".into()))
+        );
     }
 
     #[test]
