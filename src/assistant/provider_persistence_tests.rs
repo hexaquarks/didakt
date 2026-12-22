@@ -509,3 +509,40 @@ fn reconnect_after_interrupted_logout_retires_only_the_disconnected_key() {
     wait_screen(&mut reopened, "Disconnected");
     assert!(sandbox.keys().read_dir().unwrap().next().is_none());
 }
+
+#[test]
+fn native_reconnect_retires_a_missing_private_directory() {
+    let sandbox = Sandbox::new();
+    let (endpoint, requests) = http_fixture((0..3).map(|_| catalog(Provider::DeepSeek)).collect());
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+
+    fs::remove_file(sandbox.key()).unwrap();
+    fs::remove_dir(sandbox.keys()).unwrap();
+
+    app.providers.backends.store = Arc::new(MemoryStore::default());
+    choose(&mut app, 4, "DeepSeek Flash", "replacement");
+    wait_screen(&mut app, "Connected to DeepSeek API");
+    press(&mut app, KeyCode::Esc, None);
+
+    for name in [
+        "provider-key-update",
+        "provider-private-previous",
+        "provider-private-pending",
+    ] {
+        assert!(!sandbox.profile.with_file_name(name).try_exists().unwrap());
+    }
+    assert!(!sandbox.keys().try_exists().unwrap());
+
+    submit(&mut app, "/model", None);
+    wait_screen(&mut app, "› DeepSeek Flash");
+    for expected in ["synthetic-key", "replacement", "replacement"] {
+        let request = requests.recv_timeout(DEADLINE).unwrap();
+        assert!(request.headers.contains(expected));
+    }
+
+    press(&mut app, KeyCode::Esc, None);
+    submit(&mut app, "/logout", None);
+    wait_screen(&mut app, "Disconnected");
+}

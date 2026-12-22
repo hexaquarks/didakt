@@ -28,6 +28,15 @@ impl PrivateKey {
         profile: &Profile,
         create: bool,
     ) -> Result<Self, AssistantError> {
+        Self::open_if_present(home, path, profile, create)?.ok_or(PrivateKeyFile)
+    }
+
+    fn open_if_present(
+        home: Option<&Path>,
+        path: Option<&Path>,
+        profile: &Profile,
+        create: bool,
+    ) -> Result<Option<Self>, AssistantError> {
         let home = home.ok_or(PrivateKeyFile)?;
         let path = path.ok_or(PrivateKeyFile)?;
         let library = path.parent().and_then(Path::parent).ok_or(PrivateKeyFile)?;
@@ -47,11 +56,15 @@ impl PrivateKey {
             }
         }
 
-        let handle = File::options()
+        let handle = match File::options()
             .read(true)
             .custom_flags((OFlags::DIRECTORY | OFlags::NOFOLLOW).bits() as i32)
             .open(&directory)
-            .map_err(|_| PrivateKeyFile)?;
+        {
+            Ok(handle) => handle,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(PrivateKeyFile),
+        };
         let metadata = handle.metadata().map_err(|_| PrivateKeyFile)?;
         if !metadata.is_dir() || !private(&metadata, DIRECTORY_MODE) {
             return Err(PrivateKeyFile);
@@ -67,10 +80,10 @@ impl PrivateKey {
 
         reject_checkout(&directory)?;
 
-        Ok(Self {
+        Ok(Some(Self {
             path: directory.join(format!("{account}-{revision}")),
             _directory: handle,
-        })
+        }))
     }
 
     pub(super) fn read(&self) -> Result<SecretString, AssistantError> {
@@ -92,6 +105,14 @@ impl PrivateKey {
     }
 
     pub(super) fn write(&self, key: &SecretString) -> Result<(), AssistantError> {
+        self.write_and_sync(key, File::sync_all)
+    }
+
+    fn write_and_sync(
+        &self,
+        key: &SecretString,
+        sync: impl FnOnce(&File) -> io::Result<()>,
+    ) -> Result<(), AssistantError> {
         validate_key(key)?;
 
         // This unique revision is already recorded for crash recovery. Publish it
@@ -103,10 +124,17 @@ impl PrivateKey {
             .open(&self.path)
             .map_err(|_| PrivateKeyFile)?;
         check_file(&staging)?;
-        staging
+
+        let result = staging
             .write_all(key.expose_secret().as_bytes())
-            .map_err(|_| PrivateKeyFile)?;
-        staging.sync_all().map_err(|_| PrivateKeyFile)
+            .and_then(|()| sync(&staging));
+        if result.is_err() {
+            // Only remove the revision created above. Recovery records survive failed cleanup.
+            self.remove_if_present()?;
+            return Err(PrivateKeyFile);
+        }
+
+        Ok(())
     }
 
     fn remove_if_present(&self) -> Result<(), AssistantError> {
@@ -220,10 +248,11 @@ pub(super) fn finish_cleanup(
             return Err(AssistantError::ProviderPreferences);
         }
 
-        if active.provider != candidate.provider
-            || active.credential_revision != candidate.credential_revision
+        let is_retired = active.provider != candidate.provider
+            || active.credential_revision != candidate.credential_revision;
+        if is_retired
+            && let Some(retired) = PrivateKey::open_if_present(home, Some(path), &candidate, false)?
         {
-            let retired = PrivateKey::open(home, Some(path), &candidate, false)?;
             retired.remove_if_present()?;
         }
 
@@ -237,6 +266,7 @@ pub(super) fn finish_cleanup(
 mod tests {
     use super::*;
     use crate::assistant::provider_profile::Provider;
+    use std::os::unix::fs::PermissionsExt;
     use uuid::Uuid;
 
     fn revision() -> Profile {
@@ -251,6 +281,60 @@ mod tests {
         let file = PrivateKey::open(Some(home), Some(path), profile, true).unwrap();
         file.write(&"synthetic".into()).unwrap();
         file
+    }
+
+    fn private_home(root: &tempfile::TempDir) -> PathBuf {
+        let home = root.path().canonicalize().unwrap();
+        fs::set_permissions(
+            &home,
+            fs::Permissions::from_mode(DIRECTORY_MODE.bits() as _),
+        )
+        .unwrap();
+        home
+    }
+
+    #[test]
+    fn retirement_rejects_a_dangling_directory_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let home = private_home(&root);
+
+        let path = root.path().join("library/assistant/provider.json");
+        let old = revision();
+        let disconnected = Profile::new(Provider::Disconnected, "");
+        record_revisions(&path, Some(&old), &disconnected).unwrap();
+        std::os::unix::fs::symlink("missing", home.join(".didakt-keys")).unwrap();
+
+        assert_eq!(
+            finish_cleanup(Some(&home), &path, Some(&disconnected)),
+            Err(PrivateKeyFile)
+        );
+        assert!(path.with_file_name(PREVIOUS).exists());
+    }
+
+    #[test]
+    fn failed_sync_removes_only_the_new_plaintext_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let home = private_home(&root);
+
+        let path = root.path().join("library/assistant/provider.json");
+        let previous = revision();
+        let old = save_key(&home, &path, &previous);
+        previous.stage(&path).unwrap().persist(&path).unwrap();
+
+        let replacement = revision();
+        let new = PrivateKey::open(Some(&home), Some(&path), &replacement, true).unwrap();
+        let fail_sync = |_: &File| Err(io::Error::other("synthetic sync failure"));
+        assert_eq!(
+            new.write_and_sync(&"replacement".into(), fail_sync),
+            Err(PrivateKeyFile)
+        );
+        assert!(!new.path.try_exists().unwrap());
+        assert!(old.read().is_ok());
+        assert_eq!(Profile::load(&path).unwrap(), previous);
+
+        // A create collision must never remove an existing key.
+        assert!(old.write(&"replacement".into()).is_err());
+        assert!(old.read().is_ok());
     }
 
     #[test]

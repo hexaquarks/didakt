@@ -486,7 +486,7 @@ impl<'a> KeyUpdate<'a> {
 
                 self.restore()
             }
-            // Unpublished revisions stay recorded for cleanup on the next save.
+            // File writes discard failed revisions directly. Failed deletion leaves the old profile intact.
             #[cfg(unix)]
             Self::File(_) => Ok(()),
         }
