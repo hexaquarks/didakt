@@ -327,7 +327,7 @@ pub(super) fn save_connection(
         return Err(AssistantError::ProviderPreferences);
     }
 
-    if command == Command::Login {
+    if matches!(command, Command::Login | Command::Logout) {
         return Ok(finish_key_update(path, profile, backends).err());
     }
 

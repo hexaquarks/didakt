@@ -675,3 +675,39 @@ fn interrupted_private_repair_can_resume_with_corrupt_preferences() {
         assert!(fs::read_to_string(sandbox.key()).unwrap() == "replacement");
     }
 }
+
+#[test]
+fn logout_finishes_interrupted_private_repair_after_disconnection() {
+    let sandbox = Sandbox::new();
+    let mut other = Sandbox::new();
+    other.home = sandbox.home.clone();
+    let (endpoint, _requests) = http_fixture(vec![
+        catalog(Provider::DeepSeek),
+        catalog(Provider::DeepSeek),
+    ]);
+
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+    drop(app);
+
+    let pending = sandbox.key();
+    sandbox.record_private_revision();
+    fs::write(&sandbox.profile, b"{").unwrap();
+    fs::write(sandbox.profile.with_file_name("provider-key-update"), b"").unwrap();
+
+    let mut independent = other.app(&endpoint);
+    choose(&mut independent, 4, "DeepSeek Flash", "other-library");
+    consent(&mut independent);
+
+    let mut reopened = sandbox.app(&endpoint);
+    submit(&mut reopened, "/logout", None);
+    wait_screen(&mut reopened, "Disconnected");
+    assert_eq!(
+        Profile::load(&sandbox.profile).unwrap().provider,
+        Provider::Disconnected
+    );
+    sandbox.assert_cleanup_finished();
+    assert!(!pending.exists());
+    assert!(fs::read_to_string(other.key()).unwrap() == "other-library");
+}
