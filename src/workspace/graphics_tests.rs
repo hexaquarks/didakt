@@ -733,6 +733,52 @@ fn pages_controls_navigate_immediately_and_persist_visibility() {
 }
 
 #[test]
+fn pages_heading_closes_without_moving_the_zoomed_reader() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('+'));
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Down);
+    let anchor = workspace.active_document().unwrap().2;
+    assert!(anchor.pdf_scroll_row > 0);
+
+    for (width, height) in [(58, 18), (WIDTH, HEIGHT)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let close = buffer
+            .area
+            .positions()
+            .find(|&point| buffer[point].symbol() == "×")
+            .expect("expanded Pages close button");
+        assert_eq!(buffer[(close.x - 1, close.y)].symbol(), " ");
+        assert_eq!(buffer[(close.x + 1, close.y)].symbol(), " ");
+        assert_eq!(buffer[(close.x + 2, close.y)].symbol(), "│");
+        assert_eq!(buffer[(close.x - 8, close.y)].symbol(), "P");
+
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: close.x,
+            row: close.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        workspace.handle_mouse(click, Rect::new(0, 0, width, height));
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let collapsed = terminal.backend().to_string();
+        assert!(collapsed.contains('»'));
+        assert!(!collapsed.contains('×'));
+        assert_eq!(workspace.active_document().unwrap().2, anchor);
+        assert!(workspace.focus.get() == super::Focus::Content);
+        assert!(!workspace.reader.as_ref().unwrap().pages.borrow().focused);
+
+        press(&mut workspace, KeyCode::Char('p'));
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert_eq!(terminal.backend().buffer()[close].symbol(), "×");
+        assert_eq!(workspace.active_document().unwrap().2, anchor);
+    }
+}
+
+#[test]
 fn pages_leave_selection_and_find_input_with_the_reader_across_papers() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (profile, mut workspace, _) = open_reader_fixture(pdf);

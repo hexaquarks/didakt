@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKin
 use ratatui::{
     Frame,
     layout::{Margin, Position, Rect},
+    style::Style,
     text::Line,
 };
 
@@ -18,6 +19,7 @@ use crate::{
 const STRIP_WIDTH: u16 = 15;
 const MIN_READER_WIDTH: u16 = 12;
 const HEADER_ROWS: u16 = 2;
+const CLOSE_BUTTON_WIDTH: u16 = 3;
 const CARD_ROWS: u16 = 9;
 const MIN_CARD_ROWS: u16 = 3;
 
@@ -74,6 +76,21 @@ impl Pages {
         self.toggle.is_some()
     }
 
+    fn close_button(&self) -> Option<Rect> {
+        if self.area.is_empty() {
+            return None;
+        }
+
+        // The rightmost column belongs to the divider.
+        let right = self.area.right() - 1;
+        Some(Rect::new(
+            right - CLOSE_BUTTON_WIDTH,
+            self.area.y,
+            CLOSE_BUTTON_WIDTH,
+            1,
+        ))
+    }
+
     fn draw(&mut self, frame: &mut Frame, workspace: &Workspace, reader: &Reader, page_top: u16) {
         let Some(toggle) = self.toggle else {
             return;
@@ -109,6 +126,21 @@ impl Pages {
             self.area.bottom() - top,
         );
         self.draw_list(frame, list, workspace, reader, focused);
+
+        if let Some(close) = self.close_button() {
+            let mut style = Style::new().fg(theme::ACCENT);
+            if !workspace.overlay_open()
+                && workspace
+                    .hover
+                    .borrow()
+                    .register(close, frame.area())
+                    .is_some()
+            {
+                style = style.bg(theme::HOVER_BUTTON);
+            }
+
+            frame.render_widget(Line::styled(" × ", style), close);
+        }
     }
 
     fn visible_pages(&self, page: usize, count: usize, capacity: usize) -> Range<usize> {
@@ -319,7 +351,10 @@ impl Workspace {
             return false;
         }
 
-        if pages.toggle == Some(point) {
+        let close_clicked = pages
+            .close_button()
+            .is_some_and(|close| close.contains(point));
+        if pages.toggle == Some(point) || close_clicked {
             self.toggle_pages();
         } else {
             pages.focused = true;
