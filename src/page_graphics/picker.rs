@@ -82,7 +82,7 @@ impl PageGraphics {
     ) -> Rect {
         let native = !matches!(self.backend, GraphicsBackend::Halfblocks(_));
         let bounds = action_picker::position(area, anchor, label, native);
-        if bounds.is_empty() || bounds.height != action_picker::image_height(label) {
+        if !native || bounds.is_empty() || bounds.height != action_picker::image_height(label) {
             return bounds;
         }
 

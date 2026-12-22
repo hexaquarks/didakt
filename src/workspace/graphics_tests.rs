@@ -328,6 +328,21 @@ fn finishing_a_reader_swipe_keeps_the_full_wheel_distance_for_the_next_input() {
 }
 
 #[test]
+fn highlight_palette_accepts_both_shift_tab_encodings() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    for key in [KeyCode::Tab, KeyCode::BackTab] {
+        press(&mut workspace, KeyCode::Char('c'));
+        let _ = workspace.handle_key(KeyEvent::new(key, KeyModifiers::SHIFT));
+
+        assert!(workspace.focus.get() == super::Focus::Content);
+        assert_eq!(workspace.graphics.borrow().palette, Some(Ink::Purple));
+        press(&mut workspace, KeyCode::Esc);
+    }
+}
+
+#[test]
 fn highlight_toolbar_supports_mouse_keyboard_and_cancel() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);

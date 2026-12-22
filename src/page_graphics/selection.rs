@@ -1594,7 +1594,13 @@ mod tests {
 
     #[test]
     fn pdf_quote_requires_a_completed_visible_selection() {
-        let mut graphics = picker_reader(2);
+        for rows in [4, 5, 7] {
+            check_passage_actions(rows);
+        }
+    }
+
+    fn check_passage_actions(rows: u16) {
+        let mut graphics = reader_with_height(2, ReadingPosition::default(), rows);
         let point = Position::new(10, 2);
         let first = Cursor { page: 1, index: 0 };
         let last = Cursor { page: 2, index: 0 };

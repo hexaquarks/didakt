@@ -1278,7 +1278,12 @@ impl Workspace {
             return false;
         }
 
-        if key.modifiers.is_empty() && self.highlight_key(key.code) {
+        let highlight_key = match (key.code, key.modifiers) {
+            (code, KeyModifiers::NONE) => Some(code),
+            (KeyCode::Tab | KeyCode::BackTab, KeyModifiers::SHIFT) => Some(KeyCode::BackTab),
+            _ => None,
+        };
+        if highlight_key.is_some_and(|code| self.highlight_key(code)) {
             return true;
         }
 
