@@ -526,6 +526,40 @@ fn highlight_picker_uses_current_ink_and_expires_on_tab_switch_and_close() {
 }
 
 #[test]
+fn successive_keyboard_highlights_match_with_or_without_a_pause() {
+    let saved = |pause: bool| {
+        let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+        let (profile, mut workspace, id) = open_reader_fixture(pdf);
+        wait_for_pdf(&mut workspace);
+
+        let character = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+        let _ = workspace.handle_key(character);
+        press(&mut workspace, KeyCode::Char('h'));
+        if pause {
+            wait_for_pdf(&mut workspace);
+        }
+
+        let line = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+        let _ = workspace.handle_key(line);
+        press(&mut workspace, KeyCode::Char('c'));
+        press(&mut workspace, KeyCode::Char('2'));
+        wait_for_pdf(&mut workspace);
+
+        let stem = crate::paper_files::file_stem(&id).unwrap();
+        let path = profile
+            .path()
+            .join("library/highlights")
+            .join(format!("{stem}.json"));
+        serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap()
+    };
+
+    let expected = saved(true);
+    assert_eq!(expected[0]["color"], "Yellow");
+    assert_eq!(expected[1]["color"], "Green");
+    assert_eq!(saved(false), expected);
+}
+
+#[test]
 fn pending_highlight_survives_opening_find() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (profile, mut workspace, _) = open_reader_fixture(pdf);

@@ -585,6 +585,10 @@ impl PageGraphics {
     }
 
     fn preserve_pending_highlight(&mut self) {
+        if !self.selection_has_queued_highlight() {
+            return;
+        }
+
         // tmux can queue auto-copy ahead of the highlight while text is loading.
         let mut preceding = VecDeque::new();
         while let Some(action) = self.selection.actions.pop_front() {
@@ -797,12 +801,14 @@ impl PageGraphics {
     }
 
     pub(crate) fn highlight_pending(&self) -> bool {
-        !self.pending_drags.is_empty()
-            || self
-                .selection
-                .actions
-                .iter()
-                .any(|action| matches!(action, SelectionAction::Highlight(_)))
+        !self.pending_drags.is_empty() || self.selection_has_queued_highlight()
+    }
+
+    fn selection_has_queued_highlight(&self) -> bool {
+        self.selection
+            .actions
+            .iter()
+            .any(|action| matches!(action, SelectionAction::Highlight(_)))
     }
 
     pub(crate) fn change_highlight(&mut self, color: Option<super::Ink>) {
@@ -907,6 +913,8 @@ impl PageGraphics {
     }
 
     pub(crate) fn extend_selection(&mut self, key: KeyCode, position: ReadingPosition) {
+        // After Highlight, Shift+Arrow starts a fresh range even on a cold page.
+        self.preserve_pending_highlight();
         self.selection.pending_note = false;
         self.selection.follow_keyboard = true;
         self.selection
@@ -918,7 +926,17 @@ impl PageGraphics {
     // Copy must see the range at the time it was requested, even if more
     // keystrokes arrive while MuPDF is still extracting the page.
     fn apply_selection_actions(&mut self) {
-        while self.pending_drags.is_empty() && self.selection.request.is_none() {
+        while self.selection.request.is_none() {
+            // Start selecting immediately, but keep copies and writes in input order.
+            if !self.pending_drags.is_empty()
+                && !matches!(
+                    self.selection.actions.front(),
+                    Some(SelectionAction::Extend(..))
+                )
+            {
+                break;
+            }
+
             let Some(action) = self.selection.actions.pop_front() else {
                 break;
             };
