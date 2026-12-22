@@ -168,7 +168,7 @@ fn arrival_days_are_collapsible_and_publication_stays_on_the_paper_row() {
     press(&mut workspace, KeyCode::Left, KeyModifiers::NONE);
     assert!(!render(&workspace, width, height).contains("Cross-listed arrival"));
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
-    assert!(render(&workspace, width, height).contains("▌ • Cross-listed arrival"));
+    assert!(render(&workspace, width, height).contains("▌│• Cross-listed arrival"));
 }
 
 #[test]
@@ -290,7 +290,7 @@ fn preview_shortcut_tracks_the_layout_and_leaves_the_paper_unread() {
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
 
     let compact_again = render(&workspace, 72, 24);
-    assert!(compact_again.contains("▌ • Galaxies"), "{compact_again}");
+    assert!(compact_again.contains("▌│• Galaxies"), "{compact_again}");
     press(&mut workspace, KeyCode::Char('p'), KeyModifiers::NONE);
     assert!(render(&workspace, 72, 24).contains("Close preview"));
     assert!(!InboxStore::new(&library).load().unwrap().events()["2501.01234"].is_read());
@@ -322,7 +322,7 @@ fn inbox_opens_the_two_newest_populated_days_and_previews_the_first_paper() {
     });
 
     let initial = render(&workspace, width, height);
-    assert!(initial.contains("▌ • Newest paper 1"), "{initial}");
+    assert!(initial.contains("▌│• Newest paper 1"), "{initial}");
     for day in ["Newest", "Previous"] {
         for index in 1..=5 {
             assert!(
@@ -352,7 +352,7 @@ fn inbox_opens_the_two_newest_populated_days_and_previews_the_first_paper() {
         render(&workspace, width, height);
     }
     let compact = render(&workspace, width, height);
-    assert!(compact.contains("▌ • Previous paper 1"), "{compact}");
+    assert!(compact.contains("▌│• Previous paper 1"), "{compact}");
     assert!(!compact.contains("Newest paper 1"), "{compact}");
 
     press(&mut workspace, KeyCode::Left, KeyModifiers::NONE);
@@ -395,7 +395,7 @@ fn first_visit_uses_papers_that_arrived_while_the_inbox_was_closed() {
 
     open_inbox(&mut workspace);
     let opened = render(&workspace, 125, 32);
-    assert!(opened.contains("▌ • Latest background arrival"), "{opened}");
+    assert!(opened.contains("▌│• Latest background arrival"), "{opened}");
     assert!(opened.contains("Previous paper 1"), "{opened}");
     assert!(!opened.contains("Oldest paper 1"), "{opened}");
 }
@@ -432,7 +432,7 @@ fn empty_inbox_selects_first_arrival_when_background_results_land() {
     }));
     wait(&mut workspace, |workspace| {
         let screen = render(workspace, width, height);
-        screen.contains("▌ • Galaxies") && screen.contains(['▀', '▄'])
+        screen.contains("▌│• Galaxies") && screen.contains(['▀', '▄'])
     });
 }
 
@@ -449,7 +449,7 @@ fn yesterday_selection_and_collapse_survive_a_later_today_arrival() {
     open_inbox(&mut workspace);
     let (width, height) = (150, 40);
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("▌ • Yesterday paper 1")
+        render(workspace, width, height).contains("▌│• Yesterday paper 1")
     });
     let initial = render(&workspace, width, height);
     assert!(initial.contains("Yesterday paper 2"), "{initial}");
@@ -457,7 +457,7 @@ fn yesterday_selection_and_collapse_survive_a_later_today_arrival() {
 
     press(&mut workspace, KeyCode::Down, KeyModifiers::NONE);
     let selected = render(&workspace, width, height);
-    assert!(selected.contains("▌ • Yesterday paper 2"), "{selected}");
+    assert!(selected.contains("▌│• Yesterday paper 2"), "{selected}");
 
     let request = next_request(&mut workspace);
     assert!(workspace.finish_inbox_coverage(CoverageCompletion {
@@ -468,7 +468,7 @@ fn yesterday_selection_and_collapse_survive_a_later_today_arrival() {
         render(workspace, width, height).contains("Galaxies")
     });
     let refreshed = render(&workspace, width, height);
-    assert!(refreshed.contains("▌ • Yesterday paper 2"), "{refreshed}");
+    assert!(refreshed.contains("▌│• Yesterday paper 2"), "{refreshed}");
 
     let earlier_checkpoint = store.load().unwrap().checkpoint("astro-ph.GA");
     press(&mut workspace, KeyCode::Left, KeyModifiers::NONE);
@@ -516,14 +516,14 @@ fn inbox_reveals_five_papers_then_loads_the_next_ten_in_place() {
 
     click_label(&mut workspace, width, height, "Show 10 more");
     let expanded = render(&workspace, width, height);
-    assert!(expanded.contains("▌ • Inbox fixture 06"), "{expanded}");
+    assert!(expanded.contains("▌│• Inbox fixture 06"), "{expanded}");
     assert!(expanded.contains("Inbox fixture 15"), "{expanded}");
     assert!(expanded.contains("Show 1 more"), "{expanded}");
     assert!(!expanded.contains("Inbox fixture 16"), "{expanded}");
 
     press(&mut workspace, KeyCode::Char('+'), KeyModifiers::SHIFT);
     let complete = render(&workspace, width, height);
-    assert!(complete.contains("▌ • Inbox fixture 16"), "{complete}");
+    assert!(complete.contains("▌│• Inbox fixture 16"), "{complete}");
     assert!(!complete.contains("Show 1 more"), "{complete}");
 }
 
@@ -584,7 +584,7 @@ fn inbox_expands_the_focused_show_more_row_with_enter() {
     open_inbox(&mut workspace);
     let (width, height) = (46, 19);
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("▌ • Inbox fixture 01")
+        render(workspace, width, height).contains("▌│• Inbox fixture 01")
     });
 
     for _ in 0..5 {
@@ -615,12 +615,12 @@ fn inbox_expands_the_focused_show_more_row_with_enter() {
 
     press(&mut workspace, KeyCode::Up, KeyModifiers::NONE);
     let previous = render(&workspace, width, height);
-    assert!(previous.contains("▌ • Inbox fixture 05"), "{previous}");
+    assert!(previous.contains("▌│• Inbox fixture 05"), "{previous}");
 
     press(&mut workspace, KeyCode::Char('j'), KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     let expanded = render(&workspace, width, height);
-    assert!(expanded.contains("▌ • Inbox fixture 06"), "{expanded}");
+    assert!(expanded.contains("▌│• Inbox fixture 06"), "{expanded}");
     let actions = expanded
         .lines()
         .filter(|line| line.contains("Actions"))
@@ -691,7 +691,7 @@ fn refresh_keeps_a_detached_viewport_when_a_new_paper_pushes_its_anchor_past_fiv
     open_inbox(&mut workspace);
     let (width, height) = (62, 7);
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("▌ • Inbox fixture 01")
+        render(workspace, width, height).contains("▌│• Inbox fixture 01")
     });
 
     for _ in 0..8 {
@@ -736,7 +736,7 @@ fn refresh_keeps_a_detached_viewport_when_a_new_paper_pushes_its_anchor_past_fiv
     assert!(!refreshed.contains("Inbox fixture 01"), "{refreshed}");
     press(&mut workspace, KeyCode::Down, KeyModifiers::NONE);
     let revealed = render(&workspace, width, height);
-    assert!(revealed.contains("▌ • Inbox fixture 02"), "{revealed}");
+    assert!(revealed.contains("▌│• Inbox fixture 02"), "{revealed}");
 }
 
 #[test]
@@ -751,7 +751,7 @@ fn inbox_wheel_keeps_an_offscreen_selection_and_clicks_the_visible_paper() {
     open_inbox(&mut workspace);
     let (width, height) = (62, 13);
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("▌ • Inbox fixture 01")
+        render(workspace, width, height).contains("▌│• Inbox fixture 01")
     });
 
     press(&mut workspace, KeyCode::Char('+'), KeyModifiers::NONE);
@@ -767,11 +767,11 @@ fn inbox_wheel_keeps_an_offscreen_selection_and_clicks_the_visible_paper() {
         MouseEventKind::ScrollDown,
     );
     let moved = render(&workspace, width, height);
-    assert!(!moved.contains("▌ • Inbox fixture 02"), "{moved}");
+    assert!(!moved.contains("▌│• Inbox fixture 02"), "{moved}");
 
     press(&mut workspace, KeyCode::End, KeyModifiers::NONE);
     let end = render(&workspace, width, height);
-    assert!(end.contains("▌ • Inbox fixture 16"), "{end}");
+    assert!(end.contains("▌│• Inbox fixture 16"), "{end}");
     let screen = ratatui::layout::Rect::new(0, 0, width, height);
     let scroll = |workspace: &mut Workspace, kind| {
         for _ in 0..60 {
@@ -797,12 +797,12 @@ fn inbox_wheel_keeps_an_offscreen_selection_and_clicks_the_visible_paper() {
     });
     press(&mut workspace, KeyCode::Char('k'), KeyModifiers::NONE);
     let revealed = render(&workspace, width, height);
-    assert!(revealed.contains("▌ • Inbox fixture 15"), "{revealed}");
+    assert!(revealed.contains("▌│• Inbox fixture 15"), "{revealed}");
 
     scroll(&mut workspace, MouseEventKind::ScrollDown);
     click_label(&mut workspace, width, height, "Inbox fixture 16");
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("▌   Inbox fixture 16")
+        render(workspace, width, height).contains("▌│  Inbox fixture 16")
     });
     assert!(!pdf.exists());
 }
@@ -849,7 +849,7 @@ fn inbox_keeps_a_selected_paper_through_refresh_and_toggles_read_independently()
 
     press(&mut workspace, KeyCode::Char('m'), KeyModifiers::NONE);
     wait(&mut workspace, |workspace| {
-        render(workspace, 55, 13).contains("▌   Galaxies")
+        render(workspace, 55, 13).contains("▌│  Galaxies")
     });
     let state = InboxStore::new(&library).load().unwrap();
     assert!(state.events()["2501.01234"].is_read());
@@ -857,7 +857,7 @@ fn inbox_keeps_a_selected_paper_through_refresh_and_toggles_read_independently()
     let short = render(&workspace, 36, 7);
     assert!(short.contains("Galaxies"), "{short}");
     click_label(&mut workspace, 78, 24, "Nearby transient");
-    assert!(render(&workspace, 78, 24).contains("▌ • Nearby transient"));
+    assert!(render(&workspace, 78, 24).contains("▌│• Nearby transient"));
     assert_no_pdf_requests(&mut workspace, &pdf_requests);
     assert!(!pdf.exists());
 }
@@ -908,7 +908,7 @@ fn opening_leaves_the_paper_unread_until_an_explicit_mark() {
     assert!(!filtered.contains("Galaxies"), "{filtered}");
 
     click_label(&mut workspace, 80, 24, "Show all");
-    assert!(render(&workspace, 80, 24).contains("▌   Galaxies"));
+    assert!(render(&workspace, 80, 24).contains("▌│  Galaxies"));
 }
 
 #[test]
@@ -939,7 +939,7 @@ fn opening_an_observed_announcement_leaves_it_unread_when_search_confirms_it() {
         result: CoverageResult::Announcements(vec![paper.clone()]),
     }));
     wait(&mut workspace, |workspace| {
-        render(workspace, 80, 24).contains("▌   Galaxies")
+        render(workspace, 80, 24).contains("▌│  Galaxies")
     });
 
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
@@ -996,7 +996,7 @@ fn browse_current_papers_opens_the_followed_scope_and_back_restores_inbox_filter
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     let returned = render(&workspace, 55, 13);
     assert!(returned.contains("f  Unread"), "{returned}");
-    assert!(returned.contains("▌ • Galaxies"), "{returned}");
+    assert!(returned.contains("▌│• Galaxies"), "{returned}");
 }
 
 #[test]
@@ -1392,7 +1392,7 @@ fn restart_during_offline_retry_keeps_cached_results_and_checkpoint() {
     let mut workspace = Workspace::with_profile(library, pdf.clone()).unwrap();
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
-        render(workspace, 80, 24).contains("▌   Galaxies")
+        render(workspace, 80, 24).contains("▌│  Galaxies")
     });
     assert!(workspace.take_inbox_request().is_none());
     press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
@@ -1406,7 +1406,7 @@ fn restart_during_offline_retry_keeps_cached_results_and_checkpoint() {
 
     let offline = render(&workspace, 55, 13);
     assert!(offline.contains("Offline. Cached papers"), "{offline}");
-    assert!(offline.contains("▌   Galaxies"), "{offline}");
+    assert!(offline.contains("▌│  Galaxies"), "{offline}");
     assert!(offline.contains("Retry"), "{offline}");
     assert_eq!(store.load().unwrap().checkpoint("astro-ph.GA"), previous);
     assert!(!pdf.exists());
@@ -1476,7 +1476,7 @@ fn compact_offline_details_shows_the_full_retry_count() {
     let compact = render(&workspace, 55, 13);
     assert!(compact.contains("Checking 1 of 10"), "{compact}");
     assert!(compact.contains("c  Next"), "{compact}");
-    assert!(compact.contains("▌ • Galaxies"), "{compact}");
+    assert!(compact.contains("▌│• Galaxies"), "{compact}");
 }
 
 #[test]
@@ -1551,7 +1551,7 @@ fn overlapping_refreshes_show_mixed_results_and_only_commit_complete_coverage() 
         },
     }));
     wait(&mut workspace, |workspace| {
-        render(workspace, 160, 44).contains("▌   Galaxies")
+        render(workspace, 160, 44).contains("▌│  Galaxies")
     });
     assert!(workspace.take_inbox_request().is_none());
     let checking = render(&workspace, 160, 44);
@@ -1583,7 +1583,7 @@ fn overlapping_refreshes_show_mixed_results_and_only_commit_complete_coverage() 
         "{result}"
     );
     assert!(!result.contains("cs.CL"), "{result}");
-    assert!(result.contains("▌   Galaxies"), "{result}");
+    assert!(result.contains("▌│  Galaxies"), "{result}");
     let compact = render(&workspace, 55, 13);
     assert!(compact.contains("Limited coverage"), "{compact}");
     assert!(compact.contains("Retry"), "{compact}");
@@ -1594,7 +1594,7 @@ fn overlapping_refreshes_show_mixed_results_and_only_commit_complete_coverage() 
     let second = render(&workspace, 55, 13);
     assert!(second.contains("Limited coverage for cs.LG"), "{second}");
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
-    assert!(render(&workspace, 55, 13).contains("▌   Galaxies"));
+    assert!(render(&workspace, 55, 13).contains("▌│  Galaxies"));
     let short = render(&workspace, 36, 7);
     assert!(short.contains("Limited coverage"), "{short}");
     click_label(&mut workspace, 36, 7, "Details");
@@ -1613,7 +1613,7 @@ fn overlapping_refreshes_show_mixed_results_and_only_commit_complete_coverage() 
         "{retrying}"
     );
     assert!(retrying.contains("Retry"), "{retrying}");
-    assert!(retrying.contains("▌   Galaxies"), "{retrying}");
+    assert!(retrying.contains("▌│  Galaxies"), "{retrying}");
 
     let persisted = store.load().unwrap();
     assert!(persisted.checkpoint("astro-ph.GA") > previous);
