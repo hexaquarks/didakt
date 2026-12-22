@@ -37,7 +37,6 @@ const MIN_ROWS_FOR_FILTERS: u16 = 5;
 const MIN_ROWS_FOR_TITLE_GAP: u16 = 14;
 const MIN_ROWS_FOR_HEADER_RULE: u16 = 16;
 const MIN_ROWS_FOR_NAVIGATION: u16 = 9;
-const MIN_ROWS_FOR_DAY_SPACING: u16 = 18;
 const MIN_COLUMNS_FOR_WIDE_TOOLS: u16 = 54;
 const CONTROL_GAP: u16 = 2;
 const NEXT_STATUS_KEY: char = 'c';
@@ -1342,18 +1341,11 @@ impl InboxView {
                             let line = feed::day_line(
                                 row.date, *open, *total, *unread, *external, year, columns,
                             );
-                            let separated = area.height >= MIN_ROWS_FOR_DAY_SPACING;
-                            let previous = index.checked_sub(1).map(|index| &self.rows[index]);
-                            let after_papers = previous
-                                .is_some_and(|row| !matches!(row.kind, feed::Kind::Day { .. }));
                             let mut lines = Vec::new();
-                            if separated && after_papers {
+                            if index > 0 && area.height > 1 {
                                 lines.push(Line::default());
                             }
                             lines.push(line);
-                            if separated && *open {
-                                lines.push(Line::default());
-                            }
 
                             lines
                         }
@@ -1409,12 +1401,13 @@ impl InboxView {
                     focused,
                     plus_target == Some(index),
                 ),
-                feed::Kind::Day { .. } => {
+                feed::Kind::Day { open, .. } => {
                     let lines = &rows[index];
-                    let heading = lines
-                        .iter()
-                        .position(|line| !line.spans.is_empty())
-                        .unwrap_or(0);
+                    let heading = lines.len() - 1;
+                    if heading > 0 && visible.contains(&0) {
+                        draw_timeline_marker(frame, bounds, feed::timeline_rail());
+                    }
+
                     if visible.contains(&heading) {
                         let heading_area = line_at(bounds, (heading - visible.start) as u16);
                         let mut line = lines[heading].clone();
@@ -1431,6 +1424,9 @@ impl InboxView {
                         }
 
                         draw_feed_entry(frame, heading_area, vec![line], selected, focused);
+                        if columns > 0 {
+                            draw_timeline_marker(frame, heading_area, feed::day_marker(open));
+                        }
                         hits.rows.push((index, heading_area));
                     }
                     continue;
@@ -1672,11 +1668,31 @@ fn draw_more(
 
 // Paging controls and passive day endings share the same marker column.
 fn draw_day_footer(frame: &mut Frame, area: Rect, line: Line<'_>) {
+    draw_timeline_marker(frame, area, feed::timeline_rail());
+
+    let marker_end = usize::from((feed_content_area(area).x - area.x + 1).min(area.width));
     let indent = usize::from(area.width)
         .saturating_sub(line.width())
+        .max(marker_end)
         .min(feed::PAPER_TEXT_INDENT) as u16;
     let bounds = Rect::new(area.x + indent, area.y, area.width - indent, 1);
     frame.render_widget(line, bounds);
+}
+
+fn draw_timeline_marker(frame: &mut Frame, area: Rect, marker: Span<'_>) {
+    let mut bounds = feed_content_area(area);
+    bounds.height = bounds.height.min(1);
+    bounds.width = bounds.width.min(1);
+    frame.render_widget(Line::from(marker), bounds);
+}
+
+fn feed_content_area(mut area: Rect) -> Rect {
+    if area.width > 1 {
+        area.x += 1;
+        area.width -= 1;
+    }
+
+    area
 }
 
 fn draw_feed_entry(
@@ -1686,18 +1702,12 @@ fn draw_feed_entry(
     selected: bool,
     focused: bool,
 ) {
-    let mut title_area = area;
-    if area.width > 1 {
-        title_area.x += 1;
-        title_area.width -= 1;
-    }
-
     if selected {
         draw_selection(frame, area, focused);
     }
 
     let title = theme::title(selected && focused);
-    frame.render_widget(Paragraph::new(lines).style(title), title_area);
+    frame.render_widget(Paragraph::new(lines).style(title), feed_content_area(area));
 }
 
 fn draw_selection(frame: &mut Frame, area: Rect, focused: bool) {
