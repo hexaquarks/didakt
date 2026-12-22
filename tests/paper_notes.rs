@@ -3096,9 +3096,10 @@ fn screen_at(workspace: &Workspace, columns: u16, rows: u16) -> String {
 fn change_notes_mode(workspace: &mut Workspace, direction: KeyCode) {
     prefix(workspace, 's');
     assert!(screen(workspace).contains("Input mode"));
+    press(workspace, KeyCode::Enter);
     press(workspace, direction);
-    press(workspace, KeyCode::Tab);
-    press(workspace, KeyCode::Tab);
+    press(workspace, KeyCode::BackTab);
+    press(workspace, KeyCode::BackTab);
     press(workspace, KeyCode::Enter);
 }
 

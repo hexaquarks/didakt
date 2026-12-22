@@ -852,6 +852,94 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
 }
 
 #[test]
+fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
+    let profile = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let open =
+        |root: &Path| Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
+
+    let mut workspace = open(profile.path());
+    prefix(&mut workspace, 's');
+    let initial = text(&draw(&workspace, 80, 24));
+    for value in ["● On", "● Fit width", "‹ Intermediate ›"] {
+        assert!(initial.contains(value), "{initial}");
+    }
+
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Char('j'));
+    press(&mut workspace, KeyCode::Char(' '));
+    assert!(!workspace.handle_paste("discard this".into()));
+    assert!(text(&draw(&workspace, 60, 18)).contains("● Off"));
+    press(&mut workspace, KeyCode::Esc);
+
+    prefix(&mut workspace, 's');
+    assert_eq!(text(&draw(&workspace, 80, 24)), initial);
+    press(&mut workspace, KeyCode::Enter);
+    for value in ["‹ Off ›", "‹ Fit page ›", "‹ Advanced ›"] {
+        press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Right);
+        let compact = text(&draw(&workspace, 28, 6));
+        assert!(
+            compact.contains(value) && compact.contains("Apply"),
+            "{compact}"
+        );
+    }
+
+    let tiny = text(&draw(&workspace, 28, 5));
+    assert!(tiny.contains("Resize terminal"), "{tiny}");
+    press(&mut workspace, KeyCode::Right);
+    assert!(text(&draw(&workspace, 60, 18)).contains("‹ Advanced ›"));
+    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::BackTab);
+    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Enter);
+    drop(workspace);
+
+    let mut restored = open(profile.path());
+    prefix(&mut restored, 's');
+    let saved = text(&draw(&restored, 60, 18));
+    for value in ["● Off", "● Fit page", "‹ Advanced ›"] {
+        assert!(saved.contains(value), "{saved}");
+    }
+
+    let mut separate = open(other.path());
+    prefix(&mut separate, 's');
+    assert_eq!(text(&draw(&separate, 80, 24)), initial);
+}
+
+#[test]
+fn general_shortcuts_reveal_the_staged_mode_after_scrolling() {
+    let mut workspace = Workspace::default();
+    let screen = Rect::new(0, 0, 28, 6);
+    prefix(&mut workspace, 's');
+
+    press(&mut workspace, KeyCode::Enter);
+    for (key, value) in [(KeyCode::Right, "‹ Vim ›"), (KeyCode::Left, "‹ Standard ›")] {
+        let settings = draw(&workspace, screen.width, screen.height);
+        let (column, row) = label_location(&settings, "Mode");
+        let wheel = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+
+        assert!(workspace.handle_mouse(wheel, screen));
+        assert!(!text(&draw(&workspace, screen.width, screen.height)).contains("Mode"));
+
+        press(&mut workspace, key);
+        let staged = text(&draw(&workspace, screen.width, screen.height));
+        assert!(staged.contains(value), "{staged}");
+    }
+
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Esc);
+    prefix(&mut workspace, 's');
+    assert!(text(&draw(&workspace, screen.width, screen.height)).contains("‹ Standard ›"));
+}
+
+#[test]
 fn editor_settings_apply_to_one_profile_and_survive_reopening() {
     let profile = tempfile::tempdir().unwrap();
     let other_profile = tempfile::tempdir().unwrap();
@@ -866,18 +954,23 @@ fn editor_settings_apply_to_one_profile_and_survive_reopening() {
     let settings = draw(&workspace, COLUMNS, ROWS);
     let status = label_location(&before, "Settings");
     assert_ne!(settings[status].fg, before[status].fg);
-    assert!(text(&settings).contains("[Standard]"));
+    assert!(text(&settings).contains("● Standard"));
 
     press(&mut workspace, KeyCode::Right);
-    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("[Vim]"));
+    let focused = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&focused).contains("● Standard"));
+    assert!(text(&focused).contains("❯ Input mode"));
+    press(&mut workspace, KeyCode::Right);
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("● Vim"));
     assert_eq!(workspace.editor_input_mode(), EditorInputMode::Standard);
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw(&workspace, COLUMNS, ROWS), before);
 
     prefix(&mut workspace, 's');
+    press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Right);
-    press(&mut workspace, KeyCode::Tab);
-    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::BackTab);
+    press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::Enter);
     assert_eq!(workspace.editor_input_mode(), EditorInputMode::Vim);
     drop(workspace);
@@ -888,14 +981,67 @@ fn editor_settings_apply_to_one_profile_and_survive_reopening() {
     assert_eq!(other.editor_input_mode(), EditorInputMode::Standard);
 
     prefix(&mut workspace, 's');
+    press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Left);
-    press(&mut workspace, KeyCode::Tab);
-    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::BackTab);
+    press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::Enter);
     assert_eq!(
         open_profile(profile.path()).editor_input_mode(),
         EditorInputMode::Standard
     );
+}
+
+#[test]
+fn settings_group_titles_do_not_take_focus_and_arrows_step_both_ways() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 's');
+    let settings = draw(&workspace, 80, 24);
+    assert!(!text(&settings).contains("SECTIONS"));
+    for title in ["Editing", "Reading and chat"] {
+        click_label(&mut workspace, &settings, title);
+        assert_eq!(draw(&workspace, 80, 24), settings);
+    }
+
+    click_label(&mut workspace, &settings, "‹ Intermediate");
+    let changed = draw(&workspace, 80, 24);
+    assert!(text(&changed).contains("‹ Novice ›"));
+    let label = label_location(&changed, "Chat level");
+    let value = label_location(&changed, "Novice");
+    assert_eq!(changed[label].bg, changed[value].bg);
+    assert_ne!(changed[label].bg, settings[label].bg);
+
+    click_label(&mut workspace, &changed, "›");
+    assert!(text(&draw(&workspace, 80, 24)).contains("‹ Intermediate ›"));
+}
+
+#[test]
+fn settings_match_dialog_actions_and_space_the_focused_row() {
+    for (width, height) in [(80, 24), (28, 6)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+        let menu = draw(&workspace, width, height);
+        assert_eq!(
+            menu[label_location(&menu, "Apply")].bg,
+            theme::PRIMARY_ACTION
+        );
+        assert_eq!(menu[label_location(&menu, "Cancel")].bg, theme::KEYCAP);
+        assert!(!text(&menu).contains("[Apply]"));
+        assert!(!text(&menu).contains("[Cancel]"));
+
+        press(&mut workspace, KeyCode::BackTab);
+        assert!(text(&draw(&workspace, width, height)).contains("❯ Apply"));
+        press(&mut workspace, KeyCode::BackTab);
+        assert!(text(&draw(&workspace, width, height)).contains("❯ Cancel"));
+
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Down);
+        let editing = draw(&workspace, width, height);
+        assert!(text(&editing).contains("❯ Auto-copy"));
+        let general = label_location(&editing, "General");
+        assert!(!editing[general].modifier.contains(Modifier::UNDERLINED));
+    }
 }
 
 #[test]
@@ -912,7 +1058,7 @@ fn settings_keep_the_same_frame_across_all_sections() {
         assert!(text(&providers).contains("OpenAlex"));
         assert_eq!(corners(&providers), corners(&editor));
 
-        for label in ["Editor", "Keybindings", "Cancel", "Apply"] {
+        for label in ["General", "Keybindings", "Cancel", "Apply"] {
             assert_eq!(
                 label_location(&providers, label),
                 label_location(&editor, label)
@@ -933,6 +1079,52 @@ fn settings_keep_the_same_frame_across_all_sections() {
 }
 
 #[test]
+fn narrow_settings_keep_section_labels_and_borders_intact() {
+    for (width, height) in [(28, 6), (31, 16), (36, 6), (37, 16), (38, 16), (42, 16)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+
+        let sections = ["General", "Paper provider", "Keybindings"];
+        for focused in sections {
+            let screen = draw(&workspace, width, height);
+            for label in sections {
+                let (_, row) = label_location(&screen, label);
+                assert_eq!(screen[(0, row)].symbol(), "│");
+                assert_eq!(screen[(width - 1, row)].symbol(), "│");
+            }
+
+            if crossterm::style::Colored::ansi_color_disabled_memoized() {
+                let marker = if width == 36 && focused == "General" {
+                    "General❮".to_owned()
+                } else {
+                    format!("❯{focused}")
+                };
+                let spaced = format!("❯ {focused}");
+                assert!(
+                    text(&screen).contains(&marker) || text(&screen).contains(&spaced),
+                    "{}",
+                    text(&screen)
+                );
+            }
+            press(&mut workspace, KeyCode::Down);
+        }
+    }
+}
+
+#[test]
+fn compact_settings_show_all_three_provider_labels_with_focus() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 's');
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+
+    let providers = text(&draw(&workspace, 32, 9));
+    for label in ["OpenAlex", "arXiv", "EPMC"] {
+        assert!(providers.contains(label), "{providers}");
+    }
+}
+
+#[test]
 fn short_settings_keep_editor_choices_separate_and_source_details_reachable() {
     for (width, height) in [(36, 6), (36, 7), (54, 11), (58, 12)] {
         let mut workspace = Workspace::default();
@@ -947,7 +1139,7 @@ fn short_settings_keep_editor_choices_separate_and_source_details_reachable() {
 
         click_label(&mut workspace, &editor, "Vim");
         let staged = draw(&workspace, width, height);
-        assert!(text(&staged).contains("[Vim]"));
+        assert!(text(&staged).contains("● Vim"));
         click_label(&mut workspace, &staged, "Paper provider");
         press(&mut workspace, KeyCode::Right);
 
@@ -978,7 +1170,7 @@ fn compact_settings_support_mouse_apply_and_searchable_keybindings() {
     click_label(&mut workspace, &settings, "Vim");
 
     let staged = draw(&workspace, COMPACT_COLUMNS, 12);
-    assert!(text(&staged).contains("[Vim]"));
+    assert!(text(&staged).contains("● Vim"));
     click_label(&mut workspace, &staged, "Keybindings");
 
     press(&mut workspace, KeyCode::Char('/'));
@@ -992,7 +1184,7 @@ fn compact_settings_support_mouse_apply_and_searchable_keybindings() {
     press(&mut workspace, KeyCode::Esc);
     press(&mut workspace, KeyCode::Esc);
     let settings = draw(&workspace, COMPACT_COLUMNS, 12);
-    assert!(text(&settings).contains("[Vim]"));
+    assert!(text(&settings).contains("● Vim"));
     assert_eq!(workspace.editor_input_mode(), EditorInputMode::Standard);
     click_label(&mut workspace, &settings, "Apply");
 
@@ -1011,16 +1203,17 @@ fn failed_editor_settings_save_leaves_the_active_mode_and_allows_retry() {
     fs::create_dir_all(&settings_path).unwrap();
 
     prefix(&mut workspace, 's');
+    press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Right);
-    press(&mut workspace, KeyCode::Tab);
-    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::BackTab);
+    press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::Enter);
 
     let failed = text(&draw(&workspace, 36, 7));
     for label in [
         "Could not save settings",
         "Input mode",
-        "[Vim]",
+        "● Vim",
         "Cancel",
         "Apply",
         "Keybindings",
@@ -1132,7 +1325,10 @@ fn narrow_status_bar_keeps_both_settings_and_keybindings_clickable() {
 
     click_label(&mut workspace, &before, "Ctrl-x s");
     let settings = text(&draw(&workspace, 28, ROWS));
-    assert!(settings.contains("Input mode"), "{settings}");
+    assert!(
+        settings.contains("Mode") && settings.contains("‹ Standard ›"),
+        "{settings}"
+    );
 }
 
 #[test]
@@ -2025,7 +2221,7 @@ fn tab_navigation_keeps_provider_changes_in_the_dialog_until_apply() {
 
 #[test]
 fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_meter() {
-    for (width, height) in [(COLUMNS, ROWS), (80, 24), (58, 18)] {
+    for (width, height) in [(COLUMNS, ROWS), (80, 24), (64, 18)] {
         let mut workspace = Workspace::default();
         workspace.update_inbox_quota(didakt::discovery::OpenAlexQuota {
             remaining: 824,
@@ -2043,7 +2239,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
 
         click_label(&mut workspace, &editor, "Paper provider");
         let providers = draw(&workspace, width, height);
-        let (_, first) = label_location(&providers, "Editor");
+        let (_, first) = label_location(&providers, "General");
         let (_, last) = label_location(&providers, "Apply");
         for row in first..=last {
             assert_eq!(providers[(divider, row)].symbol(), "│");

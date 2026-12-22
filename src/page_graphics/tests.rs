@@ -38,6 +38,24 @@ const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PLACEHOLDER: char = '\u{10eeee}';
 
 #[test]
+fn initial_fit_only_changes_new_viewports() {
+    let pdf = load_fixture();
+    let mut graphics = PageGraphics::default();
+    graphics.update_layout(VIEWPORT, &pdf.document, 1);
+    graphics.set_initial_fit_page(true);
+    graphics.update_layout(VIEWPORT, &pdf.document, 1);
+    let saved = graphics.take_viewport().unwrap();
+    assert!(saved.layout.zoom == Zoom::default());
+
+    graphics.update_layout(VIEWPORT, &pdf.document, 1);
+    assert!(graphics.layout.as_ref().unwrap().zoom == Zoom::FitPage);
+
+    graphics.restore_viewport(saved);
+    graphics.update_layout(VIEWPORT, &pdf.document, 1);
+    assert!(graphics.layout.as_ref().unwrap().zoom == Zoom::default());
+}
+
+#[test]
 fn mupdf_rasterizes_only_the_requested_physical_page() {
     let pdf = load_fixture();
     let ratios: Vec<_> = pdf

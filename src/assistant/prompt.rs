@@ -72,7 +72,8 @@ const CHAT_STYLE: &str = concat!(
     "at narrow widths. Keep labels short.",
 );
 
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ExplanationLevel {
     Beginner,
     Novice,
@@ -90,6 +91,16 @@ impl ExplanationLevel {
         Self::Advanced,
         Self::Expert,
     ];
+
+    pub(crate) fn step(self, forward: bool) -> Self {
+        let current = Self::ALL
+            .iter()
+            .position(|level| *level == self)
+            .expect("known explanation level");
+        let offset = if forward { 1 } else { Self::ALL.len() - 1 };
+
+        Self::ALL[(current + offset) % Self::ALL.len()]
+    }
 
     pub fn label(self) -> &'static str {
         match self {

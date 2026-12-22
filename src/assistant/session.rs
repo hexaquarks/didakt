@@ -62,6 +62,7 @@ type FindingsCache = Arc<Mutex<LruCache<String, RenderedAnswer>>>;
 
 #[derive(Default)]
 pub struct Assistant {
+    pub(crate) default_level: ExplanationLevel,
     pub(super) usage: Usage,
     login_usage: JoinSet<Option<Usage>>,
     findings_cache: Option<FindingsCache>,
@@ -97,6 +98,13 @@ impl Assistant {
     pub(crate) fn set_transport(&mut self, transport: impl AssistantTransport) {
         self.findings_cache = None;
         self.transport = Some(Arc::new(transport));
+    }
+
+    pub(super) fn status_level(&self) -> Option<ExplanationLevel> {
+        let chat = self.conversation()?;
+        chat.selected_level.or_else(|| {
+            (self.default_level != ExplanationLevel::default()).then_some(self.default_level)
+        })
     }
 
     pub fn model_label(&self) -> &str {
@@ -167,11 +175,10 @@ impl Assistant {
                     self.request(paper, RequestKind::Question);
                 }
             }
-            (KeyCode::Left, KeyModifiers::NONE) => {
-                self.edit(|conversation| conversation.edit_or_cycle_level(false))
-            }
-            (KeyCode::Right, KeyModifiers::NONE) => {
-                self.edit(|conversation| conversation.edit_or_cycle_level(true))
+            (arrow @ (KeyCode::Left | KeyCode::Right), KeyModifiers::NONE) => {
+                let forward = arrow == KeyCode::Right;
+                let default_level = self.default_level;
+                self.edit(|chat| chat.edit_or_cycle_level(forward, default_level));
             }
             (arrow @ (KeyCode::Up | KeyCode::Down), KeyModifiers::NONE) => {
                 let down = arrow == KeyCode::Down;
@@ -267,7 +274,7 @@ impl Assistant {
 
     pub(crate) fn draw_provider_dialog(&self, frame: &mut Frame, chat: Rect) {
         if let Some(dialog) = &self.provider_dialog {
-            let level = self.conversation().and_then(|chat| chat.selected_level);
+            let level = self.status_level();
             dialog.draw(frame, chat, self.model_label(), level, self.usage);
         }
     }
@@ -699,7 +706,8 @@ impl Assistant {
     }
 
     pub(crate) fn change_level(&mut self, next: bool) {
-        self.edit(|conversation| conversation.cycle_level(next));
+        let default_level = self.default_level;
+        self.edit(|chat| chat.cycle_level(next, default_level));
     }
 
     fn request(&mut self, paper: PaperEvidence<'_>, kind: RequestKind) {
@@ -716,11 +724,13 @@ impl Assistant {
                 _ => true,
             },
         };
+
+        let default_level = self.default_level;
         let Some(conversation) = self.conversation_mut() else {
             return;
         };
-        let level = conversation.selected_level.unwrap_or_default();
 
+        let level = conversation.selected_level.unwrap_or(default_level);
         let question;
         let action = match kind {
             RequestKind::Explain => {
@@ -930,16 +940,9 @@ pub(super) struct Conversation {
 }
 
 impl Conversation {
-    fn cycle_level(&mut self, next: bool) {
-        let levels = ExplanationLevel::ALL;
-        let current_level = self.selected_level.unwrap_or_default();
-        let current = levels
-            .iter()
-            .position(|level| *level == current_level)
-            .expect("known explanation level");
-        let step = if next { 1 } else { levels.len() - 1 };
-
-        self.selected_level = Some(levels[(current + step) % levels.len()]);
+    fn cycle_level(&mut self, next: bool, default_level: ExplanationLevel) {
+        let current = self.selected_level.unwrap_or(default_level);
+        self.selected_level = Some(current.step(next));
     }
 }
 

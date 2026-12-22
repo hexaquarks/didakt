@@ -89,6 +89,7 @@ pub struct PageGraphics {
     occluded: bool,
     backdrop: backdrop::Backdrop,
     path: Option<PathBuf>,
+    initial_zoom: Zoom,
     layout: Option<DocumentLayout>,
     displayed: Option<Viewport>,
     wheel_scroll: Option<WheelScroll>,
@@ -136,6 +137,7 @@ impl PageGraphics {
             occluded: false,
             backdrop: backdrop::Backdrop::default(),
             path: None,
+            initial_zoom: Zoom::default(),
             layout: None,
             displayed: None,
             wheel_scroll: None,
@@ -932,12 +934,20 @@ impl PageGraphics {
         }
     }
 
+    pub(crate) fn set_initial_fit_page(&mut self, fit_page: bool) {
+        self.initial_zoom = if fit_page {
+            Zoom::FitPage
+        } else {
+            Zoom::default()
+        };
+    }
+
     fn update_layout(&mut self, area: Rect, document: &PdfDocument, page: usize) {
         self.set_document(document);
         let zoom = self
             .layout
             .as_ref()
-            .map_or(Zoom::default(), |layout| layout.zoom);
+            .map_or(self.initial_zoom, |layout| layout.zoom);
         self.reflow(document, area.as_size(), page, zoom);
     }
 
