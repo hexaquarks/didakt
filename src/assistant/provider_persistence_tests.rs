@@ -271,6 +271,62 @@ fn unsafe_missing_and_corrupt_private_files_do_not_fall_back() {
 }
 
 #[test]
+fn retirement_rejects_unsafe_keys_before_committing_replacement_or_logout() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) =
+        http_fixture(vec![catalog(Provider::OpenAi), catalog(Provider::OpenAi)]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 0, OPENAI_LABEL, "synthetic-key");
+    consent(&mut app);
+
+    let original = fs::read(&sandbox.profile).unwrap();
+    let key = sandbox.key();
+    choose(&mut app, 0, OPENAI_LABEL, "replacement");
+    wait_screen(&mut app, "› Cancel");
+
+    // Conditions can change while the consent dialog is open.
+    let unsafe_mode = Mode::RUSR | Mode::WUSR | Mode::ROTH;
+    fs::set_permissions(&key, fs::Permissions::from_mode(unsafe_mode.bits() as _)).unwrap();
+
+    press(&mut app, KeyCode::Down, None);
+    press(&mut app, KeyCode::Enter, None);
+    wait_screen(&mut app, "ownership");
+    assert_eq!(fs::read(&sandbox.profile).unwrap(), original);
+    sandbox.assert_cleanup_finished();
+
+    let mut reopened = sandbox.app(&endpoint);
+    submit(&mut reopened, "/logout", None);
+    wait_screen(&mut reopened, "ownership");
+    assert_eq!(fs::read(&sandbox.profile).unwrap(), original);
+    assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key");
+    sandbox.assert_cleanup_finished();
+}
+
+#[test]
+fn retirement_allows_logout_when_the_key_or_directory_is_already_missing() {
+    for remove_directory in [false, true] {
+        let sandbox = Sandbox::new();
+        let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+        let mut app = sandbox.app(&endpoint);
+        choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+        consent(&mut app);
+
+        let record = sandbox.private_record();
+        fs::remove_file(sandbox.key()).unwrap();
+        if remove_directory {
+            fs::remove_dir(sandbox.keys()).unwrap();
+        }
+
+        let mut reopened = sandbox.app(&endpoint);
+        submit(&mut reopened, "/logout", None);
+        wait_screen(&mut reopened, "Disconnected");
+        assert!(!record.exists());
+        assert_eq!(sandbox.keys().exists(), !remove_directory);
+        sandbox.assert_cleanup_finished();
+    }
+}
+
+#[test]
 fn replacement_and_switch_retire_only_the_previous_private_revision() {
     let sandbox = Sandbox::new();
     let (endpoint, _requests) = http_fixture(vec![

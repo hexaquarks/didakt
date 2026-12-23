@@ -292,9 +292,7 @@ pub(super) fn save_connection(
 
     let staged = path.map(|path| profile.stage(path)).transpose()?;
     let update = match (command, new_key) {
-        (Command::Login, Some(key)) => {
-            Some(KeyUpdate::prepare(path, profile, Some(key), backends)?)
-        }
+        (Command::Login, Some(key)) => KeyUpdate::prepare(path, profile, Some(key), backends)?,
         _ => None,
     };
 
@@ -373,7 +371,9 @@ fn disconnect_key(
             .map_err(|_| AssistantError::ProviderPreferences)?;
     }
 
-    if let Err(error) = change.apply(None) {
+    if let Some(change) = change
+        && let Err(error) = change.apply(None)
+    {
         change.recover_failed_write(None)?;
         if let Some((file, path)) = rollback.zip(path) {
             file.persist(path)
@@ -397,12 +397,13 @@ enum KeyUpdate<'a> {
 }
 
 impl<'a> KeyUpdate<'a> {
+    // Only logout can have nothing to do, when the private file is already gone.
     fn prepare(
         path: Option<&Path>,
         profile: &Profile,
         key: Option<&SecretString>,
         backends: &'a ProviderBackends,
-    ) -> Result<Self, AssistantError> {
+    ) -> Result<Option<Self>, AssistantError> {
         let store = backends.store.as_ref();
         let provider = profile.provider;
         if profile.key_source == KeySource::PrivateFile {
@@ -410,26 +411,25 @@ impl<'a> KeyUpdate<'a> {
             return Err(AssistantError::PrivateKeyFile);
             #[cfg(unix)]
             {
-                // Consent applies only while the service is still confirmed absent.
-                if key.is_some() {
-                    match store.get_for_login(provider) {
-                        Err(AssistantError::NoSecretService) => {}
-                        Err(error) => return Err(error),
-                        Ok(_) => return Err(AssistantError::ServiceRestored),
-                    }
-                }
-
-                let file = PrivateKey::open(
-                    backends.private_home.as_deref(),
-                    path,
-                    profile,
-                    key.is_some(),
-                )?;
+                let home = backends.private_home.as_deref();
                 if key.is_none() {
+                    let Some(file) = PrivateKey::for_removal(home, path, profile)? else {
+                        return Ok(None);
+                    };
+
                     file.read()?;
+                    return Ok(Some(Self::File(file)));
                 }
 
-                return Ok(Self::File(file));
+                // Consent applies only while the service is still confirmed absent.
+                match store.get_for_login(provider) {
+                    Err(AssistantError::NoSecretService) => {}
+                    Err(error) => return Err(error),
+                    Ok(_) => return Err(AssistantError::ServiceRestored),
+                }
+
+                let file = PrivateKey::open(home, path, profile, true)?;
+                return Ok(Some(Self::File(file)));
             }
         }
 
@@ -437,11 +437,12 @@ impl<'a> KeyUpdate<'a> {
         if let Some(saved) = &previous {
             validate_key(saved).map_err(|_| AssistantError::CredentialStore)?;
         }
-        Ok(Self::Native {
+
+        Ok(Some(Self::Native {
             store,
             provider,
             previous,
-        })
+        }))
     }
 
     fn apply(&self, key: Option<&SecretString>) -> Result<(), AssistantError> {
@@ -466,7 +467,7 @@ impl<'a> KeyUpdate<'a> {
             #[cfg(unix)]
             Self::File(file) => match key {
                 Some(key) => file.write(key),
-                None => file.remove(),
+                None => file.remove_if_present(),
             },
         }
     }

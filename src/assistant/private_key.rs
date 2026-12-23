@@ -160,12 +160,31 @@ impl PrivateKey {
         Ok(())
     }
 
-    fn remove_if_present(&self) -> Result<(), AssistantError> {
+    fn removable_file_exists(&self) -> Result<bool, AssistantError> {
         match self.path.symlink_metadata() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Ok(metadata) if private_file(&metadata) => self.remove(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Ok(metadata) if private_file(&metadata) => Ok(true),
             _ => Err(PrivateKeyFile),
         }
+    }
+
+    pub(super) fn remove_if_present(&self) -> Result<(), AssistantError> {
+        if self.removable_file_exists()? {
+            self.remove()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn for_removal(
+        home: Option<&Path>,
+        path: Option<&Path>,
+        profile: &Profile,
+    ) -> Result<Option<Self>, AssistantError> {
+        let Some(file) = Self::open_if_present(home, path, profile, false)? else {
+            return Ok(None);
+        };
+
+        Ok(file.removable_file_exists()?.then_some(file))
     }
 
     pub(super) fn remove(&self) -> Result<(), AssistantError> {
@@ -321,6 +340,22 @@ pub(super) fn finish_cleanup(
         || active.is_some_and(|profile| profile.key_source == KeySource::PrivateFile)
     {
         private_preferences(path)?;
+    }
+
+    // Before a replacement commits, check that the old key can be retired.
+    // With unreadable preferences, any recorded revision could be the old key.
+    if supports_private_files {
+        match active {
+            Some(profile) if profile.key_source == KeySource::PrivateFile => {
+                PrivateKey::for_removal(home, Some(path), profile)?;
+            }
+            None => {
+                for (_, candidate) in &records {
+                    PrivateKey::for_removal(home, Some(path), candidate)?;
+                }
+            }
+            _ => {}
+        }
     }
 
     let Some(active) = active else {
