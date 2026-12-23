@@ -14,6 +14,7 @@ use crate::paper_files;
 
 mod external;
 mod inbox;
+pub(crate) mod outline;
 mod preview;
 pub(crate) mod search;
 pub(crate) use external::{ArchiveRestriction, check_edition, external_url};
