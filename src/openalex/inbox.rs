@@ -301,6 +301,14 @@ impl ArrivalRequest {
             if self.known.contains(key) {
                 *known_per_day.entry(date).or_default() += 1;
                 batch.matched_known.push(key.to_owned());
+
+                // A known archive can reveal a MED link without another PDF request.
+                if work.article.is_some()
+                    && let Some(record) = work.metadata()
+                    && record.medline_id().is_some()
+                {
+                    batch.papers.push(record);
+                }
                 continue;
             }
 
@@ -724,8 +732,13 @@ mod tests {
             .append_pair("pageSize", "100")
             .append_pair("cursorMark", "*");
         let row = json!({
-            "pmcid": "PMC123", "title": "Cardiology", "firstPublicationDate": "2026-12-17",
-            "hasPDF": "Y", "isOpenAccess": "Y"
+            "source": "MED",
+            "id": "456",
+            "pmcid": "PMC123",
+            "title": "Cardiology",
+            "firstPublicationDate": "2026-12-17",
+            "hasPDF": "Y",
+            "isOpenAccess": "Y"
         });
         let response = json!({"hitCount": 2, "resultList": {"result": [row, row]}});
         shared
@@ -741,6 +754,12 @@ mod tests {
         let plan = check.plan(&page, check.through, 0);
         assert_eq!(plan.groups[&check.through].len(), 1);
         assert_eq!(plan.groups[&check.through][0].1.key(), Some("PMC123"));
+
+        check.known.insert("PMC123".into());
+        let known = check.plan(&page, check.through, 0);
+        assert!(known.groups.is_empty());
+        assert_eq!(known.batch.papers.len(), 1);
+        assert_eq!(known.batch.papers[0].medline_id(), Some("MED456"));
     }
 
     #[test]

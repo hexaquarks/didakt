@@ -285,6 +285,7 @@ impl InboxView {
             .follows
             .iter()
             .filter(|(key, _)| self.can_fetch(key))
+            .filter(|(_, follow)| follow.include_without_pdf == state.include_without_pdf)
             .filter_map(|(key, follow)| Some((key, follow.failed_at, follow.day_offset(date)?)))
             .min_by_key(|(_, failed, offset)| (*failed, *offset))
             .map(|(key, _, _)| key.clone())
@@ -303,7 +304,7 @@ impl InboxView {
 
         let mut candidates = Vec::new();
         for (key, follow) in &state.follows {
-            if !self.can_fetch(key) {
+            if !self.can_fetch(key) || follow.include_without_pdf != state.include_without_pdf {
                 continue;
             }
             if let Some(cursor) = follow
@@ -334,11 +335,17 @@ impl InboxView {
             if !self.matches_subject(key) {
                 continue;
             }
-            if self.deferred.contains(key)
-                || follow
-                    .cursor
-                    .and_then(|cursor| cursor.within_week(self.today))
-                    .is_some()
+            if self.deferred.contains(key) {
+                return Some("Partial results");
+            }
+            if follow.include_without_pdf != state.include_without_pdf {
+                continue;
+            }
+
+            if follow
+                .cursor
+                .and_then(|cursor| cursor.within_week(self.today))
+                .is_some()
             {
                 return Some("Partial results");
             }
@@ -1263,6 +1270,8 @@ impl InboxView {
             if self.checking.contains(subject)
                 || self.deferred.contains(subject)
                 || follow.failed_at.is_some()
+                || (follow.sample.is_some()
+                    && follow.include_without_pdf != state.include_without_pdf)
                 || follow.day_offset(date).is_some()
             {
                 return None;

@@ -362,7 +362,15 @@ fn reconcile_arrival_key(events: &mut BTreeMap<String, InboxEvent>, paper: &Pape
                 entry.insert(original);
             }
             Entry::Occupied(mut entry) => {
-                entry.get_mut().subjects.extend(original.subjects);
+                let archive = entry.get_mut();
+                archive.subjects.extend(original.subjects);
+                archive.observed_at = archive.observed_at.min(original.observed_at);
+                archive.seen_in_pdf_view |= original.seen_in_pdf_view;
+
+                // A baseline copy has no read decision of its own.
+                if archive.read_state == ReadState::Baseline {
+                    archive.read_state = original.read_state;
+                }
             }
         }
     }
@@ -654,6 +662,92 @@ mod tests {
         assert_eq!(state.events.len(), 1);
         assert_eq!(state.events["W1"].paper.id, edition.id);
         assert_eq!(state.unseen_edition_count(), 1);
+    }
+
+    #[test]
+    fn linked_archive_preserves_unread_med_record_and_existing_pdf() {
+        let subject = "epmc:cardiology";
+        let now = OffsetDateTime::now_utc();
+        let mut record = paper(1, now.date());
+        record.id = PaperId::record("MED1234").unwrap();
+        record.pdf_url.clear();
+
+        let mut linked = record.clone();
+        linked.id = PaperId::record("PMC5678").unwrap();
+        linked.publication = Some(Box::new(crate::paper::Publication {
+            medline_id: Some("MED1234".into()),
+            ..Default::default()
+        }));
+
+        let mut metadata = linked.clone();
+        metadata.publication = None;
+        let mut copy = paper(1, now.date());
+        copy.id = PaperId::europe_pmc(
+            "PMC5678",
+            std::num::NonZeroU32::MIN,
+            &blake3::hash(b"archive").to_string(),
+        )
+        .unwrap();
+
+        for archive in [metadata, copy] {
+            let mut state = InboxState::default();
+            state.follow(subject, now);
+            let first = Check::new(&state, subject, now, false).unwrap();
+            let initial = ArrivalBatch {
+                papers: vec![record.clone(), archive.clone()],
+                ..ArrivalBatch::default()
+            };
+            state.apply_arrivals(&first, Ok(initial), now);
+            let med = super::super::EventId::NewPaper("MED1234".into());
+            assert!(state.set_read(&med, false));
+
+            let refresh = Check::new(&state, subject, now, false).unwrap();
+            let batch = ArrivalBatch {
+                papers: vec![linked.clone()],
+                ..ArrivalBatch::default()
+            };
+            state.apply_arrivals(&refresh, Ok(batch), now);
+
+            let state = restart(&state);
+            assert_eq!(state.events.len(), 1);
+            let event = state.event(&med).unwrap();
+            assert!(!event.is_read());
+            assert_eq!(event.paper.id, archive.id);
+        }
+    }
+
+    #[test]
+    fn failed_filter_refresh_hides_old_day_and_range_offsets_until_toggle_back() {
+        let now = OffsetDateTime::now_utc();
+        let today = now.date();
+        let mut state = InboxState::default();
+        state.follow(SUBJECT, now);
+        let first = Check::new(&state, SUBJECT, now, false).unwrap();
+        let initial = ArrivalBatch {
+            next: Some(PAGE_SIZE),
+            sample: Some(Sample {
+                count: PAGE_SIZE + 1,
+                from: Some(first.page.from),
+                day_offsets: vec![(today, 0)],
+                ..Sample::default()
+            }),
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&first, Ok(initial), now);
+
+        let mut view = super::super::view::InboxView::default();
+        view.open(&state);
+        state.include_without_pdf = true;
+        let refresh = Check::new(&state, SUBJECT, now, false).unwrap();
+        state.apply_arrivals(&refresh, Err(RefreshStatus::Offline("offline".into())), now);
+        assert_eq!(view.fetch_target(&state, Some(today)), None);
+        assert_eq!(view.fetch_target(&state, None), None);
+        assert_eq!(view.coverage(&state), None);
+
+        state.include_without_pdf = false;
+        assert!(view.fetch_target(&state, Some(today)).is_some());
+        assert!(view.fetch_target(&state, None).is_some());
+        assert_eq!(view.coverage(&state), Some("Partial results"));
     }
 
     #[test]
