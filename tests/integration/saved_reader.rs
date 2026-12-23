@@ -1365,10 +1365,10 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
     });
 
     press(&mut workspace, KeyCode::Enter);
-    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, PAGE_ONE);
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "1/3");
     workspace.record_pdf_presentation();
     press(&mut workspace, KeyCode::Right);
-    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2 / 3");
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2/3");
     workspace.record_pdf_presentation();
 
     // Reopen from Saved once to wait for the local write's acknowledgement.
@@ -1377,7 +1377,7 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
         screen.contains("Resume p. 2")
     });
     press(&mut workspace, KeyCode::Enter);
-    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2 / 3");
+    super::pdf_screen::wait_for_page(&mut workspace, wide.width, wide.height, "2/3");
     workspace.record_pdf_presentation();
 
     let latest = ReadingPosition {
@@ -1391,7 +1391,7 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
     assert!(render_at(&workspace, wide.width, wide.height).contains("Retry"));
     press(&mut workspace, KeyCode::Char('r'));
     wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("2 / 3") && screen.contains("Retry")
+        screen.contains("2/3") && screen.contains("Retry")
     });
     workspace.record_pdf_presentation();
 
