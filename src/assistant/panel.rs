@@ -38,6 +38,9 @@ const MIN_PADDED_COMPOSER_WIDTH: u16 = 38;
 const HISTORY_ROWS_BEFORE_PADDING: u16 = 6;
 const MIN_HISTORY_ROWS: u16 = 1;
 const CHAT_TAB_SPACES: &str = "    ";
+// Reserve a separator, an answer heading, its blank line, and the first body row.
+const REPLY_PREVIEW_ROWS: usize = 4;
+const SEPARATOR_AND_FIRST_LINE: usize = 2;
 const EVIDENCE_LIMIT_HEADING: &str = "Evidence limit";
 const THINKING_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -471,9 +474,13 @@ fn draw_transcript(
         .saturating_sub(CONTINUATION.len() + 1)
         .max(1);
     let mut rows = Vec::new();
+    let mut question_start = 0;
+    let mut question_end = 0;
 
     for turn in turns {
+        question_start = rows.len();
         append_prompt(&mut rows, &mut wraps, &turn.question, width, compact);
+        question_end = rows.len();
         append_reply_rows(
             &mut rows,
             &mut wraps,
@@ -500,8 +507,18 @@ fn draw_transcript(
         rows.pop();
     }
 
+    // Restored conversations open at the last question. Live replies follow the bottom.
+    let height = usize::from(area.height);
+    let question_tail = 1 + usize::from(!compact);
+    let mut preview_rows = height.saturating_sub(question_tail).min(REPLY_PREVIEW_ROWS);
+    if rows.len() > question_end {
+        preview_rows = preview_rows.max(SEPARATOR_AND_FIRST_LINE);
+    }
+
+    let saved_history_start =
+        question_start.max((question_end + preview_rows).saturating_sub(height));
     let mut transcript = conversation.transcript.borrow_mut();
-    let requested = transcript.layout(&rows, area.height);
+    let requested = transcript.layout(&rows, area.height, saved_history_start);
     let offset = citations.update(links, area, requested);
     transcript.apply_layout(requested, offset);
 

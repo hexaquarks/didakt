@@ -9,8 +9,16 @@ pub(in crate::assistant) struct Transcript {
     pub bottom: usize,
     pub button: Rect,
     pub new_activity: bool,
-    anchor: Option<Anchor>,
+    position: TranscriptPosition,
     starts: Vec<usize>,
+}
+
+#[derive(Default)]
+enum TranscriptPosition {
+    #[default]
+    SavedHistory,
+    Following,
+    Paused(Anchor),
 }
 
 // A wrap can move the first visible word into the middle of a row. Keep the
@@ -22,7 +30,7 @@ struct Anchor {
 
 impl Transcript {
     pub fn paused(&self) -> bool {
-        self.anchor.is_some()
+        matches!(self.position, TranscriptPosition::Paused(_))
     }
 
     pub fn finish_reply(&mut self, turn: &Turn, preview: &str) {
@@ -42,7 +50,7 @@ impl Transcript {
 
     pub fn follow(&mut self) {
         self.offset = self.bottom;
-        self.anchor = None;
+        self.position = TranscriptPosition::Following;
         self.new_activity = false;
         self.button = Rect::default();
     }
@@ -59,13 +67,13 @@ impl Transcript {
             .iter()
             .take_while(|&&start| start == character)
             .count();
-        self.anchor = Some(Anchor {
+        self.position = TranscriptPosition::Paused(Anchor {
             character,
             blank_rows,
         });
     }
 
-    pub fn layout(&mut self, rows: &[Line<'_>], height: u16) -> usize {
+    pub fn layout(&mut self, rows: &[Line<'_>], height: u16, saved_history_start: usize) -> usize {
         self.bottom = rows.len().saturating_sub(usize::from(height));
         self.starts.clear();
 
@@ -82,8 +90,10 @@ impl Transcript {
             }
         }
 
-        let Some(anchor) = &self.anchor else {
-            return self.bottom;
+        let anchor = match &self.position {
+            TranscriptPosition::SavedHistory => return saved_history_start.min(self.bottom),
+            TranscriptPosition::Following => return self.bottom,
+            TranscriptPosition::Paused(anchor) => anchor,
         };
 
         let next = self
@@ -94,7 +104,7 @@ impl Transcript {
 
     pub fn apply_layout(&mut self, requested: usize, offset: usize) {
         // Citation navigation can move the viewport independently of the wheel.
-        if offset != requested || offset == self.bottom {
+        if offset != requested {
             self.scroll_to(offset);
         } else {
             self.offset = offset;
@@ -103,7 +113,7 @@ impl Transcript {
 
     pub fn draw_button(&mut self, frame: &mut Frame, gap: Rect) {
         self.button = Rect::default();
-        if !self.paused() || gap.is_empty() {
+        if !self.paused() || self.offset >= self.bottom || gap.is_empty() {
             return;
         }
 
