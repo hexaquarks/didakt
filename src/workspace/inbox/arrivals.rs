@@ -498,6 +498,7 @@ impl InboxState {
                     subjects: BTreeSet::new(),
                     announcement_subjects: BTreeSet::new(),
                     observed_at,
+                    seen_in_pdf_view: false,
                     read_state: if unread {
                         ReadState::Unread
                     } else {
@@ -757,6 +758,36 @@ mod tests {
 
         state.acknowledge_arrivals(now, Sources::EuropePmc);
         assert_eq!(restart(&state).unseen_edition_count(), 0);
+    }
+
+    #[test]
+    fn readable_visit_keeps_hidden_arrivals_unseen_after_restart() {
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        state.follow(SUBJECT, now);
+        let check = Check::new(&state, SUBJECT, now, false).unwrap();
+
+        let mut record = paper(2, now.date());
+        record.id = PaperId::record("W2").unwrap();
+        record.pdf_url.clear();
+        let batch = ArrivalBatch {
+            papers: vec![paper(1, now.date()), record],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(batch), now);
+
+        state.acknowledge_readable(now, Sources::Arxiv);
+        assert_eq!(state.unseen_edition_count(), 1);
+
+        state.acknowledge_readable(now, Sources::All);
+        let mut state = restart(&state);
+        assert_eq!(state.unseen_edition_count(), 0);
+
+        state.include_without_pdf = true;
+        assert_eq!(state.unseen_edition_count(), 1);
+
+        state.acknowledge_arrivals(now, Sources::All);
+        assert_eq!(state.unseen_edition_count(), 0);
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub(in crate::workspace) struct Inbox {
     explicit_provider: bool,
     // Keep the saved subset intact when its sources are temporarily hidden.
     selected_subjects: Option<BTreeSet<String>>,
-    acknowledge_after_load: Option<Sources>,
+    acknowledge_after_load: Option<Visit>,
     // The storage worker replies in submission order.
     refresh_pending: VecDeque<Refresh>,
     imported: BTreeSet<String>,
@@ -123,13 +123,19 @@ impl Refresh {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Visit {
+    sources: Sources,
+    include_without_pdf: bool,
+}
+
 #[derive(Clone)]
 enum Edit {
     Follow(String),
     Toggle(EventId),
     Remember(String),
     Filter(Option<BTreeSet<String>>),
-    AcknowledgeArrivals(OffsetDateTime, Sources),
+    AcknowledgeArrivals(OffsetDateTime, Visit),
 }
 
 enum Work {
@@ -247,14 +253,18 @@ impl Inbox {
     }
 
     pub fn acknowledge_visible_arrivals(&mut self) {
+        let visit = Visit {
+            sources: self.state.sources,
+            include_without_pdf: self.state.include_without_pdf,
+        };
         if self.awaiting_initial_state {
-            self.acknowledge_after_load = Some(self.state.sources);
+            self.acknowledge_after_load = Some(visit);
             return;
         }
 
         // Capture the displayed snapshot before a queued refresh can replace it.
         if let Some(through) = self.state.latest_unseen_arrival() {
-            self.submit_edit(Edit::AcknowledgeArrivals(through, self.state.sources));
+            self.submit_edit(Edit::AcknowledgeArrivals(through, visit));
         }
     }
 
@@ -434,7 +444,8 @@ impl Inbox {
         // The user may have left What's New and enabled another provider during startup.
         // Acknowledge only the visit's editions before restoring the current Settings view.
         if let Some(visited) = self.acknowledge_after_load.take() {
-            state.project(visited);
+            state.include_without_pdf = visited.include_without_pdf;
+            state.project(visited.sources);
             if let Some(through) = state.latest_unseen_arrival() {
                 self.submit_edit(Edit::AcknowledgeArrivals(through, visited));
             }
@@ -484,6 +495,9 @@ impl Inbox {
     }
 
     pub(in crate::workspace) fn filter_pdfs(&mut self, include_without_pdf: bool) {
+        if !include_without_pdf && let Some(visit) = &mut self.acknowledge_after_load {
+            visit.include_without_pdf = false;
+        }
         self.state.include_without_pdf = include_without_pdf;
     }
 
@@ -494,9 +508,11 @@ impl Inbox {
 
     fn set_sources(&mut self, sources: Sources) {
         // Disabling a provider can narrow a pending visit. Only a new visit can expand it.
-        if let Some(visited) = self.acknowledge_after_load {
-            let common = visited.intersect(sources);
-            self.acknowledge_after_load = (common != Sources::Unavailable).then_some(common);
+        if let Some(visit) = &mut self.acknowledge_after_load {
+            visit.sources = visit.sources.intersect(sources);
+            if visit.sources == Sources::Unavailable {
+                self.acknowledge_after_load = None;
+            }
         }
 
         let mut state = std::mem::take(&mut self.state);
@@ -1127,9 +1143,9 @@ impl Edit {
             (Self::Filter(_), Self::Filter(_)) => true,
             (Self::Follow(subject), Self::Follow(next)) => subject == next,
             (
-                Self::AcknowledgeArrivals(through, sources),
+                Self::AcknowledgeArrivals(through, visit),
                 Self::AcknowledgeArrivals(next, updated),
-            ) => sources == updated && through <= next,
+            ) => visit == updated && through <= next,
             _ => false,
         }
     }
@@ -1198,9 +1214,13 @@ fn handle_work(store: &InboxStore, cache: &PdfCache, work: Work) -> Reply {
                 Edit::Follow(_) => store.update_with_following(|state, membership| {
                     sync_follows(state, membership, None);
                 }),
-                Edit::AcknowledgeArrivals(through, sources) => {
-                    store.update(|state| state.acknowledge_arrivals(*through, *sources))
-                }
+                Edit::AcknowledgeArrivals(through, visit) => store.update(|state| {
+                    if visit.include_without_pdf {
+                        state.acknowledge_arrivals(*through, visit.sources);
+                    } else {
+                        state.acknowledge_readable(*through, visit.sources);
+                    }
+                }),
                 Edit::Filter(subjects) => store.update(|state| {
                     state.subject_filter.clone_from(subjects);
                 }),
@@ -1312,6 +1332,48 @@ mod tests {
     }
 
     #[test]
+    fn delayed_visit_acknowledges_only_visible_metadata_arrivals() {
+        let subject = "astro-ph.GA";
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        state.follow(subject, now - Duration::days(1));
+        let request = state.refresh_request(subject, now).unwrap();
+
+        let mut papers =
+            crate::arxiv::parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml"))
+                .unwrap();
+        let mut record = papers.remove(0);
+        record.id = crate::paper::PaperId::ArxivRecord {
+            submission: record.id.work_id().to_owned(),
+            version: record.id.version().unwrap(),
+        };
+        record.pdf_url.clear();
+
+        let completion = CoverageCompletion {
+            request,
+            result: CoverageResult::Complete(vec![record]),
+        };
+        state.apply(completion, now);
+        let snapshot = serde_json::to_vec(&state).unwrap();
+
+        for (at_visit, at_load) in [(true, true), (false, false), (false, true), (true, false)] {
+            let mut inbox = Inbox::default();
+            inbox.awaiting_initial_state = true;
+            inbox.filter_pdfs(at_visit);
+            inbox.acknowledge_visible_arrivals();
+            inbox.filter_pdfs(at_load);
+            inbox.start_with_state(serde_json::from_slice(&snapshot).unwrap());
+
+            // Without a worker the edit is retained for retry.
+            let acknowledged = inbox.retriable_edits.iter().any(
+                |edit| matches!(edit, Edit::AcknowledgeArrivals(through, _) if *through == now),
+            );
+            assert_eq!(acknowledged, at_visit && at_load);
+            assert_eq!(inbox.state.include_without_pdf, at_load);
+        }
+    }
+
+    #[test]
     fn only_another_visit_can_expand_a_pending_badge_acknowledgment() {
         let mut inbox = Inbox::default();
         inbox.awaiting_initial_state = true;
@@ -1319,14 +1381,20 @@ mod tests {
 
         inbox.set_sources(Sources::Arxiv);
         inbox.set_sources(Sources::Arxiv);
-        assert_eq!(inbox.acknowledge_after_load, Some(Sources::Arxiv));
+        assert_eq!(
+            inbox.acknowledge_after_load.map(|visit| visit.sources),
+            Some(Sources::Arxiv)
+        );
 
         inbox.set_sources(Sources::OpenAlex);
         inbox.set_sources(Sources::All);
         assert_eq!(inbox.acknowledge_after_load, None);
 
         inbox.acknowledge_visible_arrivals();
-        assert_eq!(inbox.acknowledge_after_load, Some(Sources::All));
+        assert_eq!(
+            inbox.acknowledge_after_load.map(|visit| visit.sources),
+            Some(Sources::All)
+        );
     }
 
     #[test]

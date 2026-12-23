@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     arxiv::{CoverageCompletion, CoverageRequest, CoverageResult},
+    discovery::{Provider, Sources},
     paper::Paper,
 };
 
@@ -76,6 +77,9 @@ pub struct InboxEvent {
     announcement_subjects: BTreeSet<String>,
     pub observed_at: OffsetDateTime,
     pub read_state: ReadState,
+    // A PDF-only visit can skip older metadata records in the same edition.
+    #[serde(default)]
+    seen_in_pdf_view: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -106,12 +110,25 @@ impl InboxEvent {
         }
     }
 
+    fn provider(&self) -> Provider {
+        use crate::paper::PaperId;
+
+        match &self.paper.id {
+            PaperId::Record { record_id } if record_id.starts_with('W') => Provider::OpenAlex,
+            PaperId::Record { .. } | PaperId::EuropePmc { .. } => Provider::EuropePmc,
+            PaperId::OpenAlex { .. } => Provider::OpenAlex,
+            PaperId::ArxivRecord { .. } | PaperId::Arxiv { .. } => Provider::Arxiv,
+        }
+    }
+
     fn merge_metadata(&mut self, paper: Paper, complete: bool) {
-        // Announcements synthesize a PDF URL even when indexed metadata had no link.
+        // An announcement has no publication date and synthesizes its PDF URL.
+        // Only indexed metadata can correct that guess or supply a missing link.
+        let announcement_only = self.paper.published_at.is_none() && self.subjects.is_empty();
         if complete
-            && !self.paper.id.has_pdf()
-            && paper.id.has_pdf()
             && self.paper.id.version() == paper.id.version()
+            && self.paper.id.has_pdf() != paper.id.has_pdf()
+            && (announcement_only || paper.id.has_pdf())
         {
             self.paper = paper;
             return;
@@ -260,14 +277,13 @@ impl InboxState {
     }
 
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
-        use crate::paper::PaperId;
-        let viewed = match event.paper.id {
-            PaperId::Record { ref record_id } if record_id.starts_with('W') => self.viewed_openalex,
-            PaperId::Record { .. } | PaperId::EuropePmc { .. } => self.viewed_europe_pmc,
-            PaperId::OpenAlex { .. } => self.viewed_openalex,
-            PaperId::ArxivRecord { .. } | PaperId::Arxiv { .. } => self.viewed_arxiv,
+        let viewed = match event.provider() {
+            Provider::Arxiv => self.viewed_arxiv,
+            Provider::OpenAlex => self.viewed_openalex,
+            Provider::EuropePmc => self.viewed_europe_pmc,
         };
-        self.visible_at(event, today)
+        !event.seen_in_pdf_view
+            && self.visible_at(event, today)
             && viewed
                 .max(self.last_viewed_arrival)
                 .is_none_or(|checkpoint| event.observed_at > checkpoint)
@@ -282,13 +298,22 @@ impl InboxState {
             .max()
     }
 
+    fn acknowledge_readable(&mut self, through: OffsetDateTime, sources: Sources) {
+        for event in self.events.values_mut() {
+            if event.observed_at <= through
+                && event.paper.id.has_pdf()
+                && sources.allows(event.provider())
+            {
+                event.seen_in_pdf_view = true;
+            }
+        }
+    }
+
     fn acknowledge_arrivals(
         &mut self,
         through: OffsetDateTime,
         sources: crate::discovery::Sources,
     ) {
-        use crate::discovery::Provider;
-        use crate::discovery::Sources;
         if sources == Sources::All {
             self.last_viewed_arrival = self.last_viewed_arrival.max(Some(through));
             return;
@@ -374,6 +399,7 @@ impl InboxState {
                     subjects: BTreeSet::new(),
                     announcement_subjects: BTreeSet::new(),
                     observed_at,
+                    seen_in_pdf_view: false,
                     read_state: ReadState::Baseline,
                 }),
                 Entry::Occupied(entry) => {

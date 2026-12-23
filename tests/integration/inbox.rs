@@ -31,9 +31,16 @@ fn an_announcement_cannot_supply_a_missing_pdf_link() {
 
     apply(
         &mut inbox,
+        timestamp("2025-01-03T18:00:00Z"),
+        CoverageResult::Announcements(vec![announcement.clone()]),
+    );
+    apply(
+        &mut inbox,
         timestamp("2025-01-04T00:00:00Z"),
         CoverageResult::Complete(vec![record.clone()]),
     );
+    assert_eq!(inbox.events()[work].paper, record);
+
     apply(
         &mut inbox,
         timestamp("2025-01-05T00:00:00Z"),
