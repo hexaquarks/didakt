@@ -258,10 +258,16 @@ impl Worker {
             .skip(query.start % PAGE_SIZE);
         let checked = self
             .shared
-            .verify_batch(candidates, target, None, |index, paper| {
-                found = true;
-                publish(query.start + index, paper);
-            })
+            .verify_batch(
+                candidates,
+                target,
+                query.include_without_pdf,
+                None,
+                |index, paper| {
+                    found = true;
+                    publish(query.start + index, paper);
+                },
+            )
             .await?;
 
         if matches!(query.route(), crate::discovery::Route::EuropePmc(_)) {
@@ -293,6 +299,7 @@ impl Shared {
         &self,
         candidates: impl Iterator<Item = &'a Work>,
         target: usize,
+        include_without_pdf: bool,
         slots: Option<&tokio::sync::Semaphore>,
         mut publish: impl FnMut(usize, Paper),
     ) -> Result<usize, DiscoveryError> {
@@ -326,8 +333,8 @@ impl Shared {
                 // Paging counts whole works. Don't split an alternate copy
                 // across batches or let a slow host hold up a faster one.
                 let copies = work.copies();
-                let attempts = if work.article.is_some() {
-                    1
+                let attempts = if let Some(article) = &work.article {
+                    usize::from(article.offers_pdf())
                 } else {
                     copies.len()
                 };
@@ -339,6 +346,10 @@ impl Shared {
                 let index = offset;
                 offset += 1;
                 if attempts == 0 || work.key().is_none() {
+                    if include_without_pdf && let Some(paper) = work.metadata() {
+                        publish(index, paper);
+                        found += 1;
+                    }
                     continue;
                 }
 
@@ -349,11 +360,11 @@ impl Shared {
                         Some(slots) => Some(slots.acquire().await.expect("open PDF queue")),
                         None => None,
                     };
-                    (index, self.verify(work, copies).await)
+                    (index, work, self.verify(work, copies).await)
                 });
             }
 
-            let Some((index, outcome)) = active.next().await else {
+            let Some((index, work, outcome)) = active.next().await else {
                 break;
             };
 
@@ -361,7 +372,13 @@ impl Shared {
             // even if another publisher is still responding.
             let (result, unused) = outcome?;
             remaining += unused;
-            if let Some(paper) = result {
+            if let Some(paper) = result.or_else(|| {
+                if include_without_pdf {
+                    work.metadata()
+                } else {
+                    None
+                }
+            }) {
                 found += 1;
                 publish(index, paper);
             }
@@ -595,6 +612,44 @@ mod tests {
 
             (client, incoming)
         }
+    }
+
+    #[test]
+    fn broad_search_returns_metadata_without_a_pdf_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let shared = Rc::new(Shared::new(cache, reqwest::Client::new(), Quota::default()));
+        let mut worker = Worker::new(shared);
+        let mut query = Query::new(Route::OpenAlex(None), "botany").unwrap();
+        assert!(works::url(&query).unwrap().as_str().contains("has_pdf_url"));
+
+        query.include_without_pdf = true;
+        let url = works::url(&query).unwrap();
+        assert!(!url.as_str().contains("has_pdf_url"));
+        let page = serde_json::from_value(json!({
+            "meta": {"count": 2},
+            "results": [
+                {"id": "invalid", "language": "en", "title": "Bad ID"},
+                {"id": "https://openalex.org/W42", "language": "en", "title": "Botany"}
+            ]
+        }))
+        .unwrap();
+        worker.pages.put(url, page);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let mut published = Vec::new();
+        let result = runtime
+            .block_on(worker.discover(query, |rank, paper| {
+                published.push((rank, paper.id, paper.pdf_url));
+            }))
+            .unwrap();
+
+        let id = crate::paper::PaperId::record("W42").unwrap();
+        assert_eq!(published, vec![(1, id, String::new())]);
+        assert!(matches!(result, FeedResults::Verified { next: None }));
     }
 
     #[test]

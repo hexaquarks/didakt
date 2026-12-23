@@ -24,6 +24,47 @@ const EXPANDED_TREE_AREA: Rect = Rect::new(0, 0, 120, 32);
 const NOTEBOOK_PROJECT: &str = "Agent audit";
 
 #[test]
+fn saved_record_reopens_details_and_rejects_queue_addition() {
+    use didakt::workspace::research::QueueCommand;
+
+    let profile = Profile::new();
+    let mut paper = profile.paper(1);
+    paper.id = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    paper.pdf_url.clear();
+    paper.summary = "An abstract without a download".into();
+
+    let library = Library::new(profile.library_dir());
+    library.ensure_saved(paper.clone()).unwrap();
+    library.ensure_saved(paper.clone()).unwrap();
+    let saved = library.load().unwrap();
+    assert_eq!(saved.entries().len(), 1);
+    assert_eq!(saved.entries()[0].paper.id, paper.id);
+
+    let result = ResearchStore::new(profile.library_dir()).apply_queue(QueueCommand::Add {
+        id: paper.id.clone(),
+        queued_at: OffsetDateTime::UNIX_EPOCH,
+        opened_at: None,
+    });
+    assert!(result.is_err());
+
+    let mut workspace = profile.workspace();
+    press(&mut workspace, KeyCode::Tab);
+    wait_for_text(&mut workspace, "Cached reading paper");
+    click_label(&mut workspace, "Cached reading paper");
+    press(&mut workspace, KeyCode::Char('n'));
+    type_text(&mut workspace, "Observation");
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Notes  1 word");
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "No readable PDF");
+    assert!(screen(&workspace).contains("An abstract without a download"));
+    assert!(!workspace.pdf_graphics_pending());
+}
+
+#[test]
 fn queue_shortcut_does_not_capture_text_in_chat_notes_or_notebook() {
     use didakt::workspace::research::QueueCommand;
 

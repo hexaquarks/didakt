@@ -236,6 +236,11 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
         return;
     }
 
+    if !paper.id.has_pdf() {
+        crate::workspace::library::thumbnails::draw_missing_pdf(frame, image, 0..image.height);
+        return;
+    }
+
     let label = match preview.draw(frame, image, paper, dimmed) {
         Status::Ready => return,
         Status::Loading => {
@@ -2333,6 +2338,9 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
             workspace.action_target().is_some(),
             workspace.queue_shortcut_target().is_some(),
             preview_column.is_some(),
+            discovery
+                .selected_paper()
+                .is_some_and(|paper| paper.id.has_pdf()),
         );
     } else {
         if let Some(label) = dismiss {

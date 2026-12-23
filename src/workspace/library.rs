@@ -659,6 +659,9 @@ impl Dashboard {
     }
 
     pub(super) fn open_label(&self, id: &PaperId) -> Cow<'static, str> {
+        if !id.has_pdf() {
+            return Cow::Borrowed("Details");
+        }
         match self.resume_page(id) {
             Some(page) => Cow::Owned(format!("Resume p. {page}")),
             None => Cow::Borrowed("Open"),
@@ -1152,7 +1155,7 @@ impl Dashboard {
             .cached_pdf
             .as_ref()
             .is_some_and(|check| &check.id == id && check.exists == Some(false));
-        if status == SAVED_STATUS && needs_pdf {
+        if id.has_pdf() && status == SAVED_STATUS && needs_pdf {
             Some("Saved. PDF downloads on open")
         } else {
             Some(status)

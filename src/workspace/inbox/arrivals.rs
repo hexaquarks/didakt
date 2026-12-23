@@ -43,6 +43,7 @@ pub(super) struct Cursor {
 
 #[derive(Clone)]
 pub(super) struct Check {
+    include_without_pdf: bool,
     pub subject: String,
     pub requested_more: bool,
     pub continuation: bool,
@@ -64,6 +65,9 @@ impl Check {
             _ => return None,
         };
         let follow = state.follows.get(subject)?;
+        if more && follow.include_without_pdf != state.include_without_pdf {
+            return None;
+        }
         let checkpoint = follow.checkpoint;
         let previous = follow.cursor;
 
@@ -90,6 +94,7 @@ impl Check {
         };
 
         Some(Self {
+            include_without_pdf: state.include_without_pdf,
             subject: subject.to_owned(),
             requested_more: false,
             continuation: more,
@@ -111,6 +116,9 @@ impl Check {
         date: Date,
     ) -> Option<Self> {
         let mut check = Self::new(state, subject, at, false)?;
+        if state.follows[subject].include_without_pdf != state.include_without_pdf {
+            return None;
+        }
         let start = state.follows[subject].day_offset(date)?;
         if date < oldest_day(at.date()) || date > at.date() {
             return None;
@@ -141,12 +149,13 @@ impl Check {
         let known = state
             .events
             .values()
-            .filter(|event| event.verified_external())
+            .filter(|event| event.verified_external() && event.paper.id.has_pdf())
             .map(|event| event.paper.id.work_id().to_owned())
             .chain(state.retired_works.iter().cloned())
             .collect();
 
         ArrivalRequest {
+            include_without_pdf: state.include_without_pdf,
             generation,
             filter: self.filter,
             from: self.page.from,
@@ -154,10 +163,16 @@ impl Check {
             start: self.page.start,
             known,
             continuation: self.continuation,
-            previous_sample: state.follows[&self.subject]
-                .sample
-                .clone()
-                .unwrap_or_default(),
+            previous_sample: if state.follows[&self.subject].include_without_pdf
+                == state.include_without_pdf
+            {
+                state.follows[&self.subject]
+                    .sample
+                    .clone()
+                    .unwrap_or_default()
+            } else {
+                Default::default()
+            },
             checkpoint: self.checkpoint.map(|at| at.date()),
         }
     }
@@ -329,13 +344,16 @@ impl InboxEvent {
     pub(super) fn verified_external(&self) -> bool {
         matches!(
             self.paper.id,
-            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }
+            PaperId::Record { .. } | PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }
         )
     }
 }
 
 impl InboxState {
     pub(super) fn visible_at(&self, event: &InboxEvent, today: Date) -> bool {
+        if !self.include_without_pdf && !event.paper.id.has_pdf() {
+            return false;
+        }
         if !event.verified_external() {
             return self.sources.allows(crate::discovery::Provider::Arxiv);
         }
@@ -404,6 +422,11 @@ impl InboxState {
                     event.read_state = ReadState::Unread;
                 }
             }
+            if follow.include_without_pdf != check.include_without_pdf {
+                follow.include_without_pdf = check.include_without_pdf;
+                follow.sample = None;
+                follow.cursor = None;
+            }
             follow.commit_progress(check, &mut batch);
         }
 
@@ -426,7 +449,13 @@ impl InboxState {
             let unread = pending || batch.arrivals.contains_key(&work);
 
             let event = match self.events.entry(work) {
-                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Occupied(entry) => {
+                    let event = entry.into_mut();
+                    if !event.paper.id.has_pdf() && paper.id.has_pdf() {
+                        event.paper = paper;
+                    }
+                    event
+                }
                 Entry::Vacant(entry) => entry.insert(InboxEvent {
                     paper,
                     subjects: BTreeSet::new(),
@@ -484,20 +513,18 @@ impl Checks {
     }
 
     pub fn retain_current(&mut self, state: &InboxState) {
-        self.pending.retain(|check| check.current(state));
-        if self
-            .saving
-            .as_ref()
-            .is_some_and(|check| !check.current(state))
-        {
+        self.pending.retain(|check| {
+            check.include_without_pdf == state.include_without_pdf && check.current(state)
+        });
+        if self.saving.as_ref().is_some_and(|check| {
+            check.include_without_pdf != state.include_without_pdf || !check.current(state)
+        }) {
             self.saving = None;
         }
 
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|check| !check.current(state))
-        {
+        if self.active.as_ref().is_some_and(|check| {
+            check.include_without_pdf != state.include_without_pdf || !check.current(state)
+        }) {
             self.active = None;
             self.cancel = true;
         }
@@ -552,6 +579,43 @@ mod tests {
     fn restart(state: &InboxState) -> InboxState {
         let json = serde_json::to_vec(state).unwrap();
         serde_json::from_slice(&json).unwrap()
+    }
+
+    #[test]
+    fn metadata_arrival_survives_filter_changes_and_gains_a_readable_copy() {
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState {
+            include_without_pdf: true,
+            ..InboxState::default()
+        };
+        state.follow(SUBJECT, now);
+        let check = Check::new(&state, SUBJECT, now, false).unwrap();
+        let edition = paper(1, now.date());
+        let mut record = edition.clone();
+        record.id = PaperId::record("W1").unwrap();
+        record.pdf_url.clear();
+
+        let batch = ArrivalBatch {
+            papers: vec![record],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(batch), now);
+        assert_eq!(state.unseen_edition_count(), 1);
+        let mut state = restart(&state);
+        assert_eq!(state.unseen_edition_count(), 0);
+        state.include_without_pdf = true;
+        assert_eq!(state.unseen_edition_count(), 1);
+
+        let check = Check::new(&state, SUBJECT, now, false).unwrap();
+        let batch = ArrivalBatch {
+            papers: vec![edition.clone()],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(batch), now);
+        let state = restart(&state);
+        assert_eq!(state.events.len(), 1);
+        assert_eq!(state.events["W1"].paper.id, edition.id);
+        assert_eq!(state.unseen_edition_count(), 1);
     }
 
     #[test]

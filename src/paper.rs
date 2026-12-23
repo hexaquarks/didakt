@@ -8,6 +8,13 @@ use time::OffsetDateTime;
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum PaperId {
+    Record {
+        record_id: String,
+    },
+    ArxivRecord {
+        submission: String,
+        version: NonZeroU32,
+    },
     Arxiv {
         arxiv_id: String,
         version: NonZeroU32,
@@ -24,6 +31,21 @@ pub enum PaperId {
 }
 
 impl PaperId {
+    pub(crate) fn record(key: &str) -> Option<Self> {
+        let digits = key
+            .strip_prefix('W')
+            .or_else(|| key.strip_prefix("PMC"))
+            .or_else(|| key.strip_prefix("MED"))?;
+        let number = digits.parse::<std::num::NonZeroU64>().ok()?;
+        (number.to_string() == digits).then(|| Self::Record {
+            record_id: key.to_owned(),
+        })
+    }
+
+    pub fn has_pdf(&self) -> bool {
+        !matches!(self, Self::Record { .. } | Self::ArxivRecord { .. })
+    }
+
     /// Supply the arXiv identifier without its version suffix, including the archive prefix for legacy IDs.
     pub fn new(arxiv_id: impl Into<String>, version: NonZeroU32) -> Self {
         Self::Arxiv {
@@ -85,6 +107,8 @@ impl PaperId {
 
     pub fn work_id(&self) -> &str {
         match self {
+            Self::Record { record_id } => record_id,
+            Self::ArxivRecord { submission, .. } => submission,
             Self::Arxiv { arxiv_id, .. } => arxiv_id,
             Self::EuropePmc { pmcid, .. } => pmcid,
             Self::OpenAlex { openalex_id, .. } => openalex_id,
@@ -93,14 +117,16 @@ impl PaperId {
 
     pub fn version(&self) -> Option<NonZeroU32> {
         match self {
-            Self::Arxiv { version, .. } => Some(*version),
-            Self::OpenAlex { .. } | Self::EuropePmc { .. } => None,
+            Self::ArxivRecord { version, .. } | Self::Arxiv { version, .. } => Some(*version),
+            Self::Record { .. } | Self::OpenAlex { .. } | Self::EuropePmc { .. } => None,
         }
     }
 
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::Arxiv { .. } => format!("arXiv {self}"),
+            Self::Record { record_id } if record_id.starts_with('W') => format!("OpenAlex {self}"),
+            Self::Record { .. } => format!("Europe PMC {self}"),
+            Self::ArxivRecord { .. } | Self::Arxiv { .. } => format!("arXiv {self}"),
             Self::EuropePmc { .. } => format!("Europe PMC {self}"),
             Self::OpenAlex { .. } => format!("OpenAlex {self}"),
         }
@@ -109,7 +135,10 @@ impl PaperId {
     pub(crate) fn fallback_url(&self) -> String {
         match self {
             Self::Arxiv { .. } => format!("https://arxiv.org{}", self.pdf_path()),
-            Self::OpenAlex { .. } | Self::EuropePmc { .. } => String::new(),
+            Self::ArxivRecord { .. }
+            | Self::Record { .. }
+            | Self::OpenAlex { .. }
+            | Self::EuropePmc { .. } => String::new(),
         }
     }
 
@@ -148,6 +177,11 @@ impl PaperId {
 impl fmt::Display for PaperId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ArxivRecord {
+                submission,
+                version,
+            } => write!(formatter, "{submission}v{version}"),
+            Self::Record { record_id } => formatter.write_str(record_id),
             Self::Arxiv { arxiv_id, version } => write!(formatter, "{arxiv_id}v{version}"),
             Self::EuropePmc {
                 pmcid,
@@ -173,6 +207,7 @@ pub struct Paper {
     pub authors: Vec<String>,
     pub summary: String,
     pub categories: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pdf_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<OffsetDateTime>,

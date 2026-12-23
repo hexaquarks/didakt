@@ -39,6 +39,10 @@ pub(super) struct SourceLink {
 
 impl SourceLink {
     pub(super) fn new(paper_id: PaperId, page: Option<NonZeroUsize>) -> Option<Self> {
+        if !paper_id.has_pdf() && page.is_some() {
+            return None;
+        }
+
         if paper_id.version().is_some() && !valid_arxiv_id(paper_id.work_id()) {
             return None;
         }
@@ -65,6 +69,14 @@ impl SourceLink {
 
     fn destination(&self) -> String {
         let mut destination = match &self.paper_id {
+            PaperId::ArxivRecord {
+                submission,
+                version,
+            } => {
+                let encoded = utf8_percent_encode(submission, ID_PATH_ENCODING);
+                format!("didakt://record/arxiv/{encoded}/v{version}")
+            }
+            PaperId::Record { record_id } => format!("didakt://record/{record_id}"),
             PaperId::Arxiv { arxiv_id, version } => {
                 let encoded_id = utf8_percent_encode(arxiv_id, ID_PATH_ENCODING);
                 format!("{SOURCE_PREFIX}{encoded_id}/v{version}")
@@ -97,7 +109,15 @@ impl SourceLink {
             None => (destination, None),
         };
 
-        let id = if let Some(path) = edition.strip_prefix(EUROPE_PMC_PREFIX) {
+        let id = if let Some(path) = edition.strip_prefix("didakt://record/arxiv/") {
+            let (encoded, version) = path.rsplit_once("/v")?;
+            PaperId::ArxivRecord {
+                submission: percent_decode_str(encoded).decode_utf8().ok()?.into_owned(),
+                version: version.parse().ok()?,
+            }
+        } else if let Some(record) = edition.strip_prefix("didakt://record/") {
+            PaperId::record(record)?
+        } else if let Some(path) = edition.strip_prefix(EUROPE_PMC_PREFIX) {
             let (work, digest) = path.split_once('/')?;
             let (pmcid, version) = work.split_once('.')?;
             PaperId::europe_pmc(pmcid, version.parse().ok()?, digest)?

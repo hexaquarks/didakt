@@ -60,8 +60,10 @@ impl Discovery {
     }
 
     pub(super) fn load_first_page(&mut self, mut papers: Vec<Paper>, last: bool) {
+        let raw_count = papers.len();
+        papers.retain(|paper| self.include_without_pdf || paper.id.has_pdf());
         if self.active_query.as_ref().is_some_and(Query::is_regular) {
-            self.paging = Paging::first(papers.len(), last);
+            self.paging = Paging::first(raw_count, last);
             remove_duplicates(&[], &mut papers);
             self.paging.confirmed = papers.len();
         }
@@ -85,7 +87,13 @@ impl Discovery {
             return;
         }
 
-        if self.selected_paper().is_none() {
+        if self.include_without_pdf {
+            if self.selected_paper().is_none() {
+                self.results = Results::Failed("No papers in this group of results.".into());
+            } else if self.has_more() {
+                self.paging.failure = Some("No new papers in this group of results.".into());
+            }
+        } else if self.selected_paper().is_none() {
             self.results = Results::Failed("No readable PDF in this group of results.".into());
         } else if self.has_more() {
             self.paging.failure = Some("No new readable PDF in this group of results.".into());
@@ -108,6 +116,10 @@ impl Discovery {
     }
 
     pub(super) fn add_readable(&mut self, rank: usize, paper: Paper) -> bool {
+        if !self.include_without_pdf && !paper.id.has_pdf() {
+            return false;
+        }
+
         // More verified papers can arrive before the final raw page offset.
         self.pending = Some(Fetch::Next);
         let mut papers = match &self.results {
@@ -263,6 +275,7 @@ impl Discovery {
         };
 
         self.paging.next = next_offset(start, incoming.len(), last);
+        incoming.retain(|paper| self.include_without_pdf || paper.id.has_pdf());
         remove_duplicates(&papers[..self.paging.confirmed], &mut incoming);
         if incoming.is_empty() {
             if self.paging.next.is_none() && self.paging.confirmed < papers.len() {
@@ -295,6 +308,7 @@ impl Discovery {
         let approaching = self.paging.approaching;
         self.paging = Paging::first(count, last);
         self.paging.approaching = approaching;
+        fresh.retain(|paper| self.include_without_pdf || paper.id.has_pdf());
         remove_duplicates(&[], &mut fresh);
         self.insert_page(0, fresh);
         self.save_favorite();

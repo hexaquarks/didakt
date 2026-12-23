@@ -168,9 +168,15 @@ enum Reply {
 }
 
 impl Follow {
-    fn new_publication_day(&self, subject: &str, at: OffsetDateTime) -> bool {
+    fn needs_publication_check(
+        &self,
+        subject: &str,
+        at: OffsetDateTime,
+        include_without_pdf: bool,
+    ) -> bool {
         self.failed_at.is_none()
-            && self.checkpoint.is_some_and(|last| last.date() < at.date())
+            && (self.include_without_pdf != include_without_pdf
+                || self.checkpoint.is_some_and(|last| last.date() < at.date()))
             && matches!(
                 crate::taxonomy::subscription_route(subject),
                 Some(crate::discovery::Route::OpenAlex(_) | crate::discovery::Route::EuropePmc(_))
@@ -408,6 +414,7 @@ impl Inbox {
     fn apply_arrival_reply(&mut self, check: Check, data: io::Result<(InboxState, RefreshStatus)>) {
         match data {
             Ok((mut state, status)) => {
+                state.include_without_pdf = self.state.include_without_pdf;
                 state.project(self.state.sources);
                 if check.requested_more && status == RefreshStatus::Complete {
                     self.view.reveal_arrivals(&state, &self.state);
@@ -451,6 +458,7 @@ impl Inbox {
     fn finish_edit(&mut self, edit: Edit, data: io::Result<(InboxState, ())>) {
         match data {
             Ok((mut state, ())) => {
+                state.include_without_pdf = self.state.include_without_pdf;
                 state.project(self.state.sources);
                 self.retriable_edits
                     .retain(|failed| !failed.is_superseded_by(&edit));
@@ -473,6 +481,10 @@ impl Inbox {
                 self.report_storage(error);
             }
         }
+    }
+
+    pub(in crate::workspace) fn filter_pdfs(&mut self, include_without_pdf: bool) {
+        self.state.include_without_pdf = include_without_pdf;
     }
 
     pub(in crate::workspace) fn filter_providers(&mut self, sources: Sources, choice: Sources) {
@@ -498,6 +510,7 @@ impl Inbox {
     }
 
     fn replace_state(&mut self, mut state: InboxState) {
+        state.include_without_pdf = self.state.include_without_pdf;
         state.project(self.state.sources);
         self.install_state(state);
     }
@@ -601,7 +614,7 @@ impl Inbox {
             .filter(|(subject, _)| self.batch.get(*subject).is_none_or(|last| *last < at))
             .filter(|(subject, follow)| {
                 scope != Refresh::Automatic
-                    || follow.new_publication_day(subject, at)
+                    || follow.needs_publication_check(subject, at, self.state.include_without_pdf)
                     || follow
                         .checkpoint
                         .max(follow.failed_at)
@@ -1267,6 +1280,7 @@ fn sync_follows(
                 state.follows.insert(
                     code.clone(),
                     Follow {
+                        include_without_pdf: false,
                         id: stamp.id,
                         followed_at: stamp.at,
                         checkpoint: None,

@@ -33,6 +33,7 @@ pub const LOAD_LIMIT: usize = 6;
 
 #[derive(Clone, Debug)]
 pub struct ArrivalRequest {
+    pub include_without_pdf: bool,
     pub generation: u64,
     pub filter: ArrivalFilter,
     pub from: Date,
@@ -89,11 +90,24 @@ impl ArrivalRequest {
         let filter = match self.filter {
             ArrivalFilter::OpenAlex(filter) => filter,
             ArrivalFilter::EuropePmc(key) => {
-                return super::europe::arrival_url(key, from, through, start);
+                return super::europe::arrival_url(
+                    key,
+                    from,
+                    through,
+                    start,
+                    self.include_without_pdf,
+                );
             }
         };
 
-        let mut url = works::page_url(Some(filter), Some(from), through, start, PAGE_SIZE);
+        let mut url = works::page_url(
+            Some(filter),
+            Some(from),
+            through,
+            start,
+            PAGE_SIZE,
+            self.include_without_pdf,
+        );
         url.query_pairs_mut()
             .append_pair("sort", "publication_date:desc");
         url
@@ -276,8 +290,12 @@ impl ArrivalRequest {
             }
 
             oldest = oldest.min(date);
-            let has_copy = work.article.is_some() || !work.copies().is_empty();
-            if !has_copy || !sample.ids.insert(key.to_owned()) {
+            let has_copy = work
+                .article
+                .as_ref()
+                .is_some_and(|article| article.offers_pdf())
+                || !work.copies().is_empty();
+            if (!has_copy && !self.include_without_pdf) || !sample.ids.insert(key.to_owned()) {
                 continue;
             }
             if self.known.contains(key) {
@@ -573,24 +591,30 @@ impl Scan<'_> {
         let mut result = Verified::default();
         let checked = self
             .shared
-            .verify_batch(candidates, target, Some(&self.slots), |_, paper| {
-                // Repeat successes in the final transaction so a failed interim
-                // write cannot advance the cursor past a missing paper.
-                let key = paper.id.work_id();
-                let mut progress = ArrivalBatch {
-                    papers: vec![paper.clone()],
-                    partial: true,
-                    ..ArrivalBatch::default()
-                };
-                if let Some(date) = arrivals.get(key) {
-                    progress.arrivals.insert(key.to_owned(), *date);
-                }
-                result.papers.push(paper);
-                let _ = self.outgoing.send(ArrivalCompletion {
-                    generation: self.request.generation,
-                    result: Ok(progress),
-                });
-            })
+            .verify_batch(
+                candidates,
+                target,
+                self.request.include_without_pdf,
+                Some(&self.slots),
+                |_, paper| {
+                    // Repeat successes in the final transaction so a failed interim
+                    // write cannot advance the cursor past a missing paper.
+                    let key = paper.id.work_id();
+                    let mut progress = ArrivalBatch {
+                        papers: vec![paper.clone()],
+                        partial: true,
+                        ..ArrivalBatch::default()
+                    };
+                    if let Some(date) = arrivals.get(key) {
+                        progress.arrivals.insert(key.to_owned(), *date);
+                    }
+                    result.papers.push(paper);
+                    let _ = self.outgoing.send(ArrivalCompletion {
+                        generation: self.request.generation,
+                        result: Ok(progress),
+                    });
+                },
+            )
             .await?;
 
         for (_, work) in &works[..checked] {
@@ -640,6 +664,7 @@ mod tests {
 
     fn request() -> ArrivalRequest {
         ArrivalRequest {
+            include_without_pdf: false,
             generation: 17,
             continuation: false,
             previous_sample: Sample::default(),

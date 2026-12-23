@@ -620,7 +620,9 @@ fn paper_metadata(
     };
 
     let mut lines = Vec::new();
-    let mut status = if let Some(progress) = progress {
+    let mut status = if !id.has_pdf() {
+        Line::styled("No PDF", theme::muted())
+    } else if let Some(progress) = progress {
         let finished = dashboard.queue.is_finished(id);
         // A compact edition already separates the percentage from the edge.
         let progress_width = status_width.min(width.saturating_sub(row::METADATA_RIGHT_INSET));

@@ -1493,7 +1493,14 @@ impl InboxView {
                         controls.push(("↵", label, Command::Fetch(day)));
                     }
                 }
-                feed::Kind::Paper => controls.push(("↵", "Open", Command::Open)),
+                feed::Kind::Paper => {
+                    let label = if event.is_some_and(|event| !event.paper.id.has_pdf()) {
+                        "Details"
+                    } else {
+                        "Open"
+                    };
+                    controls.push(("↵", label, Command::Open));
+                }
                 feed::Kind::More {
                     external,
                     remaining,

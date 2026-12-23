@@ -74,6 +74,12 @@ impl PdfCache {
         paper: &'a PaperId,
         cancelled: Option<&AtomicBool>,
     ) -> io::Result<PdfTransfer<'a>> {
+        if !paper.has_pdf() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "No readable PDF",
+            ));
+        }
         let transfers = &self.previews.transfers;
         let mut active = transfers.active.lock().unwrap();
 

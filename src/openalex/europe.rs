@@ -45,14 +45,34 @@ pub(super) fn url(query: &Query) -> Option<Url> {
         .window
         .days()
         .map(|days| query.today - time::Duration::days(days - 1));
-    let mut url = search(key, from, query.today, query.feed, &query.terms)?;
+    let mut url = search(
+        key,
+        from,
+        query.today,
+        query.feed,
+        &query.terms,
+        query.include_without_pdf,
+    )?;
     position(&mut url, query.start, works::PAGE_SIZE);
     Some(url)
 }
 
-pub(super) fn arrival_url(key: &'static str, from: Date, through: Date, start: usize) -> Url {
-    let mut url = search(Some(key), Some(from), through, Feed::Recent, &[])
-        .expect("registered Europe PMC subscription");
+pub(super) fn arrival_url(
+    key: &'static str,
+    from: Date,
+    through: Date,
+    start: usize,
+    include_without_pdf: bool,
+) -> Url {
+    let mut url = search(
+        Some(key),
+        Some(from),
+        through,
+        Feed::Recent,
+        &[],
+        include_without_pdf,
+    )
+    .expect("registered Europe PMC subscription");
     position(&mut url, start, super::inbox::PAGE_SIZE);
     url
 }
@@ -71,6 +91,7 @@ fn search(
     through: Date,
     feed: Feed,
     terms: &[String],
+    include_without_pdf: bool,
 ) -> Option<Url> {
     let mut url = Url::parse(SEARCH).ok()?;
     let mut clauses = Vec::new();
@@ -86,8 +107,10 @@ fn search(
     }
 
     clauses.extend(terms.iter().map(|term| format!("TITLE_ABS:\"{term}\"")));
-    clauses.push("OPEN_ACCESS:Y".to_owned());
-    clauses.push("HAS_PDF:Y".to_owned());
+    if !include_without_pdf {
+        clauses.push("OPEN_ACCESS:Y".to_owned());
+        clauses.push("HAS_PDF:Y".to_owned());
+    }
     let lower = from
         .map(|date| date.to_string())
         .unwrap_or_else(|| "*".to_owned());
@@ -125,13 +148,19 @@ struct Rows {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Article {
+    #[serde(default)]
     pmcid: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    id: String,
     title: String,
     first_publication_date: String,
     author_string: Option<String>,
     abstract_text: Option<String>,
+    #[serde(default)]
     is_open_access: String,
-    #[serde(rename = "hasPDF")]
+    #[serde(default, rename = "hasPDF")]
     has_pdf: String,
     #[serde(skip)]
     scope: Option<String>,
@@ -142,15 +171,20 @@ impl Article {
         let Ok(mut article) = serde_json::from_value::<Self>(value) else {
             return Work::default();
         };
-        if article.is_open_access != "Y"
-            || article.has_pdf != "Y"
-            || article.title.trim().is_empty()
-            || !valid_pmcid(&article.pmcid)
-        {
+        if article.pmcid.is_empty() && article.source == "MED" {
+            article.pmcid = format!("MED{}", article.id);
+        } else if !valid_pmcid(&article.pmcid) {
+            return Work::default();
+        }
+        if article.title.trim().is_empty() || PaperId::record(&article.pmcid).is_none() {
             return Work::default();
         }
         article.scope = scope.map(str::to_owned);
         Work::from_article(article)
+    }
+
+    pub(super) fn offers_pdf(&self) -> bool {
+        self.is_open_access == "Y" && self.has_pdf == "Y" && valid_pmcid(&self.pmcid)
     }
 
     pub(super) fn key(&self) -> &str {
@@ -161,7 +195,7 @@ impl Article {
         &self.first_publication_date
     }
 
-    pub(super) fn paper(&self, id: PaperId, url: Url, date: Option<Date>) -> Paper {
+    pub(super) fn paper(&self, id: PaperId, url: String, date: Option<Date>) -> Paper {
         Paper {
             id,
             title: works::clean(&self.title),
@@ -173,7 +207,7 @@ impl Article {
                 .collect(),
             summary: works::clean(self.abstract_text.as_deref().unwrap_or_default()),
             categories: self.scope.iter().cloned().collect(),
-            pdf_url: url.into(),
+            pdf_url: url,
             published_at: date.map(|date| date.midnight().assume_utc()),
             publication: None,
         }
@@ -603,6 +637,30 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn broad_search_accepts_med_records_without_a_pmc_copy() {
+        let work = Article::parse(
+            json!({
+                "source": "MED",
+                "id": "1234",
+                "title": "Neuroscience",
+                "firstPublicationDate": "2026-01-01"
+            }),
+            None,
+        );
+        assert!(!work.article.as_ref().unwrap().offers_pdf());
+        assert_eq!(
+            work.metadata().unwrap().id,
+            PaperId::record("MED1234").unwrap()
+        );
+
+        let mut query = Query::new(Route::EuropePmc(None), "brain").unwrap();
+        query.include_without_pdf = true;
+        let request = url(&query).unwrap();
+        assert!(!request.as_str().contains("HAS_PDF"));
+        assert!(!request.as_str().contains("OPEN_ACCESS"));
+    }
+
+    #[test]
     fn scoped_search_preserves_dates_filters_and_native_keys() {
         let day = Date::from_ordinal_date(2026, 7).unwrap();
         for (id, key, phrase) in [
@@ -754,7 +812,7 @@ mod tests {
             super::super::Quota::default(),
         );
         let day = Date::from_ordinal_date(2026, 7).unwrap();
-        let request = |offset| arrival_url("epmc:cardiology", day, day, offset);
+        let request = |offset| arrival_url("epmc:cardiology", day, day, offset, false);
         let mut base = Url::parse(SEARCH).unwrap();
         for (field, value) in request(0).query_pairs() {
             if !matches!(field.as_ref(), "scope" | "offset") {

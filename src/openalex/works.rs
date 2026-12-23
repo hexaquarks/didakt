@@ -30,7 +30,14 @@ pub(super) fn url(query: &Query) -> Option<Url> {
         .window
         .days()
         .map(|days| query.today - Duration::days(days - 1));
-    let mut url = page_url(filter, from, query.today, query.start, PAGE_SIZE);
+    let mut url = page_url(
+        filter,
+        from,
+        query.today,
+        query.start,
+        PAGE_SIZE,
+        query.include_without_pdf,
+    );
 
     if !query.terms.is_empty() {
         url.query_pairs_mut()
@@ -62,13 +69,16 @@ pub(super) fn page_url(
     through: Date,
     start: usize,
     page_size: usize,
+    include_without_pdf: bool,
 ) -> Url {
     let mut filters = vec![
         format!("language:{ENGLISH}"),
-        "has_pdf_url:true".to_owned(),
-        "has_content.pdf:true".to_owned(),
         format!("to_publication_date:{through}"),
     ];
+    if !include_without_pdf {
+        filters.insert(1, "has_pdf_url:true".to_owned());
+        filters.insert(2, "has_content.pdf:true".to_owned());
+    }
     if let Some(start) = from {
         filters.push(format!("from_publication_date:{start}"));
     }
@@ -204,7 +214,20 @@ impl Work {
         urls
     }
 
+    pub(super) fn metadata(&self) -> Option<Paper> {
+        if self.article.is_none()
+            && (self.language.as_deref() != Some(ENGLISH) || self.title.as_ref()?.trim().is_empty())
+        {
+            return None;
+        }
+        Some(self.details(PaperId::record(self.key()?)?, String::new()))
+    }
+
     pub(super) fn paper(&self, id: PaperId, url: Url) -> Paper {
+        self.details(id, url.into())
+    }
+
+    fn details(&self, id: PaperId, url: String) -> Paper {
         if let Some(article) = &self.article {
             return article.paper(id, url, self.publication_date());
         }
@@ -260,7 +283,7 @@ impl Work {
             summary: self.summary(),
             categories,
             published_at,
-            pdf_url: url.into(),
+            pdf_url: url,
         }
     }
 

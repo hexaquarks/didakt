@@ -36,6 +36,8 @@ struct Snapshot {
 
 #[derive(Serialize, Deserialize)]
 struct Favorite {
+    #[serde(default)]
+    include_without_pdf: bool,
     code: String,
     papers: Vec<Paper>,
 }
@@ -138,7 +140,9 @@ impl Discovery {
             self.result_cursor = entry.cursor;
             self.hits.get_mut().papers.scroll = ListScroll::at(entry.top);
         } else if let Some(code) = self.followed_subject()
-            && let Some(entry) = self.cache.favorites.iter().find(|entry| entry.code == code)
+            && let Some(entry) = self.cache.favorites.iter().find(|entry| {
+                entry.code == code && entry.include_without_pdf == self.include_without_pdf
+            })
         {
             // A restart always revalidates the saved first page, even when offline.
             self.paging = Paging::first(entry.papers.len(), false);
@@ -197,6 +201,7 @@ impl Discovery {
         self.cache.favorites.retain(|entry| entry.code != code);
         if !papers.is_empty() {
             self.cache.favorites.push_front(Favorite {
+                include_without_pdf: self.include_without_pdf,
                 code,
                 papers: papers.iter().take(MAX_RESULTS).cloned().collect(),
             });
@@ -244,6 +249,31 @@ mod tests {
             generation: request.generation,
             result: Ok(FeedResults::Papers(papers)),
         });
+    }
+
+    #[test]
+    fn switching_pdf_filter_keeps_raw_arxiv_offsets_and_separate_results() {
+        let feed = include_str!("../../../tests/fixtures/arxiv/papers.xml");
+        let without_link = feed
+            .lines()
+            .filter(|line| !line.contains("2501.01234v3") || !line.contains("/pdf/"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let records = parse_feed(&without_link).unwrap();
+        assert!(!records[0].id.has_pdf());
+        assert!(records[0].pdf_url.is_empty());
+
+        let mut browse = Discovery::default();
+        browse.open_recent_subject("stat.ML");
+        respond(&mut browse, 0, records.clone());
+        assert_eq!(browse.selected_paper().unwrap().id, records[1].id);
+
+        browse.filter_pdfs(true);
+        respond(&mut browse, 0, records.clone());
+        assert_eq!(browse.selected_paper().unwrap().id, records[0].id);
+
+        browse.filter_pdfs(false);
+        assert_eq!(browse.selected_paper().unwrap().id, records[1].id);
     }
 
     #[test]

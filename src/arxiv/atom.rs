@@ -141,7 +141,16 @@ fn parse_entry(entry: Node<'_, '_>) -> Result<Paper, FeedError> {
         .map(|author| required_text(author, "name"))
         .collect::<Result<_, _>>()?;
 
-    let pdf_url = pdf_url(entry, &id)?;
+    let (id, pdf_url) = match pdf_url(entry, &id)? {
+        Some(url) => (id, url),
+        None => {
+            let record = PaperId::ArxivRecord {
+                submission: id.work_id().to_owned(),
+                version: id.version().expect("parsed versioned submission"),
+            };
+            (record, String::new())
+        }
+    };
 
     Ok(Paper {
         id,
@@ -232,8 +241,8 @@ pub(super) fn categories(entry: Node<'_, '_>) -> Vec<String> {
     categories
 }
 
-fn pdf_url(entry: Node<'_, '_>, id: &PaperId) -> Result<String, FeedError> {
-    let href = entry
+fn pdf_url(entry: Node<'_, '_>, id: &PaperId) -> Result<Option<String>, FeedError> {
+    let Some(href) = entry
         .children()
         .filter(|node| node.has_tag_name((ATOM, "link")))
         .filter(|link| {
@@ -241,7 +250,9 @@ fn pdf_url(entry: Node<'_, '_>, id: &PaperId) -> Result<String, FeedError> {
                 || link.attribute("type") == Some("application/pdf")
         })
         .find_map(|link| link.attribute("href"))
-        .ok_or_else(|| FeedError::Invalid("missing PDF link".into()))?;
+    else {
+        return Ok(None);
+    };
 
     let url = Url::parse(href).map_err(|error| FeedError::Invalid(error.to_string()))?;
     let url = id.pin_arxiv_pdf_url(url);
@@ -250,5 +261,5 @@ fn pdf_url(entry: Node<'_, '_>, id: &PaperId) -> Result<String, FeedError> {
         return Err(FeedError::Invalid(format!("PDF link does not match {id}")));
     }
 
-    Ok(url.into())
+    Ok(Some(url.into()))
 }

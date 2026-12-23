@@ -255,7 +255,7 @@ impl Preview {
     }
 
     fn add_neighbors<'a>(&mut self, papers: impl Iterator<Item = &'a Paper>, bounds: Size) {
-        for paper in papers {
+        for paper in papers.filter(|paper| paper.id.has_pdf()) {
             if self
                 .requests
                 .iter()

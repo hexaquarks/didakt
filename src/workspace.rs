@@ -201,10 +201,12 @@ impl Workspace {
                 .sources
                 .allows(crate::discovery::Provider::EuropePmc),
         );
+        discovery.include_without_pdf = editor_settings.include_without_pdf;
         discovery.set_sources(editor_settings.browse_sources());
 
         let mut notebook = notebook::Notebook::in_profile(library_dir.clone());
         let mut inbox = inbox::session::Inbox::with_profile(&library_dir, cache.clone())?;
+        inbox.filter_pdfs(editor_settings.include_without_pdf);
         inbox.filter_providers(
             editor_settings.inbox_sources(),
             editor_settings.inbox_provider,
@@ -370,8 +372,19 @@ impl Workspace {
         reader.and(preview).and(thumbnails)
     }
 
+    fn show_record(&mut self, paper: &Paper) -> bool {
+        if paper.id.has_pdf() {
+            return false;
+        }
+        self.paper_information = Some(paper_information::Dialog::new(paper));
+        true
+    }
+
     /// Open a paper in the reading workspace.
     pub fn open(&mut self, paper: Paper) {
+        if self.show_record(&paper) {
+            return;
+        }
         if !self.prepare_paper_change() {
             return;
         }
@@ -386,6 +399,10 @@ impl Workspace {
     }
 
     fn start_reader_instance(&mut self, mut reader: reader::Reader, origin: ReaderOrigin) {
+        if self.show_record(&reader.paper) {
+            return;
+        }
+
         self.project_ui.clear_feedback();
         self.page_visit = None;
         self.park_reader();
@@ -983,6 +1000,10 @@ impl Workspace {
     }
 
     fn open_selected_paper_notes(&mut self) {
+        if let Some(paper) = self.paper_row_note().filter(|paper| !paper.id.has_pdf()) {
+            self.edit_paper_note(paper.clone());
+            return;
+        }
         self.handle_content_key(KeyCode::Enter);
         if let Some(reader) = &mut self.reader {
             self.notes.visible = true;

@@ -32,6 +32,20 @@ pub(in crate::workspace) const HEIGHT: u16 = 5;
 
 const RETAINED_THUMBNAILS: NonZeroUsize = NonZeroUsize::new(32).unwrap();
 
+pub(in crate::workspace) fn draw_missing_pdf(frame: &mut Frame, area: Rect, rows: Range<u16>) {
+    let icon = ["+---+", "|\\ /|", "| X |", "|/ \\|", "+---+"];
+    let top = area.height.saturating_sub(icon.len() as u16) / 2;
+    for row in rows.clone() {
+        let Some(index) = row.checked_sub(top) else {
+            continue;
+        };
+        if let Some(line) = icon.get(usize::from(index)) {
+            let bounds = Rect::new(area.x, area.y + row - rows.start, area.width, 1);
+            frame.render_widget(Line::styled(*line, theme::muted()).centered(), bounds);
+        }
+    }
+}
+
 pub(in crate::workspace) fn draw_thumbnail(
     frame: &mut Frame,
     area: Rect,
@@ -44,6 +58,10 @@ pub(in crate::workspace) fn draw_thumbnail(
         height: HEIGHT,
         ..area
     };
+    if !paper.id.has_pdf() {
+        draw_missing_pdf(frame, bounds, rows);
+        return;
+    }
     let status = thumbnails.draw(frame, bounds, rows.clone(), paper);
     let center = HEIGHT / 2;
     if !rows.contains(&center) {

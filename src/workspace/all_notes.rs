@@ -297,9 +297,7 @@ impl Workspace {
             Destination::ProjectPapers(_) => self.selected_project_paper(),
             _ => None,
         }?;
-        self.dashboard
-            .note_summaries
-            .contains_key(&paper.id)
+        (!paper.id.has_pdf() || self.dashboard.note_summaries.contains_key(&paper.id))
             .then_some(paper)
     }
 

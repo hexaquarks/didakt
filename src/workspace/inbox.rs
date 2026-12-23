@@ -22,6 +22,8 @@ use crate::{
 pub struct InboxState {
     // Only the UI projects the store. The worker always edits the complete profile.
     #[serde(skip)]
+    include_without_pdf: bool,
+    #[serde(skip)]
     sources: crate::discovery::Sources,
     #[serde(skip)]
     paused: BTreeMap<String, Follow>,
@@ -51,6 +53,8 @@ pub enum EventId {
 
 #[derive(Deserialize, Serialize)]
 struct Follow {
+    #[serde(default)]
+    include_without_pdf: bool,
     id: Uuid,
     followed_at: OffsetDateTime,
     checkpoint: Option<OffsetDateTime>,
@@ -103,6 +107,13 @@ impl InboxEvent {
     }
 
     fn merge_metadata(&mut self, paper: Paper, complete: bool) {
+        if !self.paper.id.has_pdf()
+            && paper.id.has_pdf()
+            && self.paper.id.version() == paper.id.version()
+        {
+            self.paper = paper;
+            return;
+        }
         if self.paper.id != paper.id {
             return;
         }
@@ -143,6 +154,7 @@ impl InboxState {
         self.follows
             .entry(subject.to_owned())
             .or_insert_with(|| Follow {
+                include_without_pdf: false,
                 id: Uuid::new_v4(),
                 followed_at,
                 checkpoint: None,
@@ -227,9 +239,10 @@ impl InboxState {
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
         use crate::paper::PaperId;
         let viewed = match event.paper.id {
-            PaperId::EuropePmc { .. } => self.viewed_europe_pmc,
+            PaperId::Record { ref record_id } if record_id.starts_with('W') => self.viewed_openalex,
+            PaperId::Record { .. } | PaperId::EuropePmc { .. } => self.viewed_europe_pmc,
             PaperId::OpenAlex { .. } => self.viewed_openalex,
-            PaperId::Arxiv { .. } => self.viewed_arxiv,
+            PaperId::ArxivRecord { .. } | PaperId::Arxiv { .. } => self.viewed_arxiv,
         };
         self.visible_at(event, today)
             && viewed

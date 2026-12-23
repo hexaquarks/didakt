@@ -179,7 +179,10 @@ impl Workspace {
         true
     }
 
-    fn open_inbox_paper(&mut self, paper: Paper) {
+    pub(in crate::workspace) fn open_inbox_paper(&mut self, paper: Paper) {
+        if self.show_record(&paper) {
+            return;
+        }
         if !self.prepare_paper_change() {
             return;
         }

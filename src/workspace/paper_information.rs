@@ -51,6 +51,21 @@ impl Dialog {
         }
 
         let (source, date_label) = match &paper.id {
+            PaperId::ArxivRecord { .. } => {
+                dialog.push("No readable PDF", theme::muted());
+                (format!("https://arxiv.org/abs/{}", paper.id), "Submitted")
+            }
+            PaperId::Record { record_id } => {
+                dialog.push("No readable PDF", theme::muted());
+                let url = if record_id.starts_with('W') {
+                    format!("https://openalex.org/{record_id}")
+                } else if let Some(id) = record_id.strip_prefix("MED") {
+                    format!("https://europepmc.org/article/MED/{id}")
+                } else {
+                    format!("https://europepmc.org/article/PMC/{record_id}")
+                };
+                (url, "Published")
+            }
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
             PaperId::EuropePmc { pmcid, .. } => (format!("Europe PMC {pmcid}"), "Published"),
             PaperId::OpenAlex { openalex_id, .. } => {
