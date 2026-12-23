@@ -1364,7 +1364,7 @@ fn keybindings_show_chat_level_and_transcript_controls() {
 }
 
 #[test]
-fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
+fn paper_heading_centers_wrapped_lines_and_puts_history_first_in_the_toolbar() {
     let profile = tempfile::tempdir().unwrap();
     let title = "Ocean tides at a station";
     let mut workspace = offline_workspace_with_title(profile.path(), title);
@@ -1394,7 +1394,9 @@ fn paper_heading_centers_wrapped_lines_and_keeps_controls_on_one_row() {
     }
 
     assert!(paper_row(3).trim().is_empty());
+
     let controls = paper_row(4);
+    assert!(controls.trim_start().starts_with("󱞳  󱞷"), "{controls}");
     for expected in ["1/2", "%", "→"] {
         assert!(controls.contains(expected), "{controls}");
     }

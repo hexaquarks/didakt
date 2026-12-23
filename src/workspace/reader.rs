@@ -27,6 +27,7 @@ use super::library::{Dashboard, SAVED_STATUS};
 use super::pdf_loading::{PdfLoading, Surface};
 use super::view::draw_empty_state;
 
+mod history;
 mod pages;
 mod search;
 mod toolbar;
@@ -75,6 +76,7 @@ pub(super) struct ReaderPresentation {
 }
 
 pub(super) struct Reader {
+    history: history::History,
     pub(super) search: RefCell<Option<crate::pdf::search::Search>>,
     pub(super) search_field: Option<search::SearchField>,
     pub paper: Paper,
@@ -111,6 +113,7 @@ impl Reader {
     pub(super) fn new(paper: Paper) -> Self {
         Self {
             paper,
+            history: history::History::default(),
             search: RefCell::default(),
             search_field: None,
             pages: RefCell::default(),
@@ -141,6 +144,7 @@ impl Reader {
     }
 
     pub(super) fn begin_retry(&mut self) {
+        self.history = history::History::default();
         self.search_field = None;
         self.search.replace(None);
         self.state = LoadState::Loading { downloading: false };
@@ -157,6 +161,7 @@ impl Reader {
     }
 
     pub(super) fn finish_open(&mut self, result: io::Result<PdfDocument>, resume: ReadingPosition) {
+        self.history = history::History::default();
         self.search_field = None;
         self.search.replace(None);
         let result = match &self.purpose {
@@ -207,8 +212,8 @@ impl Reader {
             return Some(Action::Retry);
         }
 
-        if matches!(key, KeyCode::Char('[' | ']')) {
-            self.manual_move();
+        if matches!(key, KeyCode::Char('[' | ']' | '+' | '=' | '-' | '0' | 'w')) {
+            self.manual_move(self.position);
         }
 
         let document = self.document()?;
@@ -216,6 +221,8 @@ impl Reader {
         let page_count = document.page_count();
 
         match key {
+            KeyCode::Char('b') => self.traverse(history::Jump::Back, graphics),
+            KeyCode::Char('f') => self.traverse(history::Jump::Forward, graphics),
             KeyCode::Char('+' | '=' | '-') => {
                 self.position = graphics.zoom(document, previous, key != KeyCode::Char('-'));
             }
@@ -232,21 +239,22 @@ impl Reader {
             KeyCode::Char('s') => return Some(Action::ToggleBookmark),
             KeyCode::Char('r') => return Some(Action::RetryGraphics),
             KeyCode::Left | KeyCode::PageUp | KeyCode::Char('h') if previous.page > 1 => {
-                self.turn_to_page(previous.page - 1, graphics);
+                self.history.finish();
+                self.set_page(previous.page - 1, graphics);
             }
             KeyCode::Right | KeyCode::PageDown | KeyCode::Char('l')
                 if previous.page < page_count =>
             {
-                self.turn_to_page(previous.page + 1, graphics);
+                self.history.finish();
+                self.set_page(previous.page + 1, graphics);
             }
             KeyCode::Down | KeyCode::Up | KeyCode::Char('j' | 'k') => {
-                self.manual_move();
                 let rows = if matches!(key, KeyCode::Down | KeyCode::Char('j')) {
                     1
                 } else {
                     -1
                 };
-                self.position = graphics.scroll(previous, rows);
+                self.manual_move(graphics.scroll(previous, rows));
             }
             _ => {}
         }
@@ -254,8 +262,8 @@ impl Reader {
         None
     }
 
-    pub(super) fn turn_to_page(&mut self, page: usize, graphics: &mut PageGraphics) {
-        self.manual_move();
+    fn set_page(&mut self, page: usize, graphics: &mut PageGraphics) {
+        self.release_search();
         graphics.stop_following_selection();
         graphics.reset_pan();
         self.position = ReadingPosition {
@@ -277,8 +285,8 @@ impl Reader {
             return false;
         };
 
+        self.manual_move(position);
         graphics.stop_following_selection();
-        self.position = position;
         true
     }
 
@@ -432,6 +440,7 @@ impl Reader {
         };
 
         self.draw_toolbar(frame, controls, graphics, presentation.pages_visible);
+
         if self.document().is_none() && matches!(self.purpose, ReaderPurpose::Pinned(_)) {
             let back = theme::keycap_action("Esc", "Back", theme::text());
             let rect = Rect {

@@ -7,8 +7,8 @@ use ratatui::{
 };
 use ratatui_textarea::{CursorMove, TextArea};
 
-use super::Reader;
-use crate::{page_graphics::PageGraphics, pdf::search::Search, theme};
+use super::{Reader, history::Jump};
+use crate::{library::ReadingPosition, page_graphics::PageGraphics, pdf::search::Search, theme};
 
 pub(in crate::workspace) struct SearchField {
     editor: TextArea<'static>,
@@ -67,7 +67,8 @@ impl Reader {
         }
     }
 
-    fn submit_search(&mut self, graphics: &PageGraphics) {
+    fn submit_search(&mut self, graphics: &mut PageGraphics) {
+        self.history.finish();
         self.search_field = None;
         let start = graphics.displayed_position().unwrap_or(self.position);
         self.position = start;
@@ -77,6 +78,8 @@ impl Reader {
             if preview.query.is_empty() {
                 *search = None;
             } else {
+                self.history.begin(Jump::Find, graphics);
+                graphics.stop_following_selection();
                 preview.submit(start);
             }
         }
@@ -121,6 +124,7 @@ impl Reader {
                 return self.open_search_field(graphics);
             }
             (KeyCode::Esc, KeyModifiers::NONE) if search.is_some() => {
+                self.history.clear_find();
                 *search = None;
                 self.toolbar_focus.set(None);
             }
@@ -128,15 +132,30 @@ impl Reader {
                 let Some(search) = search else {
                     return false;
                 };
-                graphics.stop_following_selection();
                 search.navigate(c == 'n' && key.modifiers.is_empty());
+                if search.has_request() {
+                    graphics.stop_following_selection();
+                    self.history.begin(Jump::Find, graphics);
+                }
             }
             _ => return false,
         }
         true
     }
 
-    pub(in crate::workspace) fn manual_move(&mut self) {
+    pub(in crate::workspace) fn manual_move(&mut self, position: ReadingPosition) {
+        // Adjusting the requested page still allows a pending link or retry to land.
+        if position.page == self.position.page {
+            self.history.clear_find();
+        } else {
+            self.history.finish();
+        }
+
+        self.release_search();
+        self.position = position;
+    }
+
+    pub(super) fn release_search(&mut self) {
         if let Some(search) = self.search.get_mut() {
             search.manual_move();
         }

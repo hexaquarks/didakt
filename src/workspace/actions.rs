@@ -471,7 +471,7 @@ impl Workspace {
             return;
         }
 
-        reader.turn_to_page(page.get(), self.graphics.get_mut());
+        reader.jump_to_page(page.get(), self.graphics.get_mut());
 
         // Single-pane layouts need to reveal the PDF. Keep typing focus in split layouts.
         if self.workspace_layout(self.screen.get()).paper.is_empty() {

@@ -1598,7 +1598,7 @@ impl Workspace {
                     return;
                 };
 
-                reader.pages.get_mut().focused = false;
+                reader.leave_pages();
                 reader.toolbar_focus.set(None);
                 match reader.toolbar_key(point) {
                     Some(key) => self.activate_reader_control(key),
