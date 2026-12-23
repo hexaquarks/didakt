@@ -236,11 +236,6 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
         return;
     }
 
-    if !paper.id.has_pdf() {
-        crate::workspace::library::thumbnails::draw_missing_pdf(frame, image, 0..image.height);
-        return;
-    }
-
     let label = match preview.draw(frame, image, paper, dimmed) {
         Status::Ready => return,
         Status::Loading => {
@@ -248,6 +243,11 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
                 return;
             }
             "Loading preview…"
+        }
+        Status::Unavailable if !paper.id.has_pdf() => {
+            let middle = Rect::new(image.x, image.y + image.height / 2, image.width, 1);
+            frame.render_widget(Line::styled("No PDF", theme::muted()).centered(), middle);
+            return;
         }
         Status::Unavailable if bounds.width <= COMPACT_THUMBNAIL_WIDTH => "No preview",
         Status::Unavailable => "PDF preview unavailable",

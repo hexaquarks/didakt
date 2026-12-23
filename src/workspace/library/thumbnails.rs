@@ -32,19 +32,7 @@ pub(in crate::workspace) const HEIGHT: u16 = 5;
 
 const RETAINED_THUMBNAILS: NonZeroUsize = NonZeroUsize::new(32).unwrap();
 
-pub(in crate::workspace) fn draw_missing_pdf(frame: &mut Frame, area: Rect, rows: Range<u16>) {
-    let icon = ["+---+", "|\\ /|", "| X |", "|/ \\|", "+---+"];
-    let top = area.height.saturating_sub(icon.len() as u16) / 2;
-    for row in rows.clone() {
-        let Some(index) = row.checked_sub(top) else {
-            continue;
-        };
-        if let Some(line) = icon.get(usize::from(index)) {
-            let bounds = Rect::new(area.x, area.y + row - rows.start, area.width, 1);
-            frame.render_widget(Line::styled(*line, theme::muted()).centered(), bounds);
-        }
-    }
-}
+const SAVED_ICON_ROWS: u16 = 3;
 
 pub(in crate::workspace) fn draw_thumbnail(
     frame: &mut Frame,
@@ -59,9 +47,20 @@ pub(in crate::workspace) fn draw_thumbnail(
         ..area
     };
     if !paper.id.has_pdf() {
-        draw_missing_pdf(frame, bounds, rows);
+        if thumbnails.missing_pdf.is_none() {
+            thumbnails.missing_pdf = thumbnails.renderer.missing_pdf_icon(SAVED_ICON_ROWS);
+        }
+
+        // Text-only terminals already have the No PDF label beside this cover.
+        if let Some(icon) = thumbnails.missing_pdf.as_mut()
+            && icon.fits(bounds.as_size())
+            && let Some(upload) = icon.draw_rows(frame, bounds, rows, thumbnails.dimmed)
+        {
+            thumbnails.uploads.push(upload);
+        }
         return;
     }
+
     let status = thumbnails.draw(frame, bounds, rows.clone(), paper);
     let center = HEIGHT / 2;
     if !rows.contains(&center) {
@@ -123,6 +122,7 @@ enum Status {
 pub(in crate::workspace) struct Thumbnails {
     pdfs: Option<PdfCache>,
     renderer: ThumbnailRenderer,
+    missing_pdf: Option<Thumbnail>,
     visible: Vec<Key>,
     cache: LruCache<Key, Thumbnail>,
     unavailable: HashMap<PaperId, Cover>,
@@ -138,6 +138,7 @@ impl Default for Thumbnails {
         Self {
             pdfs: None,
             renderer: ThumbnailRenderer::default(),
+            missing_pdf: None,
             visible: Vec::new(),
             cache: LruCache::new(RETAINED_THUMBNAILS),
             unavailable: HashMap::new(),
@@ -159,6 +160,7 @@ impl Thumbnails {
     }
 
     pub(in crate::workspace) fn set_renderer(&mut self, renderer: ThumbnailRenderer) {
+        self.missing_pdf = None;
         self.renderer = renderer;
     }
 
@@ -378,6 +380,10 @@ impl Thumbnails {
 
     pub(in crate::workspace) fn shutdown(&mut self, writer: &mut impl io::Write) -> io::Result<()> {
         self.active = None;
+        if let Some(icon) = self.missing_pdf.take() {
+            self.retired.extend(icon.uploaded_ids());
+        }
+
         self.retired.extend(
             self.cache
                 .iter()

@@ -25,6 +25,7 @@ use crate::{
 
 use super::view::{COMPACT_THUMBNAIL_BOUNDS, DETAILS_THUMBNAIL_BOUNDS};
 
+const PREVIEW_ICON_ROWS: u16 = 5;
 const LOOKAHEAD: usize = 2;
 const LOOKBEHIND: usize = 1;
 const SPECULATIVE_JOBS: usize = 2;
@@ -90,6 +91,7 @@ pub(in crate::workspace) enum Status {
 pub(in crate::workspace) struct Preview {
     pdfs: Option<PdfCache>,
     renderer: ThumbnailRenderer,
+    missing_pdf: Option<Thumbnail>,
     selected: Option<Selection>,
     requests: Vec<Request>,
     position: Option<Position>,
@@ -109,6 +111,7 @@ impl Default for Preview {
         Self {
             pdfs: None,
             renderer: ThumbnailRenderer::default(),
+            missing_pdf: None,
             selected: None,
             requests: Vec::new(),
             position: None,
@@ -134,6 +137,7 @@ impl Preview {
     }
 
     pub(in crate::workspace) fn set_renderer(&mut self, renderer: ThumbnailRenderer) {
+        self.missing_pdf = None;
         self.renderer = renderer;
     }
 
@@ -149,6 +153,26 @@ impl Preview {
         paper: &Paper,
         dimmed: bool,
     ) -> Status {
+        if !paper.id.has_pdf() {
+            if self.missing_pdf.is_none() {
+                self.missing_pdf = self.renderer.missing_pdf_icon(PREVIEW_ICON_ROWS);
+            }
+
+            let Some(icon) = self
+                .missing_pdf
+                .as_mut()
+                .filter(|icon| icon.fits(bounds.as_size()))
+            else {
+                return Status::Unavailable;
+            };
+
+            if let Some(upload) = icon.draw_rows(frame, bounds, 0..bounds.height, dimmed) {
+                self.uploads.push(upload);
+            }
+
+            return Status::Ready;
+        }
+
         if self.pdfs.is_none() {
             return Status::Unavailable;
         }
@@ -476,6 +500,10 @@ impl Preview {
             job.wait();
         }
         self.jobs.clear();
+
+        if let Some(icon) = self.missing_pdf.take() {
+            self.retired.extend(icon.uploaded_ids());
+        }
 
         self.retired.extend(
             self.cached

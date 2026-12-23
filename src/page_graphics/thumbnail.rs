@@ -8,7 +8,7 @@ use std::{
     time::SystemTime,
 };
 
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits, Pixel};
 use tempfile::NamedTempFile;
 
 use ratatui::{
@@ -73,6 +73,35 @@ impl ThumbnailRenderer {
             }
             _ => Self(GraphicsBackend::Halfblocks(backend.cell())),
         }
+    }
+
+    // The icon needs transparency over both normal and selected rows. PDF fitting
+    // pads partial cells with white, so prepare the square artwork directly.
+    pub(crate) fn missing_pdf_icon(&self, rows: u16) -> Option<Thumbnail> {
+        let GraphicsBackend::Kitty(terminal) = &self.0 else {
+            return None;
+        };
+
+        let cell = terminal.cell;
+        let edge = u32::from(rows) * u32::from(cell.height);
+        let columns = edge.div_ceil(u32::from(cell.width));
+        let size = Size::new(columns.try_into().ok()?, rows);
+
+        let icon = image::load_from_memory(include_bytes!("file-off.png")).ok()?;
+        let pixels = edge.min(icon.width());
+        let image = icon.resize(pixels, pixels, image::imageops::FilterType::Triangle);
+
+        let mut dimmed = image.to_rgba8();
+        for pixel in dimmed.pixels_mut() {
+            pixel.apply_without_alpha(|channel| channel / crate::theme::BACKDROP_CHANNEL_DIVISOR);
+        }
+
+        Some(Thumbnail {
+            page: terminal.prepare_page(image, size).ok()?,
+            backdrop: Some(terminal.prepare_page(dimmed.into(), size).ok()?),
+            size,
+            rows_per_column: f64::from(cell.width) / f64::from(cell.height),
+        })
     }
 
     pub(crate) fn render_sizes(
@@ -260,6 +289,10 @@ pub(crate) struct Thumbnail {
 }
 
 impl Thumbnail {
+    pub(crate) fn fits(&self, bounds: Size) -> bool {
+        self.size.width <= bounds.width && self.size.height <= bounds.height
+    }
+
     pub(crate) fn matches_bounds(&self, bounds: Size) -> bool {
         fitted_size(bounds, self.rows_per_column) == self.size
     }
