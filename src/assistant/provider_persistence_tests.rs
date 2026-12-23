@@ -824,7 +824,7 @@ fn linked_preferences_do_not_grant_another_library_private_key_access() {
     for command in ["/model", "/logout"] {
         let mut reopened = other.app(&endpoint);
         submit(&mut reopened, command, None);
-        wait_screen(&mut reopened, "ownership");
+        wait_screen(&mut reopened, "assistant folder is a symlink");
         assert_no_extra_connection(&remaining);
         assert!(fs::read(&original.profile).unwrap() == saved);
         assert!(record.exists());

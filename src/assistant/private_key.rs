@@ -26,6 +26,10 @@ pub(super) struct PrivateKey {
 fn private_preferences(path: &Path) -> Result<&Path, AssistantError> {
     let directory = path.parent().ok_or(PrivateKeyFile)?;
     let metadata = directory.symlink_metadata().map_err(|_| PrivateKeyFile)?;
+    if metadata.is_symlink() {
+        return Err(AssistantError::LinkedPreferences);
+    }
+
     if !metadata.is_dir() {
         return Err(PrivateKeyFile);
     }

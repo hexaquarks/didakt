@@ -125,6 +125,7 @@ pub enum AssistantError {
     ProviderPreferences,
     ProviderPreferencesBusy,
     ProviderPreferencesChanged,
+    LinkedPreferences,
     InterruptedKeyUpdate,
     MissingApiKey,
     ProviderCredentials,
@@ -180,6 +181,8 @@ impl fmt::Display for AssistantError {
             Self::ProviderPreferencesChanged => formatter.write_str(
                 "Provider preferences changed in another window. Use /login to reconnect.",
             ),
+            Self::LinkedPreferences => formatter
+                .write_str("This library's assistant folder is a symlink. Use a separate folder."),
             Self::InterruptedKeyUpdate => formatter
                 .write_str("A saved API key update was interrupted. Use /login to reconnect."),
             Self::MissingApiKey => formatter.write_str("No API key found. Use /login to sign in."),
