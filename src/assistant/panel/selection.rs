@@ -770,10 +770,12 @@ mod tests {
         let mut assistant = Assistant::default();
         let mut terminal = Terminal::new(TestBackend::new(32, 3)).unwrap();
         let conversation = Conversation::default();
-        conversation.manual_scroll.set(true);
 
-        for offset in [0, 3] {
-            conversation.scroll.set(offset);
+        for offset in [None, Some(0), Some(3)] {
+            if let Some(offset) = offset {
+                conversation.transcript.borrow_mut().scroll_to(offset);
+            }
+
             terminal
                 .draw(|frame| {
                     let visible = draw_transcript(
@@ -789,7 +791,7 @@ mod tests {
                 })
                 .unwrap();
 
-            if offset == 0 {
+            if offset == Some(0) {
                 let (start, end) = endpoints(&assistant);
                 assistant.press_chat_text(start);
                 assistant.drag_chat_text(DRAG, end, true);

@@ -1580,6 +1580,13 @@ impl Workspace {
     }
 
     fn handle_pane_click(&mut self, focus: Focus, area: Rect, point: Position) {
+        if focus == Focus::Assistant
+            && !self.notes.visible
+            && self.assistant.click_back_to_bottom(point)
+        {
+            return;
+        }
+
         self.focus_pane(focus);
 
         match focus {

@@ -17,6 +17,10 @@ impl Assistant {
         }
 
         let conversation = self.conversations.entry(id.clone()).or_default();
+        if conversation.turns.is_empty() && !self.pending.contains_key(id) {
+            conversation.transcript.get_mut().open_saved_history();
+        }
+
         let shared_prefix = conversation
             .turns
             .iter()

@@ -420,7 +420,7 @@ fn a_pending_delta_renders_before_completion_and_disappears_on_switch() {
 }
 
 #[test]
-fn long_questions_show_the_start_of_the_stream_and_the_completed_answer() {
+fn long_questions_follow_the_tail_of_streaming_and_completed_answers() {
     use ratatui::{Terminal, backend::TestBackend, style::Color};
 
     for (width, height) in [(56, 15), (46, 28)] {
@@ -461,7 +461,7 @@ fn long_questions_show_the_start_of_the_stream_and_the_completed_answer() {
         };
         assert!(draw(&assistant).contains("Waiting"));
 
-        let answer = format!("Ten photons.\n\n{}", "Detail.\n\n".repeat(30));
+        let answer = format!("{}Ten photons.", "Detail.\n\n".repeat(30));
         let raw = serde_json::json!({
             "passages": [{"text": &answer, "pages": [1]}],
             "evidence_limit": ""
@@ -476,7 +476,7 @@ fn long_questions_show_the_start_of_the_stream_and_the_completed_answer() {
 
         for screen in [complete, streaming] {
             assert!(screen.contains("Ten photons."), "{screen}");
-            assert!(screen.contains("What did they detect?"), "{screen}");
+            assert!(!screen.contains("What did they detect?"), "{screen}");
         }
     }
 }
@@ -514,17 +514,34 @@ fn finalizing_a_stream_preserves_the_readers_scroll_position() {
     };
     draw(&assistant);
 
+    let bottom = assistant.conversation().unwrap().transcript.borrow().bottom;
     for _ in 0..3 {
-        key(&mut assistant, paper, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
     }
-    let offset = assistant.conversation().unwrap().scroll.get();
-    assert_eq!(offset, 3);
+    let offset = assistant.conversation().unwrap().transcript.borrow().offset;
+    assert_eq!(offset, bottom - 3);
 
     held.reply.send(Ok(supported(&answer, 1))).unwrap();
     finish(&mut assistant);
     draw(&assistant);
 
-    assert_eq!(assistant.conversation().unwrap().scroll.get(), offset);
+    let transcript = assistant.conversation().unwrap().transcript.borrow();
+    assert_eq!(transcript.offset, offset);
+    assert!(!transcript.has_new_activity());
+    drop(transcript);
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('a'),
+        KeyModifiers::NONE,
+    );
+    key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
+    draw(&assistant);
+
+    let chat = assistant.conversation().unwrap();
+    assert_eq!(chat.draft, "a");
+    assert!(!chat.transcript.borrow().paused());
 }
 
 #[test]
@@ -972,29 +989,21 @@ fn transcript_leaves_one_unshaded_row_above_the_composer() {
             assert!(!screen.contains(hint), "{width}x{height}: {screen}");
         }
         assert!(
-            last_visible_line.contains("Reply row"),
+            last_visible_line.contains("[p. 1]"),
             "{width}x{height}: {last_visible_line}"
         );
 
-        key(&mut assistant, paper, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
         let scrolled = draw(&mut terminal, &assistant);
         assert_ne!(
             scrolled.lines().nth(last_transcript_row),
             Some(last_visible_line)
         );
-        key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
-        assert_eq!(draw(&mut terminal, &assistant), screen);
+        assert!(scrolled.contains("↓ Back to bottom"));
+        assert!(!scrolled.contains("New activity"));
 
-        let last_offset = assistant.conversation().unwrap().scroll_limit.get();
-        assistant.set_chat_scroll(last_offset);
-        let scrolled = draw(&mut terminal, &assistant);
-        assert!(
-            scrolled
-                .lines()
-                .nth(last_transcript_row)
-                .unwrap()
-                .contains("[p. 1]")
-        );
+        key(&mut assistant, paper, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(draw(&mut terminal, &assistant), screen);
 
         let buffer = terminal.backend().buffer();
         let citation_row = gap_row - 1;
@@ -1490,4 +1499,174 @@ fn pdf_quote_close_removes_only_the_clicked_passage() {
     assert!(chat.remove_quote_at(close));
     assert_eq!(chat.draft, "Start\nEnd");
     assert_eq!(chat.caret, chat.draft.len());
+}
+
+#[test]
+fn reply_following_survives_reflow_tab_switches_and_repeated_returns() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["A telescope detected photons.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    submit_character(&mut assistant, paper, '?');
+    let held = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    let progress = held.progress.unwrap();
+
+    let draw = |assistant: &Assistant, width| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 15)).unwrap();
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+        terminal.backend().to_string()
+    };
+
+    progress
+        .push(r#"{"passages":[{"text":"Short reply"#)
+        .unwrap();
+    assert!(assistant.poll());
+    assert!(draw(&assistant, 60).contains("Short reply"));
+    key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
+    assert!(!draw(&assistant, 60).contains("Back to bottom"));
+
+    let samples = (1..=32)
+        .map(|index| format!("Sample {index} recorded ten photons."))
+        .collect::<Vec<_>>()
+        .join("\\n");
+    let quote = "quoted words ".repeat(180);
+    progress
+        .push(&format!("\\n\\n> {quote}\\n\\n{samples}"))
+        .unwrap();
+    assert!(assistant.poll());
+    assert!(draw(&assistant, 60).contains("Sample 32"));
+
+    for _ in 0..6 {
+        key(&mut assistant, paper, KeyCode::Up, KeyModifiers::NONE);
+    }
+    let paused = draw(&assistant, 60);
+    assert!(paused.contains("↓ Back to bottom"));
+    assert!(!paused.contains("New activity"));
+    let first = paused.lines().find(|line| line.contains("Sample")).unwrap();
+    let sample = first
+        .split_once("Sample ")
+        .unwrap()
+        .1
+        .split_once(' ')
+        .unwrap()
+        .0;
+    let marker = format!("Sample {sample} ");
+
+    progress.push(" ").unwrap();
+    assert!(assistant.poll());
+    assert!(!draw(&assistant, 60).contains("New activity"));
+
+    assistant.activate_tab(Some(&version(2)));
+    progress.push("\\nNext reading").unwrap();
+    assert!(assistant.poll());
+    assert!(!draw(&assistant, 60).contains("New activity"));
+
+    assistant.activate_tab(Some(&id));
+    let compact = draw(&assistant, 26);
+    assert!(compact.contains(&marker), "{compact}");
+    assert!(compact.contains("New activity"));
+    let wide = draw(&assistant, 60);
+    assert!(wide.contains(first));
+    assert!(!wide.contains("Next reading"));
+
+    key(&mut assistant, paper, KeyCode::End, KeyModifiers::NONE);
+    let returned = draw(&assistant, 60);
+    assert!(returned.contains("Next reading"));
+    assert!(!returned.contains("Back to bottom"));
+
+    assistant.scroll_chat(false);
+    assert!(!draw(&assistant, 60).contains("New activity"));
+    progress.push("\\nFinal reading").unwrap();
+    assert!(assistant.poll());
+    assert!(draw(&assistant, 60).contains("New activity"));
+
+    let button = assistant.conversation().unwrap().transcript.borrow().button;
+    assert!(assistant.click_back_to_bottom(button.as_position()));
+    assert!(draw(&assistant, 60).contains("Final reading"));
+
+    assistant.scroll_chat(false);
+    key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(!assistant.is_pending());
+    assert_eq!(assistant.conversation().unwrap().draft, "?");
+}
+
+#[test]
+fn discarded_previews_clear_unread_activity_without_moving_history() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    for cancel in [true, false] {
+        let (mut assistant, requests) = fake_assistant();
+        let id = version(1);
+        let pages = ["A telescope detected photons.".to_owned()];
+        let paper = evidence(&id, &pages, 1);
+        submit_character(&mut assistant, paper, '?');
+        let first = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+        let history = "A telescope detected photons.\n\n".repeat(30);
+        first.reply.send(Ok(supported(&history, 1))).unwrap();
+        finish(&mut assistant);
+
+        submit_character(&mut assistant, paper, '!');
+        let second = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+        let progress = second.progress.unwrap();
+        progress
+            .push(r#"{"passages":[{"text":"An incomplete answer"#)
+            .unwrap();
+        assert!(assistant.poll());
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 15)).unwrap();
+        let mut draw = |assistant: &Assistant| {
+            terminal
+                .draw(|frame| {
+                    assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+                })
+                .unwrap();
+            terminal.backend().to_string()
+        };
+        draw(&assistant);
+        for _ in 0..12 {
+            assistant.scroll_chat(false);
+        }
+        let offset = assistant.conversation().unwrap().transcript.borrow().offset;
+        assert!(!draw(&assistant).contains("New activity"));
+
+        progress.push(" with new details").unwrap();
+        assert!(assistant.poll());
+        assert!(draw(&assistant).contains("New activity"));
+
+        progress.clear();
+        assert!(assistant.poll());
+        let reset = draw(&assistant);
+        assert!(reset.contains("↓ Back to bottom"), "{reset}");
+        assert!(!reset.contains("New activity"), "{reset}");
+        assert_eq!(
+            assistant.conversation().unwrap().transcript.borrow().offset,
+            offset,
+        );
+
+        progress
+            .push(r#"{"passages":[{"text":"Another incomplete answer"#)
+            .unwrap();
+        assert!(assistant.poll());
+        assert!(draw(&assistant).contains("New activity"));
+
+        if cancel {
+            key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
+        } else {
+            second.reply.send(Err(AssistantError::Unavailable)).unwrap();
+            finish(&mut assistant);
+        }
+
+        let screen = draw(&assistant);
+        assert!(screen.contains("↓ Back to bottom"), "{screen}");
+        assert!(!screen.contains("New activity"), "{screen}");
+        let chat = assistant.conversation().unwrap();
+        assert_eq!(chat.transcript.borrow().offset, offset);
+        assert_eq!(chat.draft, "!");
+    }
 }
