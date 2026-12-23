@@ -839,8 +839,18 @@ struct AutoCall {
 
 impl AutoCall {
     fn confirms(&self, resolved: Option<&str>, answer: Option<&str>) -> bool {
+        // Without a concrete resolution, isAuto proves the route but the
+        // answering call and message must still agree on the producer.
         let Some(chosen) = resolved else {
-            return self.confirmed;
+            if !self.confirmed {
+                return false;
+            }
+
+            let concrete = answer.filter(|id| *id != AUTO).unwrap_or(&self.model);
+            return (self.model == AUTO || self.model == concrete)
+                && self.response_model.as_deref().is_none_or(|id| {
+                    id == AUTO || concrete == AUTO || matches_response_model(id, concrete)
+                });
         };
 
         if self
@@ -876,6 +886,7 @@ struct Reply<'a> {
     resolved_model: Option<String>,
     answer_model: Option<String>,
     call_errors: Vec<(Vec<CallId>, AssistantError)>,
+    transport_retries: Vec<(Vec<CallId>, AssistantError)>,
     streamed: String,
     answer: Option<Answer>,
 }
@@ -974,10 +985,13 @@ impl Reply<'_> {
             "model.call_finished" => {
                 // A retry can supersede a rejection in the same turn. Await the last outcome.
                 let dispatch: ModelCallFinishedData = event.typed_data().ok_or(InvalidReply)?;
-                if self.answer_turn.as_ref() == Some(&dispatch.turn_id)
-                    && !matches!(dispatch.outcome, ModelCallFinishedOutcome::Success)
-                {
-                    self.clear_attempt(progress);
+                if self.answer_turn.as_ref() == Some(&dispatch.turn_id) {
+                    if matches!(dispatch.outcome, ModelCallFinishedOutcome::Success) {
+                        // The logical dispatch succeeded after a failed physical attempt.
+                        self.transport_retries.clear();
+                    } else {
+                        self.clear_attempt(progress);
+                    }
                 }
                 self.outcomes.insert(dispatch.turn_id, dispatch.outcome);
             }
@@ -996,7 +1010,15 @@ impl Reply<'_> {
                     failure.service_request_id,
                     failure.provider_call_id,
                 );
-                self.call_errors.push((ids.collect(), error));
+                let retrying = matches!(
+                    failure.websocket_attempt_disposition.as_deref(),
+                    Some("stale_reconnect" | "lost_turn_retry" | "http_fallback")
+                );
+                if retrying {
+                    self.transport_retries.push((ids.collect(), error));
+                } else {
+                    self.call_errors.push((ids.collect(), error));
+                }
             }
             "assistant.idle" => {
                 let idle: AssistantIdleData = event.typed_data().ok_or(InvalidReply)?;
@@ -1029,9 +1051,14 @@ impl Reply<'_> {
                     return Err(InvalidReply);
                 }
 
-                if let Some((_, error)) = self.call_errors.iter().find(|(ids, _)| {
-                    call_relation(&self.answer_ids, ids) != CallRelation::Different
-                }) {
+                if let Some((_, error)) = self
+                    .call_errors
+                    .iter()
+                    .chain(&self.transport_retries)
+                    .find(|(ids, _)| {
+                        call_relation(&self.answer_ids, ids) != CallRelation::Different
+                    })
+                {
                     return Err(*error);
                 }
 
@@ -1190,6 +1217,7 @@ impl Reply<'_> {
         self.answer = None;
         self.answer_ids.clear();
         self.call_errors.clear();
+        self.transport_retries.clear();
         self.auto_calls.clear();
         self.resolved_model = None;
         self.answer_model = None;

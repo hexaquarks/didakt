@@ -1332,3 +1332,75 @@ fn cancelling_while_the_browser_launch_is_queued_skips_the_launcher() {
     let result = open_sign_in(prompt, || panic!("cancelled sign-in opened a browser"));
     assert_eq!(result, Err(AssistantError::CopilotLogin));
 }
+
+#[test]
+fn auto_checks_concrete_identities_even_without_a_resolution() {
+    let (progress, _) = AnswerProgress::channel();
+    let mut message = final_event(&answer_text());
+    message.data["apiCallId"] = json!("primary");
+
+    for (model, reported, valid) in [
+        (AUTO, "another-model", false),
+        ("another-model", MODEL, false),
+        (MODEL, "another-model", false),
+        (AUTO, AUTO, true),
+        (MODEL, &format!("{MODEL}-2026-01-15"), true),
+    ] {
+        let mut reply = Reply::default();
+        let usage = event(
+            "assistant.usage",
+            json!({
+                "apiCallId": "primary",
+                "model": model,
+                "isAuto": true,
+                "responseModel": reported
+            }),
+        );
+        reply.accept(usage, REQUEST, AUTO, &progress).unwrap();
+        reply
+            .accept(message.clone(), REQUEST, AUTO, &progress)
+            .unwrap();
+
+        let idle = event("session.idle", json!({}));
+        let result = reply.accept(idle, REQUEST, AUTO, &progress);
+        if valid {
+            assert!(result.unwrap().is_some());
+        } else {
+            assert_eq!(result.unwrap_err(), AssistantError::ProviderModel);
+        }
+    }
+}
+
+#[test]
+fn websocket_recovery_requires_a_successful_dispatch_for_the_answer() {
+    let (progress, _) = AnswerProgress::channel();
+    for (action, turn, recovered) in [
+        ("http_fallback", "answer", true),
+        ("stale_reconnect", "answer", true),
+        ("lost_turn_retry", "answer", true),
+        ("returned", "answer", false),
+        ("http_fallback", "background", false),
+    ] {
+        let mut reply = Reply::default();
+        let failure = event(
+            "model.call_failure",
+            json!({"source": "top_level", "websocketAttemptDisposition": action}),
+        );
+        for item in [
+            event("assistant.turn_start", json!({"turnId": "answer"})),
+            failure,
+            final_event(&answer_text()),
+            dispatch_outcome(turn, "success"),
+        ] {
+            reply.accept(item, REQUEST, MODEL, &progress).unwrap();
+        }
+
+        let idle = event("session.idle", json!({}));
+        let result = reply.accept(idle, REQUEST, MODEL, &progress);
+        if recovered {
+            assert!(result.unwrap().is_some());
+        } else {
+            assert_eq!(result.unwrap_err(), AssistantError::CopilotAccess);
+        }
+    }
+}
