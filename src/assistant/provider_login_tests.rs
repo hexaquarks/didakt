@@ -2171,14 +2171,15 @@ fn changed_login_during_generation_suppresses_the_old_count() {
     assert_eq!(assistant.usage.tokens, None);
 }
 
+const COPILOT_INDEX: usize = 5;
+
 #[test]
 fn copilot_discloses_paper_access_before_github_sign_in() {
     let directory = tempfile::tempdir().unwrap();
     let mut assistant = Assistant::with_profile(directory.path().join("provider.json"));
     submit(&mut assistant, "/login", None);
 
-    let copilot_index = 5;
-    for _ in 0..copilot_index {
+    for _ in 0..COPILOT_INDEX {
         press(&mut assistant, KeyCode::Down, None);
     }
     assert!(render_dialog(&assistant).contains("› GitHub Copilot"));
@@ -2238,4 +2239,72 @@ fn copilot_requires_a_verified_account_and_explicit_model_across_restarts() {
     let mut other_provider = saved;
     other_provider.provider = Provider::OpenAi;
     assert!(other_provider.stage(&path).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn copilot_device_login_retries_an_empty_catalog_and_routes_auto_after_restart() {
+    use std::env;
+    use std::path::Path;
+
+    const PEER: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/assistant/copilot.py"
+    );
+    const CHILD: &str = "DIDAKT_COPILOT_TEST_HOME";
+
+    // Keep the runtime override and synthetic home out of parallel provider tests.
+    let Some(home) = env::var_os(CHILD) else {
+        let directory = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new(env::current_exe().unwrap());
+        child
+            .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+            .env_clear()
+            .env(CHILD, directory.path())
+            .env("HOME", directory.path())
+            .env("COPILOT_CLI_PATH", PEER)
+            .env("GH_TOKEN", "must-not-reach-runtime");
+
+        if let Some(profile) = env::var_os("LLVM_PROFILE_FILE") {
+            child.env("LLVM_PROFILE_FILE", profile);
+        }
+
+        assert!(child.status().unwrap().success());
+        assert!(directory.path().join("provider.json").is_file());
+        return;
+    };
+
+    assert_eq!(env::var_os("HOME").unwrap(), home);
+    assert_eq!(env::var_os("COPILOT_CLI_PATH").unwrap(), PEER);
+    let path = Path::new(&home).join("provider.json");
+    let mut assistant = Assistant::with_profile(path.clone());
+    submit(&mut assistant, "/login", None);
+    for _ in 0..COPILOT_INDEX {
+        press(&mut assistant, KeyCode::Down, None);
+    }
+    assert!(render_dialog(&assistant).contains("› GitHub Copilot"));
+    press(&mut assistant, KeyCode::Enter, None);
+    press(&mut assistant, KeyCode::Down, None);
+    assert!(render_dialog(&assistant).contains("› Sign in with a device code"));
+    press(&mut assistant, KeyCode::Enter, None);
+
+    wait_screen(&mut assistant, "No models available yet");
+    assert!(!path.exists());
+    std::fs::write(Path::new(&home).join("offer-auto"), "").unwrap();
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_screen(&mut assistant, "› Auto");
+    assert!(!path.exists());
+    press(&mut assistant, KeyCode::Enter, None);
+    wait_screen(&mut assistant, "Connected to GitHub Copilot");
+    drop(assistant);
+
+    let profile = Profile::load(&path).unwrap();
+    assert_eq!(profile.copilot_account().unwrap(), "test-reader");
+    assert_eq!(profile.model, "auto");
+
+    let mut reopened = Assistant::with_profile(path);
+    submit(&mut reopened, "/model", None);
+    wait_screen(&mut reopened, "› Auto");
+    press(&mut reopened, KeyCode::Esc, None);
+    ask_about_paper(&mut reopened);
 }
