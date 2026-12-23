@@ -606,6 +606,53 @@ fn reconnect_after_interrupted_logout_retires_only_the_disconnected_key() {
     assert!(sandbox.keys().read_dir().unwrap().next().is_none());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn failed_private_key_removal_undoes_native_replacement() {
+    // An immutable file has valid ownership and mode but cannot be unlinked.
+    struct ImmutableKey(PathBuf);
+
+    impl Drop for ImmutableKey {
+        fn drop(&mut self) {
+            set_flags(&self.0, "nouchg");
+        }
+    }
+
+    fn set_flags(path: &Path, flags: &str) {
+        let status = std::process::Command::new("/usr/bin/chflags")
+            .arg(flags)
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![
+        catalog(Provider::DeepSeek),
+        catalog(Provider::DeepSeek),
+    ]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+
+    let original = fs::read(&sandbox.profile).unwrap();
+    let key = ImmutableKey(sandbox.key());
+    set_flags(&key.0, "uchg");
+
+    let store = Arc::new(MemoryStore::default());
+    store.set(Provider::DeepSeek, &"prior".into()).unwrap();
+    app.providers.backends.store = store.clone();
+    choose(&mut app, 4, "DeepSeek Flash", "replacement");
+    wait_screen(&mut app, "ownership");
+
+    assert!(fs::read(&sandbox.profile).unwrap() == original);
+    assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key");
+    let saved = store.get(Provider::DeepSeek).unwrap().unwrap();
+    assert!(saved.expose_secret() == "prior");
+    sandbox.assert_cleanup_finished();
+}
+
 #[test]
 fn native_reconnect_retires_a_missing_private_directory() {
     let sandbox = Sandbox::new();

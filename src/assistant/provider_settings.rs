@@ -331,11 +331,32 @@ pub(super) fn save_connection(
         return Err(AssistantError::ProviderPreferences);
     }
 
-    if matches!(command, Command::Login | Command::Logout) {
-        return Ok(finish_key_update(path, profile, backends).err());
+    if !matches!(command, Command::Login | Command::Logout) {
+        return Ok(None);
     }
 
-    Ok(None)
+    let Err(error) = finish_key_update(path, profile, backends) else {
+        return Ok(None);
+    };
+
+    // Valid permissions do not guarantee unlink will succeed. Only undo a
+    // replacement while the previous private revision is still usable.
+    if error == AssistantError::PrivateKeyFile
+        && !interrupted
+        && let (Some(path), Some(active), Some(change)) = (path, old, update)
+        && active.key_source == KeySource::PrivateFile
+        && backends.read_key(active, Some(path)).is_ok()
+    {
+        let rollback = active.stage(path)?;
+        change.rollback_committed_key(new_key)?;
+        rollback
+            .persist(path)
+            .map_err(|_| AssistantError::InterruptedKeyUpdate)?;
+        finish_key_update(Some(path), active, backends)?;
+        return Err(error);
+    }
+
+    Ok(Some(error))
 }
 
 fn finish_key_update(
