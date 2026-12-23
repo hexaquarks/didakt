@@ -13,7 +13,7 @@ const MAX_ZOOM_PERCENT: u16 = 300;
 const ZOOM_STEP_PERCENT: u16 = 10;
 const PAGE_GUTTER_ROWS: u64 = 1;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Zoom {
     Percent(u16),
     FitPage,
@@ -67,6 +67,8 @@ pub(super) struct ColumnCrop {
 
 #[derive(Clone, Debug)]
 pub(super) struct Viewport {
+    pub(super) zoom: Zoom,
+    pub(super) left_fraction: f64,
     pub(super) size: Size,
     pub(super) requested_position: ReadingPosition,
     pub(super) position: ReadingPosition,
@@ -263,6 +265,8 @@ impl DocumentLayout {
         }
 
         Viewport {
+            zoom: self.zoom,
+            left_fraction: self.left_fraction,
             size: self.area,
             requested_position,
             position,
@@ -298,8 +302,17 @@ impl DocumentLayout {
         }
     }
 
+    pub(super) fn same_column(&self, number: usize, first: f64, second: f64) -> bool {
+        let page = self.page(number);
+        self.column_for(page, first) == self.column_for(page, second)
+    }
+
     fn left_column(&self, page: &PageLayout) -> u16 {
-        let column = (self.left_fraction * f64::from(page.size.width)).round() as u16;
+        self.column_for(page, self.left_fraction)
+    }
+
+    fn column_for(&self, page: &PageLayout, fraction: f64) -> u16 {
+        let column = (fraction * f64::from(page.size.width)).round() as u16;
         column.min(page.size.width.saturating_sub(self.area.width))
     }
 
@@ -379,6 +392,11 @@ impl DocumentLayout {
 
     pub(super) fn restore_pan(&mut self, previous: &Self, page: usize) {
         self.left_fraction = previous.left_fraction;
+        if self.zoom == previous.zoom {
+            // A resize should not round the source column on every reflow.
+            return;
+        }
+
         let page = self.page(page);
         self.left_fraction = f64::from(self.left_column(page)) / f64::from(page.size.width);
     }

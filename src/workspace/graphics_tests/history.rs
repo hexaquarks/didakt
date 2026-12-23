@@ -1,0 +1,379 @@
+use super::*;
+
+const THREE_PAGES: &[u8] = include_bytes!("../../../tests/fixtures/physical-pages.pdf");
+
+fn present(workspace: &mut Workspace) -> usize {
+    wait_for_pdf(workspace);
+    workspace.record_pdf_presentation();
+    workspace.reader.as_ref().unwrap().position.page
+}
+
+fn key(workspace: &mut Workspace, code: KeyCode) -> usize {
+    press(workspace, code);
+    present(workspace)
+}
+
+fn jump(workspace: &mut Workspace, page: usize) {
+    let reader = workspace.reader.as_mut().unwrap();
+    reader.jump_to_page(page, workspace.graphics.get_mut());
+}
+
+#[test]
+fn cold_back_cancels_the_request_without_consuming_an_older_stop() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    jump(&mut workspace, 2);
+    assert_eq!(present(&mut workspace), 2);
+
+    jump(&mut workspace, 3);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+}
+
+#[test]
+fn pages_round_trip_preserves_forward_until_a_distinct_branch() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    jump(&mut workspace, 3);
+    present(&mut workspace);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    key(&mut workspace, KeyCode::Tab);
+    assert_eq!(key(&mut workspace, KeyCode::Down), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Up), 1);
+    key(&mut workspace, KeyCode::Enter);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
+
+    key(&mut workspace, KeyCode::Char('b'));
+    jump(&mut workspace, 2);
+    present(&mut workspace);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+}
+
+#[test]
+fn search_steps_group_until_manual_reading_and_survive_parking() {
+    let (_profile, mut workspace, id) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("the".to_owned());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("2 / 2"));
+    workspace.record_pdf_presentation();
+
+    press(&mut workspace, KeyCode::Char('n'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("1 / 2"));
+    workspace.record_pdf_presentation();
+    assert_eq!(workspace.reader.as_ref().unwrap().position.page, 1);
+    assert!(toolbar_control(&workspace, KeyCode::Char('b')).is_some());
+    assert!(toolbar_control(&workspace, KeyCode::Char('f')).is_none());
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 1);
+
+    key(&mut workspace, KeyCode::Right);
+    let reading = present(&mut workspace);
+    press(&mut workspace, KeyCode::Char('N'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("2 / 2"));
+    workspace.record_pdf_presentation();
+    workspace.park_reader();
+    workspace.resume_tab(&id);
+    present(&mut workspace);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), reading);
+}
+
+#[test]
+fn same_page_jump_restores_both_axes_and_forward_captures_subsequent_reading() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('+'));
+    key(&mut workspace, KeyCode::Char(']'));
+    key(&mut workspace, KeyCode::Down);
+    let origin = raster_cells(&workspace);
+
+    jump(&mut workspace, 1);
+    present(&mut workspace);
+    assert_ne!(origin, raster_cells(&workspace));
+    key(&mut workspace, KeyCode::Char('0'));
+    let reading = raster_cells(&workspace);
+
+    key(&mut workspace, KeyCode::Char('b'));
+    assert_eq!(origin, raster_cells(&workspace));
+    key(&mut workspace, KeyCode::Char('f'));
+    assert_eq!(reading, raster_cells(&workspace));
+}
+
+#[test]
+fn failed_and_equivalent_jumps_leave_the_forward_target_available() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    jump(&mut workspace, 3);
+    present(&mut workspace);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    jump(&mut workspace, 1);
+    present(&mut workspace);
+    workspace.graphics.get_mut().fail_page_for_test(2);
+    jump(&mut workspace, 2);
+    assert!(render(&workspace).contains("Retry"));
+    workspace.record_pdf_presentation();
+
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+}
+
+#[test]
+fn retrying_a_failed_jump_branches_only_when_the_page_appears() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    jump(&mut workspace, 3);
+    present(&mut workspace);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    workspace.graphics.get_mut().fail_page_for_test(2);
+    jump(&mut workspace, 2);
+    assert!(render(&workspace).contains("Retry"));
+    workspace.record_pdf_presentation();
+
+    press(&mut workspace, KeyCode::Char(']'));
+    assert_eq!(key(&mut workspace, KeyCode::Char('r')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+}
+
+#[test]
+fn empty_back_keeps_a_failed_jump_available_for_retry() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    workspace.graphics.get_mut().fail_page_for_test(2);
+    jump(&mut workspace, 2);
+    assert!(render(&workspace).contains("Retry"));
+    workspace.record_pdf_presentation();
+
+    press(&mut workspace, KeyCode::Char('b'));
+    assert_eq!(key(&mut workspace, KeyCode::Char('r')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+}
+
+#[test]
+fn empty_find_steps_and_clear_do_not_discard_pending_links() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("missing phrase".to_owned());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
+    workspace.record_pdf_presentation();
+
+    jump(&mut workspace, 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('n')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    // Cancellation can also return to page one. Only traversal creates Forward.
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    jump(&mut workspace, 2);
+    assert_eq!(key(&mut workspace, KeyCode::Esc), 2);
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+}
+
+#[test]
+fn pages_groups_end_on_exit_and_thumbnail_clicks_are_individual() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Tab);
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Esc);
+    key(&mut workspace, KeyCode::Tab);
+    assert_eq!(key(&mut workspace, KeyCode::Down), 3);
+    key(&mut workspace, KeyCode::Enter);
+
+    let divider = reader_symbol(&workspace, "«");
+    let second_page = Position::new(divider.x - 6, divider.y - 4);
+    let click = MouseEventKind::Down(MouseButton::Left);
+    mouse(&mut workspace, second_page, click, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 2);
+
+    for expected in [3, 2, 1] {
+        assert_eq!(key(&mut workspace, KeyCode::Char('b')), expected);
+    }
+}
+
+#[test]
+fn leaving_pages_for_chat_splits_keyboard_browsing_without_moving_focus() {
+    use crate::workspace::Focus;
+
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Tab);
+    key(&mut workspace, KeyCode::Down);
+    workspace.focus_pane(Focus::Assistant);
+    press(&mut workspace, KeyCode::Char('b'));
+    assert!(workspace.focus.get() == Focus::Assistant);
+    assert_eq!(present(&mut workspace), 2);
+
+    workspace.focus_pane(Focus::Content);
+    key(&mut workspace, KeyCode::Tab);
+    key(&mut workspace, KeyCode::Down);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+}
+
+#[test]
+fn compact_traversal_keeps_the_unrounded_source_anchor_across_reflow() {
+    fn present_compact(workspace: &mut Workspace) {
+        let mut terminal = Terminal::new(TestBackend::new(58, HEIGHT)).unwrap();
+        let deadline = Instant::now() + WAIT_FOR_WORKER;
+        loop {
+            workspace.poll();
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
+            workspace.record_pdf_presentation();
+            if !workspace.pdf_graphics_pending() {
+                return;
+            }
+
+            assert!(Instant::now() < deadline);
+            thread::sleep(WORKER_POLL_INTERVAL);
+        }
+    }
+
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('+'));
+    key(&mut workspace, KeyCode::Char(']'));
+    key(&mut workspace, KeyCode::Down);
+    let source = workspace.reader.as_ref().unwrap().position;
+    let pixels = raster_cells(&workspace);
+
+    jump(&mut workspace, 2);
+    present(&mut workspace);
+    present_compact(&mut workspace);
+    for direction in ['b', 'f', 'b'] {
+        press(&mut workspace, KeyCode::Char(direction));
+        present_compact(&mut workspace);
+    }
+
+    present(&mut workspace);
+    assert_eq!(workspace.reader.as_ref().unwrap().position, source);
+    assert_eq!(raster_cells(&workspace), pixels);
+}
+
+#[test]
+fn cancelled_previews_and_empty_results_preserve_forward() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    jump(&mut workspace, 3);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('b'));
+
+    press(&mut workspace, KeyCode::Char('/'));
+    for letter in "bf".chars() {
+        press(&mut workspace, KeyCode::Char(letter));
+    }
+    assert_eq!(present(&mut workspace), 1);
+    key(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("missing phrase".to_owned());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
+    workspace.record_pdf_presentation();
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
+}
+
+#[test]
+fn manual_reading_between_hits_starts_a_new_find_trip() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("the".to_owned());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("1 / 2"));
+    workspace.record_pdf_presentation();
+
+    key(&mut workspace, KeyCode::Down);
+    let reading = workspace.reader.as_ref().unwrap().position;
+    press(&mut workspace, KeyCode::Char('n'));
+
+    // A warm redraw can publish the previous position while the next hit is unresolved.
+    let reader = workspace.reader.as_mut().unwrap();
+    let search = reader.search.get_mut().as_mut().unwrap();
+    assert!(search.has_request());
+    search.presented = Some(reading);
+    workspace.record_pdf_presentation();
+
+    wait_for_frame(&mut workspace, |frame| frame.contains("2 / 2"));
+    workspace.record_pdf_presentation();
+
+    key(&mut workspace, KeyCode::Char('b'));
+    assert_eq!(workspace.reader.as_ref().unwrap().position, reading);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
+}
+
+#[test]
+fn empty_back_at_an_equivalent_view_does_not_consume_the_stop() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    jump(&mut workspace, 2);
+    present(&mut workspace);
+
+    key(&mut workspace, KeyCode::Left);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    key(&mut workspace, KeyCode::Right);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+}
+
+#[test]
+fn history_buttons_follow_the_published_frame_and_reverse_with_clicks_or_enter() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    let back = KeyCode::Char('b');
+    let forward = KeyCode::Char('f');
+    let frame = wait_for_pdf(&mut workspace);
+    assert!(frame.contains("󱞳  󱞷"));
+    assert!(toolbar_control(&workspace, back).is_none());
+    assert!(toolbar_control(&workspace, forward).is_none());
+
+    jump(&mut workspace, 2);
+    assert_eq!(present(&mut workspace), 2);
+    assert!(toolbar_control(&workspace, forward).is_none());
+    click_toolbar(&mut workspace, back);
+    assert_eq!(present(&mut workspace), 1);
+    assert!(toolbar_control(&workspace, back).is_none());
+    click_toolbar(&mut workspace, forward);
+    assert_eq!(present(&mut workspace), 2);
+
+    key(&mut workspace, KeyCode::Enter);
+    key(&mut workspace, KeyCode::BackTab);
+    assert_eq!(
+        workspace.reader.as_ref().unwrap().toolbar_focus.get(),
+        Some(back)
+    );
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+    key(&mut workspace, KeyCode::Right);
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+}
+
+#[test]
+fn resumed_tab_accepts_history_and_new_jumps_before_the_first_repaint() {
+    let (_profile, mut workspace, id) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    jump(&mut workspace, 2);
+    assert_eq!(present(&mut workspace), 2);
+
+    workspace.park_reader();
+    assert!(workspace.resume_tab(&id));
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    workspace.park_reader();
+    assert!(workspace.resume_tab(&id));
+    jump(&mut workspace, 3);
+    assert_eq!(present(&mut workspace), 3);
+    assert!(toolbar_control(&workspace, KeyCode::Char('f')).is_none());
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
+}

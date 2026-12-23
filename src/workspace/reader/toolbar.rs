@@ -137,7 +137,7 @@ impl Reader {
     pub(super) fn draw_toolbar(
         &self,
         frame: &mut Frame,
-        area: Rect,
+        mut area: Rect,
         graphics: &PageGraphics,
         pages_visible: bool,
     ) {
@@ -164,16 +164,43 @@ impl Reader {
             "ⓘ"
         };
         let info = Item::button(KeyCode::Char('i'), icon, "", true);
+
+        let search = self.search.borrow();
+        let search = search
+            .as_ref()
+            .map(|search| (search.query.as_str(), search.status()));
+        let feedback_width = search
+            .as_ref()
+            .map_or(0, |(_, status)| Line::raw(status.as_str()).width());
+
+        let (back, forward) = self.history_buttons(graphics);
+        let history = [
+            Item::button(KeyCode::Char('b'), "󱞳", "", back),
+            Item::button(KeyCode::Char('f'), "󱞷", "", forward),
+        ];
+        let history_width = history
+            .iter()
+            .map(|item| item.line.width() as u16)
+            .sum::<u16>();
+        let history_start = area.x;
+
+        let reserved = history_width + 1;
+        let show_history = history_fits(area.width, reserved, feedback_width);
+        if show_history {
+            area.x += reserved;
+            area.width -= reserved;
+        }
+
         let info_width = info.line.width() as u16;
-        let show_info = self.search.borrow().is_none() && area.width >= info_width;
+        let show_info = search.is_none() && area.width >= info_width;
         let controls_end = if show_info {
             area.right() - info_width
         } else {
             area.right()
         };
         let available = usize::from(controls_end - area.x);
-        let groups = if let Some(search) = self.search.borrow().as_ref() {
-            search_groups(&search.query, search.status(), available)
+        let groups = if let Some((query, status)) = search {
+            search_groups(query, status, available)
         } else {
             self.reading_groups(graphics, document.page_count(), pages_visible, available)
         };
@@ -212,6 +239,16 @@ impl Reader {
         if show_info {
             let rect = Rect::new(controls_end - margin, area.y, info_width, 1);
             self.draw_item(frame, rect, info, previous_focus);
+        }
+
+        // Register history last so Enter still starts on the page or Find controls.
+        if show_history {
+            let mut history_x = history_start + margin;
+            for item in history {
+                let rect = Rect::new(history_x, area.y, item.line.width() as u16, 1);
+                self.draw_item(frame, rect, item, previous_focus);
+                history_x = rect.right();
+            }
         }
     }
 
@@ -358,6 +395,12 @@ impl Reader {
     }
 }
 
+fn history_fits(width: u16, reserved: u16, feedback_width: usize) -> bool {
+    // Keep compact page and zoom controls visible, and never shorten Find feedback for history.
+    const MIN_CONTROLS_WIDTH: usize = 24;
+    usize::from(width.saturating_sub(reserved)) >= MIN_CONTROLS_WIDTH.max(feedback_width)
+}
+
 fn search_groups(query: &str, status: String, available: usize) -> Vec<Group> {
     let mut find = Item::button(KeyCode::Char('/'), "/", "", true);
     let result = Line::raw(status.replace('/', " / ")).fg(theme::TEXT).bold();
@@ -410,6 +453,16 @@ mod tests {
         assert_eq!(ascii.line.to_string(), "w |<->|");
         assert_eq!(ascii.line.width(), unicode.line.width());
         assert_eq!(ascii.action, unicode.action);
+    }
+
+    #[test]
+    fn history_leaves_room_for_incomplete_search_feedback() {
+        let feedback = "Search failed (incomplete)";
+        let reserved = 7;
+        for width in [31, 32] {
+            assert!(!history_fits(width, reserved, feedback.len()));
+        }
+        assert!(history_fits(33, reserved, feedback.len()));
     }
 
     #[test]

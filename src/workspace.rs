@@ -323,12 +323,13 @@ impl Workspace {
             return;
         };
 
-        if let Some(position) = reader
+        reader.record_jump(self.graphics.get_mut());
+        let hit = reader
             .search
             .get_mut()
             .as_mut()
-            .and_then(|search| search.presented.take())
-        {
+            .and_then(|search| search.presented.take());
+        if let Some(position) = hit {
             reader.position = position;
         }
 
@@ -524,8 +525,7 @@ impl Workspace {
         if let Some(reader) = &mut self.reader
             && let Some(position) = self.graphics.get_mut().selection_scroll(reader.position)
         {
-            reader.manual_move();
-            reader.position = position;
+            reader.manual_move(position);
             selection_moved = true;
         }
 

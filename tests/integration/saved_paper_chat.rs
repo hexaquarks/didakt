@@ -236,6 +236,9 @@ fn saved_chat_citations_follow_physical_pages_without_losing_the_draft_or_scroll
 
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     assert_eq!(workspace.active_document().unwrap().2.page, 3);
+    super::pdf_screen::wait_for_page(&mut workspace, SCREEN_WIDTH, SCREEN_HEIGHT, "3/3");
+
+    workspace.record_pdf_presentation();
     let jumped = render(&workspace);
     assert!(jumped.contains("› Draft"), "{jumped}");
     assert_eq!(citation_location(&jumped), citation_location(&focused));
@@ -268,11 +271,23 @@ fn saved_chat_citations_follow_physical_pages_without_losing_the_draft_or_scroll
     workspace.handle_mouse(click, screen);
     workspace.handle_mouse(release, screen);
     assert_eq!(workspace.active_document().unwrap().2.page, 1);
+    super::pdf_screen::wait_for_page(&mut workspace, SCREEN_WIDTH, SCREEN_HEIGHT, "1/3");
+
+    workspace.record_pdf_presentation();
     assert_eq!(citation_location(&render(&workspace)), (column, row));
 
     prefix(&mut workspace, 'f');
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Char('!'), KeyModifiers::NONE);
+    assert!(render(&workspace).contains("Draft!"));
+
+    prefix(&mut workspace, 'p');
+    for (key, page) in [('b', "3/3"), ('f', "1/3")] {
+        press(&mut workspace, KeyCode::Char(key), KeyModifiers::NONE);
+        super::pdf_screen::wait_for_page(&mut workspace, SCREEN_WIDTH, SCREEN_HEIGHT, page);
+        workspace.record_pdf_presentation();
+    }
+
     assert!(render(&workspace).contains("Draft!"));
     assert_eq!(profile.storage().load(&paper.id).unwrap(), [turn]);
 }

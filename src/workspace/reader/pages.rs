@@ -8,7 +8,7 @@ use ratatui::{
     text::Line,
 };
 
-use super::Reader;
+use super::{Reader, history::Jump};
 use crate::{
     page_graphics::PdfRevision,
     scrollbar::{ListRows, ListScroll, is_wheel},
@@ -282,6 +282,7 @@ impl Workspace {
             reader.position = anchor;
         }
 
+        reader.leave_pages();
         self.pane_sizes.pages_visible = !self.pane_sizes.pages_visible;
         self.dashboard.remember_pane_sizes(self.pane_sizes);
         reader.pages.get_mut().focused = self.pane_sizes.pages_visible;
@@ -291,8 +292,11 @@ impl Workspace {
         let Some(reader) = &mut self.reader else {
             return false;
         };
-        if !key.modifiers.is_empty() || reader.search_field.is_some() || reader.document().is_none()
-        {
+        let Some(page_count) = reader.document().map(|document| document.page_count()) else {
+            return false;
+        };
+
+        if !key.modifiers.is_empty() || reader.search_field.is_some() {
             return false;
         }
         if key.code == KeyCode::Char('p') {
@@ -313,11 +317,23 @@ impl Workspace {
         }
 
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.handle_content_key(KeyCode::Left),
-            KeyCode::Down | KeyCode::Char('j') => self.handle_content_key(KeyCode::Right),
-            KeyCode::Enter | KeyCode::Esc => pages.focused = false,
+            KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k') => {
+                let page = reader.position.page;
+                let target = if matches!(key.code, KeyCode::Up | KeyCode::Char('k')) {
+                    page - 1
+                } else {
+                    page + 1
+                };
+
+                if (1..=page_count).contains(&target) {
+                    let graphics = self.graphics.get_mut();
+                    reader.history.begin(Jump::Pages, graphics);
+                    reader.set_page(target, graphics);
+                }
+            }
+            KeyCode::Enter | KeyCode::Esc => reader.leave_pages(),
             _ => {
-                pages.focused = false;
+                reader.leave_pages();
                 return false;
             }
         }
@@ -371,7 +387,7 @@ impl Workspace {
 
             reader.cancel_search_field();
             if let Some(page) = target {
-                reader.turn_to_page(page, self.graphics.get_mut());
+                reader.jump_to_page(page, self.graphics.get_mut());
             }
         }
         self.focus_pane(Focus::Content);

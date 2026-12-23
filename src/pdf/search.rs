@@ -320,6 +320,10 @@ impl Search {
         }
     }
 
+    pub fn has_request(&self) -> bool {
+        self.request.is_some()
+    }
+
     pub fn navigate(&mut self, forward: bool) {
         // Until extraction locates the pending hit, count keypresses relative
         // to that hit. Opposite directions cancel without growing a queue.

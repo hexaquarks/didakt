@@ -916,7 +916,10 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
             .unwrap();
         let row = info.y;
         let margin = crate::theme::PANEL_PADDING;
-        assert_eq!(rendered.buffer[(margin + 1, row)].symbol(), "←");
+        let first_icon = margin + 1;
+        assert_eq!(rendered.buffer[(first_icon, row)].symbol(), "󱞳");
+        assert_eq!(rendered.buffer[(first_icon + 3, row)].symbol(), "󱞷");
+        assert_eq!(rendered.buffer[(first_icon + 7, row)].symbol(), "←");
         assert_eq!(width - info.x - INFO_BUTTON_WIDTH, margin);
 
         let line: String = (0..width)
@@ -2426,3 +2429,5 @@ fn passage_notes_vim_undo_keeps_the_previous_insert_group_intact() {
     assert_eq!(edit(redo), "abc");
     assert_eq!(edit(redo), "abc\n\nFirst\nline\n\n");
 }
+
+mod history;

@@ -1442,6 +1442,15 @@ fn page_link_follows_the_displayed_edition_without_moving_the_note_caret() {
     run_note_action(&mut workspace, "Go to PDF page 1");
     wait_for_reader_page(&mut workspace, 1);
 
+    workspace.record_pdf_presentation();
+    prefix(&mut workspace, 'p');
+    for (key, page) in [('b', 2), ('f', 1)] {
+        press(&mut workspace, KeyCode::Char(key));
+        wait_for_reader_page(&mut workspace, page);
+        workspace.record_pdf_presentation();
+    }
+    press_control(&mut workspace, 'j');
+
     assert_eq!(
         screen(&workspace).matches("Observation λ").count(),
         visible_rows

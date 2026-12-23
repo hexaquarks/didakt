@@ -48,7 +48,7 @@ impl Workspace {
         if previous == Focus::Content
             && let Some(reader) = &mut self.reader
         {
-            reader.pages.get_mut().focused = false;
+            reader.leave_pages();
             reader.toolbar_focus.set(None);
             reader.cancel_search_field();
             self.graphics.get_mut().palette = None;

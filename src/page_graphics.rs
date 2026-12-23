@@ -64,10 +64,19 @@ pub enum GraphicsStatus {
     Pdf,
 }
 
+/// A lightweight return point, independent of the renderer and its cached images.
+#[derive(Clone, Copy)]
+pub(crate) struct ViewAnchor {
+    pub(crate) position: ReadingPosition,
+    zoom: Zoom,
+    left_fraction: f64,
+}
+
 /// Document geometry to resume after a detour. Raster jobs and terminal images stay with the renderer.
 pub(crate) struct PdfViewport {
     path: PathBuf,
     layout: DocumentLayout,
+    anchor: Option<ViewAnchor>,
 }
 
 // A terminal gives us whole rows, often many in one read. Bound the
@@ -95,6 +104,8 @@ pub struct PageGraphics {
     initial_zoom: Zoom,
     layout: Option<DocumentLayout>,
     displayed: Option<Viewport>,
+    resumed_anchor: Option<ViewAnchor>,
+    presented: bool,
     wheel_scroll: Option<WheelScroll>,
     zoom_preview_until: Option<Instant>,
     displayed_area: Rect,
@@ -149,6 +160,8 @@ impl PageGraphics {
             initial_zoom: Zoom::default(),
             layout: None,
             displayed: None,
+            resumed_anchor: None,
+            presented: false,
             wheel_scroll: None,
             zoom_preview_until: None,
             displayed_area: Rect::ZERO,
@@ -269,6 +282,47 @@ impl PageGraphics {
         }
 
         frame
+    }
+
+    pub(crate) fn displayed_anchor(&self) -> Option<ViewAnchor> {
+        // A resumed tab can receive jumps before its first repaint.
+        let Some(view) = &self.displayed else {
+            return self.resumed_anchor;
+        };
+
+        Some(ViewAnchor {
+            position: view.resume_position(),
+            zoom: view.zoom,
+            left_fraction: view.left_fraction,
+        })
+    }
+
+    pub(crate) fn presented_request(&self, requested: ReadingPosition) -> bool {
+        self.presented && self.displayed_resume_position_for(requested).is_some()
+    }
+
+    pub(crate) fn at_anchor(&self, anchor: ViewAnchor) -> bool {
+        let (Some(layout), Some(current)) = (&self.layout, self.displayed_anchor()) else {
+            return false;
+        };
+
+        let position = self
+            .displayed_position()
+            .unwrap_or_else(|| layout.position(current.position));
+        current.zoom == anchor.zoom
+            && layout.position(anchor.position) == position
+            && layout.same_column(position.page, current.left_fraction, anchor.left_fraction)
+    }
+
+    pub(crate) fn restore_anchor(&mut self, document: &PdfDocument, anchor: ViewAnchor) {
+        self.stop_following_selection();
+        self.wheel_scroll = None;
+        self.wheel_anchor = None;
+
+        if let Some(layout) = &self.layout {
+            self.reflow(document, layout.area, anchor.position.page, anchor.zoom);
+            self.layout.as_mut().unwrap().left_fraction = anchor.left_fraction;
+        }
     }
 
     pub(crate) fn displayed_position(&self) -> Option<ReadingPosition> {
@@ -412,15 +466,21 @@ impl PageGraphics {
     }
 
     pub(crate) fn take_viewport(&mut self) -> Option<PdfViewport> {
+        let anchor = self.displayed_anchor();
         let path = self.path.take()?;
         let layout = self.layout.take()?;
 
-        Some(PdfViewport { path, layout })
+        Some(PdfViewport {
+            path,
+            layout,
+            anchor,
+        })
     }
 
     pub(crate) fn restore_viewport(&mut self, viewport: PdfViewport) {
         self.path = Some(viewport.path);
         self.layout = Some(viewport.layout);
+        self.resumed_anchor = viewport.anchor;
     }
 
     pub(crate) fn open_highlights(
@@ -440,6 +500,7 @@ impl PageGraphics {
         self.path = None;
         self.layout = None;
         self.displayed = None;
+        self.resumed_anchor = None;
         self.zoom_preview_until = None;
         self.wheel_anchor = None;
         self.painted_area = Rect::ZERO;
@@ -488,6 +549,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn begin_frame(&mut self, screen: Size) {
+        self.presented = false;
         self.displayed_area = Rect::ZERO;
 
         // Either picker can claim the cached image again before flush retires it.
@@ -703,6 +765,8 @@ impl PageGraphics {
                     self.staged_upload = None;
                 }
 
+                self.presented = !self.can_retry && !self.occluded;
+                self.resumed_anchor = None;
                 self.displayed = Some(desired);
             }
         }
