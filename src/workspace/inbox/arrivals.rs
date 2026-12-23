@@ -367,15 +367,9 @@ fn reconcile_arrival_key(events: &mut BTreeMap<String, InboxEvent>, paper: &Pape
         }
     }
 
-    if work.starts_with("MED")
-        && let Some((key, _)) = events
-            .iter()
-            .find(|(_, event)| event.paper.medline_id() == Some(work))
-    {
-        return key.clone();
-    }
-
-    work.to_owned()
+    super::event_key(events, work)
+        .cloned()
+        .unwrap_or_else(|| work.to_owned())
 }
 
 impl InboxState {
@@ -682,7 +676,8 @@ mod tests {
             state.apply_arrivals(&check, Ok(batch), now);
         };
         apply(&mut state, vec![record.clone(), distinct.clone()]);
-        state.events.get_mut("MED1234").unwrap().read_state = ReadState::Read;
+        let queued = super::super::EventId::NewPaper("MED1234".into());
+        assert!(state.set_read(&queued, true));
         state.selected_work = Some("MED1234".into());
 
         let mut copy = paper(1, now.date());
@@ -705,6 +700,18 @@ mod tests {
         assert_eq!(state.events["PMC5678"].paper, copy);
         assert!(state.events["PMC5678"].is_read());
         assert_eq!(state.selected_work.as_deref(), Some("PMC5678"));
+
+        // An edit queued before the refresh can reach the store after the upgrade.
+        let read = !state.event(&queued).unwrap().is_read();
+        assert!(state.set_read(&queued, read));
+        state.remember("MED5678");
+        assert_eq!(state.selected_work.as_deref(), Some("MED5678"));
+        state.remember("MED1234");
+
+        let state = restart(&state);
+        assert_eq!(state.selected_work.as_deref(), Some("PMC5678"));
+        assert!(!state.events["PMC5678"].is_read());
+        assert!(state.events["MED5678"].is_read());
     }
 
     #[test]

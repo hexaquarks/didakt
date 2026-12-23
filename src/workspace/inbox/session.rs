@@ -1204,11 +1204,7 @@ fn handle_work(store: &InboxStore, cache: &PdfCache, work: Work) -> Reply {
                 Edit::Filter(subjects) => store.update(|state| {
                     state.subject_filter.clone_from(subjects);
                 }),
-                Edit::Remember(key) => store.update(|state| {
-                    if state.events.contains_key(key) {
-                        state.selected_work = Some(key.clone());
-                    }
-                }),
+                Edit::Remember(key) => store.update(|state| state.remember(key)),
                 Edit::Toggle(id) => store.update(|state| {
                     if let Some(event) = state.event(id) {
                         let read = !event.is_read();

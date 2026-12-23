@@ -149,6 +149,20 @@ pub enum RefreshStatus {
     Stale,
 }
 
+// A refresh can assign a PMCID while edits for the MED record are still queued.
+fn event_key<'a>(events: &'a BTreeMap<String, InboxEvent>, work: &str) -> Option<&'a String> {
+    if let Some((key, _)) = events.get_key_value(work) {
+        return Some(key);
+    }
+    if !work.starts_with("MED") {
+        return None;
+    }
+
+    events
+        .iter()
+        .find_map(|(key, event)| (event.paper.medline_id() == Some(work)).then_some(key))
+}
+
 impl InboxState {
     pub fn follow(&mut self, subject: &str, followed_at: OffsetDateTime) {
         self.follows
@@ -178,8 +192,14 @@ impl InboxState {
     }
 
     pub fn event(&self, id: &EventId) -> Option<&InboxEvent> {
-        match id {
-            EventId::NewPaper(base) => self.events.get(base),
+        let EventId::NewPaper(work) = id;
+        let key = event_key(&self.events, work)?;
+        self.events.get(key)
+    }
+
+    fn remember(&mut self, work: &str) {
+        if let Some(key) = event_key(&self.events, work) {
+            self.selected_work = Some(key.clone());
         }
     }
 
@@ -203,7 +223,8 @@ impl InboxState {
 
     pub fn set_read(&mut self, id: &EventId, read: bool) -> bool {
         let EventId::NewPaper(base) = id;
-        let Some(event) = self.events.get_mut(base) else {
+        let key = event_key(&self.events, base).cloned();
+        let Some(event) = key.and_then(|key| self.events.get_mut(&key)) else {
             return false;
         };
 
