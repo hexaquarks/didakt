@@ -105,6 +105,10 @@ impl Link {
     }
 }
 
+pub(super) fn link_style() -> Style {
+    Style::new().fg(theme::REFERENCE_TEXT).underlined()
+}
+
 pub(super) fn append_links(
     rows: &mut Vec<Line<'static>>,
     links: &mut Vec<Link>,
@@ -112,7 +116,7 @@ pub(super) fn append_links(
     width: usize,
     inline: bool,
 ) {
-    let style = Style::new().fg(theme::REFERENCE_TEXT).underlined();
+    let style = link_style();
     if !inline || rows.is_empty() {
         rows.push(Line::default());
     }
@@ -235,6 +239,10 @@ impl Assistant {
             .iter()
             .filter_map(|link| link.area(citations.history, citations.offset));
         hover.paint_all(frame, visible);
+
+        if let Some(chat) = self.conversation() {
+            hover.paint(frame, chat.transcript.borrow().button);
+        }
     }
 
     pub(crate) fn clear_citation_focus(&mut self) {

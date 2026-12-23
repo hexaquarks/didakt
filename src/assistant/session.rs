@@ -9,7 +9,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use lru::LruCache;
-use ratatui::{Frame, layout::Rect};
+use ratatui::{
+    Frame,
+    layout::{Position, Rect},
+};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::oneshot::{self, Receiver, error::TryRecvError};
 use tokio::sync::watch;
@@ -22,7 +25,7 @@ use crate::scrollbar::{ListScroll, Scroll};
 use super::AnswerProgress;
 use super::answer_progress::preview_markdown;
 use super::commands::{Command, Suggestions};
-use super::panel::partial_reply_has_body;
+use super::panel::{Transcript, partial_reply_has_body};
 use super::prompt::{Action, AssistantPrompt, ExplanationLevel, PaperEvidence, Turn, build_prompt};
 use super::provider::{AssistantError, AssistantTransport, render_answer};
 use super::provider_login::{LoginPoll, ProviderDialog};
@@ -157,6 +160,8 @@ impl Assistant {
 
         match (key.code, key.modifiers) {
             (KeyCode::Esc, KeyModifiers::NONE) if self.is_pending() => self.cancel(),
+            (KeyCode::Esc, KeyModifiers::NONE) if self.return_to_bottom() => {}
+            (KeyCode::End, KeyModifiers::NONE) if self.is_pending() && self.return_to_bottom() => {}
             (KeyCode::Char('c'), KeyModifiers::CONTROL)
                 if !self.is_pending()
                     && self
@@ -576,8 +581,18 @@ impl Assistant {
 
     fn poll_reply(&mut self) {
         self.pending.retain(|id, pending| {
+            let conversation = self
+                .conversations
+                .get_mut(id)
+                .expect("request has a conversation");
+
             let Some(outcome) = pending.reply.poll_result() else {
                 if let Some(markdown) = pending.reply.poll_preview() {
+                    let transcript = conversation.transcript.get_mut();
+                    if transcript.paused() && !markdown.is_empty() {
+                        transcript.new_activity = true;
+                    }
+
                     self.reply_updates.push(ReplyUpdate::Partial {
                         paper_id: id.clone(),
                         markdown: markdown.to_owned(),
@@ -587,10 +602,6 @@ impl Assistant {
                 return true;
             };
 
-            let conversation = self
-                .conversations
-                .get_mut(id)
-                .expect("request has a conversation");
             let paper_id = pending.paper_id.clone();
             let update = match outcome {
                 Ok((answer, cited_pages)) => {
@@ -603,6 +614,11 @@ impl Assistant {
                         answer,
                         cited_pages,
                     };
+
+                    conversation
+                        .transcript
+                        .get_mut()
+                        .finish_reply(&turn, &pending.reply.markdown);
                     conversation.turns.push(turn.clone());
 
                     if pending.kind == RequestKind::Question {
@@ -677,26 +693,43 @@ impl Assistant {
         self.active_paper.as_ref()
     }
 
+    pub(crate) fn click_back_to_bottom(&mut self, point: Position) -> bool {
+        self.conversation()
+            .is_some_and(|chat| chat.transcript.borrow().button.contains(point))
+            && self.return_to_bottom()
+    }
+
+    fn return_to_bottom(&mut self) -> bool {
+        let Some(chat) = self.conversation_mut() else {
+            return false;
+        };
+        let transcript = chat.transcript.get_mut();
+        if !transcript.paused() {
+            return false;
+        }
+
+        transcript.follow();
+        self.clear_citation_focus();
+        true
+    }
+
     pub(super) fn set_chat_scroll(&mut self, offset: usize) {
-        if let Some(conversation) = self.conversation() {
-            conversation.manual_scroll.set(true);
-            conversation.scroll.set(offset);
+        if let Some(chat) = self.conversation_mut() {
+            chat.transcript.get_mut().scroll_to(offset);
         }
     }
 
     pub(crate) fn scroll_chat(&mut self, down: bool) {
         self.clear_citation_focus();
-        if let Some(conversation) = self.conversation() {
-            let offset = conversation.scroll.get();
+        if let Some(chat) = self.conversation_mut() {
+            let transcript = chat.transcript.get_mut();
             let offset = if down {
-                offset
-                    .saturating_add(1)
-                    .min(conversation.scroll_limit.get())
+                transcript.offset + 1
             } else {
-                offset.saturating_sub(1)
+                transcript.offset.saturating_sub(1)
             };
 
-            self.set_chat_scroll(offset);
+            transcript.scroll_to(offset);
         }
     }
 
@@ -763,7 +796,7 @@ impl Assistant {
         let conversation = self.conversation_mut().expect("request has a conversation");
 
         match result {
-            Ok(()) => conversation.manual_scroll.set(false),
+            Ok(()) => conversation.transcript.get_mut().follow(),
             Err(error) => {
                 conversation.notice = Some(Notice::Failed(error));
                 self.reply_updates.push(ReplyUpdate::Failed {
@@ -931,9 +964,7 @@ pub(super) struct Conversation {
     preferred_column: Option<u16>,
     pub caret: usize,
     pub draft_scroll: RefCell<ListScroll>,
-    pub manual_scroll: Cell<bool>,
-    pub scroll: Cell<usize>,
-    pub scroll_limit: Cell<usize>,
+    pub transcript: RefCell<Transcript>,
     turns: Vec<Turn>,
     history_start: usize,
     notice: Option<Notice>,

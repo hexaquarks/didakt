@@ -2,6 +2,7 @@
 
 mod composer;
 pub(super) mod selection;
+mod viewport;
 
 use std::borrow::Cow;
 
@@ -20,6 +21,7 @@ use crate::theme;
 use selection::VisibleText;
 
 pub(super) use self::composer::DraftRows;
+pub(super) use self::viewport::Transcript;
 use super::citations::{self, Link};
 use super::prompt::{ExplanationLevel, Turn};
 use super::provider::has_inline_pdf_citation;
@@ -36,9 +38,6 @@ const MIN_PADDED_COMPOSER_WIDTH: u16 = 38;
 const HISTORY_ROWS_BEFORE_PADDING: u16 = 6;
 const MIN_HISTORY_ROWS: u16 = 1;
 const CHAT_TAB_SPACES: &str = "    ";
-// Reserve a separator, an answer heading, its blank line, and the first body row.
-const REPLY_PREVIEW_ROWS: usize = 4;
-const SEPARATOR_AND_FIRST_LINE: usize = 2;
 const EVIDENCE_LIMIT_HEADING: &str = "Evidence limit";
 const THINKING_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -99,9 +98,18 @@ impl Assistant {
                 &mut citations,
             );
 
+            let mut transcript = conversation.transcript.borrow_mut();
+            if self.command_suggestions_open() {
+                transcript.button = Rect::default();
+            } else {
+                transcript.draw_button(frame, layout.gap);
+            }
+
             if focused {
                 citations.paint_focus(frame);
             }
+        } else {
+            conversation.transcript.take();
         }
 
         frame.render_widget(feedback, layout.feedback);
@@ -245,6 +253,7 @@ fn notice_style(notice: Notice) -> (&'static str, Style) {
 struct ChatLayout<'a> {
     history: Rect,
     feedback: Rect,
+    gap: Rect,
     input: Rect,
     status: Rect,
     padding: u16,
@@ -309,7 +318,7 @@ impl<'a> ChatLayout<'a> {
             draft.height().min(usize::from(capacity)) as u16
         };
 
-        let [_, _, history, feedback_area, _, input, status] = Layout::vertical([
+        let [_, _, history, feedback_area, gap, input, status] = Layout::vertical([
             Constraint::Length(heading_height),
             Constraint::Length(header_gap),
             Constraint::Fill(1),
@@ -332,6 +341,7 @@ impl<'a> ChatLayout<'a> {
         Self {
             history,
             feedback: feedback_area,
+            gap,
             input,
             status,
             padding,
@@ -461,13 +471,9 @@ fn draw_transcript(
         .saturating_sub(CONTINUATION.len() + 1)
         .max(1);
     let mut rows = Vec::new();
-    let mut question_start = 0;
-    let mut question_end = 0;
 
     for turn in turns {
-        question_start = rows.len();
         append_prompt(&mut rows, &mut wraps, &turn.question, width, compact);
-        question_end = rows.len();
         append_reply_rows(
             &mut rows,
             &mut wraps,
@@ -478,10 +484,8 @@ fn draw_transcript(
         rows.push(Line::default());
     }
 
-    let height = usize::from(area.height);
     if let Some((question, partial_answer)) = pending {
         append_prompt(&mut rows, &mut wraps, question, width, compact);
-        question_end = rows.len();
 
         if let Some(source) = partial_answer {
             append_reply_rows(
@@ -496,36 +500,10 @@ fn draw_transcript(
         rows.pop();
     }
 
-    // Keep the question's tail above the first answer lines. Reserve the same
-    // space while waiting so the first streamed text appears without a jump.
-    let question_tail = 1 + usize::from(!compact); // Include the bottom padding.
-    let mut preview_rows = height.saturating_sub(question_tail).min(REPLY_PREVIEW_ROWS);
-    if rows.len() > question_end {
-        preview_rows = preview_rows.max(SEPARATOR_AND_FIRST_LINE);
-    }
-
-    let preview_start = (question_end + preview_rows).saturating_sub(height);
-    let default_offset = if pending.is_some() {
-        preview_start
-    } else {
-        question_start.max(preview_start)
-    };
-
-    let mut last_offset = rows.len().saturating_sub(height);
-    if pending.is_some() {
-        last_offset = last_offset.max(default_offset);
-    }
-
-    let offset = if conversation.manual_scroll.get() {
-        conversation.scroll.get()
-    } else {
-        default_offset
-    };
-    let offset = citations.update(links, area, offset.min(last_offset));
-
-    // Several wheel reports can reach the bottom and reverse before the next draw.
-    conversation.scroll_limit.set(last_offset);
-    conversation.scroll.set(offset);
+    let mut transcript = conversation.transcript.borrow_mut();
+    let requested = transcript.layout(&rows, area.height);
+    let offset = citations.update(links, area, requested);
+    transcript.apply_layout(requested, offset);
 
     for (row, (index, line)) in
         (area.top()..area.bottom()).zip(rows.iter().enumerate().skip(offset))
