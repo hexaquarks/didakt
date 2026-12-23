@@ -15,8 +15,8 @@ pub(in crate::assistant) struct Transcript {
 
 #[derive(Default)]
 enum TranscriptPosition {
-    #[default]
     SavedHistory,
+    #[default]
     Following,
     Paused(Anchor),
 }
@@ -29,6 +29,10 @@ struct Anchor {
 }
 
 impl Transcript {
+    pub fn open_saved_history(&mut self) {
+        self.position = TranscriptPosition::SavedHistory;
+    }
+
     pub fn paused(&self) -> bool {
         matches!(self.position, TranscriptPosition::Paused(_))
     }
