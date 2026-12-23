@@ -535,7 +535,7 @@ impl Workspace {
             'h' | 'j' | 'k' | 'l' => self.select_directional_pane(command, screen),
             'H' | 'J' | 'K' | 'L' => self.resize_directional_pane(command, screen),
             '=' => self.reset_pane_sizes(),
-            '[' | ']' | '{' | '}' | 'w' => self.tab_command(command),
+            '[' | ']' | '{' | '}' | 'P' | 'w' => self.tab_command(command),
             'c' => self.cycle_pane(false),
             'm' => self.select_paper_side(self.paper_side_mode().opposite()),
             'p' => self.focus_pane(Focus::Content),
@@ -733,7 +733,8 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Moved {
             // A button-free move can be the first event after a release outside the terminal.
             let cancelled = self.tabs.cancel_press();
-            return self.update_mouse_hover(mouse, screen) || cancelled;
+            let menu_changed = self.hover_tab_menu(Position::new(mouse.column, mouse.row));
+            return self.update_mouse_hover(mouse, screen) || cancelled || menu_changed;
         }
 
         // A click or scroll can arrive without hover support, such as from a terminal
