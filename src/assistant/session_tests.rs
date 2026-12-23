@@ -1597,7 +1597,7 @@ fn reply_following_survives_reflow_tab_switches_and_repeated_returns() {
 }
 
 #[test]
-fn discarded_replies_clear_unread_preview_activity_without_moving_history() {
+fn discarded_previews_clear_unread_activity_without_moving_history() {
     use ratatui::{Terminal, backend::TestBackend, style::Color};
 
     for cancel in [true, false] {
@@ -1636,6 +1636,22 @@ fn discarded_replies_clear_unread_preview_activity_without_moving_history() {
         assert!(!draw(&assistant).contains("New activity"));
 
         progress.push(" with new details").unwrap();
+        assert!(assistant.poll());
+        assert!(draw(&assistant).contains("New activity"));
+
+        progress.clear();
+        assert!(assistant.poll());
+        let reset = draw(&assistant);
+        assert!(reset.contains("↓ Back to bottom"), "{reset}");
+        assert!(!reset.contains("New activity"), "{reset}");
+        assert_eq!(
+            assistant.conversation().unwrap().transcript.borrow().offset,
+            offset,
+        );
+
+        progress
+            .push(r#"{"passages":[{"text":"Another incomplete answer"#)
+            .unwrap();
         assert!(assistant.poll());
         assert!(draw(&assistant).contains("New activity"));
 

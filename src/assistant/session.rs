@@ -588,8 +588,11 @@ impl Assistant {
 
             let Some(outcome) = pending.reply.poll_result() else {
                 if let Some((markdown, added_text)) = pending.reply.poll_preview() {
-                    if added_text {
-                        conversation.transcript.get_mut().note_preview_activity();
+                    let transcript = conversation.transcript.get_mut();
+                    if markdown.is_empty() {
+                        transcript.discard_preview_activity();
+                    } else if added_text {
+                        transcript.note_preview_activity();
                     }
 
                     self.reply_updates.push(ReplyUpdate::Partial {
