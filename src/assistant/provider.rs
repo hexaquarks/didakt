@@ -192,14 +192,18 @@ impl fmt::Display for AssistantError {
             Self::CredentialStore => formatter
                 .write_str("Check the session bus and unlock the OS credential store, then retry."),
             #[cfg(not(target_os = "linux"))]
-            Self::CredentialStore => formatter
-                .write_str("Unlock the OS credential store and allow access, then retry."),
-            Self::ServiceRestored => formatter
-                .write_str("Secret Service is available again. Retry to save there."),
-            Self::NoSecretService => formatter
-                .write_str("Secret Service is missing. Start it or reconnect with /login."),
-            Self::UnsafeKeyHome => formatter
-                .write_str("Check home directory ownership and remove group and public write access."),
+            Self::CredentialStore => {
+                formatter.write_str("Unlock the OS credential store and allow access, then retry.")
+            }
+            Self::ServiceRestored => {
+                formatter.write_str("Secret Service is available again. Retry to save there.")
+            }
+            Self::NoSecretService => {
+                formatter.write_str("Secret Service is missing. Start it or reconnect with /login.")
+            }
+            Self::UnsafeKeyHome => formatter.write_str(
+                "Check home directory ownership and remove group and public write access.",
+            ),
             Self::KeyInProject => formatter
                 .write_str("Keep ~/.didakt-keys outside projects and libraries, then retry."),
             Self::PrivateKeyFile => formatter
