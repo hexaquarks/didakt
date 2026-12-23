@@ -1,6 +1,7 @@
 mod answer_progress;
 mod citations;
 mod commands;
+mod copilot;
 mod findings;
 mod prompt;
 mod usage;

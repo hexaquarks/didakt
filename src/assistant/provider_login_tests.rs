@@ -1902,7 +1902,7 @@ fn api_usage_counts_each_token_once_for_saved_and_environment_keys() {
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join("provider.json");
             let mut profile = Profile::new(provider, model);
-            profile.key_source = source;
+            profile.key_source = source.clone();
             profile.stage(&path).unwrap().persist(&path).unwrap();
 
             let store = Arc::new(MemoryStore::default());
@@ -2169,4 +2169,73 @@ fn changed_login_during_generation_suppresses_the_old_count() {
         "reply after login change",
     );
     assert_eq!(assistant.usage.tokens, None);
+}
+
+#[test]
+fn copilot_discloses_paper_access_before_github_sign_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut assistant = Assistant::with_profile(directory.path().join("provider.json"));
+    submit(&mut assistant, "/login", None);
+
+    let copilot_index = 5;
+    for _ in 0..copilot_index {
+        press(&mut assistant, KeyCode::Down, None);
+    }
+    assert!(render_dialog(&assistant).contains("› GitHub Copilot"));
+
+    press(&mut assistant, KeyCode::Enter, None);
+    let dialog = render_dialog(&assistant);
+    assert!(dialog.contains("GitHub Copilot receives paper excerpts and chat"));
+    assert!(dialog.contains("Sign in with your browser"));
+    assert!(dialog.contains("Sign in with a device code"));
+    assert!(!dialog.contains("API key"));
+    assert!(!dialog.contains("environment"));
+
+    let mut narrow = Terminal::new(TestBackend::new(40, 17)).unwrap();
+    narrow
+        .draw(|frame| assistant.draw_provider_dialog(frame, frame.area()))
+        .unwrap();
+    assert!(
+        narrow
+            .backend()
+            .to_string()
+            .contains("Copilot gets excerpts and chat")
+    );
+}
+
+#[test]
+fn copilot_requires_a_verified_account_and_explicit_model_across_restarts() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("provider.json");
+    let mut profile = Profile::new(Provider::Copilot, "fixture-model");
+    profile.key_source = KeySource::Copilot("test-reader".into());
+    assert!(profile.stage(&path).is_err());
+
+    profile.credential_revision = Some(uuid::Uuid::new_v4());
+    profile.stage(&path).unwrap().persist(&path).unwrap();
+    let saved = Profile::load(&path).unwrap();
+    assert_eq!(saved.copilot_account().unwrap(), "test-reader");
+
+    profile.key_source = KeySource::Copilot("another-reader".into());
+    assert_eq!(
+        crate::assistant::provider_settings::check_profile(Some(&path), &profile),
+        Err(AssistantError::ProviderPreferencesChanged)
+    );
+
+    for source in [
+        KeySource::Saved,
+        KeySource::Environment,
+        KeySource::Copilot("reader@host".into()),
+    ] {
+        profile.key_source = source;
+        assert!(profile.stage(&path).is_err());
+    }
+
+    let mut automatic = saved.clone();
+    automatic.model = "Auto".into();
+    assert!(automatic.stage(&path).is_err());
+
+    let mut other_provider = saved;
+    other_provider.provider = Provider::OpenAi;
+    assert!(other_provider.stage(&path).is_err());
 }
