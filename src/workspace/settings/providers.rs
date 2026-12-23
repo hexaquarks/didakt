@@ -153,7 +153,8 @@ impl SettingsDialog {
             return;
         }
 
-        let gap = u16::from(content.height > OPENALEX_ROWS + 2);
+        let remaining = content.bottom().saturating_sub(europe.bottom());
+        let gap = u16::from(remaining > OPENALEX_ROWS);
         let area = details(europe.bottom() + gap, content.bottom());
         let mut lines = provider_details(self.detail, quota, area.width, spacious);
         let rows = ListRows::single_lines(lines.len(), area.height);
