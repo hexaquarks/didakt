@@ -134,6 +134,10 @@ pub enum AssistantError {
     ProviderQuota,
     ProviderTimeout,
     ProviderNetwork,
+    CopilotRuntime,
+    CopilotLogin,
+    CopilotBrowser,
+    CopilotAccess,
     OllamaUnavailable,
     OllamaNoModels,
 }
@@ -184,9 +188,21 @@ impl fmt::Display for AssistantError {
             Self::ProviderModel => formatter
                 .write_str("The provider rejected the request. Try another model with /model."),
             Self::ProviderQuota => formatter.write_str(
-                "The provider reported a rate limit or quota. Check API billing or retry later.",
+                "The provider reported a rate limit or quota. Check your plan or retry later.",
             ),
             Self::ProviderTimeout => formatter.write_str("The provider timed out. Try again."),
+            Self::CopilotRuntime => {
+                formatter.write_str("Could not start GitHub Copilot. Restart Didakt and try again.")
+            }
+            Self::CopilotLogin => {
+                formatter.write_str("GitHub sign-in failed. Run /login to try again.")
+            }
+            Self::CopilotBrowser => {
+                formatter.write_str("Could not open your browser. Try a device code.")
+            }
+            Self::CopilotAccess => {
+                formatter.write_str("Check your GitHub Copilot access and available models.")
+            }
             Self::OllamaUnavailable => {
                 formatter.write_str("Cannot reach local Ollama. Start Ollama and retry.")
             }

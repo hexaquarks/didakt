@@ -23,6 +23,7 @@ pub enum Provider {
     Ollama,
     Gemini,
     DeepSeek,
+    Copilot,
     Disconnected,
 }
 
@@ -34,6 +35,7 @@ impl Provider {
             Self::Anthropic => "Anthropic API",
             Self::Gemini => "Gemini API",
             Self::DeepSeek => "DeepSeek API",
+            Self::Copilot => "GitHub Copilot",
             Self::Ollama => "Ollama (local)",
             Self::Disconnected => "Not connected",
         }
@@ -50,11 +52,12 @@ impl Provider {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum KeySource {
     Saved,
     Environment,
+    Copilot(String),
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -132,7 +135,30 @@ impl Profile {
         Ok(staging)
     }
 
+    pub(super) fn copilot_account(&self) -> Result<&str, AssistantError> {
+        let KeySource::Copilot(account) = &self.key_source else {
+            return Err(AssistantError::CopilotLogin);
+        };
+
+        if self.provider != Provider::Copilot
+            || self.credential_revision.is_none()
+            || !super::copilot::valid_account(account)
+        {
+            return Err(AssistantError::CopilotLogin);
+        }
+
+        if !super::copilot::valid_model(&self.model) {
+            return Err(AssistantError::CopilotAccess);
+        }
+
+        Ok(account)
+    }
+
     fn valid(&self) -> bool {
+        if self.provider == Provider::Copilot || matches!(self.key_source, KeySource::Copilot(_)) {
+            return self.copilot_account().is_ok();
+        }
+
         if self.provider == Provider::Disconnected {
             return self.model.is_empty();
         }

@@ -11,7 +11,7 @@ use ratatui::{
 use crate::assistant::{ExplanationLevel, panel::draw_chat_status, usage::Usage};
 use crate::{scrollbar::ListRows, theme};
 
-use super::{Command, OPENAI_METHODS, ProviderDialog, Step};
+use super::{Command, LoginPrompt, ProviderDialog, Step};
 
 const DIALOG_WIDTH: u16 = 62;
 const MESSAGE_ROWS: u16 = 3;
@@ -22,6 +22,18 @@ const CURRENT_MODEL_SUFFIX: &str = " (current)";
 const CLOSE_BUTTON_LABEL: &str = " Close ";
 
 impl ProviderDialog {
+    fn login_prompt(&self) -> Option<zeroize::Zeroizing<String>> {
+        let message = match self.copilot_prompt.as_ref()? {
+            LoginPrompt::Browser => "Finish signing in to GitHub in your browser.".to_owned(),
+            LoginPrompt::Device(code) => {
+                let page = crate::assistant::copilot::DEVICE_PAGE;
+                format!("Open {page}\nEnter code {}", code.as_str())
+            }
+        };
+
+        Some(zeroize::Zeroizing::new(message))
+    }
+
     fn centered_layout(&self, screen: Rect) -> (Rect, Rect) {
         let width = screen.width.min(DIALOG_WIDTH);
         let inner_width = width.saturating_sub(2);
@@ -32,6 +44,11 @@ impl ProviderDialog {
             let message_rows = message.line_count(text_width);
 
             u16::try_from(message_rows.saturating_add(1)).unwrap_or(u16::MAX)
+        } else if self.step == Step::ConnectingCopilot
+            && let Some(prompt) = self.login_prompt()
+        {
+            let message = Paragraph::new(prompt.as_str()).wrap(Wrap { trim: false });
+            u16::try_from(message.line_count(inner_width.max(1))).unwrap_or(u16::MAX)
         } else {
             self.choices().len() as u16
         };
@@ -50,7 +67,8 @@ impl ProviderDialog {
         } else {
             rows.max(MESSAGE_ROWS)
         };
-        let required = content_rows.saturating_add(2 + extra);
+        let account_rows = self.centered_account_rows(inner_width);
+        let required = content_rows.saturating_add(2 + extra + account_rows);
         let spare = screen.height.saturating_sub(required);
         let padding = u16::from(self.step == Step::ChooseMethod && spare >= 2);
         let height = screen.height.min(required + 2 * padding);
@@ -74,7 +92,7 @@ impl ProviderDialog {
         }
 
         let padded_width = width.saturating_sub(2 * theme::PANEL_PADDING);
-        if height < OPENAI_METHODS.len() as u16 + self.error_rows(padded_width) {
+        if height < self.methods().len() as u16 + self.error_rows(padded_width) {
             return 0;
         }
 
@@ -131,6 +149,13 @@ impl ProviderDialog {
 
         match self.step {
             Step::Message => self.draw_message(frame, body),
+            Step::ConnectingCopilot => {
+                if let Some(prompt) = self.login_prompt() {
+                    draw_text(frame, body, &prompt, theme::dialog());
+                } else {
+                    draw_text(frame, body, "Connecting to GitHub…", theme::muted());
+                }
+            }
             Step::ConnectingCodex => {
                 draw_text(frame, body, "Waiting for Codex sign-in…", theme::muted())
             }
@@ -179,11 +204,14 @@ impl ProviderDialog {
             (self.models.len() as u16).max(MESSAGE_ROWS)
         };
         let required = error_rows.saturating_add(u16::from(!empty));
-        let heading = if available.saturating_sub(required) >= MODEL_HEADING_ROWS {
-            MODEL_HEADING_ROWS
-        } else {
+        let body_width = chat.width - 2 * inset;
+        let offset = if empty {
             0
+        } else {
+            MODEL_LABEL_INSET.min(body_width)
         };
+        let title_width = body_width - offset;
+        let (title, heading) = self.panel_heading(title_width, available.saturating_sub(required));
 
         let rows = choice_rows
             .saturating_add(error_rows)
@@ -203,16 +231,54 @@ impl ProviderDialog {
         frame.render_widget(Clear, area);
         frame.render_widget(Block::default().style(theme::dialog()), area);
         if heading > 0 {
-            let offset = if empty {
-                0
-            } else {
-                MODEL_LABEL_INSET.min(body.width)
-            };
-            let title = Rect::new(body.x + offset, body.y, body.width - offset, 1);
-            frame.render_widget(Line::styled("Choose a model", theme::title(true)), title);
+            let area = Rect::new(body.x + offset, body.y, title_width, heading);
+            draw_text(frame, area, &title, theme::title(true));
         }
 
         Rect::new(body.x, body.y + heading, body.width, body.height - heading)
+    }
+
+    fn panel_heading(&self, width: u16, available: u16) -> (String, u16) {
+        let title = self.model_heading();
+        let Some(account) = &self.copilot_account else {
+            let rows = if available >= MODEL_HEADING_ROWS {
+                MODEL_HEADING_ROWS
+            } else {
+                0
+            };
+            return (title, rows);
+        };
+
+        // Keep the first choice visible and prioritize the account over the title in short panels.
+        let handle = format!("@{account}");
+        let handle_rows = wrapped_rows(&handle, width);
+        if available <= handle_rows {
+            return (handle, available);
+        }
+
+        if title.len() <= usize::from(width) {
+            return (title, MODEL_HEADING_ROWS);
+        }
+
+        let rows = available.min(handle_rows + MODEL_HEADING_ROWS);
+        (format!("Choose a model\n{handle}"), rows)
+    }
+
+    fn centered_account_rows(&self, width: u16) -> u16 {
+        if matches!(self.step, Step::ChooseModel | Step::LoadingModels)
+            && let Some(account) = &self.copilot_account
+        {
+            return wrapped_rows(&format!("@{account}"), width);
+        }
+
+        0
+    }
+
+    fn model_heading(&self) -> String {
+        match &self.copilot_account {
+            Some(account) => format!("Choose a model for @{account}"),
+            None => "Choose a model".into(),
+        }
     }
 
     fn draw_centered_panel(&self, frame: &mut Frame) -> Rect {
@@ -223,9 +289,20 @@ impl ProviderDialog {
 
         let title = match self.step {
             Step::ChooseProvider => " Choose a provider ",
+            Step::ChooseMethod if self.provider == super::Provider::Copilot => {
+                let disclosure = " GitHub Copilot receives paper excerpts and chat ";
+                let width = Block::bordered().inner(area).width;
+
+                if disclosure.len() <= usize::from(width) {
+                    disclosure
+                } else {
+                    " Copilot gets excerpts and chat "
+                }
+            }
             Step::ChooseMethod => " Choose a sign-in method ",
             Step::EnterKey => " Enter an API key ",
             Step::ChooseModel | Step::LoadingModels => " Choose a model ",
+            Step::ConnectingCopilot => " GitHub Copilot ",
             Step::ConnectingCodex => " ChatGPT / Codex ",
             Step::Saving | Step::Message => " Provider settings ",
         };
@@ -238,6 +315,22 @@ impl ProviderDialog {
                 .style(theme::dialog()),
             area,
         );
+
+        let account_rows = self
+            .centered_account_rows(body.width)
+            .min(body.height.saturating_sub(1));
+        if account_rows > 0
+            && let Some(account) = &self.copilot_account
+        {
+            let label = Rect::new(body.x, body.y, body.width, account_rows);
+            draw_text(frame, label, &format!("@{account}"), theme::title(true));
+            return Rect::new(
+                body.x,
+                label.bottom(),
+                body.width,
+                body.height - account_rows,
+            );
+        }
 
         body
     }
@@ -318,12 +411,12 @@ impl ProviderDialog {
         scroll.draw(frame, list, rows, window.start, true);
 
         let feedback = Rect::new(body.x, list.bottom(), body.width, body.height - list.height);
-        draw_text(
-            frame,
-            feedback,
-            &self.message,
-            Style::new().fg(theme::ERROR),
-        );
+        let color = if self.empty_copilot_catalog {
+            theme::ATTENTION
+        } else {
+            theme::ERROR
+        };
+        draw_text(frame, feedback, &self.message, Style::new().fg(color));
     }
 
     fn error_rows(&self, width: u16) -> u16 {
@@ -345,7 +438,7 @@ impl ProviderDialog {
 
         let mut height = body.height - message_rows;
         if self.step == Step::ChooseMethod {
-            height = height.min(OPENAI_METHODS.len() as u16);
+            height = height.min(self.methods().len() as u16);
         }
 
         Rect { height, ..body }
@@ -381,11 +474,170 @@ fn provider_row(choice: &str, selected: bool) -> Line<'_> {
     .style(theme::dialog().bg(background))
 }
 
+fn wrapped_rows(text: &str, width: u16) -> u16 {
+    let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
+    paragraph.line_count(width.max(1)) as u16
+}
+
 fn draw_text(frame: &mut Frame, area: Rect, text: &str, style: Style) {
     if !area.is_empty() && !text.is_empty() {
         frame.render_widget(
             Paragraph::new(text).style(style).wrap(Wrap { trim: false }),
             area,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+
+    #[test]
+    fn copilot_sign_in_can_retry_in_place() {
+        let mut dialog = ProviderDialog::new();
+        dialog.provider = super::super::Provider::Copilot;
+        dialog.step = Step::ConnectingCopilot;
+
+        dialog.recover(super::super::AssistantError::CopilotLogin);
+
+        assert!(dialog.step == Step::ChooseMethod);
+        assert_eq!(dialog.message, "GitHub sign-in failed. Try again.");
+    }
+
+    #[test]
+    fn copilot_empty_catalog_keeps_the_signed_in_account_in_the_picker() {
+        use super::super::{AssistantError, LoginJob, Outcome, Provider, ProviderSettings};
+
+        // Only drive the simulated sign-in. Drop discovery before the executor can run it.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let mut settings = ProviderSettings::default();
+        let previous = settings.profile.clone();
+        let mut dialog = ProviderDialog::new();
+        dialog.provider = Provider::Copilot;
+        dialog.step = Step::ConnectingCopilot;
+        dialog.job = Some(LoginJob::spawn(&runtime, async {
+            Ok(Outcome::CopilotSignedIn("test-reader".into()))
+        }));
+
+        runtime
+            .block_on(&mut dialog.job.as_mut().unwrap().task)
+            .unwrap();
+        dialog.poll(&mut settings, &runtime);
+        assert!(dialog.step == Step::LoadingModels);
+        drop(dialog.job.take());
+        dialog.recover(AssistantError::NoProviderModels);
+
+        assert!(dialog.step == Step::ChooseModel);
+        assert!(dialog.choices().is_empty());
+        assert_eq!(dialog.copilot_account.as_deref(), Some("test-reader"));
+        assert_eq!(settings.profile, previous);
+
+        for width in [40, 92] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+            terminal
+                .draw(|frame| dialog.draw(frame, frame.area(), "", None, Usage::default()))
+                .unwrap();
+
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("Choose a model"), "{screen}");
+            assert!(screen.contains("@test-reader"), "{screen}");
+            assert!(screen.contains("No models available yet"), "{screen}");
+            assert!(screen.contains("GitHub"), "{screen}");
+            assert!(screen.contains("retry"), "{screen}");
+
+            let cells = terminal.backend().buffer().content();
+            assert!(cells.iter().any(|cell| cell.fg == theme::ATTENTION));
+            assert!(!cells.iter().any(|cell| cell.fg == theme::ERROR));
+            assert!(!screen.contains("Sign in"), "{screen}");
+        }
+    }
+
+    #[test]
+    fn copilot_browser_prompt_keeps_oauth_details_out_of_the_terminal() {
+        let mut dialog = ProviderDialog::new();
+        dialog.provider = super::super::Provider::Copilot;
+        dialog.step = Step::ConnectingCopilot;
+        dialog.copilot_prompt = Some(LoginPrompt::Browser);
+
+        for width in [40, 92] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 17)).unwrap();
+            terminal
+                .draw(|frame| {
+                    dialog.draw(frame, frame.area(), "", None, Usage::default());
+                })
+                .unwrap();
+
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("Finish signing in to GitHub"));
+            assert!(screen.contains("browser."));
+            assert!(!screen.contains("https://"));
+        }
+    }
+
+    #[test]
+    fn copilot_shows_the_device_page_and_code_together() {
+        let mut dialog = ProviderDialog::new();
+        dialog.provider = super::super::Provider::Copilot;
+        dialog.step = Step::ConnectingCopilot;
+        let code = zeroize::Zeroizing::new("ABCD-EFGH".into());
+        dialog.copilot_prompt = Some(super::LoginPrompt::Device(code));
+
+        for width in [20, 40, 92] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 17)).unwrap();
+            terminal
+                .draw(|frame| {
+                    dialog.draw(frame, frame.area(), "", None, Usage::default());
+                })
+                .unwrap();
+
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("ABCD-EFGH"), "{screen}");
+            if width >= 40 {
+                assert!(screen.contains("Open https://github.com/login/device"));
+                assert!(screen.contains("Enter code ABCD-EFGH"));
+            }
+        }
+    }
+
+    #[test]
+    fn copilot_shows_the_complete_login_before_the_first_model() {
+        let account = "test-reader-with-a-long-github-handle-a";
+        assert_eq!(account.len(), 39);
+
+        let mut dialog = ProviderDialog::new();
+        dialog.provider = super::super::Provider::Copilot;
+        dialog.step = Step::ChooseModel;
+        dialog.copilot_account = Some(account.into());
+        dialog.models = vec!["sample-model".into()];
+
+        for width in [39, 57, 92] {
+            for centered in [false, true] {
+                let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+                terminal
+                    .draw(|frame| {
+                        let chat = if centered {
+                            Rect::default()
+                        } else {
+                            frame.area()
+                        };
+                        dialog.draw(frame, chat, "", None, Usage::default());
+                    })
+                    .unwrap();
+
+                let screen = terminal.backend().to_string();
+                let (heading, _) = screen
+                    .split_once("sample-model")
+                    .unwrap_or_else(|| panic!("{screen}"));
+                let visible: String = heading
+                    .chars()
+                    .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '@' | '-'))
+                    .collect();
+                assert!(visible.contains(&format!("@{account}")), "{screen}");
+            }
+        }
     }
 }

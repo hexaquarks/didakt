@@ -57,6 +57,16 @@ impl ProviderBackends {
                     .answer(&profile, &key, prompt, progress, admit_request)
                     .await
             }
+            Provider::Copilot => {
+                super::copilot::answer(
+                    profile.copilot_account()?,
+                    &profile.model,
+                    prompt,
+                    progress,
+                    admit_request,
+                )
+                .await
+            }
             Provider::Ollama => {
                 super::ollama::answer(&profile.model, prompt, progress, admit_request).await
             }
@@ -71,6 +81,19 @@ impl ProviderBackends {
     ) -> Result<Vec<String>, AssistantError> {
         let path = path.as_deref();
         check_profile(path, &profile)?;
+
+        if profile.provider == Provider::Copilot {
+            let expected = profile.copilot_account()?;
+            let (account, models) =
+                super::copilot::discover(Some(expected), || lock_current_profile(path, &profile))
+                    .await?;
+
+            if account != expected {
+                return Err(AssistantError::CopilotLogin);
+            }
+
+            return Ok(models);
+        }
 
         if profile.provider == Provider::Ollama {
             return super::ollama::discover(|| lock_current_profile(path, &profile)).await;

@@ -16,9 +16,10 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::scrollbar::{ListScroll, Scroll, clamp_selection};
 
 use super::commands::Command;
+use super::copilot::{LoginPrompt, SignIn};
 use super::provider::AssistantError;
 use super::provider_api::{codex_models, model_label};
-use super::provider_profile::{MAX_API_KEY_BYTES, Profile, Provider, validate_key};
+use super::provider_profile::{KeySource, MAX_API_KEY_BYTES, Profile, Provider, validate_key};
 use super::provider_settings::{ProviderSettings, admit_login, save_connection};
 
 #[path = "provider_login_view.rs"]
@@ -30,20 +31,31 @@ const PROVIDERS: &[(Provider, &str)] = &[
     (Provider::Ollama, "Ollama (local)"),
     (Provider::Gemini, "Google / Gemini"),
     (Provider::DeepSeek, "DeepSeek API"),
+    (Provider::Copilot, "GitHub Copilot"),
 ];
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Method {
     CodexBrowser,
+    Copilot(SignIn),
     NewKey,
 }
 
 const OPENAI_METHODS: &[Method] = &[Method::CodexBrowser, Method::NewKey];
 
+fn remote_terminal() -> bool {
+    let has = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    has("SSH_CONNECTION")
+        || has("SSH_TTY")
+        || (cfg!(target_os = "linux") && !has("DISPLAY") && !has("WAYLAND_DISPLAY"))
+}
+
 impl Method {
     fn label(self) -> &'static str {
         match self {
             Self::CodexBrowser => "Sign in with ChatGPT",
+            Self::Copilot(SignIn::Browser) => "Sign in with your browser",
+            Self::Copilot(SignIn::Device) => "Sign in with a device code",
             Self::NewKey => "Use an API key",
         }
     }
@@ -55,6 +67,7 @@ enum Step {
     ChooseMethod,
     EnterKey,
     ConnectingCodex,
+    ConnectingCopilot,
     LoadingModels,
     ChooseModel,
     Saving,
@@ -67,11 +80,14 @@ pub(super) struct ProviderDialog {
     provider: Provider,
     key: Zeroizing<String>,
     key_rejected: bool,
+    copilot_prompt: Option<LoginPrompt>,
+    copilot_account: Option<String>,
     models: Vec<String>,
     selected: usize,
     body: Cell<Rect>,
     scroll: RefCell<ListScroll>,
     message: String,
+    empty_copilot_catalog: bool,
     job: Option<LoginJob>,
 }
 
@@ -100,11 +116,14 @@ impl ProviderDialog {
             provider: Provider::OpenAi,
             key: Zeroizing::new(String::new()),
             key_rejected: false,
+            copilot_account: None,
+            copilot_prompt: None,
             models: Vec::new(),
             selected: 0,
             body: Cell::default(),
             scroll: RefCell::default(),
             message: String::new(),
+            empty_copilot_catalog: false,
             job: None,
         }
     }
@@ -146,6 +165,7 @@ impl ProviderDialog {
             }
         };
         self.provider = profile.provider;
+        self.copilot_account = profile.copilot_account().ok().map(str::to_owned);
 
         if self.provider == Provider::Codex {
             self.choose_models(codex_models(), settings);
@@ -314,10 +334,21 @@ impl ProviderDialog {
         self.message = format!("{message} Press Backspace to type again.");
     }
 
+    fn methods(&self) -> &[Method] {
+        match self.provider {
+            Provider::OpenAi => OPENAI_METHODS,
+            Provider::Copilot => &[
+                Method::Copilot(SignIn::Browser),
+                Method::Copilot(SignIn::Device),
+            ],
+            _ => &[],
+        }
+    }
+
     fn choices(&self) -> Vec<&str> {
         match self.step {
             Step::ChooseProvider => PROVIDERS.iter().map(|(_, label)| *label).collect(),
-            Step::ChooseMethod => OPENAI_METHODS.iter().map(|method| method.label()).collect(),
+            Step::ChooseMethod => self.methods().iter().map(|method| method.label()).collect(),
             Step::ChooseModel => self
                 .models
                 .iter()
@@ -346,6 +377,12 @@ impl ProviderDialog {
 
                 match self.provider {
                     Provider::OpenAi => self.step = Step::ChooseMethod,
+                    Provider::Copilot => {
+                        self.step = Step::ChooseMethod;
+                        if remote_terminal() {
+                            self.advance(true);
+                        }
+                    }
                     Provider::Ollama => self.start_models(settings, runtime),
                     Provider::Anthropic | Provider::Gemini | Provider::DeepSeek => {
                         self.step = Step::EnterKey;
@@ -368,7 +405,7 @@ impl ProviderDialog {
     fn activate_method(&mut self, settings: &ProviderSettings, runtime: &Runtime) {
         self.message.clear();
 
-        match OPENAI_METHODS[self.selected] {
+        match self.methods()[self.selected] {
             Method::CodexBrowser => {
                 let codex = settings.backends.codex.clone();
                 self.job = Some(LoginJob::spawn(runtime, async move {
@@ -378,11 +415,30 @@ impl ProviderDialog {
                 self.step = Step::ConnectingCodex;
             }
             Method::NewKey => self.step = Step::EnterKey,
+            Method::Copilot(method) => self.start_copilot(settings, runtime, method),
         }
+    }
+
+    fn start_copilot(&mut self, settings: &ProviderSettings, runtime: &Runtime, method: SignIn) {
+        self.step = Step::ConnectingCopilot;
+        let previous = settings.profile.clone();
+        let path = settings.path.clone();
+        let (sender, receiver) = oneshot::channel();
+
+        let mut job = LoginJob::spawn(runtime, async move {
+            let account =
+                super::copilot::login(method, sender, || admit_login(path.as_deref(), &previous))
+                    .await?;
+
+            Ok(Outcome::CopilotSignedIn(account))
+        });
+        job.prompt = Some(receiver);
+        self.job = Some(job);
     }
 
     fn start_models(&mut self, settings: &ProviderSettings, runtime: &Runtime) {
         self.message.clear();
+        self.empty_copilot_catalog = false;
         self.step = Step::LoadingModels;
         let backends = settings.backends.clone();
 
@@ -407,6 +463,22 @@ impl ProviderDialog {
 
         let previous = settings.profile.clone();
         let path = settings.path.clone();
+
+        if provider == Provider::Copilot {
+            // The SDK can save a user without making them the default. Pin retries to that user.
+            let account = self.copilot_account.clone();
+            self.job = Some(LoginJob::spawn(runtime, async move {
+                let expected = account.ok_or(AssistantError::CopilotLogin)?;
+                let (_, models) = super::copilot::discover(Some(&expected), || {
+                    admit_login(path.as_deref(), &previous)
+                })
+                .await?;
+
+                Ok(Outcome::Models(models))
+            }));
+            return;
+        }
+
         let key = SecretString::from(self.key.to_string());
 
         self.job = Some(LoginJob::spawn(runtime, async move {
@@ -422,11 +494,19 @@ impl ProviderDialog {
     }
 
     fn choose_models(&mut self, models: Vec<String>, settings: &ProviderSettings) {
+        if self.provider == Provider::Copilot
+            && (models.is_empty() || models.iter().any(|id| !super::copilot::valid_model(id)))
+        {
+            self.recover(AssistantError::CopilotAccess);
+            return;
+        }
+
         self.selected = settings
             .profile
             .as_ref()
             .ok()
             .filter(|profile| profile.provider == self.provider)
+            .filter(|profile| profile.copilot_account().ok() == self.copilot_account.as_deref())
             .and_then(|profile| models.iter().position(|model| *model == profile.model))
             .unwrap_or(0);
         self.models = models;
@@ -439,13 +519,22 @@ impl ProviderDialog {
             return;
         };
 
-        let profile = match (&self.command, &settings.profile) {
+        let mut profile = match (&self.command, &settings.profile) {
             (Command::Model, Ok(active)) => Profile {
                 model: model.clone(),
                 ..active.clone()
             },
             _ => Profile::new(self.provider, model),
         };
+
+        if self.provider == Provider::Copilot {
+            let Some(account) = &self.copilot_account else {
+                self.recover(AssistantError::CopilotLogin);
+                return;
+            };
+
+            profile.key_source = KeySource::Copilot(account.clone());
+        }
 
         self.save(profile, settings, runtime);
     }
@@ -489,15 +578,29 @@ impl ProviderDialog {
         let Some(job) = &mut self.job else {
             return LoginPoll::Idle;
         };
+
+        if let Some(receiver) = &mut job.prompt
+            && let Ok(prompt) = receiver.try_recv()
+        {
+            self.copilot_prompt = Some(prompt);
+            job.prompt = None;
+            return LoginPoll::Redraw;
+        }
+
         let result = match job.receiver.try_recv() {
             Ok(result) => result,
             Err(oneshot::error::TryRecvError::Empty) => return LoginPoll::Idle,
             Err(oneshot::error::TryRecvError::Closed) => Err(AssistantError::Unavailable),
         };
         self.job = None;
+        self.copilot_prompt = None;
 
         match result {
             Ok(Outcome::Models(models)) => self.choose_models(models, settings),
+            Ok(Outcome::CopilotSignedIn(account)) => {
+                self.copilot_account = Some(account);
+                self.start_models(settings, runtime);
+            }
             Ok(Outcome::CodexVerified) => {
                 let profile = match &settings.profile {
                     Ok(active) if active.provider == Provider::Codex => active.clone(),
@@ -525,9 +628,22 @@ impl ProviderDialog {
     }
 
     fn recover(&mut self, error: AssistantError) {
-        self.message = error.to_string();
+        self.empty_copilot_catalog = self.provider == Provider::Copilot
+            && self.step == Step::LoadingModels
+            && error == AssistantError::NoProviderModels;
+
+        self.message = match (self.step, error) {
+            _ if self.empty_copilot_catalog => {
+                "No models available yet. Check your Copilot plan on GitHub, then press Enter to retry.".into()
+            }
+            (Step::ConnectingCopilot, AssistantError::CopilotLogin) => {
+                "GitHub sign-in failed. Try again.".into()
+            }
+            _ => error.to_string(),
+        };
+
         self.step = match self.step {
-            Step::ConnectingCodex => Step::ChooseMethod,
+            Step::ConnectingCodex | Step::ConnectingCopilot => Step::ChooseMethod,
             Step::LoadingModels
                 if self.command == Command::Login && self.provider.key_variable().is_some() =>
             {
@@ -551,6 +667,13 @@ fn connection_message(profile: &Profile, warning: Option<AssistantError>) -> Str
         return "Disconnected from the provider.".into();
     }
 
+    if let KeySource::Copilot(account) = &profile.key_source {
+        return format!(
+            "Connected to GitHub Copilot as @{account} with {}.",
+            model_label(profile.provider, &profile.model)
+        );
+    }
+
     format!(
         "Connected to {} with {}.",
         profile.provider.label(),
@@ -560,6 +683,7 @@ fn connection_message(profile: &Profile, warning: Option<AssistantError>) -> Str
 
 enum Outcome {
     CodexVerified,
+    CopilotSignedIn(String),
     Models(Vec<String>),
     ProfileSaved(Profile, Option<AssistantError>),
 }
@@ -573,6 +697,7 @@ pub(super) enum LoginPoll {
 
 struct LoginJob {
     task: JoinHandle<()>,
+    prompt: Option<oneshot::Receiver<LoginPrompt>>,
     receiver: oneshot::Receiver<Result<Outcome, AssistantError>>,
 }
 
@@ -587,7 +712,11 @@ impl LoginJob {
             let _ = sender.send(outcome);
         });
 
-        Self { task, receiver }
+        Self {
+            task,
+            receiver,
+            prompt: None,
+        }
     }
 }
 
