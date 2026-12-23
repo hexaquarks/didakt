@@ -931,6 +931,67 @@ fn compact_pane_shows_the_question_draft_and_physical_page_citation() {
 }
 
 #[test]
+fn transcript_starts_one_empty_row_below_the_switcher() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    use crate::{conversation_storage::CompletedTurn, theme};
+
+    let answer = (1..=24)
+        .map(|line| format!("Reply row {line}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    for (width, height, separator) in [(22, 12, 1), (68, 24, 2)] {
+        let (mut assistant, _) = fake_assistant();
+        let id = version(1);
+        assistant.restore_chat(
+            &id,
+            vec![CompletedTurn {
+                question: "testing".to_owned(),
+                answer: answer.clone(),
+                cited_pages: vec![],
+            }],
+        );
+        assistant.select_paper(Some(&id));
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut draw = |assistant: &Assistant, expected: &str| {
+            terminal
+                .draw(|frame| {
+                    assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+                })
+                .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            let inner = theme::paper_side_content(*buffer.area());
+            let gap = inner.top() + 1;
+            for x in inner.left()..inner.right() {
+                let cell = &buffer[(x, gap)];
+                assert_eq!(cell.symbol(), " ");
+                assert_eq!(cell.bg, theme::BACKGROUND);
+            }
+
+            let first_message: String = (inner.left()..inner.right())
+                .map(|x| buffer[(x, gap + 1)].symbol())
+                .collect();
+            assert!(
+                first_message.contains(expected),
+                "{width}x{height}: {first_message}"
+            );
+        };
+
+        draw(&assistant, "testing");
+
+        assistant.set_chat_scroll(separator);
+        draw(&assistant, "Reply row 1");
+        assert_eq!(
+            assistant.conversation().unwrap().transcript.borrow().offset,
+            separator
+        );
+    }
+}
+
+#[test]
 fn transcript_leaves_one_unshaded_row_above_the_composer() {
     use ratatui::{Terminal, backend::TestBackend, layout::Position, style::Color};
 

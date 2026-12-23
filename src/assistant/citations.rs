@@ -149,6 +149,7 @@ pub(super) struct Citations {
     links: Vec<Link>,
     history: Rect,
     offset: usize,
+    first_visible: usize,
     focused: Option<usize>,
     pressed: Option<usize>,
 }
@@ -158,18 +159,34 @@ impl Citations {
         self.focused.is_some()
     }
 
-    pub(super) fn update(&mut self, links: Vec<Link>, history: Rect, offset: usize) -> usize {
+    pub(super) fn update(
+        &mut self,
+        links: Vec<Link>,
+        history: Rect,
+        offset: usize,
+        rows: &[Line<'_>],
+    ) -> (usize, usize) {
         self.links = links;
         self.focused = self.focused.filter(|&index| index < self.links.len());
         let offset = self.visible_offset(history, offset);
 
-        if self.history != history || self.offset != offset {
+        // The switcher already has a gap. Skip leading blank rows when painting,
+        // while keeping the logical scroll offset for keyboard navigation.
+        let leading_blanks = rows
+            .iter()
+            .skip(offset)
+            .take_while(|row| row.spans.iter().all(|span| span.content.trim().is_empty()))
+            .count();
+        let first_visible = offset + leading_blanks;
+
+        if self.history != history || self.offset != offset || self.first_visible != first_visible {
             self.pressed = None;
         }
 
         self.history = history;
         self.offset = offset;
-        offset
+        self.first_visible = first_visible;
+        (offset, first_visible)
     }
 
     // Reflow can move the focused link. Keep Enter bound to it even with a draft.
@@ -184,12 +201,14 @@ impl Citations {
     }
 
     fn area(&self, index: usize) -> Option<Rect> {
-        self.links.get(index)?.area(self.history, self.offset)
+        self.links
+            .get(index)?
+            .area(self.history, self.first_visible)
     }
 
     fn at(&self, point: Position) -> Option<usize> {
         self.links.iter().position(|link| {
-            link.area(self.history, self.offset)
+            link.area(self.history, self.first_visible)
                 .is_some_and(|area| area.contains(point))
         })
     }
