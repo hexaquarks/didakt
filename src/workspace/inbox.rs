@@ -107,7 +107,9 @@ impl InboxEvent {
     }
 
     fn merge_metadata(&mut self, paper: Paper, complete: bool) {
-        if !self.paper.id.has_pdf()
+        // Announcements synthesize a PDF URL even when indexed metadata had no link.
+        if complete
+            && !self.paper.id.has_pdf()
             && paper.id.has_pdf()
             && self.paper.id.version() == paper.id.version()
         {

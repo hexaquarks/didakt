@@ -393,13 +393,16 @@ impl InboxView {
             self.reveal_in_days(&days, id);
         }
 
-        let current = self.rows.get(self.selected);
+        let current = self.retained_row(self.selected, state);
         let mut viewport = self.scroll.get_mut().position();
-        let anchor = self.rows.get(viewport.record);
+        let anchor = self.retained_row(viewport.record, state);
 
-        for retained in [current, anchor.filter(|_| viewport.detached)]
-            .into_iter()
-            .flatten()
+        for retained in [
+            current.as_ref(),
+            anchor.as_ref().filter(|_| viewport.detached),
+        ]
+        .into_iter()
+        .flatten()
         {
             let Some(shown) = self.expanded.get_mut(&retained.date) else {
                 continue;
@@ -474,7 +477,7 @@ impl InboxView {
                 record: heading,
                 ..ListPosition::default()
             };
-        } else if let Some(index) = anchor.and_then(|row| index_of(&row.key)) {
+        } else if let Some(index) = anchor.as_ref().and_then(|row| index_of(&row.key)) {
             viewport.record = index;
         } else {
             viewport.record = anchor
@@ -507,6 +510,19 @@ impl InboxView {
                 Command::ShowMore(_) | Command::Fetch(_) | Command::ToggleDay(_)
             )
         });
+    }
+
+    // A newly assigned PMCID can change both the key and the sort order.
+    fn retained_row(&self, index: usize, state: &InboxState) -> Option<feed::Row> {
+        let mut row = self.rows.get(index)?.clone();
+        if let feed::Key::Paper(id) = &row.key
+            && let Some(event) = state.event(id)
+        {
+            row.key = feed::Key::Paper(EventId::NewPaper(event.paper.id.work_id().to_owned()));
+            row.date = event.feed_date();
+        }
+
+        Some(row)
     }
 
     fn expand_default_days(&mut self, days: &[feed::Day]) {

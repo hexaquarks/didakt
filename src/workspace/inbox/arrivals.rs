@@ -678,7 +678,12 @@ mod tests {
         apply(&mut state, vec![record.clone(), distinct.clone()]);
         let queued = super::super::EventId::NewPaper("MED1234".into());
         assert!(state.set_read(&queued, true));
-        state.selected_work = Some("MED1234".into());
+
+        state.include_without_pdf = true;
+        let mut view = super::super::view::InboxView::default();
+        view.open(&state);
+        assert_eq!(view.selected(), Some(&queued));
+        state.remember("MED1234");
 
         let mut copy = paper(1, now.date());
         copy.id = PaperId::europe_pmc(
@@ -691,7 +696,15 @@ mod tests {
             medline_id: Some("MED1234".into()),
             ..Default::default()
         }));
+
         apply(&mut state, vec![copy.clone()]);
+        view.update(&state);
+        let selected = view.selected().unwrap();
+        assert_eq!(selected, &super::super::EventId::NewPaper("PMC5678".into()));
+        assert!(state.set_read(selected, false));
+        assert!(!state.events["PMC5678"].is_read());
+        assert!(state.events["MED5678"].is_read());
+        assert!(state.set_read(selected, true));
 
         let mut state = restart(&state);
         apply(&mut state, vec![record, copy.clone()]);
