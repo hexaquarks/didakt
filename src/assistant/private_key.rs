@@ -21,6 +21,18 @@ pub(super) struct PrivateKey {
     _directory: File,
 }
 
+// Aliases of a whole library are valid. Linking only its preferences
+// directory would let a different library read or retire the same keys.
+fn private_preferences(path: &Path) -> Result<&Path, AssistantError> {
+    let directory = path.parent().ok_or(PrivateKeyFile)?;
+    let metadata = directory.symlink_metadata().map_err(|_| PrivateKeyFile)?;
+    if !metadata.is_dir() {
+        return Err(PrivateKeyFile);
+    }
+
+    Ok(directory)
+}
+
 impl PrivateKey {
     pub(super) fn open(
         home: Option<&Path>,
@@ -40,12 +52,12 @@ impl PrivateKey {
         let home = home.ok_or(PrivateKeyFile)?;
         let path = path.ok_or(PrivateKeyFile)?;
 
-        // A library alias must resolve to the same private key. The profile
-        // itself may not exist yet, and native account names must stay unchanged.
-        let preferences = path.parent().ok_or(PrivateKeyFile)?;
-        let canonical = preferences.canonicalize().map_err(|_| PrivateKeyFile)?;
+        // Canonicalize only the library root. The profile itself may not exist yet.
+        let preferences = private_preferences(path)?;
         let library = preferences.parent().ok_or(PrivateKeyFile)?;
-        let profile_path = canonical.join(path.file_name().ok_or(PrivateKeyFile)?);
+        let canonical = library.canonicalize().map_err(|_| PrivateKeyFile)?;
+        let relative = path.strip_prefix(library).map_err(|_| PrivateKeyFile)?;
+        let profile_path = canonical.join(relative);
 
         let directory = home.join(".didakt-keys");
         let account = Keychain::new(Some(&profile_path)).account(profile.provider)?;
@@ -301,6 +313,12 @@ pub(super) fn finish_cleanup(
     // During repair we cannot tell which key survived. Keep each record until
     // a new profile commits, even if another repair is interrupted first.
     let records = cleanup_records(path)?;
+    if !records.is_empty()
+        || active.is_some_and(|profile| profile.key_source == KeySource::PrivateFile)
+    {
+        private_preferences(path)?;
+    }
+
     let Some(active) = active else {
         return Ok(());
     };

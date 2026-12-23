@@ -802,3 +802,32 @@ fn private_key_replacement_through_a_library_alias_retires_the_original() {
     sandbox.assert_cleanup_finished();
     assert!(sandbox.keys().read_dir().unwrap().next().is_none());
 }
+
+#[test]
+fn linked_preferences_do_not_grant_another_library_private_key_access() {
+    let original = Sandbox::new();
+    let mut other = Sandbox::new();
+    other.home = original.home.clone();
+    let (endpoint, requests, remaining) = observed_http_fixture(vec![catalog(Provider::DeepSeek)]);
+    let mut app = original.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+    drop(app);
+    requests.recv_timeout(DEADLINE).unwrap();
+
+    let saved = fs::read(&original.profile).unwrap();
+    let record = original.private_record();
+    let linked = other.profile.parent().unwrap();
+    fs::create_dir_all(linked.parent().unwrap()).unwrap();
+    symlink(original.profile.parent().unwrap(), linked).unwrap();
+
+    for command in ["/model", "/logout"] {
+        let mut reopened = other.app(&endpoint);
+        submit(&mut reopened, command, None);
+        wait_screen(&mut reopened, "ownership");
+        assert_no_extra_connection(&remaining);
+        assert!(fs::read(&original.profile).unwrap() == saved);
+        assert!(record.exists());
+        assert!(fs::read_to_string(original.key()).unwrap() == "synthetic-key");
+    }
+}
