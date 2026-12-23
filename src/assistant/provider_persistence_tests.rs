@@ -609,6 +609,12 @@ fn reconnect_after_interrupted_logout_retires_only_the_disconnected_key() {
 #[cfg(target_os = "macos")]
 #[test]
 fn failed_private_key_removal_undoes_native_replacement() {
+    check_removal_failure(false);
+    check_removal_failure(true);
+}
+
+#[cfg(target_os = "macos")]
+fn check_removal_failure(interrupted: bool) {
     // An immutable file has valid ownership and mode but cannot be unlinked.
     struct ImmutableKey(PathBuf);
 
@@ -640,6 +646,11 @@ fn failed_private_key_removal_undoes_native_replacement() {
     let key = ImmutableKey(sandbox.key());
     set_flags(&key.0, "uchg");
 
+    let marker = sandbox.profile.with_file_name("provider-key-update");
+    if interrupted {
+        fs::write(&marker, b"").unwrap();
+    }
+
     let store = Arc::new(MemoryStore::default());
     store.set(Provider::DeepSeek, &"prior".into()).unwrap();
     app.providers.backends.store = store.clone();
@@ -650,6 +661,11 @@ fn failed_private_key_removal_undoes_native_replacement() {
     assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key");
     let saved = store.get(Provider::DeepSeek).unwrap().unwrap();
     assert!(saved.expose_secret() == "prior");
+
+    assert_eq!(marker.exists(), interrupted);
+    if interrupted {
+        fs::remove_file(marker).unwrap();
+    }
     sandbox.assert_cleanup_finished();
 }
 

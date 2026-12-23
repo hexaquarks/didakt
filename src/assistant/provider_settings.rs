@@ -342,7 +342,6 @@ pub(super) fn save_connection(
     // Valid permissions do not guarantee unlink will succeed. Only undo a
     // replacement while the previous private revision is still usable.
     if error == AssistantError::PrivateKeyFile
-        && !interrupted
         && let (Some(path), Some(active), Some(change)) = (path, old, update)
         && active.key_source == KeySource::PrivateFile
         && backends.read_key(active, Some(path)).is_ok()
@@ -352,7 +351,14 @@ pub(super) fn save_connection(
         rollback
             .persist(path)
             .map_err(|_| AssistantError::InterruptedKeyUpdate)?;
-        finish_key_update(Some(path), active, backends)?;
+
+        // A failed repair must preserve the marker from the original interruption.
+        #[cfg(unix)]
+        private_key::finish_cleanup(backends.private_home.as_deref(), path, Some(active))?;
+        if !interrupted {
+            clear_key_update(path)?;
+        }
+
         return Err(error);
     }
 
