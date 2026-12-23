@@ -92,7 +92,8 @@ impl SavedPapers {
             .map(|entry| &entry.paper)
             .filter(|paper| {
                 paper.id.has_pdf()
-                    && paper.id.work_id() == id.work_id()
+                    && (paper.id.work_id() == id.work_id()
+                        || paper.medline_id() == Some(id.work_id()))
                     && paper.id.version() == id.version()
             });
         let copy = matches.next()?;

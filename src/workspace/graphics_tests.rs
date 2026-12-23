@@ -2170,6 +2170,7 @@ fn paper_information_uses_current_reader_and_restores_position_pixels_and_focus(
         first_page: Some("41".into()),
         last_page: Some("58".into()),
         doi: Some("10.0000/study".into()),
+        ..Default::default()
     }));
 
     let before = raster_cells(&workspace);

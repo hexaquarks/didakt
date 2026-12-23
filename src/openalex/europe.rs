@@ -21,7 +21,7 @@ use super::{DiscoveryError, Page, Shared, Work, works};
 use crate::{
     catalog::Catalog,
     discovery::{Feed, Query, Route},
-    paper::{Paper, PaperId},
+    paper::{Paper, PaperId, Publication},
 };
 
 const SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
@@ -195,6 +195,19 @@ impl Article {
         &self.first_publication_date
     }
 
+    fn medline_publication(&self) -> Option<Box<Publication>> {
+        if self.source != "MED" || !valid_pmcid(&self.pmcid) {
+            return None;
+        }
+
+        let medline_id = format!("MED{}", self.id);
+        PaperId::record(&medline_id)?;
+        Some(Box::new(Publication {
+            medline_id: Some(medline_id),
+            ..Publication::default()
+        }))
+    }
+
     pub(super) fn paper(&self, id: PaperId, url: String, date: Option<Date>) -> Paper {
         Paper {
             id,
@@ -209,7 +222,7 @@ impl Article {
             categories: self.scope.iter().cloned().collect(),
             pdf_url: url,
             published_at: date.map(|date| date.midnight().assume_utc()),
-            publication: None,
+            publication: self.medline_publication(),
         }
     }
 }
@@ -635,6 +648,53 @@ mod tests {
     use crate::discovery::{PublicationWindow, Sources};
     use serde_json::json;
     use std::collections::HashMap;
+
+    #[test]
+    fn med_record_keeps_notes_and_finds_only_its_own_later_archive_copy() {
+        use crate::{library::Library, paper_notes::PaperNotes};
+
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::new(root.path().join("library"));
+        let notes =
+            PaperNotes::with_profile(&root.path().join("library"), &root.path().join("pdf"));
+        let mut row = json!({
+            "source": "MED",
+            "id": "1234",
+            "title": "Neuroscience",
+            "firstPublicationDate": "2026-01-01"
+        });
+        let record = Article::parse(row.clone(), None).metadata().unwrap();
+        library.ensure_saved(record.clone()).unwrap();
+        notes.remember(&record).unwrap();
+        std::fs::write(notes.path(&record.id).unwrap(), "Keep this note").unwrap();
+
+        row["pmcid"] = json!("PMC5678");
+        let work = Article::parse(row, None);
+        let digest = blake3::hash(b"edition").to_string();
+        let id = PaperId::europe_pmc("PMC5678", NonZeroU32::MIN, &digest).unwrap();
+        let url = Url::parse(&id.archive_url().unwrap()).unwrap();
+        let copy = work.paper(id, url);
+        library.ensure_saved(copy.clone()).unwrap();
+
+        let saved = library.load().unwrap();
+        assert_eq!(saved.readable_copy(&record.id), Some(&copy));
+        assert!(
+            saved
+                .readable_copy(&PaperId::record("MED5678").unwrap())
+                .is_none()
+        );
+        assert!(
+            saved
+                .readable_copy(&PaperId::record("PMC1234").unwrap())
+                .is_none()
+        );
+        assert!(saved.position(&record.id).is_some());
+        assert_eq!(
+            notes.read(&record.id).unwrap().as_deref(),
+            Some("Keep this note")
+        );
+        assert!(notes.read(&copy.id).unwrap().is_none());
+    }
 
     #[test]
     fn broad_search_accepts_med_records_without_a_pmc_copy() {

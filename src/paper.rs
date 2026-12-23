@@ -217,6 +217,8 @@ pub struct Paper {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Publication {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub medline_id: Option<String>,
     pub doi: Option<String>,
     pub venue: Option<String>,
     pub volume: Option<String>,
@@ -238,6 +240,17 @@ impl Publication {
 }
 
 impl Paper {
+    // A PMC edition can arrive after the original MED record was saved.
+    // Keep the archive identifier and digest intact for page-specific state.
+    pub(crate) fn medline_id(&self) -> Option<&str> {
+        if !self.id.work_id().starts_with("PMC") {
+            return None;
+        }
+
+        let key = self.publication.as_ref()?.medline_id.as_deref()?;
+        key.starts_with("MED").then_some(key)
+    }
+
     pub(crate) fn fill_missing_publication(&mut self, fallback: Option<Box<Publication>>) {
         let Some(fallback) = fallback else {
             return;
@@ -248,6 +261,7 @@ impl Paper {
         };
 
         for (field, value) in [
+            (&mut current.medline_id, fallback.medline_id),
             (&mut current.doi, fallback.doi),
             (&mut current.venue, fallback.venue),
             (&mut current.volume, fallback.volume),

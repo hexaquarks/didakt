@@ -82,6 +82,7 @@ fn saving_a_partial_publication_preserves_missing_fields_on_reload() {
         issue: Some("3".into()),
         first_page: Some("41".into()),
         last_page: Some("58".into()),
+        ..Default::default()
     };
     original.publication = Some(Box::new(details.clone()));
     library.save(original, ReadingPosition::default()).unwrap();

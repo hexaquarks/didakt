@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, VecDeque, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 
 use serde::{Deserialize, Serialize};
 use time::{Date, Duration, OffsetDateTime};
@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::{
     discovery::{ArrivalBatch, ArrivalFilter, ArrivalRequest, Route},
     openalex::inbox::{HISTORY_DAYS, PAGE_SIZE},
-    paper::PaperId,
+    paper::{Paper, PaperId},
     taxonomy::subscription_route,
 };
 
@@ -349,6 +349,35 @@ impl InboxEvent {
     }
 }
 
+// Europe PMC can add an archive identifier after a MED-only arrival.
+// Index the existing event by the archive key, including on later MED-only refreshes.
+fn reconcile_arrival_key(events: &mut BTreeMap<String, InboxEvent>, paper: &Paper) -> String {
+    let work = paper.id.work_id();
+    if let Some(medline) = paper.medline_id()
+        && let Some(mut original) = events.remove(medline)
+    {
+        match events.entry(work.to_owned()) {
+            Entry::Vacant(entry) => {
+                original.paper = paper.clone();
+                entry.insert(original);
+            }
+            Entry::Occupied(mut entry) => {
+                entry.get_mut().subjects.extend(original.subjects);
+            }
+        }
+    }
+
+    if work.starts_with("MED")
+        && let Some((key, _)) = events
+            .iter()
+            .find(|(_, event)| event.paper.medline_id() == Some(work))
+    {
+        return key.clone();
+    }
+
+    work.to_owned()
+}
+
 impl InboxState {
     pub(super) fn visible_at(&self, event: &InboxEvent, today: Date) -> bool {
         if !self.include_without_pdf && !event.paper.id.has_pdf() {
@@ -440,9 +469,19 @@ impl InboxState {
         for paper in batch.papers {
             // The first verified edition owns this arrival. A second filter
             // must not change its PDF, read flag or first observation.
-            let work = paper.id.work_id().to_owned();
-            if self.retired_works.contains(&work) {
+            if self
+                .retired_works
+                .iter()
+                .any(|key| key == paper.id.work_id() || Some(key.as_str()) == paper.medline_id())
+            {
                 continue;
+            }
+
+            let work = reconcile_arrival_key(&mut self.events, &paper);
+            if let Some(medline) = paper.medline_id()
+                && self.selected_work.as_deref() == Some(medline)
+            {
+                self.selected_work = Some(work.clone());
             }
 
             let pending = follow.pending_unread.remove(&work).is_some();
@@ -452,7 +491,11 @@ impl InboxState {
                 Entry::Occupied(entry) => {
                     let event = entry.into_mut();
                     if !event.paper.id.has_pdf() && paper.id.has_pdf() {
+                        let mut paper = paper;
+                        paper.fill_missing_publication(event.paper.publication.take());
                         event.paper = paper;
+                    } else if event.paper.medline_id().is_none() && paper.medline_id().is_some() {
+                        event.paper.fill_missing_publication(paper.publication);
                     }
                     event
                 }
@@ -616,6 +659,52 @@ mod tests {
         assert_eq!(state.events.len(), 1);
         assert_eq!(state.events["W1"].paper.id, edition.id);
         assert_eq!(state.unseen_edition_count(), 1);
+    }
+
+    #[test]
+    fn med_arrival_gains_an_archive_copy_without_resetting_read_state_or_duplicating() {
+        let subject = "epmc:cardiology";
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        state.follow(subject, now);
+        let mut record = paper(1, now.date());
+        record.id = PaperId::record("MED1234").unwrap();
+        record.pdf_url.clear();
+        let mut distinct = record.clone();
+        distinct.id = PaperId::record("MED5678").unwrap();
+
+        let apply = |state: &mut InboxState, papers| {
+            let check = Check::new(state, subject, now, false).unwrap();
+            let batch = ArrivalBatch {
+                papers,
+                ..ArrivalBatch::default()
+            };
+            state.apply_arrivals(&check, Ok(batch), now);
+        };
+        apply(&mut state, vec![record.clone(), distinct.clone()]);
+        state.events.get_mut("MED1234").unwrap().read_state = ReadState::Read;
+        state.selected_work = Some("MED1234".into());
+
+        let mut copy = paper(1, now.date());
+        copy.id = PaperId::europe_pmc(
+            "PMC5678",
+            std::num::NonZeroU32::MIN,
+            &blake3::hash(b"edition").to_string(),
+        )
+        .unwrap();
+        copy.publication = Some(Box::new(crate::paper::Publication {
+            medline_id: Some("MED1234".into()),
+            ..Default::default()
+        }));
+        apply(&mut state, vec![copy.clone()]);
+
+        let mut state = restart(&state);
+        apply(&mut state, vec![record, copy.clone()]);
+        assert_eq!(state.events.len(), 2);
+        assert_eq!(state.events["MED5678"].paper, distinct);
+        assert_eq!(state.events["PMC5678"].paper, copy);
+        assert!(state.events["PMC5678"].is_read());
+        assert_eq!(state.selected_work.as_deref(), Some("PMC5678"));
     }
 
     #[test]
