@@ -604,6 +604,23 @@ fn conflicting_background_usage_cannot_reject_a_confirmed_auto_answer() {
 }
 
 #[test]
+fn an_unidentified_failure_only_blocks_the_root_call_when_its_source_can_match() {
+    for source in ["top_level", "subagent", "mcp_sampling"] {
+        let failure = event(
+            "model.call_failure",
+            json!({"source": source, "statusCode": 429}),
+        );
+        let result = finish_with_call_event("apiCallId", failure, false);
+
+        if source == "top_level" {
+            assert_eq!(result.unwrap_err(), AssistantError::ProviderQuota);
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
+#[test]
 fn service_and_github_ids_also_link_errors_to_the_answer() {
     for (message_id, usage_id) in [
         ("serviceRequestId", "serviceRequestId"),
@@ -711,7 +728,7 @@ fn assistant_cancellation_invalidates_a_complete_message_before_session_idle() {
 }
 
 #[test]
-fn only_usage_for_the_answer_call_can_contradict_its_route() {
+fn conflicting_routes_are_rejected_unless_the_usage_is_for_another_call() {
     let matching = json!({
         "apiCallId": "primary",
         "model": MODEL,
@@ -739,6 +756,10 @@ fn only_usage_for_the_answer_call_can_contradict_its_route() {
             usage[field] = value;
             let result = finish_with_usage(usage.clone(), usage_first);
             assert_eq!(result.unwrap_err(), AssistantError::ProviderModel);
+
+            usage["apiCallId"] = Value::Null;
+            let unattributed = finish_with_usage(usage.clone(), usage_first);
+            assert_eq!(unattributed.unwrap_err(), AssistantError::ProviderModel);
 
             usage["apiCallId"] = json!("background");
             finish_with_usage(usage, usage_first).unwrap();
@@ -801,6 +822,14 @@ fn a_parseable_answer_still_requires_a_successful_finish() {
             usage[field] = value;
             let result = finish_with_usage(usage.clone(), usage_first);
             assert_eq!(result.unwrap_err(), AssistantError::InvalidReply);
+
+            usage["apiCallId"] = Value::Null;
+            let unattributed = finish_with_usage(usage.clone(), usage_first);
+            assert_eq!(unattributed.unwrap_err(), AssistantError::InvalidReply);
+
+            usage["serviceRequestId"] = json!("unknown");
+            let disjoint = finish_with_usage(usage.clone(), usage_first);
+            assert_eq!(disjoint.unwrap_err(), AssistantError::InvalidReply);
 
             usage["apiCallId"] = json!("background");
             finish_with_usage(usage, usage_first).unwrap();
@@ -1074,6 +1103,10 @@ fn a_replacement_message_can_complete_the_retried_turn() {
     for part in [
         event("assistant.turn_start", json!({"turnId": "answer"})),
         final_event(&answer_text()),
+        event(
+            "assistant.usage",
+            json!({"model": MODEL, "finishReason": "length"}),
+        ),
         dispatch_outcome("answer", "rejected"),
         event("assistant.turn_retry", json!({"turnId": "answer"})),
         replacement,

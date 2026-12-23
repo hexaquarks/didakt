@@ -17,9 +17,10 @@ use copilot_sdk::session::Session;
 use copilot_sdk::session_events::{
     AssistantIdleData, AssistantMessageData, AssistantMessageDeltaData,
     AssistantServiceTierWaitData, AssistantTurnEndData, AssistantTurnRetryData,
-    AssistantTurnStartData, AssistantUsageData, ModelCallFailureData, ModelCallFinishedData,
-    ModelCallFinishedOutcome, ModelCallStartData, ModelProviderKind, SessionAutoModeResolvedData,
-    SessionErrorData, SessionIdleData, SessionMode, SessionModelChangeData,
+    AssistantTurnStartData, AssistantUsageData, ModelCallFailureData, ModelCallFailureSource,
+    ModelCallFinishedData, ModelCallFinishedOutcome, ModelCallStartData, ModelProviderKind,
+    SessionAutoModeResolvedData, SessionErrorData, SessionIdleData, SessionMode,
+    SessionModelChangeData,
 };
 use copilot_sdk::{
     Client, ClientMode, CreateSessionOptions, ErrorKind, EventSubscription, GetAuthStatusResponse,
@@ -787,9 +788,16 @@ enum CallId {
     GitHub(String),
 }
 
-// An overlapping ID cannot override a conflict in another namespace on the same event.
-fn same_call(answer: &[CallId], usage: &[CallId]) -> bool {
-    let mut matched = false;
+#[derive(PartialEq)]
+enum CallRelation {
+    Same,
+    Different,
+    Unknown,
+}
+
+// Missing IDs cannot confirm Auto or rule out an error for this answer.
+fn call_relation(answer: &[CallId], usage: &[CallId]) -> CallRelation {
+    let mut relation = CallRelation::Unknown;
     for id in usage {
         let corresponding = answer
             .iter()
@@ -797,13 +805,13 @@ fn same_call(answer: &[CallId], usage: &[CallId]) -> bool {
 
         if let Some(other) = corresponding {
             if other != id {
-                return false;
+                return CallRelation::Different;
             }
-            matched = true;
+            relation = CallRelation::Same;
         }
     }
 
-    matched
+    relation
 }
 
 fn call_ids(
@@ -975,6 +983,13 @@ impl Reply<'_> {
             }
             "model.call_failure" => {
                 let failure: ModelCallFailureData = event.typed_data().ok_or(InvalidReply)?;
+                if matches!(
+                    failure.source,
+                    ModelCallFailureSource::Subagent | ModelCallFailureSource::McpSampling
+                ) {
+                    return Ok(None);
+                }
+
                 let error = access_error(failure.status_code, "");
                 let ids = call_ids(
                     failure.api_call_id,
@@ -1014,11 +1029,9 @@ impl Reply<'_> {
                     return Err(InvalidReply);
                 }
 
-                if let Some((_, error)) = self
-                    .call_errors
-                    .iter()
-                    .find(|(ids, _)| same_call(&self.answer_ids, ids))
-                {
+                if let Some((_, error)) = self.call_errors.iter().find(|(ids, _)| {
+                    call_relation(&self.answer_ids, ids) != CallRelation::Different
+                }) {
                     return Err(*error);
                 }
 
@@ -1077,7 +1090,7 @@ impl Reply<'_> {
     fn confirmed_auto_answer(&self) -> bool {
         let mut matched = false;
         for call in &self.auto_calls {
-            if !same_call(&self.answer_ids, &call.ids) {
+            if call_relation(&self.answer_ids, &call.ids) != CallRelation::Same {
                 continue;
             }
 
@@ -1176,6 +1189,7 @@ impl Reply<'_> {
         self.streamed.clear();
         self.answer = None;
         self.answer_ids.clear();
+        self.call_errors.clear();
         self.auto_calls.clear();
         self.resolved_model = None;
         self.answer_model = None;
