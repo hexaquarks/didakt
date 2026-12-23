@@ -221,24 +221,24 @@ fn leaving_pages_for_chat_splits_keyboard_browsing_without_moving_focus() {
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
 }
 
+fn present_compact(workspace: &mut Workspace) {
+    let mut terminal = Terminal::new(TestBackend::new(58, HEIGHT)).unwrap();
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    loop {
+        workspace.poll();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        workspace.record_pdf_presentation();
+        if !workspace.pdf_graphics_pending() {
+            return;
+        }
+
+        assert!(Instant::now() < deadline);
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+}
+
 #[test]
 fn compact_traversal_keeps_the_unrounded_source_anchor_across_reflow() {
-    fn present_compact(workspace: &mut Workspace) {
-        let mut terminal = Terminal::new(TestBackend::new(58, HEIGHT)).unwrap();
-        let deadline = Instant::now() + WAIT_FOR_WORKER;
-        loop {
-            workspace.poll();
-            terminal.draw(|frame| workspace.draw(frame)).unwrap();
-            workspace.record_pdf_presentation();
-            if !workspace.pdf_graphics_pending() {
-                return;
-            }
-
-            assert!(Instant::now() < deadline);
-            thread::sleep(WORKER_POLL_INTERVAL);
-        }
-    }
-
     let (_profile, mut workspace, _) = open_graphics_fixture();
     present(&mut workspace);
     key(&mut workspace, KeyCode::Char('+'));
@@ -376,4 +376,123 @@ fn resumed_tab_accepts_history_and_new_jumps_before_the_first_repaint() {
     assert!(toolbar_control(&workspace, KeyCode::Char('f')).is_none());
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
     assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
+}
+
+#[test]
+fn sections_jump_to_individual_offsets_and_preserve_the_source_on_reflow() {
+    let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('+'));
+    key(&mut workspace, KeyCode::Down);
+    let origin = workspace.active_document().unwrap().2;
+
+    for code in [KeyCode::Tab, KeyCode::Tab, KeyCode::Right, KeyCode::Enter] {
+        key(&mut workspace, code);
+    }
+    let frame = wait_for_frame(&mut workspace, |frame| frame.contains("Overview"));
+    assert!(frame.contains("Sections"));
+    assert_eq!(workspace.active_document().unwrap().2, origin);
+
+    key(&mut workspace, KeyCode::Right);
+    key(&mut workspace, KeyCode::Right);
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+    let first = workspace.active_document().unwrap().2;
+    assert!(first.pdf_scroll_row > 0);
+
+    key(&mut workspace, KeyCode::Down);
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+    let second = workspace.active_document().unwrap().2;
+    assert!(second.pdf_scroll_row > first.pdf_scroll_row);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 2);
+    assert_eq!(workspace.active_document().unwrap().2, first);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert_eq!(workspace.active_document().unwrap().2, origin);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(workspace.active_document().unwrap().2, first);
+}
+
+#[test]
+fn sections_without_bookmarks_keep_the_grid_available() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    let click = MouseEventKind::Down(MouseButton::Left);
+    let list = reader_symbol(&workspace, "☷");
+    mouse(&mut workspace, list, click, KeyModifiers::NONE);
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+
+    let grid = reader_symbol(&workspace, "▦");
+    mouse(&mut workspace, grid, click, KeyModifiers::NONE);
+    assert!(wait_for_pdf(&mut workspace).contains("Pages"));
+    assert_eq!(key(&mut workspace, KeyCode::Down), 2);
+}
+
+#[test]
+fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
+    let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
+    let (_profile, mut workspace, id) = open_reader_fixture(pdf);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('+'));
+    key(&mut workspace, KeyCode::Char(']'));
+    key(&mut workspace, KeyCode::Down);
+    let source = workspace.graphics.borrow().displayed_anchor().unwrap();
+
+    let click = |workspace: &mut Workspace, point| {
+        mouse(
+            workspace,
+            point,
+            MouseEventKind::Down(MouseButton::Left),
+            KeyModifiers::NONE,
+        );
+        present(workspace)
+    };
+    let list = reader_symbol(&workspace, "☷");
+    click(&mut workspace, list);
+    let marker = reader_symbol(&workspace, "›");
+    let arrow = Position::new(marker.x + 1, marker.y);
+    assert_eq!(click(&mut workspace, arrow), 1);
+    assert!(render(&workspace).contains("Findings"));
+
+    let child = Position::new(arrow.x + 5, arrow.y + 2);
+    assert_eq!(click(&mut workspace, child), 2);
+    let target = workspace.active_document().unwrap().2;
+    assert_eq!(target.pdf_scroll_row, 450_000);
+    workspace.park_reader();
+    assert!(workspace.resume_tab(&id));
+    present_compact(&mut workspace);
+    assert!(wait_for_pdf(&mut workspace).contains("Findings"));
+    assert_eq!(workspace.active_document().unwrap().2, target);
+
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    let broken = Position::new(arrow.x + 4, arrow.y + 4);
+    assert_eq!(click(&mut workspace, broken), 1);
+    let grid = reader_symbol(&workspace, "▦");
+    click(&mut workspace, grid);
+    // Parking retires the terminal image IDs. Compare the source and both axes.
+    assert_eq!(workspace.active_document().unwrap().2, source.position);
+    assert!(workspace.graphics.borrow().at_anchor(source));
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(workspace.active_document().unwrap().2, target);
+}
+
+#[test]
+fn replacing_a_document_drops_its_pending_sections() {
+    let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
+    let (_first, mut workspace, _) = open_reader_fixture(pdf);
+    let (_second, mut replacement, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    present(&mut replacement);
+    let document = replacement.active_document().unwrap().1.clone();
+
+    let click = MouseEventKind::Down(MouseButton::Left);
+    let list = reader_symbol(&workspace, "☷");
+    mouse(&mut workspace, list, click, KeyModifiers::NONE);
+    assert!(render(&workspace).contains("Loading…"));
+    let reader = workspace.reader.as_mut().unwrap();
+    reader.finish_open(Ok(document), ReadingPosition::default());
+    assert!(wait_for_pdf(&mut workspace).contains("Pages"));
+
+    mouse(&mut workspace, list, click, KeyModifiers::NONE);
+    let frame = wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    assert!(!frame.contains("Overview"));
 }

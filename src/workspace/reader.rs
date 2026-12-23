@@ -143,10 +143,15 @@ impl Reader {
         matches!(self.state, LoadState::Loading { .. })
     }
 
-    pub(super) fn begin_retry(&mut self) {
+    fn reset_navigation(&mut self) {
         self.history = history::History::default();
+        self.pages.replace(Default::default());
         self.search_field = None;
         self.search.replace(None);
+    }
+
+    pub(super) fn begin_retry(&mut self) {
+        self.reset_navigation();
         self.state = LoadState::Loading { downloading: false };
     }
 
@@ -161,9 +166,7 @@ impl Reader {
     }
 
     pub(super) fn finish_open(&mut self, result: io::Result<PdfDocument>, resume: ReadingPosition) {
-        self.history = history::History::default();
-        self.search_field = None;
-        self.search.replace(None);
+        self.reset_navigation();
         let result = match &self.purpose {
             ReaderPurpose::Pinned(source) => result
                 .map_err(|error| io::Error::new(error.kind(), format!("{source}: {error}")))

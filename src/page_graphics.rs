@@ -314,6 +314,15 @@ impl PageGraphics {
             && layout.same_column(position.page, current.left_fraction, anchor.left_fraction)
     }
 
+    pub(crate) fn show_section(&mut self, target: crate::pdf::outline::Destination) {
+        self.stop_following_selection();
+        self.wheel_scroll = None;
+        self.wheel_anchor = None;
+        if let Some(layout) = &mut self.layout {
+            layout.left_fraction = target.left;
+        }
+    }
+
     pub(crate) fn restore_anchor(&mut self, document: &PdfDocument, anchor: ViewAnchor) {
         self.stop_following_selection();
         self.wheel_scroll = None;

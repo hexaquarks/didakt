@@ -289,11 +289,12 @@ impl Workspace {
 
     pub fn pdf_graphics_pending(&self) -> bool {
         self.reader.as_ref().is_some_and(|reader| {
-            reader
-                .search
-                .borrow()
-                .as_ref()
-                .is_some_and(|search| search.pending())
+            reader.pages.borrow().pending()
+                || reader
+                    .search
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|search| search.pending())
         }) || self.graphics.borrow().is_pending()
             || self.dashboard.thumbnails.borrow().is_pending()
             || self.discovery.preview.borrow().is_pending()
@@ -532,6 +533,10 @@ impl Workspace {
         self.finish_requested_note();
 
         let citation_changed = self.poll_citation();
+        let sections_changed = self
+            .reader
+            .as_mut()
+            .is_some_and(|reader| reader.pages.get_mut().poll());
         let search_changed = self
             .reader
             .as_mut()
@@ -567,6 +572,7 @@ impl Workspace {
             || preview_changed
             || thumbnails_changed
             || citation_changed
+            || sections_changed
             || search_changed
             || reader_changed
             || selection_moved
