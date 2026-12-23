@@ -344,7 +344,7 @@ fn row_text_area(
         if area.width > numbered_inset {
             if slice.lines.start == 0 {
                 let bounds = Rect::new(area.x + number_inset, area.y, number_width, 1);
-                let label = format!("{number:0digits$}");
+                let label = format!("{number:>digits$}");
                 frame.render_widget(Line::styled(label, theme::muted()), bounds);
             }
             inset = numbered_inset;
