@@ -1,6 +1,7 @@
 use ratatui::{Frame, buffer::CellWidth, layout::Rect, style::Style, text::Line};
 
 use crate::assistant::{citations, prompt::Turn};
+use crate::markdown::SoftWraps;
 use crate::theme;
 
 #[derive(Default)]
@@ -8,7 +9,8 @@ pub(in crate::assistant) struct Transcript {
     pub offset: usize,
     pub bottom: usize,
     pub button: Rect,
-    pub new_activity: bool,
+    unread_reply: bool,
+    unread_preview: bool,
     position: TranscriptPosition,
     starts: Vec<usize>,
 }
@@ -37,8 +39,22 @@ impl Transcript {
         matches!(self.position, TranscriptPosition::Paused(_))
     }
 
+    pub fn note_preview_activity(&mut self) {
+        self.unread_preview |= self.paused();
+    }
+
+    pub fn discard_preview_activity(&mut self) {
+        self.unread_preview = false;
+    }
+
+    pub fn has_new_activity(&self) -> bool {
+        self.unread_reply || self.unread_preview
+    }
+
     pub fn finish_reply(&mut self, turn: &Turn, preview: &str) {
-        if !self.paused() || self.new_activity {
+        self.unread_reply |= self.unread_preview;
+        self.discard_preview_activity();
+        if !self.paused() || self.unread_reply {
             return;
         }
 
@@ -47,7 +63,7 @@ impl Transcript {
             .answer
             .lines()
             .filter(|line| citations::validated_pages(line, &turn.cited_pages).is_none());
-        self.new_activity = body
+        self.unread_reply = body
             .flat_map(str::split_whitespace)
             .ne(preview.split_whitespace());
     }
@@ -55,7 +71,8 @@ impl Transcript {
     pub fn follow(&mut self) {
         self.offset = self.bottom;
         self.position = TranscriptPosition::Following;
-        self.new_activity = false;
+        self.unread_reply = false;
+        self.discard_preview_activity();
         self.button = Rect::default();
     }
 
@@ -77,16 +94,29 @@ impl Transcript {
         });
     }
 
-    pub fn layout(&mut self, rows: &[Line<'_>], height: u16, saved_history_start: usize) -> usize {
+    pub fn layout(
+        &mut self,
+        rows: &[Line<'_>],
+        wraps: &SoftWraps,
+        height: u16,
+        saved_history_start: usize,
+    ) -> usize {
         self.bottom = rows.len().saturating_sub(usize::from(height));
         self.starts.clear();
 
         // Markers, padding and whitespace between wrapped words vary with pane width.
         let link_style = citations::link_style();
         let mut character = 0;
-        for row in rows {
+        for (index, row) in rows.iter().enumerate() {
             self.starts.push(character);
+            let mut indent = wraps.get(&index).map_or(0, |wrap| wrap.indent);
             for span in row.spans.iter().skip(1) {
+                // Wrapped quote rules and hanging indents are full spans added before the text.
+                if indent > 0 {
+                    indent = indent.saturating_sub(span.width());
+                    continue;
+                }
+
                 // A completed passage may gain links above the visible text.
                 if span.style != link_style {
                     character += span.content.chars().filter(|c| !c.is_whitespace()).count();
@@ -113,6 +143,11 @@ impl Transcript {
         } else {
             self.offset = offset;
         }
+
+        if self.offset == self.bottom {
+            self.unread_reply = false;
+            self.discard_preview_activity();
+        }
     }
 
     pub fn draw_button(&mut self, frame: &mut Frame, gap: Rect) {
@@ -121,7 +156,7 @@ impl Transcript {
             return;
         }
 
-        let labels: &[&str] = if self.new_activity {
+        let labels: &[&str] = if self.has_new_activity() {
             &[
                 "↓ Back to bottom  New activity",
                 "↓ Bottom  New activity",

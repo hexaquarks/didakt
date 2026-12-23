@@ -587,10 +587,9 @@ impl Assistant {
                 .expect("request has a conversation");
 
             let Some(outcome) = pending.reply.poll_result() else {
-                if let Some(markdown) = pending.reply.poll_preview() {
-                    let transcript = conversation.transcript.get_mut();
-                    if transcript.paused() && !markdown.is_empty() {
-                        transcript.new_activity = true;
+                if let Some((markdown, added_text)) = pending.reply.poll_preview() {
+                    if added_text {
+                        conversation.transcript.get_mut().note_preview_activity();
                     }
 
                     self.reply_updates.push(ReplyUpdate::Partial {
@@ -632,6 +631,7 @@ impl Assistant {
                     }
                 }
                 Err(error) => {
+                    conversation.transcript.get_mut().discard_preview_activity();
                     conversation.notice = Some(Notice::Failed(error));
                     ReplyUpdate::Failed { paper_id, error }
                 }
@@ -670,6 +670,7 @@ impl Assistant {
                 .conversations
                 .get_mut(&pending.paper_id)
                 .expect("request has a conversation");
+            conversation.transcript.get_mut().discard_preview_activity();
             conversation.notice = Some(Notice::Cancelled);
             self.reply_updates.push(ReplyUpdate::Cancelled {
                 paper_id: pending.paper_id.clone(),
@@ -1071,7 +1072,7 @@ impl AnswerJob {
         Some(Ok(completed.rendered))
     }
 
-    pub(super) fn poll_preview(&mut self) -> Option<&str> {
+    pub(super) fn poll_preview(&mut self) -> Option<(&str, bool)> {
         let streaming = self.streaming.as_mut()?;
         let changed = streaming.has_changed();
         if matches!(changed, Ok(false)) {
@@ -1092,8 +1093,9 @@ impl AnswerJob {
         if self.thinking && partial_reply_has_body(&markdown) {
             self.thinking = false;
         }
+        let added_text = !markdown.trim().is_empty() && markdown.trim() != self.markdown.trim();
         self.markdown = markdown;
-        Some(&self.markdown)
+        Some((&self.markdown, added_text))
     }
 }
 

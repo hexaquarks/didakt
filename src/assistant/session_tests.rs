@@ -527,7 +527,7 @@ fn finalizing_a_stream_preserves_the_readers_scroll_position() {
 
     let transcript = assistant.conversation().unwrap().transcript.borrow();
     assert_eq!(transcript.offset, offset);
-    assert!(!transcript.new_activity);
+    assert!(!transcript.has_new_activity());
     drop(transcript);
 
     key(
@@ -1535,7 +1535,10 @@ fn reply_following_survives_reflow_tab_switches_and_repeated_returns() {
         .map(|index| format!("Sample {index} recorded ten photons."))
         .collect::<Vec<_>>()
         .join("\\n");
-    progress.push(&format!("\\n{samples}")).unwrap();
+    let quote = "quoted words ".repeat(180);
+    progress
+        .push(&format!("\\n\\n> {quote}\\n\\n{samples}"))
+        .unwrap();
     assert!(assistant.poll());
     assert!(draw(&assistant, 60).contains("Sample 32"));
 
@@ -1554,6 +1557,10 @@ fn reply_following_survives_reflow_tab_switches_and_repeated_returns() {
         .unwrap()
         .0;
     let marker = format!("Sample {sample} ");
+
+    progress.push(" ").unwrap();
+    assert!(assistant.poll());
+    assert!(!draw(&assistant, 60).contains("New activity"));
 
     assistant.activate_tab(Some(&version(2)));
     progress.push("\\nNext reading").unwrap();
@@ -1587,4 +1594,63 @@ fn reply_following_survives_reflow_tab_switches_and_repeated_returns() {
     key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
     assert!(!assistant.is_pending());
     assert_eq!(assistant.conversation().unwrap().draft, "?");
+}
+
+#[test]
+fn discarded_replies_clear_unread_preview_activity_without_moving_history() {
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    for cancel in [true, false] {
+        let (mut assistant, requests) = fake_assistant();
+        let id = version(1);
+        let pages = ["A telescope detected photons.".to_owned()];
+        let paper = evidence(&id, &pages, 1);
+        submit_character(&mut assistant, paper, '?');
+        let first = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+        let history = "A telescope detected photons.\n\n".repeat(30);
+        first.reply.send(Ok(supported(&history, 1))).unwrap();
+        finish(&mut assistant);
+
+        submit_character(&mut assistant, paper, '!');
+        let second = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+        let progress = second.progress.unwrap();
+        progress
+            .push(r#"{"passages":[{"text":"An incomplete answer"#)
+            .unwrap();
+        assert!(assistant.poll());
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 15)).unwrap();
+        let mut draw = |assistant: &Assistant| {
+            terminal
+                .draw(|frame| {
+                    assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+                })
+                .unwrap();
+            terminal.backend().to_string()
+        };
+        draw(&assistant);
+        for _ in 0..12 {
+            assistant.scroll_chat(false);
+        }
+        let offset = assistant.conversation().unwrap().transcript.borrow().offset;
+        assert!(!draw(&assistant).contains("New activity"));
+
+        progress.push(" with new details").unwrap();
+        assert!(assistant.poll());
+        assert!(draw(&assistant).contains("New activity"));
+
+        if cancel {
+            key(&mut assistant, paper, KeyCode::Esc, KeyModifiers::NONE);
+        } else {
+            second.reply.send(Err(AssistantError::Unavailable)).unwrap();
+            finish(&mut assistant);
+        }
+
+        let screen = draw(&assistant);
+        assert!(screen.contains("↓ Back to bottom"), "{screen}");
+        assert!(!screen.contains("New activity"), "{screen}");
+        let chat = assistant.conversation().unwrap();
+        assert_eq!(chat.transcript.borrow().offset, offset);
+        assert_eq!(chat.draft, "!");
+    }
 }

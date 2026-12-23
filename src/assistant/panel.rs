@@ -518,7 +518,7 @@ fn draw_transcript(
     let saved_history_start =
         question_start.max((question_end + preview_rows).saturating_sub(height));
     let mut transcript = conversation.transcript.borrow_mut();
-    let requested = transcript.layout(&rows, area.height, saved_history_start);
+    let requested = transcript.layout(&rows, &wraps, area.height, saved_history_start);
     let offset = citations.update(links, area, requested);
     transcript.apply_layout(requested, offset);
 
