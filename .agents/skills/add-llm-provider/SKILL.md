@@ -47,7 +47,19 @@ Fail visibly if the selected route fails. Never silently substitute a model, acc
   Test blocked output, quota, invalid key, access denial, unavailable model and network failure.
   HTTP 400 can carry `API_KEY_INVALID`. Read machine reasons and discard raw diagnostics.
 
-## Verify with a synthetic paper
+## Plan live verification early
+
+Own the end-to-end test. When inference is in scope, check existing permissions at the start.
+If permission is missing, ask once up front for the specific provider and
+account, synthetic data destination, request limit and cost ceiling. For example, propose up to three
+Copilot Auto requests using the existing sign-in and included quota only. Explain any quota use.
+Prior approvals for other tasks do not carry over. Keep working offline while awaiting a decision.
+
+Use the supported sign-in without extracting credentials. Involve the user only for missing consent
+or an unavoidable account action, then resume testing yourself. Downloads and paid overage require
+separate approval. If you cannot enforce the agreed limits, stop live testing and record the blocker.
+
+## Exercise failures offline
 
 1. Use a disposable library and explicit PDF path, a fake key for hosted mocks and loopback-only networking.
    Check the mock port is free. On macOS the sandbox rule accepts `localhost:11434` while the adapter
@@ -59,9 +71,26 @@ Fail visibly if the selected route fails. Never silently substitute a model, acc
    stale settings and provider failures. Check draft retention, recovery and absence of leaked secrets.
    Inspect wide, compact and short terminals. Empty pickers should reserve no list rows. Align wrapped
    errors with the heading, leave one gap and keep status separate.
-4. Report mock transport, real access and answer quality separately. Live tests require authorization for
-   the provider, data, credentials, downloads and any cost. A mock cannot establish free-tier availability.
-   If blocked, record the exact missing prerequisite.
+
+## Run an authorized live question yourself
+
+1. Launch the actual candidate in a private headless terminal, such as a separate tmux socket.
+   Reuse the synthetic setup from `tests/pdf_terminal.py` and `tests/fixtures/pixel-smoke.pdf` with
+   explicit temporary library and PDF paths, private clipboard shims and the real approved provider.
+   Leave personal papers, drafts and running previews untouched.
+2. Select the intended account and model in Didakt. Before each send, verify the route and any
+   applicable quota and spending limits. One owner tracks the budget across retries and resumes.
+   Share the remaining allowance with reviewers to prevent duplicate calls. Record each
+   attempt before dispatch, including failures. Disable automatic retries if they could exceed the cap.
+3. Ask a checkable question such as “Which three sites appear on page 1? Cite the page.” Watch the
+   stream in AI Chat and verify the final answer names Ridge, Coast and Basin and cites page 1.
+   Check the selected route against provider events. For Copilot Auto, distinguish the virtual
+   `auto` marker from a concrete model choice and correlate usage with the answer.
+4. On failure, trace sanitized event types and validation outcomes. Never log raw provider payloads.
+   Reproduce the failure in a mock, add a regression test and reserve a live request to repeat the
+   same question after the fix. Stop on success or when the budget runs out. Clean up the private session.
+5. Report mock results, live access, answer accuracy and preview revision separately. Record the tested
+   build, attempts used and any unverified behavior. A mock cannot establish free-tier availability.
 
 A local Llama 3.2 3B run produced zero correct cited answers across ten synthetic questions despite
 successful transport. A direct plain-text control answered correctly and a structured control returned
