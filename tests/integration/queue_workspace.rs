@@ -95,8 +95,8 @@ fn up_next_stays_visible_until_the_two_sections_meet() {
 
     let compact = wait_at(&mut workspace, "Started 1", 58, 18);
     assert!(compact.contains("Up next  3"), "{compact}");
-    assert_numbered_row(&compact, "01", "First upcoming");
-    assert_numbered_row(&compact, "02", "Second upcoming");
+    assert_numbered_row(&compact, "1", "First upcoming");
+    assert_numbered_row(&compact, "2", "Second upcoming");
 
     click(&mut workspace, &compact, "First upcoming", 58, 18);
     let selected = wait_at(&mut workspace, "First upcoming", 58, 18);
@@ -305,8 +305,8 @@ fn queue_highlights_the_current_paper_and_keeps_actions_in_one_footer() {
     assert!(!queue.contains("Page 9"), "{queue}");
     assert_eq!(queue.matches("━   0%").count(), 1, "{queue}");
     assert!(!queue.contains("Compare the estimates"), "{queue}");
-    assert_numbered_row(&queue, "01", "First follow-up");
-    assert_numbered_row(&queue, "02", "Second follow-up");
+    assert_numbered_row(&queue, "1", "First follow-up");
+    assert_numbered_row(&queue, "2", "Second follow-up");
 
     let footer = queue
         .lines()
@@ -423,8 +423,8 @@ fn queue_without_a_current_paper_keeps_numbered_rows_and_open_at_compact_sizes()
 
     let compact = wait_at(&mut workspace, "First paper", 55, 13);
     assert!(compact.contains("Up next  2"), "{compact}");
-    assert_numbered_row(&compact, "01", "First paper");
-    assert_numbered_row(&compact, "02", "Second paper");
+    assert_numbered_row(&compact, "1", "First paper");
+    assert_numbered_row(&compact, "2", "Second paper");
     assert!(!compact.contains("Continue reading"), "{compact}");
     let mut lines = compact.lines();
     lines
@@ -449,18 +449,14 @@ fn queue_without_a_current_paper_keeps_numbered_rows_and_open_at_compact_sizes()
     assert!(byline_cells.iter().all(|cell| cell.fg == theme::LAVENDER));
 
     let tiny = wait_at(&mut workspace, "First paper", 36, 7);
-    assert_numbered_row(&tiny, "01", "First paper");
+    assert_numbered_row(&tiny, "1", "First paper");
     assert!(tiny.contains("Enter  Open"), "{tiny}");
     assert!(tiny.contains("Actions"), "{tiny}");
 }
 
 fn assert_numbered_row(screen: &str, number: &str, title: &str) {
-    assert!(
-        screen
-            .lines()
-            .any(|line| line.contains(number) && line.contains(title)),
-        "{screen}"
-    );
+    let expected = format!(" {number}  {title}");
+    assert!(screen.contains(&expected), "{screen}");
 }
 
 #[test]
@@ -875,7 +871,7 @@ fn moving_up_next_keeps_the_selected_edition_and_undo_is_clickable_after_resize(
     wait_for_order(&mut workspace, "Second reading", "First reading");
 
     let compact = wait_at(&mut workspace, "First reading", 36, 7);
-    assert_numbered_row(&compact, "02", "First reading");
+    assert_numbered_row(&compact, "2", "First reading");
     assert!(compact.contains('▌'));
     assert!(compact.contains("Enter  Open"));
     let queue = ResearchStore::new(profile.library()).load_queue().unwrap();
