@@ -342,6 +342,101 @@ fn start_notebook_excerpt(workspace: &mut Workspace) {
     key(workspace, KeyCode::Enter);
 }
 
+fn open_excerpt(workspace: &mut Workspace, fixture: &Fixture) {
+    workspace.open(fixture.a.clone());
+    wait_for_page(workspace, 2);
+    open_reader_action(workspace, "Send this page to notebook");
+    wait_for_text(workspace, "Excerpt from p. 2");
+}
+
+fn quit(workspace: &mut Workspace) -> bool {
+    workspace
+        .handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL))
+        .is_break()
+}
+
+#[test]
+fn notebook_excerpt_quit_distinguishes_pristine_reverted_and_edited_text() {
+    for revert in [false, true] {
+        let fixture = Fixture::new();
+        let mut workspace = fixture.workspace();
+        open_excerpt(&mut workspace, &fixture);
+
+        if revert {
+            key(&mut workspace, KeyCode::Char('x'));
+            key(&mut workspace, KeyCode::Backspace);
+        }
+
+        assert!(quit(&mut workspace));
+        assert!(workspace.quit_confirmed());
+        assert!(!fixture.notebook_path().exists());
+    }
+
+    let fixture = Fixture::new();
+    let mut workspace = fixture.workspace();
+    open_excerpt(&mut workspace, &fixture);
+    assert!(workspace.handle_paste("Original edit".into()));
+    assert!(!quit(&mut workspace));
+    wait_for_text(&mut workspace, "notebook excerpt");
+
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "Original edit");
+    assert!(!workspace.quit_confirmed());
+
+    key(&mut workspace, KeyCode::Tab);
+    key(&mut workspace, KeyCode::Enter);
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "To Agent evaluations");
+
+    assert!(!quit(&mut workspace));
+    key(&mut workspace, KeyCode::Right);
+    key(&mut workspace, KeyCode::Enter);
+    assert!(workspace.quit_confirmed());
+    assert!(!fixture.notebook_path().exists());
+}
+
+#[test]
+fn notebook_excerpt_quit_blocks_hidden_paste_before_append() {
+    for paste in [false, true] {
+        let fixture = Fixture::new();
+        let mut workspace = fixture.workspace();
+        workspace.open(fixture.b.clone());
+        wait_for_page(&mut workspace, 3);
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        assert!(workspace.handle_paste("Other draft".into()));
+        wait_for_text(&mut workspace, "Other draft");
+
+        open_excerpt(&mut workspace, &fixture);
+        assert!(workspace.handle_paste("Visible".into()));
+        assert!(!quit(&mut workspace));
+        let dialog = wait_for_text(&mut workspace, "Quit Didakt?");
+        assert!(dialog.contains("notebook excerpt"));
+        assert!(dialog.contains("unsaved paper chats"));
+
+        let compact = draw(&workspace, Rect::new(0, 0, 48, 16));
+        assert!(compact.contains("Quit & discard"), "{compact}");
+        assert!(workspace.accepts_paste());
+        if paste {
+            assert!(!workspace.handle_paste("Hidden".into()));
+        }
+
+        key(&mut workspace, KeyCode::Esc);
+        wait_for_text(&mut workspace, "Visible");
+        assert!(workspace.handle_paste(" edit".into()));
+        key(&mut workspace, KeyCode::Tab);
+        key(&mut workspace, KeyCode::Enter);
+        key(&mut workspace, KeyCode::Enter);
+        wait_for_text(&mut workspace, "To Agent evaluations");
+        click(&mut workspace, "Append");
+        wait_for_text(&mut workspace, "Open notebook");
+
+        let saved = fs::read_to_string(fixture.notebook_path()).unwrap();
+        assert!(!saved.contains("Hidden"), "{saved}");
+        assert!(saved.contains("Visible edit"));
+        assert!(!saved.contains("Other draft"));
+    }
+}
+
 struct Fixture {
     _profile: TempDir,
     library: PathBuf,

@@ -119,13 +119,22 @@ impl FormLayout {
 }
 
 impl Confirmation {
-    pub(super) fn quit() -> Self {
-        Self {
+    pub(super) fn quit(has_unsaved_chat: bool, has_edited_excerpt: bool) -> Option<Self> {
+        let message = match (has_unsaved_chat, has_edited_excerpt) {
+            (false, false) => return None,
+            (false, true) => "Your edited notebook excerpt will be discarded.",
+            (true, false) => "Unsaved paper chats, drafts, and pending AI work will be discarded.",
+            (true, true) => {
+                "Your edited notebook excerpt, unsaved paper chats, drafts, and pending AI work will be discarded."
+            }
+        };
+
+        Some(Self {
             action: ConfirmedAction::Quit,
-            message: "Unsaved paper chats, drafts, and pending AI work will be discarded.".into(),
+            message: message.into(),
             submit_focused: false,
             scroll: 0,
-        }
+        })
     }
 
     pub(super) fn clear_highlights(id: PaperId, count: usize) -> Self {

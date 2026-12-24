@@ -104,6 +104,11 @@ impl Workspace {
     }
 
     pub fn handle_paste(&mut self, mut text: String) -> bool {
+        if self.confirmation.is_some() {
+            text.zeroize();
+            return false;
+        }
+
         self.dismiss_tab_menu();
 
         if let Some(help) = &mut self.shortcuts {
@@ -1715,18 +1720,24 @@ impl Workspace {
             .assistant
             .has_unsaved_conversations(|id| self.dashboard.persisted_chat_turns(id));
 
-        if !has_unsaved_chat {
+        let has_edited_excerpt = self
+            .notebook
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.has_edited_excerpt());
+
+        let Some(dialog) = Confirmation::quit(has_unsaved_chat, has_edited_excerpt) else {
             self.quit_confirmed = self.flush_notes_before_quitting();
             return if self.quit_confirmed {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
             };
-        }
+        };
 
         self.prefix.cancel();
         self.graphics.get_mut().set_occluded(true);
-        self.confirmation = Some(Confirmation::quit());
+        self.confirmation = Some(dialog);
         ControlFlow::Continue(())
     }
 

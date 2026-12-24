@@ -80,6 +80,7 @@ enum Content {
 struct Excerpt {
     paper: Paper,
     page: NonZeroUsize,
+    initial_text: String,
     editor: Box<TextArea<'static>>,
 }
 
@@ -168,6 +169,13 @@ impl Capture {
         capture.focus(None);
 
         capture
+    }
+
+    pub(super) fn has_edited_excerpt(&self) -> bool {
+        self.content.excerpt().is_some_and(|excerpt| {
+            let current = excerpt.editor.lines().iter().map(String::as_str);
+            current.ne(excerpt.initial_text.split('\n'))
+        })
     }
 
     pub(super) fn failed(&mut self, message: String) {
@@ -743,6 +751,7 @@ impl Excerpt {
         Self {
             paper,
             page,
+            initial_text: text.to_owned(),
             editor: Box::new(editor_widget(text)),
         }
     }
@@ -1163,10 +1172,28 @@ mod tests {
         assert!(!capture.paste("Ignored while writing"));
 
         capture.failed("Notebook is locked".into());
+        assert!(capture.has_edited_excerpt());
         assert_eq!(
             append(key(&mut capture, KeyCode::Enter)),
             (destination, transfer, markdown)
         );
+    }
+
+    #[test]
+    fn note_excerpt_compares_edits_with_the_original_selection_including_line_breaks() {
+        let mut capture = Capture::note(
+            paper("2611.34934"),
+            page_number(12),
+            "Selected text\n",
+            vec![target("Agent evaluations")],
+        );
+        assert!(!capture.has_edited_excerpt());
+
+        press(&mut capture, KeyCode::Delete);
+        assert!(capture.has_edited_excerpt());
+
+        press(&mut capture, KeyCode::Char('S'));
+        assert!(!capture.has_edited_excerpt());
     }
 
     #[test]
