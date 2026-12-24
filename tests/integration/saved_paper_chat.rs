@@ -611,7 +611,7 @@ fn paper_tabs_hidden_menu_does_not_send_or_cancel_chat_after_resize() {
     focus_chat(&mut workspace);
     assert!(workspace.handle_paste(QUESTION.into()));
 
-    let dismiss_after_resize = |workspace: &mut Workspace, key| {
+    let dismiss_after_resize = |workspace: &mut Workspace, navigation: &[KeyCode], key| {
         let _ = render(workspace);
         prefix(workspace, 'W');
         press(workspace, KeyCode::Up, KeyModifiers::NONE);
@@ -620,17 +620,23 @@ fn paper_tabs_hidden_menu_does_not_send_or_cancel_chat_after_resize() {
 
         let mut narrow = Terminal::new(TestBackend::new(16, SCREEN_HEIGHT)).unwrap();
         narrow.draw(|frame| workspace.draw(frame)).unwrap();
+        for &arrow in navigation {
+            press(workspace, arrow, KeyModifiers::NONE);
+        }
+
         press(workspace, key, KeyModifiers::NONE);
         assert_eq!(workspace.active_document().unwrap().0.id, paper.id);
     };
 
-    dismiss_after_resize(&mut workspace, KeyCode::Enter);
+    dismiss_after_resize(&mut workspace, &[], KeyCode::Enter);
+    dismiss_after_resize(&mut workspace, &[KeyCode::Up], KeyCode::Enter);
     assert!(render(&workspace).contains("› What does the PDF show?"));
     assert!(requests.try_recv().is_err());
 
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     let pending = requests.recv_timeout(TIMEOUT).unwrap();
-    dismiss_after_resize(&mut workspace, KeyCode::Esc);
+    dismiss_after_resize(&mut workspace, &[], KeyCode::Esc);
+    dismiss_after_resize(&mut workspace, &[KeyCode::Down], KeyCode::Esc);
     pending.reply.send(Ok(cited("Still here.", 1))).unwrap();
     wait_for_screen(&mut workspace, "Still here.");
 }

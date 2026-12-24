@@ -699,16 +699,13 @@ impl Workspace {
             return false;
         };
 
-        // After a resize, keep invisible menu commands out of the focused editor.
-        if menu.bounds.get().is_some_and(|bounds| bounds.is_empty()) {
-            return matches!(
-                key,
-                KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
-            );
-        }
-
         match key {
-            KeyCode::Enter => self.apply_tab_action(&menu, menu.selected),
+            KeyCode::Enter => {
+                // A resize can hide the menu. Dismiss it without activating an unseen row.
+                if menu.bounds.get().is_none_or(|bounds| !bounds.is_empty()) {
+                    self.apply_tab_action(&menu, menu.selected);
+                }
+            }
             KeyCode::Up | KeyCode::Down => {
                 let count = menu.label().lines().count();
                 menu.selected = if key == KeyCode::Up {
