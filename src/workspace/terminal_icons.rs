@@ -1,37 +1,8 @@
-use std::{env, ops::Range, sync::LazyLock};
+use std::{env, sync::LazyLock};
 
-use ratatui::{
-    Frame,
-    layout::Rect,
-    text::{Line, Span},
-};
+use ratatui::text::Span;
 
 use crate::theme;
-
-// Keep the label readable on terminals without image uploads.
-pub(super) fn draw_file_off(frame: &mut Frame, bounds: Rect, rows: Range<u16>) -> bool {
-    const WIDTH: u16 = 5;
-    const HEIGHT: u16 = 3;
-    const PAPER: [&str; HEIGHT as usize] = ["┌───╱", "│PDF│", "╱───┘"];
-
-    if bounds.width < WIDTH || bounds.height < HEIGHT {
-        return false;
-    }
-
-    let left = bounds.x + (bounds.width - WIDTH) / 2;
-    let top = (bounds.height - HEIGHT) / 2;
-    for (row, stroke) in (top..).zip(PAPER) {
-        if !rows.contains(&row) {
-            continue;
-        }
-
-        let line = Line::styled(stroke, theme::TEXT);
-        let y = bounds.y + row - rows.start;
-        frame.render_widget(line, Rect::new(left, y, WIDTH, 1));
-    }
-
-    true
-}
 
 // One cell for the square and one for the gap before the label.
 pub(super) const CHECKBOX_WIDTH: u16 = 2;

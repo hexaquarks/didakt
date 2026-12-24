@@ -24,10 +24,7 @@ use crate::{
     paper::{Paper, PaperId},
     pdf::{PdfCache, PreviewPdf},
     theme,
-    workspace::{
-        pdf_loading::{PdfLoading, Surface},
-        terminal_icons::draw_file_off,
-    },
+    workspace::pdf_loading::{PdfLoading, Surface},
 };
 
 pub(in crate::workspace) const WIDTH: u16 = 12;
@@ -49,23 +46,6 @@ pub(in crate::workspace) fn draw_thumbnail(
         height: HEIGHT,
         ..area
     };
-    if !paper.id.has_pdf() {
-        if thumbnails.missing_pdf.is_none() {
-            thumbnails.missing_pdf = thumbnails.renderer.missing_pdf_icon(SAVED_ICON_ROWS);
-        }
-
-        if let Some(icon) = thumbnails.missing_pdf.as_mut()
-            && icon.fits(bounds.as_size())
-        {
-            if let Some(upload) = icon.draw_rows(frame, bounds, rows, thumbnails.dimmed) {
-                thumbnails.uploads.push(upload);
-            }
-        } else {
-            draw_file_off(frame, bounds, rows);
-        }
-        return;
-    }
-
     let status = thumbnails.draw(frame, bounds, rows.clone(), paper);
     let center = HEIGHT / 2;
     if !rows.contains(&center) {
@@ -79,6 +59,7 @@ pub(in crate::workspace) fn draw_thumbnail(
             return;
         }
         Status::Loading { active: false } => return,
+        Status::NoPdf => "No PDF",
         Status::Unavailable => "No preview",
     };
 
@@ -119,6 +100,7 @@ enum Revision {
 }
 
 enum Status {
+    NoPdf,
     Ready,
     Loading { active: bool },
     Unavailable,
@@ -175,6 +157,27 @@ impl Thumbnails {
     }
 
     fn draw(&mut self, frame: &mut Frame, bounds: Rect, rows: Range<u16>, paper: &Paper) -> Status {
+        if !paper.id.has_pdf() {
+            if self.missing_pdf.is_none() {
+                self.missing_pdf = self
+                    .renderer
+                    .missing_pdf_icon(SAVED_ICON_ROWS, bounds.width);
+            }
+
+            let Some(icon) = self
+                .missing_pdf
+                .as_mut()
+                .filter(|icon| icon.fits(bounds.as_size()))
+            else {
+                return Status::NoPdf;
+            };
+
+            if let Some(upload) = icon.draw_rows(frame, bounds, rows, self.dimmed) {
+                self.uploads.push(upload);
+            }
+            return Status::Ready;
+        }
+
         let Some(pdfs) = &self.pdfs else {
             return Status::Unavailable;
         };

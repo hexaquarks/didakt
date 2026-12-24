@@ -154,8 +154,17 @@ impl Preview {
         dimmed: bool,
     ) -> Status {
         if !paper.id.has_pdf() {
+            if let Some(icon) = self
+                .missing_pdf
+                .take_if(|icon| !icon.centers_in(bounds.width))
+            {
+                self.retired.extend(icon.uploaded_ids());
+            }
+
             if self.missing_pdf.is_none() {
-                self.missing_pdf = self.renderer.missing_pdf_icon(PREVIEW_ICON_ROWS);
+                self.missing_pdf = self
+                    .renderer
+                    .missing_pdf_icon(PREVIEW_ICON_ROWS, bounds.width);
             }
 
             let Some(icon) = self

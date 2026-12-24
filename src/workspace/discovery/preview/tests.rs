@@ -198,7 +198,7 @@ fn render_fixture(bounds: Size) -> Vec<Thumbnail> {
 }
 
 #[test]
-fn records_center_a_fixed_size_icon_in_browse_and_inbox_without_graphics() {
+fn records_center_no_pdf_in_browse_and_inbox_without_graphics() {
     let mut record = paper(0);
     record.id = PaperId::record("W42").unwrap();
     record.pdf_url.clear();
@@ -221,11 +221,9 @@ fn records_center_a_fixed_size_icon_in_browse_and_inbox_without_graphics() {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let left = (width - 5) / 2;
-        let top = (height - 3) / 2;
-        assert_eq!(buffer[(left + 4, top)].symbol(), "╱");
-        assert_eq!(buffer[(left + 2, top + 1)].symbol(), "D");
-        assert_eq!(buffer[(left, top + 2)].symbol(), "╱");
+        let middle = height / 2;
+        let row: String = (0..width).map(|x| buffer[(x, middle)].symbol()).collect();
+        assert_eq!(row, format!("{:^width$}", "No PDF", width = width as usize));
         assert!(!preview.is_pending());
     }
 }

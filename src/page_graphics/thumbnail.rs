@@ -77,19 +77,33 @@ impl ThumbnailRenderer {
 
     // The icon needs transparency over both normal and selected rows. PDF fitting
     // pads partial cells with white, so prepare the square artwork directly.
-    pub(crate) fn missing_pdf_icon(&self, rows: u16) -> Option<Thumbnail> {
+    pub(crate) fn missing_pdf_icon(&self, rows: u16, available_columns: u16) -> Option<Thumbnail> {
         let GraphicsBackend::Kitty(terminal) = &self.0 else {
             return None;
         };
 
         let cell = terminal.cell;
         let edge = u32::from(rows) * u32::from(cell.height);
-        let columns = edge.div_ceil(u32::from(cell.width));
-        let size = Size::new(columns.try_into().ok()?, rows);
+        let cell_width = u32::from(cell.width);
+        let columns = u16::try_from(edge.div_ceil(cell_width)).ok()?;
+        if columns > available_columns {
+            return None;
+        }
+
+        // Equal cell margins need an even number of spare columns. Pad the
+        // bitmap transparently so an extra column never stretches the artwork.
+        let width = columns + (available_columns - columns) % 2;
+        let size = Size::new(width, rows);
+        let canvas_width = u32::from(width) * cell_width;
+        if canvas_width.max(edge) > THUMBNAIL_EDGE_PIXELS {
+            return None;
+        }
 
         let icon = image::load_from_memory(include_bytes!("file-off.png")).ok()?;
-        let pixels = edge.min(icon.width());
-        let image = icon.resize(pixels, pixels, image::imageops::FilterType::Triangle);
+        let icon = icon.resize(edge, edge, image::imageops::FilterType::Triangle);
+        let mut image = DynamicImage::new_rgba8(canvas_width, edge);
+        let left = (canvas_width - edge) / 2;
+        image::imageops::replace(&mut image, &icon, i64::from(left), 0);
 
         let mut dimmed = image.to_rgba8();
         for pixel in dimmed.pixels_mut() {
@@ -289,6 +303,10 @@ pub(crate) struct Thumbnail {
 }
 
 impl Thumbnail {
+    pub(crate) fn centers_in(&self, width: u16) -> bool {
+        self.size.width % 2 == width % 2
+    }
+
     pub(crate) fn fits(&self, bounds: Size) -> bool {
         self.size.width <= bounds.width && self.size.height <= bounds.height
     }
@@ -359,6 +377,26 @@ pub(super) fn take_upload(first: &mut Cell) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_pdf_icon_leaves_equal_margins_in_even_and_odd_slots() {
+        let renderer = ThumbnailRenderer(GraphicsBackend::Kitty(
+            super::super::terminal::KittyTerminal {
+                cell: ratatui_image::FontSize::new(9, 20),
+                tmux: false,
+                compress: false,
+                recovery_client: None,
+            },
+        ));
+
+        let saved = renderer.missing_pdf_icon(3, 12).unwrap();
+        assert_eq!(saved.size, Size::new(8, 3));
+        assert!(!saved.centers_in(11));
+
+        let narrow = renderer.missing_pdf_icon(3, 11).unwrap();
+        assert_eq!(narrow.size, Size::new(7, 3));
+        assert!(renderer.missing_pdf_icon(3, 6).is_none());
+    }
 
     #[test]
     fn page_thumbnail_rejects_a_replaced_pdf_before_rasterizing() {
