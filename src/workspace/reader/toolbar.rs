@@ -156,28 +156,22 @@ impl Reader {
         let drawer_open = self.pages.borrow().drawer.open;
         let label = if area.width >= 46 { "Sections" } else { "" };
         let mut sections = Item::button(KeyCode::Char('t'), "≡", label, true);
+        if area.width < 20 {
+            sections.line.spans[0].content = if area.width == 1 { "≡" } else { "≡ " }.into();
+        }
         if drawer_open {
             for span in &mut sections.line.spans {
                 span.style = theme::selected_control(theme::ACCENT);
             }
         }
-        // At very small widths Find needs the whole line for its result count.
-        let width = if !drawer_open && area.width < 20 && self.search.borrow().is_some() {
-            0
-        } else {
-            (sections.line.width() as u16).min(area.width)
-        };
+        let width = (sections.line.width() as u16).min(area.width);
         let button = Rect { width, ..area };
         area.x += width;
         area.width -= width;
 
         if self.search_field.is_some() {
-            if drawer_open {
-                self.draw_item(frame, button, sections, previous_focus);
-                self.draw_search(frame, area);
-            } else {
-                self.draw_search(frame, area.union(button));
-            }
+            self.draw_item(frame, button, sections, previous_focus);
+            self.draw_search(frame, area);
             return;
         }
 
@@ -430,7 +424,12 @@ fn history_fits(width: u16, reserved: u16, feedback_width: usize) -> bool {
 
 fn search_groups(query: &str, status: String, available: usize) -> Vec<Group> {
     let mut find = Item::button(KeyCode::Char('/'), "/", "", true);
-    let result = Line::raw(status.replace('/', " / ")).fg(theme::TEXT).bold();
+    let count = if available < 18 {
+        status.clone()
+    } else {
+        status.replace('/', " / ")
+    };
+    let result = Line::raw(count).fg(theme::TEXT).bold();
 
     // Keep errors and progress visible even when the Find key would displace them.
     if find.line.width() + result.width() > available {

@@ -42,6 +42,10 @@ pub(in crate::workspace) struct Pages {
 }
 
 impl Pages {
+    pub(in crate::workspace) fn sections_focused(&self) -> bool {
+        self.focused && self.drawer.open
+    }
+
     pub(in crate::workspace) fn set_tree_focus(&mut self, focused: bool) {
         self.drawer.set_tree_focus(focused);
     }
@@ -367,7 +371,7 @@ impl Workspace {
         }
 
         let pages = reader.pages.get_mut();
-        if pages.drawer.open && pages.focused && pages.drawer.filter_key(key) {
+        if pages.sections_focused() && pages.drawer.filter_key(key) {
             return true;
         }
 

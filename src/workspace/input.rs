@@ -1347,6 +1347,14 @@ impl Workspace {
             return true;
         }
 
+        if self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.pages.borrow().sections_focused())
+        {
+            return false;
+        }
+
         let graphics = self.graphics.get_mut();
         if key.modifiers == KeyModifiers::SHIFT
             && matches!(

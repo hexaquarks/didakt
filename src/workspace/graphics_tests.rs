@@ -2039,6 +2039,18 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
 }
 
 #[test]
+fn sections_button_stays_available_while_editing_find() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(render(&workspace).contains("≡ Sections"));
+    click_toolbar(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    assert!(workspace.reader.as_ref().unwrap().search_field.is_none());
+}
+
+#[test]
 fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
     let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(bytes);
@@ -2070,6 +2082,12 @@ fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
             })
             .unwrap();
 
+        assert!(
+            rendered
+                .area
+                .positions()
+                .any(|point| reader.toolbar_key(point) == Some(KeyCode::Char('t')))
+        );
         let last_key = KeyCode::Char(last_button);
         let last_hit = rendered
             .area
@@ -2084,6 +2102,11 @@ fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
         );
 
         press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::BackTab);
+        assert_eq!(
+            workspace.reader.as_ref().unwrap().toolbar_focus.get(),
+            Some(KeyCode::Char('t'))
+        );
         press(&mut workspace, KeyCode::BackTab);
         assert_eq!(
             workspace.reader.as_ref().unwrap().toolbar_focus.get(),
@@ -2305,6 +2328,24 @@ fn the_first_action_claims_the_range_while_pdf_text_loads() {
             assert_eq!(fs::read_dir(highlights).unwrap().count(), 1);
         }
     }
+}
+
+#[test]
+fn focused_sections_close_without_saving_the_underlying_selection() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    click_toolbar(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    assert!(workspace.pdf_selection_active());
+
+    press(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Pages"));
+    assert!(!workspace.notes.visible);
+    assert!(workspace.pdf_selection_active());
 }
 
 #[test]
