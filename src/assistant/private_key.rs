@@ -18,7 +18,7 @@ const FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
 
 pub(super) struct PrivateKey {
     path: PathBuf,
-    _directory: File,
+    directory: File,
 }
 
 // Aliases of a whole library are valid. Linking only its preferences
@@ -79,7 +79,7 @@ impl PrivateKey {
                 .mode(DIRECTORY_MODE.bits() as _)
                 .create(&directory)
             {
-                Ok(()) => {}
+                Ok(()) => super::sync_parent(&directory).map_err(|_| PrivateKeyFile)?,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(_) => return Err(PrivateKeyFile),
             }
@@ -111,7 +111,7 @@ impl PrivateKey {
 
         Ok(Some(Self {
             path: directory.join(format!("{account}-{revision}")),
-            _directory: handle,
+            directory: handle,
         }))
     }
 
@@ -162,7 +162,8 @@ impl PrivateKey {
 
         let result = staging
             .write_all(key.expose_secret().as_bytes())
-            .and_then(|()| sync(&staging));
+            .and_then(|()| sync(&staging))
+            .and_then(|()| rustix::fs::fsync(&self.directory).map_err(io::Error::from));
         if result.is_err() {
             // Only remove the revision created above. Recovery records survive failed cleanup.
             self.remove_if_present()?;
@@ -293,8 +294,9 @@ pub(super) fn record_revisions(
 
         profile
             .stage(path)?
-            .persist_noclobber(record)
+            .persist_noclobber(&record)
             .map_err(|_| AssistantError::ProviderPreferences)?;
+        super::sync_parent(&record)?;
     }
 
     Ok(())
@@ -348,6 +350,8 @@ pub(super) fn finish_cleanup(
         || active.is_some_and(|profile| profile.key_source == KeySource::PrivateFile)
     {
         private_preferences(path)?;
+        // The committed profile decides which revision can be retired, including on retry.
+        super::sync_parent(path)?;
     }
 
     // Before a replacement commits, check that the old key can be retired.
@@ -380,6 +384,7 @@ pub(super) fn finish_cleanup(
 
         if let Some(retired) = PrivateKey::open_if_present(home, Some(path), &candidate, false)? {
             retired.remove_if_present()?;
+            rustix::fs::fsync(&retired.directory).map_err(|_| PrivateKeyFile)?;
         }
 
         fs::remove_file(record).map_err(|_| AssistantError::ProviderPreferences)?;
@@ -461,6 +466,31 @@ mod tests {
         // A create collision must never remove an existing key.
         assert!(old.write(&"replacement".into()).is_err());
         assert!(old.read().is_ok());
+    }
+
+    #[test]
+    fn failed_profile_directory_sync_preserves_both_revisions_until_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let home = private_home(&root);
+        let path = root.path().join("library/assistant/provider.json");
+        let previous = revision();
+        let replacement = revision();
+        let old = save_key(&home, &path, &previous);
+        record_revisions(&path, Some(&previous), &replacement).unwrap();
+        let new = save_key(&home, &path, &replacement);
+        replacement.stage(&path).unwrap().persist(&path).unwrap();
+
+        super::super::FAIL_PARENT_SYNC.set(Some(path.clone()));
+        let cleanup = finish_cleanup(Some(&home), &path, Some(&replacement));
+        super::super::FAIL_PARENT_SYNC.set(None);
+        assert_eq!(cleanup, Err(AssistantError::ProviderPreferences));
+        assert!(old.read().is_ok());
+        assert!(new.read().is_ok());
+        assert!(record_path(&path, &previous).unwrap().exists());
+
+        finish_cleanup(Some(&home), &path, Some(&replacement)).unwrap();
+        assert!(!old.path.exists());
+        assert!(new.read().is_ok());
     }
 
     #[test]

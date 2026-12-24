@@ -129,6 +129,7 @@ pub enum AssistantError {
     InterruptedKeyUpdate,
     InterruptedLogout,
     LogoutTargetChanged,
+    InvalidLogoutRecord,
     InvalidPrivateKey,
     MissingApiKey,
     ProviderCredentials,
@@ -186,6 +187,9 @@ impl fmt::Display for AssistantError {
             ),
             Self::LinkedPreferences => formatter
                 .write_str("This library's assistant folder is a symlink. Use a separate folder."),
+            Self::InvalidLogoutRecord => formatter.write_str(
+                "Cannot read logout data. Restore provider-key-logout from backup, then retry /logout.",
+            ),
             Self::LogoutTargetChanged => formatter.write_str(
                 "Restore the original library path and provider settings, then retry /logout.",
             ),

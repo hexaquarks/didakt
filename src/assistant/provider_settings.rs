@@ -365,6 +365,11 @@ pub(super) fn save_connection(
             begin_marker(marker, account.as_bytes(), File::sync_all)?;
         }
 
+        if let Some(marker) = &marker {
+            // A retry may have found a marker whose first directory sync failed.
+            sync_parent(marker).map_err(|_| recovery_error)?;
+        }
+
         if let Err(error) = change.apply(new_key) {
             change
                 .recover_failed_write(new_key)
@@ -407,7 +412,8 @@ pub(super) fn save_connection(
         && PrivateKey::for_removal(backends.private_home.as_deref(), Some(path), active)?.is_some()
     {
         let rollback = active.stage(path)?;
-        if let Some(change) = update {
+        // File revisions are retired by cleanup only after the restored profile is durable.
+        if let Some(change @ KeyUpdate::Native { .. }) = update {
             change.rollback_committed_key(new_key)?;
         }
 
@@ -435,6 +441,9 @@ fn finish_key_update(
     if let Some(path) = path {
         #[cfg(unix)]
         private_key::finish_cleanup(backends.private_home.as_deref(), path, Some(profile))?;
+        if marker_pending(&key_update_path(path))? || marker_pending(&logout_path(path))? {
+            sync_parent(path)?;
+        }
         clear_marker(&key_update_path(path))?;
         clear_marker(&logout_path(path)).map_err(|_| AssistantError::InterruptedLogout)?;
     }
@@ -459,6 +468,9 @@ fn disconnect_private_key(
             .stage(path)?
             .persist(path)
             .map_err(|_| AssistantError::ProviderPreferences)?;
+        if let Err(error) = sync_parent(path) {
+            return Ok(Some(error));
+        }
     }
 
     if let Some(change) = change
@@ -633,7 +645,25 @@ fn verify_logout_target(
     active: Option<&Profile>,
     store: &dyn SecretStore,
 ) -> Result<(), AssistantError> {
+    let (target, account) = read_logout_record(path)?;
     let active = active.ok_or(AssistantError::LogoutTargetChanged)?;
+    if Keychain::new(Some(path)).account(target)? != account {
+        return Err(AssistantError::LogoutTargetChanged);
+    }
+
+    if active.provider == target && active.key_source != KeySource::PrivateFile {
+        return Ok(());
+    }
+
+    // A crash after committing disconnection can leave just the marker.
+    if active.provider == Provider::Disconnected && store.get_for_login(target)?.is_none() {
+        return Ok(());
+    }
+
+    Err(AssistantError::LogoutTargetChanged)
+}
+
+fn read_logout_record(path: &Path) -> Result<(Provider, String), AssistantError> {
     let mut options = File::options();
     #[cfg(unix)]
     {
@@ -646,17 +676,24 @@ fn verify_logout_target(
     let marker = options
         .read(true)
         .open(logout_path(path))
-        .map_err(|_| AssistantError::LogoutTargetChanged)?;
+        .map_err(|_| AssistantError::InvalidLogoutRecord)?;
     if !marker.metadata().is_ok_and(|meta| meta.is_file()) {
-        return Err(AssistantError::LogoutTargetChanged);
+        return Err(AssistantError::InvalidLogoutRecord);
     }
 
-    let mut account = Vec::new();
+    let mut account = String::new();
     marker
         .take(128)
-        .read_to_end(&mut account)
-        .map_err(|_| AssistantError::LogoutTargetChanged)?;
-    let keychain = Keychain::new(Some(path));
+        .read_to_string(&mut account)
+        .map_err(|_| AssistantError::InvalidLogoutRecord)?;
+
+    let (variable, namespace) = account
+        .split_once(':')
+        .ok_or(AssistantError::InvalidLogoutRecord)?;
+    if namespace.len() != 64 || !namespace.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(AssistantError::InvalidLogoutRecord);
+    }
+
     let providers = [
         Provider::OpenAi,
         Provider::Anthropic,
@@ -665,23 +702,32 @@ fn verify_logout_target(
     ];
     let target = providers
         .into_iter()
-        .find(|provider| {
-            keychain
-                .account(*provider)
-                .is_ok_and(|name| name.as_bytes() == account)
-        })
-        .ok_or(AssistantError::LogoutTargetChanged)?;
+        .find(|provider| provider.key_variable() == Some(variable))
+        .ok_or(AssistantError::InvalidLogoutRecord)?;
 
-    if active.provider == target && active.key_source != KeySource::PrivateFile {
-        return Ok(());
+    Ok((target, account))
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_PARENT_SYNC: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+// File sync alone does not commit a rename or unlink in the containing directory.
+fn sync_parent(path: &Path) -> Result<(), AssistantError> {
+    #[cfg(test)]
+    if FAIL_PARENT_SYNC.with_borrow(|failure| failure.as_deref() == Some(path)) {
+        return Err(AssistantError::ProviderPreferences);
     }
 
-    // A crash after committing disconnection can leave just the marker.
-    if active.provider == Provider::Disconnected && store.get_for_login(target)?.is_none() {
-        return Ok(());
+    let directory = path.parent().ok_or(AssistantError::ProviderPreferences)?;
+    #[cfg(unix)]
+    {
+        let handle = File::open(directory).map_err(|_| AssistantError::ProviderPreferences)?;
+        rustix::fs::fsync(handle).map_err(|_| AssistantError::ProviderPreferences)?;
     }
 
-    Err(AssistantError::LogoutTargetChanged)
+    Ok(())
 }
 
 fn begin_marker(
@@ -713,7 +759,7 @@ fn marker_pending(path: &Path) -> Result<bool, AssistantError> {
 
 fn clear_marker(path: &Path) -> Result<(), AssistantError> {
     match fs::remove_file(path) {
-        Ok(()) => Ok(()),
+        Ok(()) => sync_parent(path),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err(AssistantError::InterruptedKeyUpdate),
     }
@@ -721,7 +767,10 @@ fn clear_marker(path: &Path) -> Result<(), AssistantError> {
 
 fn lock_profile(path: &Path) -> Result<File, AssistantError> {
     let directory = path.parent().ok_or(AssistantError::ProviderPreferences)?;
-    fs::create_dir_all(directory).map_err(|_| AssistantError::ProviderPreferences)?;
+    if !directory.is_dir() {
+        fs::create_dir_all(directory).map_err(|_| AssistantError::ProviderPreferences)?;
+        sync_parent(directory)?;
+    }
     let mut options = File::options();
     #[cfg(unix)]
     {
@@ -760,4 +809,73 @@ fn failed_marker_sync_preserves_request_admission_and_existing_markers() {
     begin_marker(&marker, b"", File::sync_all).unwrap();
     assert!(begin_marker(&marker, b"", fail_sync).is_err());
     assert!(marker_pending(&marker).unwrap());
+}
+
+#[test]
+fn failed_marker_directory_sync_stops_native_mutation_even_on_retry() {
+    struct ReadOnlyStore;
+
+    impl SecretStore for ReadOnlyStore {
+        fn get(&self, _: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
+            Ok(Some(b"prior".to_vec().into()))
+        }
+
+        fn set(&self, _: Provider, _: &[u8]) -> Result<(), AssistantError> {
+            panic!("replacement before a durable marker")
+        }
+
+        fn delete(&self, _: Provider) -> Result<(), AssistantError> {
+            panic!("deletion before a durable marker")
+        }
+    }
+
+    let backends = ProviderBackends {
+        store: Arc::new(ReadOnlyStore),
+        private_home: None,
+        environment: |_| None,
+        ..ProviderBackends::default()
+    };
+
+    for command in [Command::Login, Command::Logout] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("provider.json");
+        let active = Profile::new(Provider::DeepSeek, "deepseek-flash");
+        active.stage(&path).unwrap().persist(&path).unwrap();
+
+        let marker = if command == Command::Login {
+            key_update_path(&path)
+        } else {
+            logout_path(&path)
+        };
+        FAIL_PARENT_SYNC.set(Some(marker.clone()));
+        for _ in 0..2 {
+            let result = save_connection(
+                Some(&path),
+                Ok(active.clone()),
+                &active,
+                Some(&"replacement".into()),
+                command,
+                &backends,
+            );
+            assert!(result.is_err());
+            assert!(marker_pending(&marker).unwrap());
+            assert_eq!(Profile::load(&path).unwrap(), active);
+            assert!(lock_current_profile(Some(&path), &active).is_err());
+        }
+        FAIL_PARENT_SYNC.set(None);
+    }
+}
+
+#[test]
+fn malformed_logout_records_require_restoring_the_record() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("provider.json");
+    for value in [b"".as_slice(), b"bad:record", b"\xff"] {
+        fs::write(logout_path(&path), value).unwrap();
+        assert_eq!(
+            read_logout_record(&path),
+            Err(AssistantError::InvalidLogoutRecord)
+        );
+        assert!(check_logout(Some(&path)).is_err());
+    }
 }
