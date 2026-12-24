@@ -116,7 +116,7 @@ impl<'a> Record<'a> {
             .authors
             .iter()
             .filter_map(|name| field(Some(name)))
-            .map(Author::parse)
+            .map(|name| Author::parse(name, matches!(paper.id, PaperId::EuropePmc { .. })))
             .collect();
         let doi = field(publication.and_then(|p| p.doi.as_deref()))
             .and_then(|value| doi_identifier(&value));
@@ -124,7 +124,14 @@ impl<'a> Record<'a> {
         Self {
             id: &paper.id,
             kind,
-            title: clean(&paper.title),
+            // OpenAlex uses the internal label for untitled rows in the paper list.
+            title: if matches!(paper.id, PaperId::OpenAlex { .. })
+                && paper.title == paper.id.label()
+            {
+                String::new()
+            } else {
+                clean(&paper.title)
+            },
             authors,
             year: paper.published_at.map(|date| date.year()),
             venue,

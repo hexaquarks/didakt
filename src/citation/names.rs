@@ -7,7 +7,7 @@ pub(super) struct Author {
 }
 
 impl Author {
-    pub fn parse(name: String) -> Self {
+    pub fn parse(name: String, europe_pmc: bool) -> Self {
         // Providers supply display strings, not structured person names.
         let organization = name.split_whitespace().any(|part| {
             matches!(
@@ -38,6 +38,22 @@ impl Author {
         } else if let Some((family, given)) = name.split_once(',') {
             (family.trim(), given.trim())
         } else {
+            // Europe PMC authorString uses family names followed by compact initials.
+            if europe_pmc
+                && let Some((family, initials)) = name.trim_end_matches('.').rsplit_once(' ')
+                && initials.chars().all(char::is_uppercase)
+            {
+                return Self {
+                    family: family.into(),
+                    given: initials
+                        .chars()
+                        .map(|c| format!("{c}."))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    organization,
+                };
+            }
+
             let words = name.split_whitespace().collect::<Vec<_>>();
             let mut family_start = words.len().saturating_sub(1);
             while family_start > 1

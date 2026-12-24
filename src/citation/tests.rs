@@ -165,3 +165,30 @@ fn large_sets_number_in_input_order_and_disambiguate_independently_of_order() {
     assert!(ieee.starts_with("[1] L. Chen"));
     assert!(ieee.contains("[28] L. Chen"));
 }
+
+#[test]
+fn europe_pmc_author_strings_preserve_family_names_and_initials() {
+    let mut paper = article();
+    paper.id = PaperId::europe_pmc("PMC10", 2.try_into().unwrap(), &"b".repeat(64)).unwrap();
+    paper.authors = vec!["Smith JA".into(), "Lee B.".into()];
+    assert_eq!(short_label(&paper), "Smith & Lee, 2022");
+    assert!(format_set(&[&paper], CitationStyle::Apa7).starts_with("Smith, J. A., & Lee, B."));
+    assert!(format_set(&[&paper], CitationStyle::Ieee).starts_with("[1] J. A. Smith and B. Lee"));
+    assert!(format_set(&[&paper], CitationStyle::Bibtex).contains("{Smith, J. A. and Lee, B.}"));
+
+    paper.authors = vec!["Lin Chen".into()];
+    assert_eq!(short_label(&paper), "Chen, 2022");
+}
+
+#[test]
+fn openalex_display_fallback_does_not_become_a_title() {
+    let mut paper = article();
+    paper.title = paper.id.label();
+    assert_eq!(missing_fields(&paper), ["title"]);
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(!bib.contains("title ="));
+    assert!(bib.contains("https://openalex.org/W123"));
+    for style in CitationStyle::ALL {
+        assert!(!format_set(&[&paper], style).contains(&paper.title));
+    }
+}
