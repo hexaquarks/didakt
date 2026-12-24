@@ -246,28 +246,35 @@ fn unsafe_missing_and_corrupt_private_files_do_not_fall_back() {
     consent(&mut app);
 
     let key = sandbox.key();
-    let check = || {
+    let check = |expected: &str| {
         let mut reopened = sandbox.app(&endpoint);
         reopened.providers.backends.store = Arc::new(LockedStore);
         submit(&mut reopened, "/model", None);
-        wait_screen(&mut reopened, "ownership");
+        wait_screen(&mut reopened, expected);
     };
 
     let permissions = key.metadata().unwrap().permissions();
     fs::set_permissions(&key, fs::Permissions::from_mode(Mode::RWXU.bits() as _)).unwrap();
-    check();
+    check("ownership");
     fs::set_permissions(&key, permissions).unwrap();
     fs::write(&key, "invalid key").unwrap();
-    check();
+    check("ownership");
     fs::remove_file(&key).unwrap();
-    check();
+    check("Use /login");
+
+    fs::remove_dir(sandbox.keys()).unwrap();
+    check("Use /login");
+    fs::DirBuilder::new()
+        .mode(Mode::RWXU.bits() as _)
+        .create(sandbox.keys())
+        .unwrap();
     symlink(&sandbox.profile, &key).unwrap();
-    check();
+    check("ownership");
 
     let moved = sandbox.home.join("moved");
     fs::rename(sandbox.keys(), &moved).unwrap();
     symlink(moved, sandbox.keys()).unwrap();
-    check();
+    check("ownership");
 }
 
 #[test]
@@ -499,7 +506,7 @@ fn copying_preferences_to_another_library_does_not_grant_key_access() {
 
     let mut reopened = other.app(&endpoint);
     submit(&mut reopened, "/model", None);
-    wait_screen(&mut reopened, "ownership");
+    wait_screen(&mut reopened, "Use /login");
     assert!(sandbox.key().is_file());
 }
 
@@ -651,6 +658,19 @@ fn check_removal_failure(interrupted: bool) {
         fs::write(&marker, b"").unwrap();
     }
 
+    let switch = crate::assistant::provider_settings::save_connection(
+        Some(&sandbox.profile),
+        Profile::load(&sandbox.profile),
+        &Profile::new(Provider::Ollama, "local-model"),
+        None,
+        crate::assistant::commands::Command::Login,
+        &app.providers.backends,
+    );
+    assert_eq!(switch, Err(AssistantError::PrivateKeyFile));
+    assert!(fs::read(&sandbox.profile).unwrap() == original);
+    assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key");
+    assert_eq!(marker.exists(), interrupted);
+
     let store = Arc::new(MemoryStore::default());
     store.set(Provider::DeepSeek, &"prior".into()).unwrap();
     app.providers.backends.store = store.clone();
@@ -698,6 +718,39 @@ fn native_reconnect_retires_a_missing_private_directory() {
     press(&mut app, KeyCode::Esc, None);
     submit(&mut app, "/logout", None);
     wait_screen(&mut app, "Disconnected");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn copied_private_profile_can_disconnect_without_a_local_key() {
+    let original = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+    let mut app = original.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+    drop(app);
+
+    let copy = Sandbox::new();
+    fs::create_dir_all(copy.profile.parent().unwrap()).unwrap();
+    fs::copy(&original.profile, &copy.profile).unwrap();
+    let record = original.private_record();
+    fs::copy(
+        &record,
+        copy.profile.with_file_name(record.file_name().unwrap()),
+    )
+    .unwrap();
+
+    let mut reopened = copy.app(&endpoint);
+    reopened.providers.backends.private_home = None;
+    submit(&mut reopened, "/logout", None);
+    wait_screen(&mut reopened, "Disconnected");
+    assert_eq!(
+        Profile::load(&copy.profile).unwrap().provider,
+        Provider::Disconnected
+    );
+    copy.assert_cleanup_finished();
+    assert!(record.is_file());
+    assert!(fs::read_to_string(original.key()).unwrap() == "synthetic-key");
 }
 
 #[cfg(target_os = "macos")]

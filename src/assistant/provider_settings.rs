@@ -342,12 +342,15 @@ pub(super) fn save_connection(
     // Valid permissions do not guarantee unlink will succeed. Only undo a
     // replacement while the previous private revision is still usable.
     if error == AssistantError::PrivateKeyFile
-        && let (Some(path), Some(active), Some(change)) = (path, old, update)
+        && let (Some(path), Some(active)) = (path, old)
         && active.key_source == KeySource::PrivateFile
         && backends.read_key(active, Some(path)).is_ok()
     {
         let rollback = active.stage(path)?;
-        change.rollback_committed_key(new_key)?;
+        if let Some(change) = update {
+            change.rollback_committed_key(new_key)?;
+        }
+
         rollback
             .persist(path)
             .map_err(|_| AssistantError::InterruptedKeyUpdate)?;

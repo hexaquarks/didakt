@@ -44,7 +44,7 @@ impl PrivateKey {
         profile: &Profile,
         create: bool,
     ) -> Result<Self, AssistantError> {
-        Self::open_if_present(home, path, profile, create)?.ok_or(PrivateKeyFile)
+        Self::open_if_present(home, path, profile, create)?.ok_or(AssistantError::MissingApiKey)
     }
 
     fn open_if_present(
@@ -53,6 +53,12 @@ impl PrivateKey {
         profile: &Profile,
         create: bool,
     ) -> Result<Option<Self>, AssistantError> {
+        // A copied Linux profile has no backing file on macOS. Linux must
+        // still verify its home before treating a key as absent.
+        if !cfg!(target_os = "linux") && home.is_none() && !create {
+            return Ok(None);
+        }
+
         let home = home.ok_or(PrivateKeyFile)?;
         let path = path.ok_or(PrivateKeyFile)?;
 
@@ -114,7 +120,10 @@ impl PrivateKey {
             .read(true)
             .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
             .open(&self.path)
-            .map_err(|_| PrivateKeyFile)?;
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => AssistantError::MissingApiKey,
+                _ => PrivateKeyFile,
+            })?;
         check_file(&file)?;
 
         let mut bytes = Zeroizing::new(String::with_capacity(MAX_API_KEY_BYTES + 1));
@@ -329,10 +338,6 @@ pub(super) fn finish_cleanup(
     path: &Path,
     active: Option<&Profile>,
 ) -> Result<(), AssistantError> {
-    // A library copied from Linux can reference a private key that never existed on macOS.
-    // Linux still needs a verified home before it can retire a local key.
-    let supports_private_files = cfg!(target_os = "linux") || home.is_some();
-
     // During repair we cannot tell which key survived. Keep each record until
     // a new profile commits, even if another repair is interrupted first.
     let records = cleanup_records(path)?;
@@ -344,18 +349,16 @@ pub(super) fn finish_cleanup(
 
     // Before a replacement commits, check that the old key can be retired.
     // With unreadable preferences, any recorded revision could be the old key.
-    if supports_private_files {
-        match active {
-            Some(profile) if profile.key_source == KeySource::PrivateFile => {
-                PrivateKey::for_removal(home, Some(path), profile)?;
-            }
-            None => {
-                for (_, candidate) in &records {
-                    PrivateKey::for_removal(home, Some(path), candidate)?;
-                }
-            }
-            _ => {}
+    match active {
+        Some(profile) if profile.key_source == KeySource::PrivateFile => {
+            PrivateKey::for_removal(home, Some(path), profile)?;
         }
+        None => {
+            for (_, candidate) in &records {
+                PrivateKey::for_removal(home, Some(path), candidate)?;
+            }
+        }
+        _ => {}
     }
 
     let Some(active) = active else {
@@ -372,9 +375,7 @@ pub(super) fn finish_cleanup(
             continue;
         }
 
-        if supports_private_files
-            && let Some(retired) = PrivateKey::open_if_present(home, Some(path), &candidate, false)?
-        {
+        if let Some(retired) = PrivateKey::open_if_present(home, Some(path), &candidate, false)? {
             retired.remove_if_present()?;
         }
 
