@@ -1,0 +1,151 @@
+use super::{CitationStyle, Kind, Record};
+
+fn sentence(text: &str) -> String {
+    if text.ends_with(['.', '?', '!']) {
+        text.to_owned()
+    } else {
+        format!("{text}.")
+    }
+}
+
+impl Record<'_> {
+    fn date_with_suffix(&self, extra: &str) -> String {
+        let join = if self.year.is_none() && !extra.is_empty() {
+            "-"
+        } else {
+            ""
+        };
+        format!("{}{join}{extra}", self.date())
+    }
+
+    fn locator(&self) -> String {
+        if self.kind == Kind::Preprint {
+            return format!("arXiv. {}", self.url());
+        }
+
+        self.doi
+            .as_ref()
+            .map_or_else(|| self.url(), |doi| format!("https://doi.org/{doi}"))
+    }
+
+    pub(super) fn apa(&self, extra: &str) -> String {
+        let author = sentence(&self.byline(CitationStyle::Apa7));
+        let date = self.date_with_suffix(extra);
+        let mut parts = vec![format!("{author} ({date}).")];
+
+        if !self.authors.is_empty() && !self.title.is_empty() {
+            let title = if self.kind == Kind::Preprint {
+                format!("{} [Preprint]", self.title)
+            } else {
+                self.title.clone()
+            };
+            parts.push(sentence(&title));
+        }
+
+        if self.kind != Kind::Preprint {
+            let mut source = Vec::new();
+            if let Some(venue) = &self.venue {
+                source.push(venue.clone());
+            }
+            let mut volume = self.volume.clone().unwrap_or_default();
+            if let Some(issue) = &self.issue {
+                volume.push_str(&format!("({issue})"));
+            }
+            if !volume.is_empty() {
+                source.push(volume);
+            }
+            if let Some(pages) = &self.pages {
+                source.push(pages.clone());
+            }
+            if !source.is_empty() {
+                parts.push(sentence(&source.join(", ")));
+            }
+        }
+
+        parts.push(self.locator());
+        parts.join(" ")
+    }
+
+    pub(super) fn ieee(&self, number: usize) -> String {
+        let mut parts = Vec::new();
+        if !self.authors.is_empty() {
+            parts.push(self.byline(CitationStyle::Ieee));
+        }
+        if !self.title.is_empty() {
+            parts.push(format!("“{},”", self.title.trim_end_matches(['.', ','])));
+        }
+
+        if self.kind == Kind::Preprint {
+            parts.push(format!("arXiv:{}", self.id));
+        } else {
+            if let Some(venue) = &self.venue {
+                if self.kind == Kind::Proceedings {
+                    parts.push(format!("in {venue}"));
+                } else {
+                    parts.push(venue.clone());
+                }
+            }
+            if let Some(volume) = &self.volume {
+                parts.push(format!("vol. {volume}"));
+            }
+            if let Some(issue) = &self.issue {
+                parts.push(format!("no. {issue}"));
+            }
+            if let Some(pages) = &self.pages {
+                let prefix = if pages.contains('–') { "pp." } else { "p." };
+                parts.push(format!("{prefix} {pages}"));
+            }
+        }
+
+        parts.push(self.date());
+        if self.kind != Kind::Preprint
+            && let Some(doi) = &self.doi
+        {
+            parts.push(format!("doi: {doi}"));
+        }
+
+        let mut text = format!("[{number}]");
+        for part in parts {
+            if !text.ends_with([']', '”']) {
+                text.push(',');
+            }
+            text.push(' ');
+            text.push_str(&part);
+        }
+        let mut text = sentence(&text);
+        if self.doi.is_none() && self.kind != Kind::Preprint {
+            text.push_str(&format!(" [Online]. Available: {}", self.url()));
+        }
+        text
+    }
+
+    pub(super) fn chicago(&self, extra: &str) -> String {
+        let author = sentence(&self.byline(CitationStyle::Chicago));
+        let mut parts = vec![author, sentence(&self.date_with_suffix(extra))];
+        if !self.authors.is_empty() && !self.title.is_empty() {
+            parts.push(format!("“{}”", sentence(&self.title)));
+        }
+
+        if self.kind != Kind::Preprint {
+            let mut source = self.venue.clone().unwrap_or_default();
+            if let Some(volume) = &self.volume {
+                source.push_str(&format!(" {volume}"));
+            }
+            if let Some(issue) = &self.issue {
+                source.push_str(&format!(" ({issue})"));
+            }
+            if let Some(pages) = &self.pages {
+                if !source.trim().is_empty() {
+                    source.push_str(": ");
+                }
+                source.push_str(pages);
+            }
+            if !source.trim().is_empty() {
+                parts.push(sentence(source.trim()));
+            }
+        }
+
+        parts.push(self.locator());
+        parts.join(" ")
+    }
+}

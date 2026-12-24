@@ -1,0 +1,115 @@
+use super::*;
+use crate::paper::Publication;
+use time::OffsetDateTime;
+
+fn article() -> Paper {
+    let publication = Publication {
+        doi: Some("https://doi.org/10.1234/snow".into()),
+        venue: Some("Alpine Studies".into()),
+        volume: Some("12".into()),
+        issue: Some("3".into()),
+        first_page: Some("41".into()),
+        last_page: Some("55".into()),
+    };
+
+    Paper {
+        id: PaperId::openalex("W123", &"a".repeat(64)).unwrap(),
+        title: "Snowmelt timing in high basins".into(),
+        authors: vec!["Lin Chen".into(), "Maya Rao".into()],
+        summary: String::new(),
+        categories: Vec::new(),
+        pdf_url: String::new(),
+        published_at: Some(OffsetDateTime::UNIX_EPOCH.replace_year(2022).unwrap()),
+        publication: Some(Box::new(publication)),
+    }
+}
+
+#[test]
+fn article_matches_plain_text_examples_without_a_pdf() {
+    let paper = article();
+    assert_eq!(short_label(&paper), "Chen & Rao, 2022");
+    assert!(missing_fields(&paper).is_empty());
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Apa7),
+        "Chen, L., & Rao, M. (2022). Snowmelt timing in high basins. Alpine Studies, 12(3), 41–55. https://doi.org/10.1234/snow"
+    );
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Ieee),
+        "[1] L. Chen and M. Rao, “Snowmelt timing in high basins,” Alpine Studies, vol. 12, no. 3, pp. 41–55, 2022, doi: 10.1234/snow."
+    );
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Chicago),
+        "Chen, Lin, and Maya Rao. 2022. “Snowmelt timing in high basins.” Alpine Studies 12 (3): 41–55. https://doi.org/10.1234/snow"
+    );
+
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.starts_with("@article{chen2022snowmelt,"));
+    assert!(bib.contains("author = {Chen, Lin and Rao, Maya}"));
+    assert!(bib.contains("pages = {41--55}"));
+    assert!(bib.contains("doi = {10.1234/snow}"));
+}
+
+#[test]
+fn distinguish_editions_without_substituting_journal_metadata() {
+    let mut first = article();
+    first.id = PaperId::new("2501.12345", 1.try_into().unwrap());
+    let mut second = first.clone();
+    second.id = PaperId::new("2501.12345", 2.try_into().unwrap());
+    let papers = [&second, &first, &second];
+
+    for style in CitationStyle::ALL {
+        let text = format_set(&papers, style);
+        assert_eq!(text.split("\n\n").count(), 2);
+        assert!(text.find("2501.12345v2").unwrap() < text.find("2501.12345v1").unwrap());
+        assert!(!text.contains("10.1234"));
+        assert!(!text.contains("Alpine Studies"));
+    }
+
+    let bib = format_set(&papers, CitationStyle::Bibtex);
+    assert!(bib.starts_with("@misc{chen2022snowmelt-b,"));
+    assert!(bib.contains("@misc{chen2022snowmelt-a,"));
+    assert!(format_set(&papers, CitationStyle::Apa7).contains("(2022b)"));
+    assert!(format_set(&papers, CitationStyle::Ieee).contains("[2]"));
+    assert_eq!(suffix(26), "aa");
+}
+
+#[test]
+fn preserve_literals_particles_unicode_and_escape_tex() {
+    let mut paper = article();
+    paper.authors = vec![
+        "Lin van der Meer".into(),
+        "Science & Art Group".into(),
+        "张伟".into(),
+    ];
+    paper.title = "α {x}\\y_#%$~^\n".into();
+    paper.publication.as_mut().unwrap().venue = Some("Proceedings of TUI".into());
+
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.starts_with("@inproceedings{"));
+    assert!(bib.contains(r"van der Meer, Lin and {Science \& Art Group} and {张伟}"));
+    assert!(bib.contains(r"α \{x\}\textbackslash{}y\_\#\%\$\textasciitilde{}\textasciicircum{}"));
+    assert!(bib.contains("booktitle = {Proceedings of TUI}"));
+    assert_eq!(short_label(&paper), "van der Meer et al., 2022");
+}
+
+#[test]
+fn missing_values_are_flagged_and_never_invented() {
+    let mut paper = article();
+    paper.id = PaperId::europe_pmc("PMC10", 2.try_into().unwrap(), &"b".repeat(64)).unwrap();
+    paper.authors.clear();
+    paper.publication = None;
+    paper.published_at = None;
+    assert_eq!(short_label(&paper), "Snowmelt timing in high basins, n.d.");
+    paper.title.clear();
+    assert_eq!(
+        missing_fields(&paper),
+        ["title", "author details", "year", "venue"]
+    );
+
+    for style in CitationStyle::ALL {
+        assert!(format_set(&[], style).is_empty());
+        let text = format_set(&[&paper], style);
+        assert!(text.contains("PMC10.2"));
+        assert!(!text.contains("year ="));
+    }
+}
