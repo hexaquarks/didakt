@@ -33,6 +33,10 @@ const CONTINUATION: &str = "   ";
 const MIN_COMPOSER_ROWS: u16 = 1;
 const HEADING_ROWS: u16 = 1;
 const HEADING_AND_STATUS_ROWS: u16 = 2;
+const HEADER_GAP_ROWS: u16 = 1;
+const COMPOSER_GAP_ROWS: u16 = 1;
+const MIN_TRANSCRIPT_ROWS: u16 = MIN_HISTORY_ROWS + COMPOSER_GAP_ROWS;
+const MIN_TRANSCRIPT_WITH_HEADING_ROWS: u16 = HEADING_ROWS + HEADER_GAP_ROWS + MIN_TRANSCRIPT_ROWS;
 const INPUT_VERTICAL_PADDING: u16 = 1;
 const MIN_SPARE_ROWS_FOR_HEADER_GAP: u16 = 11;
 const MIN_PADDED_COMPOSER_WIDTH: u16 = 38;
@@ -282,22 +286,25 @@ impl<'a> ChatLayout<'a> {
             .height
             .saturating_sub(feedback_height + MIN_COMPOSER_ROWS);
         let heading_height = u16::from(heading_fits(inner, feedback_height, has_transcript));
-        let mut status_height = u16::from(remaining > 0);
+        let omit_status = has_transcript
+            && (MIN_TRANSCRIPT_ROWS..=MIN_TRANSCRIPT_WITH_HEADING_ROWS).contains(&remaining);
+        let status_height = u16::from(remaining > 0 && !omit_status);
         let spare_rows = remaining.saturating_sub(heading_height + status_height);
-        let has_history_row = has_transcript && spare_rows >= MIN_HISTORY_ROWS;
-        let composer_gap = u16::from(has_history_row);
-
+        let composer_gap = if has_transcript && spare_rows >= MIN_TRANSCRIPT_ROWS {
+            COMPOSER_GAP_ROWS
+        } else {
+            0
+        };
         let padded =
             inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows > HISTORY_ROWS_BEFORE_PADDING;
-        let header_gap = u16::from(
-            heading_height > 0
-                && (has_history_row || (padded && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP)),
-        );
 
-        // Give the transcript and both gaps priority over the model status.
-        if has_history_row && spare_rows == MIN_HISTORY_ROWS + header_gap {
-            status_height = 0;
-        }
+        let header_gap = if heading_height > 0
+            && (has_transcript || (padded && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP))
+        {
+            HEADER_GAP_ROWS
+        } else {
+            0
+        };
 
         let padding =
             if padded && spare_rows >= HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2 {
@@ -306,11 +313,9 @@ impl<'a> ChatLayout<'a> {
                 0
             };
 
-        let composer_spare_rows =
-            remaining.saturating_sub(heading_height + status_height + composer_gap);
+        let composer_spare_rows = spare_rows.saturating_sub(header_gap + composer_gap);
         let extra_rows = composer_spare_rows.saturating_sub(MIN_HISTORY_ROWS + padding * 2);
-        let draft_rows = MIN_COMPOSER_ROWS + extra_rows;
-        let capacity = draft_rows - header_gap;
+        let capacity = MIN_COMPOSER_ROWS + extra_rows;
 
         let width = composer::input_block(padding).inner(inner).width;
         let mut draft = DraftRows::new(&conversation.draft, conversation.caret, width);
@@ -460,8 +465,7 @@ fn feedback_capacity(area: Rect) -> u16 {
 
 fn heading_fits(area: Rect, feedback_height: u16, has_transcript: bool) -> bool {
     let content_rows = if has_transcript {
-        // Keep a gap on each side of the transcript when the switcher is visible.
-        HEADING_ROWS + MIN_HISTORY_ROWS + 2
+        MIN_TRANSCRIPT_WITH_HEADING_ROWS
     } else {
         HEADING_AND_STATUS_ROWS
     };

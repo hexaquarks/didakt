@@ -170,12 +170,19 @@ impl Citations {
         self.focused = self.focused.filter(|&index| index < self.links.len());
         let offset = self.visible_offset(history, offset);
 
-        // The switcher already has a gap. Skip leading blank rows when painting,
-        // while keeping the logical scroll offset for keyboard navigation.
+        // The switcher already has a gap. Trim leading separators when painting,
+        // preserving shaded prompt padding and the logical scroll position.
         let leading_blanks = rows
             .iter()
             .skip(offset)
-            .take_while(|row| row.spans.iter().all(|span| span.content.trim().is_empty()))
+            .take_while(|row| {
+                let unshaded = |style: Style| style.bg.is_none_or(|bg| bg == theme::BACKGROUND);
+                unshaded(row.style)
+                    && row
+                        .spans
+                        .iter()
+                        .all(|span| span.content.trim().is_empty() && unshaded(span.style))
+            })
             .count();
         let first_visible = offset + leading_blanks;
 
@@ -207,10 +214,8 @@ impl Citations {
     }
 
     fn at(&self, point: Position) -> Option<usize> {
-        self.links.iter().position(|link| {
-            link.area(self.history, self.first_visible)
-                .is_some_and(|area| area.contains(point))
-        })
+        (0..self.links.len())
+            .find(|&index| self.area(index).is_some_and(|area| area.contains(point)))
     }
 
     pub(super) fn paint_focus(&self, frame: &mut Frame) {
@@ -253,10 +258,7 @@ impl Assistant {
         }
 
         let citations = self.citations.borrow();
-        let visible = citations
-            .links
-            .iter()
-            .filter_map(|link| link.area(citations.history, citations.offset));
+        let visible = (0..citations.links.len()).filter_map(|index| citations.area(index));
         hover.paint_all(frame, visible);
 
         if let Some(chat) = self.conversation() {
