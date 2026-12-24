@@ -3222,7 +3222,10 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     click(&mut workspace, screen, left_padding);
     assert_eq!(workspace.active_document().unwrap().0.title, "Third");
     release_tab(&mut workspace, screen, left_padding);
-    assert_eq!(workspace.active_document().unwrap().0.title, "Second");
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(2)
+    );
 
     open_menu(&mut workspace);
     tab_shortcut(&mut workspace, ']');
