@@ -60,6 +60,9 @@ unsafe_code = "forbid"
 # Debug prints can corrupt the terminal display while the app is running.
 dbg_macro = "deny"
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dist]
 inherits = "release"
 
