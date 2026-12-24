@@ -335,6 +335,17 @@ const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
 const TAB_PADDING: u16 = 4; // One leading cell and space for the close button.
 
+impl Tab {
+    fn pin_column(&self, rect: Rect) -> Option<u16> {
+        if self.pinned && rect.width >= TAB_PADDING {
+            // The two-cell pin occupies the close button and its trailing space.
+            return Some(rect.right() - CLOSE_OFFSET);
+        }
+
+        None
+    }
+}
+
 fn tab_label(order: &[Tab], index: usize, overflow: bool) -> String {
     let title = &order[index].title;
     let duplicate = order
@@ -444,16 +455,13 @@ impl Workspace {
                     .set_bg(theme::CANVAS);
             }
 
-            if order[index].pinned {
-                // The two-cell pin occupies the close button and its trailing space.
-                if rect.width >= TAB_PADDING {
-                    frame.buffer_mut().set_string(
-                        rect.right() - CLOSE_OFFSET,
-                        rect.y,
-                        PIN,
-                        Style::new().fg(theme::ERROR).bg(fill),
-                    );
-                }
+            if let Some(column) = order[index].pin_column(rect) {
+                frame.buffer_mut().set_string(
+                    column,
+                    rect.y,
+                    PIN,
+                    Style::new().fg(theme::ERROR).bg(fill),
+                );
             } else if drag.is_none()
                 && rect.width >= TAB_PADDING
                 && !self.overlay_open()
@@ -570,12 +578,18 @@ impl Workspace {
 
                 if button == MouseButton::Right {
                     let tab = &self.tabs.order[index];
+                    let mut anchor = point;
+                    if let Some(column) = tab.pin_column(rect) {
+                        // A terminal skips drawing the trailing cell of a wide glyph.
+                        anchor.x = anchor.x.min(column);
+                    }
+
                     self.tabs.menu = Some(Menu {
                         id: tab.id.clone(),
                         pinned: tab.pinned,
                         selected: 0,
                         bounds: Cell::default(),
-                        anchor: point,
+                        anchor,
                     });
                 } else if button == MouseButton::Left {
                     if self.tabs.hovered.get() == Some(index)

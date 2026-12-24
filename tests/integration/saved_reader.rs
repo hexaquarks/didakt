@@ -3236,6 +3236,45 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
 }
 
 #[test]
+fn paper_tabs_open_the_same_unpin_menu_from_both_pin_cells() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    workspace.open(profile.paper("Aster", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+    tab_shortcut(&mut workspace, 'P');
+
+    workspace.open(profile.paper("Birch", 2));
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let screen = Rect::new(0, 0, 74, 27);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let pin = label_in(&workspace, screen, row, "📌");
+    let trailing = Position::new(pin.x + 1, pin.y);
+    let right_click = MouseEventKind::Down(MouseButton::Right);
+
+    mouse(&mut workspace, screen, pin, right_click);
+    assert_eq!(label_in(&workspace, screen, row, "┌"), pin);
+    let unpin = label_in(&workspace, screen, screen, "Unpin");
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(label_in(&workspace, screen, row, "📌"), pin);
+
+    mouse(&mut workspace, screen, trailing, right_click);
+    assert_eq!(label_in(&workspace, screen, row, "┌"), pin);
+    assert_eq!(label_in(&workspace, screen, screen, "Unpin"), unpin);
+    click(&mut workspace, screen, unpin);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(2)
+    );
+
+    mouse(&mut workspace, screen, trailing, right_click);
+    assert_eq!(label_in(&workspace, screen, row, "┌"), trailing);
+    let close = label_in(&workspace, screen, screen, "Close");
+    click(&mut workspace, screen, close);
+    assert!(!render_at(&workspace, screen.width, screen.height).contains("Aster"));
+}
+
+#[test]
 fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
