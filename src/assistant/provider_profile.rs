@@ -267,7 +267,6 @@ impl SecretStore for Keychain {
     }
 
     fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError> {
-        validate_key(key)?;
         with_keychain_access(Access::Interactive, || {
             self.entry(provider)?
                 .set_password(key.expose_secret())

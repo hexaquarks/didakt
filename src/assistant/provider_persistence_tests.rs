@@ -408,6 +408,68 @@ impl SecretStore for FailingWrite {
 }
 
 #[test]
+fn malformed_native_key_blocks_requests_but_allows_explicit_repair_and_logout() {
+    let sandbox = Sandbox::new();
+    let provider = Provider::DeepSeek;
+    let profile = Profile::new(provider, "deepseek-flash");
+    let path = &sandbox.profile;
+    profile.stage(path).unwrap().persist(path).unwrap();
+
+    let (endpoint, requests) = http_fixture(vec![catalog(provider), catalog(provider)]);
+    let mut app = sandbox.app(&endpoint);
+    let store = Arc::new(FailingWrite {
+        store: MemoryStore::default(),
+        refuse_restore: false,
+        external_change: false,
+        discard_staging: Some(path.parent().unwrap().to_owned()),
+    });
+    let malformed = SecretString::from("synthetic-key\n");
+    store.store.set(provider, &malformed).unwrap();
+    app.providers.backends.store = store.clone();
+
+    let rejected = crate::assistant::provider_settings::save_connection(
+        Some(path),
+        Profile::load(path),
+        &profile,
+        Some(&malformed),
+        crate::assistant::commands::Command::Login,
+        &app.providers.backends,
+    );
+    assert!(matches!(rejected, Err(AssistantError::ProviderCredentials)));
+
+    choose(&mut app, 4, "DeepSeek Flash", "replacement");
+    wait_screen(&mut app, "Could not load or save provider preferences");
+    assert_eq!(Profile::load(path).unwrap(), profile);
+    let restored = store.get(provider).unwrap().unwrap();
+    assert!(restored.expose_secret() == malformed.expose_secret());
+    sandbox.assert_cleanup_finished();
+
+    let mut reopened = sandbox.app(&endpoint);
+    let native = Arc::new(MemoryStore::default());
+    native.set(provider, &restored).unwrap();
+    reopened.providers.backends.store = native.clone();
+    submit(&mut reopened, "/model", None);
+    wait_screen(&mut reopened, "invalid or rejected");
+    press(&mut reopened, KeyCode::Esc, None);
+
+    choose(&mut reopened, 4, "DeepSeek Flash", "new-key");
+    wait_screen(&mut reopened, "Connected to DeepSeek API");
+    let saved = native.get(provider).unwrap().unwrap();
+    assert!(saved.expose_secret() == "new-key");
+    for expected in ["replacement", "new-key"] {
+        let request = requests.recv_timeout(DEADLINE).unwrap();
+        assert!(request.headers.contains(expected));
+    }
+
+    press(&mut reopened, KeyCode::Esc, None);
+    native.set(provider, &malformed).unwrap();
+    submit(&mut reopened, "/logout", None);
+    wait_screen(&mut reopened, "Disconnected");
+    assert!(native.get(provider).unwrap().is_none());
+    sandbox.assert_cleanup_finished();
+}
+
+#[test]
 fn failed_native_replacement_restores_the_key_or_blocks_requests() {
     for (refuse_restore, discard_staging, error) in [
         (false, false, "credential store"),

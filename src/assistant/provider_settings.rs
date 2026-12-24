@@ -434,6 +434,10 @@ impl<'a> KeyUpdate<'a> {
         key: Option<&SecretString>,
         backends: &'a ProviderBackends,
     ) -> Result<Option<Self>, AssistantError> {
+        if let Some(candidate) = key {
+            validate_key(candidate)?;
+        }
+
         let store = backends.store.as_ref();
         let provider = profile.provider;
         if profile.key_source == KeySource::PrivateFile {
@@ -463,10 +467,8 @@ impl<'a> KeyUpdate<'a> {
             }
         }
 
+        // A readable value may be malformed. Keep it verbatim for rollback only.
         let previous = store.get_for_login(provider)?;
-        if let Some(saved) = &previous {
-            validate_key(saved).map_err(|_| AssistantError::CredentialStore)?;
-        }
 
         Ok(Some(Self::Native {
             store,
