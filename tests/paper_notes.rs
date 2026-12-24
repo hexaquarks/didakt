@@ -3399,6 +3399,9 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
     open(&mut workspace, profile.paper(1));
     press(&mut workspace, KeyCode::Tab);
     type_text(&mut workspace, "private draft");
+    prefix(&mut workspace, 'P');
+    prefix(&mut workspace, 'w');
+    prefix(&mut workspace, 'P');
     let draft = screen(&workspace);
     assert!(draft.contains("private draft"), "{draft}");
 

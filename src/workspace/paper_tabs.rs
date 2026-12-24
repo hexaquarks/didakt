@@ -3,6 +3,7 @@ use std::{cell::Cell, collections::HashMap};
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
+    buffer::CellWidth,
     layout::{Position, Rect},
     style::Style,
     text::Span,
@@ -38,6 +39,7 @@ struct TabPress {
 struct Tab {
     id: PaperId,
     title: String,
+    pinned: bool,
 }
 
 // Only the visible reader owns the renderer and its raster cache.
@@ -58,8 +60,21 @@ impl Tabs {
         self.press.take().is_some()
     }
 
+    fn toggle_pin(&mut self, index: usize) {
+        let mut tab = self.order.remove(index);
+        tab.pinned = !tab.pinned;
+
+        // Append a new pin or put a released tab first among ordinary tabs.
+        let boundary = self.order.partition_point(|tab| tab.pinned);
+        self.order.insert(boundary, tab);
+        self.hovered.set(None);
+    }
+
     fn move_tab(&mut self, from: usize, to: usize) {
         if from == to || to >= self.order.len() {
+            return;
+        }
+        if self.order[from].pinned != self.order[to].pinned {
             return;
         }
 
@@ -179,6 +194,7 @@ impl Workspace {
         if !self.tabs.order.iter().any(|tab| &tab.id == id) {
             self.tabs.order.push(Tab {
                 id: id.clone(),
+                pinned: false,
                 title: crate::math::render_prose(&reader.paper.title).into_owned(),
             });
         }
@@ -258,6 +274,11 @@ impl Workspace {
                 };
                 self.tabs.move_tab(index, target);
             }
+            'P' => {
+                if let Some(index) = active {
+                    self.tabs.toggle_pin(index);
+                }
+            }
             'w' => {
                 if let Some(index) = active {
                     self.close_tab(index);
@@ -270,6 +291,10 @@ impl Workspace {
     }
 
     fn close_tab(&mut self, index: usize) {
+        if self.tabs.order[index].pinned {
+            return;
+        }
+
         let id = self.tabs.order[index].id.clone();
         if self.active_tab() == Some(index) {
             if self.tabs.order.len() == 1 {
@@ -298,12 +323,16 @@ impl Workspace {
 }
 
 struct Menu {
-    index: usize,
+    id: PaperId,
+    pinned: bool,
+    selected: usize,
+    bounds: Cell<Rect>,
     anchor: Position,
 }
 
 const MIN_TAB_WIDTH: u16 = 12;
 const MAX_TAB_WIDTH: u16 = 24;
+const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
 const TAB_PADDING: u16 = 4; // One leading cell and space for the close button.
 
@@ -353,13 +382,19 @@ fn insertion_gap(
     order: &[Tab],
     active: usize,
     point: Position,
+    from: usize,
 ) -> Option<(usize, u16)> {
     if !area.contains(point) {
         return None;
     }
 
+    // Only show drop positions within the dragged tab's group.
     let mut trailing = None;
     for (index, rect, _) in visible_tabs(area, order, active) {
+        if order[index].pinned != order[from].pinned {
+            continue;
+        }
+
         if point.x < rect.x + rect.width / 2 {
             return Some((index, rect.x.saturating_sub(1).max(area.x)));
         }
@@ -410,7 +445,17 @@ impl Workspace {
                     .set_bg(theme::CANVAS);
             }
 
-            if drag.is_none()
+            if order[index].pinned {
+                // The two-cell pin occupies the close button and its trailing space.
+                if rect.width >= TAB_PADDING {
+                    frame.buffer_mut().set_string(
+                        rect.right() - CLOSE_OFFSET,
+                        rect.y,
+                        PIN,
+                        Style::new().fg(theme::ERROR).bg(fill),
+                    );
+                }
+            } else if drag.is_none()
                 && rect.width >= TAB_PADDING
                 && !self.overlay_open()
                 && self.hover.borrow().register(rect, frame.area()).is_some()
@@ -420,8 +465,9 @@ impl Workspace {
             }
         }
 
-        if let Some(point) = drag.and_then(|press| press.drag)
-            && let Some((_, x)) = insertion_gap(area, order, active, point)
+        if let Some(press) = drag
+            && let Some(point) = press.drag
+            && let Some((_, x)) = insertion_gap(area, order, active, point, press.index)
         {
             frame.buffer_mut()[(x, area.y)]
                 .set_symbol("┃")
@@ -467,7 +513,8 @@ impl Workspace {
             return;
         };
         let area = self.workspace_layout(press.screen).tabs;
-        let Some((gap, _)) = insertion_gap(area, &self.tabs.order, active, point) else {
+        let Some((gap, _)) = insertion_gap(area, &self.tabs.order, active, point, press.index)
+        else {
             return;
         };
 
@@ -486,15 +533,11 @@ impl Workspace {
             if mouse.kind == MouseEventKind::Down(MouseButton::Left)
                 && let Some(menu) = menu
             {
-                let bounds =
-                    self.graphics
-                        .get_mut()
-                        .picker_bounds(screen, menu.anchor, Menu::LABEL);
-                if action_picker::option(bounds).contains(point) {
-                    self.close_tab(menu.index);
+                if let Some(row) = menu.row_at(point) {
+                    self.apply_tab_action(&menu, row);
                     return true;
                 }
-                if bounds.contains(point) {
+                if menu.bounds.get().contains(point) {
                     return true;
                 }
             }
@@ -527,8 +570,12 @@ impl Workspace {
                 };
 
                 if button == MouseButton::Right {
+                    let tab = &self.tabs.order[index];
                     self.tabs.menu = Some(Menu {
-                        index,
+                        id: tab.id.clone(),
+                        pinned: tab.pinned,
+                        selected: 0,
+                        bounds: Cell::default(),
                         anchor: point,
                     });
                 } else if button == MouseButton::Left {
@@ -556,32 +603,91 @@ impl Workspace {
         self.tabs.menu = None;
     }
 
+    fn apply_tab_action(&mut self, menu: &Menu, row: usize) {
+        let Some(index) = self.tabs.order.iter().position(|tab| tab.id == menu.id) else {
+            return;
+        };
+
+        if row == 0 {
+            self.tabs.toggle_pin(index);
+        } else if !menu.pinned {
+            self.close_tab(index);
+        }
+    }
+
+    pub(super) fn hover_tab_menu(&mut self, point: Position) -> bool {
+        let Some(menu) = &mut self.tabs.menu else {
+            return false;
+        };
+
+        let Some(row) = menu.row_at(point) else {
+            return false;
+        };
+
+        let changed = menu.selected != row;
+        menu.selected = row;
+        changed
+    }
+
     pub(super) fn tab_key(&mut self, key: KeyCode) -> bool {
         if self.tabs.cancel_press() && key == KeyCode::Esc {
             return true;
         }
 
-        let Some(menu) = self.tabs.menu.take() else {
+        let Some(mut menu) = self.tabs.menu.take() else {
             return false;
         };
 
-        if key == KeyCode::Enter {
-            self.close_tab(menu.index);
-            return true;
+        match key {
+            KeyCode::Enter => self.apply_tab_action(&menu, menu.selected),
+            KeyCode::Up | KeyCode::Down => {
+                menu.selected = (menu.selected + 1) % menu.label().lines().count();
+                self.tabs.menu = Some(menu);
+            }
+            KeyCode::Esc => {}
+            _ => return false,
         }
-
-        key == KeyCode::Esc
+        true
     }
 
     pub(super) fn draw_tab_menu(&self, frame: &mut Frame) {
         if let Some(menu) = &self.tabs.menu {
             let mut graphics = self.graphics.borrow_mut();
-            let bounds = graphics.picker_bounds(frame.area(), menu.anchor, Menu::LABEL);
-            graphics.draw_picker(frame, bounds, Menu::LABEL);
+            let active = Some(menu.selected);
+            let mut bounds =
+                graphics.picker_bounds(frame.area(), menu.anchor, menu.label(), active);
+
+            // Fitting the menu to the screen can land its first cell inside a wide
+            // title or pin. Start on the glyph itself so the terminal draws the menu.
+            if bounds.x > frame.area().left() {
+                let previous = &frame.buffer_mut()[(bounds.x - 1, bounds.y)];
+                if previous.symbol().cell_width() > 1 {
+                    bounds.x -= 1;
+                }
+            }
+
+            menu.bounds.set(bounds);
+            graphics.draw_picker(frame, bounds, menu.label(), active);
         }
     }
 }
 
 impl Menu {
-    const LABEL: &str = "Close";
+    fn label(&self) -> &'static str {
+        if self.pinned { "Unpin" } else { "Pin\nClose" }
+    }
+
+    fn row_at(&self, point: Position) -> Option<usize> {
+        let rows = action_picker::menu_rows(self.bounds.get(), self.label());
+        if !rows.contains(point) {
+            return None;
+        }
+
+        // A single native action spans both rows of the button.
+        if self.pinned {
+            return Some(0);
+        }
+
+        Some(usize::from(point.y - rows.y))
+    }
 }

@@ -520,7 +520,7 @@ impl PageGraphics {
             (true, true, false) => "Highlight\nCopy\nAdd to notes\nRemove highlight",
         };
 
-        let mut picker = self.picker_bounds(area, point, label);
+        let mut picker = self.picker_bounds(area, point, label, Some(0));
 
         // Keep the existing selection menu when the extra row would hide it.
         if picker.is_empty() && selected && saved {
@@ -529,7 +529,7 @@ impl PageGraphics {
             } else {
                 ACTIONS_WITHOUT_CHAT
             };
-            picker = self.picker_bounds(area, point, label);
+            picker = self.picker_bounds(area, point, label, Some(0));
         }
 
         if picker.is_empty() {
