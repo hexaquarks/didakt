@@ -151,8 +151,11 @@ fn finishing_a_shared_raster_job_keeps_the_published_revision_valid() {
     cache.keep_preview(id.clone(), PreviewPdf::Staged(raster.clone()));
 
     let document = cache.open_cached(&id, false).unwrap().unwrap();
+    assert!(temporary.exists());
+    let reopened = cache.open_cached(&id, false).unwrap().unwrap();
     drop(raster);
     assert!(document.pages()[0].starts_with("An original fixture"));
     drop(document);
     assert!(!temporary.exists());
+    assert!(reopened.pages()[0].starts_with("An original fixture"));
 }

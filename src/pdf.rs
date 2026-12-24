@@ -177,7 +177,6 @@ pub struct PdfDocument {
     path: PathBuf,
     dimensions: Arc<[PageDimensions]>,
     revision: CachedPdfRevision,
-    _shared_preview: Option<Arc<tempfile::TempPath>>,
     evidence: Arc<OnceLock<Vec<String>>>,
 }
 
@@ -198,7 +197,6 @@ impl PdfDocument {
             path,
             dimensions: dimensions.into(),
             revision,
-            _shared_preview: None,
             evidence: Arc::default(),
         }
     }
@@ -250,7 +248,8 @@ impl PdfDocument {
             source.rewind()?;
         }
 
-        let (snapshot, snapshot_digest) = snapshot_pdf(source)?;
+        let mut snapshot = NamedTempFile::new()?;
+        let snapshot_digest = snapshot_pdf(source, &mut snapshot)?;
         revision.check_path(&self.path)?;
         let pages = extract(snapshot.path(), self.page_count())?;
         revision.check_path(&self.path)?;
@@ -409,11 +408,29 @@ fn open_staged_preview(
     path: PathBuf,
     preview: PreviewPdf,
 ) -> io::Result<Option<PdfDocument>> {
-    let staged = preview.path();
-    let file = fs::File::open(staged)?;
+    let file = fs::File::open(preview.path())?;
     let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
-    external::check_edition(id, staged)?;
 
+    // An exclusive arXiv preview has no inbox link and can be promoted directly.
+    // Other sources can lose links during raster cleanup or inbox eviction.
+    // Give the reader its own file while checking the edition in the same pass.
+    let exclusive = matches!(&preview, PreviewPdf::Staged(staged) if Arc::strong_count(staged) == 1)
+        && matches!(id, PaperId::Arxiv { .. });
+    let mut copy = None;
+    if !exclusive {
+        let directory = path
+            .parent()
+            .ok_or_else(|| io::Error::other("PDF has no cache directory"))?;
+        let mut snapshot = NamedTempFile::new_in(directory)?;
+        let digest = snapshot_pdf(BufReader::new(&file), &mut snapshot)?;
+        revision.check_path(preview.path())?;
+        external::check_edition_digest(id, || Ok(digest))?;
+        copy = Some(snapshot);
+    }
+
+    let staged = copy
+        .as_ref()
+        .map_or_else(|| preview.path(), |file| file.path());
     let dimensions = match read_page_dimensions(staged) {
         Ok(dimensions) => dimensions,
         // The first page can draw even when later pages are invalid. Fetch a fresh copy.
@@ -421,22 +438,17 @@ fn open_staged_preview(
         Err(error) => return Err(error),
     };
 
+    if let Some(copy) = copy {
+        copy.as_file().sync_all()?;
+        return publish_new_pdf(id, path, copy, dimensions).map(Some);
+    }
+
     revision.check_path(staged)?;
     file.sync_all()?;
-
-    // The staged path can still be in use by a raster job. Publish without moving it.
     let publication = fs::hard_link(staged, &path).map(|()| file);
+    drop(preview);
 
-    // Removing the temporary link changes ctime. Release it before recording
-    // the revision, or keep it alive with the document if a raster job shares it.
-    let shared_preview = match preview {
-        PreviewPdf::Staged(staged) => Arc::try_unwrap(staged).err(),
-        PreviewPdf::Cached(_) => None,
-    };
-    let mut document = resolve_publication(id, path, dimensions, publication)?;
-    document._shared_preview = shared_preview;
-
-    Ok(Some(document))
+    resolve_publication(id, path, dimensions, publication).map(Some)
 }
 
 fn resolve_publication(
@@ -482,8 +494,7 @@ fn replace_corrupt_pdf(
     }
 }
 
-fn snapshot_pdf(mut source: BufReader<fs::File>) -> io::Result<(NamedTempFile, String)> {
-    let mut snapshot = NamedTempFile::new()?;
+fn snapshot_pdf(mut source: impl BufRead, snapshot: &mut NamedTempFile) -> io::Result<String> {
     let mut digest = blake3::Hasher::new();
 
     loop {
@@ -498,7 +509,7 @@ fn snapshot_pdf(mut source: BufReader<fs::File>) -> io::Result<(NamedTempFile, S
         source.consume(count);
     }
 
-    Ok((snapshot, digest.finalize().to_string()))
+    Ok(digest.finalize().to_string())
 }
 
 #[derive(Deserialize, Serialize)]
