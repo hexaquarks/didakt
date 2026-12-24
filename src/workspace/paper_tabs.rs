@@ -699,9 +699,12 @@ impl Workspace {
             return false;
         };
 
-        // A resize can leave the terminal too small to display the actions.
+        // After a resize, keep invisible menu commands out of the focused editor.
         if menu.bounds.get().is_some_and(|bounds| bounds.is_empty()) {
-            return false;
+            return matches!(
+                key,
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down
+            );
         }
 
         match key {
