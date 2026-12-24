@@ -406,6 +406,7 @@ fn closing_the_zoomed_reader_behind_browse_restores_a_usable_list() {
                 MouseButton::Right,
             );
             wait(&mut workspace, "Close");
+            key(&mut workspace, KeyCode::Down);
             key(&mut workspace, KeyCode::Enter);
             key(&mut workspace, KeyCode::Esc);
         }
