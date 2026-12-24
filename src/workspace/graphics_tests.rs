@@ -2350,6 +2350,15 @@ fn focused_sections_close_without_saving_the_underlying_selection() {
     assert!(!workspace.graphics.get_mut().highlight_pending());
     assert!(workspace.pdf_selection_active());
 
+    press(&mut workspace, KeyCode::Char('c'));
+    assert!(workspace.graphics.get_mut().palette.is_some());
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.editing_sections());
+    assert!(workspace.pdf_selection_active());
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Char('c'));
+    assert!(workspace.graphics.get_mut().palette.is_some());
     press(&mut workspace, KeyCode::Char('t'));
     wait_for_frame(&mut workspace, |frame| frame.contains("Pages"));
     assert!(!workspace.notes.visible);

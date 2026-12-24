@@ -241,15 +241,7 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
-        // The drawer owns keyboard navigation, but explicit PDF controls still
-        // act on the selection. The color palette sits above both.
-        let sections_focused = self
-            .reader
-            .as_ref()
-            .is_some_and(|reader| reader.pages.borrow().sections_focused());
-        let palette_key =
-            self.graphics.get_mut().palette.is_some() || key.code == KeyCode::Char('c');
-        if (!sections_focused || palette_key) && self.handle_selection_key(key) {
+        if self.handle_selection_shortcut(key) {
             return ControlFlow::Continue(());
         }
         if self.is_quit_shortcut(key) {
@@ -1342,17 +1334,38 @@ impl Workspace {
         true
     }
 
-    fn handle_selection_key(&mut self, key: KeyEvent) -> bool {
-        if !self.accepts_pdf_selection_keys() {
-            return false;
+    fn handle_selection_shortcut(&mut self, key: KeyEvent) -> bool {
+        let sections_focused = self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.pages.borrow().sections_focused());
+        if !sections_focused {
+            return self.handle_selection_key(key);
         }
 
+        // The palette sits above Sections. A key that dismisses it belongs
+        // to the drawer, even if text is still selected in the PDF.
+        let palette_open = self.graphics.get_mut().palette.is_some();
+        (palette_open || key.code == KeyCode::Char('c'))
+            && self.accepts_pdf_selection_keys()
+            && self.handle_highlight_shortcut(key)
+    }
+
+    fn handle_highlight_shortcut(&mut self, key: KeyEvent) -> bool {
         let highlight_key = match (key.code, key.modifiers) {
             (code, KeyModifiers::NONE) => Some(code),
             (KeyCode::Tab | KeyCode::BackTab, KeyModifiers::SHIFT) => Some(KeyCode::BackTab),
             _ => None,
         };
-        if highlight_key.is_some_and(|code| self.highlight_key(code)) {
+        highlight_key.is_some_and(|code| self.highlight_key(code))
+    }
+
+    fn handle_selection_key(&mut self, key: KeyEvent) -> bool {
+        if !self.accepts_pdf_selection_keys() {
+            return false;
+        }
+
+        if self.handle_highlight_shortcut(key) {
             return true;
         }
 
