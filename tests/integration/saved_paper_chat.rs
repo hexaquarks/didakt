@@ -547,6 +547,35 @@ fn saving_a_note_after_removal_warns_about_conflicting_history() {
     );
 }
 
+#[test]
+fn queue_retry_after_failed_note_membership_checkpoints_chat() {
+    let profile = TestProfile::new();
+    let paper = profile.paper(1);
+    let (mut workspace, original, local) = answer_after_removal(&profile, &paper);
+
+    let lock = profile.library_dir().join(".lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    save_paper_note(&mut workspace);
+    wait_for_screen(&mut workspace, "Note saved locally");
+    let storage = profile.storage();
+    assert_eq!(storage.load(&paper.id).unwrap(), [original.clone()]);
+
+    fs::remove_dir(lock).unwrap();
+    prefix(&mut workspace, 'a');
+    assert!(render(&workspace).contains("Retry adding paper to library"));
+    press(&mut workspace, KeyCode::Down, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    wait_for(&mut workspace, |workspace| {
+        !render(workspace).contains("Note saved locally")
+    });
+    drop(workspace);
+
+    let library = Library::new(profile.library_dir());
+    assert!(library.load().unwrap().position(&paper.id).is_some());
+    assert_eq!(storage.load(&paper.id).unwrap(), [original, local]);
+}
+
 fn answer_after_removal(
     profile: &TestProfile,
     paper: &Paper,
