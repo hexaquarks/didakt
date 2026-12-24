@@ -503,6 +503,89 @@ fn failed_chat_write_can_be_retried_without_duplicating_a_turn() {
 }
 
 #[test]
+fn saving_a_note_after_removal_checkpoints_the_unsaved_answer() {
+    let profile = TestProfile::new();
+    let paper = profile.paper(1);
+    let other = profile.paper(2);
+    profile.save_record(&other);
+    let (mut workspace, original, local) = answer_after_removal(&profile, &paper);
+
+    save_paper_note(&mut workspace);
+    let storage = profile.storage();
+    wait_for(&mut workspace, |_| {
+        storage.load(&paper.id).unwrap().len() == 2
+    });
+    drop(workspace);
+
+    assert_eq!(storage.load(&paper.id).unwrap(), [original, local]);
+    assert!(storage.load(&other.id).unwrap().is_empty());
+}
+
+#[test]
+fn saving_a_note_after_removal_warns_about_conflicting_history() {
+    let profile = TestProfile::new();
+    let paper = profile.paper(1);
+    let (mut workspace, original, local) = answer_after_removal(&profile, &paper);
+    let concurrent = completed_turn("Another question?", "Another window.", 1);
+    let archive = [original, concurrent];
+    let storage = profile.storage();
+    storage.checkpoint(&paper.id, &archive).unwrap();
+
+    save_paper_note(&mut workspace);
+    prefix(&mut workspace, 'm');
+    wait_for_screen(&mut workspace, "Could not save chat");
+    assert_eq!(storage.load(&paper.id).unwrap(), archive);
+
+    save(&mut workspace);
+    wait_for(&mut workspace, |_| {
+        storage.load(&paper.id).unwrap().len() == 3
+    });
+    let [original, concurrent] = archive;
+    assert_eq!(
+        storage.load(&paper.id).unwrap(),
+        [original, concurrent, local]
+    );
+}
+
+fn answer_after_removal(
+    profile: &TestProfile,
+    paper: &Paper,
+) -> (Workspace, CompletedTurn, CompletedTurn) {
+    profile.save_record(paper);
+    let original = completed_turn(QUESTION, ANSWER, 1);
+    let storage = profile.storage();
+    storage
+        .checkpoint(&paper.id, std::slice::from_ref(&original))
+        .unwrap();
+
+    let (mut workspace, requests) = profile.workspace();
+    open(&mut workspace, paper);
+    wait_for_screen(&mut workspace, "measured signal");
+    save(&mut workspace);
+    assert!(render(&workspace).contains("Remove from Library?"));
+    press(&mut workspace, KeyCode::Right, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    wait_for(&mut workspace, |workspace| {
+        let frame = render(workspace);
+        frame.contains("s  ") || frame.contains(" s  Save ")
+    });
+
+    let local = completed_turn("What changed?", "New observation.", 1);
+    ask(&mut workspace, &local.question);
+    answer(&requests, "New observation.", 1);
+    wait_for_screen(&mut workspace, "New observation.");
+    assert_eq!(storage.load(&paper.id).unwrap(), [original.clone()]);
+
+    (workspace, original, local)
+}
+
+fn save_paper_note(workspace: &mut Workspace) {
+    prefix(workspace, 'm');
+    assert!(workspace.handle_paste("Record the observation".into()));
+    assert!(workspace.flush_notes_before_leaving());
+}
+
+#[test]
 fn retry_reloads_concurrent_history_and_preserves_both_windows_turns() {
     let profile = TestProfile::new();
     let paper = profile.paper(1);
