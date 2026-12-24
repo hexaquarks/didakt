@@ -10,9 +10,9 @@ use crate::theme;
 
 // Keep the label readable on terminals without image uploads.
 pub(super) fn draw_file_off(frame: &mut Frame, bounds: Rect, rows: Range<u16>) -> bool {
-    const WIDTH: u16 = 7;
-    const HEIGHT: u16 = 5;
-    const PAPER: [&str; HEIGHT as usize] = ["┌───┐ ╱", "│   └╱┐", "│ PDF │", "│╱    │", "╱─────┘"];
+    const WIDTH: u16 = 5;
+    const HEIGHT: u16 = 3;
+    const PAPER: [&str; HEIGHT as usize] = ["┌───╱", "│PDF│", "╱───┘"];
 
     if bounds.width < WIDTH || bounds.height < HEIGHT {
         return false;

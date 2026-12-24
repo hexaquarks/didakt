@@ -221,11 +221,11 @@ fn records_center_a_fixed_size_icon_in_browse_and_inbox_without_graphics() {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let left = (width - 7) / 2;
-        let top = (height - 5) / 2;
-        assert_eq!(buffer[(left + 6, top)].symbol(), "╱");
-        assert_eq!(buffer[(left + 3, top + 2)].symbol(), "D");
-        assert_eq!(buffer[(left, top + 4)].symbol(), "╱");
+        let left = (width - 5) / 2;
+        let top = (height - 3) / 2;
+        assert_eq!(buffer[(left + 4, top)].symbol(), "╱");
+        assert_eq!(buffer[(left + 2, top + 1)].symbol(), "D");
+        assert_eq!(buffer[(left, top + 2)].symbol(), "╱");
         assert!(!preview.is_pending());
     }
 }
