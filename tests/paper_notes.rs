@@ -747,6 +747,27 @@ fn notebook_vim_returns_to_insert_after_footer_sources_and_cited_page() {
 }
 
 #[test]
+fn notebook_record_links_leave_the_editor_intact_without_pdf_work() {
+    let profile = Profile::new();
+    profile.create_notebook_project();
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Write first note");
+    press(&mut workspace, KeyCode::Enter);
+
+    let markdown = "[Paper](didakt://record/W42) [Preprint](didakt://record/arxiv/2501.12345/v1)";
+    assert!(workspace.handle_paste(markdown.into()));
+    prefix(&mut workspace, 'g');
+    assert!(screen(&workspace).contains("No notebook citations"));
+    assert!(!workspace.pdf_graphics_pending());
+
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste(" continued".into()));
+    assert!(screen(&workspace).contains("continued"));
+}
+
+#[test]
 fn notebook_editor_autosaves_before_following_a_source() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();
