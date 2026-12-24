@@ -3155,7 +3155,6 @@ fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
 fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
-    // Leave the active title outside the menu so its style remains observable.
     for (version, title) in [(1, "First"), (2, "Second paper on galaxies"), (3, "Third")] {
         workspace.open(profile.paper(title, version));
         wait_for_page(&mut workspace, PAGE_ONE);
@@ -3177,9 +3176,9 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
         first,
         MouseEventKind::Down(MouseButton::Right),
     );
-    assert_eq!(label_in(&workspace, screen, row, "┌"), first);
+    assert_eq!(label_in(&workspace, screen, row, "First"), first);
     let option = label_in(&workspace, screen, screen, "Close");
-    assert_eq!(option.y, first.y + 2);
+    assert_eq!(option.y, first.y + 3);
 
     let outside = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Right),
@@ -3255,31 +3254,33 @@ fn paper_tabs_open_the_same_unpin_menu_from_both_pin_cells() {
     let pin = label_in(&workspace, screen, row, "📌");
     let trailing = Position::new(pin.x + 1, pin.y);
     let right_click = MouseEventKind::Down(MouseButton::Right);
+    let title = label_in(&workspace, screen, row, "Aster");
 
     mouse(&mut workspace, screen, pin, right_click);
-    assert_eq!(label_in(&workspace, screen, row, "┌"), pin);
+    assert_eq!(label_in(&workspace, screen, row, "Aster"), title);
     let unpin = label_in(&workspace, screen, screen, "Unpin");
+    assert_eq!(unpin.y, pin.y + 2);
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(label_in(&workspace, screen, row, "📌"), pin);
 
     mouse(&mut workspace, screen, trailing, right_click);
-    assert_eq!(label_in(&workspace, screen, row, "┌"), pin);
-    assert_eq!(label_in(&workspace, screen, screen, "Unpin"), unpin);
-    click(&mut workspace, screen, unpin);
+    assert_eq!(label_in(&workspace, screen, row, "Aster"), title);
+    let trailing_unpin = label_in(&workspace, screen, screen, "Unpin");
+    assert_eq!(trailing_unpin.y, unpin.y);
+    click(&mut workspace, screen, trailing_unpin);
     assert_eq!(
         workspace.active_document().unwrap().0.id,
         TestProfile::paper_id(2)
     );
 
     mouse(&mut workspace, screen, trailing, right_click);
-    assert_eq!(label_in(&workspace, screen, row, "┌"), trailing);
     let close = label_in(&workspace, screen, screen, "Close");
     click(&mut workspace, screen, close);
     assert!(!render_at(&workspace, screen.width, screen.height).contains("Aster"));
 }
 
 #[test]
-fn paper_tabs_keep_unpin_visible_when_the_screen_edge_moves_it_over_a_wide_title() {
+fn paper_tabs_clamp_the_menu_below_a_wide_title_near_the_screen_edge() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
     let titles = ["Alpha", "Bravo", "Charlie", "Delta", "日本語", "Echo"];
@@ -3289,21 +3290,27 @@ fn paper_tabs_keep_unpin_visible_when_the_screen_edge_moves_it_over_a_wide_title
         tab_shortcut(&mut workspace, 'P');
     }
 
-    // At this width the text menu would start on the second cell of 本.
     let screen = Rect::new(0, 0, 76, 27);
     let last = Rect::new(60, 0, 16, 1);
     let pin = label_in(&workspace, screen, last, "📌");
     let row = Rect::new(0, 0, screen.width, 1);
-    let origin = label_in(&workspace, screen, row, "本");
+    let title = label_in(&workspace, screen, row, "本");
     mouse(
         &mut workspace,
         screen,
         pin,
         MouseEventKind::Down(MouseButton::Right),
     );
-    assert_eq!(label_in(&workspace, screen, row, "┌"), origin);
-    press(&mut workspace, KeyCode::Esc);
-    assert_eq!(label_in(&workspace, screen, row, "本"), origin);
+    assert_eq!(label_in(&workspace, screen, row, "本"), title);
+    let right_edge = Rect::new(screen.right() - 1, 1, 1, 1);
+    label_in(&workspace, screen, right_edge, "┐");
+    let unpin = label_in(&workspace, screen, screen, "Unpin");
+    click(&mut workspace, screen, unpin);
+    assert!(!render_at(&workspace, screen.width, screen.height).contains("Unpin"));
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(6)
+    );
 }
 
 #[test]
@@ -3438,6 +3445,7 @@ fn paper_tabs_keyboard_menu_closes_unpinned_and_final_tabs_at_both_sizes() {
 
         tab_shortcut(&mut workspace, 'W');
         let menu = render_at(&workspace, width, height);
+        assert_eq!(menu.lines().next(), before.lines().next());
         assert!(menu.contains("Close all but pinned"), "{menu}");
         press(&mut workspace, KeyCode::Esc);
         assert_eq!(render_at(&workspace, width, height), before);

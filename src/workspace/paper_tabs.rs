@@ -725,12 +725,20 @@ impl Workspace {
         if let Some(menu) = &self.tabs.menu {
             let mut graphics = self.graphics.borrow_mut();
             let active = Some(menu.selected);
-            let mut bounds =
-                graphics.picker_bounds(frame.area(), menu.anchor, menu.label(), active);
+            let screen = frame.area();
+            let below_tabs = Rect::new(
+                screen.x,
+                screen.y.saturating_add(1),
+                screen.width,
+                screen.height.saturating_sub(1),
+            );
+            let mut bounds = graphics.picker_bounds(below_tabs, menu.anchor, menu.label(), active);
+            if bounds.is_empty() {
+                bounds = graphics.picker_bounds(screen, menu.anchor, menu.label(), active);
+            }
 
-            // Fitting the menu to the screen can land its first cell inside a wide
-            // title or pin. Start on the glyph itself so the terminal draws the menu.
-            if bounds.x > frame.area().left() {
+            // A menu can start on the trailing cell of a wide glyph underneath it.
+            if bounds.x > screen.left() {
                 let previous = &frame.buffer_mut()[(bounds.x - 1, bounds.y)];
                 if previous.symbol().cell_width() > 1 {
                     bounds.x -= 1;
