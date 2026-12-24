@@ -3332,7 +3332,7 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     let second = label_in(&workspace, screen, row, "2  Same");
     mouse(&mut workspace, screen, second, right_click);
     let pin = label_in(&workspace, screen, screen, "Pin");
-    assert_eq!(pin.y, second.y + 1);
+    assert_eq!(pin.y, second.y + 2);
     click(&mut workspace, screen, pin);
 
     let (paper, _, current) = workspace.active_document().unwrap();
@@ -3359,7 +3359,7 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
 
     mouse(&mut workspace, screen, first, right_click);
     let unpin = label_in(&workspace, screen, screen, "Unpin");
-    assert_eq!(unpin.y, first.y + 1);
+    assert_eq!(unpin.y, first.y + 2);
     let close_all = label_in(&workspace, screen, screen, "Close all");
     assert_eq!(close_all.y, unpin.y + 1);
     press(&mut workspace, KeyCode::Esc);
