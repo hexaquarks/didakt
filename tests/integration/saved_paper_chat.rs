@@ -561,11 +561,17 @@ fn queue_retry_after_failed_note_membership_checkpoints_chat() {
     let storage = profile.storage();
     assert_eq!(storage.load(&paper.id).unwrap(), [original.clone()]);
 
-    fs::remove_dir(lock).unwrap();
+    fs::remove_dir(&lock).unwrap();
+    let queue_lock = fs::File::create(&lock).unwrap();
+    queue_lock.lock().unwrap();
     prefix(&mut workspace, 'a');
     assert!(render(&workspace).contains("Retry adding paper to library"));
     press(&mut workspace, KeyCode::Down, KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+
+    assert!(workspace.handle_paste(" while queueing".into()));
+    assert!(workspace.flush_notes_before_leaving());
+    drop(queue_lock);
     wait_for(&mut workspace, |workspace| {
         !render(workspace).contains("Note saved locally")
     });
