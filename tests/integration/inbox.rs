@@ -8,6 +8,55 @@ use didakt::{
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[test]
+fn an_announcement_cannot_supply_a_missing_pdf_link() {
+    let mut inbox = InboxState::default();
+    let subject = "astro-ph.GA";
+    inbox.follow(subject, timestamp("2025-01-01T00:00:00Z"));
+
+    let readable = fixture_papers().remove(0);
+    let work = readable.id.work_id();
+    let mut record = readable.clone();
+    record.id = didakt::paper::PaperId::ArxivRecord {
+        submission: work.to_owned(),
+        version: readable.id.version().unwrap(),
+    };
+    record.pdf_url.clear();
+
+    let mut announcement = readable.clone();
+    announcement.published_at = None;
+    let apply = |state: &mut InboxState, at, result| {
+        let request = state.refresh_request(subject, at).unwrap();
+        state.apply(CoverageCompletion { request, result }, at);
+    };
+
+    apply(
+        &mut inbox,
+        timestamp("2025-01-03T18:00:00Z"),
+        CoverageResult::Announcements(vec![announcement.clone()]),
+    );
+    apply(
+        &mut inbox,
+        timestamp("2025-01-04T00:00:00Z"),
+        CoverageResult::Complete(vec![record.clone()]),
+    );
+    assert_eq!(inbox.events()[work].paper, record);
+
+    apply(
+        &mut inbox,
+        timestamp("2025-01-05T00:00:00Z"),
+        CoverageResult::Announcements(vec![announcement]),
+    );
+    assert_eq!(inbox.events()[work].paper, record);
+
+    apply(
+        &mut inbox,
+        timestamp("2025-01-06T00:00:00Z"),
+        CoverageResult::Complete(vec![readable.clone()]),
+    );
+    assert_eq!(inbox.events()[work].paper, readable);
+}
+
+#[test]
 fn same_edition_search_enriches_an_arrival_without_moving_it() {
     let mut inbox = InboxState::default();
     let followed_at = timestamp("2025-01-01T00:00:00Z");

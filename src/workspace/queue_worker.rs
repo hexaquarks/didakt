@@ -187,6 +187,12 @@ impl QueueJob {
     }
 
     fn apply(&self, store: &ResearchStore) -> io::Result<(ReadingQueue, QueueOutcome)> {
+        if self.add_target().is_some_and(|id| !id.has_pdf()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "No readable PDF",
+            ));
+        }
         if matches!(self, Self::Refresh) {
             return store
                 .load_queue()
@@ -330,6 +336,7 @@ mod tests {
             summary: String::new(),
             categories: Vec::new(),
             pdf_url: String::new(),
+            pdf_check_failed: false,
             published_at: None,
             publication: None,
         };

@@ -303,6 +303,9 @@ impl Workspace {
     }
 
     pub(super) fn open_discovery_result(&mut self, paper: Paper) {
+        if self.show_record(&paper) {
+            return;
+        }
         if self.browse.is_none() || !self.flush_notes_before_leaving() {
             return;
         }

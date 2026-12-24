@@ -489,6 +489,9 @@ impl Geometry {
 
 impl Workspace {
     pub(super) fn save_and_queue(&mut self, paper: Paper, opened_at: Option<OffsetDateTime>) {
+        if !paper.id.has_pdf() {
+            return;
+        }
         self.queue_with_current_reader(QueueJob::SaveAndAdd {
             paper: Box::new(paper),
             opened_at,
@@ -564,10 +567,7 @@ impl Workspace {
             }
         };
 
-        self.dashboard
-            .queue
-            .contains(&paper.id)
-            .then_some(&paper.id)
+        (paper.id.has_pdf() && self.dashboard.queue.contains(&paper.id)).then_some(&paper.id)
     }
 
     pub(super) fn open_selected_queue_entry(&mut self) {

@@ -24,6 +24,47 @@ const EXPANDED_TREE_AREA: Rect = Rect::new(0, 0, 120, 32);
 const NOTEBOOK_PROJECT: &str = "Agent audit";
 
 #[test]
+fn saved_record_reopens_details_and_rejects_queue_addition() {
+    use didakt::workspace::research::QueueCommand;
+
+    let profile = Profile::new();
+    let mut paper = profile.paper(1);
+    paper.id = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    paper.pdf_url.clear();
+    paper.summary = "An abstract without a download".into();
+
+    let library = Library::new(profile.library_dir());
+    library.ensure_saved(paper.clone()).unwrap();
+    library.ensure_saved(paper.clone()).unwrap();
+    let saved = library.load().unwrap();
+    assert_eq!(saved.entries().len(), 1);
+    assert_eq!(saved.entries()[0].paper.id, paper.id);
+
+    let result = ResearchStore::new(profile.library_dir()).apply_queue(QueueCommand::Add {
+        id: paper.id.clone(),
+        queued_at: OffsetDateTime::UNIX_EPOCH,
+        opened_at: None,
+    });
+    assert!(result.is_err());
+
+    let mut workspace = profile.workspace();
+    press(&mut workspace, KeyCode::Tab);
+    wait_for_text(&mut workspace, "Cached reading paper");
+    click_label(&mut workspace, "Cached reading paper");
+    press(&mut workspace, KeyCode::Char('n'));
+    type_text(&mut workspace, "Observation");
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Notes  1 word");
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "No readable PDF");
+    assert!(screen(&workspace).contains("An abstract without a download"));
+    assert!(!workspace.pdf_graphics_pending());
+}
+
+#[test]
 fn queue_shortcut_does_not_capture_text_in_chat_notes_or_notebook() {
     use didakt::workspace::research::QueueCommand;
 
@@ -703,6 +744,27 @@ fn notebook_vim_returns_to_insert_after_footer_sources_and_cited_page() {
         fs::read_to_string(path).unwrap(),
         format!("q?opg more text {markdown}")
     );
+}
+
+#[test]
+fn notebook_record_links_leave_the_editor_intact_without_pdf_work() {
+    let profile = Profile::new();
+    profile.create_notebook_project();
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Write first note");
+    press(&mut workspace, KeyCode::Enter);
+
+    let markdown = "[Paper](didakt://record/W42) [Preprint](didakt://record/arxiv/2501.12345/v1)";
+    assert!(workspace.handle_paste(markdown.into()));
+    prefix(&mut workspace, 'g');
+    assert!(screen(&workspace).contains("No notebook citations"));
+    assert!(!workspace.pdf_graphics_pending());
+
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste(" continued".into()));
+    assert!(screen(&workspace).contains("continued"));
 }
 
 #[test]
@@ -2954,6 +3016,7 @@ impl Profile {
             summary: String::new(),
             categories: vec!["astro-ph.GA".into()],
             pdf_url: "offline".into(),
+            pdf_check_failed: false,
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
             publication: None,
         }

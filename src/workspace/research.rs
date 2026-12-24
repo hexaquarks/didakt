@@ -180,6 +180,12 @@ impl ResearchStore {
         let command = make_command();
 
         if let QueueCommand::Add { id, .. } = &command {
+            if !id.has_pdf() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "A readable PDF is required to queue a paper",
+                ));
+            }
             self.require_saved(id)?;
         }
 

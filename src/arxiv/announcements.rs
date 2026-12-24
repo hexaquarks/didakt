@@ -41,6 +41,7 @@ fn parse_entry(entry: Node<'_, '_>) -> Result<Paper, FeedError> {
 
     Ok(Paper {
         pdf_url: format!("https://arxiv.org{}", id.pdf_path()),
+        pdf_check_failed: false,
         id,
         title,
         authors,

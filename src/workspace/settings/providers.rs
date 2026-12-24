@@ -24,7 +24,26 @@ const MIN_STATUS_WIDTH: u16 = 22;
 const MAX_METER_WIDTH: usize = 24;
 const VALUE_COLUMN: usize = 18;
 
+pub(super) fn pdf_row(layout: &SettingsLayout) -> Rect {
+    let content = super::with_marker_space(layout.content, layout.dialog);
+    // At six lines the only free space is beside Cancel and Apply.
+    if content.height <= 2 {
+        let width = layout.cancel.x.saturating_sub(content.x);
+        return Rect::new(content.x, layout.cancel.y, width, 1);
+    }
+
+    Rect::new(content.x, content.bottom() - 1, content.width, 1)
+}
+
+fn provider_area(mut content: Rect) -> Rect {
+    if content.height > 2 {
+        content.height -= 1;
+    }
+    content
+}
+
 pub(super) fn options(content: Rect) -> [Rect; 3] {
+    let content = provider_area(content);
     if content.height <= 3 {
         // OpenAlex needs more space than arXiv and the compact EPMC label.
         let openalex_width = terminal_icons::CHECKBOX_WIDTH + "OpenAlex".len() as u16;
@@ -74,7 +93,26 @@ impl SettingsDialog {
         layout: &SettingsLayout,
         quota: Option<OpenAlexQuota>,
     ) {
-        let content = layout.content;
+        let row = pdf_row(layout);
+        let title = "Show only papers with a readable PDF";
+        let name = if row.width >= title.len() as u16 + terminal_icons::CHECKBOX_WIDTH {
+            title
+        } else if row.width >= "Readable PDFs only".len() as u16 + terminal_icons::CHECKBOX_WIDTH {
+            "Readable PDFs only"
+        } else {
+            "PDFs only"
+        };
+        let label = Line::from(vec![
+            terminal_icons::checkbox(!self.draft.include_without_pdf),
+            Span::raw(name),
+        ]);
+        let style = if self.focus == Control::ReadableOnly {
+            theme::selected_control(theme::TEXT)
+        } else {
+            theme::title(true)
+        };
+        frame.render_widget(Paragraph::new(label).style(style), row);
+        let content = provider_area(layout.content);
         let [openalex, arxiv, europe] = layout.options;
         let expanded = content.height >= EXPANDED_HEIGHT;
         let spacious = content.height >= SPACIOUS_HEIGHT;
@@ -115,7 +153,8 @@ impl SettingsDialog {
             return;
         }
 
-        let gap = u16::from(content.height > OPENALEX_ROWS + 2);
+        let remaining = content.bottom().saturating_sub(europe.bottom());
+        let gap = u16::from(remaining > OPENALEX_ROWS);
         let area = details(europe.bottom() + gap, content.bottom());
         let mut lines = provider_details(self.detail, quota, area.width, spacious);
         let rows = ListRows::single_lines(lines.len(), area.height);

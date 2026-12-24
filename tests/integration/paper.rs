@@ -58,6 +58,7 @@ fn mixed_library_keeps_notes_progress_and_conversations_with_the_exact_copy() {
             summary: String::new(),
             categories: Vec::new(),
             pdf_url: String::new(),
+            pdf_check_failed: false,
             published_at: None,
             publication: None,
         };

@@ -594,6 +594,7 @@ fn a_busy_chat_checkpoint_reports_a_retriable_error() {
     ask(&mut workspace, "Does the result generalize?");
     answer(&requests, "The sample is limited.", 1);
     wait_for_screen(&mut workspace, "Could not save chat");
+    lock.unlock().unwrap();
     drop(lock);
 
     save(&mut workspace);
@@ -776,6 +777,7 @@ impl TestProfile {
             summary: String::new(),
             categories: vec!["astro-ph.GA".into()],
             pdf_url: "offline".into(),
+            pdf_check_failed: false,
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
             publication: None,
         }

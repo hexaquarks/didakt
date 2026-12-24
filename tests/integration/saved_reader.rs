@@ -540,7 +540,7 @@ fn saved_selection_and_viewport_survive_reader_return_and_restart() {
     assert!(!before.contains("Saved fixture 01"), "{before}");
 
     press(&mut workspace, KeyCode::Enter);
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     press(&mut workspace, KeyCode::Esc);
     wait_until_screen_at(&mut workspace, screen.width, screen.height, |view| {
         view.contains(selected) && !view.contains("Refreshing")
@@ -667,7 +667,7 @@ fn saved_open_waits_for_the_return_refresh_before_using_a_cached_edition() {
     let open = dashboard_label(&workspace, wide, "Open");
 
     press(&mut workspace, KeyCode::Enter);
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     let removed = workspace.active_document().unwrap().0.id.clone();
     library.remove(&removed).unwrap();
 
@@ -687,7 +687,7 @@ fn saved_open_waits_for_the_return_refresh_before_using_a_cached_edition() {
     assert!(surviving.contains("Enter  Open"), "{surviving}");
     assert_selected(&workspace, wide, "Binary stars");
     press(&mut workspace, KeyCode::Enter);
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     assert_eq!(workspace.active_document().unwrap().0.title, "Binary stars");
     assert!(profile.cache_dir().join(format!("{removed}.pdf")).is_file());
 }
@@ -700,7 +700,7 @@ fn a_failed_return_refresh_keeps_open_disabled_until_retry_succeeds() {
     assert!(workspace.handle_paste("Atlas".into()));
     press(&mut workspace, KeyCode::Enter);
     press(&mut workspace, KeyCode::Enter);
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
 
     let root = profile.library_dir();
     let backup = root.with_extension("backup");
@@ -750,7 +750,7 @@ fn a_failed_return_refresh_keeps_open_disabled_until_retry_succeeds() {
     press(&mut workspace, KeyCode::Char('c'));
     wait_for_screen(&mut workspace, "Enter  Open");
     press(&mut workspace, KeyCode::Enter);
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
 }
 
 #[test]
@@ -1047,7 +1047,7 @@ fn tree_retry_by_key_or_mouse_preserves_a_suspended_search() {
         let profile = TestProfile::new();
         let mut workspace = saved_dashboard(&profile, &["Archive atlas"]);
         press(&mut workspace, KeyCode::Enter);
-        wait_for_screen(&mut workspace, PAGE_ONE);
+        wait_for_page(&mut workspace, PAGE_ONE);
 
         let root = profile.library_dir();
         let backup = root.with_extension("backup");
@@ -1420,13 +1420,13 @@ fn the_reader_can_retry_a_failed_open_with_the_cached_pdf() {
 
     wait_for_screen(&mut workspace, "Download failed");
     workspace.open(profile.paper("Working paper", 1));
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     tab_shortcut(&mut workspace, '[');
     wait_for_screen(&mut workspace, "Download failed");
 
     fs::write(profile.cache_dir().join("2501.02345v1.pdf"), PDF).unwrap();
     press(&mut workspace, KeyCode::Char('r'));
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     assert_eq!(
         workspace.active_document().unwrap().0.id,
         PaperId::new("2501.02345", NonZeroU32::MIN)
@@ -1438,7 +1438,7 @@ fn vertical_scroll_crosses_physical_pages_and_reverses_at_the_document_edges() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
     workspace.open(profile.paper("Galaxy paper", 1));
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
 
     for _ in 0..200 {
         press(&mut workspace, KeyCode::Down);
@@ -1659,7 +1659,7 @@ fn saved_paper_math_survives_offline_reopen_and_removal_preview() {
 
     press(&mut workspace, KeyCode::Esc);
     press(&mut workspace, KeyCode::Enter);
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
 
     let reader = render_at(&workspace, 72, 28);
     assert!(reader.contains(rendered_title), "{reader}");
@@ -2467,11 +2467,11 @@ fn reader_bookmark_toggles_only_the_open_edition_and_preserves_the_viewport() {
     click(&mut workspace, wide, other);
 
     workspace.open(second.clone());
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     press(&mut workspace, KeyCode::Right);
-    wait_for_screen(&mut workspace, "2 / 3");
+    wait_for_page(&mut workspace, "2 / 3");
     press(&mut workspace, KeyCode::Down);
-    wait_for_screen(&mut workspace, "2 / 3");
+    wait_for_page(&mut workspace, "2 / 3");
     workspace.record_pdf_presentation();
     let position = workspace.active_document().unwrap().2;
 
@@ -2515,7 +2515,7 @@ fn reader_bookmark_toggles_only_the_open_edition_and_preserves_the_viewport() {
     let resaved = dashboard_label(&restarted, wide, "2501.01234v2");
     click(&mut restarted, wide, resaved);
     press(&mut restarted, KeyCode::Enter);
-    wait_for_screen(&mut restarted, "2 / 3");
+    wait_for_page(&mut restarted, "2 / 3");
     assert_eq!(restarted.active_document().unwrap().2, saved_position);
 }
 
@@ -2527,7 +2527,7 @@ fn turning_a_page_reconciles_an_externally_removed_version() {
     let second = dashboard_label(&workspace, wide, "Binary stars");
     click(&mut workspace, wide, second);
     press(&mut workspace, KeyCode::Enter);
-    wait_for_screen(&mut workspace, PAGE_ONE);
+    wait_for_page(&mut workspace, PAGE_ONE);
     assert!(!has_save_action(&render(&workspace)));
 
     let library = Library::new(profile.library_dir());
@@ -2535,7 +2535,7 @@ fn turning_a_page_reconciles_an_externally_removed_version() {
     library.remove(&id).unwrap();
 
     press(&mut workspace, KeyCode::Right);
-    wait_for_screen(&mut workspace, "2 / 3");
+    wait_for_page(&mut workspace, "2 / 3");
     workspace.record_pdf_presentation();
     let deadline = Instant::now() + WAIT_FOR_WORKER;
     while !has_save_action(&render(&workspace)) {
@@ -2704,6 +2704,7 @@ impl TestProfile {
             summary: "Only the abstract.".into(),
             categories: vec!["astro-ph.GA".into(), "astro-ph.CO".into()],
             pdf_url: "offline".into(),
+            pdf_check_failed: false,
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
             publication: None,
         }

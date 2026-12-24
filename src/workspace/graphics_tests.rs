@@ -31,6 +31,77 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn saved_record_draws_a_file_icon_without_starting_pdf_work() {
+    let profile = tempfile::tempdir().unwrap();
+    let library_dir = profile.path().join("library");
+    let pdf_dir = profile.path().join("pdf");
+    let mut paper = test_paper(PaperId::record("W42").unwrap());
+    paper.pdf_url.clear();
+    Library::new(library_dir.clone())
+        .ensure_saved(paper)
+        .unwrap();
+
+    let mut workspace = Workspace::with_profile(library_dir, pdf_dir).unwrap();
+    press(&mut workspace, KeyCode::Tab);
+    let fallback = wait_for_frame(&mut workspace, |frame| frame.contains("No PDF"));
+    assert_eq!(fallback.matches("No PDF").count(), 2, "{fallback}");
+    assert!(saved_cover_cells(&workspace).is_empty());
+
+    let renderer = PageGraphics::for_test().thumbnail_renderer();
+    workspace
+        .dashboard
+        .thumbnails
+        .get_mut()
+        .set_renderer(renderer);
+
+    let icon = saved_cover_cells(&workspace);
+    assert!(!icon.is_empty());
+    assert!(!workspace.dashboard.thumbnails.borrow().is_pending());
+
+    press(&mut workspace, KeyCode::Char('a'));
+    let dimmed = saved_cover_cells(&workspace);
+    assert_eq!(dimmed.len(), icon.len());
+    assert_ne!(dimmed[0].fg, icon[0].fg);
+
+    press(&mut workspace, KeyCode::Esc);
+    let restored = saved_cover_cells(&workspace);
+    assert_eq!(restored[0].fg, icon[0].fg);
+}
+
+#[test]
+fn saved_copy_shortcut_matches_only_the_same_work_and_version() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = Library::new(profile.path().join("library"));
+    let record = PaperId::ArxivRecord {
+        submission: "2501.01234".into(),
+        version: NonZeroU32::MIN,
+    };
+    let mut metadata = test_paper(record.clone());
+    metadata.pdf_url.clear();
+    library.ensure_saved(metadata).unwrap();
+
+    let other_work = PaperId::new("2501.22222", NonZeroU32::MIN);
+    let other_version = PaperId::new("2501.01234", NonZeroU32::new(2).unwrap());
+    library.ensure_saved(test_paper(other_work)).unwrap();
+    library.ensure_saved(test_paper(other_version)).unwrap();
+    assert!(library.load().unwrap().readable_copy(&record).is_none());
+
+    let exact = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
+    library.ensure_saved(exact.clone()).unwrap();
+    let saved = library.load().unwrap();
+    assert_eq!(saved.readable_copy(&record), Some(&exact));
+    assert!(saved.readable_copy(&exact.id).is_none());
+
+    let mut workspace =
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf"))
+            .unwrap();
+    press(&mut workspace, KeyCode::Tab);
+    let frame = wait_for_frame(&mut workspace, |frame| frame.contains("PDF saved"));
+    assert!(!frame.contains("No PDF"), "{frame}");
+    assert_eq!(frame.matches("PDF saved").count(), 2, "{frame}");
+}
+
+#[test]
 fn settings_and_actions_dim_saved_covers_once_and_restores_the_original_image() {
     let profile = tempfile::tempdir().unwrap();
     let pdf_dir = profile.path().join("pdf");
@@ -1787,6 +1858,7 @@ fn test_paper(id: PaperId) -> Paper {
         summary: "A test paper with two colored figures.".into(),
         categories: vec!["astro-ph.GA".into()],
         pdf_url: "offline".into(),
+        pdf_check_failed: false,
         published_at: Some(OffsetDateTime::UNIX_EPOCH),
         publication: None,
     }
@@ -2108,6 +2180,7 @@ fn paper_information_uses_current_reader_and_restores_position_pixels_and_focus(
         first_page: Some("41".into()),
         last_page: Some("58".into()),
         doi: Some("10.0000/study".into()),
+        ..Default::default()
     }));
 
     let before = raster_cells(&workspace);

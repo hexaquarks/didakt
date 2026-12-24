@@ -122,6 +122,7 @@ impl Workspace {
             picker.hover_actions(frame, &self.hover.borrow());
         } else if let Some(dialog) = &self.inbox.view.preview_dialog {
             let panel = preview::Panel {
+                saved: self.dashboard.saved(),
                 preview: &self.discovery.preview,
                 loading: &self.pdf_loading,
             };
@@ -179,7 +180,10 @@ impl Workspace {
         true
     }
 
-    fn open_inbox_paper(&mut self, paper: Paper) {
+    pub(in crate::workspace) fn open_inbox_paper(&mut self, paper: Paper) {
+        if self.show_record(&paper) {
+            return;
+        }
         if !self.prepare_paper_change() {
             return;
         }
