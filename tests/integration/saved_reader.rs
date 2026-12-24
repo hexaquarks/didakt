@@ -3155,7 +3155,8 @@ fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
 fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
-    for (version, title) in [(1, "First"), (2, "Second"), (3, "Third")] {
+    // Leave the active title outside the menu so its style remains observable.
+    for (version, title) in [(1, "First"), (2, "Second paper on galaxies"), (3, "Third")] {
         workspace.open(profile.paper(title, version));
         wait_for_page(&mut workspace, PAGE_ONE);
     }
@@ -3381,7 +3382,8 @@ fn paper_tabs_bulk_menu_preserves_pins_in_order_and_restores_the_nearest_reader(
     press(&mut workspace, KeyCode::Right);
     wait_for_page(&mut workspace, "2 / 3");
     let position = workspace.active_document().unwrap().2;
-    press(&mut workspace, KeyCode::Tab);
+    tab_shortcut(&mut workspace, 'c');
+    assert!(workspace.handle_paste("draft ".into()));
 
     for (version, title) in [(3, "Cedar"), (4, "Delta")] {
         workspace.open(profile.paper(title, version));
@@ -3399,9 +3401,9 @@ fn paper_tabs_bulk_menu_preserves_pins_in_order_and_restores_the_nearest_reader(
     let (paper, _, restored) = workspace.active_document().unwrap();
     assert_eq!(paper.title, "Birch");
     assert_eq!(restored, position);
-    workspace.handle_paste("still focused".into());
-    let view = render(&workspace);
-    assert!(view.contains("still focused"), "{view}");
+    assert!(workspace.handle_paste("still focused".into()));
+    let view = render_at(&workspace, screen.width, screen.height);
+    assert!(view.contains("draft still focused"), "{view}");
     let strip = view.lines().next().unwrap();
     assert_eq!(strip.matches('📌').count(), 2);
     assert!(strip.find("Aster").unwrap() < strip.find("Birch").unwrap());
@@ -3411,7 +3413,7 @@ fn paper_tabs_bulk_menu_preserves_pins_in_order_and_restores_the_nearest_reader(
     tab_shortcut(&mut workspace, 'W');
     press(&mut workspace, KeyCode::Up);
     press(&mut workspace, KeyCode::Enter);
-    assert_eq!(render(&workspace), view);
+    assert_eq!(render_at(&workspace, screen.width, screen.height), view);
 
     let aster = label_in(&workspace, screen, row, "Aster");
     mouse(&mut workspace, screen, aster, right_click);
