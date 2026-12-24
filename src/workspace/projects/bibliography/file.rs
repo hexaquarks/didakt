@@ -7,10 +7,19 @@ use std::{
 
 use tempfile::NamedTempFile;
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+
 #[derive(Debug, PartialEq)]
 pub(super) struct ExistingFile {
     modified: SystemTime,
     size: u64,
+    #[cfg(unix)]
+    identity: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(not(unix))]
+    created: SystemTime,
 }
 
 fn existing(path: &Path) -> io::Result<Option<ExistingFile>> {
@@ -27,6 +36,12 @@ fn existing(path: &Path) -> io::Result<Option<ExistingFile>> {
     Ok(Some(ExistingFile {
         modified: metadata.modified()?,
         size: metadata.len(),
+        #[cfg(unix)]
+        identity: (metadata.dev(), metadata.ino()),
+        #[cfg(unix)]
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+        #[cfg(not(unix))]
+        created: metadata.created()?,
     }))
 }
 
@@ -40,7 +55,10 @@ pub(super) fn save(
     }
 
     let current = existing(path)?;
-    if current.is_some() && current.as_ref() != confirmed {
+    if confirmed.is_some() && current.as_ref() != confirmed {
+        return Err(io::Error::other("File changed during export"));
+    }
+    if current.is_some() && confirmed.is_none() {
         return Ok(current);
     }
 
@@ -75,14 +93,35 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "original\n");
 
         fs::write(&path, "updated").unwrap();
-        let second = save(&path, "replacement", Some(&first)).unwrap().unwrap();
+        assert!(save(&path, "replacement", Some(&first)).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "updated");
+
+        let second = save(&path, "replacement", None).unwrap().unwrap();
         assert!(save(&path, "", Some(&second)).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "updated");
 
         assert_eq!(save(&path, "replacement", Some(&second)).unwrap(), None);
         assert_eq!(fs::read_to_string(&path).unwrap(), "replacement\n");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn swapping_files_with_the_same_size_and_timestamp_invalidates_confirmation() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("papers.bib");
+        let incoming = directory.path().join("incoming");
+        fs::write(&path, "old!").unwrap();
+        let original = save(&path, "export", None).unwrap().unwrap();
+
+        fs::write(&incoming, "new!").unwrap();
+        let file = fs::File::options().write(true).open(&incoming).unwrap();
+        file.set_modified(original.modified).unwrap();
+        drop(file);
+        fs::rename(incoming, &path).unwrap();
+
+        assert!(save(&path, "export", Some(&original)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new!");
+        assert!(save(&path, "export", None).unwrap().is_some());
     }
 
     #[test]

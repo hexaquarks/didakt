@@ -237,12 +237,24 @@ impl Bibliography {
         };
     }
 
-    fn destination(&self) -> String {
+    fn draw_destination(&self, frame: &mut Frame, mut area: Rect) {
         let path = value(&self.path);
-        match std::path::absolute(path) {
+        let destination = match std::path::absolute(path) {
             Ok(absolute) => absolute.display().to_string(),
             Err(_) => path.to_owned(),
+        };
+        let mut paragraph = Paragraph::new(destination).wrap(Wrap { trim: false });
+        if paragraph.line_count(area.width) > usize::from(area.height) && area.width > 1 {
+            // Keep the filename visible even when the parent directories fill the dialog.
+            frame.render_widget("…", area);
+            area.x += 1;
+            area.width -= 1;
+            let hidden = paragraph
+                .line_count(area.width)
+                .saturating_sub(usize::from(area.height));
+            paragraph = paragraph.scroll((hidden as u16, 0));
         }
+        frame.render_widget(paragraph, area);
     }
 
     pub(in crate::workspace) fn paste(&mut self, text: &str) -> bool {
@@ -439,10 +451,7 @@ impl Bibliography {
                     ("Enter", "Save")
                 }
                 Step::Replace(_) | Step::Saved => {
-                    frame.render_widget(
-                        Paragraph::new(self.destination()).wrap(Wrap { trim: false }),
-                        content,
-                    );
+                    self.draw_destination(frame, content);
                     if matches!(self.step, Step::Saved) {
                         ("Enter", "Close")
                     } else {
@@ -530,6 +539,37 @@ mod tests {
             dialog.step = Step::Format;
             press(&mut dialog, KeyCode::Down);
         }
+    }
+
+    #[test]
+    fn long_destination_shows_the_filename_on_confirmation_and_receipt() {
+        let directory = tempfile::tempdir().unwrap();
+        let parent = directory.path().join("directory/".repeat(50));
+        std::fs::create_dir_all(&parent).unwrap();
+        let path = parent.join("exact.bib");
+        std::fs::write(&path, "original").unwrap();
+
+        let mut dialog = Bibliography::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
+        press(&mut dialog, KeyCode::Enter);
+        dialog.paste(path.to_str().unwrap());
+        let backend = ratatui::backend::TestBackend::new(76, 22);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        for key in [KeyCode::Enter, KeyCode::Char('y')] {
+            press(&mut dialog, key);
+            terminal.draw(|frame| dialog.draw(frame)).unwrap();
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains('…'));
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(text.replace([' ', '│'], "").contains("exact.bib"));
+        }
+        assert!(matches!(dialog.step, Step::Saved));
     }
 
     #[test]
