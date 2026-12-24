@@ -116,6 +116,13 @@ pub(super) struct Tree {
     hits: Vec<(Rect, usize, Rect)>,
 }
 
+struct TitleLayout<'a> {
+    label: &'a str,
+    title: &'a str,
+    indent: usize,
+    width: usize,
+}
+
 impl Tree {
     fn new(entries: Vec<Section>) -> Self {
         let count = entries.len();
@@ -332,8 +339,8 @@ impl Tree {
         space
     }
 
-    fn group_rows(&self, index: usize) -> usize {
-        if self.appendix == Some(index) && self.filter.is_empty() {
+    fn group_rows(&self, index: usize, height: u16) -> usize {
+        if height >= 3 && self.appendix == Some(index) && self.filter.is_empty() {
             2
         } else {
             0
@@ -346,10 +353,29 @@ impl Tree {
             .map_or_else(|| "–".to_owned(), |target| target.page.to_string())
     }
 
-    fn title_space(&self, index: usize, width: u16) -> usize {
-        let (label, _) = split_title(&self.entries[index].title);
-        usize::from(width)
-            .saturating_sub(4 + label_width(label) + self.page_label(index).chars().count())
+    fn title_layout<'a>(&self, index: usize, text: &'a str, width: u16) -> TitleLayout<'a> {
+        let (label, title) = split_title(text);
+        let available =
+            usize::from(width).saturating_sub(4 + self.page_label(index).chars().count());
+
+        // Wrap the identifier with its title when a hanging indent would hide the text.
+        if available < label_width(label) + 5 {
+            return TitleLayout {
+                label: "",
+                title: text,
+                indent: 0,
+                width: available.max(1),
+            };
+        }
+
+        let space = available - label_width(label);
+        let indent = self.indent(index, space);
+        TitleLayout {
+            label,
+            title,
+            indent,
+            width: space - indent,
+        }
     }
 
     fn rows(&mut self, area: Rect) -> ListRows {
@@ -361,11 +387,8 @@ impl Tree {
                 .iter()
                 .enumerate()
                 .map(|(index, entry)| {
-                    let available = self.title_space(index, area.width);
-                    let width = available
-                        .saturating_sub(self.indent(index, available))
-                        .max(1);
-                    let (_, title) = split_title(&entry.title);
+                    let TitleLayout { title, width, .. } =
+                        self.title_layout(index, &entry.title, area.width);
                     textwrap::wrap(title, width)
                         .into_iter()
                         .map(|line| line.into_owned())
@@ -376,7 +399,7 @@ impl Tree {
         let heights = self
             .visible
             .iter()
-            .map(|&index| self.titles[index].len() + self.group_rows(index));
+            .map(|&index| self.titles[index].len() + self.group_rows(index, area.height));
         ListRows::new(heights, area.height).with_clipped_records()
     }
 
@@ -402,7 +425,7 @@ impl Tree {
         let mut skip = self.scroll.position().skipped_lines;
         let mut lines = body.rows();
         for &index in &self.visible[range] {
-            if self.group_rows(index) > 0 {
+            if self.group_rows(index, body.height) > 0 {
                 let rule = format!(" {}", "─".repeat(body.width.saturating_sub(1).into()));
                 let group = [
                     Line::styled(rule, theme::DIVIDER),
@@ -424,9 +447,8 @@ impl Tree {
                 style = style.fg(theme::ACCENT).bold();
             }
 
-            let available = self.title_space(index, body.width);
-            let indent = self.indent(index, available);
-            let (label, _) = split_title(&self.entries[index].title);
+            let TitleLayout { label, indent, .. } =
+                self.title_layout(index, &self.entries[index].title, body.width);
             for (offset, title) in self.titles[index].iter().enumerate().skip(skip) {
                 let Some(area) = lines.next() else { return };
                 let first = offset == 0;
@@ -550,6 +572,66 @@ mod tests {
         assert!(tree.click(Position::new(3, 2)).is_none());
         assert_eq!(tree.selected, 2);
         assert_eq!(tree.click(Position::new(10, 5)).unwrap().page, 3);
+    }
+
+    #[test]
+    fn narrow_outline_wraps_the_identifier_without_losing_the_title() {
+        let mut tree = Tree::new(vec![Section {
+            title: "1.2.3.4 Methods".to_owned(),
+            parent: None,
+            destination: Some(Destination {
+                page: 3,
+                left: 0.0,
+                top: 0.0,
+            }),
+        }]);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(10, 8)).unwrap();
+        terminal
+            .draw(|frame| tree.draw(frame, frame.area(), true))
+            .unwrap();
+
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("Metho"), "{screen}");
+        assert!(screen.contains("ds"), "{screen}");
+        let last = tree.hits.last().unwrap().0;
+        assert_eq!(tree.click(Position::new(3, last.y)).unwrap().page, 3);
+    }
+
+    #[test]
+    fn tiny_outline_prioritizes_the_selected_appendix_over_the_heading() {
+        for height in [1, 2] {
+            let entries = ["1 Introduction", "A Methods", "B Results"]
+                .into_iter()
+                .enumerate()
+                .map(|(index, title)| Section {
+                    title: title.to_owned(),
+                    parent: None,
+                    destination: Some(Destination {
+                        page: index + 1,
+                        left: 0.0,
+                        top: 0.0,
+                    }),
+                })
+                .collect();
+            let mut tree = Tree::new(entries);
+            tree.key(KeyCode::Down);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(28, height)).unwrap();
+            terminal
+                .draw(|frame| tree.draw(frame, frame.area(), true))
+                .unwrap();
+
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("Methods"), "{screen}");
+            let row = tree.hits.iter().find(|hit| hit.1 == 1).unwrap().0;
+            let point = Position::new(7, row.y);
+            assert_eq!(
+                terminal.backend().buffer()[point].bg,
+                theme::selected_control(theme::TEXT).bg.unwrap()
+            );
+            assert_eq!(tree.click(point).unwrap().page, 2);
+        }
     }
 
     #[test]
