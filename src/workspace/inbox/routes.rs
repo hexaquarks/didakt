@@ -95,6 +95,7 @@ impl Workspace {
                     self.inbox.toggle_read(id);
                 }
             }
+            Command::Cite => self.cite_selected(),
             Command::Actions => self.open_actions(),
             Command::OpenQueue => self.open_selected_queue_entry(),
             Command::NextProblem => {
@@ -144,7 +145,11 @@ impl Workspace {
 
     pub(in crate::workspace) fn handle_inbox_overlay(&mut self, event: Event) -> bool {
         if let Some(dialog) = &mut self.inbox.view.preview_dialog {
-            if self.dashboard.queue.contains(dialog.paper_id()) && dialog.opens_queue(&event) {
+            if dialog.requests_cite(&event) {
+                let paper = dialog.paper.clone();
+                self.open_citation(&paper);
+            } else if self.dashboard.queue.contains(dialog.paper_id()) && dialog.opens_queue(&event)
+            {
                 let id = dialog.paper_id().clone();
                 self.inbox.view.preview_dialog = None;
                 self.open_queue_entry(id);

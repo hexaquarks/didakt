@@ -14,6 +14,7 @@ use crate::{
     theme,
     workspace::{
         actions::Command,
+        cite,
         discovery::{
             preview::Preview,
             view::{draw_paper_details, draw_preview_thumbnail},
@@ -100,7 +101,8 @@ impl Details {
 }
 
 pub(super) struct Dialog {
-    paper: Paper,
+    pub(super) paper: Paper,
+    cite: Cell<Rect>,
     details: RefCell<Details>,
     close: Cell<Rect>,
     queue: Cell<Rect>,
@@ -113,6 +115,7 @@ impl Dialog {
             details: RefCell::default(),
             close: Cell::default(),
             queue: Cell::default(),
+            cite: Cell::default(),
         }
     }
 
@@ -123,6 +126,7 @@ impl Dialog {
     pub fn draw(&self, frame: &mut Frame, panel: Panel<'_>, queued: bool) {
         self.close.set(Rect::default());
         self.queue.set(Rect::default());
+        self.cite.set(Rect::default());
         let area = frame.area().centered(
             Constraint::Length(DIALOG_WIDTH),
             Constraint::Length(DIALOG_HEIGHT),
@@ -174,6 +178,14 @@ impl Dialog {
                     self.queue.set(bounds);
                 }
             }
+
+            let cite = theme::shortcuts(&[(cite::HINT, "Cite")]);
+            let x = close.right().max(self.queue.get().right()) + gap as u16;
+            if cite.width() <= usize::from(footer.right().saturating_sub(x)) {
+                let bounds = Rect::new(x, footer.y, cite.width() as u16, 1);
+                frame.render_widget(cite, bounds);
+                self.cite.set(bounds);
+            }
         }
 
         self.details
@@ -184,6 +196,11 @@ impl Dialog {
     pub fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
         hover.paint(frame, self.close.get());
         hover.paint(frame, self.queue.get());
+        hover.paint(frame, self.cite.get());
+    }
+
+    pub fn requests_cite(&self, event: &Event) -> bool {
+        cite::requested(event, self.cite.get())
     }
 
     pub fn opens_queue(&self, event: &Event) -> bool {

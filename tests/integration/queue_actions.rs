@@ -307,6 +307,42 @@ fn open_browse_result(workspace: &mut Workspace, paper: &Paper) {
 }
 
 #[test]
+fn cite_saved_and_queue_preserves_selection_and_uses_the_exact_edition() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, first, second) = queued_editions(profile.path());
+    prefix(&mut workspace, 'p');
+    let saved = wait(&mut workspace, "y  Cite");
+    click(&mut workspace, &saved, "y  Cite");
+    let preview = wait(&mut workspace, "Cite paper");
+    assert!(preview.contains("Missing year"), "{preview}");
+    click(&mut workspace, &preview, "BibTeX");
+    wait(&mut workspace, "@misc");
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, "Saved papers");
+
+    prefix(&mut workspace, 'r');
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Enter);
+    let queue = wait(&mut workspace, &second.title);
+    click(&mut workspace, &queue, &second.title);
+    key(&mut workspace, KeyCode::Char('a'));
+    let menu = wait(&mut workspace, "Cite…");
+    click(&mut workspace, &menu, "Cite…");
+    key(&mut workspace, KeyCode::Tab);
+    let bib = wait(&mut workspace, "@misc");
+    assert!(
+        bib.contains(&format!("eprint = {{{}}}", second.id)),
+        "{bib}"
+    );
+    assert!(!bib.contains(&format!("eprint = {{{}}}", first.id)));
+
+    key(&mut workspace, KeyCode::Esc);
+    key(&mut workspace, KeyCode::Char('y'));
+    let preview = wait(&mut workspace, "Cite paper");
+    assert!(preview.contains(&format!("abs/{}", second.id)), "{preview}");
+}
+
+#[test]
 fn resumed_tab_returns_to_the_selected_queue_row_on_back_and_close() {
     let profile = tempfile::tempdir().unwrap();
     let (mut workspace, _, second) = queued_editions(profile.path());

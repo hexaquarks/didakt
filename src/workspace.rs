@@ -79,6 +79,7 @@ pub struct Workspace {
     zoom: Option<Focus>,
     prefix: Prefix,
     cite: Option<cite::Dialog>,
+    cite_write: Option<std::thread::JoinHandle<bool>>,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
     settings: Option<SettingsDialog>,
@@ -136,6 +137,7 @@ impl Default for Workspace {
             zoom: None,
             prefix: Prefix::default(),
             cite: None,
+            cite_write: None,
             paper_information: None,
             provider_picker: None,
             settings: None,
@@ -499,7 +501,7 @@ impl Workspace {
 
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
-        let cite_changed = self.cite.as_mut().is_some_and(cite::Dialog::poll);
+        let cite_changed = self.poll_cite_write();
         let now = Instant::now();
         self.poll_reading_progress(now);
 

@@ -316,6 +316,14 @@ impl Workspace {
             }
         }
 
+        if key.code == KeyCode::Char(super::cite::KEY)
+            && key.modifiers.is_empty()
+            && self.cite_target().is_some()
+        {
+            self.cite_selected();
+            return ControlFlow::Continue(());
+        }
+
         if (key.code, key.modifiers) == (KeyCode::Char(OPEN_QUEUE_KEY), KeyModifiers::NONE)
             && let Some(id) = self.queue_shortcut_target().cloned()
         {
@@ -1499,6 +1507,7 @@ impl Workspace {
         }
 
         match command {
+            view::StatusCommand::Key(KeyCode::Char(super::cite::KEY)) => self.cite_selected(),
             view::StatusCommand::OpenQueue => {
                 self.open_selected_queue_entry();
             }

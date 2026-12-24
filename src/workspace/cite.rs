@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    thread::{self, JoinHandle},
+    thread,
 };
 
 use crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
@@ -19,7 +19,7 @@ use crate::{
     theme,
 };
 
-use super::{Workspace, text::truncate, view};
+use super::{Focus, Workspace, sidebar::Destination, text::truncate, view};
 
 pub(super) const KEY: char = 'y';
 pub(super) const HINT: &str = "y";
@@ -37,9 +37,16 @@ struct Controls {
     format: Rect,
 }
 
+enum Action {
+    Close,
+    Copy,
+    Stay,
+}
+
 enum CopyState {
     Idle,
-    Writing(JoinHandle<bool>),
+    Busy,
+    Writing,
     Copied,
     Failed,
 }
@@ -58,17 +65,80 @@ pub(super) struct Dialog {
 }
 
 impl Workspace {
+    pub(super) fn cite_target(&self) -> Option<&Paper> {
+        if self.focus.get() != Focus::Content {
+            return None;
+        }
+        if self.browse.is_some() && self.discovery.paper_has_focus() {
+            return self.discovery.selected_paper();
+        }
+        if self.reader.is_some() || self.destination == Destination::ManageProjects {
+            return None;
+        }
+        self.action_target().map(|(paper, _)| paper)
+    }
+
+    pub(super) fn cite_selected(&mut self) {
+        if let Some(paper) = self.cite_target().cloned() {
+            self.open_citation(&paper);
+        }
+    }
+
     pub(crate) fn open_citation(&mut self, paper: &Paper) {
         self.prefix.cancel();
         self.cite = Some(Dialog::new(paper));
     }
 
     pub(super) fn handle_cite(&mut self, event: Event) {
-        if let Some(dialog) = &mut self.cite
-            && dialog.handle(event)
-        {
-            self.cite = None;
+        let Some(dialog) = &mut self.cite else {
+            return;
+        };
+
+        match dialog.handle(event) {
+            Action::Stay => {}
+            Action::Close => self.cite = None,
+            Action::Copy if self.cite_write.is_some() => dialog.copy = CopyState::Busy,
+            Action::Copy => {
+                let text = dialog.entries[dialog.selected].clone();
+                let worker = thread::Builder::new()
+                    .name("copy citation".into())
+                    .spawn(move || clipboard::write(&text).is_ok());
+
+                match worker {
+                    Ok(worker) => {
+                        self.cite_write = Some(worker);
+                        dialog.copy = CopyState::Writing;
+                    }
+                    Err(_) => dialog.copy = CopyState::Failed,
+                }
+            }
         }
+    }
+
+    // The clipboard helper can outlive its dialog. Only acknowledge its originating copy.
+    pub(super) fn poll_cite_write(&mut self) -> bool {
+        if !self
+            .cite_write
+            .as_ref()
+            .is_some_and(thread::JoinHandle::is_finished)
+        {
+            return false;
+        }
+        let copied = self
+            .cite_write
+            .take()
+            .is_some_and(|job| job.join().unwrap_or(false));
+        let Some(dialog) = &mut self.cite else {
+            return false;
+        };
+
+        match dialog.copy {
+            CopyState::Writing if copied => dialog.copy = CopyState::Copied,
+            CopyState::Writing => dialog.copy = CopyState::Failed,
+            CopyState::Busy => dialog.copy = CopyState::Idle,
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -117,58 +187,30 @@ impl Dialog {
         }
     }
 
-    fn copy(&mut self) {
-        let text = self.entries[self.selected].clone();
-        let worker = thread::Builder::new()
-            .name("copy citation".into())
-            .spawn(move || clipboard::write(&text).is_ok());
-        self.copy = match worker {
-            Ok(worker) => CopyState::Writing(worker),
-            Err(_) => CopyState::Failed,
-        };
-    }
-
-    pub(super) fn poll(&mut self) -> bool {
-        let CopyState::Writing(worker) = &self.copy else {
-            return false;
-        };
-        if !worker.is_finished() {
-            return false;
-        }
-
-        if let CopyState::Writing(worker) = std::mem::replace(&mut self.copy, CopyState::Failed)
-            && worker.join().unwrap_or(false)
-        {
-            self.copy = CopyState::Copied;
-        }
-        true
-    }
-
-    fn handle(&mut self, event: Event) -> bool {
+    fn handle(&mut self, event: Event) -> Action {
         let start = self.start.get();
         let count = self.entries.len();
-        let writing = matches!(self.copy, CopyState::Writing(_));
+        let writing = matches!(self.copy, CopyState::Writing);
         let next = match event {
             Event::Key(key) => {
                 self.scrollbar.get_mut().cancel_drag();
                 match key.code {
-                    KeyCode::Esc => return true,
+                    KeyCode::Esc => return Action::Close,
                     KeyCode::BackTab if !writing => {
                         self.select((self.selected + count - 1) % count);
-                        return false;
+                        return Action::Stay;
                     }
-                    _ if !key.modifiers.is_empty() => return false,
+                    _ if !key.modifiers.is_empty() => return Action::Stay,
                     KeyCode::Left | KeyCode::Char('h') if !writing => {
                         self.select((self.selected + count - 1) % count);
-                        return false;
+                        return Action::Stay;
                     }
                     KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') if !writing => {
                         self.select((self.selected + 1) % count);
-                        return false;
+                        return Action::Stay;
                     }
                     KeyCode::Enter if !writing => {
-                        self.copy();
-                        return false;
+                        return Action::Copy;
                     }
                     KeyCode::Up | KeyCode::Char('k') => start.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => start + 1,
@@ -176,7 +218,7 @@ impl Dialog {
                     KeyCode::PageDown => start + self.page.get(),
                     KeyCode::Home => 0,
                     KeyCode::End => self.limit.get(),
-                    _ => return false,
+                    _ => return Action::Stay,
                 }
             }
             Event::Mouse(mouse) => {
@@ -184,7 +226,7 @@ impl Dialog {
                     if let Scroll::To(window) = scroll {
                         self.start.set(window.start);
                     }
-                    return false;
+                    return Action::Stay;
                 }
                 match mouse.kind {
                     MouseEventKind::ScrollUp => start.saturating_sub(WHEEL_ROWS),
@@ -193,11 +235,11 @@ impl Dialog {
                         let point = Position::new(mouse.column, mouse.row);
                         let controls = self.controls.get_mut();
                         if controls.close.contains(point) || !controls.area.contains(point) {
-                            return true;
+                            return Action::Close;
                         }
                         if !writing {
                             if controls.copy.contains(point) {
-                                self.copy();
+                                return Action::Copy;
                             } else if controls.format.contains(point) {
                                 self.select((self.selected + 1) % count);
                             } else if let Some(&(_, index)) = controls
@@ -208,15 +250,15 @@ impl Dialog {
                                 self.select(index);
                             }
                         }
-                        return false;
+                        return Action::Stay;
                     }
-                    _ => return false,
+                    _ => return Action::Stay,
                 }
             }
-            _ => return false,
+            _ => return Action::Stay,
         };
         self.start.set(next.min(self.limit.get()));
-        false
+        Action::Stay
     }
 }
 
@@ -257,7 +299,8 @@ impl Dialog {
         }
 
         let (message, color) = match self.copy {
-            CopyState::Writing(_) => ("Copying…", theme::MUTED),
+            CopyState::Busy => ("Finishing previous copy…", theme::MUTED),
+            CopyState::Writing => ("Copying…", theme::MUTED),
             CopyState::Failed => ("Clipboard unavailable. Try again.", theme::ERROR),
             CopyState::Copied => ("Citation copied", theme::GREEN),
             CopyState::Idle => (self.missing.as_str(), theme::ATTENTION),

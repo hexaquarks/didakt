@@ -18,6 +18,7 @@ use crate::{
     theme,
     workspace::{
         actions::Command as PaperCommand,
+        cite,
         discovery::preview::{Preview, ResultList},
         input::{is_list_navigation, move_list_selection},
         keybindings::{ACTIONS_HINT, OPEN_QUEUE_HINT},
@@ -159,6 +160,7 @@ pub(in crate::workspace) enum Command {
     Refresh,
     Browse,
     Actions,
+    Cite,
     OpenQueue,
     NextProblem,
     ShowMore(usize),
@@ -1587,11 +1589,21 @@ impl InboxView {
                 (key, label, command, line)
             })
             .collect();
-        let spaced_width = controls
+        let mut spaced_width = controls
             .iter()
             .map(|(_, _, _, text)| text.width())
             .sum::<usize>()
             + controls.len().saturating_sub(1);
+
+        // Cite remains in Actions when the extra key would compress the entire footer.
+        let cite = theme::shortcuts(&[(cite::HINT, "Cite")]);
+        if paper_controls.actions_available
+            && event.is_some()
+            && spaced_width + 1 + cite.width() <= usize::from(area.width)
+        {
+            spaced_width += 1 + cite.width();
+            controls.push((cite::HINT, "Cite", Command::Cite, cite));
+        }
 
         // Expand Open only when the other controls can keep their space.
         if let Some((_, label, Command::Open, line)) = controls.first_mut() {

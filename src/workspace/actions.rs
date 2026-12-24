@@ -43,6 +43,7 @@ pub(super) struct Target {
 
 #[derive(Clone, Copy)]
 pub(super) enum Command {
+    Cite,
     SaveToLibrary,
     RetryLibraryMembership,
     SaveAndQueue,
@@ -64,6 +65,7 @@ pub(super) enum Command {
 impl Command {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Cite => "Cite…",
             Self::InsertPageLink(_) => "Insert link to PDF page",
             Self::FollowPageLink(_) => "Go to PDF page",
             Self::CaptureNotebook(action) => action.label(),
@@ -481,6 +483,7 @@ impl Workspace {
 
     pub(super) fn execute_action(&mut self, command: Command, target: Target) {
         match (command, target.source) {
+            (Command::Cite, _) => self.open_citation(&target.paper),
             (Command::InsertPageLink(page), Source::ReaderNotes) => {
                 if let Some(link) = SourceLink::new(target.paper.id, Some(page)) {
                     self.notes.insert_page_link(&link, self.editor_input_mode());
@@ -569,6 +572,17 @@ impl Workspace {
         let mut commands = self.available_actions(paper, source);
         if matches!(source, Source::ReaderNotes) && self.notes.can_link_page(&paper.id) {
             self.add_page_link_actions(&mut commands);
+        }
+
+        if matches!(
+            source,
+            Source::Browse
+                | Source::Saved
+                | Source::ReadingQueue
+                | Source::Inbox
+                | Source::ProjectPapers
+        ) {
+            commands.push(Command::Cite);
         }
 
         let Some(selected) = commands.iter().position(|command| command.enabled()) else {

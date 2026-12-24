@@ -184,6 +184,13 @@ fn project_papers_align_with_saved_papers_at_wide_and_compact_sizes() {
         let project = app.screen();
         assert!(project.contains("Papers  1 paper "), "{project}");
 
+        app.press(KeyCode::Char('y'));
+        let cite = app.screen();
+        assert!(cite.contains("Cite paper"), "{cite}");
+        assert!(cite.contains("Budget Study"), "{cite}");
+        app.press(KeyCode::Esc);
+        assert!(app.screen().contains("Agent evaluations / Papers"));
+
         for label in ["▌", "Budget Study"] {
             let (_, saved_column) = click_position(&saved, label, pane_start);
             let (_, project_column) = click_position(&project, label, pane_start);
