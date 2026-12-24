@@ -1339,7 +1339,12 @@ impl Workspace {
             .reader
             .as_ref()
             .is_some_and(|reader| reader.pages.borrow().sections_focused());
-        if !sections_focused {
+
+        // Modified copy shortcuts must still reach the selection before
+        // Ctrl+C can be interpreted as Quit.
+        let copy_key = !key.modifiers.is_empty()
+            && matches!(key.code, KeyCode::Char('c' | 'C') | KeyCode::Insert);
+        if !sections_focused || copy_key {
             return self.handle_selection_key(key);
         }
 

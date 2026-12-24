@@ -2335,6 +2335,45 @@ fn the_first_action_claims_the_range_while_pdf_text_loads() {
 }
 
 #[test]
+fn focused_sections_copy_selected_text_before_quit() {
+    use std::{env, process::Command};
+
+    // Never send a test passage to the desktop clipboard.
+    if env::var_os("DIDAKT_TEST_SECTIONS_COPY").is_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let status = Command::new(env::current_exe().unwrap())
+            .arg("focused_sections_copy_selected_text_before_quit")
+            .env("DIDAKT_TEST_SECTIONS_COPY", "1")
+            .env("PATH", directory.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    for palette in [false, true] {
+        let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+        wait_for_pdf(&mut workspace);
+
+        let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+        let _ = workspace.handle_key(select);
+        wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+        click_toolbar(&mut workspace, KeyCode::Char('t'));
+        wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+        if palette {
+            press(&mut workspace, KeyCode::Char('c'));
+        }
+
+        let copy = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(workspace.handle_key(copy).is_continue());
+        let graphics = workspace.graphics.get_mut();
+        assert_eq!(graphics.selection_status(), Some(("Copying…", true)));
+        assert_eq!(graphics.palette.is_some(), palette);
+    }
+}
+
+#[test]
 fn focused_sections_close_without_saving_the_underlying_selection() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(pdf);
