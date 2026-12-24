@@ -1,0 +1,64 @@
+use std::time::Duration;
+
+use super::{DiscoveryError, Provider};
+use crate::paper::{Paper, PaperId};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum CitationDirection {
+    References,
+    CitedBy,
+}
+
+#[derive(Clone, Debug)]
+pub struct CitationRequest {
+    pub generation: u64,
+    pub paper: Paper,
+    pub direction: CitationDirection,
+    /// Pages start at one. Continue with the value returned in CitationPage.
+    pub page: usize,
+}
+
+#[derive(Debug)]
+pub struct CitationCompletion {
+    pub generation: u64,
+    pub result: Result<CitationPage, DiscoveryError>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CitationPage {
+    pub provider: Provider,
+    /// Indexed relationships, before availability filtering and deduplication.
+    pub total: Option<usize>,
+    pub rows: Vec<CitationRow>,
+    pub next: Option<usize>,
+    pub cached_age: Option<Duration>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CitationRow {
+    pub paper: Paper,
+    pub availability: CitationAvailability,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CitationAvailability {
+    Readable,
+    External,
+    Unchecked,
+}
+
+impl CitationRequest {
+    /// A journal DOI supplied by arXiv does not identify the selected preprint version.
+    pub fn provider(&self) -> Result<Provider, DiscoveryError> {
+        let key = self.paper.id.work_id();
+        if self.paper.id.version().is_some() || PaperId::record(key).is_none() {
+            return Err("No citation index for this edition.".into());
+        }
+
+        if key.starts_with('W') {
+            return Ok(Provider::OpenAlex);
+        }
+
+        Ok(Provider::EuropePmc)
+    }
+}
