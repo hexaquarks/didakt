@@ -16,9 +16,9 @@ use crate::workspace::{
     cite,
     keybindings::{
         ABSTRACT_HINT, ABSTRACT_KEY, ACTIONS_HINT, ADD_PAPERS_HINT, ADD_PAPERS_KEY,
-        EDITOR_ACTIONS_HINT, KEYBINDINGS_KEY, NOTES_RETRY_HINT, NOTES_RETRY_KEY,
-        OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY,
-        SETTINGS_KEY,
+        EDITOR_ACTIONS_HINT, EXPORT_HINT, EXPORT_KEY, KEYBINDINGS_KEY, NOTES_RETRY_HINT,
+        NOTES_RETRY_KEY, OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
+        REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
     sidebar::Destination,
     text::{trailing_excerpt, wrapped_excerpt},
@@ -932,12 +932,14 @@ fn queue_footer_keycap(
 }
 
 fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
+    let export = StatusCommand::Key(KeyCode::Char(EXPORT_KEY));
     let add_papers = StatusCommand::Key(KeyCode::Char(ADD_PAPERS_KEY));
     if let Some(paper) = workspace.selected_project_paper() {
         let open_label = workspace.dashboard.open_label(&paper.id);
         if workspace.queue_shortcut_target().is_some() {
             let controls = vec![
                 (add_papers, ADD_PAPERS_HINT, "Add papers"),
+                (export, EXPORT_HINT, "Export"),
                 (
                     StatusCommand::Key(KeyCode::Char(REMOVE_PAPER_KEY)),
                     REMOVE_PAPER_HINT,
@@ -951,6 +953,7 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
 
         footer.shortcut(StatusCommand::Key(KeyCode::Enter), "Enter", &open_label);
         footer.shortcut(add_papers, ADD_PAPERS_HINT, "Add papers");
+        footer.shortcut(export, EXPORT_HINT, "Export");
         footer.shortcut(
             StatusCommand::Key(KeyCode::Char(REMOVE_PAPER_KEY)),
             REMOVE_PAPER_HINT,

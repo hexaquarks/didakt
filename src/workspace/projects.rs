@@ -47,6 +47,7 @@ pub(super) enum ProjectOption {
     Rename(ProjectId),
     Archive(ProjectId),
     Restore(ProjectId),
+    Export(ProjectId),
 }
 
 pub(super) struct ProjectWrite {
@@ -61,6 +62,7 @@ pub(super) struct ProjectSourceSave {
 
 pub(super) enum ProjectAction {
     Open(ProjectId),
+    Export(ProjectId),
     Options,
     Refresh,
     Submit(ProjectWrite),
@@ -140,7 +142,11 @@ impl ProjectUi {
             return vec![ProjectOption::Restore(id)];
         }
 
-        vec![ProjectOption::Rename(id), ProjectOption::Archive(id)]
+        vec![
+            ProjectOption::Rename(id),
+            ProjectOption::Archive(id),
+            ProjectOption::Export(id),
+        ]
     }
 
     pub(super) fn choose_option(&mut self, option: ProjectOption) -> Option<ProjectAction> {
@@ -149,6 +155,7 @@ impl ProjectUi {
         }
 
         match option {
+            ProjectOption::Export(id) => Some(ProjectAction::Export(id)),
             ProjectOption::Rename(id) => {
                 let project = self.projects.get(id)?;
                 self.show_dialog(Dialog::rename(id, project.name()));

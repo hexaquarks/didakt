@@ -16,8 +16,8 @@ use crate::{
 
 use super::keybindings::{
     ABSTRACT_HINT, ACTIONS_HINT, ADD_PAPERS_HINT, CLEAR_SAVED_FILTERS_HINT, EDITOR_ACTIONS_HINT,
-    EDITOR_RECOVERY_HINT, NOTEBOOK_SOURCES_HINT, NOTES_RETRY_HINT, OPEN_QUEUE_HINT, Prefix,
-    REMOVE_PAPER_HINT,
+    EDITOR_RECOVERY_HINT, EXPORT_HINT, NOTEBOOK_SOURCES_HINT, NOTES_RETRY_HINT, OPEN_QUEUE_HINT,
+    Prefix, REMOVE_PAPER_HINT,
 };
 
 const HELP_WIDTH: u16 = 90;
@@ -97,6 +97,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         REMOVE_PAPER_HINT,
         "Remove the selected edition from this project",
     ),
+    ("Project papers", EXPORT_HINT, "Export bibliography"),
     ("Add papers", "Tab", "Focus search or paper rows"),
     ("Add papers", "Space", "Toggle the selected edition"),
     ("Add papers", "Enter", "Add selected papers"),

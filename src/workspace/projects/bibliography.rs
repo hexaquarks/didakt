@@ -1,4 +1,7 @@
 mod file;
+mod selection;
+
+use selection::Selection;
 
 use std::{
     cell::Cell,
@@ -34,6 +37,7 @@ const WIDTH: u16 = 68;
 const HEIGHT: u16 = 12;
 
 enum Step {
+    Papers,
     Format,
     Path,
     Replace(file::ExistingFile),
@@ -42,6 +46,7 @@ enum Step {
 
 #[derive(Clone, Copy, Default)]
 struct Targets {
+    toggle: Rect,
     back: Rect,
     submit: Rect,
     path: Rect,
@@ -52,6 +57,7 @@ pub(in crate::workspace) struct Bibliography {
     unresolved: usize,
     name: String,
     step: Step,
+    selection: Option<Selection>,
     formats: Cursor<CitationStyle>,
     path: TextArea<'static>,
     error: Option<String>,
@@ -89,6 +95,9 @@ impl Workspace {
 
         let name = project.name().to_owned();
         self.open_bibliography(papers, unresolved, &name);
+        if let Some(dialog) = &mut self.bibliography {
+            dialog.select_project_papers();
+        }
     }
 
     pub(in crate::workspace) fn open_bibliography(
@@ -144,11 +153,17 @@ impl Bibliography {
             unresolved,
             name: name.to_owned(),
             step: Step::Format,
+            selection: None,
             formats: Cursor::default(),
             path: field(""),
             error: None,
             targets: Cell::default(),
         }
+    }
+
+    fn select_project_papers(&mut self) {
+        self.selection = Some(Selection::default());
+        self.step = Step::Papers;
     }
 
     fn style(&self) -> CitationStyle {
@@ -162,7 +177,8 @@ impl Bibliography {
         self.targets.set(Targets::default());
         self.error = None;
         self.step = match self.step {
-            Step::Format | Step::Saved => return true,
+            Step::Format if self.selection.is_some() => Step::Papers,
+            Step::Papers | Step::Format | Step::Saved => return true,
             Step::Path => Step::Format,
             Step::Replace(_) => Step::Path,
         };
@@ -176,6 +192,7 @@ impl Bibliography {
         }
 
         match &self.step {
+            Step::Papers => self.step = Step::Format,
             Step::Format => {
                 self.path = field(&filename(&self.name, self.style()));
                 self.path.select_all();
@@ -189,11 +206,24 @@ impl Bibliography {
 
     fn save(&mut self) {
         let path = PathBuf::from(value(&self.path));
+        if value(&self.path).trim().is_empty() {
+            self.error = Some("Enter a file name".into());
+            return;
+        }
+
         let confirmed = match &self.step {
             Step::Replace(existing) => Some(existing),
             _ => None,
         };
-        let papers = self.papers.iter().collect::<Vec<_>>();
+        let papers = self
+            .papers
+            .iter()
+            .filter(|paper| {
+                self.selection
+                    .as_ref()
+                    .is_none_or(|selection| selection.includes(paper))
+            })
+            .collect::<Vec<_>>();
         let contents = format_set(&papers, self.style());
 
         self.error = None;
@@ -205,6 +235,14 @@ impl Bibliography {
                 Step::Path
             }
         };
+    }
+
+    fn destination(&self) -> String {
+        let path = value(&self.path);
+        match std::path::absolute(path) {
+            Ok(absolute) => absolute.display().to_string(),
+            Err(_) => path.to_owned(),
+        }
     }
 
     pub(in crate::workspace) fn paste(&mut self, text: &str) -> bool {
@@ -234,6 +272,11 @@ impl Bibliography {
         }
 
         match self.step {
+            Step::Papers => {
+                if let Some(selection) = &mut self.selection {
+                    selection.key(key.code, &self.papers);
+                }
+            }
             Step::Format => self.formats.select_key(key.code, &formats()),
             Step::Path => {
                 self.error = None;
@@ -262,7 +305,17 @@ impl Bibliography {
                 place_caret(&mut self.path, targets.path, point);
             }
         }
-        if matches!(self.step, Step::Format) {
+        if matches!(self.step, Step::Papers) {
+            if let Some(selection) = &mut self.selection {
+                if targets.toggle.contains(point)
+                    && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                {
+                    selection.key(KeyCode::Char(' '), &self.papers);
+                } else {
+                    selection.mouse(mouse, &self.papers);
+                }
+            }
+        } else if matches!(self.step, Step::Format) {
             self.formats.mouse(mouse, &formats());
         }
         false
@@ -270,14 +323,22 @@ impl Bibliography {
 
     pub(in crate::workspace) fn hover(&self, frame: &mut Frame, hover: &theme::Hover) {
         let targets = self.targets.get();
-        hover.paint_all(frame, [targets.submit, targets.back]);
+        hover.paint_all(frame, [targets.submit, targets.back, targets.toggle]);
+        if matches!(self.step, Step::Papers)
+            && let Some(selection) = &self.selection
+        {
+            selection.hover(frame, hover);
+        }
         if matches!(self.step, Step::Format) {
             self.formats.hover_rows(frame, hover);
         }
     }
 
     fn summary(&self) -> String {
-        let mut summary = crate::workspace::sidebar::paper_count(self.papers.len());
+        let mut summary = match &self.selection {
+            Some(selection) => selection.summary(self.papers.len()),
+            None => crate::workspace::sidebar::paper_count(self.papers.len()),
+        };
         if self.unresolved > 0 {
             summary.push_str(&format!("   {} unresolved", self.unresolved));
         }
@@ -285,11 +346,17 @@ impl Bibliography {
     }
 
     pub(in crate::workspace) fn draw(&self, frame: &mut Frame) {
+        let height = if matches!(self.step, Step::Papers) {
+            HEIGHT + self.papers.len().saturating_sub(4).min(12) as u16
+        } else {
+            HEIGHT
+        };
         let area = frame
             .area()
-            .centered(Constraint::Length(WIDTH), Constraint::Length(HEIGHT));
+            .centered(Constraint::Length(WIDTH), Constraint::Length(height));
         let title = match self.step {
-            Step::Format => " Export bibliography ",
+            Step::Papers => " Export bibliography ",
+            Step::Format => " Bibliography format ",
             Step::Path => " Save bibliography as ",
             Step::Replace(_) => " Replace existing file? ",
             Step::Saved => " Bibliography saved ",
@@ -327,6 +394,9 @@ impl Bibliography {
             targets.submit = button(key, action);
         } else {
             targets.submit = button(key, action);
+            if matches!(self.step, Step::Papers) && !self.papers.is_empty() {
+                targets.toggle = button("Space", "Select");
+            }
             if !matches!(self.step, Step::Saved) && !self.papers.is_empty() {
                 targets.back = button("Esc", "Back");
             }
@@ -345,6 +415,12 @@ impl Bibliography {
             ("Enter", "Close")
         } else {
             match self.step {
+                Step::Papers => {
+                    if let Some(selection) = &self.selection {
+                        selection.draw(frame, content, &self.papers);
+                    }
+                    ("Enter", "Format")
+                }
                 Step::Format => {
                     self.formats.draw(frame, content, &formats(), true);
                     ("Enter", "Save as…")
@@ -364,7 +440,7 @@ impl Bibliography {
                 }
                 Step::Replace(_) | Step::Saved => {
                     frame.render_widget(
-                        Paragraph::new(value(&self.path)).wrap(Wrap { trim: false }),
+                        Paragraph::new(self.destination()).wrap(Wrap { trim: false }),
                         content,
                     );
                     if matches!(self.step, Step::Saved) {
@@ -386,6 +462,41 @@ mod tests {
 
     fn press(dialog: &mut Bibliography, code: KeyCode) -> bool {
         dialog.key(KeyEvent::from(code))
+    }
+
+    #[test]
+    fn project_subset_exports_in_membership_order_after_backtracking() {
+        let first = paper("Study", NonZeroU32::MIN);
+        let second = paper("Study", NonZeroU32::new(2).unwrap());
+        let third = paper("Study", NonZeroU32::new(3).unwrap());
+        let mut dialog = Bibliography::new(vec![first.clone(), second, third.clone()], 1, "Test");
+        dialog.select_project_papers();
+        assert_eq!(dialog.summary(), "Entire project   3 papers   1 unresolved");
+
+        for key in [
+            KeyCode::End,
+            KeyCode::Char(' '),
+            KeyCode::Home,
+            KeyCode::Char(' '),
+            KeyCode::Enter,
+            KeyCode::Esc,
+        ] {
+            assert!(!press(&mut dialog, key));
+        }
+        assert_eq!(dialog.summary(), "Selection   2 of 3 papers   1 unresolved");
+
+        press(&mut dialog, KeyCode::Enter);
+        press(&mut dialog, KeyCode::Down);
+        press(&mut dialog, KeyCode::Enter);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("export.txt");
+        dialog.paste(path.to_str().unwrap());
+        press(&mut dialog, KeyCode::Enter);
+        let expected = format_set(&[&first, &third], CitationStyle::Apa7);
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap().trim_end(),
+            expected.trim_end()
+        );
     }
 
     #[test]
