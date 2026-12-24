@@ -153,6 +153,7 @@ impl Workspace {
             return false;
         };
         match key.code {
+            KeyCode::Char('e') if key.modifiers.is_empty() => self.export_project(id),
             KeyCode::Char(ADD_PAPERS_KEY) => self.project_ui.show_add(id),
             KeyCode::Char(REMOVE_PAPER_KEY) => {
                 if let Some(paper) = self.selected_project_paper().cloned() {
