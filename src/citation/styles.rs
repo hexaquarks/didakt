@@ -8,6 +8,44 @@ fn sentence(text: &str) -> String {
     }
 }
 
+// Keep mixed-case scientific terms and acronyms as supplied.
+fn headline(title: &str) -> String {
+    let words: Vec<_> = title.split_whitespace().collect();
+    let mut start = true;
+    let mut heading = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        let minor = matches!(
+            *word,
+            "a" | "an"
+                | "the"
+                | "and"
+                | "but"
+                | "or"
+                | "nor"
+                | "for"
+                | "to"
+                | "in"
+                | "of"
+                | "on"
+                | "at"
+                | "by"
+                | "with"
+                | "from"
+                | "as"
+        );
+        let mut text = word.to_string();
+        if (start || index + 1 == words.len() || !minor)
+            && !word.contains(char::is_uppercase)
+            && let Some(first) = text.get_mut(..1)
+        {
+            first.make_ascii_uppercase();
+        }
+        heading.push(text);
+        start = word.ends_with(':');
+    }
+    heading.join(" ")
+}
+
 impl Record<'_> {
     fn date_with_suffix(&self, extra: &str) -> String {
         let join = if self.year.is_none() && !extra.is_empty() {
@@ -23,9 +61,13 @@ impl Record<'_> {
             return format!("arXiv. {}", self.url());
         }
 
-        self.doi
-            .as_ref()
-            .map_or_else(|| self.url(), |doi| format!("https://doi.org/{doi}"))
+        self.doi.as_ref().map_or_else(
+            || self.url(),
+            |doi| {
+                let path = doi.replace('#', "%23").replace('?', "%3F");
+                format!("https://doi.org/{path}")
+            },
+        )
     }
 
     pub(super) fn apa(&self, extra: &str) -> String {
@@ -123,7 +165,7 @@ impl Record<'_> {
         let author = sentence(&self.byline(CitationStyle::Chicago));
         let mut parts = vec![author, sentence(&self.date_with_suffix(extra))];
         if !self.authors.is_empty() && !self.title.is_empty() {
-            parts.push(format!("“{}”", sentence(&self.title)));
+            parts.push(format!("“{}”", sentence(&headline(&self.title))));
         }
 
         if self.kind != Kind::Preprint {

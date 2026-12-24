@@ -39,7 +39,7 @@ fn article_matches_plain_text_examples_without_a_pdf() {
     );
     assert_eq!(
         format_set(&[&paper], CitationStyle::Chicago),
-        "Chen, Lin, and Maya Rao. 2022. “Snowmelt timing in high basins.” Alpine Studies 12 (3): 41–55. https://doi.org/10.1234/snow"
+        "Chen, Lin, and Maya Rao. 2022. “Snowmelt Timing in High Basins.” Alpine Studies 12 (3): 41–55. https://doi.org/10.1234/snow"
     );
 
     let bib = format_set(&[&paper], CitationStyle::Bibtex);
@@ -87,7 +87,7 @@ fn preserve_literals_particles_unicode_and_escape_tex() {
     let bib = format_set(&[&paper], CitationStyle::Bibtex);
     assert!(bib.starts_with("@inproceedings{"));
     assert!(bib.contains(r"van der Meer, Lin and {Science \& Art Group} and {张伟}"));
-    assert!(bib.contains(r"α \{x\}\textbackslash{}y\_\#\%\$\textasciitilde{}\textasciicircum{}"));
+    assert!(bib.contains(r"α \textbraceleft{}x\textbraceright{}\textbackslash{}y\_\#\%\$\textasciitilde{}\textasciicircum{}"));
     assert!(bib.contains("booktitle = {Proceedings of TUI}"));
     assert_eq!(short_label(&paper), "van der Meer et al., 2022");
 }
@@ -112,4 +112,56 @@ fn missing_values_are_flagged_and_never_invented() {
         assert!(text.contains("PMC10.2"));
         assert!(!text.contains("year ="));
     }
+}
+
+#[test]
+fn malformed_metadata_cannot_break_an_entry_or_expose_a_pdf_url() {
+    let mut paper = article();
+    paper.title = "Unmatched } and { { in DNA\nwith eLife".into();
+    paper.pdf_url = "https://example.org/private?token=secret".into();
+    let publication = paper.publication.as_mut().unwrap();
+    publication.doi = Some("DOI: 10.1234/x#section?".into());
+    publication.last_page = publication.first_page.clone();
+
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert_eq!(bib.matches('{').count(), bib.matches('}').count());
+    assert!(bib.contains("pages = {41}"));
+    assert!(!bib.contains("secret"));
+
+    let chicago = format_set(&[&paper], CitationStyle::Chicago);
+    assert!(chicago.contains("in DNA with eLife"));
+    assert!(chicago.ends_with("https://doi.org/10.1234/x%23section%3F"));
+
+    paper.publication.as_mut().unwrap().doi = Some("not a DOI".into());
+    let ieee = format_set(&[&paper], CitationStyle::Ieee);
+    assert!(ieee.contains("p. 41,"));
+    assert!(ieee.ends_with("https://openalex.org/W123"));
+}
+
+#[test]
+fn large_sets_number_in_input_order_and_disambiguate_independently_of_order() {
+    let papers: Vec<_> = (1..=28)
+        .map(|version: u32| {
+            let mut paper = article();
+            paper.id = PaperId::new("2601.00300", version.try_into().unwrap());
+            paper.published_at = None;
+            paper
+        })
+        .collect();
+    let mut refs = papers.iter().collect::<Vec<_>>();
+    let bib = format_set(&refs, CitationStyle::Bibtex);
+    let keys: HashSet<_> = bib
+        .split("\n\n")
+        .map(|entry| entry.lines().next().unwrap())
+        .collect();
+    assert_eq!(keys.len(), 28);
+    refs.reverse();
+    let reversed = format_set(&refs, CitationStyle::Bibtex);
+    assert_eq!(bib.split("\n\n").next(), reversed.rsplit("\n\n").next());
+
+    let apa = format_set(&refs, CitationStyle::Apa7);
+    assert!(apa.starts_with("Chen, L., & Rao, M. (n.d.-ab)."));
+    let ieee = format_set(&refs, CitationStyle::Ieee);
+    assert!(ieee.starts_with("[1] L. Chen"));
+    assert!(ieee.contains("[28] L. Chen"));
 }

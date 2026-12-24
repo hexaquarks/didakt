@@ -7,7 +7,10 @@ pub(super) fn escape(value: &str) -> String {
             '\\' => text.push_str(r"\textbackslash{}"),
             '~' => text.push_str(r"\textasciitilde{}"),
             '^' => text.push_str(r"\textasciicircum{}"),
-            '{' | '}' | '$' | '&' | '#' | '%' | '_' => {
+            // BibTeX counts literal braces even after a backslash.
+            '{' => text.push_str(r"\textbraceleft{}"),
+            '}' => text.push_str(r"\textbraceright{}"),
+            '$' | '&' | '#' | '%' | '_' => {
                 text.push('\\');
                 text.push(ch);
             }
