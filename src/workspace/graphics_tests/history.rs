@@ -379,6 +379,23 @@ fn resumed_tab_accepts_history_and_new_jumps_before_the_first_repaint() {
 }
 
 #[test]
+fn sections_controls_keep_the_tab_path_to_chat() {
+    use crate::workspace::Focus;
+
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+    let reverse = KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(reverse);
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(wait_for_pdf(&mut workspace).contains("Sections"));
+
+    press(&mut workspace, KeyCode::Tab);
+    assert!(workspace.focus.get() == Focus::Assistant);
+}
+
+#[test]
 fn sections_jump_to_individual_offsets_and_preserve_the_source_on_reflow() {
     let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(pdf);
@@ -387,7 +404,12 @@ fn sections_jump_to_individual_offsets_and_preserve_the_source_on_reflow() {
     key(&mut workspace, KeyCode::Down);
     let origin = workspace.active_document().unwrap().2;
 
-    for code in [KeyCode::Tab, KeyCode::Tab, KeyCode::Right, KeyCode::Enter] {
+    for code in [
+        KeyCode::Tab,
+        KeyCode::BackTab,
+        KeyCode::Right,
+        KeyCode::Enter,
+    ] {
         key(&mut workspace, code);
     }
     let frame = wait_for_frame(&mut workspace, |frame| frame.contains("Overview"));
@@ -436,7 +458,7 @@ fn sections_follow_horizontal_destinations_through_history() {
         KeyCode::Char('+'),
         KeyCode::Char('+'),
         KeyCode::Tab,
-        KeyCode::Tab,
+        KeyCode::BackTab,
         KeyCode::Right,
         KeyCode::Enter,
     ] {

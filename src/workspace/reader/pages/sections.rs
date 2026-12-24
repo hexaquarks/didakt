@@ -27,7 +27,7 @@ pub(super) enum Sections {
     #[default]
     Idle,
     Loading(Receiver<io::Result<Vec<Section>>>),
-    Ready(Tree),
+    Ready(Box<Tree>),
     Failed,
 }
 
@@ -38,7 +38,7 @@ impl Sections {
         };
         *self = match receiver.try_recv() {
             Err(TryRecvError::Empty) => return false,
-            Ok(Ok(entries)) => Self::Ready(Tree::new(entries)),
+            Ok(Ok(entries)) => Self::Ready(Box::new(Tree::new(entries))),
             _ => Self::Failed,
         };
         true

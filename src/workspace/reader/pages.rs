@@ -1,6 +1,6 @@
 use std::{num::NonZeroUsize, ops::Range};
 
-use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Margin, Position, Rect},
@@ -433,7 +433,7 @@ impl Workspace {
             KeyCode::Left => pages.button = Some(View::Grid),
             KeyCode::Right => pages.button = Some(View::List),
             KeyCode::Enter => self.select_view(button),
-            KeyCode::Down => pages.button = None,
+            KeyCode::Down | KeyCode::Tab => pages.button = None,
             _ => {
                 reader.leave_pages();
                 return code == KeyCode::Esc;
@@ -450,7 +450,24 @@ impl Workspace {
             return false;
         };
 
-        if !key.modifiers.is_empty() || reader.search_field.is_some() {
+        if reader.search_field.is_some() {
+            return false;
+        }
+
+        // Tab still goes from the thumbnails or outline to the editor.
+        // Shift-Tab moves up to the controls above the list.
+        let pages = reader.pages.get_mut();
+        let reverse_tab = matches!(
+            (key.code, key.modifiers),
+            (KeyCode::BackTab, KeyModifiers::NONE | KeyModifiers::SHIFT)
+                | (KeyCode::Tab, KeyModifiers::SHIFT)
+        );
+        if pages.focused && pages.button.is_none() && reverse_tab {
+            pages.button = Some(pages.view);
+            return true;
+        }
+
+        if !key.modifiers.is_empty() {
             return false;
         }
         if key.code == KeyCode::Char('p') {
@@ -458,7 +475,6 @@ impl Workspace {
             return true;
         }
 
-        let pages = reader.pages.get_mut();
         if !pages.focused {
             if key.code == KeyCode::Tab
                 && reader.toolbar_focus.get().is_none()
@@ -472,10 +488,6 @@ impl Workspace {
 
         if let Some(button) = pages.button {
             return self.view_button_key(button, key.code);
-        }
-        if key.code == KeyCode::Tab {
-            pages.button = Some(pages.view);
-            return true;
         }
 
         if pages.view == View::List {
