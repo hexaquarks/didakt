@@ -129,10 +129,13 @@ impl PrivateKey {
         let mut bytes = Zeroizing::new(String::with_capacity(MAX_API_KEY_BYTES + 1));
         file.take((MAX_API_KEY_BYTES + 1) as u64)
             .read_to_string(&mut bytes)
-            .map_err(|_| PrivateKeyFile)?;
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::InvalidData => AssistantError::InvalidPrivateKey,
+                _ => PrivateKeyFile,
+            })?;
 
         let key = SecretString::from(std::mem::take(&mut *bytes));
-        validate_key(&key).map_err(|_| PrivateKeyFile)?;
+        validate_key(&key).map_err(|_| AssistantError::InvalidPrivateKey)?;
         Ok(key)
     }
 

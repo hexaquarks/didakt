@@ -127,6 +127,8 @@ pub enum AssistantError {
     ProviderPreferencesChanged,
     LinkedPreferences,
     InterruptedKeyUpdate,
+    InterruptedLogout,
+    InvalidPrivateKey,
     MissingApiKey,
     ProviderCredentials,
     CredentialStore,
@@ -183,6 +185,12 @@ impl fmt::Display for AssistantError {
             ),
             Self::LinkedPreferences => formatter
                 .write_str("This library's assistant folder is a symlink. Use a separate folder."),
+            Self::InterruptedLogout => {
+                formatter.write_str("Logout was interrupted. Retry /logout to finish.")
+            }
+            Self::InvalidPrivateKey => formatter.write_str(
+                "Invalid saved API key. Replace it with /login or remove it with /logout.",
+            ),
             Self::InterruptedKeyUpdate => formatter
                 .write_str("A saved API key update was interrupted. Use /login to reconnect."),
             Self::MissingApiKey => formatter.write_str("No API key found. Use /login to sign in."),

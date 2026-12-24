@@ -69,6 +69,7 @@ impl Sandbox {
             let entry = entry.unwrap();
             let name = entry.file_name();
             assert_ne!(name, "provider-key-update");
+            assert_ne!(name, "provider-key-logout");
             if name.to_string_lossy().starts_with("provider-private-") {
                 assert_eq!(expected.take(), Some(entry.path()));
             }
@@ -259,7 +260,7 @@ fn unsafe_missing_and_corrupt_private_files_do_not_fall_back() {
     check("ownership");
     fs::set_permissions(&key, permissions).unwrap();
     fs::write(&key, "invalid key").unwrap();
-    check("ownership");
+    check("Replace it with /login");
     fs::remove_file(&key).unwrap();
     check("Use /login");
 
@@ -615,7 +616,7 @@ impl SecretStore for RefusingDelete {
 
     fn delete(&self, _: Provider) -> Result<(), AssistantError> {
         assert_eq!(Profile::load(&self.0)?.provider, Provider::DeepSeek);
-        assert!(self.0.with_file_name("provider-key-update").is_file());
+        assert!(self.0.with_file_name("provider-key-logout").is_file());
         Err(AssistantError::CredentialStore)
     }
 }
@@ -639,7 +640,7 @@ fn native_logout_blocks_requests_before_deletion_and_restores_a_refused_logout()
     assert!(
         !sandbox
             .profile
-            .with_file_name("provider-key-update")
+            .with_file_name("provider-key-logout")
             .exists()
     );
 }
@@ -658,14 +659,26 @@ fn interrupted_native_logout_remains_retryable_on_either_side_of_deletion() {
         if !already_deleted {
             store.set(provider, b"prior").unwrap();
         }
-        fs::write(path.with_file_name("provider-key-update"), []).unwrap();
+        fs::write(path.with_file_name("provider-key-logout"), []).unwrap();
 
         let (endpoint, _requests) = http_fixture(vec![]);
         let mut reopened = sandbox.app(&endpoint);
         reopened.providers.backends.store = store.clone();
         submit(&mut reopened, "/model", None);
-        wait_screen(&mut reopened, "update was interrupted");
+        wait_screen(&mut reopened, "Retry /logout");
         press(&mut reopened, KeyCode::Esc, None);
+
+        let switch = crate::assistant::provider_settings::save_connection(
+            Some(path),
+            Profile::load(path),
+            &Profile::new(Provider::Ollama, "local-model"),
+            None,
+            crate::assistant::commands::Command::Login,
+            &reopened.providers.backends,
+        );
+        assert!(switch.unwrap_err().to_string().contains("Retry /logout"));
+        assert_eq!(Profile::load(path).unwrap(), active);
+        assert_eq!(store.get(provider).unwrap().is_none(), already_deleted);
 
         submit(&mut reopened, "/logout", None);
         wait_screen(&mut reopened, "Disconnected");
@@ -692,7 +705,7 @@ fn private_logout_retires_a_safe_file_even_when_the_key_is_malformed() {
     fs::write(&key, [0xff]).unwrap();
     let mut reopened = sandbox.app(&endpoint);
     submit(&mut reopened, "/model", None);
-    wait_screen(&mut reopened, "ownership");
+    wait_screen(&mut reopened, "Replace it with /login");
     press(&mut reopened, KeyCode::Esc, None);
 
     submit(&mut reopened, "/logout", None);
@@ -739,12 +752,14 @@ fn reconnect_after_interrupted_logout_retires_only_the_disconnected_key() {
 #[cfg(target_os = "macos")]
 #[test]
 fn failed_private_key_removal_undoes_native_replacement() {
-    check_removal_failure(false);
-    check_removal_failure(true);
+    for interrupted in [false, true] {
+        check_removal_failure(interrupted, b"synthetic-key");
+        check_removal_failure(interrupted, &[0xff]);
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn check_removal_failure(interrupted: bool) {
+fn check_removal_failure(interrupted: bool, contents: &[u8]) {
     // An immutable file has valid ownership and mode but cannot be unlinked.
     struct ImmutableKey(PathBuf);
 
@@ -774,6 +789,7 @@ fn check_removal_failure(interrupted: bool) {
 
     let original = fs::read(&sandbox.profile).unwrap();
     let key = ImmutableKey(sandbox.key());
+    fs::write(&key.0, contents).unwrap();
     set_flags(&key.0, "uchg");
 
     let marker = sandbox.profile.with_file_name("provider-key-update");
@@ -791,7 +807,7 @@ fn check_removal_failure(interrupted: bool) {
     );
     assert_eq!(switch, Err(AssistantError::PrivateKeyFile));
     assert!(fs::read(&sandbox.profile).unwrap() == original);
-    assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key");
+    assert!(fs::read(sandbox.key()).unwrap() == contents);
     assert_eq!(marker.exists(), interrupted);
 
     let store = Arc::new(MemoryStore::default());
@@ -801,7 +817,7 @@ fn check_removal_failure(interrupted: bool) {
     wait_screen(&mut app, "ownership");
 
     assert!(fs::read(&sandbox.profile).unwrap() == original);
-    assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key");
+    assert!(fs::read(sandbox.key()).unwrap() == contents);
     let saved = store.get(Provider::DeepSeek).unwrap().unwrap();
     assert!(saved.expose_secret() == b"prior");
 

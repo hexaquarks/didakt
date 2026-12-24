@@ -170,6 +170,25 @@ pub(super) fn admit_login(
     path: Option<&Path>,
     previous: &Result<Profile, AssistantError>,
 ) -> Result<Option<File>, AssistantError> {
+    let lock = lock_unchanged_profile(path, previous)?;
+    check_logout(path)?;
+    Ok(lock)
+}
+
+fn check_logout(path: Option<&Path>) -> Result<(), AssistantError> {
+    if let Some(path) = path
+        && marker_pending(&logout_path(path))?
+    {
+        return Err(AssistantError::InterruptedLogout);
+    }
+
+    Ok(())
+}
+
+fn lock_unchanged_profile(
+    path: Option<&Path>,
+    previous: &Result<Profile, AssistantError>,
+) -> Result<Option<File>, AssistantError> {
     let lock = path.map(lock_profile).transpose()?;
 
     // A new login can repair unreadable preferences, but must not race another login.
@@ -188,8 +207,10 @@ fn lock_current_profile(
 ) -> Result<Option<File>, AssistantError> {
     let lock = path.map(lock_profile).transpose()?;
     check_profile(path, expected)?;
+    check_logout(path)?;
     if expected.provider.key_variable().is_some()
-        && path.map(key_update_pending).transpose()?.unwrap_or(false)
+        && let Some(path) = path
+        && marker_pending(&key_update_path(path))?
     {
         return Err(AssistantError::InterruptedKeyUpdate);
     }
@@ -263,8 +284,24 @@ pub(super) fn save_connection(
     command: Command,
     backends: &ProviderBackends,
 ) -> Result<Option<AssistantError>, AssistantError> {
-    let _lock = admit_login(path, &previous)?;
-    let interrupted = path.map(key_update_pending).transpose()?.unwrap_or(false);
+    let _lock = lock_unchanged_profile(path, &previous)?;
+    if command != Command::Logout {
+        check_logout(path)?;
+    }
+
+    let (marker, recovery_error) = if command == Command::Logout {
+        (path.map(logout_path), AssistantError::InterruptedLogout)
+    } else {
+        (
+            path.map(key_update_path),
+            AssistantError::InterruptedKeyUpdate,
+        )
+    };
+    let interrupted = marker
+        .as_deref()
+        .map(marker_pending)
+        .transpose()?
+        .unwrap_or(false);
     if command == Command::Model && interrupted {
         return Err(AssistantError::InterruptedKeyUpdate);
     }
@@ -310,14 +347,16 @@ pub(super) fn save_connection(
 
     if let Some(change) = &update {
         // A crash between writes must never authorize a request with the wrong key.
-        if !interrupted && let Some(path) = path {
-            begin_key_update(path, File::sync_all)?;
+        if !interrupted && let Some(marker) = &marker {
+            begin_marker(marker, File::sync_all)?;
         }
 
         if let Err(error) = change.apply(new_key) {
-            change.recover_failed_write(new_key)?;
-            if !interrupted && let Some(path) = path {
-                clear_key_update(path)?;
+            change
+                .recover_failed_write(new_key)
+                .map_err(|_| recovery_error)?;
+            if !interrupted && let Some(marker) = &marker {
+                clear_marker(marker).map_err(|_| recovery_error)?;
             }
             return Err(error);
         }
@@ -327,9 +366,11 @@ pub(super) fn save_connection(
         && file.persist(path).is_err()
     {
         if let Some(change) = update {
-            change.rollback_committed_key(new_key)?;
-            if !interrupted {
-                clear_key_update(path)?;
+            change
+                .rollback_committed_key(new_key)
+                .map_err(|_| recovery_error)?;
+            if !interrupted && let Some(marker) = &marker {
+                clear_marker(marker).map_err(|_| recovery_error)?;
             }
         }
 
@@ -344,12 +385,12 @@ pub(super) fn save_connection(
         return Ok(None);
     };
 
-    // Valid permissions do not guarantee unlink will succeed. Only undo a
-    // replacement while the previous private revision is still usable.
+    // Retirement depends on safe file metadata, even when the old bytes are malformed.
+    #[cfg(unix)]
     if error == AssistantError::PrivateKeyFile
         && let (Some(path), Some(active)) = (path, old)
         && active.key_source == KeySource::PrivateFile
-        && backends.read_key(active, Some(path)).is_ok()
+        && PrivateKey::for_removal(backends.private_home.as_deref(), Some(path), active)?.is_some()
     {
         let rollback = active.stage(path)?;
         if let Some(change) = update {
@@ -361,10 +402,9 @@ pub(super) fn save_connection(
             .map_err(|_| AssistantError::InterruptedKeyUpdate)?;
 
         // A failed repair must preserve the marker from the original interruption.
-        #[cfg(unix)]
         private_key::finish_cleanup(backends.private_home.as_deref(), path, Some(active))?;
         if !interrupted {
-            clear_key_update(path)?;
+            clear_marker(&key_update_path(path))?;
         }
 
         return Err(error);
@@ -381,7 +421,8 @@ fn finish_key_update(
     if let Some(path) = path {
         #[cfg(unix)]
         private_key::finish_cleanup(backends.private_home.as_deref(), path, Some(profile))?;
-        clear_key_update(path)?;
+        clear_marker(&key_update_path(path))?;
+        clear_marker(&logout_path(path)).map_err(|_| AssistantError::InterruptedLogout)?;
     }
 
     Ok(())
@@ -568,33 +609,35 @@ fn key_update_path(profile: &Path) -> PathBuf {
     profile.with_file_name("provider-key-update")
 }
 
-fn begin_key_update(
-    profile: &Path,
+fn logout_path(profile: &Path) -> PathBuf {
+    profile.with_file_name("provider-key-logout")
+}
+
+fn begin_marker(
+    path: &Path,
     sync: impl FnOnce(&File) -> std::io::Result<()>,
 ) -> Result<(), AssistantError> {
-    let directory = profile
-        .parent()
-        .ok_or(AssistantError::ProviderPreferences)?;
+    let directory = path.parent().ok_or(AssistantError::ProviderPreferences)?;
     let marker = tempfile::NamedTempFile::new_in(directory)
         .map_err(|_| AssistantError::ProviderPreferences)?;
     sync(marker.as_file()).map_err(|_| AssistantError::ProviderPreferences)?;
     marker
-        .persist_noclobber(key_update_path(profile))
+        .persist_noclobber(path)
         .map_err(|_| AssistantError::ProviderPreferences)?;
 
     Ok(())
 }
 
-fn key_update_pending(profile: &Path) -> Result<bool, AssistantError> {
-    match key_update_path(profile).symlink_metadata() {
+fn marker_pending(path: &Path) -> Result<bool, AssistantError> {
+    match path.symlink_metadata() {
         Ok(metadata) if metadata.is_file() => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         _ => Err(AssistantError::ProviderPreferences),
     }
 }
 
-fn clear_key_update(profile: &Path) -> Result<(), AssistantError> {
-    match fs::remove_file(key_update_path(profile)) {
+fn clear_marker(path: &Path) -> Result<(), AssistantError> {
+    match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err(AssistantError::InterruptedKeyUpdate),
@@ -633,12 +676,13 @@ fn failed_marker_sync_preserves_request_admission_and_existing_markers() {
     let active = Profile::new(Provider::DeepSeek, "deepseek-flash");
     active.stage(&path).unwrap().persist(&path).unwrap();
 
+    let marker = key_update_path(&path);
     let fail_sync = |_: &File| Err(std::io::Error::other("synthetic sync failure"));
-    assert!(begin_key_update(&path, fail_sync).is_err());
-    assert!(!key_update_pending(&path).unwrap());
+    assert!(begin_marker(&marker, fail_sync).is_err());
+    assert!(!marker_pending(&marker).unwrap());
     assert!(lock_current_profile(Some(&path), &active).is_ok());
 
-    begin_key_update(&path, File::sync_all).unwrap();
-    assert!(begin_key_update(&path, fail_sync).is_err());
-    assert!(key_update_pending(&path).unwrap());
+    begin_marker(&marker, File::sync_all).unwrap();
+    assert!(begin_marker(&marker, fail_sync).is_err());
+    assert!(marker_pending(&marker).unwrap());
 }
