@@ -2334,6 +2334,7 @@ fn the_first_action_claims_the_range_while_pdf_text_loads() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn focused_sections_copy_selected_text_before_quit() {
     use std::{env, process::Command};
@@ -2341,6 +2342,12 @@ fn focused_sections_copy_selected_text_before_quit() {
     // Never send a test passage to the desktop clipboard.
     if env::var_os("DIDAKT_TEST_SECTIONS_COPY").is_none() {
         let directory = tempfile::tempdir().unwrap();
+        let mutool = env::split_paths(&env::var_os("PATH").unwrap())
+            .map(|path| path.join("mutool"))
+            .find(|path| path.is_file())
+            .expect("PDF tests require mutool");
+        std::os::unix::fs::symlink(mutool, directory.path().join("mutool")).unwrap();
+
         let status = Command::new(env::current_exe().unwrap())
             .arg("focused_sections_copy_selected_text_before_quit")
             .env("DIDAKT_TEST_SECTIONS_COPY", "1")
