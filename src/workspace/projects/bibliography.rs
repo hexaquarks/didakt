@@ -474,6 +474,42 @@ mod tests {
     }
 
     #[test]
+    fn project_export_preserves_provider_names_and_links_without_pdfs() {
+        use crate::paper::PaperId;
+
+        let mut article = paper("Coastal ice", NonZeroU32::MIN);
+        article.id = PaperId::record("MED42").unwrap();
+        article.pdf_url.clear();
+        article.authors = vec![
+            "Ivanov II".into(),
+            "de Silva IV".into(),
+            "Smith JA III".into(),
+        ];
+
+        let mut untitled = paper("OpenAlex W71", NonZeroU32::MIN);
+        untitled.id = PaperId::record("W71").unwrap();
+        untitled.pdf_url.clear();
+        untitled.authors = vec!["René Smith Jr.".into()];
+
+        let mut dialog = Bibliography::new(vec![article, untitled], 0, "Survey");
+        dialog.select_project_papers();
+        press(&mut dialog, KeyCode::Enter);
+        press(&mut dialog, KeyCode::Enter);
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("survey.bib");
+        assert!(dialog.paste(path.to_str().unwrap()));
+        press(&mut dialog, KeyCode::Enter);
+
+        let output = std::fs::read_to_string(path).unwrap();
+        assert!(output.contains("Ivanov, I. I. and de Silva, I. V. and Smith, III, J. A."));
+        assert!(output.contains("Smith, Jr., René"));
+        assert!(output.contains("https://europepmc.org/article/MED/42"));
+        assert!(output.contains("https://openalex.org/W71"));
+        assert!(!output.contains("OpenAlex W71"));
+    }
+
+    #[test]
     fn project_subset_exports_in_membership_order_after_backtracking() {
         let first = paper("Study", NonZeroU32::MIN);
         let second = paper("Study", NonZeroU32::new(2).unwrap());
