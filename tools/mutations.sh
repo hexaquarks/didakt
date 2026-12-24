@@ -70,7 +70,10 @@ if [[ -n $(find src -type l -print -quit) ]]; then
     exit 1
 fi
 
-# Use the tool's scratch copy even if a local configuration requests in-place edits.
 echo "Testing changed core lines since $base. Add a test or explain each MISSED mutation."
-cargo mutants --no-config --in-diff "$patch" --test-tool nextest \
-    --cargo-arg=--locked --jobs 1 --output target
+
+# Ignore local in-place settings and build in the disposable copy.
+# Only mutation reports belong in the checkout's target directory.
+env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR -u CARGO_BUILD_BUILD_DIR \
+    cargo mutants --no-config --in-diff "$patch" --test-tool nextest \
+        --cargo-arg=--locked --jobs 1 --output target
