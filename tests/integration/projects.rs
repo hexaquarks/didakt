@@ -189,6 +189,7 @@ fn unlink_preserves_the_other_project_and_the_saved_edition_at_page_nine() {
         summary: "Synthetic evaluation paper.".into(),
         categories: vec!["cs.AI".into()],
         pdf_url: "offline".into(),
+        pdf_check_failed: false,
         published_at: None,
         publication: None,
     };

@@ -52,6 +52,7 @@ pub(in crate::workspace) struct Controls<'a> {
     pub actions_available: bool,
     pub queued: bool,
     pub loading: &'a PdfLoading,
+    pub saved: &'a crate::library::SavedPapers,
     pub preview: &'a RefCell<Preview>,
     pub visible: bool,
 }
@@ -958,6 +959,7 @@ impl InboxView {
     ) {
         if let Some(event) = self.selected().and_then(|id| state.event(id)) {
             let panel = preview::Panel {
+                saved: controls.saved,
                 preview: controls.preview,
                 loading: controls.loading,
             };

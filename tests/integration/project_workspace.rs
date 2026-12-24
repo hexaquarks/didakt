@@ -43,6 +43,7 @@ fn project_papers_show_a_cover_for_a_record_without_a_pdf() {
         id: record.clone(),
         title: "Field observations".into(),
         pdf_url: String::new(),
+        pdf_check_failed: false,
         ..app.library.load().unwrap().entries()[0].paper.clone()
     };
     app.library.ensure_saved(paper).unwrap();
@@ -1257,6 +1258,7 @@ impl Fixture {
                     summary: String::new(),
                     categories: vec!["cs.AI".into()],
                     pdf_url: "offline".into(),
+                    pdf_check_failed: false,
                     published_at: None,
                     publication: None,
                 },

@@ -122,6 +122,7 @@ impl Workspace {
             picker.hover_actions(frame, &self.hover.borrow());
         } else if let Some(dialog) = &self.inbox.view.preview_dialog {
             let panel = preview::Panel {
+                saved: self.dashboard.saved(),
                 preview: &self.discovery.preview,
                 loading: &self.pdf_loading,
             };

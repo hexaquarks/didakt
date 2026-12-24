@@ -296,6 +296,7 @@ fn paper(version: NonZeroU32, categories: &[&str]) -> Paper {
             .map(|category| (*category).into())
             .collect(),
         pdf_url: format!("https://arxiv.org/pdf/2501.01234v{version}"),
+        pdf_check_failed: false,
         published_at: Some(OffsetDateTime::UNIX_EPOCH),
         publication: None,
     }

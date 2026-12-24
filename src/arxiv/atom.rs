@@ -159,6 +159,7 @@ fn parse_entry(entry: Node<'_, '_>) -> Result<Paper, FeedError> {
         summary,
         categories: categories(entry),
         pdf_url,
+        pdf_check_failed: false,
         published_at: Some(published_at),
         publication: publication_details(entry),
     })

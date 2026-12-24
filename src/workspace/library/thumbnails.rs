@@ -38,7 +38,7 @@ pub(in crate::workspace) fn draw_thumbnail(
     frame: &mut Frame,
     area: Rect,
     rows: Range<u16>,
-    paper: &Paper,
+    preview: super::PaperPreview<'_>,
     thumbnails: &mut Thumbnails,
     loading: &PdfLoading,
 ) {
@@ -46,7 +46,13 @@ pub(in crate::workspace) fn draw_thumbnail(
         height: HEIGHT,
         ..area
     };
-    let status = thumbnails.draw(frame, bounds, rows.clone(), paper);
+    let paper = preview.paper;
+    let notice = preview.notice(bounds.width);
+    let status = if notice.is_some() {
+        Status::NoPdf
+    } else {
+        thumbnails.draw(frame, bounds, rows.clone(), paper)
+    };
     let center = HEIGHT / 2;
     if !rows.contains(&center) {
         return;
@@ -59,7 +65,7 @@ pub(in crate::workspace) fn draw_thumbnail(
             return;
         }
         Status::Loading { active: false } => return,
-        Status::NoPdf => "No PDF",
+        Status::NoPdf => notice.unwrap_or("No PDF"),
         Status::Unavailable => "No preview",
     };
 

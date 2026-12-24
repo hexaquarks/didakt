@@ -712,6 +712,7 @@ impl TestProfile {
             summary: String::new(),
             categories: vec!["astro-ph.GA".into()],
             pdf_url: "offline".into(),
+            pdf_check_failed: false,
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
             publication: None,
         }

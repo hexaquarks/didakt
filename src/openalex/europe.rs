@@ -221,6 +221,7 @@ impl Article {
             summary: works::clean(self.abstract_text.as_deref().unwrap_or_default()),
             categories: self.scope.iter().cloned().collect(),
             pdf_url: url,
+            pdf_check_failed: false,
             published_at: date.map(|date| date.midnight().assume_utc()),
             publication: self.medline_publication(),
         }
@@ -609,9 +610,14 @@ impl Shared {
         work: &Work,
         key: &str,
         verified: &mut Option<(PaperId, Url)>,
+        include_without_pdf: bool,
     ) -> Result<Option<Paper>, DiscoveryError> {
         let Some((object, url)) = self.resolve_article(key).await? else {
-            return Ok(None);
+            return Ok(if include_without_pdf {
+                work.metadata()
+            } else {
+                None
+            });
         };
 
         // PMC may update the PDF without changing its version. The fragment
@@ -628,14 +634,14 @@ impl Shared {
 
         let transfer = self.cache.stage_article(url.as_str()).await?;
         let Ok(file) = transfer else {
-            return Ok(None);
+            return Ok(work.failed_check(include_without_pdf));
         };
         let Ok(id) = self
             .cache
             .accept_copy(key, Some(object.version), file)
             .await
         else {
-            return Ok(None);
+            return Ok(work.failed_check(include_without_pdf));
         };
         *verified = Some((id.clone(), cache_key));
         Ok(Some(work.paper(id, url)))

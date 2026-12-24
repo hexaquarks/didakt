@@ -492,6 +492,9 @@ impl InboxState {
             let event = match self.events.entry(work) {
                 Entry::Occupied(entry) => {
                     let event = entry.into_mut();
+                    if !event.paper.id.has_pdf() {
+                        event.paper.pdf_check_failed = paper.pdf_check_failed;
+                    }
                     if !event.paper.id.has_pdf() && paper.id.has_pdf() {
                         let mut paper = paper;
                         paper.fill_missing_publication(event.paper.publication.take());
@@ -617,6 +620,7 @@ mod tests {
             summary: String::new(),
             categories: Vec::new(),
             pdf_url: "offline".into(),
+            pdf_check_failed: false,
             published_at: Some(day.midnight().assume_utc()),
             publication: None,
         }
@@ -640,6 +644,7 @@ mod tests {
         let mut record = edition.clone();
         record.id = PaperId::record("W1").unwrap();
         record.pdf_url.clear();
+        record.pdf_check_failed = true;
 
         let batch = ArrivalBatch {
             papers: vec![record],
@@ -661,6 +666,7 @@ mod tests {
         let state = restart(&state);
         assert_eq!(state.events.len(), 1);
         assert_eq!(state.events["W1"].paper.id, edition.id);
+        assert!(!state.events["W1"].paper.pdf_check_failed);
         assert_eq!(state.unseen_edition_count(), 1);
     }
 
@@ -1183,6 +1189,7 @@ mod tests {
             summary: String::new(),
             categories: Vec::new(),
             pdf_url: "offline".into(),
+            pdf_check_failed: false,
             published_at: None,
             publication: None,
         };

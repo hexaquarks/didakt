@@ -627,7 +627,11 @@ impl Scan<'_> {
 
         for (_, work) in &works[..checked] {
             let key = work.key().expect("planned work");
-            if !result.papers.iter().any(|paper| paper.id.work_id() == key) {
+            if !result
+                .papers
+                .iter()
+                .any(|paper| paper.id.work_id() == key && !paper.pdf_check_failed)
+            {
                 result.failed.insert(
                     key.to_owned(),
                     work.publication_date().expect("planned date"),
@@ -976,6 +980,69 @@ mod tests {
         );
         assert!(!params.contains_key("search"));
         assert!(!params.contains_key("api_key"));
+    }
+
+    #[test]
+    fn failed_pdf_check_keeps_metadata_and_retries_only_the_advertised_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        let blocked = directory.path().join("pdf");
+        std::fs::write(&blocked, b"blocked before DNS").unwrap();
+        let cache = PdfCache::new(blocked.clone());
+        let shared = Rc::new(Shared::new(cache, reqwest::Client::new(), Quota::default()));
+        let mut worker = Worker::new(shared.clone());
+        let mut request = request();
+        request.include_without_pdf = true;
+        request.continuation = true;
+
+        let url = "https://example.org/paper.pdf";
+        let page = serde_json::from_value(json!({
+            "meta": {"count": 2},
+            "results": [{
+                "id": "https://openalex.org/W2",
+                "title": "Advertised copy",
+                "language": "en",
+                "publication_date": "2026-12-10",
+                "has_content": {"pdf": true},
+                "locations": [{"is_oa": true, "pdf_url": url}]
+            }, {
+                "id": "https://openalex.org/W3",
+                "title": "Metadata only",
+                "language": "en",
+                "publication_date": "2026-12-10"
+            }]
+        }))
+        .unwrap();
+        worker.pages.put(request.url(), page);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (send, _) = mpsc::channel();
+        let batch = runtime
+            .block_on(worker.arrivals(request.clone(), &send))
+            .unwrap();
+        assert_eq!(batch.papers.len(), 2);
+        assert_eq!(batch.failed.keys().collect::<Vec<_>>(), ["W2"]);
+        for paper in batch.papers {
+            assert!(!paper.id.has_pdf());
+            assert!(paper.pdf_url.is_empty());
+            assert_eq!(paper.pdf_check_failed, paper.id.work_id() == "W2");
+        }
+
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        let bytes = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+        let id = PaperId::openalex("W2", &blake3::hash(bytes).to_hex()).unwrap();
+        std::fs::write(shared.cache.cached_path(&id).unwrap(), bytes).unwrap();
+        *shared.edition("W2").blocking_lock() = Some((id.clone(), url.parse().unwrap()));
+        let retry = runtime.block_on(worker.arrivals(request, &send)).unwrap();
+        assert!(retry.failed.is_empty());
+        assert!(
+            retry
+                .papers
+                .iter()
+                .any(|paper| paper.id == id && !paper.pdf_check_failed)
+        );
     }
 
     #[test]

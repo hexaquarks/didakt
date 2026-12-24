@@ -91,6 +91,14 @@ fn saved_copy_shortcut_matches_only_the_same_work_and_version() {
     let saved = library.load().unwrap();
     assert_eq!(saved.readable_copy(&record), Some(&exact));
     assert!(saved.readable_copy(&exact.id).is_none());
+
+    let mut workspace =
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf"))
+            .unwrap();
+    press(&mut workspace, KeyCode::Tab);
+    let frame = wait_for_frame(&mut workspace, |frame| frame.contains("PDF saved"));
+    assert!(!frame.contains("No PDF"), "{frame}");
+    assert_eq!(frame.matches("PDF saved").count(), 2, "{frame}");
 }
 
 #[test]
@@ -1850,6 +1858,7 @@ fn test_paper(id: PaperId) -> Paper {
         summary: "A test paper with two colored figures.".into(),
         categories: vec!["astro-ph.GA".into()],
         pdf_url: "offline".into(),
+        pdf_check_failed: false,
         published_at: Some(OffsetDateTime::UNIX_EPOCH),
         publication: None,
     }

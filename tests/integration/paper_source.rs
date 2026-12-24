@@ -193,6 +193,7 @@ fn paper(arxiv_id: &str, version: u32) -> Paper {
 
     Paper {
         pdf_url: format!("https://arxiv.org/pdf/{id}"),
+        pdf_check_failed: false,
         title: "Inference budget measurements".into(),
         authors: vec!["Fixture Author".into()],
         summary: "Representative source metadata".into(),

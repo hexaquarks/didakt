@@ -5,6 +5,7 @@ use ratatui::{Terminal, backend::TestBackend};
 use super::*;
 use crate::workspace::{
     discovery::view::{DETAILS_THUMBNAIL_BOUNDS, THUMBNAIL_SIDE_INSET, draw_preview_thumbnail},
+    library::PaperPreview,
     pdf_loading::{PdfLoading, Surface},
 };
 
@@ -26,6 +27,7 @@ fn paper(row: usize) -> Paper {
         summary: String::new(),
         categories: Vec::new(),
         pdf_url: "offline fixture".into(),
+        pdf_check_failed: false,
         published_at: None,
         publication: None,
     }
@@ -245,7 +247,13 @@ fn records_center_no_pdf_in_browse_and_inbox_without_graphics() {
     record.id = PaperId::record("W42").unwrap();
     record.pdf_url.clear();
 
-    for (width, height, surface) in [(32, 16, Surface::Discover), (16, 6, Surface::Inbox)] {
+    for (width, height, surface, failed, label) in [
+        (32, 16, Surface::Discover, false, "No PDF"),
+        (16, 6, Surface::Inbox, false, "No PDF"),
+        (32, 16, Surface::Discover, true, "PDF check failed"),
+        (16, 6, Surface::Inbox, true, "Check failed"),
+    ] {
+        record.pdf_check_failed = failed;
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut preview = Preview::default();
         terminal
@@ -253,7 +261,7 @@ fn records_center_no_pdf_in_browse_and_inbox_without_graphics() {
                 draw_preview_thumbnail(
                     frame,
                     frame.area(),
-                    &record,
+                    PaperPreview::new(&record, &Default::default()),
                     &mut preview,
                     &PdfLoading::default(),
                     surface,
@@ -265,7 +273,7 @@ fn records_center_no_pdf_in_browse_and_inbox_without_graphics() {
         let buffer = terminal.backend().buffer();
         let middle = height / 2;
         let row: String = (0..width).map(|x| buffer[(x, middle)].symbol()).collect();
-        assert_eq!(row, format!("{:^width$}", "No PDF", width = width as usize));
+        assert_eq!(row, format!("{label:^width$}", width = width as usize));
         assert!(!preview.is_pending());
     }
 }
@@ -572,7 +580,7 @@ fn a_warm_cover_draws_immediately_and_a_miss_clears_it_before_showing_feedback()
                 draw_preview_thumbnail(
                     frame,
                     area,
-                    paper,
+                    PaperPreview::new(paper, &Default::default()),
                     &mut preview,
                     &loading,
                     Surface::Discover,

@@ -214,6 +214,16 @@ impl Work {
         urls
     }
 
+    pub(super) fn failed_check(&self, include_without_pdf: bool) -> Option<Paper> {
+        if !include_without_pdf {
+            return None;
+        }
+
+        let mut paper = self.metadata()?;
+        paper.pdf_check_failed = true;
+        Some(paper)
+    }
+
     pub(super) fn metadata(&self) -> Option<Paper> {
         if self.article.is_none()
             && (self.language.as_deref() != Some(ENGLISH) || self.title.as_ref()?.trim().is_empty())
@@ -284,6 +294,7 @@ impl Work {
             categories,
             published_at,
             pdf_url: url,
+            pdf_check_failed: false,
         }
     }
 

@@ -360,11 +360,11 @@ impl Shared {
                         Some(slots) => Some(slots.acquire().await.expect("open PDF queue")),
                         None => None,
                     };
-                    (index, work, self.verify(work, copies).await)
+                    (index, self.verify(work, copies, include_without_pdf).await)
                 });
             }
 
-            let Some((index, work, outcome)) = active.next().await else {
+            let Some((index, outcome)) = active.next().await else {
                 break;
             };
 
@@ -372,13 +372,7 @@ impl Shared {
             // even if another publisher is still responding.
             let (result, unused) = outcome?;
             remaining += unused;
-            if let Some(paper) = result.or_else(|| {
-                if include_without_pdf {
-                    work.metadata()
-                } else {
-                    None
-                }
-            }) {
+            if let Some(paper) = result {
                 found += 1;
                 publish(index, paper);
             }
@@ -451,6 +445,7 @@ impl Shared {
         &self,
         work: &Work,
         copies: Vec<Url>,
+        include_without_pdf: bool,
     ) -> Result<(Option<Paper>, usize), DiscoveryError> {
         let key = work.key().expect("checked work identifier");
 
@@ -459,7 +454,10 @@ impl Shared {
         let edition = self.edition(key);
         let mut verified = edition.lock().await;
         if work.article.is_some() {
-            return Ok((self.verify_article(work, key, &mut verified).await?, 0));
+            let paper = self
+                .verify_article(work, key, &mut verified, include_without_pdf)
+                .await?;
+            return Ok((paper, 0));
         }
 
         if let Some((id, url)) = verified.as_ref()
@@ -480,7 +478,7 @@ impl Shared {
             }
         }
 
-        Ok((None, 0))
+        Ok((work.failed_check(include_without_pdf), 0))
     }
 }
 
@@ -524,7 +522,7 @@ mod tests {
         runtime.block_on(async {
             let edition = shared.edition("W1");
             let pending = edition.lock().await;
-            let waiting = std::pin::pin!(shared.verify(&work, work.copies()));
+            let waiting = std::pin::pin!(shared.verify(&work, work.copies(), false));
             let ready = std::pin::pin!(std::future::ready(()));
             let Either::Right(((), waiting)) = select(waiting, ready).await else {
                 panic!("A second verifier bypassed the active transfer");

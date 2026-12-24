@@ -376,7 +376,8 @@ impl Workspace {
         if paper.id.has_pdf() {
             return false;
         }
-        self.paper_information = Some(paper_information::Dialog::new(paper));
+        let preview = library::PaperPreview::new(paper, self.dashboard.saved());
+        self.paper_information = Some(paper_information::Dialog::new(preview));
         true
     }
 

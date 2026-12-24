@@ -209,6 +209,8 @@ pub struct Paper {
     pub categories: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pdf_url: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pdf_check_failed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<OffsetDateTime>,
     #[serde(skip_serializing_if = "Option::is_none")]

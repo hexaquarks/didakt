@@ -1857,6 +1857,7 @@ fn offline_workspace_with_title(profile: &Path, title: &str) -> Workspace {
         summary: String::new(),
         categories: vec!["astro-ph.GA".to_owned()],
         pdf_url: "offline".to_owned(),
+        pdf_check_failed: false,
         published_at: Some(OffsetDateTime::UNIX_EPOCH),
         publication: None,
     };

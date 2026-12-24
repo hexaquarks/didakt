@@ -601,6 +601,7 @@ fn paper() -> Paper {
         summary: "A deterministic reading fixture.".into(),
         categories: vec!["cs.AI".into()],
         pdf_url: "http://127.0.0.1:1/offline.pdf".into(),
+        pdf_check_failed: false,
         published_at: None,
         publication: None,
     }
