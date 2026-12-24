@@ -660,6 +660,65 @@ fn first_save_waits_for_nested_library_directories_even_on_retry() {
     }
 }
 
+#[test]
+fn search_only_parent_allows_login_replacement_and_logout() {
+    use crate::assistant::commands::Command;
+    use crate::assistant::provider_settings::save_connection;
+
+    for private in [false, true] {
+        let mut sandbox = Sandbox::new();
+        let parent = sandbox.root.path().join("provisioned");
+        let library = parent.join("library");
+        fs::create_dir_all(&library).unwrap();
+        sandbox.profile = library.join("assistant/provider.json");
+        let path = &sandbox.profile;
+        let (endpoint, _requests) = http_fixture(vec![]);
+        let mut app = sandbox.app(&endpoint);
+        let store = Arc::new(MemoryStore::default());
+        if !private {
+            app.providers.backends.store = store.clone();
+        }
+
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o100)).unwrap();
+        let provider = Provider::DeepSeek;
+        for key in ["synthetic-key", "synthetic-replacement"] {
+            let mut active = Profile::new(provider, "deepseek-flash");
+            active.credential_revision = Some(uuid::Uuid::new_v4());
+            if private {
+                active.key_source = KeySource::PrivateFile;
+            }
+
+            let result = save_connection(
+                Some(path),
+                Profile::load(path),
+                &active,
+                Some(&key.into()),
+                Command::Login,
+                &app.providers.backends,
+            );
+            assert_eq!(result, Ok(None));
+            assert_eq!(Profile::load(path).unwrap(), active);
+            sandbox.assert_cleanup_finished();
+        }
+
+        let result = save_connection(
+            Some(path),
+            Profile::load(path),
+            &Profile::new(Provider::Disconnected, ""),
+            None,
+            Command::Logout,
+            &app.providers.backends,
+        );
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(result, Ok(None));
+        assert!(store.get(provider).unwrap().is_none());
+        if private {
+            assert!(sandbox.keys().read_dir().unwrap().next().is_none());
+        }
+        sandbox.assert_cleanup_finished();
+    }
+}
+
 fn logout_account(path: &Path) -> String {
     crate::assistant::provider_profile::Keychain::new(Some(path))
         .account(Provider::DeepSeek)

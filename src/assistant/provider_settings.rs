@@ -366,14 +366,7 @@ pub(super) fn save_connection(
         }
 
         if let Some(marker) = &marker {
-            // Login admission, another process or an earlier failed save may have
-            // created any part of the library path without making it durable.
-            for entry in marker
-                .ancestors()
-                .take_while(|entry| entry.parent().is_some())
-            {
-                sync_parent(entry).map_err(|_| recovery_error)?;
-            }
+            sync_recovery_path(marker).map_err(|_| recovery_error)?;
         }
 
         if let Err(error) = change.apply(new_key) {
@@ -712,6 +705,30 @@ fn read_logout_record(path: &Path) -> Result<(Provider, String), AssistantError>
         .ok_or(AssistantError::InvalidLogoutRecord)?;
 
     Ok((target, account))
+}
+
+fn sync_recovery_path(marker: &Path) -> Result<(), AssistantError> {
+    sync_parent(marker)?;
+
+    // A previous attempt may have created several nested library directories.
+    // Stop where we cannot have created a child. A provisioned directory may
+    // allow traversal by name without granting permission to list its contents.
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Access, access};
+
+        let mut entry = marker.parent().ok_or(AssistantError::ProviderPreferences)?;
+        while let Some(parent) = entry.parent() {
+            match access(parent.join("."), Access::WRITE_OK) {
+                Ok(()) => sync_parent(entry)?,
+                Err(rustix::io::Errno::ACCESS | rustix::io::Errno::ROFS) => break,
+                Err(_) => return Err(AssistantError::ProviderPreferences),
+            }
+            entry = parent;
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
