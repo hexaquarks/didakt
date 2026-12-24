@@ -24,7 +24,7 @@ use crate::{
     paper::{Paper, PaperId, Publication},
 };
 
-const SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
+pub(super) const SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
 const ARCHIVE: &str = "https://pmc-oa-opendata.s3.amazonaws.com/";
 // Local pacing limits. Search and article storage are separate services.
 const SEARCH_INTERVAL: Duration = Duration::from_secs(3);
@@ -181,6 +181,10 @@ impl Article {
         }
         article.scope = scope.map(str::to_owned);
         Work::from_article(article)
+    }
+
+    pub(super) fn external_only(&self) -> bool {
+        self.is_open_access == "N" || self.has_pdf == "N"
     }
 
     pub(super) fn offers_pdf(&self) -> bool {
@@ -369,7 +373,7 @@ impl crate::pdf::PdfCache {
 }
 
 impl Shared {
-    async fn europe_bytes(&self, url: Url) -> Result<Vec<u8>, DiscoveryError> {
+    pub(super) async fn europe_bytes(&self, url: Url) -> Result<Vec<u8>, DiscoveryError> {
         #[cfg(test)]
         {
             let (expected, response) = self

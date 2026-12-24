@@ -62,3 +62,29 @@ impl CitationRequest {
         Ok(Provider::EuropePmc)
     }
 }
+
+impl super::Client {
+    pub fn submit_citations(&self, request: CitationRequest) -> Result<(), DiscoveryError> {
+        self.cancel_citations();
+        let provider = request.provider()?;
+        if !self.sources.get().allows(provider) {
+            return Err("Citation source is disabled.".into());
+        }
+
+        self.openalex
+            .as_ref()
+            .ok_or("Discovery requires a PDF cache")?
+            .citations
+            .submit(request)
+    }
+
+    pub fn cancel_citations(&self) {
+        if let Some(client) = &self.openalex {
+            client.citations.cancel();
+        }
+    }
+
+    pub fn try_citations(&self) -> Option<CitationCompletion> {
+        self.openalex.as_ref()?.citations.poll()
+    }
+}

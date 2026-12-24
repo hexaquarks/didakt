@@ -1,0 +1,245 @@
+use super::*;
+use crate::{openalex::Quota, pdf::PdfCache};
+use serde_json::json;
+
+fn request(key: &str) -> CitationRequest {
+    let work: Work = serde_json::from_value(json!({
+        "id": "https://openalex.org/W1",
+        "title": "Research methods",
+        "doi": "https://doi.org/10.1234/example"
+    }))
+    .unwrap();
+    let mut paper = work.citation_record().unwrap();
+    paper.id = PaperId::record(key).unwrap();
+
+    CitationRequest {
+        generation: 7,
+        paper,
+        direction: CitationDirection::References,
+        page: 1,
+    }
+}
+
+#[test]
+fn directions_keep_native_ids_and_never_inherit_discovery_filters() {
+    let mut query = request("W42");
+    for (direction, filter, path) in [
+        (CitationDirection::References, "cited_by:W42", "references"),
+        (CitationDirection::CitedBy, "cites:W42", "citations"),
+    ] {
+        query.direction = direction;
+        query.paper.id = PaperId::record("W42").unwrap();
+        let url = page_url(&query).unwrap();
+        assert!(
+            url.query_pairs()
+                .any(|(name, value)| name == "filter" && value == filter)
+        );
+
+        query.paper.id = PaperId::record("MED123").unwrap();
+        assert!(
+            page_url(&query)
+                .unwrap()
+                .path()
+                .ends_with(&format!("/MED/123/{path}"))
+        );
+    }
+
+    query.page = usize::MAX;
+    assert!(page_url(&query).is_err());
+    query.page = 1;
+    query.paper.id = PaperId::Arxiv {
+        arxiv_id: "2401.12345".to_owned(),
+        version: 2u32.try_into().unwrap(),
+    };
+    assert!(page_url(&query).is_err());
+}
+
+#[test]
+fn cancellation_and_disabling_a_source_suppress_buffered_results() {
+    let (channel, worker) = Channel::new();
+    for disabled in [false, true] {
+        let request = request("W42");
+        channel.submit(request.clone()).unwrap();
+        worker
+            .outgoing
+            .send(CitationCompletion {
+                generation: request.generation,
+                result: Err(INVALID.into()),
+            })
+            .unwrap();
+
+        if disabled {
+            channel.cancel_disabled(Sources::ArxivEuropePmc);
+        } else {
+            channel.cancel();
+        }
+        assert!(channel.poll().is_none());
+    }
+}
+
+#[test]
+fn a_fresh_library_checks_only_a_bounded_batch_then_reuses_exact_editions() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new(
+        PdfCache::new(root.path().into()),
+        reqwest::Client::new(),
+        Quota::default(),
+    );
+    let mut works = Vec::new();
+    for index in 1..=PAGE_SIZE {
+        let url = Url::parse(&format!("https://example.org/{index}.pdf")).unwrap();
+        let file = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+        std::fs::write(
+            file.path(),
+            include_bytes!("../../../tests/fixtures/pixel-smoke.pdf"),
+        )
+        .unwrap();
+        shared.pdf_responses.borrow_mut().insert(url.clone(), file);
+        let work: Work = serde_json::from_value(json!({
+            "id": format!("https://openalex.org/W{index}"),
+            "title": "Same title",
+            "language": "en",
+            "has_content": {"pdf": true},
+            "locations": [{"is_oa": true, "pdf_url": url.as_str()}]
+        }))
+        .unwrap();
+        works.push(work);
+    }
+
+    let candidates = works.iter().collect::<Vec<_>>();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let rows = runtime.block_on(availability(&shared, &candidates, true));
+    assert_eq!(
+        shared.pdf_responses.borrow().len(),
+        PAGE_SIZE - READABLE_TARGET
+    );
+    for (index, row) in rows.iter().enumerate() {
+        assert_eq!(row.paper.id.work_id(), format!("W{}", index + 1));
+        if index < READABLE_TARGET {
+            assert_eq!(row.availability, CitationAvailability::Readable);
+            assert!(row.paper.id.has_pdf());
+            assert!(
+                shared
+                    .cache
+                    .verified_preview(&row.paper.id)
+                    .unwrap()
+                    .is_some()
+            );
+        } else {
+            assert_eq!(row.availability, CitationAvailability::Unchecked);
+            assert!(!row.paper.id.has_pdf());
+        }
+    }
+    assert_eq!(
+        runtime.block_on(availability(&shared, &candidates, false)),
+        rows
+    );
+}
+
+#[test]
+fn europe_pages_hydrate_only_matching_ids_and_preserve_the_index_total() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new(
+        PdfCache::new(root.path().into()),
+        reqwest::Client::new(),
+        Quota::default(),
+    );
+    let request = request("MED456");
+    let links = json!({
+        "hitCount": 9,
+        "referenceList": {"reference": [
+            {"source":"MED", "id":"34"},
+            {"source":"MED", "id":"34"},
+            {"title":"No identifier"},
+            {"source":"MED", "id":"12 OR *"}
+        ]}
+    });
+    let records = json!({
+        "hitCount": 2,
+        "resultList": {"result": [
+            {"source":"MED","id":"99","title":"Shared title","firstPublicationDate":"2010-01-01"},
+            {"source":"MED","id":"34","hasPDF":"N","title":"Shared title","firstPublicationDate":"2011-01-01"}
+        ]}
+    });
+
+    let mut search = Url::parse(europe::SEARCH).unwrap();
+    search
+        .query_pairs_mut()
+        .append_pair("query", "(SRC:MED AND EXT_ID:34)")
+        .append_pair("format", "json")
+        .append_pair("resultType", "core")
+        .append_pair("pageSize", &PAGE_SIZE.to_string())
+        .append_pair("cursorMark", "*");
+    shared.europe.responses.borrow_mut().extend([
+        (page_url(&request).unwrap(), links.to_string().into_bytes()),
+        (search, records.to_string().into_bytes()),
+    ]);
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let mut pages = LruCache::new(MAX_METADATA_PAGES);
+    let page = runtime
+        .block_on(lookup(&shared, &mut pages, &request))
+        .unwrap();
+    assert_eq!(page.total, Some(9));
+    assert_eq!(page.next, Some(2));
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].paper.id.work_id(), "MED34");
+    assert_eq!(page.rows[0].availability, CitationAvailability::External);
+
+    let cached = runtime
+        .block_on(lookup(&shared, &mut pages, &request))
+        .unwrap();
+    assert!(cached.cached_age.is_some());
+    assert_eq!(cached.rows, page.rows);
+}
+
+#[test]
+fn quota_pause_uses_only_the_matching_stale_page_and_never_invents_zero() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new(
+        PdfCache::new(root.path().into()),
+        reqwest::Client::new(),
+        Quota::default(),
+    );
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("Retry-After", "120".parse().unwrap());
+    shared.quota.observe(
+        reqwest::StatusCode::TOO_MANY_REQUESTS,
+        &headers,
+        super::super::FILTER_COST,
+    );
+    let mut request = request("W25");
+    let work = serde_json::from_value(json!({"id":"https://openalex.org/W30"})).unwrap();
+    let page = Page {
+        meta: works::Meta { count: 1 },
+        results: vec![work],
+    };
+    let mut pages = LruCache::new(MAX_METADATA_PAGES);
+    pages.put(
+        page_url(&request).unwrap(),
+        (Instant::now() - FRESH_FOR, page),
+    );
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let cached = runtime
+        .block_on(lookup(&shared, &mut pages, &request))
+        .unwrap();
+    assert!(cached.cached_age.unwrap() >= FRESH_FOR);
+    assert_eq!(cached.total, Some(1));
+    assert_eq!(cached.rows[0].availability, CitationAvailability::Unchecked);
+
+    request.direction = CitationDirection::CitedBy;
+    assert!(
+        runtime
+            .block_on(lookup(&shared, &mut pages, &request))
+            .is_err()
+    );
+}

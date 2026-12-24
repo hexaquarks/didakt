@@ -14,9 +14,9 @@ pub(super) const PAGE_SIZE: usize = 25;
 const MAX_ABSTRACT_WORDS: usize = 8_192;
 const MAX_ABSTRACT_BYTES: usize = 64 * 1024;
 const MAX_LOCATIONS: usize = 2;
-const WORKS: &str = "https://api.openalex.org/works";
+pub(super) const WORKS: &str = "https://api.openalex.org/works";
 const ENGLISH: &str = "en";
-const COLUMNS: &str = concat!(
+pub(super) const COLUMNS: &str = concat!(
     "id,title,language,publication_date,authorships,abstract_inverted_index,",
     "primary_topic,locations,has_content,doi,primary_location,biblio",
 );
@@ -222,6 +222,22 @@ impl Work {
         let mut paper = self.metadata()?;
         paper.pdf_check_failed = true;
         Some(paper)
+    }
+
+    pub(super) fn external_only(&self) -> bool {
+        if let Some(article) = &self.article {
+            return article.external_only();
+        }
+
+        self.has_content.as_ref().and_then(|content| content.pdf) == Some(false)
+            && self.locations.as_ref().is_some_and(|locations| {
+                locations.iter().all(|location| location.pdf_url.is_none())
+            })
+    }
+
+    pub(super) fn citation_record(&self) -> Option<Paper> {
+        let id = PaperId::record(self.key()?)?;
+        Some(self.details(id, String::new()))
     }
 
     pub(super) fn metadata(&self) -> Option<Paper> {
