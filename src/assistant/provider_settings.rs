@@ -366,11 +366,14 @@ pub(super) fn save_connection(
         }
 
         if let Some(marker) = &marker {
-            // A retry may have found a marker whose first directory sync failed.
-            sync_parent(marker).map_err(|_| recovery_error)?;
-            // Another process may have created the assistant directory without syncing it.
-            let directory = marker.parent().ok_or(AssistantError::ProviderPreferences)?;
-            sync_parent(directory).map_err(|_| recovery_error)?;
+            // Login admission, another process or an earlier failed save may have
+            // created any part of the library path without making it durable.
+            for entry in marker
+                .ancestors()
+                .take_while(|entry| entry.parent().is_some())
+            {
+                sync_parent(entry).map_err(|_| recovery_error)?;
+            }
         }
 
         if let Err(error) = change.apply(new_key) {
@@ -713,7 +716,7 @@ fn read_logout_record(path: &Path) -> Result<(Provider, String), AssistantError>
 
 #[cfg(test)]
 thread_local! {
-    static FAIL_PARENT_SYNC: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    pub(super) static FAIL_PARENT_SYNC: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 // File sync alone does not commit a rename or unlink in the containing directory.
@@ -726,7 +729,8 @@ fn sync_parent(path: &Path) -> Result<(), AssistantError> {
     let directory = path.parent().ok_or(AssistantError::ProviderPreferences)?;
     #[cfg(unix)]
     {
-        let handle = File::open(directory).map_err(|_| AssistantError::ProviderPreferences)?;
+        let handle =
+            File::open(directory.join(".")).map_err(|_| AssistantError::ProviderPreferences)?;
         rustix::fs::fsync(handle).map_err(|_| AssistantError::ProviderPreferences)?;
     }
 

@@ -603,6 +603,63 @@ fn plaintext_keys_never_enter_an_existing_checkout() {
     }
 }
 
+#[test]
+fn first_save_waits_for_nested_library_directories_even_on_retry() {
+    use crate::assistant::commands::Command;
+    use crate::assistant::provider_settings::{FAIL_PARENT_SYNC, save_connection};
+
+    for private in [false, true] {
+        let mut sandbox = Sandbox::new();
+        let ancestor = sandbox.root.path().join("first-use");
+        sandbox.profile = ancestor.join("library/assistant/provider.json");
+        let path = &sandbox.profile;
+        let (endpoint, _requests) = http_fixture(vec![]);
+        let mut app = sandbox.app(&endpoint);
+        let store = Arc::new(MemoryStore::default());
+        if !private {
+            app.providers.backends.store = store.clone();
+        }
+
+        let provider = Provider::DeepSeek;
+        let save = || {
+            let mut profile = Profile::new(provider, "deepseek-flash");
+            profile.credential_revision = Some(uuid::Uuid::new_v4());
+            if private {
+                profile.key_source = KeySource::PrivateFile;
+            }
+
+            save_connection(
+                Some(path),
+                Profile::load(path),
+                &profile,
+                Some(&"synthetic-key".into()),
+                Command::Login,
+                &app.providers.backends,
+            )
+        };
+
+        assert!(!ancestor.exists());
+        FAIL_PARENT_SYNC.set(Some(ancestor));
+        for _ in 0..2 {
+            assert_eq!(save(), Err(AssistantError::InterruptedKeyUpdate));
+            assert!(!path.exists());
+            assert!(path.with_file_name("provider-key-update").is_file());
+            assert!(store.get(provider).unwrap().is_none());
+            if private {
+                assert!(sandbox.keys().read_dir().unwrap().next().is_none());
+            }
+        }
+        FAIL_PARENT_SYNC.set(None);
+
+        assert!(save().unwrap().is_none());
+        assert_eq!(store.get(provider).unwrap().is_some(), !private);
+        if private {
+            assert!(sandbox.key().is_file());
+        }
+        sandbox.assert_cleanup_finished();
+    }
+}
+
 fn logout_account(path: &Path) -> String {
     crate::assistant::provider_profile::Keychain::new(Some(path))
         .account(Provider::DeepSeek)
