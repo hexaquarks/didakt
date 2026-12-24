@@ -427,7 +427,7 @@ fn sections_without_bookmarks_keep_the_grid_available() {
     let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
     present(&mut workspace);
     let click = MouseEventKind::Down(MouseButton::Left);
-    let list = reader_symbol(&workspace, "≡");
+    let list = toolbar_control(&workspace, KeyCode::Char('t')).unwrap();
     mouse(&mut workspace, list, click, KeyModifiers::NONE);
     wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
 
@@ -497,7 +497,7 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
         );
         present(workspace)
     };
-    let list = reader_symbol(&workspace, "≡");
+    let list = toolbar_control(&workspace, KeyCode::Char('t')).unwrap();
     click(&mut workspace, list);
     let marker = reader_symbol(&workspace, "›");
     let arrow = Position::new(marker.x + 1, marker.y);
@@ -542,7 +542,7 @@ fn replacing_a_document_drops_its_pending_sections() {
     let document = replacement.active_document().unwrap().1.clone();
 
     let click = MouseEventKind::Down(MouseButton::Left);
-    let list = reader_symbol(&workspace, "≡");
+    let list = toolbar_control(&workspace, KeyCode::Char('t')).unwrap();
     mouse(&mut workspace, list, click, KeyModifiers::NONE);
     thread::sleep(Duration::from_millis(180));
     assert!(render(&workspace).contains("Loading…"));
