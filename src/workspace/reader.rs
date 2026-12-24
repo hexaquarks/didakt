@@ -347,6 +347,11 @@ impl Reader {
             1
         };
         let header_space = area.height.saturating_sub(body_rows + TOOLBAR_ROWS);
+        let header_space = if self.document().is_some() {
+            pages::Pages::header_budget(presentation.pane, header_space)
+        } else {
+            header_space
+        };
         let gap_rows = HEADER_GAP_ROWS.min(header_space.saturating_sub(1));
         let title = title_lines(
             &self.paper.title,

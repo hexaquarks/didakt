@@ -28,6 +28,7 @@ const HEADER_ROWS: u16 = 2;
 const CLOSE_BUTTON_WIDTH: u16 = 3;
 const CARD_ROWS: u16 = 9;
 const MIN_CARD_ROWS: u16 = 3;
+const MIN_STRIP_ROWS: u16 = HEADER_ROWS + MIN_CARD_ROWS;
 
 #[derive(Default)]
 pub(in crate::workspace) struct Pages {
@@ -89,7 +90,18 @@ impl Pages {
     fn fits(inner: Rect) -> bool {
         inner.x > 0
             && inner.width >= MIN_READER_WIDTH + STRIP_WIDTH
-            && inner.height >= HEADER_ROWS + MIN_CARD_ROWS
+            && inner.height >= 1 + super::TOOLBAR_ROWS + MIN_STRIP_ROWS
+    }
+
+    // The footer reserves the thumbnail column before the reader draws. Leave
+    // enough space below the toolbar for the Pages heading and one thumbnail.
+    pub(super) fn header_budget(pane: Rect, available: u16) -> u16 {
+        let inner = crate::workspace::view::pane_content(pane);
+        if !Self::fits(inner) {
+            return available;
+        }
+
+        available.min(inner.height - super::TOOLBAR_ROWS - MIN_STRIP_ROWS)
     }
 
     pub(super) fn layout(&mut self, pane: Rect, top: u16, page_top: u16, expanded: bool) -> u16 {
@@ -103,7 +115,7 @@ impl Pages {
             STRIP_WIDTH,
             inner.bottom().saturating_sub(page_top),
         );
-        let fits = Self::fits(inner) && strip.height >= HEADER_ROWS + MIN_CARD_ROWS;
+        let fits = Self::fits(inner) && strip.height >= MIN_STRIP_ROWS;
         if fits && expanded {
             self.area = strip;
         } else if !self.drawer.open {
