@@ -306,7 +306,7 @@ fn mouse_filter_direction_and_scroll_survive_switching_tabs() {
         "{dialog}"
     );
     press(&mut workspace, KeyCode::Esc);
-    assert_eq!(workspace.focus.get(), Focus::Assistant);
+    assert!(workspace.focus.get() == Focus::Assistant);
 
     mouse(&mut workspace, "Snowmelt", MouseEventKind::ScrollDown);
     render(&workspace, 58, 18);
