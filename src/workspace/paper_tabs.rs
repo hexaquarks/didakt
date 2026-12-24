@@ -3,6 +3,7 @@ use std::{cell::Cell, collections::HashMap};
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
+    buffer::CellWidth,
     layout::{Position, Rect},
     style::Style,
     text::Span,
@@ -335,17 +336,6 @@ const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
 const TAB_PADDING: u16 = 4; // One leading cell and space for the close button.
 
-impl Tab {
-    fn pin_column(&self, rect: Rect) -> Option<u16> {
-        if self.pinned && rect.width >= TAB_PADDING {
-            // The two-cell pin occupies the close button and its trailing space.
-            return Some(rect.right() - CLOSE_OFFSET);
-        }
-
-        None
-    }
-}
-
 fn tab_label(order: &[Tab], index: usize, overflow: bool) -> String {
     let title = &order[index].title;
     let duplicate = order
@@ -455,13 +445,16 @@ impl Workspace {
                     .set_bg(theme::CANVAS);
             }
 
-            if let Some(column) = order[index].pin_column(rect) {
-                frame.buffer_mut().set_string(
-                    column,
-                    rect.y,
-                    PIN,
-                    Style::new().fg(theme::ERROR).bg(fill),
-                );
+            if order[index].pinned {
+                // The two-cell pin occupies the close button and its trailing space.
+                if rect.width >= TAB_PADDING {
+                    frame.buffer_mut().set_string(
+                        rect.right() - CLOSE_OFFSET,
+                        rect.y,
+                        PIN,
+                        Style::new().fg(theme::ERROR).bg(fill),
+                    );
+                }
             } else if drag.is_none()
                 && rect.width >= TAB_PADDING
                 && !self.overlay_open()
@@ -578,18 +571,12 @@ impl Workspace {
 
                 if button == MouseButton::Right {
                     let tab = &self.tabs.order[index];
-                    let mut anchor = point;
-                    if let Some(column) = tab.pin_column(rect) {
-                        // A terminal skips drawing the trailing cell of a wide glyph.
-                        anchor.x = anchor.x.min(column);
-                    }
-
                     self.tabs.menu = Some(Menu {
                         id: tab.id.clone(),
                         pinned: tab.pinned,
                         selected: 0,
                         bounds: Cell::default(),
-                        anchor,
+                        anchor: point,
                     });
                 } else if button == MouseButton::Left {
                     if self.tabs.hovered.get() == Some(index)
@@ -667,7 +654,18 @@ impl Workspace {
         if let Some(menu) = &self.tabs.menu {
             let mut graphics = self.graphics.borrow_mut();
             let active = Some(menu.selected);
-            let bounds = graphics.picker_bounds(frame.area(), menu.anchor, menu.label(), active);
+            let mut bounds =
+                graphics.picker_bounds(frame.area(), menu.anchor, menu.label(), active);
+
+            // Fitting the menu to the screen can land its first cell inside a wide
+            // title or pin. Start on the glyph itself so the terminal draws the menu.
+            if bounds.x > frame.area().left() {
+                let previous = &frame.buffer_mut()[(bounds.x - 1, bounds.y)];
+                if previous.symbol().cell_width() > 1 {
+                    bounds.x -= 1;
+                }
+            }
+
             menu.bounds.set(bounds);
             graphics.draw_picker(frame, bounds, menu.label(), active);
         }

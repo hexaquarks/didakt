@@ -3275,6 +3275,33 @@ fn paper_tabs_open_the_same_unpin_menu_from_both_pin_cells() {
 }
 
 #[test]
+fn paper_tabs_keep_unpin_visible_when_the_screen_edge_moves_it_over_a_wide_title() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let titles = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "日本語"];
+    for (index, title) in titles.into_iter().enumerate() {
+        workspace.open(profile.paper(title, index as u32 + 1));
+        wait_for_page(&mut workspace, PAGE_ONE);
+        tab_shortcut(&mut workspace, 'P');
+    }
+
+    // At this width the text menu would start on the second cell of 本.
+    let screen = Rect::new(0, 0, 73, 27);
+    let last = Rect::new(60, 0, 13, 1);
+    let pin = label_in(&workspace, screen, last, "📌");
+    let origin = label_in(&workspace, screen, last, "本");
+    mouse(
+        &mut workspace,
+        screen,
+        pin,
+        MouseEventKind::Down(MouseButton::Right),
+    );
+    assert_eq!(label_in(&workspace, screen, last, "┌"), origin);
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(label_in(&workspace, screen, last, "本"), origin);
+}
+
+#[test]
 fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
