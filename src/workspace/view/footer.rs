@@ -618,18 +618,18 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         route_controls(workspace, &mut footer);
     }
 
-    if (saved || workspace.on_reading_queue() || project_papers)
-        && workspace.cite_target().is_some()
-    {
-        footer.cite_shortcut();
-    }
-
     if workspace.focus.get() == Focus::Content && workspace.paper_row_note().is_some() {
         let key = KeyCode::Char(crate::workspace::all_notes::NOTE_KEY);
         footer.push(
             theme::shortcuts(&[("n", "Notes")]),
             Some(StatusCommand::Key(key)),
         );
+    }
+
+    if (saved || workspace.on_reading_queue() || project_papers)
+        && workspace.cite_target().is_some()
+    {
+        footer.cite_shortcut();
     }
 
     footer.place(pane, content, min_body_rows);
