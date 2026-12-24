@@ -153,8 +153,31 @@ impl Reader {
         frame
             .buffer_mut()
             .set_style(area, Style::new().bg(theme::HOVER_ROW));
+        let drawer_open = self.pages.borrow().drawer.open;
+        let label = if area.width >= 46 { "Sections" } else { "" };
+        let mut sections = Item::button(KeyCode::Char('t'), "≡", label, true);
+        if drawer_open {
+            for span in &mut sections.line.spans {
+                span.style = theme::selected_control(theme::ACCENT);
+            }
+        }
+        // At very small widths Find needs the whole line for its result count.
+        let width = if !drawer_open && area.width < 20 && self.search.borrow().is_some() {
+            0
+        } else {
+            (sections.line.width() as u16).min(area.width)
+        };
+        let button = Rect { width, ..area };
+        area.x += width;
+        area.width -= width;
+
         if self.search_field.is_some() {
-            self.draw_search(frame, area);
+            if drawer_open {
+                self.draw_item(frame, button, sections, previous_focus);
+                self.draw_search(frame, area);
+            } else {
+                self.draw_search(frame, area.union(button));
+            }
             return;
         }
 
@@ -239,6 +262,10 @@ impl Reader {
         if show_info {
             let rect = Rect::new(controls_end - margin, area.y, info_width, 1);
             self.draw_item(frame, rect, info, previous_focus);
+        }
+
+        if !button.is_empty() {
+            self.draw_item(frame, button, sections, previous_focus);
         }
 
         // Register history last so Enter still starts on the page or Find controls.

@@ -83,6 +83,7 @@ impl Workspace {
             || self.actions.is_some()
             || self.inbox_overlay_open()
             || self.accepts_provider_paste()
+            || self.editing_sections()
             || self.editing_pdf_search()
             || self.discovery_has_focus()
             || self.confirmation.is_some()
@@ -137,6 +138,11 @@ impl Workspace {
 
         if self.inbox_overlay_open() {
             return self.handle_inbox_overlay(Event::Paste(text));
+        }
+
+        if self.editing_sections() {
+            self.paste_sections(&text);
+            return true;
         }
 
         if self.accepts_provider_paste() {
@@ -228,6 +234,9 @@ impl Workspace {
         }
         if self.paper_information.is_some() && !self.is_quit_shortcut(key) {
             self.handle_paper_information(Event::Key(key));
+            return ControlFlow::Continue(());
+        }
+        if self.editing_sections() && self.pages_key(key) {
             return ControlFlow::Continue(());
         }
         if self.handle_selection_key(key) {
@@ -1558,6 +1567,7 @@ impl Workspace {
                     .map(|reader| super::paper_information::Dialog::new(&reader.paper));
             }
             KeyCode::Char('p') => self.toggle_pages(),
+            KeyCode::Char('t') => self.toggle_sections(),
             KeyCode::Char('?') => self.open_shortcut_help(),
             KeyCode::Char('N' | 'n') => {
                 if let Some(reader) = &mut self.reader {

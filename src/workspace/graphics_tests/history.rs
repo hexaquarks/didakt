@@ -384,11 +384,7 @@ fn sections_controls_keep_the_tab_path_to_chat() {
 
     let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
     present(&mut workspace);
-    press(&mut workspace, KeyCode::Tab);
-    let reverse = KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT);
-    let _ = workspace.handle_key(reverse);
-    press(&mut workspace, KeyCode::Right);
-    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Char('t'));
     assert!(wait_for_pdf(&mut workspace).contains("Sections"));
 
     press(&mut workspace, KeyCode::Tab);
@@ -404,19 +400,11 @@ fn sections_jump_to_individual_offsets_and_preserve_the_source_on_reflow() {
     key(&mut workspace, KeyCode::Down);
     let origin = workspace.active_document().unwrap().2;
 
-    for code in [
-        KeyCode::Tab,
-        KeyCode::BackTab,
-        KeyCode::Right,
-        KeyCode::Enter,
-    ] {
-        key(&mut workspace, code);
-    }
+    key(&mut workspace, KeyCode::Char('t'));
     let frame = wait_for_frame(&mut workspace, |frame| frame.contains("Overview"));
     assert!(frame.contains("Sections"));
     assert_eq!(workspace.active_document().unwrap().2, origin);
 
-    key(&mut workspace, KeyCode::Right);
     key(&mut workspace, KeyCode::Right);
     assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
     let first = workspace.active_document().unwrap().2;
@@ -439,13 +427,14 @@ fn sections_without_bookmarks_keep_the_grid_available() {
     let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
     present(&mut workspace);
     let click = MouseEventKind::Down(MouseButton::Left);
-    let list = reader_symbol(&workspace, "☷");
+    let list = reader_symbol(&workspace, "≡");
     mouse(&mut workspace, list, click, KeyModifiers::NONE);
     wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
 
-    let grid = reader_symbol(&workspace, "▦");
-    mouse(&mut workspace, grid, click, KeyModifiers::NONE);
+    let close = reader_symbol(&workspace, "×");
+    mouse(&mut workspace, close, click, KeyModifiers::NONE);
     assert!(wait_for_pdf(&mut workspace).contains("Pages"));
+    key(&mut workspace, KeyCode::Tab);
     assert_eq!(key(&mut workspace, KeyCode::Down), 2);
 }
 
@@ -454,17 +443,11 @@ fn sections_follow_horizontal_destinations_through_history() {
     let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(pdf);
     present(&mut workspace);
-    for code in [
-        KeyCode::Char('+'),
-        KeyCode::Char('+'),
-        KeyCode::Tab,
-        KeyCode::BackTab,
-        KeyCode::Right,
-        KeyCode::Enter,
-    ] {
+    for code in [KeyCode::Char('+'), KeyCode::Char('+'), KeyCode::Char('t')] {
         key(&mut workspace, code);
     }
     wait_for_frame(&mut workspace, |frame| frame.contains("References"));
+    key(&mut workspace, KeyCode::Left);
 
     let current_title = |workspace: &Workspace, title: &str| {
         let frame = render(workspace);
@@ -514,10 +497,12 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
         );
         present(workspace)
     };
-    let list = reader_symbol(&workspace, "☷");
+    let list = reader_symbol(&workspace, "≡");
     click(&mut workspace, list);
     let marker = reader_symbol(&workspace, "›");
     let arrow = Position::new(marker.x + 1, marker.y);
+    assert_eq!(click(&mut workspace, arrow), 1);
+    assert!(!render(&workspace).contains("Findings"));
     assert_eq!(click(&mut workspace, arrow), 1);
     let title_point = |workspace: &Workspace, title: &str| {
         let frame = render(workspace);
@@ -538,8 +523,8 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
     let broken = title_point(&workspace, "Broken");
     assert_eq!(click(&mut workspace, broken), 1);
-    let grid = reader_symbol(&workspace, "▦");
-    click(&mut workspace, grid);
+    let close = reader_symbol(&workspace, "×");
+    click(&mut workspace, close);
     // Parking retires the terminal image IDs. Compare the source and both axes.
     assert_eq!(workspace.active_document().unwrap().2, source.position);
     assert!(workspace.graphics.borrow().at_anchor(source));
@@ -557,8 +542,9 @@ fn replacing_a_document_drops_its_pending_sections() {
     let document = replacement.active_document().unwrap().1.clone();
 
     let click = MouseEventKind::Down(MouseButton::Left);
-    let list = reader_symbol(&workspace, "☷");
+    let list = reader_symbol(&workspace, "≡");
     mouse(&mut workspace, list, click, KeyModifiers::NONE);
+    thread::sleep(Duration::from_millis(180));
     assert!(render(&workspace).contains("Loading…"));
     let reader = workspace.reader.as_mut().unwrap();
     reader.finish_open(Ok(document), ReadingPosition::default());
@@ -567,4 +553,40 @@ fn replacing_a_document_drops_its_pending_sections() {
     mouse(&mut workspace, list, click, KeyModifiers::NONE);
     let frame = wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
     assert!(!frame.contains("Overview"));
+}
+
+#[test]
+fn sections_cover_pages_below_a_fixed_toolbar_and_filter_nested_titles() {
+    let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    present(&mut workspace);
+    let toggle = KeyCode::Char('t');
+    let button = toolbar_control(&workspace, toggle).unwrap();
+    let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+    click_toolbar(&mut workspace, toggle);
+    let frame = wait_for_frame(&mut workspace, |frame| frame.contains("Findings"));
+    assert!(!frame.contains("Pages"));
+    assert_eq!(toolbar_control(&workspace, toggle), Some(button));
+    assert_eq!(reader_symbol(&workspace, "×").y, button.y + 1);
+    assert!(workspace.graphics.borrow().at_anchor(origin));
+
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('q'));
+    assert!(render(&workspace).contains("No matching sections"));
+    press(&mut workspace, KeyCode::Backspace);
+    assert!(workspace.accepts_paste());
+    workspace.handle_paste("FiNd".to_owned());
+    let filtered = render(&workspace);
+    assert!(filtered.contains("Findings"));
+    assert!(!filtered.contains("Overview"));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+    assert!(render(&workspace).contains("FiNd"));
+
+    key(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace).contains("Pages"));
+    key(&mut workspace, KeyCode::Char('p'));
+    key(&mut workspace, toggle);
+    assert!(render(&workspace).contains("Findings"));
+    click_toolbar(&mut workspace, toggle);
+    assert!(!wait_for_pdf(&mut workspace).contains("Pages"));
 }

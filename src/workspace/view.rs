@@ -346,6 +346,9 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
             .draw_command_suggestions(frame, pane_content(chat));
     }
 
+    if workspace.browse.is_none() && !layout.paper.is_empty() {
+        workspace.draw_sections(frame);
+    }
     workspace.draw_tab_menu(frame);
     overlays::draw(frame, workspace, &layout);
     workspace.graphics.borrow_mut().finish_backdrop(frame);
@@ -470,26 +473,17 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
     } else if let Some(reader) = &workspace.reader {
         workspace.dashboard.hide();
         let full = pane_content(area);
-        if reader.document().is_some() {
-            reader
-                .pages
-                .borrow_mut()
-                .layout(full, workspace.pane_sizes.pages_visible);
-        } else {
-            reader.pages.replace(Default::default());
-        }
-
-        let pdf = workspace.pdf_content(full);
         let reader_area = Rect {
             height: inner.height,
-            ..pdf
+            ..full
         };
         let presentation = ReaderPresentation {
-            pages_visible: pdf.x != full.x,
+            pages_visible: workspace.pane_sizes.pages_visible,
+            pane: area,
             focused: focused && !workspace.overlay_open(),
             stacked_above_chat: !layout.chat.is_empty() && area.bottom() == layout.chat.y,
         };
-        let page_top = reader.draw(
+        reader.draw(
             frame,
             reader_area,
             presentation,
@@ -497,7 +491,7 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             &mut workspace.graphics.borrow_mut(),
             &workspace.pdf_loading,
         );
-        workspace.draw_pages(frame, reader, page_top);
+        workspace.draw_pages(frame, reader);
         if allow_hover {
             reader.hover_actions(frame, &hover);
         }

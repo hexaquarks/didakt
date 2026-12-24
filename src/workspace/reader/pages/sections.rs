@@ -71,9 +71,9 @@ impl Sections {
         frame: &mut Frame,
         list: Rect,
         document: &PdfDocument,
-        position: ReadingPosition,
-        left: f64,
+        anchor: (ReadingPosition, f64),
         focused: bool,
+        query: &str,
     ) {
         if matches!(self, Self::Idle) {
             *self = match outline::load(document) {
@@ -84,9 +84,13 @@ impl Sections {
 
         let message = match self {
             Self::Ready(tree) if !tree.entries.is_empty() => {
-                tree.follow(position, left);
-                tree.draw(frame, list, focused);
-                return;
+                tree.follow(anchor.0, anchor.1);
+                tree.filter(query);
+                if !tree.visible.is_empty() {
+                    tree.draw(frame, list, focused);
+                    return;
+                }
+                "No matching sections"
             }
             Self::Ready(_) => "No sections",
             Self::Failed => "Load failed",
@@ -101,6 +105,7 @@ pub(super) struct Tree {
     last_child: Vec<Option<usize>>,
     expanded: Vec<bool>,
     visible: Vec<usize>,
+    filter: String,
     selected: usize,
     current: Option<usize>,
     last_position: Option<(ReadingPosition, f64)>,
@@ -123,8 +128,9 @@ impl Tree {
 
         let mut tree = Self {
             entries,
+            expanded: last_child.iter().map(Option::is_some).collect(),
             last_child,
-            expanded: vec![false; count],
+            filter: String::new(),
             visible: Vec::new(),
             selected: 0,
             current: None,
@@ -139,9 +145,33 @@ impl Tree {
         tree
     }
 
+    pub(super) fn filter(&mut self, query: &str) {
+        if self.filter == query {
+            return;
+        }
+        query.clone_into(&mut self.filter);
+        self.hits.clear();
+        self.scroll = ListScroll::default();
+        self.update_visible();
+        self.selected = self
+            .visible_current()
+            .or_else(|| self.visible.first().copied())
+            .unwrap_or_default();
+    }
+
     fn update_visible(&mut self) {
         self.visible.clear();
         self.list_size = None;
+        if !self.filter.is_empty() {
+            let needle = self.filter.to_lowercase();
+            for (index, entry) in self.entries.iter().enumerate() {
+                if entry.title.to_lowercase().contains(&needle) {
+                    self.visible.push(index);
+                }
+            }
+            return;
+        }
+
         let mut shown = vec![false; self.entries.len()];
         for (index, entry) in self.entries.iter().enumerate() {
             if entry
@@ -188,6 +218,13 @@ impl Tree {
             return;
         }
         self.current = current;
+        if !self.filter.is_empty() {
+            if let Some(index) = self.visible_current() {
+                self.selected = index;
+                self.scroll.reveal_selection();
+            }
+            return;
+        }
         self.selected = current.unwrap_or_default();
         let mut parent = self.entries[self.selected].parent;
         while let Some(index) = parent {
@@ -206,7 +243,7 @@ impl Tree {
     }
 
     fn toggle(&mut self) {
-        if self.last_child[self.selected].is_some() {
+        if self.filter.is_empty() && self.last_child[self.selected].is_some() {
             self.expanded[self.selected] = !self.expanded[self.selected];
             self.update_visible();
         }
@@ -218,14 +255,14 @@ impl Tree {
         match code {
             KeyCode::Down | KeyCode::Char('j') => self.selected = *self.visible.get(row + 1)?,
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.visible[row.saturating_sub(1)],
-            KeyCode::Right | KeyCode::Char('l') => {
+            KeyCode::Right | KeyCode::Char('l') if self.filter.is_empty() => {
                 if self.expanded[self.selected] {
                     self.selected += 1;
                 } else {
                     self.toggle();
                 }
             }
-            KeyCode::Left | KeyCode::Char('h') => {
+            KeyCode::Left | KeyCode::Char('h') if self.filter.is_empty() => {
                 if self.expanded[self.selected] {
                     self.toggle();
                 } else if let Some(parent) = entry.parent {
@@ -243,7 +280,7 @@ impl Tree {
     pub(super) fn click(&mut self, point: Position) -> Option<Destination> {
         let &(_, index, arrow) = self.hits.iter().find(|(area, _, _)| area.contains(point))?;
         self.selected = index;
-        if arrow.contains(point) && self.last_child[index].is_some() {
+        if self.filter.is_empty() && arrow.contains(point) && self.last_child[index].is_some() {
             self.toggle();
             return None;
         }
@@ -341,7 +378,8 @@ impl Tree {
                 let guides = self.guides(index, available, first);
                 let x = area.x + 1 + Line::raw(guides.as_str()).width() as u16;
                 let disclosure = Rect::new(x, area.y, 2, 1);
-                let arrow = if !first || self.last_child[index].is_none() {
+                let arrow = if !first || !self.filter.is_empty() || self.last_child[index].is_none()
+                {
                     " "
                 } else if self.expanded[index] {
                     "▾"
@@ -399,8 +437,6 @@ mod tests {
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 12)).unwrap();
         let draw = |frame: &mut Frame, tree: &mut Tree| tree.draw(frame, frame.area(), true);
-        terminal.draw(|frame| draw(frame, &mut tree)).unwrap();
-        assert!(tree.click(Position::new(2, 0)).is_none());
         terminal.draw(|frame| draw(frame, &mut tree)).unwrap();
 
         let screen = terminal.backend().to_string();

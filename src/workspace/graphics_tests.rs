@@ -866,6 +866,7 @@ fn pdf_toolbar_keyboard_activation_and_search_return_to_the_document() {
     press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::BackTab);
+    press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::Enter);
     assert!(workspace.accepts_paste());
 
@@ -898,6 +899,7 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
                     frame,
                     frame.area(),
                     super::reader::ReaderPresentation {
+                        pane: frame.area(),
                         focused: true,
                         pages_visible: true,
                         stacked_above_chat: false,
@@ -916,7 +918,8 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
             .unwrap();
         let row = info.y;
         let margin = crate::theme::PANEL_PADDING;
-        let first_icon = margin + 1;
+        assert_eq!(rendered.buffer[(1, row)].symbol(), "≡");
+        let first_icon = " ≡ Sections".chars().count() as u16 + margin + 1;
         assert_eq!(rendered.buffer[(first_icon, row)].symbol(), "󱞳");
         assert_eq!(rendered.buffer[(first_icon + 3, row)].symbol(), "󱞷");
         assert_eq!(rendered.buffer[(first_icon + 7, row)].symbol(), "←");
@@ -1009,7 +1012,7 @@ fn pages_click_moves_the_backdrop_and_leaves_the_heading_plain() {
     let inner = super::view::pane_content(layout.paper);
     let pdf = workspace.pdf_content(inner);
     let center = (inner.x + pdf.x - 2) / 2;
-    let heading = Position::new(center, inner.y);
+    let heading = Position::new(center, reader_symbol(&workspace, "×").y);
     let buffer = terminal.backend().buffer();
     assert_eq!(buffer[heading].symbol(), "g");
     let title_style = buffer[heading].style();
@@ -2055,6 +2058,7 @@ fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
                     frame,
                     frame.area(),
                     super::reader::ReaderPresentation {
+                        pane: frame.area(),
                         focused: true,
                         pages_visible: true,
                         stacked_above_chat: false,
@@ -2119,6 +2123,7 @@ fn paper_information_uses_current_reader_and_restores_position_pixels_and_focus(
     );
 
     press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Left);
     press(&mut workspace, KeyCode::Left);
     press(&mut workspace, KeyCode::Enter);
     let first = render(&workspace);
@@ -2214,6 +2219,7 @@ fn paper_information_handles_sparse_records_and_reflows_unicode_after_resize() {
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
         if workspace.paper_information.is_none() {
             press(&mut workspace, KeyCode::Enter);
+            press(&mut workspace, KeyCode::Left);
             press(&mut workspace, KeyCode::Left);
             press(&mut workspace, KeyCode::Enter);
         }
