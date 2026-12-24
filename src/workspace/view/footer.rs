@@ -1043,7 +1043,20 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     }
     // At minimum height the borderless editor needs the entire pane.
     if side.height > MIN_SIDE_ROWS {
-        if workspace.notes.visible {
+        if workspace.showing_citations() {
+            if workspace.citations.selected().is_some() {
+                side_keys.shortcut(
+                    StatusCommand::Key(KeyCode::Char(crate::workspace::cite::KEY)),
+                    crate::workspace::cite::HINT,
+                    "Cite",
+                );
+                side_keys.shortcut(StatusCommand::Actions, "a", "Actions");
+                side_keys.shortcut(StatusCommand::Key(KeyCode::Char('n')), "n", "Notes");
+            }
+            if pdf.is_empty() {
+                side_keys.shortcut(StatusCommand::FocusPdf, "Esc", "PDF");
+            }
+        } else if workspace.notes.visible {
             side_controls(workspace, &mut side_keys, pdf.is_empty());
         } else {
             chat_controls(workspace, &mut side_keys, pdf.is_empty());

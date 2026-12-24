@@ -50,6 +50,7 @@ pub(super) struct Parked {
     viewport: Option<PdfViewport>,
     saved_position: ReadingPosition,
     notes: Notes,
+    citations: super::reader_citations::Panel,
     reset_input_mode: bool,
     origin: Option<ReaderOrigin>,
     destination: Destination,
@@ -150,6 +151,7 @@ impl Workspace {
     pub(super) fn park_reader_with_panes(&mut self, panes: PaneOrigin) -> Option<PaperId> {
         self.dismiss_tab_menu();
         let mut reader = self.reader.take()?;
+        self.cancel_reader_citations();
         reader.leave_pages();
         let id = reader.paper.id.clone();
         let notes = self.notes.suspend();
@@ -160,6 +162,7 @@ impl Workspace {
             viewport: self.graphics.get_mut().take_viewport(),
             saved_position: self.dashboard.position(&id),
             notes,
+            citations: std::mem::take(&mut self.citations),
             reset_input_mode: false,
             origin: self.reader_origin.take(),
             destination: panes.destination,
@@ -199,6 +202,7 @@ impl Workspace {
         self.reader = Some(tab.reader);
         self.reader_origin = tab.origin;
         self.notes = tab.notes;
+        self.citations = tab.citations;
         if tab.reset_input_mode {
             self.notes.reset_input_mode();
         }
@@ -254,6 +258,14 @@ impl Workspace {
             .order
             .iter()
             .position(|tab| tab.id == reader.paper.id)
+    }
+
+    pub(super) fn activate_edition(&mut self, id: &PaperId) -> bool {
+        let Some(index) = self.tabs.order.iter().position(|tab| &tab.id == id) else {
+            return false;
+        };
+        self.switch_tab(index);
+        true
     }
 
     fn switch_tab(&mut self, index: usize) {

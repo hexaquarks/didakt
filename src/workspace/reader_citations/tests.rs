@@ -1,0 +1,260 @@
+use std::{fs, thread, time::Instant};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
+
+use super::*;
+use crate::{
+    page_graphics::PageGraphics,
+    paper::PaperId,
+    paper_files,
+    workspace::{Focus, cite},
+};
+
+const PDF: &[u8] = include_bytes!("../../../tests/fixtures/raster-retention.pdf");
+
+fn paper(work: &str, title: &str, pdf: bool) -> Paper {
+    let id = if pdf {
+        PaperId::openalex(work, blake3::hash(PDF).to_hex().as_str()).unwrap()
+    } else {
+        PaperId::record(work).unwrap()
+    };
+    Paper {
+        id,
+        title: title.into(),
+        authors: vec!["Arun Singh".into()],
+        summary: String::new(),
+        categories: vec![],
+        pdf_url: String::new(),
+        published_at: None,
+        publication: None,
+    }
+}
+
+fn page() -> CitationPage {
+    CitationPage {
+        provider: Provider::OpenAlex,
+        rows: vec![
+            CitationRow {
+                paper: paper("W22", "A field atlas of wetland soils", false),
+                availability: CitationAvailability::External,
+            },
+            CitationRow {
+                paper: paper("W33", "Snowmelt timing", true),
+                availability: CitationAvailability::Readable,
+            },
+        ],
+        total: Some(18),
+        next: Some(2),
+        cached_age: None,
+    }
+}
+
+fn fixture() -> (tempfile::TempDir, Workspace) {
+    let profile = tempfile::tempdir().unwrap();
+    let pdf_dir = profile.path().join("pdf");
+    fs::create_dir_all(&pdf_dir).unwrap();
+    let source = paper("W11", "Mapping alpine wetlands", true);
+    for id in [&source.id, &page().rows[1].paper.id] {
+        let stem = paper_files::file_stem(id).unwrap();
+        fs::write(pdf_dir.join(format!("{stem}.pdf")), PDF).unwrap();
+    }
+
+    let mut workspace = Workspace::with_profile(profile.path().join("library"), pdf_dir).unwrap();
+    *workspace.graphics.get_mut() = PageGraphics::for_test();
+    workspace.open(source);
+    wait_for_reader(&mut workspace);
+    (profile, workspace)
+}
+
+fn wait_for_reader(workspace: &mut Workspace) {
+    let start = Instant::now();
+    while workspace.active_document().is_none() {
+        workspace.poll();
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{}",
+            render(workspace, 120, 28)
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn render(workspace: &Workspace, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    terminal.backend().to_string()
+}
+
+fn press(workspace: &mut Workspace, code: KeyCode) {
+    let _ = workspace.handle_key(code.into());
+}
+
+fn prefix(workspace: &mut Workspace, command: char) {
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    press(workspace, KeyCode::Char(command));
+}
+
+fn seed(workspace: &mut Workspace) {
+    prefix(workspace, '3');
+    assert!(workspace.showing_citations());
+    let panel = &mut workspace.citations;
+    panel.sources = Some(workspace.editor_settings.sources);
+    panel.current_mut().state = State::Pending(3);
+    assert!(panel.complete(CitationCompletion {
+        generation: 3,
+        result: Ok(page())
+    }));
+}
+
+#[test]
+fn cite_external_then_return_from_a_readable_tab_with_page_and_draft() {
+    let (_profile, mut workspace) = fixture();
+    workspace
+        .reader
+        .as_mut()
+        .unwrap()
+        .jump_to_page(7, workspace.graphics.get_mut());
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("unsent draft".into()));
+    seed(&mut workspace);
+    let wide = render(&workspace, 138, 30);
+    assert!(wide.contains("Snowmelt timing"), "{wide}");
+    assert!(!wide.contains("A field atlas"));
+
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    let compact = render(&workspace, 58, 18);
+    assert!(compact.contains("External"), "{compact}");
+    assert!(!workspace.handle_paste("stray text".into()));
+    press(&mut workspace, KeyCode::Char(cite::KEY));
+    let dialog = render(&workspace, 120, 28);
+    assert!(
+        workspace.cite.is_some() && dialog.contains("A field atlas"),
+        "{dialog}"
+    );
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_reader(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
+
+    prefix(&mut workspace, '[');
+    let (source, _, position) = workspace.active_document().unwrap();
+    assert_eq!(source.id.work_id(), "W11");
+    assert_eq!(position.page, 7);
+    assert!(workspace.showing_citations() && workspace.focus.get() == Focus::Assistant);
+    assert!(!workspace.citations.only());
+    assert_eq!(workspace.citations.selected().unwrap().id.work_id(), "W33");
+    prefix(&mut workspace, '1');
+    let chat = render(&workspace, 138, 30);
+    assert!(
+        chat.contains("unsent draft") && !chat.contains("stray text"),
+        "{chat}"
+    );
+}
+
+#[test]
+fn a_partial_page_never_claims_no_pdfs_and_can_continue_after_an_offline_error() {
+    let mut panel = Panel::default();
+    let mut first = page();
+    first.rows.truncate(1);
+    panel.references.append(first, true);
+    assert!(panel.selected().is_none());
+    assert_eq!(panel.current().tail_action(), Some("Load more"));
+    assert!(
+        !panel
+            .current()
+            .summary(Provider::OpenAlex, 80)
+            .contains("0 readable")
+    );
+
+    panel.references.state = State::Pending(12);
+    let stale = CitationCompletion {
+        generation: 11,
+        result: Ok(page()),
+    };
+    assert!(!panel.complete(stale));
+    assert!(matches!(panel.references.state, State::Pending(12)));
+
+    let offline = DiscoveryError::Unavailable("Timed out".into());
+    assert!(panel.complete(CitationCompletion {
+        generation: 12,
+        result: Err(offline)
+    }));
+    assert_eq!(panel.current().next, Some(2));
+    assert_eq!(panel.current().tail_action(), Some("Retry"));
+
+    let mut next = page();
+    next.next = None;
+    next.cached_age = Some(Duration::from_secs(120));
+    panel.references.state = State::Pending(13);
+    assert!(panel.complete(CitationCompletion {
+        generation: 13,
+        result: Ok(next)
+    }));
+    assert_eq!(panel.references.rows.len(), 2);
+    assert_eq!(panel.selected().unwrap().id.work_id(), "W33");
+    assert_eq!(panel.references.tail_action(), None);
+    assert_eq!(panel.references.cached_age, Some(Duration::from_secs(120)));
+}
+
+#[test]
+fn reader_actions_target_the_external_record_and_note_escape_restores_the_reader() {
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.paper_information.is_some());
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Char('a'));
+    let menu = render(&workspace, 120, 28);
+    for label in [
+        "Bookmark",
+        "Paper notes",
+        "Open externally",
+        "Paper details",
+    ] {
+        assert!(menu.contains(label), "{menu}");
+    }
+    assert!(
+        !menu.contains("Add to queue") && !menu.contains("Bookmark & queue"),
+        "{menu}"
+    );
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Char('n'));
+    assert!(workspace.reader.is_none());
+    assert!(render(&workspace, 120, 28).contains("A field atlas"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
+    assert_eq!(workspace.citations.selected().unwrap().id.work_id(), "W22");
+}
+
+#[test]
+fn settings_are_initial_only_and_disabled_indexes_never_launch() {
+    let (_profile, mut workspace) = fixture();
+    workspace.editor_settings.sources = Sources::EuropePmc;
+    workspace.editor_settings.include_without_pdf = true;
+    prefix(&mut workspace, '3');
+    workspace.poll();
+    assert!(matches!(
+        workspace.citations.current().state,
+        State::Unsupported(_)
+    ));
+    assert!(!workspace.citations.only());
+
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Right);
+    workspace.poll();
+    assert!(workspace.citations.only());
+    assert!(workspace.citations.incoming);
+    assert!(matches!(
+        workspace.citations.current().state,
+        State::Unsupported(_)
+    ));
+    press(&mut workspace, KeyCode::Left);
+    assert!(workspace.citations.only());
+    assert!(!workspace.citations.incoming);
+}

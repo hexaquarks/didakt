@@ -6,83 +6,62 @@ use ratatui::{
 
 use crate::theme;
 
-const SEGMENT_PADDING: &str = " ";
 const SEPARATOR: &str = " | ";
-const CHAT_WIDTH: u16 = segment_width(PaperSideMode::Chat);
-const NOTES_OFFSET: u16 = CHAT_WIDTH + SEPARATOR.len() as u16;
-pub(super) const SEGMENTS_WIDTH: u16 = NOTES_OFFSET + segment_width(PaperSideMode::Notes);
+const MODES: [PaperSideMode; 3] = [
+    PaperSideMode::Chat,
+    PaperSideMode::Notes,
+    PaperSideMode::Citations,
+];
+pub(super) const SEGMENTS_WIDTH: u16 = " AI Chat  |  Notes  |  Citations ".len() as u16;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PaperSideMode {
     Chat,
     Notes,
+    Citations,
 }
 
 impl PaperSideMode {
-    const fn label(self) -> &'static str {
+    fn label(self, compact: bool) -> &'static str {
         match self {
-            Self::Chat => "AI Chat",
-            Self::Notes => "Notes",
+            Self::Chat if compact => "Chat",
+            Self::Chat => " AI Chat ",
+            Self::Notes if compact => "Notes",
+            Self::Notes => " Notes ",
+            Self::Citations if compact => "Citations",
+            Self::Citations => " Citations ",
         }
     }
-
-    pub(super) fn opposite(self) -> Self {
-        match self {
-            Self::Chat => Self::Notes,
-            Self::Notes => Self::Chat,
-        }
-    }
-
-    fn segment(self, active: Self) -> Span<'static> {
-        let style = theme::active_tab(self == active);
-        Span::styled(
-            format!("{SEGMENT_PADDING}{}{SEGMENT_PADDING}", self.label()),
-            style,
-        )
-    }
-}
-
-const fn segment_width(mode: PaperSideMode) -> u16 {
-    (mode.label().len() + 2 * SEGMENT_PADDING.len()) as u16
 }
 
 pub(super) fn mode_at(area: Rect, point: Position) -> Option<PaperSideMode> {
-    if !area.contains(point) {
-        return None;
-    }
-
     segments(area)
         .into_iter()
         .find(|(_, bounds)| bounds.contains(point))
         .map(|(mode, _)| mode)
 }
 
-pub(super) fn segments(area: Rect) -> [(PaperSideMode, Rect); 2] {
-    let chat = Rect::new(area.x, area.y, CHAT_WIDTH, area.height);
-    let notes = Rect::new(
-        area.x.saturating_add(NOTES_OFFSET),
-        area.y,
-        segment_width(PaperSideMode::Notes),
-        area.height,
-    );
-
-    [
-        (PaperSideMode::Chat, chat.intersection(area)),
-        (PaperSideMode::Notes, notes.intersection(area)),
-    ]
+pub(super) fn segments(area: Rect) -> [(PaperSideMode, Rect); 3] {
+    let compact = area.width < SEGMENTS_WIDTH;
+    let mut x = area.x;
+    MODES.map(|mode| {
+        let width = mode.label(compact).len() as u16;
+        let bounds = Rect::new(x, area.y, width, area.height);
+        x = bounds.right().saturating_add(SEPARATOR.len() as u16);
+        (mode, bounds.intersection(area))
+    })
 }
 
 pub(super) fn draw_heading(frame: &mut Frame, area: Rect, active: PaperSideMode) {
-    if area.is_empty() {
-        return;
+    let mut heading = Line::default();
+    for mode in MODES {
+        if mode != PaperSideMode::Chat {
+            heading.push_span(Span::styled(SEPARATOR, theme::muted()));
+        }
+
+        let label = mode.label(area.width < SEGMENTS_WIDTH);
+        heading.push_span(Span::styled(label, theme::active_tab(mode == active)));
     }
-
-    let heading = Line::from(vec![
-        PaperSideMode::Chat.segment(active),
-        Span::styled(SEPARATOR, theme::muted()),
-        PaperSideMode::Notes.segment(active),
-    ]);
-
     frame.render_widget(heading, area);
 }
 
@@ -90,8 +69,14 @@ impl super::Workspace {
     pub(super) fn paper_side_mode(&self) -> PaperSideMode {
         if self.notes.visible {
             PaperSideMode::Notes
+        } else if self.citations.visible {
+            PaperSideMode::Citations
         } else {
             PaperSideMode::Chat
         }
+    }
+
+    pub(super) fn showing_citations(&self) -> bool {
+        self.paper_side_mode() == PaperSideMode::Citations
     }
 }
