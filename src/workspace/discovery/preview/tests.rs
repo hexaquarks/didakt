@@ -209,7 +209,7 @@ fn missing_pdf_dialog_keeps_the_inline_icon_uploaded_across_redraws() {
 
     let inline = Rect::new(0, 0, 27, 8);
     let dialog = Rect::new(28, 0, 64, 8);
-    for expected_uploads in [2, 0] {
+    for first_frame in [true, false] {
         preview.begin_frame();
         terminal
             .draw(|frame| {
@@ -221,11 +221,21 @@ fn missing_pdf_dialog_keeps_the_inline_icon_uploaded_across_redraws() {
             .unwrap();
         preview.end_frame();
 
-        assert_eq!(preview.uploads.len(), expected_uploads);
+        // The dialog uploads inline. Only the dimmed image travels separately.
+        let inline_uploads = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .filter(|cell| cell.symbol().starts_with('\x1b'))
+            .count();
+        assert_eq!(inline_uploads, usize::from(first_frame));
+        assert_eq!(preview.uploads.len(), usize::from(first_frame));
         assert!(preview.retired.is_empty());
+
         let mut output = Vec::new();
         preview.flush_retired(&mut output).unwrap();
-        assert_eq!(output.is_empty(), expected_uploads == 0);
+        assert_eq!(!output.is_empty(), first_frame);
     }
 }
 
