@@ -313,6 +313,25 @@ fn append_from_notebook_source(fixture: &Fixture) -> Workspace {
 }
 
 #[test]
+fn notebook_excerpt_quit_waits_for_append_to_finish() {
+    let fixture = Fixture::new();
+    let mut workspace = fixture.workspace();
+    workspace.open(fixture.a.clone());
+    wait_for_page(&mut workspace, 2);
+    start_notebook_excerpt(&mut workspace);
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "To Agent evaluations");
+    click(&mut workspace, "Append");
+
+    assert!(!quit(&mut workspace));
+    assert!(!draw(&workspace, WIDE).contains("Quit Didakt?"));
+
+    let saved = wait_for_text(&mut workspace, "Open notebook");
+    assert!(!saved.contains("Quit Didakt?"));
+    assert!(quit(&mut workspace));
+}
+
+#[test]
 fn notebook_capture_rechecks_a_project_archived_while_preview_is_open() {
     let fixture = Fixture::new();
     let mut workspace = fixture.workspace();
@@ -327,9 +346,17 @@ fn notebook_capture_rechecks_a_project_archived_while_preview_is_open() {
         .apply_project(ProjectCommand::Archive(fixture.project))
         .unwrap();
     click(&mut workspace, "Append");
+    assert!(!quit(&mut workspace));
+    assert!(!draw(&workspace, WIDE).contains("Quit Didakt?"));
+
     let failed = wait_for_text(&mut workspace, "This project is no longer available");
     assert!(failed.contains("Notes on a replication."));
     assert!(!fixture.notebook_path().exists());
+
+    assert!(!quit(&mut workspace));
+    wait_for_text(&mut workspace, "notebook excerpt");
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Notes on a replication.");
     key(&mut workspace, KeyCode::Esc);
     wait_for_page(&mut workspace, 2);
 }
