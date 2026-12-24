@@ -303,10 +303,6 @@ pub(crate) struct Thumbnail {
 }
 
 impl Thumbnail {
-    pub(crate) fn centers_in(&self, width: u16) -> bool {
-        self.size.width % 2 == width % 2
-    }
-
     pub(crate) fn fits(&self, bounds: Size) -> bool {
         self.size.width <= bounds.width && self.size.height <= bounds.height
     }
@@ -391,7 +387,6 @@ mod tests {
 
         let saved = renderer.missing_pdf_icon(3, 12).unwrap();
         assert_eq!(saved.size, Size::new(8, 3));
-        assert!(!saved.centers_in(11));
 
         let narrow = renderer.missing_pdf_icon(3, 11).unwrap();
         assert_eq!(narrow.size, Size::new(7, 3));

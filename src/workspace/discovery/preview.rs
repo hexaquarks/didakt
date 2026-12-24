@@ -91,7 +91,7 @@ pub(in crate::workspace) enum Status {
 pub(in crate::workspace) struct Preview {
     pdfs: Option<PdfCache>,
     renderer: ThumbnailRenderer,
-    missing_pdf: Option<Thumbnail>,
+    missing_pdf: [Option<Thumbnail>; 2],
     selected: Option<Selection>,
     requests: Vec<Request>,
     position: Option<Position>,
@@ -111,7 +111,7 @@ impl Default for Preview {
         Self {
             pdfs: None,
             renderer: ThumbnailRenderer::default(),
-            missing_pdf: None,
+            missing_pdf: [None, None],
             selected: None,
             requests: Vec::new(),
             position: None,
@@ -137,7 +137,7 @@ impl Preview {
     }
 
     pub(in crate::workspace) fn set_renderer(&mut self, renderer: ThumbnailRenderer) {
-        self.missing_pdf = None;
+        self.missing_pdf = [None, None];
         self.renderer = renderer;
     }
 
@@ -154,24 +154,15 @@ impl Preview {
         dimmed: bool,
     ) -> Status {
         if !paper.id.has_pdf() {
-            if let Some(icon) = self
-                .missing_pdf
-                .take_if(|icon| !icon.centers_in(bounds.width))
-            {
-                self.retired.extend(icon.uploaded_ids());
-            }
-
-            if self.missing_pdf.is_none() {
-                self.missing_pdf = self
+            // The dialog and its backdrop may need different padding in the same frame.
+            let slot = &mut self.missing_pdf[usize::from(bounds.width % 2)];
+            if slot.is_none() {
+                *slot = self
                     .renderer
                     .missing_pdf_icon(PREVIEW_ICON_ROWS, bounds.width);
             }
 
-            let Some(icon) = self
-                .missing_pdf
-                .as_mut()
-                .filter(|icon| icon.fits(bounds.as_size()))
-            else {
+            let Some(icon) = slot.as_mut().filter(|icon| icon.fits(bounds.as_size())) else {
                 return Status::Unavailable;
             };
 
@@ -510,7 +501,7 @@ impl Preview {
         }
         self.jobs.clear();
 
-        if let Some(icon) = self.missing_pdf.take() {
+        for icon in self.missing_pdf.iter_mut().filter_map(Option::take) {
             self.retired.extend(icon.uploaded_ids());
         }
 

@@ -198,6 +198,38 @@ fn render_fixture(bounds: Size) -> Vec<Thumbnail> {
 }
 
 #[test]
+fn missing_pdf_dialog_keeps_the_inline_icon_uploaded_across_redraws() {
+    let mut record = paper(0);
+    record.id = PaperId::record("W42").unwrap();
+    record.pdf_url.clear();
+
+    let mut terminal = Terminal::new(TestBackend::new(92, 8)).unwrap();
+    let mut preview = Preview::default();
+    preview.set_renderer(crate::page_graphics::PageGraphics::for_test().thumbnail_renderer());
+
+    let inline = Rect::new(0, 0, 27, 8);
+    let dialog = Rect::new(28, 0, 64, 8);
+    for expected_uploads in [2, 0] {
+        preview.begin_frame();
+        terminal
+            .draw(|frame| {
+                for (bounds, dimmed) in [(inline, true), (dialog, false)] {
+                    let status = preview.draw(frame, bounds, &record, dimmed);
+                    assert!(matches!(status, Status::Ready));
+                }
+            })
+            .unwrap();
+        preview.end_frame();
+
+        assert_eq!(preview.uploads.len(), expected_uploads);
+        assert!(preview.retired.is_empty());
+        let mut output = Vec::new();
+        preview.flush_retired(&mut output).unwrap();
+        assert_eq!(output.is_empty(), expected_uploads == 0);
+    }
+}
+
+#[test]
 fn records_center_no_pdf_in_browse_and_inbox_without_graphics() {
     let mut record = paper(0);
     record.id = PaperId::record("W42").unwrap();
