@@ -559,7 +559,10 @@ fn queue_retry_after_failed_note_membership_checkpoints_chat() {
     save_paper_note(&mut workspace);
     wait_for_screen(&mut workspace, "Note saved locally");
     let storage = profile.storage();
-    assert_eq!(storage.load(&paper.id).unwrap(), [original.clone()]);
+    assert_eq!(
+        storage.load(&paper.id).unwrap(),
+        std::slice::from_ref(&original)
+    );
 
     fs::remove_dir(&lock).unwrap();
     let queue_lock = fs::File::create(&lock).unwrap();
@@ -609,7 +612,10 @@ fn answer_after_removal(
     ask(&mut workspace, &local.question);
     answer(&requests, "New observation.", 1);
     wait_for_screen(&mut workspace, "New observation.");
-    assert_eq!(storage.load(&paper.id).unwrap(), [original.clone()]);
+    assert_eq!(
+        storage.load(&paper.id).unwrap(),
+        std::slice::from_ref(&original)
+    );
 
     (workspace, original, local)
 }
