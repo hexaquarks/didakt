@@ -428,6 +428,52 @@ fn sections_without_bookmarks_keep_the_grid_available() {
 }
 
 #[test]
+fn sections_follow_horizontal_destinations_through_history() {
+    let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    present(&mut workspace);
+    for code in [
+        KeyCode::Char('+'),
+        KeyCode::Char('+'),
+        KeyCode::Tab,
+        KeyCode::Tab,
+        KeyCode::Right,
+        KeyCode::Enter,
+    ] {
+        key(&mut workspace, code);
+    }
+    wait_for_frame(&mut workspace, |frame| frame.contains("References"));
+
+    let current_title = |workspace: &Workspace, title: &str| {
+        let frame = render(workspace);
+        assert!(
+            frame
+                .lines()
+                .any(|line| line.contains("›") && line.contains(title)),
+            "{frame}"
+        );
+    };
+    key(&mut workspace, KeyCode::Down);
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 3);
+    current_title(&workspace, "References");
+    let left = workspace.graphics.borrow().displayed_anchor().unwrap();
+
+    key(&mut workspace, KeyCode::Down);
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 3);
+    current_title(&workspace, "Appendix");
+    let right = workspace.graphics.borrow().displayed_anchor().unwrap();
+    assert!(!workspace.graphics.borrow().at_anchor(left));
+
+    key(&mut workspace, KeyCode::Char('b'));
+    current_title(&workspace, "References");
+    assert!(workspace.graphics.borrow().at_anchor(left));
+
+    key(&mut workspace, KeyCode::Char('f'));
+    current_title(&workspace, "Appendix");
+    assert!(workspace.graphics.borrow().at_anchor(right));
+}
+
+#[test]
 fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
     let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
     let (_profile, mut workspace, id) = open_reader_fixture(pdf);
@@ -451,9 +497,13 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
     let marker = reader_symbol(&workspace, "›");
     let arrow = Position::new(marker.x + 1, marker.y);
     assert_eq!(click(&mut workspace, arrow), 1);
-    assert!(render(&workspace).contains("Findings"));
+    let title_point = |workspace: &Workspace, title: &str| {
+        let frame = render(workspace);
+        let row = frame.lines().position(|line| line.contains(title)).unwrap();
+        Position::new(arrow.x + 5, row as u16)
+    };
 
-    let child = Position::new(arrow.x + 5, arrow.y + 2);
+    let child = title_point(&workspace, "Findings");
     assert_eq!(click(&mut workspace, child), 2);
     let target = workspace.active_document().unwrap().2;
     assert_eq!(target.pdf_scroll_row, 450_000);
@@ -464,7 +514,7 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
     assert_eq!(workspace.active_document().unwrap().2, target);
 
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
-    let broken = Position::new(arrow.x + 4, arrow.y + 4);
+    let broken = title_point(&workspace, "Broken");
     assert_eq!(click(&mut workspace, broken), 1);
     let grid = reader_symbol(&workspace, "▦");
     click(&mut workspace, grid);

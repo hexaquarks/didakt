@@ -6,7 +6,7 @@ use std::{
 use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
-    layout::{Position, Rect},
+    layout::{Position, Rect, Size},
     style::Style,
     text::{Line, Span},
 };
@@ -19,10 +19,7 @@ use crate::{
     },
     scrollbar::{ListRows, ListScroll},
     theme,
-    workspace::{
-        sidebar::{guide_style, tree_branch},
-        text::truncate,
-    },
+    workspace::sidebar::{guide_style, tree_branch},
 };
 
 #[derive(Default)]
@@ -75,6 +72,7 @@ impl Sections {
         list: Rect,
         document: &PdfDocument,
         position: ReadingPosition,
+        left: f64,
         focused: bool,
     ) {
         if matches!(self, Self::Idle) {
@@ -86,7 +84,8 @@ impl Sections {
 
         let message = match self {
             Self::Ready(tree) if !tree.entries.is_empty() => {
-                tree.draw(frame, list, position, focused);
+                tree.follow(position, left);
+                tree.draw(frame, list, focused);
                 return;
             }
             Self::Ready(_) => "No sections",
@@ -104,9 +103,12 @@ pub(super) struct Tree {
     visible: Vec<usize>,
     selected: usize,
     current: Option<usize>,
-    last_position: Option<ReadingPosition>,
+    last_position: Option<(ReadingPosition, f64)>,
+    wrapped_width: u16,
+    list_size: Option<Size>,
+    titles: Vec<Vec<String>>,
     pub(super) scroll: ListScroll,
-    hits: Vec<(Rect, usize, u16)>,
+    hits: Vec<(Rect, usize, Rect)>,
 }
 
 impl Tree {
@@ -127,6 +129,9 @@ impl Tree {
             selected: 0,
             current: None,
             last_position: None,
+            wrapped_width: 0,
+            list_size: None,
+            titles: Vec::new(),
             scroll: ListScroll::default(),
             hits: Vec::new(),
         };
@@ -136,6 +141,7 @@ impl Tree {
 
     fn update_visible(&mut self) {
         self.visible.clear();
+        self.list_size = None;
         let mut shown = vec![false; self.entries.len()];
         for (index, entry) in self.entries.iter().enumerate() {
             if entry
@@ -149,8 +155,9 @@ impl Tree {
         self.scroll.reveal_selection();
     }
 
-    fn follow(&mut self, position: ReadingPosition) {
-        if self.last_position.replace(position) == Some(position) {
+    fn follow(&mut self, position: ReadingPosition, left: f64) {
+        let viewport = (position, left);
+        if self.last_position.replace(viewport) == Some(viewport) {
             return;
         }
 
@@ -169,9 +176,12 @@ impl Tree {
                     (scaled / u64::from(source.pdf_scroll_page_rows)) as u32
                 };
                 let reached = (target.page, row) <= (position.page, position.pdf_scroll_row);
-                reached.then_some((target.page, source.pdf_scroll_row, index))
+                let distance = (target.left - left).abs();
+                let location = (target.page, source.pdf_scroll_row);
+                reached.then_some((location, distance, index))
             })
-            .max()
+            // Same-row destinations in separate columns share a reading position.
+            .max_by(|(a, dx_a, _), (b, dx_b, _)| a.cmp(b).then_with(|| dx_b.total_cmp(dx_a)))
             .map(|(_, _, index)| index);
 
         if self.current == current {
@@ -233,14 +243,14 @@ impl Tree {
     pub(super) fn click(&mut self, point: Position) -> Option<Destination> {
         let &(_, index, arrow) = self.hits.iter().find(|(area, _, _)| area.contains(point))?;
         self.selected = index;
-        if point.x == arrow && self.last_child[index].is_some() {
+        if arrow.contains(point) && self.last_child[index].is_some() {
             self.toggle();
             return None;
         }
         self.key(KeyCode::Enter)
     }
 
-    fn guides(&self, index: usize, width: usize) -> String {
+    fn guides(&self, index: usize, width: usize, first: bool) -> String {
         const STEP: usize = 2;
         const MIN_TITLE: usize = 7;
         let mut guides = Vec::new();
@@ -250,7 +260,7 @@ impl Tree {
                 break;
             }
             let last = self.last_child[parent] == Some(child);
-            let branch = tree_branch(child == index, last);
+            let branch = tree_branch(first && child == index, last);
             guides.push(format!("{branch:<STEP$}"));
             child = parent;
         }
@@ -258,53 +268,106 @@ impl Tree {
         guides.concat()
     }
 
-    fn draw(&mut self, frame: &mut Frame, list: Rect, position: ReadingPosition, focused: bool) {
-        self.follow(position);
+    fn page_label(&self, index: usize) -> String {
+        self.entries[index]
+            .destination
+            .map_or_else(|| "–".to_owned(), |target| target.page.to_string())
+    }
+
+    fn title_space(&self, index: usize, width: u16) -> usize {
+        // Leave room for the marker, disclosure, gap and right-aligned page.
+        usize::from(width).saturating_sub(4 + self.page_label(index).chars().count())
+    }
+
+    fn rows(&mut self, area: Rect) -> ListRows {
+        // Reuse line breaks during scrolling, navigation and asynchronous repaints.
+        if self.titles.is_empty() || self.wrapped_width != area.width {
+            self.wrapped_width = area.width;
+            self.titles = self
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    let available = self.title_space(index, area.width);
+                    let guides = self.guides(index, available, true);
+                    let width = available.saturating_sub(Line::raw(guides).width()).max(1);
+                    textwrap::wrap(&entry.title, width)
+                        .into_iter()
+                        .map(|line| line.into_owned())
+                        .collect()
+                })
+                .collect();
+        }
+        let heights = self.visible.iter().map(|&index| self.titles[index].len());
+        ListRows::new(heights, area.height).with_clipped_records()
+    }
+
+    fn draw(&mut self, frame: &mut Frame, list: Rect, focused: bool) {
         self.hits.clear();
-        let rows = ListRows::single_lines(self.visible.len(), list.height);
+        let mut area = list;
+        if self.list_size == Some(list.as_size()) {
+            area.width = self.wrapped_width;
+        }
+        self.list_size = Some(list.as_size());
+
+        let mut rows = self.rows(area);
         let body = rows.body(list);
+        if body.width != area.width {
+            rows = self.rows(body);
+        }
+
         let selected = self.visible.binary_search(&self.selected).ok();
-        let range = self.scroll.visible(&rows, selected);
+        let range = self.scroll.visible_with_partial_tail(&rows, selected);
         self.scroll.draw(frame, list, rows, range.start, focused);
 
         let current = self.visible_current();
-        for (area, &index) in body.rows().zip(&self.visible[range]) {
-            let entry = &self.entries[index];
-            let current = current == Some(index);
+        let mut skip = self.scroll.position().skipped_lines;
+        let mut lines = body.rows();
+        for &index in &self.visible[range] {
             let selected = focused && self.selected == index;
-            let mut style = Style::new().fg(theme::TEXT);
-            if selected {
-                style = theme::selected_control(theme::TEXT);
-            }
-            if current {
+            let mut style = if selected {
+                theme::selected_control(theme::TEXT)
+            } else {
+                Style::new().fg(theme::TEXT)
+            };
+            if current == Some(index) {
                 style = style.fg(theme::ACCENT).bold();
             }
-            frame.buffer_mut().set_style(area, style);
 
-            let page = entry
-                .destination
-                .map_or_else(|| "–".to_string(), |target| target.page.to_string());
-            let available = usize::from(area.width).saturating_sub(page.len() + 4);
-            let guides = self.guides(index, available);
-            let indent = Line::raw(&guides[..]).width();
-            let title = truncate(&entry.title, available.saturating_sub(indent));
-            let arrow = if self.last_child[index].is_none() {
-                " "
-            } else if self.expanded[index] {
-                "▾"
-            } else {
-                "▸"
-            };
+            let available = self.title_space(index, body.width);
+            for (offset, title) in self.titles[index].iter().enumerate().skip(skip) {
+                let Some(area) = lines.next() else { return };
+                let first = offset == 0;
+                let guides = self.guides(index, available, first);
+                let x = area.x + 1 + Line::raw(guides.as_str()).width() as u16;
+                let disclosure = Rect::new(x, area.y, 2, 1);
+                let arrow = if !first || self.last_child[index].is_none() {
+                    " "
+                } else if self.expanded[index] {
+                    "▾"
+                } else {
+                    "▸"
+                };
 
-            let marker = if current { "›" } else { " " };
-            let line = Line::from(vec![
-                marker.into(),
-                Span::styled(guides, guide_style()),
-                format!("{arrow} {title}").into(),
-            ]);
-            frame.render_widget(line, area);
-            frame.render_widget(Line::raw(page).right_aligned(), area);
-            self.hits.push((area, index, area.x + 1 + indent as u16));
+                let marker = if first && current == Some(index) {
+                    "›"
+                } else {
+                    " "
+                };
+                let line = Line::from(vec![
+                    marker.into(),
+                    Span::styled(guides, guide_style()),
+                    format!("{arrow} {title}").into(),
+                ]);
+                frame.buffer_mut().set_style(area, style);
+                frame.render_widget(line, area);
+                if first {
+                    frame.render_widget(Line::raw(self.page_label(index)).right_aligned(), area);
+                }
+                let hit = if first { disclosure } else { Rect::default() };
+                self.hits.push((area, index, hit));
+            }
+            skip = 0;
         }
     }
 }
@@ -312,6 +375,42 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapped_children_retain_distinct_titles_and_click_targets() {
+        let entries = [
+            "Survey",
+            "Seasonal coverage at the northern coast",
+            "Seasonal coverage at the southern coast",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| Section {
+            title: title.to_owned(),
+            parent: (index != 0).then_some(0),
+            destination: Some(Destination {
+                page: 4,
+                top: 0.0,
+                left: 0.0,
+            }),
+        })
+        .collect();
+        let mut tree = Tree::new(entries);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 12)).unwrap();
+        let draw = |frame: &mut Frame, tree: &mut Tree| tree.draw(frame, frame.area(), true);
+        terminal.draw(|frame| draw(frame, &mut tree)).unwrap();
+        assert!(tree.click(Position::new(2, 0)).is_none());
+        terminal.draw(|frame| draw(frame, &mut tree)).unwrap();
+
+        let screen = terminal.backend().to_string();
+        assert!(
+            screen.contains("northern") && screen.contains("southern"),
+            "{screen}"
+        );
+        assert_eq!(tree.click(Position::new(5, 2)).unwrap().page, 4);
+        assert_eq!(tree.selected, 1);
+    }
 
     #[test]
     fn deeply_nested_groups_follow_and_collapse_without_recursive_traversal() {
@@ -328,9 +427,9 @@ mod tests {
             left: 0.0,
         });
         let mut tree = Tree::new(entries);
-        tree.follow(ReadingPosition::default());
+        tree.follow(ReadingPosition::default(), 0.0);
         assert_eq!(tree.selected, 1023);
-        assert!(Line::raw(tree.guides(1023, 10)).width() <= 3);
+        assert!(Line::raw(tree.guides(1023, 10, true)).width() <= 3);
 
         tree.key(KeyCode::Left);
         tree.key(KeyCode::Enter);

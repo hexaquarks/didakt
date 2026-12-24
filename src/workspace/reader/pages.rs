@@ -190,16 +190,15 @@ impl Pages {
         self.draw_header(frame, workspace, focused);
         let body_focused = focused && self.button.is_none();
         if self.view == View::List {
-            let graphics = workspace.graphics.borrow();
-            let position = graphics
-                .displayed_resume_position_for(reader.position)
-                .or_else(|| graphics.displayed_position())
-                .unwrap_or(reader.position);
+            let anchor = workspace.graphics.borrow().displayed_anchor();
+            let position = anchor.map_or(reader.position, |view| view.position);
+            let left = anchor.map_or(0.0, |view| view.left_fraction);
             self.sections.draw(
                 frame,
                 list,
                 reader.document().expect("open PDF"),
                 position,
+                left,
                 body_focused,
             );
         } else {

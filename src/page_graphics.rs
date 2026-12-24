@@ -69,7 +69,7 @@ pub enum GraphicsStatus {
 pub(crate) struct ViewAnchor {
     pub(crate) position: ReadingPosition,
     zoom: Zoom,
-    left_fraction: f64,
+    pub(crate) left_fraction: f64,
 }
 
 /// Document geometry to resume after a detour. Raster jobs and terminal images stay with the renderer.
