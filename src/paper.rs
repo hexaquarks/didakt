@@ -219,6 +219,9 @@ pub struct Paper {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Publication {
+    // Counts describe this index response and change independently of saved editions.
+    #[serde(skip)]
+    pub cited_by_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medline_id: Option<String>,
     pub doi: Option<String>,

@@ -18,7 +18,7 @@ pub(super) const WORKS: &str = "https://api.openalex.org/works";
 const ENGLISH: &str = "en";
 pub(super) const COLUMNS: &str = concat!(
     "id,title,language,publication_date,authorships,abstract_inverted_index,",
-    "primary_topic,locations,has_content,doi,primary_location,biblio",
+    "primary_topic,locations,has_content,doi,primary_location,biblio,cited_by_count",
 );
 
 pub(super) fn url(query: &Query) -> Option<Url> {
@@ -120,6 +120,7 @@ pub(super) struct Work {
     doi: Option<String>,
     primary_location: Option<PrimaryLocation>,
     biblio: Option<Publication>,
+    cited_by_count: Option<usize>,
     authorships: Option<Vec<Authorship>>,
     abstract_inverted_index: Option<HashMap<String, Vec<usize>>>,
     primary_topic: Option<Topic>,
@@ -293,6 +294,7 @@ impl Work {
             .collect();
 
         let mut publication = self.biblio.clone().unwrap_or_default();
+        publication.cited_by_count = self.cited_by_count;
         publication.doi = self.doi.as_deref().map(clean);
         publication.venue = self
             .primary_location
@@ -355,6 +357,24 @@ mod tests {
     use time::OffsetDateTime;
 
     #[test]
+    fn indexed_counts_do_not_turn_missing_values_into_zero() {
+        for count in [None, Some(0), Some(23)] {
+            let work: Work = serde_json::from_value(json!({
+                "id": "https://openalex.org/W24",
+                "language": "en",
+                "title": "Field trials",
+                "cited_by_count": count
+            }))
+            .unwrap();
+            let paper = work.metadata().unwrap();
+            assert_eq!(
+                paper.publication.and_then(|info| info.cited_by_count),
+                count
+            );
+        }
+    }
+
+    #[test]
     fn most_cited_search_keeps_native_scope_and_citation_sort_across_pages() {
         let route = Route::OpenAlex(Some(OpenAlexFilter::Subfield("1702")));
         let query = Query::for_feed(
@@ -372,6 +392,11 @@ mod tests {
 
             assert_eq!(params["page"], page);
             assert_eq!(params["sort"], "cited_by_count:desc");
+            assert!(
+                params["select"]
+                    .split(',')
+                    .any(|name| name == "cited_by_count")
+            );
             assert_eq!(params["search"], "planning");
             assert!(params["filter"].contains("primary_topic.subfield.id:1702"));
             assert!(params["filter"].contains("from_publication_date:"));

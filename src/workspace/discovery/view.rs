@@ -20,7 +20,10 @@ use crate::{
     theme,
     workspace::{
         Workspace,
-        library::{PaperPreview, row::publication_line},
+        library::{
+            PaperPreview,
+            row::{metadata_line, publication_line},
+        },
         pdf_loading::{PdfLoading, Surface},
         sidebar::{Destination, guide_style, tree_branch},
         terminal_icons::ghostty_icons_available,
@@ -2181,7 +2184,7 @@ fn paper_item(
     }
 
     if metadata_rows > 0 {
-        let mut metadata = publication_line(paper, width);
+        let mut metadata = discovery_metadata(paper, width);
         metadata.spans.insert(0, prefix);
         lines.push(metadata);
     }
@@ -2191,6 +2194,27 @@ fn paper_item(
     }
 
     lines
+}
+
+fn discovery_metadata(paper: &Paper, width: usize) -> Line<'static> {
+    let Some(count) = paper
+        .publication
+        .as_ref()
+        .and_then(|info| info.cited_by_count)
+    else {
+        return publication_line(paper, width);
+    };
+
+    let mut label = format!("Cited by {count}");
+    if let Some(date) = paper.published_at {
+        let dated = format!("{label}  {}", date.date());
+        // Leave enough room for a recognizable byline on narrow lists.
+        if width >= dated.len() + 15 {
+            label = dated;
+        }
+    }
+
+    metadata_line(paper, None, Some(label), "Unknown author", width, None)
 }
 
 pub(in crate::workspace) fn paper_title_lines(
