@@ -651,3 +651,38 @@ fn releasing_a_pdf_drag_over_sections_ends_the_selection() {
     );
     assert!(!workspace.graphics.get_mut().drag_to(point));
 }
+
+#[test]
+fn section_filter_yields_to_settings_and_sidebar_navigation() {
+    use crate::workspace::Focus;
+
+    let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    workspace.wide_tree_visible = true;
+    present(&mut workspace);
+    let anchor = workspace.graphics.borrow().displayed_anchor().unwrap();
+    key(&mut workspace, KeyCode::Char('t'));
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("FiNd".to_owned());
+    assert!(render(&workspace).contains("FiNd"));
+
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('s'));
+    assert!(workspace.settings.is_some());
+    assert!(!workspace.prefix.armed);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(!render(&workspace).contains("FiNds"));
+
+    press(&mut workspace, KeyCode::BackTab);
+    assert!(workspace.focus.get() == Focus::Navigation);
+    press(&mut workspace, KeyCode::Down);
+    let sidebar = render(&workspace);
+    assert!(sidebar.contains("Reading queue"));
+    assert!(!sidebar.contains("FiNd"));
+
+    press(&mut workspace, KeyCode::Tab);
+    assert!(workspace.focus.get() == Focus::Content);
+    assert!(wait_for_pdf(&mut workspace).contains("FiNd"));
+    assert!(workspace.graphics.borrow().at_anchor(anchor));
+}

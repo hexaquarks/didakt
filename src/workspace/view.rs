@@ -477,6 +477,10 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             height: inner.height,
             ..full
         };
+        reader
+            .pages
+            .borrow_mut()
+            .set_tree_focus(workspace.focus.get() == Focus::Navigation);
         let presentation = ReaderPresentation {
             pages_visible: workspace.pane_sizes.pages_visible,
             pane: area,

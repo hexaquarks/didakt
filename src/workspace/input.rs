@@ -236,7 +236,7 @@ impl Workspace {
             self.handle_paper_information(Event::Key(key));
             return ControlFlow::Continue(());
         }
-        let editing_sections = self.editing_sections();
+        let editing_sections = !self.prefix.armed && self.editing_sections();
         if editing_sections && self.pages_key(key) {
             return ControlFlow::Continue(());
         }

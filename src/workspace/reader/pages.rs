@@ -41,6 +41,10 @@ pub(in crate::workspace) struct Pages {
 }
 
 impl Pages {
+    pub(in crate::workspace) fn set_tree_focus(&mut self, focused: bool) {
+        self.drawer.set_tree_focus(focused);
+    }
+
     pub(in crate::workspace) fn cancel_drag(&mut self) {
         self.scroll.cancel_drag();
         if let Sections::Ready(tree) = &mut self.drawer.sections {
@@ -312,6 +316,7 @@ impl Workspace {
             return;
         }
 
+        reader.pages.get_mut().drawer.keep_pages_visible();
         reader.toolbar_focus.set(None);
         reader.cancel_search_field();
         if let Some(anchor) = self
@@ -437,6 +442,7 @@ impl Workspace {
         if pages.toggle == Some(point) || close_clicked {
             self.toggle_pages();
         } else {
+            pages.drawer.keep_pages_visible();
             pages.focused = true;
             reader.toolbar_focus.set(None);
             let target = pages

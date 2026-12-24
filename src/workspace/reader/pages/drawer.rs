@@ -20,6 +20,7 @@ pub(in crate::workspace::reader) struct Drawer {
     pub(in crate::workspace::reader) open: bool,
     pub(in crate::workspace::reader) editing: bool,
     pub(super) sections: Sections,
+    parked: bool,
     query: TextArea<'static>,
     slide: Option<Instant>,
     area: Rect,
@@ -40,7 +41,25 @@ impl Drawer {
         changed || self.slide.is_some()
     }
 
+    // Reveal the sidebar while its keyboard selection is active. Retain the
+    // filter and expanded rows so returning to the reader restores the drawer.
+    pub(super) fn set_tree_focus(&mut self, focused: bool) {
+        if focused && self.open {
+            self.open = false;
+            self.parked = true;
+            self.slide = None;
+        } else if !focused && self.parked {
+            self.open = true;
+            self.parked = false;
+        }
+    }
+
+    pub(super) fn keep_pages_visible(&mut self) {
+        self.parked = false;
+    }
+
     fn toggle(&mut self) {
+        self.parked = false;
         self.open = !self.open;
         self.editing = false;
         let now = Instant::now();
@@ -107,7 +126,7 @@ impl Drawer {
             | KeyCode::Delete => {
                 self.query.input(key);
             }
-            KeyCode::Up | KeyCode::Down | KeyCode::Enter | KeyCode::Tab => {
+            KeyCode::Up | KeyCode::Down | KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab => {
                 self.editing = false;
                 if let Sections::Ready(tree) = &mut self.sections {
                     tree.filter(&self.query.lines()[0]);
