@@ -1,8 +1,43 @@
-use std::{env, sync::LazyLock};
+use std::{env, ops::Range, sync::LazyLock};
 
-use ratatui::text::Span;
+use ratatui::{
+    Frame,
+    layout::Rect,
+    text::{Line, Span},
+};
 
 use crate::theme;
+
+// Pixel-aligned version of file-off.png for terminals without image uploads.
+// Each cell holds two vertical pixels. Leave the row background visible around the slash.
+pub(super) fn draw_file_off(frame: &mut Frame, bounds: Rect, rows: Range<u16>) -> bool {
+    const WIDTH: u16 = 8;
+    const HEIGHT: u16 = 4;
+    const PAPER: [(&str, &str); HEIGHT as usize] =
+        [("", "▀██▄"), (" ▄", "▀█▄"), (" ██▄", "▀"), (" ████▄", "")];
+
+    if bounds.width < WIDTH || bounds.height < HEIGHT {
+        return false;
+    }
+
+    let left = bounds.x + (bounds.width - WIDTH) / 2;
+    let top = (bounds.height - HEIGHT) / 2;
+    for (row, (before, after)) in (top..).zip(PAPER) {
+        if !rows.contains(&row) {
+            continue;
+        }
+
+        let line = Line::from(vec![
+            Span::styled(before, theme::METADATA),
+            Span::styled("▀▄", theme::TEXT),
+            Span::styled(after, theme::METADATA),
+        ]);
+        let y = bounds.y + row - rows.start;
+        frame.render_widget(line, Rect::new(left, y, WIDTH, 1));
+    }
+
+    true
+}
 
 // One cell for the square and one for the gap before the label.
 pub(super) const CHECKBOX_WIDTH: u16 = 2;

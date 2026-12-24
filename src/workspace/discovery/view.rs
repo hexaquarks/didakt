@@ -23,7 +23,7 @@ use crate::{
         library::row::publication_line,
         pdf_loading::{PdfLoading, Surface},
         sidebar::{Destination, guide_style, tree_branch},
-        terminal_icons::ghostty_icons_available,
+        terminal_icons::{draw_file_off, ghostty_icons_available},
         text::{trailing_excerpt, truncate, truncate_with_suffix, wrapped_excerpt},
         view::{PaneFooter, StatusCommand, below_header, draw_empty_state},
     },
@@ -245,6 +245,10 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
             "Loading preview…"
         }
         Status::Unavailable if !paper.id.has_pdf() => {
+            if draw_file_off(frame, image, 0..image.height) {
+                return;
+            }
+
             let middle = Rect::new(image.x, image.y + image.height / 2, image.width, 1);
             frame.render_widget(Line::styled("No PDF", theme::muted()).centered(), middle);
             return;

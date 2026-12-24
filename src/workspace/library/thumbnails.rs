@@ -24,7 +24,10 @@ use crate::{
     paper::{Paper, PaperId},
     pdf::{PdfCache, PreviewPdf},
     theme,
-    workspace::pdf_loading::{PdfLoading, Surface},
+    workspace::{
+        pdf_loading::{PdfLoading, Surface},
+        terminal_icons::draw_file_off,
+    },
 };
 
 pub(in crate::workspace) const WIDTH: u16 = 12;
@@ -51,12 +54,14 @@ pub(in crate::workspace) fn draw_thumbnail(
             thumbnails.missing_pdf = thumbnails.renderer.missing_pdf_icon(SAVED_ICON_ROWS);
         }
 
-        // Text-only terminals already have the No PDF label beside this cover.
         if let Some(icon) = thumbnails.missing_pdf.as_mut()
             && icon.fits(bounds.as_size())
-            && let Some(upload) = icon.draw_rows(frame, bounds, rows, thumbnails.dimmed)
         {
-            thumbnails.uploads.push(upload);
+            if let Some(upload) = icon.draw_rows(frame, bounds, rows, thumbnails.dimmed) {
+                thumbnails.uploads.push(upload);
+            }
+        } else {
+            draw_file_off(frame, bounds, rows);
         }
         return;
     }

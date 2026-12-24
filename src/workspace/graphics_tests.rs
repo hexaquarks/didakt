@@ -43,7 +43,8 @@ fn saved_record_draws_a_file_icon_without_starting_pdf_work() {
 
     let mut workspace = Workspace::with_profile(library_dir, pdf_dir).unwrap();
     press(&mut workspace, KeyCode::Tab);
-    wait_for_frame(&mut workspace, |frame| frame.contains("No PDF"));
+    let fallback = wait_for_frame(&mut workspace, |frame| frame.contains("No PDF"));
+    assert!(fallback.contains("▀▄"), "{fallback}");
     assert!(saved_cover_cells(&workspace).is_empty());
 
     let renderer = PageGraphics::for_test().thumbnail_renderer();

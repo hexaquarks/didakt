@@ -34,6 +34,38 @@ const LONG_PROJECT_PREFIX: &str = concat!(
 const PROJECT_COHORTS: [&str; 2] = ["North cohort", "South cohort"];
 
 #[test]
+fn project_papers_show_a_cover_for_a_record_without_a_pdf() {
+    let mut app = Fixture::new();
+    let record = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    let paper = Paper {
+        id: record.clone(),
+        title: "Field observations".into(),
+        pdf_url: String::new(),
+        ..app.library.load().unwrap().entries()[0].paper.clone()
+    };
+    app.library.ensure_saved(paper).unwrap();
+    app.store
+        .apply_project(ProjectCommand::Create {
+            name: "Ecology".into(),
+            papers: vec![record],
+        })
+        .unwrap();
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.wait("Ecology");
+    app.click("Ecology", 0);
+    app.wait("Ecology / Papers");
+    app.wait("Field observations");
+
+    let screen = app.screen();
+    assert!(screen.contains("No PDF"), "{screen}");
+    assert!(screen.contains("▀▄"), "{screen}");
+}
+
+#[test]
 fn project_manager_docks_controls_and_selects_both_lines_of_a_project() {
     let mut app = Fixture::with_projects(|store, id| {
         for (name, papers) in [

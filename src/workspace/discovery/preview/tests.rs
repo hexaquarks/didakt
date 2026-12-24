@@ -198,6 +198,38 @@ fn render_fixture(bounds: Size) -> Vec<Thumbnail> {
 }
 
 #[test]
+fn records_center_a_fixed_size_icon_in_browse_and_inbox_without_graphics() {
+    let mut record = paper(0);
+    record.id = PaperId::record("W42").unwrap();
+    record.pdf_url.clear();
+
+    for (width, height, surface) in [(32, 16, Surface::Discover), (16, 6, Surface::Inbox)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut preview = Preview::default();
+        terminal
+            .draw(|frame| {
+                draw_preview_thumbnail(
+                    frame,
+                    frame.area(),
+                    &record,
+                    &mut preview,
+                    &PdfLoading::default(),
+                    surface,
+                    false,
+                );
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let left = (width - 8) / 2;
+        let top = (height - 4) / 2;
+        assert_eq!(buffer[(left, top)].symbol(), "▀");
+        assert_eq!(buffer[(left + 7, top + 3)].symbol(), "▄");
+        assert!(!preview.is_pending());
+    }
+}
+
+#[test]
 fn selection_promotes_a_running_preload_and_reversing_prefers_the_new_direction() {
     let mut fixture = Fixture::new(false);
     fixture.select(5, DEFAULT_LIST, Some(LOOKAHEAD));
