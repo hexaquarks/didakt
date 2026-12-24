@@ -1393,6 +1393,33 @@ mod tests {
     }
 
     #[test]
+    fn discovery_count_does_not_block_movement_during_first_save() {
+        let feed = include_str!("../../tests/fixtures/arxiv/papers.xml");
+        let mut paper = parse_feed(feed).unwrap().remove(0);
+        paper.id = PaperId::openalex("W123", &"a".repeat(64)).unwrap();
+        paper.publication = Some(Box::new(crate::paper::Publication {
+            cited_by_count: Some(0),
+            doi: Some("10.1234/example".into()),
+            ..Default::default()
+        }));
+
+        let profile = tempfile::tempdir().unwrap();
+        let library = Library::new(profile.path().to_owned());
+        let initial = ReadingPosition::default();
+        let latest = ReadingPosition { page: 3, ..initial };
+        let written = library.ensure_saved_at(paper, initial).unwrap();
+        library
+            .advance_position_from(&written.record, latest)
+            .unwrap();
+
+        let saved = library.load().unwrap();
+        assert_eq!(saved.position(&written.record.paper.id), Some(latest));
+        let publication = written.record.paper.publication.unwrap();
+        assert_eq!(publication.cited_by_count, None);
+        assert_eq!(publication.doi.as_deref(), Some("10.1234/example"));
+    }
+
+    #[test]
     fn first_save_movement_keeps_a_record_changed_before_the_position_write() {
         let feed = include_str!("../../tests/fixtures/arxiv/papers.xml");
         let paper = parse_feed(feed).unwrap().remove(0);
