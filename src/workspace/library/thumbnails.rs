@@ -210,14 +210,15 @@ impl Thumbnails {
     ) -> Status {
         if let Some(thumbnail) = self.cache.get_mut(&key) {
             // Align even short landscape thumbnails with the top of the PDF.
-            let mut bounds = bounds;
-            if matches!(key.source, Source::Page { .. }) {
+            let upload = if matches!(key.source, Source::Page { .. }) {
+                let mut bounds = bounds;
                 bounds.height = thumbnail.height();
-            }
+                thumbnail.draw_rows_from(frame, bounds, rows, self.dimmed, drawer_right)
+            } else {
+                thumbnail.draw_rows(frame, bounds, rows, self.dimmed)
+            };
 
-            if let Some(upload) =
-                thumbnail.draw_rows(frame, bounds, rows, self.dimmed, drawer_right)
-            {
+            if let Some(upload) = upload {
                 self.uploads.push(upload);
             }
 

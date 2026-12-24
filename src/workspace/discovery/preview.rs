@@ -172,7 +172,7 @@ impl Preview {
                 .iter_mut()
                 .find(|page| page.matches_bounds(key.bounds))
                 .expect("cached thumbnail matches the drawn bounds");
-            if let Some(upload) = thumbnail.draw_rows(frame, bounds, 0..bounds.height, dimmed, 0) {
+            if let Some(upload) = thumbnail.draw_rows(frame, bounds, 0..bounds.height, dimmed) {
                 self.uploads.push(upload);
             }
 

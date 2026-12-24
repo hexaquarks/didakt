@@ -274,7 +274,17 @@ impl Thumbnail {
         bounds: Rect,
         rows: Range<u16>,
         dimmed: bool,
-        drawer_right: u16,
+    ) -> Option<String> {
+        self.draw_rows_from(frame, bounds, rows, dimmed, bounds.x)
+    }
+
+    pub(crate) fn draw_rows_from(
+        &mut self,
+        frame: &mut Frame,
+        bounds: Rect,
+        rows: Range<u16>,
+        dimmed: bool,
+        visible_left: u16,
     ) -> Option<String> {
         // Center against the full thumbnail, then slice the prepared image at the list edge.
         let image_top = (bounds.height - self.size.height) / 2;
@@ -286,7 +296,7 @@ impl Thumbnail {
 
         let x = bounds.x + (bounds.width - self.size.width) / 2;
         let y = bounds.y + top - rows.start;
-        let left = drawer_right.saturating_sub(x);
+        let left = visible_left.saturating_sub(x);
         if left >= self.size.width {
             return None;
         }
@@ -331,6 +341,46 @@ pub(super) fn take_upload(first: &mut Cell) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawer_clipping_does_not_change_ordinary_thumbnail_rows() {
+        use ratatui::{Terminal, backend::TestBackend, buffer::Cell};
+
+        let bounds = Rect::new(2, 1, 8, 8);
+        let raster = DynamicImage::new_rgb8(8, 16);
+        let mut thumbnail = ThumbnailRenderer::default()
+            .prepare(&raster, bounds.as_size())
+            .unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(12, 10)).unwrap();
+        let drawer_right = 6;
+
+        let mut render = |clipped: bool| {
+            let frame = terminal
+                .draw(|frame| {
+                    if clipped {
+                        thumbnail.draw_rows_from(frame, bounds, 1..7, false, drawer_right);
+                    } else {
+                        thumbnail.draw_rows(frame, bounds, 1..7, false);
+                    }
+                })
+                .unwrap();
+            frame.buffer.clone()
+        };
+
+        let ordinary = render(false);
+        let clipped = render(true);
+        assert_ne!(ordinary[(bounds.x, bounds.y)], Cell::default());
+        assert_ne!(ordinary[(drawer_right, bounds.y)], Cell::default());
+        for x in bounds.left()..bounds.right() {
+            let expected = if x < drawer_right {
+                Cell::default()
+            } else {
+                ordinary[(x, bounds.y)].clone()
+            };
+            assert_eq!(clipped[(x, bounds.y)], expected);
+        }
+        assert_eq!(render(false), ordinary);
+    }
 
     #[test]
     fn page_thumbnail_rejects_a_replaced_pdf_before_rasterizing() {
