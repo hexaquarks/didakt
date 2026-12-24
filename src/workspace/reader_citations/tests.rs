@@ -26,6 +26,7 @@ fn paper(work: &str, title: &str, pdf: bool) -> Paper {
         summary: String::new(),
         categories: vec![],
         pdf_url: String::new(),
+        pdf_check_failed: false,
         published_at: None,
         publication: None,
     }
@@ -298,6 +299,15 @@ fn mouse_filter_direction_and_scroll_survive_switching_tabs() {
 
     mouse(&mut workspace, "Readable only", click);
     assert!(!workspace.citations.only());
+    mouse(&mut workspace, "Cite ", click);
+    let dialog = render(&workspace, 120, 28);
+    assert!(
+        workspace.cite.is_some() && dialog.contains("Snowmelt"),
+        "{dialog}"
+    );
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.focus.get(), Focus::Assistant);
+
     mouse(&mut workspace, "Snowmelt", MouseEventKind::ScrollDown);
     render(&workspace, 58, 18);
     let offset = workspace.citations.references.scroll.borrow().start();
