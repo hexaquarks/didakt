@@ -1,7 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    thread,
-};
+use std::cell::{Cell, RefCell};
 
 use crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
 use ratatui::{
@@ -13,7 +10,6 @@ use ratatui::{
 
 use crate::{
     citation::{CitationStyle, format_set, missing_fields},
-    page_graphics::clipboard,
     paper::Paper,
     scrollbar::{ListRows, ListScroll, Scroll},
     theme,
@@ -97,37 +93,22 @@ impl Workspace {
         match dialog.handle(event) {
             Action::Stay => {}
             Action::Close => self.cite = None,
-            Action::Copy if self.cite_write.is_some() => dialog.copy = CopyState::Busy,
+            Action::Copy if self.cite_write_pending => dialog.copy = CopyState::Busy,
             Action::Copy => {
                 let text = dialog.entries[dialog.selected].clone();
-                let worker = thread::Builder::new()
-                    .name("copy citation".into())
-                    .spawn(move || clipboard::write(&text).is_ok());
-
-                match worker {
-                    Ok(worker) => {
-                        self.cite_write = Some(worker);
-                        dialog.copy = CopyState::Writing;
-                    }
-                    Err(_) => dialog.copy = CopyState::Failed,
-                }
+                self.graphics.get_mut().copy_citation(text);
+                self.cite_write_pending = true;
+                dialog.copy = CopyState::Writing;
             }
         }
     }
 
     // The clipboard helper can outlive its dialog. Only acknowledge its originating copy.
     pub(super) fn poll_cite_write(&mut self) -> bool {
-        if !self
-            .cite_write
-            .as_ref()
-            .is_some_and(thread::JoinHandle::is_finished)
-        {
+        let Some(copied) = self.graphics.get_mut().take_citation_result() else {
             return false;
-        }
-        let copied = self
-            .cite_write
-            .take()
-            .is_some_and(|job| job.join().unwrap_or(false));
+        };
+        self.cite_write_pending = false;
         let Some(dialog) = &mut self.cite else {
             return false;
         };
@@ -322,14 +303,24 @@ impl Dialog {
     fn draw_styles(&self, frame: &mut Frame, row: Rect, controls: &mut Controls) {
         let styles = CitationStyle::ALL;
         let total: usize = styles.iter().map(|style| style.label().len() + 2).sum();
+        let collapsed = total > usize::from(row.width);
+        let mut available = row.width;
+        if collapsed && controls.format.is_empty() {
+            let format = theme::keycap_action("Tab", "Format", theme::dialog());
+            let width = (format.width() as u16).min(row.width);
+            controls.format = Rect::new(row.right() - width, row.y, width, 1);
+            frame.render_widget(format, controls.format);
+            available = available.saturating_sub(width + 1);
+        }
+
         let mut x = row.x;
         for (index, style) in styles.into_iter().enumerate() {
             let active = index == self.selected;
-            if total > usize::from(row.width) && !active {
+            if collapsed && !active {
                 continue;
             }
             let label = format!(" {} ", style.label());
-            let width = (label.len() as u16).min(row.width);
+            let width = (label.len() as u16).min(available);
             let bounds = Rect::new(x, row.y, width, 1);
             frame.render_widget(Line::styled(label, theme::active_tab(active)), bounds);
             controls.styles.push((bounds, index));

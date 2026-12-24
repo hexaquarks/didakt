@@ -1507,7 +1507,10 @@ impl Workspace {
         }
 
         match command {
-            view::StatusCommand::Key(KeyCode::Char(super::cite::KEY)) => self.cite_selected(),
+            view::StatusCommand::Key(KeyCode::Char(super::cite::KEY)) => {
+                self.focus_pane(Focus::Content);
+                self.cite_selected();
+            }
             view::StatusCommand::OpenQueue => {
                 self.open_selected_queue_entry();
             }

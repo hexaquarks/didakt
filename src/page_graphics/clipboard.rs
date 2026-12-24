@@ -10,7 +10,7 @@ use std::{
 const COPY_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL_INTERVAL: Duration = Duration::from_millis(15);
 
-pub(crate) fn write(text: &str) -> io::Result<()> {
+pub(super) fn write(text: &str) -> io::Result<()> {
     // A file also lets us enforce the deadline if a helper stops reading stdin.
     let mut input = tempfile::tempfile()?;
     input.write_all(text.as_bytes())?;
