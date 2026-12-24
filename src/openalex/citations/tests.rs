@@ -144,6 +144,7 @@ fn retry_uses_fresh_metadata_after_a_failed_pdf_check() {
         "results": [{
             "id": "https://openalex.org/W1",
             "title": "Research",
+            "language": "en",
             "has_content": {"pdf": true},
             "locations": [{"is_oa": true, "pdf_url": url.as_str()}]
         }]
