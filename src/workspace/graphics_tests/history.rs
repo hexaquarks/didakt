@@ -589,4 +589,65 @@ fn sections_cover_pages_below_a_fixed_toolbar_and_filter_nested_titles() {
     assert!(render(&workspace).contains("Findings"));
     click_toolbar(&mut workspace, toggle);
     assert!(!wait_for_pdf(&mut workspace).contains("Pages"));
+
+    key(&mut workspace, toggle);
+    click_toolbar(&mut workspace, KeyCode::Char('p'));
+    assert!(wait_for_pdf(&mut workspace).contains("Pages"));
+}
+
+#[test]
+fn tab_commits_the_sections_filter_and_moves_to_chat() {
+    let pdf = include_bytes!("../../../tests/fixtures/outline.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('t'));
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("FiNd".to_owned());
+    press(&mut workspace, KeyCode::Tab);
+
+    assert!(workspace.focus.get() == crate::workspace::Focus::Assistant);
+    assert!(render(&workspace).contains("FiNd"));
+}
+
+#[test]
+fn compact_highlight_palette_stays_above_sections() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('t'));
+    let mut terminal = Terminal::new(TestBackend::new(32, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    press(&mut workspace, KeyCode::Char('c'));
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(terminal.backend().to_string().contains("Yellow"));
+}
+
+#[test]
+fn releasing_a_pdf_drag_over_sections_ends_the_selection() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('t'));
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let point = buffer
+        .area
+        .positions()
+        .find(|&point| buffer[point].symbol().contains(IMAGE_CELL))
+        .unwrap();
+    let end = Position::new(4, point.y + 2);
+
+    mouse(
+        &mut workspace,
+        point,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert!(workspace.graphics.get_mut().drag_to(point));
+    mouse(
+        &mut workspace,
+        end,
+        MouseEventKind::Up(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    assert!(!workspace.graphics.get_mut().drag_to(point));
 }

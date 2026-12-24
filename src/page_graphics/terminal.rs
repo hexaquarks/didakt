@@ -470,6 +470,10 @@ impl PreparedPage {
             Self::Herdr { .. } | Self::Halfblocks(_) => {
                 self.draw_cell_raster(frame, area, skip, left);
             }
+            // Fixed image rows cannot be cropped horizontally by the terminal.
+            Self::Fixed { .. } if left > 0 => {
+                self.draw_cell_raster(frame, area, skip, left);
+            }
             Self::Fixed {
                 protocol: SlicedProtocol::Sliced(rows),
                 ..

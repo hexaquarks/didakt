@@ -525,9 +525,13 @@ fn scrolled_iterm_rows_stay_within_the_pane() {
         })
         .collect();
 
+    let mut fallback = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 6, 6));
+    fallback[(2, 2)].set_symbol("L");
+    fallback[(5, 2)].set_symbol("R");
+
     let mut page = PreparedPage::Fixed {
         protocol: SlicedProtocol::Sliced(rows),
-        fallback: Default::default(),
+        fallback,
     };
     let mut terminal = new_terminal();
     terminal.draw(|frame| page.draw(frame, area, 2, 0)).unwrap();
@@ -536,6 +540,14 @@ fn scrolled_iterm_rows_stay_within_the_pane() {
     assert_eq!(buffer[(area.x, area.y)].symbol(), "row-2");
     assert_eq!(buffer[(area.x, area.y + 1)].symbol(), "row-3");
     assert_eq!(buffer[(area.x, area.bottom())].symbol(), " ");
+
+    let clipped = Rect::new(area.x + 2, area.y, area.width - 2, area.height);
+    terminal
+        .draw(|frame| page.draw(frame, clipped, 2, 2))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[(clipped.x, area.y)].symbol(), "L");
+    assert_eq!(buffer[(clipped.right() - 1, area.y)].symbol(), "R");
 }
 
 #[test]

@@ -132,9 +132,20 @@ impl Drawer {
         let area = self.area;
         let shift = area.width - self.width;
         let exposed = Rect::new(self.width, area.y, shift, area.height);
+        // PDF pickers remain interactive above the drawer on compact screens.
+        let covered = Rect {
+            width: self.width,
+            ..area
+        };
+        let picker = workspace
+            .graphics
+            .borrow()
+            .overlay_bounds()
+            .intersection(covered);
         let saved: Vec<_> = exposed
             .positions()
-            .map(|p| frame.buffer_mut()[p].clone())
+            .chain(picker.positions())
+            .map(|p| (p, frame.buffer_mut()[p].clone()))
             .collect();
         frame.render_widget(Clear, area);
         frame
@@ -148,9 +159,9 @@ impl Drawer {
                     buffer[(x, row.y)] = buffer[(x + shift, row.y)].clone();
                 }
             }
-            for (point, cell) in exposed.positions().zip(saved) {
-                buffer[point] = cell;
-            }
+        }
+        for (point, cell) in saved {
+            frame.buffer_mut()[point] = cell;
         }
     }
 
@@ -306,6 +317,10 @@ impl Workspace {
         {
             tree.scroll.keep_viewport();
             return true;
+        }
+        // Drags started outside the drawer belong to the originating pane.
+        if matches!(mouse.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_)) {
+            return false;
         }
         if !drawer.area.contains(point) {
             return false;

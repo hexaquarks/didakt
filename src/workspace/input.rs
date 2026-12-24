@@ -236,7 +236,8 @@ impl Workspace {
             self.handle_paper_information(Event::Key(key));
             return ControlFlow::Continue(());
         }
-        if self.editing_sections() && self.pages_key(key) {
+        let editing_sections = self.editing_sections();
+        if editing_sections && self.pages_key(key) {
             return ControlFlow::Continue(());
         }
         if self.handle_selection_key(key) {
@@ -293,6 +294,7 @@ impl Workspace {
         if self.focus.get() == Focus::Content
             && self.browse.is_none()
             && !self.overlay_open()
+            && !editing_sections
             && self.pages_key(key)
         {
             return ControlFlow::Continue(());

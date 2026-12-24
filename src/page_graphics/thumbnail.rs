@@ -274,6 +274,7 @@ impl Thumbnail {
         bounds: Rect,
         rows: Range<u16>,
         dimmed: bool,
+        drawer_right: u16,
     ) -> Option<String> {
         // Center against the full thumbnail, then slice the prepared image at the list edge.
         let image_top = (bounds.height - self.size.height) / 2;
@@ -285,15 +286,19 @@ impl Thumbnail {
 
         let x = bounds.x + (bounds.width - self.size.width) / 2;
         let y = bounds.y + top - rows.start;
-        let area = Rect::new(x, y, self.size.width, bottom - top);
+        let left = drawer_right.saturating_sub(x);
+        if left >= self.size.width {
+            return None;
+        }
+        let area = Rect::new(x + left, y, self.size.width - left, bottom - top);
 
         if dimmed && let Some(backdrop) = &mut self.backdrop {
-            backdrop.draw(frame, area, top - image_top, 0);
+            backdrop.draw(frame, area, top - image_top, left);
 
             return take_upload(&mut frame.buffer_mut()[area.as_position()]);
         }
 
-        self.page.draw(frame, area, top - image_top, 0);
+        self.page.draw(frame, area, top - image_top, left);
         None
     }
 

@@ -133,16 +133,18 @@ impl Pages {
     }
 
     fn draw(&mut self, frame: &mut Frame, workspace: &Workspace, reader: &Reader) {
-        if self.drawer.visible() {
-            return;
-        }
         let Some(toggle) = self.toggle else {
             return;
         };
+        if self.drawer.right() > toggle.x {
+            return;
+        }
 
         let expanded = !self.area.is_empty();
-        let focused =
-            self.focused && workspace.focus.get() == Focus::Content && !workspace.overlay_open();
+        let focused = self.focused
+            && !self.drawer.open
+            && workspace.focus.get() == Focus::Content
+            && !workspace.overlay_open();
         if expanded {
             for y in self.area.rows() {
                 frame.buffer_mut()[(toggle.x, y.y)]
@@ -262,8 +264,8 @@ impl Pages {
                     bounds,
                     &reader.paper,
                     document,
-                    revision,
-                    NonZeroUsize::new(number).expect("one-based page"),
+                    (revision, NonZeroUsize::new(number).expect("one-based page")),
+                    self.drawer.right(),
                 );
             }
 
@@ -297,6 +299,14 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn toggle_pages(&mut self) {
+        if self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.pages.borrow().drawer.open)
+        {
+            self.toggle_sections();
+        }
+
         let reader = self.reader.as_mut().expect("reader control");
         if !reader.pages.get_mut().can_toggle() {
             return;
@@ -352,9 +362,6 @@ impl Workspace {
             return true;
         }
         if key.code == KeyCode::Char('p') {
-            if pages.drawer.open {
-                self.toggle_sections();
-            }
             self.toggle_pages();
             return true;
         }

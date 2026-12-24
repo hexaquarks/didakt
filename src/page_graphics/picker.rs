@@ -42,7 +42,7 @@ pub(super) struct PickerImage {
 }
 
 impl PageGraphics {
-    pub(super) fn overlay_bounds(&self) -> Rect {
+    pub(crate) fn overlay_bounds(&self) -> Rect {
         if self.palette.is_some() {
             self.palette_area
         } else {
