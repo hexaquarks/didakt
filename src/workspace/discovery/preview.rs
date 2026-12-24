@@ -25,7 +25,7 @@ use crate::{
 
 use super::view::{COMPACT_THUMBNAIL_BOUNDS, DETAILS_THUMBNAIL_BOUNDS};
 
-const PREVIEW_ICON_ROWS: u16 = 5;
+const PREVIEW_ICON_ROWS: u16 = 3;
 const LOOKAHEAD: usize = 2;
 const LOOKBEHIND: usize = 1;
 const SPECULATIVE_JOBS: usize = 2;

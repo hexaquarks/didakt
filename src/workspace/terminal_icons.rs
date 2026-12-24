@@ -8,13 +8,11 @@ use ratatui::{
 
 use crate::theme;
 
-// Pixel-aligned version of file-off.png for terminals without image uploads.
-// Each cell holds two vertical pixels. Leave the row background visible around the slash.
+// Keep the label readable on terminals without image uploads.
 pub(super) fn draw_file_off(frame: &mut Frame, bounds: Rect, rows: Range<u16>) -> bool {
-    const WIDTH: u16 = 8;
-    const HEIGHT: u16 = 4;
-    const PAPER: [(&str, &str); HEIGHT as usize] =
-        [("", "▀██▄"), (" ▄", "▀█▄"), (" ██▄", "▀"), (" ████▄", "")];
+    const WIDTH: u16 = 7;
+    const HEIGHT: u16 = 5;
+    const PAPER: [&str; HEIGHT as usize] = ["┌───┐ ╱", "│   └╱┐", "│ PDF │", "│╱    │", "╱─────┘"];
 
     if bounds.width < WIDTH || bounds.height < HEIGHT {
         return false;
@@ -22,16 +20,12 @@ pub(super) fn draw_file_off(frame: &mut Frame, bounds: Rect, rows: Range<u16>) -
 
     let left = bounds.x + (bounds.width - WIDTH) / 2;
     let top = (bounds.height - HEIGHT) / 2;
-    for (row, (before, after)) in (top..).zip(PAPER) {
+    for (row, stroke) in (top..).zip(PAPER) {
         if !rows.contains(&row) {
             continue;
         }
 
-        let line = Line::from(vec![
-            Span::styled(before, theme::METADATA),
-            Span::styled("▀▄", theme::TEXT),
-            Span::styled(after, theme::METADATA),
-        ]);
+        let line = Line::styled(stroke, theme::TEXT);
         let y = bounds.y + row - rows.start;
         frame.render_widget(line, Rect::new(left, y, WIDTH, 1));
     }

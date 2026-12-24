@@ -62,7 +62,7 @@ fn project_papers_show_a_cover_for_a_record_without_a_pdf() {
 
     let screen = app.screen();
     assert!(screen.contains("No PDF"), "{screen}");
-    assert!(screen.contains("▀▄"), "{screen}");
+    assert!(screen.contains("│ PDF │"), "{screen}");
 }
 
 #[test]
