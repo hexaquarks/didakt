@@ -240,7 +240,16 @@ impl Workspace {
         if editing_sections && self.pages_key(key) {
             return ControlFlow::Continue(());
         }
-        if self.handle_selection_key(key) {
+
+        // The drawer owns keyboard navigation, but explicit PDF controls still
+        // act on the selection. The color palette sits above both.
+        let sections_focused = self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.pages.borrow().sections_focused());
+        let palette_key =
+            self.graphics.get_mut().palette.is_some() || key.code == KeyCode::Char('c');
+        if (!sections_focused || palette_key) && self.handle_selection_key(key) {
             return ControlFlow::Continue(());
         }
         if self.is_quit_shortcut(key) {
@@ -1345,14 +1354,6 @@ impl Workspace {
         };
         if highlight_key.is_some_and(|code| self.highlight_key(code)) {
             return true;
-        }
-
-        if self
-            .reader
-            .as_ref()
-            .is_some_and(|reader| reader.pages.borrow().sections_focused())
-        {
-            return false;
         }
 
         let graphics = self.graphics.get_mut();
