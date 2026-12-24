@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use dbus_secret_service::{EncryptionType, Error, Item, SecretService};
-use secrecy::SecretString;
+use secrecy::SecretSlice;
 
 use super::{AssistantError, KEYCHAIN_SERVICE};
 
@@ -20,13 +20,13 @@ fn connection_error(error: Error) -> AssistantError {
     AssistantError::CredentialStore
 }
 
-pub(super) fn read(account: &str) -> Result<Option<SecretString>, AssistantError> {
+pub(super) fn read(account: &str) -> Result<Option<SecretSlice<u8>>, AssistantError> {
     // keyring's search unlocks locked items. Use its backend directly for silent reads.
     let service = SecretService::connect(EncryptionType::Dh).map_err(connection_error)?;
     find(&service, account).map_err(|_| AssistantError::CredentialStore)
 }
 
-fn find(service: &SecretService, account: &str) -> Result<Option<SecretString>, Error> {
+fn find(service: &SecretService, account: &str) -> Result<Option<SecretSlice<u8>>, Error> {
     let mut attributes = HashMap::from([
         ("service", KEYCHAIN_SERVICE),
         ("username", account),
@@ -50,13 +50,10 @@ fn find(service: &SecretService, account: &str) -> Result<Option<SecretString>, 
     read_unique(&collection.search_items(attributes)?)
 }
 
-fn read_unique(items: &[Item<'_>]) -> Result<Option<SecretString>, Error> {
+fn read_unique(items: &[Item<'_>]) -> Result<Option<SecretSlice<u8>>, Error> {
     match items {
         [] => Ok(None),
-        [item] => {
-            let key = String::from_utf8(item.get_secret()?).map_err(|_| Error::Parse)?;
-            Ok(Some(key.into()))
-        }
+        [item] => Ok(Some(item.get_secret()?.into())),
         _ => Err(Error::Parse),
     }
 }

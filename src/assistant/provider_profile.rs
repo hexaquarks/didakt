@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
@@ -184,13 +184,13 @@ impl Profile {
 }
 
 pub(super) trait SecretStore: Send + Sync {
-    fn get(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError>;
+    fn get(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError>;
 
-    fn get_for_login(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError> {
+    fn get_for_login(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
         self.get(provider)
     }
 
-    fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError>;
+    fn set(&self, provider: Provider, key: &[u8]) -> Result<(), AssistantError>;
     fn delete(&self, provider: Provider) -> Result<(), AssistantError>;
 }
 
@@ -237,7 +237,7 @@ impl Keychain {
         &self,
         provider: Provider,
         access: Access,
-    ) -> Result<Option<SecretString>, AssistantError> {
+    ) -> Result<Option<SecretSlice<u8>>, AssistantError> {
         #[cfg(target_os = "linux")]
         {
             let _ = access;
@@ -245,7 +245,7 @@ impl Keychain {
         }
 
         #[cfg(not(target_os = "linux"))]
-        with_keychain_access(access, || match self.entry(provider)?.get_password() {
+        with_keychain_access(access, || match self.entry(provider)?.get_secret() {
             Ok(key) => Ok(Some(key.into())),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(AssistantError::CredentialStore),
@@ -258,18 +258,18 @@ impl Keychain {
 mod linux;
 
 impl SecretStore for Keychain {
-    fn get(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError> {
+    fn get(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
         self.read(provider, Access::Background)
     }
 
-    fn get_for_login(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError> {
+    fn get_for_login(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
         self.read(provider, Access::Interactive)
     }
 
-    fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError> {
+    fn set(&self, provider: Provider, key: &[u8]) -> Result<(), AssistantError> {
         with_keychain_access(Access::Interactive, || {
             self.entry(provider)?
-                .set_password(key.expose_secret())
+                .set_secret(key)
                 .map_err(|_| AssistantError::CredentialStore)
         })
     }
@@ -338,7 +338,11 @@ pub(super) fn resolve_key(
 
     // Only a missing entry permits fallback. A locked store or invalid key must stay visible.
     let key = match store.get(provider)? {
-        Some(saved) => saved,
+        Some(saved) => {
+            let text = std::str::from_utf8(saved.expose_secret())
+                .map_err(|_| AssistantError::ProviderCredentials)?;
+            SecretString::from(text)
+        }
         None => read_environment(variable)
             .map(SecretString::from)
             .ok_or(AssistantError::MissingApiKey)?,

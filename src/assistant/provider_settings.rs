@@ -2,7 +2,7 @@ use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::{ExposeSecret, SecretSlice, SecretString};
 
 use super::AnswerProgress;
 use super::commands::Command;
@@ -420,7 +420,7 @@ enum KeyUpdate<'a> {
     Native {
         store: &'a dyn SecretStore,
         provider: Provider,
-        previous: Option<SecretString>,
+        previous: Option<SecretSlice<u8>>,
     },
     #[cfg(unix)]
     File(PrivateKey),
@@ -482,19 +482,8 @@ impl<'a> KeyUpdate<'a> {
             Self::Native {
                 store, provider, ..
             } => {
-                match key {
-                    Some(key) => store.set(*provider, key)?,
-                    None => store.delete(*provider)?,
-                }
-                let saved = store
-                    .get_for_login(*provider)
-                    .map_err(|_| AssistantError::CredentialStore)?;
-                if saved.as_ref().map(ExposeSecret::expose_secret)
-                    != key.map(ExposeSecret::expose_secret)
-                {
-                    return Err(AssistantError::CredentialStore);
-                }
-                Ok(())
+                let bytes = key.map(|value| value.expose_secret().as_bytes());
+                write_native(*store, *provider, bytes)
             }
             #[cfg(unix)]
             Self::File(file) => match key {
@@ -519,12 +508,16 @@ impl<'a> KeyUpdate<'a> {
                 if current == previous.as_ref().map(ExposeSecret::expose_secret) {
                     return Ok(());
                 }
-                if current != attempted.map(ExposeSecret::expose_secret) {
+                if current != attempted.map(|key| key.expose_secret().as_bytes()) {
                     return Err(AssistantError::InterruptedKeyUpdate);
                 }
 
-                self.apply(previous.as_ref())
-                    .map_err(|_| AssistantError::InterruptedKeyUpdate)
+                write_native(
+                    *store,
+                    *provider,
+                    previous.as_ref().map(ExposeSecret::expose_secret),
+                )
+                .map_err(|_| AssistantError::InterruptedKeyUpdate)
             }
             // File writes discard failed revisions directly. Failed deletion leaves the old profile intact.
             #[cfg(unix)]
@@ -545,6 +538,26 @@ impl<'a> KeyUpdate<'a> {
                 .map_err(|_| AssistantError::InterruptedKeyUpdate),
         }
     }
+}
+
+fn write_native(
+    store: &dyn SecretStore,
+    provider: Provider,
+    value: Option<&[u8]>,
+) -> Result<(), AssistantError> {
+    match value {
+        Some(bytes) => store.set(provider, bytes)?,
+        None => store.delete(provider)?,
+    }
+
+    let saved = store
+        .get_for_login(provider)
+        .map_err(|_| AssistantError::CredentialStore)?;
+    if saved.as_ref().map(ExposeSecret::expose_secret) != value {
+        return Err(AssistantError::CredentialStore);
+    }
+
+    Ok(())
 }
 
 fn key_update_path(profile: &Path) -> PathBuf {

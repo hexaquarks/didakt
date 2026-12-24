@@ -3,17 +3,18 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::Mode;
+use secrecy::SecretString;
 
 use super::*;
 
 struct AbsentService;
 
 impl SecretStore for AbsentService {
-    fn get(&self, _: Provider) -> Result<Option<SecretString>, AssistantError> {
+    fn get(&self, _: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
         Err(AssistantError::NoSecretService)
     }
 
-    fn set(&self, _: Provider, _: &SecretString) -> Result<(), AssistantError> {
+    fn set(&self, _: Provider, _: &[u8]) -> Result<(), AssistantError> {
         panic!("unavailable native service")
     }
 
@@ -368,21 +369,21 @@ struct FailingWrite {
 }
 
 impl SecretStore for FailingWrite {
-    fn get(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError> {
+    fn get(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
         let saved = self.store.get(provider)?;
         if self.external_change
             && saved
                 .as_ref()
-                .is_some_and(|key| key.expose_secret() == "replacement")
+                .is_some_and(|key| key.expose_secret() == b"replacement")
         {
             // Simulate an external client changing the verified key before profile commit.
-            self.store.set(provider, &"external".into())?;
+            self.store.set(provider, b"external")?;
         }
         Ok(saved)
     }
 
-    fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError> {
-        if key.expose_secret() == "replacement" {
+    fn set(&self, provider: Provider, key: &[u8]) -> Result<(), AssistantError> {
+        if key == b"replacement" {
             self.store.set(provider, key)?;
             if let Some(directory) = &self.discard_staging {
                 for entry in directory.read_dir().unwrap() {
@@ -409,6 +410,12 @@ impl SecretStore for FailingWrite {
 
 #[test]
 fn malformed_native_key_blocks_requests_but_allows_explicit_repair_and_logout() {
+    for malformed in [b"synthetic-key\n".as_slice(), b"\xff"] {
+        check_native_repair(malformed);
+    }
+}
+
+fn check_native_repair(malformed: &[u8]) {
     let sandbox = Sandbox::new();
     let provider = Provider::DeepSeek;
     let profile = Profile::new(provider, "deepseek-flash");
@@ -423,15 +430,14 @@ fn malformed_native_key_blocks_requests_but_allows_explicit_repair_and_logout() 
         external_change: false,
         discard_staging: Some(path.parent().unwrap().to_owned()),
     });
-    let malformed = SecretString::from("synthetic-key\n");
-    store.store.set(provider, &malformed).unwrap();
+    store.store.set(provider, malformed).unwrap();
     app.providers.backends.store = store.clone();
 
     let rejected = crate::assistant::provider_settings::save_connection(
         Some(path),
         Profile::load(path),
         &profile,
-        Some(&malformed),
+        Some(&SecretString::from("invalid key")),
         crate::assistant::commands::Command::Login,
         &app.providers.backends,
     );
@@ -441,12 +447,12 @@ fn malformed_native_key_blocks_requests_but_allows_explicit_repair_and_logout() 
     wait_screen(&mut app, "Could not load or save provider preferences");
     assert_eq!(Profile::load(path).unwrap(), profile);
     let restored = store.get(provider).unwrap().unwrap();
-    assert!(restored.expose_secret() == malformed.expose_secret());
+    assert!(restored.expose_secret() == malformed);
     sandbox.assert_cleanup_finished();
 
     let mut reopened = sandbox.app(&endpoint);
     let native = Arc::new(MemoryStore::default());
-    native.set(provider, &restored).unwrap();
+    native.set(provider, restored.expose_secret()).unwrap();
     reopened.providers.backends.store = native.clone();
     submit(&mut reopened, "/model", None);
     wait_screen(&mut reopened, "invalid or rejected");
@@ -455,14 +461,14 @@ fn malformed_native_key_blocks_requests_but_allows_explicit_repair_and_logout() 
     choose(&mut reopened, 4, "DeepSeek Flash", "new-key");
     wait_screen(&mut reopened, "Connected to DeepSeek API");
     let saved = native.get(provider).unwrap().unwrap();
-    assert!(saved.expose_secret() == "new-key");
+    assert!(saved.expose_secret() == b"new-key");
     for expected in ["replacement", "new-key"] {
         let request = requests.recv_timeout(DEADLINE).unwrap();
         assert!(request.headers.contains(expected));
     }
 
     press(&mut reopened, KeyCode::Esc, None);
-    native.set(provider, &malformed).unwrap();
+    native.set(provider, malformed).unwrap();
     submit(&mut reopened, "/logout", None);
     wait_screen(&mut reopened, "Disconnected");
     assert!(native.get(provider).unwrap().is_none());
@@ -485,10 +491,7 @@ fn failed_native_replacement_restores_the_key_or_blocks_requests() {
             external_change: false,
             discard_staging: discard_staging.then(|| sandbox.profile.parent().unwrap().to_owned()),
         });
-        store
-            .store
-            .set(Provider::DeepSeek, &"prior".into())
-            .unwrap();
+        store.store.set(Provider::DeepSeek, b"prior").unwrap();
         app.providers.backends.store = store.clone();
 
         choose(&mut app, 4, "DeepSeek Flash", "replacement");
@@ -498,7 +501,7 @@ fn failed_native_replacement_restores_the_key_or_blocks_requests() {
         let marker = sandbox.profile.with_file_name("provider-key-update");
         assert_eq!(marker.exists(), refuse_restore);
         let current = store.get(Provider::DeepSeek).unwrap().unwrap();
-        assert_eq!(current.expose_secret() == "prior", !refuse_restore);
+        assert_eq!(current.expose_secret() == b"prior", !refuse_restore);
     }
 }
 
@@ -602,11 +605,11 @@ fn plaintext_keys_never_enter_an_existing_checkout() {
 struct RefusingDelete(PathBuf);
 
 impl SecretStore for RefusingDelete {
-    fn get(&self, _: Provider) -> Result<Option<SecretString>, AssistantError> {
-        Ok(Some("prior".into()))
+    fn get(&self, _: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
+        Ok(Some(b"prior".to_vec().into()))
     }
 
-    fn set(&self, _: Provider, _: &SecretString) -> Result<(), AssistantError> {
+    fn set(&self, _: Provider, _: &[u8]) -> Result<(), AssistantError> {
         panic!("the prior key is intact")
     }
 
@@ -734,7 +737,7 @@ fn check_removal_failure(interrupted: bool) {
     assert_eq!(marker.exists(), interrupted);
 
     let store = Arc::new(MemoryStore::default());
-    store.set(Provider::DeepSeek, &"prior".into()).unwrap();
+    store.set(Provider::DeepSeek, b"prior").unwrap();
     app.providers.backends.store = store.clone();
     choose(&mut app, 4, "DeepSeek Flash", "replacement");
     wait_screen(&mut app, "ownership");
@@ -742,7 +745,7 @@ fn check_removal_failure(interrupted: bool) {
     assert!(fs::read(&sandbox.profile).unwrap() == original);
     assert!(fs::read_to_string(sandbox.key()).unwrap() == "synthetic-key");
     let saved = store.get(Provider::DeepSeek).unwrap().unwrap();
-    assert!(saved.expose_secret() == "prior");
+    assert!(saved.expose_secret() == b"prior");
 
     assert_eq!(marker.exists(), interrupted);
     if interrupted {
@@ -865,10 +868,7 @@ fn failed_profile_commit_preserves_an_external_native_replacement() {
         external_change: true,
         discard_staging: Some(sandbox.profile.parent().unwrap().to_owned()),
     });
-    store
-        .store
-        .set(Provider::DeepSeek, &"prior".into())
-        .unwrap();
+    store.store.set(Provider::DeepSeek, b"prior").unwrap();
     app.providers.backends.store = store.clone();
 
     choose(&mut app, 4, "DeepSeek Flash", "replacement");
@@ -881,7 +881,7 @@ fn failed_profile_commit_preserves_an_external_native_replacement() {
     );
     assert!(!sandbox.profile.exists());
     let saved = store.get(Provider::DeepSeek).unwrap().unwrap();
-    assert!(saved.expose_secret() == "external");
+    assert!(saved.expose_secret() == b"external");
 }
 
 #[test]
