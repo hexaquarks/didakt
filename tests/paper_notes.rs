@@ -3428,6 +3428,53 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
 }
 
 #[test]
+fn paper_tabs_bulk_close_stops_before_removing_any_tab_on_note_conflict() {
+    let profile = Profile::new();
+    let path = profile.notes_path(3);
+    fs::write(&path, "Original").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    prefix(&mut workspace, 'P');
+    open(&mut workspace, profile.paper(2));
+    open(&mut workspace, profile.paper(3));
+    toggle_notes(&mut workspace);
+    fs::write(&path, "External").unwrap();
+    workspace.handle_paste("Local ".into());
+
+    assert!(screen(&workspace).contains("Local Original"));
+    for steps in [1, 2] {
+        prefix(&mut workspace, 'W');
+        assert!(screen(&workspace).contains("Close all but pinned"));
+        for _ in 0..steps {
+            press(&mut workspace, KeyCode::Up);
+        }
+        press(&mut workspace, KeyCode::Enter);
+
+        let view = screen(&workspace);
+        assert!(view.contains("Local Original"), "{view}");
+        assert!(view.contains("notes changed on"), "{view}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "External");
+    }
+
+    prefix(&mut workspace, 'y');
+    assert!(screen(&workspace).contains("Draft kept"));
+    prefix(&mut workspace, '[');
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        profile.paper(2).id
+    );
+
+    prefix(&mut workspace, 'W');
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        profile.paper(1).id
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), "External");
+}
+
+#[test]
 fn paper_tabs_clear_parked_vim_selections_when_switching_to_standard() {
     let profile = Profile::new();
     let path = profile.notes_path(1);

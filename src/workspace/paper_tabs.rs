@@ -290,6 +290,40 @@ impl Workspace {
         }
     }
 
+    fn close_tab_group(&mut self, keep_pinned: bool) {
+        let Some(active) = self.active_tab() else {
+            return;
+        };
+
+        let keep = if keep_pinned {
+            self.tabs.order.partition_point(|tab| tab.pinned)
+        } else {
+            0
+        };
+
+        if keep == 0 {
+            if !self.flush_notes_before_leaving() {
+                return;
+            }
+
+            // Browse can restore a parked reader on return. None should survive here.
+            self.tabs.parked.clear();
+            self.leave_reader(false);
+        } else if active >= keep {
+            // The nearest surviving pin owns the next reader. Switching can fail to save.
+            self.switch_tab(keep - 1);
+            if self.active_tab() != Some(keep - 1) {
+                return;
+            }
+        }
+
+        self.tabs.hovered.set(None);
+        for tab in self.tabs.order.drain(keep..) {
+            self.tabs.parked.remove(&tab.id);
+            self.assistant.cancel_tab(&tab.id);
+        }
+    }
+
     fn close_tab(&mut self, index: usize) {
         if self.tabs.order[index].pinned {
             return;
@@ -326,7 +360,7 @@ struct Menu {
     id: PaperId,
     pinned: bool,
     selected: usize,
-    bounds: Cell<Rect>,
+    bounds: Cell<Option<Rect>>,
     anchor: Position,
 }
 
@@ -537,7 +571,11 @@ impl Workspace {
                     self.apply_tab_action(&menu, row);
                     return true;
                 }
-                if menu.bounds.get().contains(point) {
+                if menu
+                    .bounds
+                    .get()
+                    .is_some_and(|bounds| bounds.contains(point))
+                {
                     return true;
                 }
             }
@@ -570,14 +608,7 @@ impl Workspace {
                 };
 
                 if button == MouseButton::Right {
-                    let tab = &self.tabs.order[index];
-                    self.tabs.menu = Some(Menu {
-                        id: tab.id.clone(),
-                        pinned: tab.pinned,
-                        selected: 0,
-                        bounds: Cell::default(),
-                        anchor: point,
-                    });
+                    self.open_tab_menu(index, point);
                 } else if button == MouseButton::Left {
                     if self.tabs.hovered.get() == Some(index)
                         && point.x + CLOSE_OFFSET == rect.right()
@@ -598,6 +629,34 @@ impl Workspace {
         true
     }
 
+    pub(super) fn open_active_tab_menu(&mut self, screen: Rect) {
+        let Some(active) = self.active_tab() else {
+            return;
+        };
+
+        let area = self.workspace_layout(screen).tabs;
+        if area.is_empty() {
+            return;
+        }
+
+        let target =
+            visible_tabs(area, &self.tabs.order, active).find(|(index, _, _)| *index == active);
+        if let Some((_, rect, _)) = target {
+            self.open_tab_menu(active, rect.as_position());
+        }
+    }
+
+    fn open_tab_menu(&mut self, index: usize, anchor: Position) {
+        let tab = &self.tabs.order[index];
+        self.tabs.menu = Some(Menu {
+            id: tab.id.clone(),
+            pinned: tab.pinned,
+            selected: 0,
+            bounds: Cell::default(),
+            anchor,
+        });
+    }
+
     pub(super) fn dismiss_tab_menu(&mut self) {
         self.tabs.cancel_press();
         self.tabs.menu = None;
@@ -608,10 +667,12 @@ impl Workspace {
             return;
         };
 
-        if row == 0 {
-            self.tabs.toggle_pin(index);
-        } else if !menu.pinned {
-            self.close_tab(index);
+        match menu.label().lines().nth(row) {
+            Some("Pin" | "Unpin") => self.tabs.toggle_pin(index),
+            Some("Close") => self.close_tab(index),
+            Some("Close all") => self.close_tab_group(false),
+            Some("Close all but pinned") => self.close_tab_group(true),
+            _ => {}
         }
     }
 
@@ -639,9 +700,19 @@ impl Workspace {
         };
 
         match key {
-            KeyCode::Enter => self.apply_tab_action(&menu, menu.selected),
+            KeyCode::Enter => {
+                // A resize can hide the menu. Dismiss it without activating an unseen row.
+                if menu.bounds.get().is_none_or(|bounds| !bounds.is_empty()) {
+                    self.apply_tab_action(&menu, menu.selected);
+                }
+            }
             KeyCode::Up | KeyCode::Down => {
-                menu.selected = (menu.selected + 1) % menu.label().lines().count();
+                let count = menu.label().lines().count();
+                menu.selected = if key == KeyCode::Up {
+                    (menu.selected + count - 1) % count
+                } else {
+                    (menu.selected + 1) % count
+                };
                 self.tabs.menu = Some(menu);
             }
             KeyCode::Esc => {}
@@ -666,7 +737,7 @@ impl Workspace {
                 }
             }
 
-            menu.bounds.set(bounds);
+            menu.bounds.set(Some(bounds));
             graphics.draw_picker(frame, bounds, menu.label(), active);
         }
     }
@@ -674,18 +745,17 @@ impl Workspace {
 
 impl Menu {
     fn label(&self) -> &'static str {
-        if self.pinned { "Unpin" } else { "Pin\nClose" }
+        if self.pinned {
+            "Unpin\nClose all\nClose all but pinned"
+        } else {
+            "Pin\nClose\nClose all\nClose all but pinned"
+        }
     }
 
     fn row_at(&self, point: Position) -> Option<usize> {
-        let rows = action_picker::menu_rows(self.bounds.get(), self.label());
+        let rows = action_picker::menu_rows(self.bounds.get()?, self.label());
         if !rows.contains(point) {
             return None;
-        }
-
-        // A single native action spans both rows of the button.
-        if self.pinned {
-            return Some(0);
         }
 
         Some(usize::from(point.y - rows.y))

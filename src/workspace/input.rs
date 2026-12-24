@@ -536,6 +536,7 @@ impl Workspace {
             'H' | 'J' | 'K' | 'L' => self.resize_directional_pane(command, screen),
             '=' => self.reset_pane_sizes(),
             '[' | ']' | '{' | '}' | 'P' | 'w' => self.tab_command(command),
+            'W' => self.open_active_tab_menu(screen),
             'c' => self.cycle_pane(false),
             'm' => self.select_paper_side(self.paper_side_mode().opposite()),
             'p' => self.focus_pane(Focus::Content),

@@ -3155,7 +3155,8 @@ fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
 fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
-    for (version, title) in [(1, "First"), (2, "Second"), (3, "Third")] {
+    // Leave the active title outside the menu so its style remains observable.
+    for (version, title) in [(1, "First"), (2, "Second paper on galaxies"), (3, "Third")] {
         workspace.open(profile.paper(title, version));
         wait_for_page(&mut workspace, PAGE_ONE);
     }
@@ -3221,7 +3222,10 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     click(&mut workspace, screen, left_padding);
     assert_eq!(workspace.active_document().unwrap().0.title, "Third");
     release_tab(&mut workspace, screen, left_padding);
-    assert_eq!(workspace.active_document().unwrap().0.title, "Second");
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(2)
+    );
 
     open_menu(&mut workspace);
     tab_shortcut(&mut workspace, ']');
@@ -3278,7 +3282,7 @@ fn paper_tabs_open_the_same_unpin_menu_from_both_pin_cells() {
 fn paper_tabs_keep_unpin_visible_when_the_screen_edge_moves_it_over_a_wide_title() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
-    let titles = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "日本語"];
+    let titles = ["Alpha", "Bravo", "Charlie", "Delta", "日本語", "Echo"];
     for (index, title) in titles.into_iter().enumerate() {
         workspace.open(profile.paper(title, index as u32 + 1));
         wait_for_page(&mut workspace, PAGE_ONE);
@@ -3286,19 +3290,20 @@ fn paper_tabs_keep_unpin_visible_when_the_screen_edge_moves_it_over_a_wide_title
     }
 
     // At this width the text menu would start on the second cell of 本.
-    let screen = Rect::new(0, 0, 73, 27);
-    let last = Rect::new(60, 0, 13, 1);
+    let screen = Rect::new(0, 0, 76, 27);
+    let last = Rect::new(60, 0, 16, 1);
     let pin = label_in(&workspace, screen, last, "📌");
-    let origin = label_in(&workspace, screen, last, "本");
+    let row = Rect::new(0, 0, screen.width, 1);
+    let origin = label_in(&workspace, screen, row, "本");
     mouse(
         &mut workspace,
         screen,
         pin,
         MouseEventKind::Down(MouseButton::Right),
     );
-    assert_eq!(label_in(&workspace, screen, last, "┌"), origin);
+    assert_eq!(label_in(&workspace, screen, row, "┌"), origin);
     press(&mut workspace, KeyCode::Esc);
-    assert_eq!(label_in(&workspace, screen, last, "本"), origin);
+    assert_eq!(label_in(&workspace, screen, row, "本"), origin);
 }
 
 #[test]
@@ -3348,7 +3353,8 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     mouse(&mut workspace, screen, first, right_click);
     let unpin = label_in(&workspace, screen, screen, "Unpin");
     assert_eq!(unpin.y, first.y + 1);
-    assert!(!render(&workspace).contains("Close"));
+    let close_all = label_in(&workspace, screen, screen, "Close all");
+    assert_eq!(close_all.y, unpin.y + 1);
     press(&mut workspace, KeyCode::Esc);
     assert!(render(&workspace).contains('📌'));
 
@@ -3364,6 +3370,94 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
         workspace.active_document().unwrap().0.id,
         TestProfile::paper_id(1)
     );
+}
+
+#[test]
+fn paper_tabs_bulk_menu_preserves_pins_in_order_and_restores_the_nearest_reader() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    for (version, title) in [(1, "Aster"), (2, "Birch")] {
+        workspace.open(profile.paper(title, version));
+        wait_for_page(&mut workspace, PAGE_ONE);
+        tab_shortcut(&mut workspace, 'P');
+    }
+
+    press(&mut workspace, KeyCode::Right);
+    wait_for_page(&mut workspace, "2 / 3");
+    let position = workspace.active_document().unwrap().2;
+    tab_shortcut(&mut workspace, 'c');
+    assert!(workspace.handle_paste("draft ".into()));
+
+    for (version, title) in [(3, "Cedar"), (4, "Delta")] {
+        workspace.open(profile.paper(title, version));
+        wait_for_page(&mut workspace, PAGE_ONE);
+    }
+
+    let screen = Rect::new(0, 0, 120, 28);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let aster = label_in(&workspace, screen, row, "Aster");
+    let right_click = MouseEventKind::Down(MouseButton::Right);
+    mouse(&mut workspace, screen, aster, right_click);
+    let keep = label_in(&workspace, screen, screen, "Close all but pinned");
+    click(&mut workspace, screen, keep);
+
+    let (paper, _, restored) = workspace.active_document().unwrap();
+    assert_eq!(paper.title, "Birch");
+    assert_eq!(restored, position);
+    assert!(workspace.handle_paste("still focused".into()));
+    let view = render_at(&workspace, screen.width, screen.height);
+    assert!(view.contains("draft still focused"), "{view}");
+    let strip = view.lines().next().unwrap();
+    assert_eq!(strip.matches('📌').count(), 2);
+    assert!(strip.find("Aster").unwrap() < strip.find("Birch").unwrap());
+    assert!(!strip.contains("Cedar") && !strip.contains("Delta"));
+
+    // With only pins left, keeping them leaves the active editor untouched.
+    tab_shortcut(&mut workspace, 'W');
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(render_at(&workspace, screen.width, screen.height), view);
+
+    let aster = label_in(&workspace, screen, row, "Aster");
+    mouse(&mut workspace, screen, aster, right_click);
+    let all = label_in(&workspace, screen, screen, "Close all");
+    click(&mut workspace, screen, all);
+    assert!(workspace.active_document().is_none());
+    tab_shortcut(&mut workspace, ']');
+    assert!(workspace.active_document().is_none());
+}
+
+#[test]
+fn paper_tabs_keyboard_menu_closes_unpinned_and_final_tabs_at_both_sizes() {
+    for (width, height) in [(120, 28), (58, 18)] {
+        let profile = TestProfile::new();
+        let mut workspace = profile.workspace();
+        workspace.open(profile.paper("Aster", 1));
+        wait_for_page(&mut workspace, PAGE_ONE);
+        let before = render_at(&workspace, width, height);
+
+        tab_shortcut(&mut workspace, 'W');
+        let menu = render_at(&workspace, width, height);
+        assert!(menu.contains("Close all but pinned"), "{menu}");
+        press(&mut workspace, KeyCode::Esc);
+        assert_eq!(render_at(&workspace, width, height), before);
+
+        tab_shortcut(&mut workspace, 'W');
+        press(&mut workspace, KeyCode::Up);
+        press(&mut workspace, KeyCode::Enter);
+        assert!(workspace.active_document().is_none());
+
+        workspace.open(profile.paper("Birch", 2));
+        wait_for_page(&mut workspace, PAGE_ONE);
+        tab_shortcut(&mut workspace, 'P');
+        tab_shortcut(&mut workspace, 'w');
+        assert!(render_at(&workspace, width, height).contains('📌'));
+
+        tab_shortcut(&mut workspace, 'W');
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Enter);
+        assert!(workspace.active_document().is_none());
+    }
 }
 
 #[test]
