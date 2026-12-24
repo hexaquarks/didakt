@@ -603,6 +603,12 @@ fn plaintext_keys_never_enter_an_existing_checkout() {
     }
 }
 
+fn logout_account(path: &Path) -> String {
+    crate::assistant::provider_profile::Keychain::new(Some(path))
+        .account(Provider::DeepSeek)
+        .unwrap()
+}
+
 struct RefusingDelete(PathBuf);
 
 impl SecretStore for RefusingDelete {
@@ -616,7 +622,8 @@ impl SecretStore for RefusingDelete {
 
     fn delete(&self, _: Provider) -> Result<(), AssistantError> {
         assert_eq!(Profile::load(&self.0)?.provider, Provider::DeepSeek);
-        assert!(self.0.with_file_name("provider-key-logout").is_file());
+        let marker = self.0.with_file_name("provider-key-logout");
+        assert_eq!(fs::read_to_string(marker).unwrap(), logout_account(&self.0));
         Err(AssistantError::CredentialStore)
     }
 }
@@ -659,7 +666,11 @@ fn interrupted_native_logout_remains_retryable_on_either_side_of_deletion() {
         if !already_deleted {
             store.set(provider, b"prior").unwrap();
         }
-        fs::write(path.with_file_name("provider-key-logout"), []).unwrap();
+        fs::write(
+            path.with_file_name("provider-key-logout"),
+            logout_account(path),
+        )
+        .unwrap();
 
         let (endpoint, _requests) = http_fixture(vec![]);
         let mut reopened = sandbox.app(&endpoint);
@@ -691,6 +702,66 @@ fn interrupted_native_logout_remains_retryable_on_either_side_of_deletion() {
         assert!(neighbor.expose_secret() == b"neighbor");
         sandbox.assert_cleanup_finished();
     }
+}
+
+#[test]
+fn interrupted_logout_requires_the_original_native_account() {
+    let sandbox = Sandbox::new();
+    let path = &sandbox.profile;
+    let marker = path.with_file_name("provider-key-logout");
+    let active = Profile::new(Provider::DeepSeek, "deepseek-flash");
+    let disconnected = Profile::new(Provider::Disconnected, "");
+    active.stage(path).unwrap().persist(path).unwrap();
+    fs::write(&marker, logout_account(path)).unwrap();
+
+    let store = Arc::new(MemoryStore::default());
+    store.set(Provider::DeepSeek, b"prior").unwrap();
+    store.set(Provider::Gemini, b"neighbor").unwrap();
+    let (endpoint, _requests) = http_fixture(vec![]);
+    let mut app = sandbox.app(&endpoint);
+    app.providers.backends.store = store.clone();
+
+    let retry = |settings: &Path| {
+        crate::assistant::provider_settings::save_connection(
+            Some(settings),
+            Profile::load(settings),
+            &disconnected,
+            None,
+            crate::assistant::commands::Command::Logout,
+            &app.providers.backends,
+        )
+    };
+    let refuse = |settings: &Path| {
+        let before = fs::read(settings).ok();
+        let error = retry(settings).unwrap_err();
+        assert!(error.to_string().contains("original library"));
+        assert_eq!(fs::read(settings).ok(), before);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), logout_account(path));
+        for provider in [Provider::DeepSeek, Provider::Gemini] {
+            assert!(store.get(provider).unwrap().is_some());
+        }
+    };
+
+    let alias = sandbox.root.path().join("alias");
+    symlink(sandbox.root.path().join("library"), &alias).unwrap();
+    refuse(&alias.join("assistant/provider.json"));
+
+    fs::remove_file(path).unwrap();
+    refuse(path);
+    fs::write(path, b"{").unwrap();
+    refuse(path);
+
+    let other = Profile::new(Provider::Gemini, "gemini-model");
+    other.stage(path).unwrap().persist(path).unwrap();
+    refuse(path);
+    disconnected.stage(path).unwrap().persist(path).unwrap();
+    refuse(path);
+
+    // After profile commit, only an already deleted entry permits cleanup.
+    store.delete(Provider::DeepSeek).unwrap();
+    assert!(retry(path).unwrap().is_none());
+    assert!(!marker.exists());
+    assert!(store.get(Provider::Gemini).unwrap().is_some());
 }
 
 #[test]

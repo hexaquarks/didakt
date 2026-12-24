@@ -1,4 +1,5 @@
 use std::fs::{self, File, TryLockError};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -307,6 +308,13 @@ pub(super) fn save_connection(
     }
 
     let old = previous.as_ref().ok();
+    if command == Command::Logout
+        && interrupted
+        && let Some(path) = path
+    {
+        verify_logout_target(path, old, backends.store.as_ref())?;
+    }
+
     #[cfg(unix)]
     if command != Command::Model
         && let Some(path) = path
@@ -348,7 +356,13 @@ pub(super) fn save_connection(
     if let Some(change) = &update {
         // A crash between writes must never authorize a request with the wrong key.
         if !interrupted && let Some(marker) = &marker {
-            begin_marker(marker, File::sync_all)?;
+            let account = match (command, change) {
+                (Command::Logout, KeyUpdate::Native { provider, .. }) => {
+                    Keychain::new(path).account(*provider)?
+                }
+                _ => String::new(),
+            };
+            begin_marker(marker, account.as_bytes(), File::sync_all)?;
         }
 
         if let Err(error) = change.apply(new_key) {
@@ -613,12 +627,73 @@ fn logout_path(profile: &Path) -> PathBuf {
     profile.with_file_name("provider-key-logout")
 }
 
+// Aliases share the marker but not the path-derived native account.
+fn verify_logout_target(
+    path: &Path,
+    active: Option<&Profile>,
+    store: &dyn SecretStore,
+) -> Result<(), AssistantError> {
+    let active = active.ok_or(AssistantError::LogoutTargetChanged)?;
+    let mut options = File::options();
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+    }
+
+    let marker = options
+        .read(true)
+        .open(logout_path(path))
+        .map_err(|_| AssistantError::LogoutTargetChanged)?;
+    if !marker.metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err(AssistantError::LogoutTargetChanged);
+    }
+
+    let mut account = Vec::new();
+    marker
+        .take(128)
+        .read_to_end(&mut account)
+        .map_err(|_| AssistantError::LogoutTargetChanged)?;
+    let keychain = Keychain::new(Some(path));
+    let providers = [
+        Provider::OpenAi,
+        Provider::Anthropic,
+        Provider::Gemini,
+        Provider::DeepSeek,
+    ];
+    let target = providers
+        .into_iter()
+        .find(|provider| {
+            keychain
+                .account(*provider)
+                .is_ok_and(|name| name.as_bytes() == account)
+        })
+        .ok_or(AssistantError::LogoutTargetChanged)?;
+
+    if active.provider == target && active.key_source != KeySource::PrivateFile {
+        return Ok(());
+    }
+
+    // A crash after committing disconnection can leave just the marker.
+    if active.provider == Provider::Disconnected && store.get_for_login(target)?.is_none() {
+        return Ok(());
+    }
+
+    Err(AssistantError::LogoutTargetChanged)
+}
+
 fn begin_marker(
     path: &Path,
+    contents: &[u8],
     sync: impl FnOnce(&File) -> std::io::Result<()>,
 ) -> Result<(), AssistantError> {
     let directory = path.parent().ok_or(AssistantError::ProviderPreferences)?;
-    let marker = tempfile::NamedTempFile::new_in(directory)
+    let mut marker = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|_| AssistantError::ProviderPreferences)?;
+    marker
+        .write_all(contents)
         .map_err(|_| AssistantError::ProviderPreferences)?;
     sync(marker.as_file()).map_err(|_| AssistantError::ProviderPreferences)?;
     marker
@@ -678,11 +753,11 @@ fn failed_marker_sync_preserves_request_admission_and_existing_markers() {
 
     let marker = key_update_path(&path);
     let fail_sync = |_: &File| Err(std::io::Error::other("synthetic sync failure"));
-    assert!(begin_marker(&marker, fail_sync).is_err());
+    assert!(begin_marker(&marker, b"", fail_sync).is_err());
     assert!(!marker_pending(&marker).unwrap());
     assert!(lock_current_profile(Some(&path), &active).is_ok());
 
-    begin_marker(&marker, File::sync_all).unwrap();
-    assert!(begin_marker(&marker, fail_sync).is_err());
+    begin_marker(&marker, b"", File::sync_all).unwrap();
+    assert!(begin_marker(&marker, b"", fail_sync).is_err());
     assert!(marker_pending(&marker).unwrap());
 }
