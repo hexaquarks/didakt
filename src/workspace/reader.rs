@@ -371,6 +371,35 @@ impl Reader {
         ])
         .areas(area);
 
+        // Only the document body shares space with thumbnails. The title and
+        // toolbar always span the entire reader, including the Pages column.
+        let mut heading = heading;
+        let mut body = body;
+        let mut pages_visible = false;
+        if self.document().is_some() {
+            let mut pages = self.pages.borrow_mut();
+            let width = pages.layout(
+                presentation.pane,
+                toolbar.bottom(),
+                body.y,
+                presentation.pages_visible,
+            );
+            pages_visible = width > 0;
+            body.x += width;
+            body.width = body.width.saturating_sub(width);
+            pages
+                .drawer
+                .extend_header(frame, &mut heading, presentation.focused);
+            graphics.drawer_right = pages.drawer.right();
+        } else {
+            self.pages.replace(Default::default());
+        }
+
+        let title = if heading.width > area.width {
+            title_lines(&self.paper.title, heading.width, gutter, title_rows)
+        } else {
+            title
+        };
         for (row, line) in title.into_iter().enumerate() {
             let mut line_area = Rect::new(heading.x, heading.y + row as u16, heading.width, 1);
             if row == 0 && line.width() + 2 * usize::from(gutter) > usize::from(heading.width) {
@@ -390,26 +419,6 @@ impl Reader {
                     .borrow_mut()
                     .push((rect, KeyCode::Char('s')));
             }
-        }
-
-        // Only the document body shares space with thumbnails. The title and
-        // toolbar always span the entire reader, including the Pages column.
-        let mut body = body;
-        let mut pages_visible = false;
-        if self.document().is_some() {
-            let mut pages = self.pages.borrow_mut();
-            let width = pages.layout(
-                presentation.pane,
-                toolbar.bottom(),
-                body.y,
-                presentation.pages_visible,
-            );
-            pages_visible = width > 0;
-            body.x += width;
-            body.width = body.width.saturating_sub(width);
-            graphics.drawer_right = pages.drawer.right();
-        } else {
-            self.pages.replace(Default::default());
         }
 
         let status = match &self.state {

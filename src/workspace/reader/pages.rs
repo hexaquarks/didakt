@@ -129,7 +129,8 @@ impl Pages {
             let x = inner.x + self.area.width - 1;
             self.toggle = Some(Position::new(x, strip.y + strip.height / 2));
         }
-        self.drawer.layout(pane, top, inner.x + self.area.width);
+        self.drawer
+            .layout(pane, top, page_top, inner.x + self.area.width);
         self.area.width
     }
 

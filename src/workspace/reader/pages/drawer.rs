@@ -5,13 +5,13 @@ use ratatui::{
     Frame,
     layout::{Position, Rect},
     style::{Style, Stylize},
-    text::{Line, Span},
+    text::Line,
     widgets::Clear,
 };
 use ratatui_textarea::TextArea;
 
 use super::{Focus, Reader, Sections, Workspace, theme};
-use crate::workspace::text::truncate;
+use crate::workspace::view::{draw_pane_border, pane_content};
 
 const SLIDE: Duration = Duration::from_millis(160);
 
@@ -24,7 +24,9 @@ pub(in crate::workspace::reader) struct Drawer {
     query: TextArea<'static>,
     slide: Option<Instant>,
     area: Rect,
-    width: u16,
+    extension: Rect,
+    filter: Rect,
+    clip: Rect,
 }
 
 impl Drawer {
@@ -65,38 +67,108 @@ impl Drawer {
         let now = Instant::now();
         let elapsed = self.slide.map_or(SLIDE, |start| now.duration_since(start));
         self.slide = Some(now - SLIDE.saturating_sub(elapsed));
-        if self.open && matches!(self.sections, Sections::Failed) {
-            self.sections = Sections::Idle;
+        if self.open {
+            match &mut self.sections {
+                Sections::Ready(tree) => tree.reveal_current(),
+                Sections::Failed => self.sections = Sections::Idle,
+                _ => {}
+            }
         }
     }
 
-    pub(super) fn layout(&mut self, pane: Rect, top: u16, document_x: u16) {
-        let available = pane.right();
-        let preferred = (available.saturating_mul(2) / 5).clamp(32, 52);
-        let width = preferred.max(document_x).min(available);
-        self.area = Rect::new(0, top, width, pane.bottom().saturating_sub(top));
+    pub(super) fn layout(&mut self, pane: Rect, top: u16, page_top: u16, document_x: u16) {
         let progress = self.slide.map_or(1.0, |start| {
             (start.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.0)
         });
-        let fraction = if self.open { progress } else { 1.0 - progress };
-        self.width = (fraction * f32::from(width)).round() as u16;
+        let t = if self.open { progress } else { 1.0 - progress };
+        self.layout_at(pane, top, page_top, document_x, t);
+    }
+
+    fn layout_at(&mut self, pane: Rect, top: u16, page_top: u16, document_x: u16, t: f32) {
+        let eased = t * t * (3.0 - 2.0 * t);
+        let reveal = |width: u16| (eased * f32::from(width)).round() as u16;
+        let offset = reveal(pane.x);
+        let left = pane.x - offset;
+        self.extension = Rect::new(left, pane.y, offset, pane.height);
+
+        // Only overlay the document when navigation is hidden or too narrow.
+        // The underlying PDF always uses its original viewport.
+        let inner = pane_content(pane);
+        let right = if pane.x >= 12 {
+            document_x
+        } else {
+            document_x.max(30).min(inner.right())
+        };
+        let mut start = page_top;
+        self.filter = if pane.x >= 12 {
+            Rect::new(1, top.saturating_sub(1), pane.x, 1)
+        } else {
+            start = start.max(top.saturating_add(1));
+            Rect::new(1, top, right.saturating_sub(1), 1)
+        };
+        self.area = Rect::new(
+            1,
+            start,
+            right.saturating_sub(1),
+            inner.bottom().saturating_sub(start),
+        );
+        let x = left + 1;
+        let width = if pane.x == 0 {
+            reveal(self.area.width)
+        } else {
+            right.saturating_sub(x)
+        };
+        self.clip = Rect::new(x, start, width, self.area.height);
+        if t == 0.0 {
+            self.clip = Rect::ZERO;
+        }
+    }
+
+    pub(in crate::workspace::reader) fn extend_header(
+        &self,
+        frame: &mut Frame,
+        heading: &mut Rect,
+        focused: bool,
+    ) {
+        if self.extension.is_empty() {
+            return;
+        }
+        let mut expanded = self.extension;
+        expanded.width = heading.right() + 1 - expanded.x;
+        let cleared = Rect {
+            width: self.extension.width + 1,
+            ..self.extension
+        };
+        frame.render_widget(Clear, cleared);
+        frame.buffer_mut().set_style(cleared, theme::text());
+        draw_pane_border(frame, expanded, focused);
+        heading.x -= self.extension.width;
+        heading.width += self.extension.width;
     }
 
     pub(in crate::workspace::reader) fn right(&self) -> u16 {
-        self.width
+        if self.clip.is_empty() {
+            0
+        } else {
+            self.clip.right()
+        }
     }
 
     pub(super) fn visible(&self) -> bool {
-        self.open || self.width > 0
+        self.open || !self.clip.is_empty()
     }
 
     pub(super) fn contains(&self, point: Position) -> bool {
-        point.x < self.width && self.area.contains(point)
+        self.extension.contains(point)
+            || self.clip.contains(point)
+            || (!self.clip.is_empty()
+                && self.filter.contains(point)
+                && (self.clip.x..self.clip.right()).contains(&point.x))
     }
 
     fn close_button(&self) -> Rect {
-        let width = self.area.width.min(3);
-        Rect::new(self.area.right() - width, self.area.y, width, 1)
+        let width = self.filter.width.min(3);
+        Rect::new(self.filter.right() - width, self.filter.y, width, 1)
     }
 
     pub(super) fn filter_key(&mut self, key: KeyEvent) -> bool {
@@ -139,46 +211,38 @@ impl Drawer {
     }
 
     fn draw(&mut self, frame: &mut Frame, workspace: &Workspace, reader: &Reader, focused: bool) {
-        if self.width == 0
-            || self.area.is_empty()
-            || self.area.intersection(frame.area()) != self.area
-        {
+        if self.clip.is_empty() || self.area.intersection(frame.area()) != self.area {
             return;
         }
 
-        // Lay out at the final width throughout the slide so wrapped titles
-        // move together. Restore the exposed cells of the underlying pane.
+        // Lay out at the final width. Uncover columns without rewrapping rows.
         let area = self.area;
-        let shift = area.width - self.width;
-        let exposed = Rect::new(self.width, area.y, shift, area.height);
-        // PDF pickers remain interactive above the drawer on compact screens.
-        let covered = Rect {
-            width: self.width,
-            ..area
+        let hidden = if self.clip.x > area.x {
+            Rect {
+                width: self.clip.x - area.x,
+                ..area
+            }
+        } else {
+            Rect {
+                x: self.clip.right(),
+                width: area.right() - self.clip.right(),
+                ..area
+            }
         };
-        let picker = workspace
-            .graphics
-            .borrow()
-            .overlay_bounds()
-            .intersection(covered);
-        let saved: Vec<_> = exposed
+        let picker = workspace.graphics.borrow().overlay_bounds();
+        let saved: Vec<_> = hidden
             .positions()
-            .chain(picker.positions())
+            .chain(self.filter.positions().filter(|p| {
+                !(self.clip.x..self.clip.right()).contains(&p.x) || picker.contains(*p)
+            }))
+            .chain(picker.intersection(self.clip).positions())
             .map(|p| (p, frame.buffer_mut()[p].clone()))
             .collect();
         frame.render_widget(Clear, area);
         frame
             .buffer_mut()
-            .set_style(area, Style::new().bg(theme::ELEVATED));
+            .set_style(area, Style::new().bg(theme::CANVAS));
         self.draw_contents(frame, workspace, reader, focused);
-        if shift > 0 {
-            let buffer = frame.buffer_mut();
-            for row in area.rows() {
-                for x in 0..self.width {
-                    buffer[(x, row.y)] = buffer[(x + shift, row.y)].clone();
-                }
-            }
-        }
         for (point, cell) in saved {
             frame.buffer_mut()[point] = cell;
         }
@@ -187,9 +251,8 @@ impl Drawer {
     fn draw_filter(&mut self, frame: &mut Frame, row: Rect, focused: bool) {
         let background = Style::new().bg(theme::HOVER_ROW);
         frame.buffer_mut().set_style(row, background);
-        frame.render_widget(Line::styled(" / ", theme::text().fg(theme::ACCENT)), row);
-        frame.render_widget(Line::styled("Page ", theme::muted()).right_aligned(), row);
-        let field = Rect::new(3, row.y, row.width.saturating_sub(9), 1);
+        frame.render_widget(Line::styled(" / ", Style::new().fg(theme::ACCENT)), row);
+        let field = Rect::new(row.x + 3, row.y, row.width.saturating_sub(6), 1);
         if self.editing && focused {
             self.query.set_style(background.fg(theme::TEXT));
             self.query.set_cursor_line_style(background);
@@ -207,6 +270,46 @@ impl Drawer {
         }
     }
 
+    fn draw_footer(frame: &mut Frame, body: &mut Rect) {
+        body.height -= 2;
+        let rule = Rect::new(body.x + 1, body.bottom(), body.width.saturating_sub(1), 1);
+        frame.render_widget(
+            Line::styled("─".repeat(rule.width.into()), theme::DIVIDER),
+            rule,
+        );
+        let footer = Rect::new(body.x, rule.y + 1, body.width, 1);
+        let actions: &[(&str, &str)] = if body.width >= 39 {
+            &[
+                ("↑ ↓", "Move"),
+                ("← →", "Fold"),
+                ("Enter", "Jump"),
+                ("Esc", "Close"),
+            ]
+        } else if body.width >= 37 {
+            &[
+                ("↑↓", "Move"),
+                ("←→", "Fold"),
+                ("Enter", "Jump"),
+                ("Esc", "Close"),
+            ]
+        } else if body.width >= 21 {
+            &[("Enter", "Jump"), ("Esc", "Close")]
+        } else {
+            &[("Esc", "Close")]
+        };
+        let used = actions
+            .iter()
+            .map(|(key, label)| key.chars().count() + 1 + label.len())
+            .sum::<usize>();
+        let gap = usize::from(body.width).saturating_sub(used + 1) / (actions.len() - 1).max(1);
+        let mut line = Line::raw(" ");
+        for &(key, label) in actions {
+            line.push_span(key.fg(theme::ACCENT));
+            line.push_span(format!(" {label}{}", " ".repeat(gap)).fg(theme::METADATA));
+        }
+        frame.render_widget(line, footer);
+    }
+
     fn draw_contents(
         &mut self,
         frame: &mut Frame,
@@ -216,13 +319,9 @@ impl Drawer {
     ) {
         let area = self.area;
         let close = self.close_button();
-        let title = truncate(&reader.paper.title, usize::from(close.x.saturating_sub(12)));
-        let heading = Line::from(vec![
-            Span::raw(" Sections  ").fg(theme::ACCENT).bold(),
-            Span::raw(title).fg(theme::METADATA),
-        ]);
-        frame.render_widget(heading, Rect::new(0, area.y, close.x, 1));
-        let mut style = theme::text().fg(theme::ACCENT);
+        frame.render_widget(Clear, self.filter);
+        self.draw_filter(frame, self.filter, focused);
+        let mut style = Style::new().fg(theme::ACCENT);
         if !workspace.overlay_open()
             && workspace
                 .hover
@@ -235,33 +334,28 @@ impl Drawer {
         frame.render_widget(Line::styled(" × ", style), close);
 
         let mut body = area;
-        body.y += 1;
-        body.height -= 1;
-        if body.height >= 3 {
-            self.draw_filter(frame, Rect { height: 1, ..body }, focused);
-            body.y += 2;
-            body.height -= 2;
-        }
-        if body.height >= 7 {
-            body.height -= 1;
-            let footer = Rect::new(0, body.bottom(), area.width, 1);
-            frame
-                .buffer_mut()
-                .set_style(footer, Style::new().bg(theme::HOVER_ROW));
-            let actions = Line::from(vec![
-                " ↑↓ ".fg(theme::ACCENT),
-                "Move  ".fg(theme::METADATA),
-                "Enter ".fg(theme::ACCENT),
-                "Jump  ".fg(theme::METADATA),
-                "Esc ".fg(theme::ACCENT),
-                "Close".fg(theme::METADATA),
-            ]);
-            frame.render_widget(actions.centered(), footer);
-        }
-        if body.is_empty() || body.width < 2 {
+        body.width = body.width.saturating_sub(2);
+        if body.is_empty() {
             return;
         }
-        body.width = body.width.saturating_sub(1);
+        if body.height >= 7 {
+            Self::draw_footer(frame, &mut body);
+        }
+        for row in body.rows() {
+            frame.buffer_mut()[(area.right() - 1, row.y)]
+                .set_symbol("│")
+                .set_fg(theme::DIVIDER);
+        }
+        if body.height >= 3 {
+            let heading = Rect { height: 1, ..body };
+            frame.render_widget(Line::styled(" PAPER", theme::muted()), heading);
+            frame.render_widget(
+                Line::styled("Page", theme::muted()).right_aligned(),
+                heading,
+            );
+            body.y += 1;
+            body.height -= 1;
+        }
         let anchor = workspace.graphics.borrow().displayed_anchor();
         let position = anchor.map_or(reader.position, |view| view.position);
         let left = anchor.map_or(0.0, |view| view.left_fraction);
@@ -321,16 +415,11 @@ impl Workspace {
         let reader = self.reader.as_mut().expect("open PDF");
         let pages = reader.pages.get_mut();
         let drawer = &mut pages.drawer;
-        // The list is laid out at full width, including during the slide.
-        let shift = drawer.area.width - drawer.width;
-        if shift != 0 && !drawer.contains(point) {
+        if !drawer.contains(point)
+            && !matches!(mouse.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_))
+        {
             return false;
         }
-        let point = Position::new(point.x + shift, point.y);
-        let mouse = MouseEvent {
-            column: point.x,
-            ..mouse
-        };
         if let Sections::Ready(tree) = &mut drawer.sections
             && tree.scroll.mouse(mouse).is_some()
         {
@@ -339,9 +428,6 @@ impl Workspace {
         }
         // Drags started outside the drawer belong to the originating pane.
         if matches!(mouse.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_)) {
-            return false;
-        }
-        if !drawer.area.contains(point) {
             return false;
         }
         if super::is_wheel(mouse) {
@@ -359,7 +445,7 @@ impl Workspace {
         }
         pages.focused = true;
         reader.toolbar_focus.set(None);
-        drawer.editing = point.y == drawer.area.y + 1 && drawer.area.height >= 4;
+        drawer.editing = drawer.filter.contains(point);
         let target = match &mut drawer.sections {
             Sections::Ready(tree) => tree.click(point),
             _ => None,
@@ -370,5 +456,32 @@ impl Workspace {
             self.jump_section(target);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn border_eases_over_navigation_without_crossing_the_document() {
+        let pane = Rect::new(32, 1, 80, 30);
+        let mut drawer = Drawer::default();
+        for (fraction, edge) in [
+            (0.0, 32),
+            (0.25, 27),
+            (0.5, 16),
+            (0.75, 5),
+            (1.0, 0),
+            (0.5, 16),
+            (0.0, 32),
+        ] {
+            drawer.layout_at(pane, 5, 6, 48, fraction);
+            assert_eq!(drawer.extension.x, edge);
+            assert_eq!(drawer.filter.right(), 33);
+            assert_eq!(drawer.right(), if fraction == 0.0 { 0 } else { 48 });
+            assert!(!drawer.contains(Position::new(33, 4)));
+            assert!(!drawer.contains(Position::new(48, 6)));
+        }
     }
 }

@@ -19,7 +19,6 @@ use crate::{
     },
     scrollbar::{ListRows, ListScroll},
     theme,
-    workspace::sidebar::{guide_style, tree_branch},
 };
 
 #[derive(Default)]
@@ -102,6 +101,7 @@ impl Sections {
 
 pub(super) struct Tree {
     entries: Vec<Section>,
+    appendix: Option<usize>,
     last_child: Vec<Option<usize>>,
     expanded: Vec<bool>,
     visible: Vec<usize>,
@@ -126,9 +126,30 @@ impl Tree {
             }
         }
 
+        let appendix = entries.iter().enumerate().position(|(index, entry)| {
+            if entry.parent.is_some() {
+                return false;
+            }
+            let (label, _) = split_title(&entry.title);
+            entry.title.starts_with("Appendix ")
+                || (label == "A"
+                    && entries[index + 1..]
+                        .iter()
+                        .find(|next| next.parent.is_none())
+                        .is_some_and(|next| split_title(&next.title).0 == "B"))
+        });
+        let numbered = appendix.is_some()
+            || entries.iter().any(|entry| {
+                let (label, _) = split_title(&entry.title);
+                label.starts_with(|ch: char| ch.is_ascii_digit())
+            });
         let mut tree = Self {
+            appendix,
             entries,
-            expanded: last_child.iter().map(Option::is_some).collect(),
+            expanded: last_child
+                .iter()
+                .map(|child| !numbered && child.is_some())
+                .collect(),
             last_child,
             filter: String::new(),
             visible: Vec::new(),
@@ -152,6 +173,9 @@ impl Tree {
         query.clone_into(&mut self.filter);
         self.hits.clear();
         self.scroll = ListScroll::default();
+        if query.is_empty() {
+            self.expand_current();
+        }
         self.update_visible();
         self.selected = self
             .visible_current()
@@ -218,6 +242,10 @@ impl Tree {
             return;
         }
         self.current = current;
+        self.reveal_current();
+    }
+
+    pub(super) fn reveal_current(&mut self) {
         if !self.filter.is_empty() {
             if let Some(index) = self.visible_current() {
                 self.selected = index;
@@ -225,13 +253,17 @@ impl Tree {
             }
             return;
         }
-        self.selected = current.unwrap_or_default();
-        let mut parent = self.entries[self.selected].parent;
+        self.selected = self.current.unwrap_or_default();
+        self.expand_current();
+        self.update_visible();
+    }
+
+    fn expand_current(&mut self) {
+        let mut parent = self.current.and_then(|index| self.entries[index].parent);
         while let Some(index) = parent {
             self.expanded[index] = true;
             parent = self.entries[index].parent;
         }
-        self.update_visible();
     }
 
     fn visible_current(&self) -> Option<usize> {
@@ -287,22 +319,25 @@ impl Tree {
         self.key(KeyCode::Enter)
     }
 
-    fn guides(&self, index: usize, width: usize, first: bool) -> String {
-        const STEP: usize = 2;
-        const MIN_TITLE: usize = 7;
-        let mut guides = Vec::new();
-        let mut child = index;
-        while let Some(parent) = self.entries[child].parent {
-            if (guides.len() + 1) * STEP + MIN_TITLE > width {
+    fn indent(&self, index: usize, available: usize) -> usize {
+        let mut space = 0;
+        let mut parent = self.entries[index].parent;
+        while let Some(i) = parent {
+            if space + 2 + 7 > available {
                 break;
             }
-            let last = self.last_child[parent] == Some(child);
-            let branch = tree_branch(first && child == index, last);
-            guides.push(format!("{branch:<STEP$}"));
-            child = parent;
+            space += 2;
+            parent = self.entries[i].parent;
         }
-        guides.reverse();
-        guides.concat()
+        space
+    }
+
+    fn group_rows(&self, index: usize) -> usize {
+        if self.appendix == Some(index) && self.filter.is_empty() {
+            2
+        } else {
+            0
+        }
     }
 
     fn page_label(&self, index: usize) -> String {
@@ -312,8 +347,9 @@ impl Tree {
     }
 
     fn title_space(&self, index: usize, width: u16) -> usize {
-        // Leave room for the marker, disclosure, gap and right-aligned page.
-        usize::from(width).saturating_sub(4 + self.page_label(index).chars().count())
+        let (label, _) = split_title(&self.entries[index].title);
+        usize::from(width)
+            .saturating_sub(4 + label_width(label) + self.page_label(index).chars().count())
     }
 
     fn rows(&mut self, area: Rect) -> ListRows {
@@ -326,16 +362,21 @@ impl Tree {
                 .enumerate()
                 .map(|(index, entry)| {
                     let available = self.title_space(index, area.width);
-                    let guides = self.guides(index, available, true);
-                    let width = available.saturating_sub(Line::raw(guides).width()).max(1);
-                    textwrap::wrap(&entry.title, width)
+                    let width = available
+                        .saturating_sub(self.indent(index, available))
+                        .max(1);
+                    let (_, title) = split_title(&entry.title);
+                    textwrap::wrap(title, width)
                         .into_iter()
                         .map(|line| line.into_owned())
                         .collect()
                 })
                 .collect();
         }
-        let heights = self.visible.iter().map(|&index| self.titles[index].len());
+        let heights = self
+            .visible
+            .iter()
+            .map(|&index| self.titles[index].len() + self.group_rows(index));
         ListRows::new(heights, area.height).with_clipped_records()
     }
 
@@ -361,8 +402,20 @@ impl Tree {
         let mut skip = self.scroll.position().skipped_lines;
         let mut lines = body.rows();
         for &index in &self.visible[range] {
+            if self.group_rows(index) > 0 {
+                let rule = format!(" {}", "─".repeat(body.width.saturating_sub(1).into()));
+                let group = [
+                    Line::styled(rule, theme::DIVIDER),
+                    Line::styled(" APPENDICES", theme::muted()),
+                ];
+                for line in group.into_iter().skip(skip) {
+                    let Some(row) = lines.next() else { return };
+                    frame.render_widget(line, row);
+                }
+                skip = skip.saturating_sub(2);
+            }
             let selected = focused && self.selected == index;
-            let mut style = if selected {
+            let mut style = if selected || (!focused && current == Some(index)) {
                 theme::selected_control(theme::TEXT)
             } else {
                 Style::new().fg(theme::TEXT)
@@ -372,11 +425,12 @@ impl Tree {
             }
 
             let available = self.title_space(index, body.width);
+            let indent = self.indent(index, available);
+            let (label, _) = split_title(&self.entries[index].title);
             for (offset, title) in self.titles[index].iter().enumerate().skip(skip) {
                 let Some(area) = lines.next() else { return };
                 let first = offset == 0;
-                let guides = self.guides(index, available, first);
-                let x = area.x + 1 + Line::raw(guides.as_str()).width() as u16;
+                let x = area.x + 1 + indent as u16;
                 let disclosure = Rect::new(x, area.y, 2, 1);
                 let arrow = if !first || !self.filter.is_empty() || self.last_child[index].is_none()
                 {
@@ -387,20 +441,28 @@ impl Tree {
                     "▸"
                 };
 
-                let marker = if first && current == Some(index) {
-                    "›"
-                } else {
-                    " "
-                };
+                let number = if first { label } else { "" };
                 let line = Line::from(vec![
-                    marker.into(),
-                    Span::styled(guides, guide_style()),
-                    format!("{arrow} {title}").into(),
+                    Span::raw(" ".repeat(indent + 1)),
+                    Span::styled(format!("{arrow} "), theme::muted()),
+                    Span::styled(
+                        format!("{number:<width$}", width = label_width(label)),
+                        theme::ACCENT,
+                    ),
+                    Span::raw(title.as_str()),
                 ]);
                 frame.buffer_mut().set_style(area, style);
                 frame.render_widget(line, area);
                 if first {
-                    frame.render_widget(Line::raw(self.page_label(index)).right_aligned(), area);
+                    let color = if current == Some(index) {
+                        theme::ACCENT
+                    } else {
+                        theme::MUTED
+                    };
+                    frame.render_widget(
+                        Line::from(Span::styled(self.page_label(index), color)).right_aligned(),
+                        area,
+                    );
                 }
                 let hit = if first { disclosure } else { Rect::default() };
                 self.hits.push((area, index, hit));
@@ -410,9 +472,85 @@ impl Tree {
     }
 }
 
+// Preserve bookmark text unless it has a recognizable section identifier.
+fn split_title(title: &str) -> (&str, &str) {
+    let text = title.strip_prefix("Appendix ").unwrap_or(title);
+    let Some((prefix, rest)) = text.split_once(char::is_whitespace) else {
+        return ("", title);
+    };
+    let label = prefix.trim_end_matches(['.', ':']);
+    let mut parts = label.split('.');
+    let first = parts.next().unwrap_or_default();
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit());
+    let letter = first.len() == 1 && first.as_bytes()[0].is_ascii_uppercase();
+    if label.len() <= 10
+        && (letter || numeric(first))
+        && parts.all(numeric)
+        && !rest.trim().is_empty()
+    {
+        return (label, rest.trim_start());
+    }
+    ("", title)
+}
+
+fn label_width(label: &str) -> usize {
+    if label.is_empty() {
+        0
+    } else {
+        label.len().max(2) + 1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbered_outline_follows_nested_appendices_and_keeps_headings_out_of_hits() {
+        let entries = [
+            ("1 Introduction", None),
+            ("A Methods", None),
+            ("A.1 Measurements in shallow water", Some(1)),
+            ("B Results", None),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (title, parent))| Section {
+            title: title.to_owned(),
+            parent,
+            destination: Some(Destination {
+                page: index + 1,
+                left: 0.0,
+                top: 0.0,
+            }),
+        })
+        .collect();
+        let mut tree = Tree::new(entries);
+        assert_eq!(tree.visible, [0, 1, 3]);
+        tree.filter("Methods");
+        tree.follow(
+            ReadingPosition {
+                page: 3,
+                ..Default::default()
+            },
+            0.0,
+        );
+        tree.filter("");
+        assert_eq!(tree.visible_current(), Some(2));
+        assert_eq!(tree.selected, 2);
+
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(28, 10)).unwrap();
+        terminal
+            .draw(|frame| tree.draw(frame, frame.area(), true))
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("APPENDICES"), "{screen}");
+        assert!(screen.contains("A.1 Measurements"), "{screen}");
+        assert!(tree.click(Position::new(3, 2)).is_none());
+        assert_eq!(tree.selected, 2);
+        assert_eq!(tree.click(Position::new(10, 5)).unwrap().page, 3);
+    }
 
     #[test]
     fn wrapped_children_retain_distinct_titles_and_click_targets() {
@@ -465,7 +603,7 @@ mod tests {
         let mut tree = Tree::new(entries);
         tree.follow(ReadingPosition::default(), 0.0);
         assert_eq!(tree.selected, 1023);
-        assert!(Line::raw(tree.guides(1023, 10, true)).width() <= 3);
+        assert!(tree.indent(1023, 10) <= 3);
 
         tree.key(KeyCode::Left);
         tree.key(KeyCode::Enter);

@@ -409,7 +409,7 @@ pub(super) fn browse_has_frame(area: Rect) -> bool {
     area.height >= MIN_BROWSE_FRAME_ROWS && area.width >= MIN_BROWSE_FRAME_COLUMNS
 }
 
-fn draw_pane_border(frame: &mut Frame, area: Rect, focused: bool) -> Rect {
+pub(super) fn draw_pane_border(frame: &mut Frame, area: Rect, focused: bool) -> Rect {
     let body = pane_content(area);
     if body != area {
         let color = if focused {

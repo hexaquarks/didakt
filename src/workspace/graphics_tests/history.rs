@@ -450,13 +450,20 @@ fn sections_follow_horizontal_destinations_through_history() {
     key(&mut workspace, KeyCode::Left);
 
     let current_title = |workspace: &Workspace, title: &str| {
-        let frame = render(workspace);
-        assert!(
-            frame
-                .lines()
-                .any(|line| line.contains("›") && line.contains(title)),
-            "{frame}"
-        );
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let highlighted = buffer
+            .area
+            .positions()
+            .filter(|&point| {
+                let cell = &buffer[point];
+                cell.fg == crate::theme::ACCENT
+                    && cell.modifier.contains(ratatui::style::Modifier::BOLD)
+            })
+            .map(|point| buffer[point].symbol())
+            .collect::<String>();
+        assert!(highlighted.contains(title), "{highlighted}");
     };
     key(&mut workspace, KeyCode::Down);
     assert_eq!(key(&mut workspace, KeyCode::Enter), 3);
@@ -499,8 +506,12 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
     };
     let list = toolbar_control(&workspace, KeyCode::Char('t')).unwrap();
     click(&mut workspace, list);
-    let marker = reader_symbol(&workspace, "›");
-    let arrow = Position::new(marker.x + 1, marker.y);
+    let frame = render(&workspace);
+    let overview = frame
+        .lines()
+        .position(|line| line.contains("Overview"))
+        .unwrap();
+    let arrow = Position::new(2, overview as u16);
     assert_eq!(click(&mut workspace, arrow), 1);
     assert!(!render(&workspace).contains("Findings"));
     assert_eq!(click(&mut workspace, arrow), 1);
@@ -563,11 +574,31 @@ fn sections_cover_pages_below_a_fixed_toolbar_and_filter_nested_titles() {
     let toggle = KeyCode::Char('t');
     let button = toolbar_control(&workspace, toggle).unwrap();
     let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+    let original = raster_cells(&workspace);
     click_toolbar(&mut workspace, toggle);
     let frame = wait_for_frame(&mut workspace, |frame| frame.contains("Findings"));
     assert!(!frame.contains("Pages"));
     assert_eq!(toolbar_control(&workspace, toggle), Some(button));
-    assert_eq!(reader_symbol(&workspace, "×").y, button.y + 1);
+    assert_eq!(reader_symbol(&workspace, "×").y, button.y);
+    assert!(
+        frame
+            .lines()
+            .nth(button.y as usize)
+            .unwrap()
+            .contains("Filter sections")
+    );
+    assert!(frame.contains("PAPER"));
+    assert_eq!(raster_cells(&workspace), original);
+    let layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+    let reader_rows = frame
+        .lines()
+        .skip(layout.paper.y.into())
+        .take(layout.paper.height.into());
+    assert!(
+        !reader_rows.clone().any(|line| line.contains("LIBRARY")),
+        "{frame}"
+    );
+    assert!(reader_rows.clone().next().unwrap().contains("┌──"));
     assert!(workspace.graphics.borrow().at_anchor(origin));
 
     press(&mut workspace, KeyCode::Char('/'));
