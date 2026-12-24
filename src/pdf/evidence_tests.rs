@@ -105,3 +105,54 @@ fn releasing_a_staged_preview_keeps_the_published_evidence_available() {
     let document = cache.open_cached(&id, false).unwrap().unwrap();
     assert!(document.pages()[0].starts_with("An original fixture"));
 }
+
+#[cfg(unix)]
+#[test]
+fn losing_a_link_cannot_mask_a_same_size_rewrite_with_restored_mtime() {
+    let mut reordered = ORIGINAL.to_vec();
+    let kids = b"Kids[3 0 R 4 0 R 5 0 R]";
+    let offset = reordered
+        .windows(kids.len())
+        .position(|slice| slice == kids)
+        .unwrap();
+    reordered[offset..offset + kids.len()].copy_from_slice(b"Kids[5 0 R 4 0 R 3 0 R]");
+
+    let directory = tempfile::tempdir().unwrap();
+    let pdf = directory.path().join("paper.pdf");
+    let alias = directory.path().join("alias.pdf");
+    fs::write(&pdf, ORIGINAL).unwrap();
+    fs::hard_link(&pdf, &alias).unwrap();
+    let modified = fs::metadata(&pdf).unwrap().modified().unwrap();
+    let warm = open(&pdf);
+    let cold = open(&pdf);
+    let original = warm.pages().to_vec();
+
+    fs::remove_file(alias).unwrap();
+    fs::write(&pdf, reordered).unwrap();
+    fs::File::open(&pdf)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+
+    assert!(warm.pages().is_empty());
+    assert!(cold.pages().is_empty());
+    assert_eq!(open(&pdf).pages()[2], original[0]);
+}
+
+#[test]
+fn finishing_a_shared_raster_job_keeps_the_published_revision_valid() {
+    let directory = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(directory.path().into());
+    let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    let mut staged = NamedTempFile::new_in(directory.path()).unwrap();
+    staged.write_all(ORIGINAL).unwrap();
+    let raster = Arc::new(staged.into_temp_path());
+    let temporary = raster.to_path_buf();
+    cache.keep_preview(id.clone(), PreviewPdf::Staged(raster.clone()));
+
+    let document = cache.open_cached(&id, false).unwrap().unwrap();
+    drop(raster);
+    assert!(document.pages()[0].starts_with("An original fixture"));
+    drop(document);
+    assert!(!temporary.exists());
+}

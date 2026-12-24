@@ -9,8 +9,6 @@ pub(crate) struct CachedPdfRevision {
     #[cfg(unix)]
     file_identity: (u64, u64),
     #[cfg(unix)]
-    links: u64,
-    #[cfg(unix)]
     changed_at: (i64, i64),
 }
 
@@ -27,8 +25,6 @@ impl CachedPdfRevision {
             #[cfg(unix)]
             file_identity: (metadata.dev(), metadata.ino()),
             #[cfg(unix)]
-            links: metadata.nlink(),
-            #[cfg(unix)]
             changed_at: (metadata.ctime(), metadata.ctime_nsec()),
         })
     }
@@ -39,17 +35,6 @@ impl CachedPdfRevision {
 
     pub(super) fn check_revision(self, current: Self) -> io::Result<()> {
         if current == self {
-            return Ok(());
-        }
-
-        // A staged preview is published by hard link. Dropping its temporary name
-        // changes ctime without changing the reader's copy.
-        #[cfg(unix)]
-        if current.links < self.links
-            && current.file_identity == self.file_identity
-            && current.modified == self.modified
-            && current.bytes == self.bytes
-        {
             return Ok(());
         }
 

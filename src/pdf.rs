@@ -108,13 +108,16 @@ impl PdfCache {
             }
         } else {
             if let Some(staged) = self.previews.take(id)
-                && let Some(document) = open_staged_preview(id, path.clone(), &staged)?
+                && let Some(document) =
+                    open_staged_preview(id, path.clone(), PreviewPdf::Staged(staged))?
             {
                 return Ok(OpenPlan::Cached(document));
             }
 
             if let Some(inbox) = self.inbox_pdf(id)? {
-                if let Some(document) = open_staged_preview(id, path.clone(), &inbox)? {
+                if let Some(document) =
+                    open_staged_preview(id, path.clone(), PreviewPdf::Cached(inbox))?
+                {
                     return Ok(OpenPlan::Cached(document));
                 }
             }
@@ -174,6 +177,7 @@ pub struct PdfDocument {
     path: PathBuf,
     dimensions: Arc<[PageDimensions]>,
     revision: CachedPdfRevision,
+    _shared_preview: Option<Arc<tempfile::TempPath>>,
     evidence: Arc<OnceLock<Vec<String>>>,
 }
 
@@ -194,6 +198,7 @@ impl PdfDocument {
             path,
             dimensions: dimensions.into(),
             revision,
+            _shared_preview: None,
             evidence: Arc::default(),
         }
     }
@@ -402,8 +407,9 @@ fn publish_new_pdf(
 fn open_staged_preview(
     id: &PaperId,
     path: PathBuf,
-    staged: &Path,
+    preview: PreviewPdf,
 ) -> io::Result<Option<PdfDocument>> {
+    let staged = preview.path();
     let file = fs::File::open(staged)?;
     let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
     external::check_edition(id, staged)?;
@@ -421,7 +427,16 @@ fn open_staged_preview(
     // The staged path can still be in use by a raster job. Publish without moving it.
     let publication = fs::hard_link(staged, &path).map(|()| file);
 
-    resolve_publication(id, path, dimensions, publication).map(Some)
+    // Removing the temporary link changes ctime. Release it before recording
+    // the revision, or keep it alive with the document if a raster job shares it.
+    let shared_preview = match preview {
+        PreviewPdf::Staged(staged) => Arc::try_unwrap(staged).err(),
+        PreviewPdf::Cached(_) => None,
+    };
+    let mut document = resolve_publication(id, path, dimensions, publication)?;
+    document._shared_preview = shared_preview;
+
+    Ok(Some(document))
 }
 
 fn resolve_publication(
