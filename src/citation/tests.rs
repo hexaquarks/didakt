@@ -192,3 +192,36 @@ fn openalex_display_fallback_does_not_become_a_title() {
         assert!(!format_set(&[&paper], style).contains(&paper.title));
     }
 }
+
+#[test]
+fn generational_suffixes_are_separate_from_the_family_name() {
+    let mut paper = article();
+    paper.authors = vec!["René Smith Jr.".into(), "Élodie García".into()];
+
+    assert_eq!(short_label(&paper), "Smith & García, 2022");
+    let apa = format_set(&[&paper], CitationStyle::Apa7);
+    assert!(apa.starts_with("Smith, R., Jr., & García, É."));
+    let ieee = format_set(&[&paper], CitationStyle::Ieee);
+    assert!(ieee.starts_with("[1] R. Smith Jr. and É. García"));
+    let chicago = format_set(&[&paper], CitationStyle::Chicago);
+    assert!(chicago.starts_with("Smith, René, Jr., and Élodie García."));
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.contains("{Smith, Jr., René and García, Élodie}"));
+
+    for name in ["René Smith, Jr.", "Smith, René, Jr.", "Smith, Jr., René"] {
+        paper.authors[0] = name.into();
+        assert_eq!(format_set(&[&paper], CitationStyle::Bibtex), bib);
+    }
+
+    paper.authors[0] = "René de la Cruz III".into();
+    assert_eq!(short_label(&paper), "de la Cruz & García, 2022");
+}
+
+#[test]
+fn chicago_capitalizes_unicode_words_and_preserves_scientific_case() {
+    let mut paper = article();
+    paper.title = "élan and inertia in Öresund: à propos of mRNA".into();
+    let chicago = format_set(&[&paper], CitationStyle::Chicago);
+    assert!(chicago.contains("“Élan and Inertia in Öresund: À Propos of mRNA.”"));
+    assert!(format_set(&[&paper], CitationStyle::Bibtex).contains(&paper.title));
+}

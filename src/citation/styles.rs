@@ -36,9 +36,9 @@ fn headline(title: &str) -> String {
         let mut text = word.to_string();
         if (start || index + 1 == words.len() || !minor)
             && !word.contains(char::is_uppercase)
-            && let Some(first) = text.get_mut(..1)
+            && let Some(first) = word.chars().next()
         {
-            first.make_ascii_uppercase();
+            text.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
         }
         heading.push(text);
         start = word.ends_with(':');

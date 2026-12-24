@@ -4,6 +4,11 @@ pub(super) struct Author {
     pub family: String,
     given: String,
     organization: bool,
+    suffix: Option<String>,
+}
+
+fn is_suffix(word: &str) -> bool {
+    matches!(word, "Jr." | "Jr" | "Sr." | "Sr" | "II" | "III" | "IV")
 }
 
 impl Author {
@@ -33,14 +38,38 @@ impl Author {
             )
         });
 
-        let (family, given) = if organization {
-            (name.as_str(), "")
-        } else if let Some((family, given)) = name.split_once(',') {
-            (family.trim(), given.trim())
+        if organization {
+            return Self {
+                family: name,
+                given: String::new(),
+                organization,
+                suffix: None,
+            };
+        }
+
+        // Handle both "René Smith, Jr." and inverted "Smith, Jr., René".
+        let mut suffix = None;
+        let mut person = name.as_str();
+        if let Some((base, last)) = name.rsplit_once(' ')
+            && is_suffix(last)
+        {
+            person = base.trim_end_matches(',');
+            suffix = Some(last.to_owned());
+        }
+
+        let (family, given) = if let Some((family, given)) = person.split_once(',') {
+            let mut given = given.trim();
+            if let Some((middle, rest)) = given.split_once(',')
+                && is_suffix(middle.trim())
+            {
+                suffix = Some(middle.trim().to_owned());
+                given = rest.trim();
+            }
+            (family.trim(), given)
         } else {
             // Europe PMC authorString uses family names followed by compact initials.
             if europe_pmc
-                && let Some((family, initials)) = name.trim_end_matches('.').rsplit_once(' ')
+                && let Some((family, initials)) = person.trim_end_matches('.').rsplit_once(' ')
                 && initials.chars().all(char::is_uppercase)
             {
                 return Self {
@@ -51,10 +80,11 @@ impl Author {
                         .collect::<Vec<_>>()
                         .join(" "),
                     organization,
+                    suffix,
                 };
             }
 
-            let words = name.split_whitespace().collect::<Vec<_>>();
+            let words = person.split_whitespace().collect::<Vec<_>>();
             let mut family_start = words.len().saturating_sub(1);
             while family_start > 1
                 && matches!(
@@ -82,6 +112,7 @@ impl Author {
                 family: family.join(" "),
                 given: given.join(" "),
                 organization,
+                suffix,
             };
         };
 
@@ -89,6 +120,7 @@ impl Author {
             family: family.into(),
             given: given.into(),
             organization,
+            suffix,
         }
     }
 
@@ -96,16 +128,20 @@ impl Author {
         !self.organization && (self.given.is_empty() || self.family.is_empty())
     }
 
-    pub fn inverted(&self) -> String {
-        if self.given.is_empty() {
-            self.family.clone()
-        } else {
-            format!("{}, {}", self.family, self.given)
+    fn family_with_suffix(&self) -> String {
+        match &self.suffix {
+            Some(suffix) => format!("{} {suffix}", self.family),
+            None => self.family.clone(),
         }
     }
 
     pub fn bibtex(&self) -> String {
-        let name = super::bibtex::escape(&self.inverted());
+        let name = match &self.suffix {
+            _ if self.given.is_empty() => self.family_with_suffix(),
+            Some(suffix) => format!("{}, {suffix}, {}", self.family, self.given),
+            None => format!("{}, {}", self.family, self.given),
+        };
+        let name = super::bibtex::escape(&name);
         if self.organization || self.given.is_empty() {
             format!("{{{name}}}")
         } else {
@@ -115,7 +151,7 @@ impl Author {
 
     fn display(&self, style: CitationStyle, first: bool) -> String {
         if self.given.is_empty() {
-            return self.family.clone();
+            return self.family_with_suffix();
         }
         let initials = self
             .given
@@ -130,12 +166,19 @@ impl Author {
             .collect::<Vec<_>>()
             .join(" ");
 
-        match style {
+        let mut name = match style {
             CitationStyle::Apa7 => format!("{}, {initials}", self.family),
             CitationStyle::Ieee => format!("{initials} {}", self.family),
-            _ if first => self.inverted(),
+            _ if first => format!("{}, {}", self.family, self.given),
             _ => format!("{} {}", self.given, self.family),
+        };
+        if let Some(suffix) = &self.suffix {
+            let inverted =
+                style == CitationStyle::Apa7 || (style == CitationStyle::Chicago && first);
+            name.push_str(if inverted { ", " } else { " " });
+            name.push_str(suffix);
         }
+        name
     }
 }
 
