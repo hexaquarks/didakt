@@ -614,13 +614,14 @@ impl SecretStore for RefusingDelete {
     }
 
     fn delete(&self, _: Provider) -> Result<(), AssistantError> {
-        assert_eq!(Profile::load(&self.0)?.provider, Provider::Disconnected);
+        assert_eq!(Profile::load(&self.0)?.provider, Provider::DeepSeek);
+        assert!(self.0.with_file_name("provider-key-update").is_file());
         Err(AssistantError::CredentialStore)
     }
 }
 
 #[test]
-fn logout_disconnects_before_deletion_and_restores_a_refused_logout() {
+fn native_logout_blocks_requests_before_deletion_and_restores_a_refused_logout() {
     let sandbox = Sandbox::new();
     let active = Profile::new(Provider::DeepSeek, "deepseek-flash");
     active
@@ -641,6 +642,63 @@ fn logout_disconnects_before_deletion_and_restores_a_refused_logout() {
             .with_file_name("provider-key-update")
             .exists()
     );
+}
+
+#[test]
+fn interrupted_native_logout_remains_retryable_on_either_side_of_deletion() {
+    for already_deleted in [false, true] {
+        let sandbox = Sandbox::new();
+        let path = &sandbox.profile;
+        let provider = Provider::DeepSeek;
+        let active = Profile::new(provider, "deepseek-flash");
+        active.stage(path).unwrap().persist(path).unwrap();
+
+        let store = Arc::new(MemoryStore::default());
+        store.set(Provider::Gemini, b"neighbor").unwrap();
+        if !already_deleted {
+            store.set(provider, b"prior").unwrap();
+        }
+        fs::write(path.with_file_name("provider-key-update"), []).unwrap();
+
+        let (endpoint, _requests) = http_fixture(vec![]);
+        let mut reopened = sandbox.app(&endpoint);
+        reopened.providers.backends.store = store.clone();
+        submit(&mut reopened, "/model", None);
+        wait_screen(&mut reopened, "update was interrupted");
+        press(&mut reopened, KeyCode::Esc, None);
+
+        submit(&mut reopened, "/logout", None);
+        wait_screen(&mut reopened, "Disconnected");
+        assert_eq!(
+            Profile::load(path).unwrap().provider,
+            Provider::Disconnected
+        );
+        assert!(store.get(provider).unwrap().is_none());
+        let neighbor = store.get(Provider::Gemini).unwrap().unwrap();
+        assert!(neighbor.expose_secret() == b"neighbor");
+        sandbox.assert_cleanup_finished();
+    }
+}
+
+#[test]
+fn private_logout_retires_a_safe_file_even_when_the_key_is_malformed() {
+    let sandbox = Sandbox::new();
+    let (endpoint, _requests) = http_fixture(vec![catalog(Provider::DeepSeek)]);
+    let mut app = sandbox.app(&endpoint);
+    choose(&mut app, 4, "DeepSeek Flash", "synthetic-key");
+    consent(&mut app);
+
+    let key = sandbox.key();
+    fs::write(&key, [0xff]).unwrap();
+    let mut reopened = sandbox.app(&endpoint);
+    submit(&mut reopened, "/model", None);
+    wait_screen(&mut reopened, "ownership");
+    press(&mut reopened, KeyCode::Esc, None);
+
+    submit(&mut reopened, "/logout", None);
+    wait_screen(&mut reopened, "Disconnected");
+    assert!(!key.exists());
+    sandbox.assert_cleanup_finished();
 }
 
 #[test]

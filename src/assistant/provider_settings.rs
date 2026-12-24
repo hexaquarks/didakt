@@ -283,18 +283,23 @@ pub(super) fn save_connection(
         private_key::finish_cleanup(backends.private_home.as_deref(), path, committed)?;
     }
 
-    if command == Command::Logout
-        && let Some(active) = old
-        && active.provider.key_variable().is_some()
-    {
-        return disconnect_key(path, active, profile, backends);
-    }
+    let new_key = new_key.filter(|_| command == Command::Login);
+    let update = match (command, old) {
+        (Command::Logout, Some(active)) if active.provider.key_variable().is_some() => {
+            if active.key_source == KeySource::PrivateFile {
+                return disconnect_private_key(path, active, profile, backends);
+            }
 
-    let staged = path.map(|path| profile.stage(path)).transpose()?;
-    let update = match (command, new_key) {
-        (Command::Login, Some(key)) => KeyUpdate::prepare(path, profile, Some(key), backends)?,
+            // Keep the provider visible behind the update marker until deletion succeeds.
+            // After an interruption, /logout can retry without guessing which key to remove.
+            KeyUpdate::prepare(path, active, None, backends)?
+        }
+        (Command::Login, _) if new_key.is_some() => {
+            KeyUpdate::prepare(path, profile, new_key, backends)?
+        }
         _ => None,
     };
+    let staged = path.map(|path| profile.stage(path)).transpose()?;
 
     #[cfg(unix)]
     if command == Command::Login
@@ -382,7 +387,7 @@ fn finish_key_update(
     Ok(())
 }
 
-fn disconnect_key(
+fn disconnect_private_key(
     path: Option<&Path>,
     active: &Profile,
     disconnected: &Profile,
@@ -451,7 +456,6 @@ impl<'a> KeyUpdate<'a> {
                         return Ok(None);
                     };
 
-                    file.read()?;
                     return Ok(Some(Self::File(file)));
                 }
 
