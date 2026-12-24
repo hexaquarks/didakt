@@ -78,6 +78,113 @@ fn cancellation_and_disabling_a_source_suppress_buffered_results() {
 }
 
 #[test]
+fn disabled_sources_are_rejected_before_lookup() {
+    let client = crate::discovery::Client::start(None).unwrap();
+    client.set_sources(Sources::Arxiv);
+
+    for key in ["W42", "MED123"] {
+        assert_eq!(
+            client.submit_citations(request(key)),
+            Err(DiscoveryError::Failed(
+                "Citation source is disabled.".into()
+            ))
+        );
+    }
+}
+
+#[test]
+fn contradictory_totals_are_rejected_before_caching() {
+    assert!(valid_page_size(2, 6, 1));
+    assert!(!valid_page_size(2, 6, 2));
+    assert!(!valid_page_size(1, 100, PAGE_SIZE + 1));
+
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new(
+        PdfCache::new(root.path().into()),
+        reqwest::Client::new(),
+        Quota::default(),
+    );
+    let request = request("W42");
+    let page = serde_json::from_value(json!({
+        "meta": {"count": 1},
+        "results": [
+            {"id": "https://openalex.org/W1", "title": "First"},
+            {"id": "https://openalex.org/W2", "title": "Second"}
+        ]
+    }))
+    .unwrap();
+    shared
+        .page_response
+        .replace(Some((page_url(&request).unwrap(), page)));
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut pages = LruCache::new(MAX_METADATA_PAGES);
+    let result = runtime.block_on(lookup(&shared, &mut pages, &request));
+    assert_eq!(result, Err(INVALID.into()));
+    assert!(pages.is_empty());
+}
+
+#[test]
+fn retry_uses_fresh_metadata_after_a_failed_pdf_check() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new(
+        PdfCache::new(root.path().into()),
+        reqwest::Client::new(),
+        Quota::default(),
+    );
+    let mut request = request("W42");
+    request.direction = CitationDirection::CitedBy;
+    request.page = 2;
+    let url = Url::parse("https://example.org/1.pdf").unwrap();
+    let page = serde_json::from_value(json!({
+        "meta": {"count": 6},
+        "results": [{
+            "id": "https://openalex.org/W1",
+            "title": "Research",
+            "has_content": {"pdf": true},
+            "locations": [{"is_oa": true, "pdf_url": url.as_str()}]
+        }]
+    }))
+    .unwrap();
+    shared
+        .page_response
+        .replace(Some((page_url(&request).unwrap(), page)));
+    let empty = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+    shared.pdf_responses.borrow_mut().insert(url.clone(), empty);
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut pages = LruCache::new(MAX_METADATA_PAGES);
+    let first = runtime
+        .block_on(lookup(&shared, &mut pages, &request))
+        .unwrap();
+    assert_eq!(first.rows[0].availability, CitationAvailability::Unchecked);
+    assert!(shared.pdf_responses.borrow().is_empty());
+
+    let file = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+    std::fs::write(
+        file.path(),
+        include_bytes!("../../../tests/fixtures/pixel-smoke.pdf"),
+    )
+    .unwrap();
+    shared.pdf_responses.borrow_mut().insert(url, file);
+
+    let retry = runtime
+        .block_on(lookup(&shared, &mut pages, &request))
+        .unwrap();
+    assert!(retry.cached_age.is_some());
+    assert_eq!(retry.total, Some(6));
+    assert_eq!(retry.next, None);
+    assert_eq!(retry.rows[0].availability, CitationAvailability::Readable);
+    assert!(retry.rows[0].paper.id.has_pdf());
+}
+
+#[test]
 fn a_fresh_library_checks_only_a_bounded_batch_then_reuses_exact_editions() {
     let root = tempfile::tempdir().unwrap();
     let shared = Shared::new(
@@ -134,7 +241,7 @@ fn a_fresh_library_checks_only_a_bounded_batch_then_reuses_exact_editions() {
         }
     }
     assert_eq!(
-        runtime.block_on(availability(&shared, &candidates, false)),
+        runtime.block_on(availability(&shared, &candidates, true)),
         rows
     );
 }

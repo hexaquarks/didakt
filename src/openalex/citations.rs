@@ -151,6 +151,11 @@ fn page_url(request: &CitationRequest) -> Result<Url, DiscoveryError> {
     Ok(url)
 }
 
+fn valid_page_size(page: usize, total: usize, rows: usize) -> bool {
+    let offset = (page - 1) * PAGE_SIZE;
+    rows <= PAGE_SIZE && rows <= total.saturating_sub(offset)
+}
+
 async fn lookup(
     shared: &Shared,
     pages: &mut LruCache<Url, (Instant, Page)>,
@@ -164,14 +169,12 @@ async fn lookup(
 
     if cached.is_none_or(|age| age >= FRESH_FOR) {
         let result = match provider {
-            Provider::EuropePmc => europe_links(shared, url.clone(), request.direction).await,
+            Provider::EuropePmc => europe_links(shared, url.clone(), request).await,
             _ => shared.load_page(url.clone()).await,
         };
         match result {
             Ok(page) => {
-                if page.results.len() > PAGE_SIZE
-                    || (page.meta.count == 0 && !page.results.is_empty())
-                {
+                if !valid_page_size(request.page, page.meta.count, page.results.len()) {
                     return Err(INVALID.into());
                 }
                 fresh = Some(page);
@@ -192,7 +195,10 @@ async fn lookup(
         .iter()
         .filter(|work| work.key().is_some_and(|key| seen.insert(key)))
         .collect::<Vec<_>>();
-    let rows = availability(shared, &works, age.is_none()).await;
+
+    // A fresh metadata hit can retry an unresolved PDF. Stale fallback stays offline.
+    let verify = age.is_none_or(|age| age < FRESH_FOR);
+    let rows = availability(shared, &works, verify).await;
     let total = page.meta.count;
     let more = request.page * PAGE_SIZE < total.min(SEARCH_LIMIT);
 
@@ -212,11 +218,14 @@ async fn lookup(
 async fn availability(shared: &Shared, works: &[&Work], verify: bool) -> Vec<CitationRow> {
     let mut rows = Vec::new();
     let mut candidates = Vec::new();
+    let mut needed = READABLE_TARGET;
+
     for &work in works {
         let Some(paper) = work.citation_record() else {
             continue;
         };
         if let Some(paper) = cached_edition(shared, work) {
+            needed = needed.saturating_sub(1);
             rows.push(CitationRow {
                 paper,
                 availability: CitationAvailability::Readable,
@@ -242,11 +251,11 @@ async fn availability(shared: &Shared, works: &[&Work], verify: bool) -> Vec<Cit
         });
     }
 
-    if verify && !candidates.is_empty() {
+    if verify && needed > 0 && !candidates.is_empty() {
         // Keep metadata usable even when an archive pauses during verification.
         let pending = candidates.iter().map(|(_, work)| *work);
         let _ = shared
-            .verify_batch(pending, READABLE_TARGET, false, None, |rank, paper| {
+            .verify_batch(pending, needed, false, None, |rank, paper| {
                 let index = candidates[rank].0;
                 rows[index] = CitationRow {
                     paper,
@@ -276,7 +285,7 @@ fn cached_edition(shared: &Shared, work: &Work) -> Option<Paper> {
 async fn europe_links(
     shared: &Shared,
     url: Url,
-    direction: CitationDirection,
+    request: &CitationRequest,
 ) -> Result<Page, DiscoveryError> {
     let bytes = shared.europe_bytes(url).await?;
     let links: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
@@ -284,7 +293,7 @@ async fn europe_links(
         .as_u64()
         .and_then(|n| usize::try_from(n).ok())
         .ok_or(INVALID)?;
-    let items = match direction {
+    let items = match request.direction {
         CitationDirection::References => &links["referenceList"]["reference"],
         CitationDirection::CitedBy => &links["citationList"]["citation"],
     };
@@ -297,7 +306,7 @@ async fn europe_links(
     }
 
     let items = items.as_array().ok_or(INVALID)?;
-    if items.len() > PAGE_SIZE || items.len() > count {
+    if !valid_page_size(request.page, count, items.len()) {
         return Err(INVALID.into());
     }
 
