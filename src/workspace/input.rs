@@ -76,6 +76,7 @@ impl Workspace {
 
         // Bracket pastes outside text fields too, so clipboard text cannot trigger local shortcuts.
         self.shortcuts.is_some()
+            || self.cite.is_some()
             || self.paper_information.is_some()
             || self.notebook.appended.is_some()
             || self.provider_picker.is_some()
@@ -112,7 +113,8 @@ impl Workspace {
             return handled;
         }
 
-        if self.paper_information.is_some()
+        if self.cite.is_some()
+            || self.paper_information.is_some()
             || self.provider_picker.is_some()
             || self.settings.is_some()
         {
@@ -201,6 +203,11 @@ impl Workspace {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
         if key.kind == KeyEventKind::Release {
+            return ControlFlow::Continue(());
+        }
+
+        if self.cite.is_some() {
+            self.handle_cite(Event::Key(key));
             return ControlFlow::Continue(());
         }
 
@@ -731,6 +738,11 @@ impl Workspace {
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if self.cite.is_some() {
+            self.handle_cite(Event::Mouse(mouse));
+            return true;
+        }
+
         if mouse.kind == MouseEventKind::Moved {
             // A button-free move can be the first event after a release outside the terminal.
             let cancelled = self.tabs.cancel_press();
@@ -1535,9 +1547,14 @@ impl Workspace {
     }
 
     fn handle_paper_information(&mut self, event: Event) {
-        if let Some(dialog) = &mut self.paper_information
-            && dialog.handle(event)
-        {
+        let Some(dialog) = &mut self.paper_information else {
+            return;
+        };
+        if super::cite::requested(&event, dialog.cite.get()) {
+            if let Some(reader) = &self.reader {
+                self.open_citation(&reader.paper.clone());
+            }
+        } else if dialog.handle(event) {
             self.paper_information = None;
         }
     }

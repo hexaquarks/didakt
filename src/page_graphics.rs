@@ -21,7 +21,7 @@ use crate::{
 
 mod annotations;
 mod backdrop;
-mod clipboard;
+pub(crate) mod clipboard;
 mod herdr;
 mod highlights;
 mod layout;

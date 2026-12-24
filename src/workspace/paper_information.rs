@@ -24,6 +24,7 @@ const WHEEL_ROWS: usize = 3;
 pub(super) struct Dialog {
     paragraphs: Vec<(String, Style)>,
     area: Cell<Rect>,
+    pub(super) cite: Cell<Rect>,
     pub(super) close: Cell<Rect>,
     scroll: Cell<usize>,
     limit: Cell<usize>,
@@ -182,6 +183,12 @@ impl Dialog {
             ..footer
         });
         frame.render_widget(close, footer);
+
+        let cite = theme::keycap_action(super::cite::HINT, "Cite", theme::dialog());
+        let x = self.close.get().right().saturating_add(2);
+        let width = footer.right().saturating_sub(x).min(cite.width() as u16);
+        self.cite.set(Rect::new(x, footer.y, width, footer.height));
+        frame.render_widget(cite, self.cite.get());
     }
 
     /// Return true when the reader should regain control.

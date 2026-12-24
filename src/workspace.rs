@@ -1,6 +1,7 @@
 mod actions;
 mod activity;
 mod all_notes;
+mod cite;
 mod confirmation;
 mod discovery;
 pub mod inbox;
@@ -77,6 +78,7 @@ pub struct Workspace {
     pane_drag: Option<PaneDrag>,
     zoom: Option<Focus>,
     prefix: Prefix,
+    cite: Option<cite::Dialog>,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
     settings: Option<SettingsDialog>,
@@ -133,6 +135,7 @@ impl Default for Workspace {
             pane_drag: None,
             zoom: None,
             prefix: Prefix::default(),
+            cite: None,
             paper_information: None,
             provider_picker: None,
             settings: None,
@@ -496,6 +499,7 @@ impl Workspace {
 
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
+        let cite_changed = self.cite.as_mut().is_some_and(cite::Dialog::poll);
         let now = Instant::now();
         self.poll_reading_progress(now);
 
@@ -566,6 +570,7 @@ impl Workspace {
             || dashboard_changed
             || preview_changed
             || thumbnails_changed
+            || cite_changed
             || citation_changed
             || search_changed
             || reader_changed
