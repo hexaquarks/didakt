@@ -181,6 +181,28 @@ fn europe_pmc_author_strings_preserve_family_names_and_initials() {
 }
 
 #[test]
+fn europe_pmc_distinguishes_roman_initials_from_suffixes_in_any_position() {
+    let mut paper = article();
+    paper.id = PaperId::europe_pmc("PMC10", 2.try_into().unwrap(), &"b".repeat(64)).unwrap();
+
+    for (name, expected) in [
+        ("Ivanov II", "Ivanov, I. I."),
+        ("de Silva IV", "de Silva, I. V."),
+        ("Smith JA III", "Smith, III, J. A."),
+    ] {
+        paper.authors = vec![name.into(), "Lee B.".into()];
+        let bib = format_set(&[&paper], CitationStyle::Bibtex);
+        assert!(bib.contains(&format!("{{{expected} and Lee, B.}}")));
+        assert!(missing_fields(&paper).is_empty());
+
+        paper.authors = vec!["Lee B".into(), format!("{name}.")];
+        let bib = format_set(&[&paper], CitationStyle::Bibtex);
+        assert!(bib.contains(&format!("{{Lee, B. and {expected}}}")));
+        assert!(missing_fields(&paper).is_empty());
+    }
+}
+
+#[test]
 fn openalex_display_fallback_does_not_become_a_title() {
     let mut paper = article();
     paper.title = paper.id.label();

@@ -11,6 +11,23 @@ fn is_suffix(word: &str) -> bool {
     matches!(word, "Jr." | "Jr" | "Sr." | "Sr" | "II" | "III" | "IV")
 }
 
+fn europe_pmc_initials(name: &str) -> Option<(&str, &str, Option<&str>)> {
+    let (base, raw_last) = name.rsplit_once(' ')?;
+    let last = raw_last.trim_end_matches('.');
+    let uppercase = |word: &str| word.chars().all(char::is_uppercase);
+
+    // A Roman numeral can itself be initials. Only split a suffix after initials.
+    if is_suffix(last)
+        && let Some((family, initials)) = base.rsplit_once(' ')
+        && uppercase(initials)
+    {
+        let suffix = if is_suffix(raw_last) { raw_last } else { last };
+        return Some((family, initials, Some(suffix)));
+    }
+
+    (!last.is_empty() && uppercase(last)).then_some((base, last, None))
+}
+
 impl Author {
     pub fn parse(name: String, europe_pmc: bool) -> Self {
         // Providers supply display strings, not structured person names.
@@ -47,6 +64,22 @@ impl Author {
             };
         }
 
+        if europe_pmc
+            && !name.contains(',')
+            && let Some((family, initials, suffix)) = europe_pmc_initials(&name)
+        {
+            return Self {
+                family: family.into(),
+                given: initials
+                    .chars()
+                    .map(|c| format!("{c}."))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                organization,
+                suffix: suffix.map(str::to_owned),
+            };
+        }
+
         // Handle both "René Smith, Jr." and inverted "Smith, Jr., René".
         let mut suffix = None;
         let mut person = name.as_str();
@@ -67,23 +100,6 @@ impl Author {
             }
             (family.trim(), given)
         } else {
-            // Europe PMC authorString uses family names followed by compact initials.
-            if europe_pmc
-                && let Some((family, initials)) = person.trim_end_matches('.').rsplit_once(' ')
-                && initials.chars().all(char::is_uppercase)
-            {
-                return Self {
-                    family: family.into(),
-                    given: initials
-                        .chars()
-                        .map(|c| format!("{c}."))
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    organization,
-                    suffix,
-                };
-            }
-
             let words = person.split_whitespace().collect::<Vec<_>>();
             let mut family_start = words.len().saturating_sub(1);
             while family_start > 1
