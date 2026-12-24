@@ -1654,9 +1654,8 @@ impl Workspace {
             return;
         };
         if super::cite::requested(&event, dialog.cite.get()) {
-            if let Some(reader) = &self.reader {
-                self.open_citation(&reader.paper.clone());
-            }
+            let paper = dialog.paper.clone();
+            self.open_citation(&paper);
         } else if dialog.handle(event, self.graphics.get_mut()) {
             self.paper_information = None;
         }

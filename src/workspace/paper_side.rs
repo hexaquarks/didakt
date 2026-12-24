@@ -6,7 +6,14 @@ use ratatui::{
 
 use crate::theme;
 
-const SEPARATOR: &str = " | ";
+fn separator(area: Rect) -> &'static str {
+    if area.width < "AI Chat | Notes | Citations".len() as u16 {
+        "|"
+    } else {
+        " | "
+    }
+}
+
 const MODES: [PaperSideMode; 3] = [
     PaperSideMode::Chat,
     PaperSideMode::Notes,
@@ -24,7 +31,7 @@ pub(super) enum PaperSideMode {
 impl PaperSideMode {
     fn label(self, compact: bool) -> &'static str {
         match self {
-            Self::Chat if compact => "Chat",
+            Self::Chat if compact => "AI Chat",
             Self::Chat => " AI Chat ",
             Self::Notes if compact => "Notes",
             Self::Notes => " Notes ",
@@ -47,7 +54,7 @@ pub(super) fn segments(area: Rect) -> [(PaperSideMode, Rect); 3] {
     MODES.map(|mode| {
         let width = mode.label(compact).len() as u16;
         let bounds = Rect::new(x, area.y, width, area.height);
-        x = bounds.right().saturating_add(SEPARATOR.len() as u16);
+        x = bounds.right().saturating_add(separator(area).len() as u16);
         (mode, bounds.intersection(area))
     })
 }
@@ -56,7 +63,7 @@ pub(super) fn draw_heading(frame: &mut Frame, area: Rect, active: PaperSideMode)
     let mut heading = Line::default();
     for mode in MODES {
         if mode != PaperSideMode::Chat {
-            heading.push_span(Span::styled(SEPARATOR, theme::muted()));
+            heading.push_span(Span::styled(separator(area), theme::muted()));
         }
 
         let label = mode.label(area.width < SEGMENTS_WIDTH);

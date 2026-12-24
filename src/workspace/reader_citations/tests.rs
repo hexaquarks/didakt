@@ -162,12 +162,7 @@ fn a_partial_page_never_claims_no_pdfs_and_can_continue_after_an_offline_error()
     panel.references.append(first, true);
     assert!(panel.selected().is_none());
     assert_eq!(panel.current().tail_action(), Some("Load more"));
-    assert!(
-        !panel
-            .current()
-            .summary(Provider::OpenAlex, 80)
-            .contains("0 readable")
-    );
+    assert!(!panel.current().summary(80).contains("0 readable"));
 
     panel.references.state = State::Pending(12);
     let stale = CitationCompletion {
@@ -207,6 +202,10 @@ fn reader_actions_target_the_external_record_and_note_escape_restores_the_reader
     press(&mut workspace, KeyCode::Home);
     press(&mut workspace, KeyCode::Enter);
     assert!(workspace.paper_information.is_some());
+    press(&mut workspace, KeyCode::Char(cite::KEY));
+    let cited = render(&workspace, 120, 28);
+    assert!(cited.contains("OpenAlex W22"), "{cited}");
+    press(&mut workspace, KeyCode::Esc);
     press(&mut workspace, KeyCode::Esc);
 
     press(&mut workspace, KeyCode::Char('a'));
@@ -257,4 +256,87 @@ fn settings_are_initial_only_and_disabled_indexes_never_launch() {
     press(&mut workspace, KeyCode::Left);
     assert!(workspace.citations.only());
     assert!(!workspace.citations.incoming);
+}
+
+#[test]
+fn mouse_filter_direction_and_scroll_survive_switching_tabs() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::layout::Rect;
+
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    let results = &mut workspace.citations.references;
+    let mut extra = page();
+    for n in 40..65 {
+        extra.rows.push(CitationRow {
+            paper: paper(&format!("W{n}"), &format!("Paper {n}"), true),
+            availability: CitationAvailability::Readable,
+        });
+    }
+    results.append(extra, true);
+    let screen = Rect::new(0, 0, 58, 18);
+    let click = MouseEventKind::Down(MouseButton::Left);
+    let mouse = |workspace: &mut Workspace, label: &str, kind| {
+        let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let (column, row) = (0..screen.height)
+            .find_map(|y| {
+                let line: String = (0..screen.width).map(|x| buffer[(x, y)].symbol()).collect();
+                line.find(label)
+                    .map(|index| (line[..index].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("Missing {label} in {}", terminal.backend()));
+        let event = MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(workspace.handle_mouse(event, screen));
+    };
+
+    mouse(&mut workspace, "Readable only", click);
+    assert!(!workspace.citations.only());
+    mouse(&mut workspace, "Snowmelt", MouseEventKind::ScrollDown);
+    render(&workspace, 58, 18);
+    let offset = workspace.citations.references.scroll.borrow().start();
+    assert!(offset > 0);
+    mouse(&mut workspace, "Cited by", click);
+    assert!(workspace.citations.incoming);
+    mouse(&mut workspace, "References", click);
+    assert!(!workspace.citations.incoming);
+    assert_eq!(
+        workspace.citations.references.scroll.borrow().start(),
+        offset
+    );
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_reader(&mut workspace);
+    prefix(&mut workspace, '[');
+    render(&workspace, 58, 18);
+    assert_eq!(
+        workspace.citations.references.scroll.borrow().start(),
+        offset
+    );
+    mouse(&mut workspace, "Notes", click);
+    assert!(workspace.notes.visible);
+}
+
+#[test]
+fn unresolved_rows_and_unknown_totals_do_not_hide_a_continuation() {
+    let mut results = Results::default();
+    let mut only_external = page();
+    only_external.rows.truncate(1);
+    only_external.next = None;
+    only_external.total = Some(1);
+    results.append(only_external, true);
+    assert_eq!(results.summary(36), "0 readable / 1 indexed");
+    results.rows[0].availability = CitationAvailability::Unchecked;
+    assert!(results.summary(36).contains("unconfirmed"));
+    results.rows.clear();
+    results.total = None;
+    assert!(results.summary(36).contains("Total unknown"));
+    results.next = Some(2);
+    assert_eq!(results.tail_action(), Some("Load more"));
 }

@@ -12,7 +12,7 @@ use ratatui::{
 use super::{text::search_paste, view};
 use crate::{
     page_graphics::PageGraphics,
-    paper::{PaperId, Publication},
+    paper::{Paper, PaperId, Publication},
     scrollbar::{ListRows, ListScroll, Scroll},
     theme,
 };
@@ -21,8 +21,8 @@ const WIDTH: u16 = 76;
 const HEIGHT: u16 = 26;
 const WHEEL_ROWS: usize = 3;
 
-#[derive(Default)]
 pub(super) struct Dialog {
+    pub(super) paper: Paper,
     paragraphs: Vec<(String, Style)>,
     area: Cell<Rect>,
     pub(super) cite: Cell<Rect>,
@@ -38,8 +38,22 @@ pub(super) struct Dialog {
 
 impl Dialog {
     pub(super) fn new(preview: super::library::PaperPreview<'_>) -> Self {
-        let paper = preview.paper;
-        let mut dialog = Self::default();
+        let notice = preview.notice(WIDTH).unwrap_or("No readable PDF");
+        Self::with_availability(preview.paper, notice)
+    }
+
+    pub(super) fn with_availability(paper: &Paper, availability: &str) -> Self {
+        let mut dialog = Self {
+            paper: paper.clone(),
+            paragraphs: Vec::new(),
+            area: Cell::default(),
+            cite: Cell::default(),
+            close: Cell::default(),
+            scroll: Cell::default(),
+            limit: Cell::default(),
+            page: Cell::default(),
+            scrollbar: RefCell::default(),
+        };
         dialog.space();
 
         let title = search_paste(&paper.title);
@@ -57,10 +71,7 @@ impl Dialog {
         }
 
         if !paper.id.has_pdf() {
-            dialog.push(
-                preview.notice(WIDTH).unwrap_or("No readable PDF"),
-                theme::muted(),
-            );
+            dialog.push(availability, theme::muted());
         }
 
         let (source, date_label) = match &paper.id {

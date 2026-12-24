@@ -322,8 +322,15 @@ fn assert_same_notes_viewport(actual: &Buffer, expected: &Buffer, header: (u16, 
 fn assert_mode_header(screen: &Buffer, active: &str) -> (u16, u16) {
     use didakt::theme::{BACKGROUND, MUTED, TEXT};
 
-    let title = "AI Chat  |  Notes";
     let screenshot = text(screen);
+    let title = [
+        "AI Chat  |  Notes  |  Citations",
+        "AI Chat | Notes | Citations",
+        "AI Chat|Notes|Citations",
+    ]
+    .into_iter()
+    .find(|title| screenshot.contains(title))
+    .unwrap_or_else(|| panic!("{screenshot}"));
     assert_eq!(screenshot.matches(title).count(), 1, "{screenshot}");
     let (column, row) = label_location(screen, title);
 
@@ -331,7 +338,7 @@ fn assert_mode_header(screen: &Buffer, active: &str) -> (u16, u16) {
     let (_, suffix) = heading.split_once(title).unwrap();
     assert!(!suffix.trim_start().starts_with("PDF "), "{heading}");
 
-    for label in ["AI Chat", "Notes"] {
+    for label in ["AI Chat", "Notes", "Citations"] {
         let start = column + title.find(label).unwrap() as u16;
         let end = start + label.len() as u16;
         let is_active = label == active;

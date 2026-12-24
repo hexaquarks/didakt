@@ -37,13 +37,11 @@ impl Panel {
         let mut hits = self.hits.borrow_mut();
         hits.clear();
         let results = self.current();
-        results.scroll.borrow_mut().clear_geometry();
+
         self.controls(frame, &mut area, &mut hits);
 
-        if let Some(provider) = results.provider
-            && area.height > 1
-        {
-            let summary = results.summary(provider, area.width);
+        if results.provider.is_some() && area.height > 1 {
+            let summary = results.summary(area.width);
             frame.render_widget(Line::styled(summary, theme::muted()), take_line(&mut area));
         }
 
@@ -81,6 +79,8 @@ impl Panel {
         }
         if results.count() > 0 && !area.is_empty() {
             results.draw_rows(frame, area, focused, &mut hits);
+        } else {
+            results.scroll.borrow_mut().clear_geometry();
         }
     }
 
@@ -112,6 +112,16 @@ impl Panel {
                 "[ ] Readable only"
             };
             let mut bounds = take_line(area);
+            if let Some(provider) = self.current().provider {
+                let name = match provider {
+                    Provider::Arxiv => "arXiv",
+                    Provider::OpenAlex => "OpenAlex",
+                    Provider::EuropePmc => "Europe PMC",
+                };
+                if usize::from(bounds.width) > name.len() + label.len() {
+                    frame.render_widget(Line::styled(name, theme::muted()).right_aligned(), bounds);
+                }
+            }
             bounds.width = bounds.width.min(label.len() as u16);
             frame.render_widget(Line::styled(label, theme::title(self.only())), bounds);
             hits.push(Hit {
@@ -123,30 +133,28 @@ impl Panel {
 }
 
 impl Results {
-    pub(super) fn summary(&self, provider: Provider, width: u16) -> String {
-        let name = match provider {
-            Provider::Arxiv => "arXiv",
-            Provider::OpenAlex => "OpenAlex",
-            Provider::EuropePmc => "Europe PMC",
-        };
+    pub(super) fn summary(&self, width: u16) -> String {
         let count = self.rows.iter().filter(|row| readable(row)).count();
         let total = self
             .total
             .map_or_else(|| "Total unknown".into(), |n| format!("{n} indexed"));
-        let verified = if count == 0 && self.incomplete() {
+        let partial = self.incomplete();
+        let verified = if count == 0 && partial {
             "PDFs unconfirmed".into()
-        } else if self.incomplete() {
+        } else if partial {
             format!("{count} readable so far")
         } else {
             format!("{count} readable")
         };
 
         let counts = format!("{verified} / {total}");
-        let full = format!("{name}  {counts}");
-        if full.len() <= usize::from(width) {
-            full
-        } else {
+        if counts.len() <= usize::from(width) {
             counts
+        } else if count == 0 && partial {
+            format!("{total} / PDFs unknown")
+        } else {
+            let suffix = if partial { "+" } else { "" };
+            format!("{total} / {count}{suffix} readable")
         }
     }
 
