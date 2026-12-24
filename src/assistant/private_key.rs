@@ -79,7 +79,7 @@ impl PrivateKey {
                 .mode(DIRECTORY_MODE.bits() as _)
                 .create(&directory)
             {
-                Ok(()) => super::sync_parent(&directory).map_err(|_| PrivateKeyFile)?,
+                Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(_) => return Err(PrivateKeyFile),
             }
@@ -97,6 +97,11 @@ impl PrivateKey {
         let metadata = handle.metadata().map_err(|_| PrivateKeyFile)?;
         if !metadata.is_dir() || !private(&metadata, DIRECTORY_MODE) {
             return Err(PrivateKeyFile);
+        }
+
+        // A previous mkdir may still be visible after a failed home directory sync.
+        if create {
+            super::sync_parent(&directory).map_err(|_| PrivateKeyFile)?;
         }
 
         // Keep operations inside the verified Linux directory,
@@ -466,6 +471,27 @@ mod tests {
         // A create collision must never remove an existing key.
         assert!(old.write(&"replacement".into()).is_err());
         assert!(old.read().is_ok());
+    }
+
+    #[test]
+    fn private_directory_creation_requires_home_sync_on_every_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let home = private_home(&root);
+        let path = home.join("library/assistant/provider.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let pending = revision();
+        let directory = home.join(".didakt-keys");
+
+        super::super::FAIL_PARENT_SYNC.set(Some(directory.clone()));
+        for _ in 0..2 {
+            let opened = PrivateKey::open(Some(&home), Some(&path), &pending, true);
+            assert!(matches!(opened, Err(PrivateKeyFile)));
+            assert!(directory.read_dir().unwrap().next().is_none());
+            assert!(!path.exists());
+        }
+        super::super::FAIL_PARENT_SYNC.set(None);
+
+        assert!(save_key(&home, &path, &pending).read().is_ok());
     }
 
     #[test]

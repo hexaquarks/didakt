@@ -368,6 +368,9 @@ pub(super) fn save_connection(
         if let Some(marker) = &marker {
             // A retry may have found a marker whose first directory sync failed.
             sync_parent(marker).map_err(|_| recovery_error)?;
+            // Another process may have created the assistant directory without syncing it.
+            let directory = marker.parent().ok_or(AssistantError::ProviderPreferences)?;
+            sync_parent(directory).map_err(|_| recovery_error)?;
         }
 
         if let Err(error) = change.apply(new_key) {
@@ -767,10 +770,7 @@ fn clear_marker(path: &Path) -> Result<(), AssistantError> {
 
 fn lock_profile(path: &Path) -> Result<File, AssistantError> {
     let directory = path.parent().ok_or(AssistantError::ProviderPreferences)?;
-    if !directory.is_dir() {
-        fs::create_dir_all(directory).map_err(|_| AssistantError::ProviderPreferences)?;
-        sync_parent(directory)?;
-    }
+    fs::create_dir_all(directory).map_err(|_| AssistantError::ProviderPreferences)?;
     let mut options = File::options();
     #[cfg(unix)]
     {
@@ -847,22 +847,24 @@ fn failed_marker_directory_sync_stops_native_mutation_even_on_retry() {
         } else {
             logout_path(&path)
         };
-        FAIL_PARENT_SYNC.set(Some(marker.clone()));
-        for _ in 0..2 {
-            let result = save_connection(
-                Some(&path),
-                Ok(active.clone()),
-                &active,
-                Some(&"replacement".into()),
-                command,
-                &backends,
-            );
-            assert!(result.is_err());
-            assert!(marker_pending(&marker).unwrap());
-            assert_eq!(Profile::load(&path).unwrap(), active);
-            assert!(lock_current_profile(Some(&path), &active).is_err());
+        for failure in [marker.clone(), root.path().to_owned()] {
+            FAIL_PARENT_SYNC.set(Some(failure));
+            for _ in 0..2 {
+                let result = save_connection(
+                    Some(&path),
+                    Ok(active.clone()),
+                    &active,
+                    Some(&"replacement".into()),
+                    command,
+                    &backends,
+                );
+                assert!(result.is_err());
+                assert!(marker_pending(&marker).unwrap());
+                assert_eq!(Profile::load(&path).unwrap(), active);
+                assert!(lock_current_profile(Some(&path), &active).is_err());
+            }
+            FAIL_PARENT_SYNC.set(None);
         }
-        FAIL_PARENT_SYNC.set(None);
     }
 }
 

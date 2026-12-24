@@ -188,7 +188,7 @@ impl fmt::Display for AssistantError {
             Self::LinkedPreferences => formatter
                 .write_str("This library's assistant folder is a symlink. Use a separate folder."),
             Self::InvalidLogoutRecord => formatter.write_str(
-                "Cannot read logout data. Restore provider-key-logout from backup, then retry /logout.",
+                "Cannot read this library’s assistant/provider-key-logout. Check access or restore a backup, then retry /logout. If lost, revoke the key with your provider.",
             ),
             Self::LogoutTargetChanged => formatter.write_str(
                 "Restore the original library path and provider settings, then retry /logout.",
