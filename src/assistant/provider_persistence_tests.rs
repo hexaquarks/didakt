@@ -641,9 +641,9 @@ fn first_save_waits_for_nested_library_directories_even_on_retry() {
         assert!(!ancestor.exists());
         FAIL_PARENT_SYNC.set(Some(ancestor));
         for _ in 0..2 {
-            assert_eq!(save(), Err(AssistantError::InterruptedKeyUpdate));
+            assert_eq!(save(), Err(AssistantError::LibrarySync));
             assert!(!path.exists());
-            assert!(path.with_file_name("provider-key-update").is_file());
+            assert!(!path.with_file_name("provider-key-update").exists());
             assert!(store.get(provider).unwrap().is_none());
             if private {
                 assert!(sandbox.keys().read_dir().unwrap().next().is_none());
@@ -700,6 +700,28 @@ fn search_only_parent_allows_login_replacement_and_logout() {
             assert_eq!(Profile::load(path).unwrap(), active);
             sandbox.assert_cleanup_finished();
         }
+
+        let active = Profile::load(path).unwrap();
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o300)).unwrap();
+        for command in [Command::Login, Command::Logout] {
+            if private && command == Command::Logout {
+                // Private logout commits the disconnected profile before deletion.
+                continue;
+            }
+
+            let result = save_connection(
+                Some(path),
+                Ok(active.clone()),
+                &active,
+                Some(&"never-stored".into()),
+                command,
+                &app.providers.backends,
+            );
+            assert_eq!(result, Err(AssistantError::LibrarySync));
+            assert_eq!(Profile::load(path).unwrap(), active);
+            sandbox.assert_cleanup_finished();
+        }
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o100)).unwrap();
 
         let result = save_connection(
             Some(path),

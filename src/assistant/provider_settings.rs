@@ -344,6 +344,16 @@ pub(super) fn save_connection(
         }
         _ => None,
     };
+
+    // A directory that allows creation may still deny the open needed for
+    // fsync. Check before a new marker can disable the existing connection.
+    #[cfg(unix)]
+    if update.is_some()
+        && let Some(path) = path
+    {
+        sync_library_directories(path)?;
+    }
+
     let staged = path.map(|path| profile.stage(path)).transpose()?;
 
     #[cfg(unix)]
@@ -366,7 +376,7 @@ pub(super) fn save_connection(
         }
 
         if let Some(marker) = &marker {
-            sync_recovery_path(marker).map_err(|_| recovery_error)?;
+            sync_parent(marker).map_err(|_| recovery_error)?;
         }
 
         if let Err(error) = change.apply(new_key) {
@@ -707,25 +717,20 @@ fn read_logout_record(path: &Path) -> Result<(Provider, String), AssistantError>
     Ok((target, account))
 }
 
-fn sync_recovery_path(marker: &Path) -> Result<(), AssistantError> {
-    sync_parent(marker)?;
+#[cfg(unix)]
+fn sync_library_directories(path: &Path) -> Result<(), AssistantError> {
+    use rustix::fs::{Access, access};
 
-    // A previous attempt may have created several nested library directories.
-    // Stop where we cannot have created a child. A provisioned directory may
-    // allow traversal by name without granting permission to list its contents.
-    #[cfg(unix)]
-    {
-        use rustix::fs::{Access, access};
-
-        let mut entry = marker.parent().ok_or(AssistantError::ProviderPreferences)?;
-        while let Some(parent) = entry.parent() {
-            match access(parent.join("."), Access::WRITE_OK) {
-                Ok(()) => sync_parent(entry)?,
-                Err(rustix::io::Errno::ACCESS | rustix::io::Errno::ROFS) => break,
-                Err(_) => return Err(AssistantError::ProviderPreferences),
-            }
-            entry = parent;
+    // Earlier attempts may have created several nested directories. Stop at
+    // a parent where we cannot create children, including search-only paths.
+    let mut entry = path.parent().ok_or(AssistantError::LibrarySync)?;
+    while let Some(parent) = entry.parent() {
+        match access(parent.join("."), Access::WRITE_OK) {
+            Ok(()) => sync_parent(entry).map_err(|_| AssistantError::LibrarySync)?,
+            Err(rustix::io::Errno::ACCESS | rustix::io::Errno::ROFS) => break,
+            Err(_) => return Err(AssistantError::LibrarySync),
         }
+        entry = parent;
     }
 
     Ok(())
@@ -868,8 +873,14 @@ fn failed_marker_directory_sync_stops_native_mutation_even_on_retry() {
         } else {
             logout_path(&path)
         };
-        for failure in [marker.clone(), root.path().to_owned()] {
-            FAIL_PARENT_SYNC.set(Some(failure));
+        // Fail before publication, after publication, then on a retry with
+        // the original marker still in place.
+        for (failure, blocked) in [
+            (root.path(), false),
+            (marker.as_path(), true),
+            (root.path(), true),
+        ] {
+            FAIL_PARENT_SYNC.set(Some(failure.to_owned()));
             for _ in 0..2 {
                 let result = save_connection(
                     Some(&path),
@@ -880,9 +891,9 @@ fn failed_marker_directory_sync_stops_native_mutation_even_on_retry() {
                     &backends,
                 );
                 assert!(result.is_err());
-                assert!(marker_pending(&marker).unwrap());
+                assert_eq!(marker_pending(&marker).unwrap(), blocked);
                 assert_eq!(Profile::load(&path).unwrap(), active);
-                assert!(lock_current_profile(Some(&path), &active).is_err());
+                assert_eq!(lock_current_profile(Some(&path), &active).is_err(), blocked);
             }
             FAIL_PARENT_SYNC.set(None);
         }

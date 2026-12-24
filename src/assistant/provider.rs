@@ -123,6 +123,7 @@ pub enum AssistantError {
     Unavailable,
     ProviderDisconnected,
     ProviderPreferences,
+    LibrarySync,
     ProviderPreferencesBusy,
     ProviderPreferencesChanged,
     LinkedPreferences,
@@ -179,6 +180,9 @@ impl fmt::Display for AssistantError {
             Self::ProviderDisconnected => formatter.write_str("Choose a provider with /login."),
             Self::ProviderPreferences => formatter
                 .write_str("Could not load or save provider preferences. Use /login to reconnect."),
+            Self::LibrarySync => formatter.write_str(
+                "Could not sync the library path. Check directory permissions and retry.",
+            ),
             Self::ProviderPreferencesBusy => {
                 formatter.write_str("Provider preferences are busy in another window. Try again.")
             }
