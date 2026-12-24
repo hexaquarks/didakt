@@ -1716,15 +1716,15 @@ impl Workspace {
     }
 
     fn request_quit(&mut self) -> ControlFlow<()> {
+        let capture = self.notebook.capture.as_ref();
+        if capture.is_some_and(|capture| capture.append_pending()) {
+            return ControlFlow::Continue(());
+        }
+
+        let has_edited_excerpt = capture.is_some_and(|capture| capture.has_edited_excerpt());
         let has_unsaved_chat = self
             .assistant
             .has_unsaved_conversations(|id| self.dashboard.persisted_chat_turns(id));
-
-        let has_edited_excerpt = self
-            .notebook
-            .capture
-            .as_ref()
-            .is_some_and(|capture| capture.has_edited_excerpt());
 
         let Some(dialog) = Confirmation::quit(has_unsaved_chat, has_edited_excerpt) else {
             self.quit_confirmed = self.flush_notes_before_quitting();

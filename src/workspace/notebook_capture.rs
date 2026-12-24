@@ -171,6 +171,10 @@ impl Capture {
         capture
     }
 
+    pub(super) fn append_pending(&self) -> bool {
+        self.pending
+    }
+
     pub(super) fn has_edited_excerpt(&self) -> bool {
         self.content.excerpt().is_some_and(|excerpt| {
             let current = excerpt.editor.lines().iter().map(String::as_str);
