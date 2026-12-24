@@ -642,6 +642,7 @@ impl Workspace {
                 | Source::ReadingQueue
                 | Source::Inbox
                 | Source::ProjectPapers
+                | Source::ReaderCitation { .. }
         ) {
             commands.push(Command::Cite);
         }

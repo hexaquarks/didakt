@@ -216,6 +216,7 @@ fn reader_actions_target_the_external_record_and_note_escape_restores_the_reader
         "Paper notes",
         "Open externally",
         "Paper details",
+        "Cite…",
     ] {
         assert!(menu.contains(label), "{menu}");
     }
@@ -274,6 +275,7 @@ fn mouse_filter_direction_and_scroll_survive_switching_tabs() {
             availability: CitationAvailability::Readable,
         });
     }
+    extra.total = Some(extra.rows.len());
     results.append(extra, true);
     let screen = Rect::new(0, 0, 58, 18);
     let click = MouseEventKind::Down(MouseButton::Left);

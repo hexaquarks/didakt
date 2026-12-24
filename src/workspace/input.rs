@@ -1598,7 +1598,9 @@ impl Workspace {
         }
 
         match command {
-            view::StatusCommand::Key(KeyCode::Char(super::cite::KEY)) => {
+            view::StatusCommand::Key(KeyCode::Char(super::cite::KEY))
+                if self.reader.is_none() || self.browse.is_some() =>
+            {
                 self.focus_pane(Focus::Content);
                 self.cite_selected();
             }
