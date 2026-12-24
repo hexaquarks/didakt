@@ -1,7 +1,7 @@
 mod controls;
 mod view;
 
-use std::{cell::RefCell, collections::HashSet, time::Duration};
+use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use crate::{
     discovery::{
@@ -69,16 +69,24 @@ impl Results {
     }
 
     fn append(&mut self, page: CitationPage, only: bool) {
-        let mut seen: HashSet<_> = self
+        let mut positions: HashMap<_, _> = self
             .rows
             .iter()
-            .map(|row| row.paper.id.work_id().to_owned())
+            .enumerate()
+            .map(|(index, row)| (row.paper.id.work_id().to_owned(), index))
             .collect();
-        self.rows.extend(
-            page.rows
-                .into_iter()
-                .filter(|row| seen.insert(row.paper.id.work_id().to_owned())),
-        );
+
+        for row in page.rows {
+            let work = row.paper.id.work_id();
+            if let Some(&index) = positions.get(work) {
+                if readable(&row) && !readable(&self.rows[index]) {
+                    self.rows[index] = row;
+                }
+            } else {
+                positions.insert(work.to_owned(), self.rows.len());
+                self.rows.push(row);
+            }
+        }
 
         self.provider = Some(page.provider);
         self.total = page.total.or(self.total);

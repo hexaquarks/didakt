@@ -340,3 +340,65 @@ fn unresolved_rows_and_unknown_totals_do_not_hide_a_continuation() {
     results.next = Some(2);
     assert_eq!(results.tail_action(), Some("Load more"));
 }
+
+#[test]
+fn later_pages_keep_the_verified_edition_in_either_order() {
+    let mut unchecked = page();
+    unchecked.rows.truncate(1);
+    unchecked.rows[0].availability = CitationAvailability::Unchecked;
+    let mut verified = page();
+    verified.rows.remove(0);
+    verified.rows[0].paper = paper("W22", "Verified atlas", true);
+
+    for pages in [[&unchecked, &verified], [&verified, &unchecked]] {
+        let mut results = Results::default();
+        for page in pages {
+            results.append(page.clone(), true);
+        }
+
+        assert_eq!(results.rows.len(), 1);
+        let selected = results.selected_row().unwrap();
+        assert_eq!(selected.paper.id, verified.rows[0].paper.id);
+        assert!(results.summary(80).starts_with("1 readable"));
+    }
+}
+
+#[test]
+fn bookmark_failure_and_retry_follow_the_selected_citation() {
+    let (profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    let id = workspace.citations.selected().unwrap().id.clone();
+    let path = profile.path().join("library/record-W22.json");
+    fs::create_dir_all(&path).unwrap();
+
+    press(&mut workspace, KeyCode::Char('a'));
+    press(&mut workspace, KeyCode::Enter);
+
+    let start = Instant::now();
+    while workspace.dashboard.membership_error(&id).is_none() {
+        workspace.poll();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    for (width, height) in [(150, 38), (66, 20)] {
+        let output = render(&workspace, width, height);
+        assert!(output.contains("Bookmark failed"), "{output}");
+    }
+
+    fs::remove_dir(&path).unwrap();
+    press(&mut workspace, KeyCode::Char('a'));
+    press(&mut workspace, KeyCode::Enter);
+
+    let start = Instant::now();
+    while workspace.dashboard.saved().position(&id).is_none() {
+        workspace.poll();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    assert!(path.is_file());
+    assert!(!render(&workspace, 66, 20).contains("Bookmark failed"));
+}
