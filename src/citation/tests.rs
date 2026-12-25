@@ -278,7 +278,10 @@ fn records_without_pdfs_cite_their_source_and_keep_the_arxiv_version() {
 #[test]
 fn bibtex_keeps_suffixes_and_literal_organizations_distinct_and_escapes_doi_text() {
     let mut paper = article();
-    paper.authors = vec!["René de la Cruz III".into(), "Arts and Sciences Group".into()];
+    paper.authors = vec![
+        "René de la Cruz III".into(),
+        "Arts and Sciences Group".into(),
+    ];
     let publication = paper.publication.as_mut().unwrap();
     publication.doi = Some("doi:10.1234/a_b#c?d=1&e%20f".into());
 
