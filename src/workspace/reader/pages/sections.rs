@@ -124,7 +124,7 @@ struct TitleLayout<'a> {
 }
 
 impl Tree {
-    fn new(entries: Vec<Section>) -> Self {
+    fn new(mut entries: Vec<Section>) -> Self {
         let count = entries.len();
         let mut last_child = vec![None; count];
         for (index, entry) in entries.iter().enumerate() {
@@ -138,7 +138,8 @@ impl Tree {
                 return false;
             }
             let (label, _) = split_title(&entry.title);
-            entry.title.starts_with("Appendix ")
+            matches!(entry.title.as_str(), "Appendix" | "Appendices")
+                || entry.title.starts_with("Appendix ")
                 || (label == "A"
                     && entries[index + 1..]
                         .iter()
@@ -150,6 +151,8 @@ impl Tree {
                 let (label, _) = split_title(&entry.title);
                 label.starts_with(|ch: char| ch.is_ascii_digit())
             });
+        number_sections(&mut entries, appendix);
+
         let mut tree = Self {
             appendix,
             entries,
@@ -494,6 +497,62 @@ impl Tree {
     }
 }
 
+// Number the complete drawer copy once, before filtering or folding changes the visible rows.
+fn number_sections(entries: &mut [Section], appendix: Option<usize>) {
+    let root = entries.len();
+    let mut counters = vec![0_usize; root + 1];
+    for index in 0..root {
+        let (previous, remaining) = entries.split_at_mut(index);
+        let entry = &mut remaining[0];
+        let ordinal = &mut counters[entry.parent.unwrap_or(root)];
+        if appendix == Some(index) {
+            *ordinal = 0;
+        }
+        *ordinal += 1;
+
+        let appendix_root = entry.parent.is_none() && appendix.is_some_and(|start| index >= start);
+        let label = section_identifier(&entry.title);
+        // An initial article in "A survey" is not an appendix identifier.
+        if !label.is_empty() && (appendix_root || label != "A") {
+            if let Some(number) = label.rsplit('.').next().and_then(|part| part.parse().ok()) {
+                *ordinal = number;
+            } else if appendix_root {
+                *ordinal = usize::from(label.as_bytes()[0] - b'A') + 1;
+            }
+            continue;
+        }
+
+        let number = if let Some(parent) = entry.parent {
+            let prefix = section_identifier(&previous[parent].title);
+            if prefix.is_empty() {
+                continue;
+            }
+            format!("{prefix}.{ordinal}")
+        } else if appendix_root && *ordinal <= 26 {
+            char::from(b'A' + (*ordinal - 1) as u8).to_string()
+        } else {
+            ordinal.to_string()
+        };
+
+        // Bound paths in deeply nested outlines to the renderer's identifier budget.
+        if number.len() <= MAX_LABEL_LEN {
+            entry.title = format!("{number} {}", entry.title);
+        }
+    }
+}
+
+const MAX_LABEL_LEN: usize = 10;
+
+fn section_identifier(title: &str) -> &str {
+    if let Some(letter) = title.strip_prefix("Appendix ")
+        && letter.len() == 1
+        && letter.as_bytes()[0].is_ascii_uppercase()
+    {
+        return letter;
+    }
+    split_title(title).0
+}
+
 // Preserve bookmark text unless it has a recognizable section identifier.
 fn split_title(title: &str) -> (&str, &str) {
     let text = title.strip_prefix("Appendix ").unwrap_or(title);
@@ -505,7 +564,7 @@ fn split_title(title: &str) -> (&str, &str) {
     let first = parts.next().unwrap_or_default();
     let numeric = |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit());
     let letter = first.len() == 1 && first.as_bytes()[0].is_ascii_uppercase();
-    if label.len() <= 10
+    if label.len() <= MAX_LABEL_LEN
         && (letter || numeric(first))
         && parts.all(numeric)
         && !rest.trim().is_empty()
@@ -526,6 +585,65 @@ fn label_width(label: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_numbers_follow_the_original_hierarchy_and_survive_filtering() {
+        let entries = [
+            ("Introduction", None),
+            ("Our contributions", Some(0)),
+            ("Related work", Some(0)),
+            ("A survey", None),
+            ("4 Results", None),
+            ("4.2 Tests", Some(4)),
+            ("Controls", Some(4)),
+            ("Details", Some(6)),
+            ("Conclusion", None),
+            ("Appendix Proofs", None),
+            ("Estimates", Some(9)),
+            ("Tables", None),
+            ("Appendix D", None),
+            ("Examples", Some(12)),
+        ]
+        .into_iter()
+        .map(|(title, parent)| Section {
+            title: title.to_owned(),
+            parent,
+            destination: None,
+        })
+        .collect();
+
+        let mut tree = Tree::new(entries);
+        let titles: Vec<_> = tree
+            .entries
+            .iter()
+            .map(|entry| entry.title.as_str())
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "1 Introduction",
+                "1.1 Our contributions",
+                "1.2 Related work",
+                "2 A survey",
+                "4 Results",
+                "4.2 Tests",
+                "4.3 Controls",
+                "4.3.1 Details",
+                "5 Conclusion",
+                "A Appendix Proofs",
+                "A.1 Estimates",
+                "B Tables",
+                "Appendix D",
+                "D.1 Examples",
+            ]
+        );
+
+        tree.filter("4.3");
+        assert_eq!(tree.visible, [6, 7]);
+        tree.filter("estimates");
+        assert_eq!(tree.visible, [10]);
+        assert_eq!(tree.entries[10].title, "A.1 Estimates");
+    }
 
     #[test]
     fn numbered_outline_follows_nested_appendices_and_keeps_headings_out_of_hits() {
@@ -685,6 +803,7 @@ mod tests {
         let mut tree = Tree::new(entries);
         tree.follow(ReadingPosition::default(), 0.0);
         assert_eq!(tree.selected, 1023);
+        assert_eq!(tree.entries[1023].title, "1023");
         assert!(tree.indent(1023, 10) <= 3);
 
         tree.key(KeyCode::Left);
