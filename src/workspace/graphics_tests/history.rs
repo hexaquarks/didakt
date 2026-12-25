@@ -381,7 +381,8 @@ fn resumed_tab_accepts_history_and_new_jumps_before_the_first_repaint() {
 #[test]
 fn internal_links_handle_keys_before_the_focus_outline_is_ready() {
     for next in [KeyCode::Esc, KeyCode::Enter, KeyCode::Char('v')] {
-        let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+        let (_profile, mut workspace, _) =
+            open_reader_fixture(&crate::pdf::internal_link_fixture());
         present(&mut workspace);
         let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
         let requested = workspace.active_document().unwrap().2;
