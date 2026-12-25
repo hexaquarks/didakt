@@ -2392,7 +2392,8 @@ fn all_notes_shows_matching_passages_in_the_existing_excerpt_row() {
     let text = concat!(
         "# Field observations\n\n",
         "The measurements in the outer region confirm a Redshift of 0.03 for this cluster.\n",
-        "#redshift measurements"
+        "#redshift measurements\n",
+        "[Chen & Rao, 2022, p. 2](didakt://arxiv/astro-ph%2F0601001/v2?p=2)"
     );
     fs::write(&path, text).unwrap();
 
@@ -2420,7 +2421,11 @@ fn all_notes_shows_matching_passages_in_the_existing_excerpt_row() {
             .collect::<String>()
     };
 
-    for (query, expected) in [("/redshift", "Redshift"), ("/#redshift", "#redshift")] {
+    for (query, expected) in [
+        ("/redshift", "Redshift"),
+        ("/#redshift", "#redshift"),
+        ("/chen", "Chen"),
+    ] {
         let mut workspace = profile.workspace();
         open_all_notes(&mut workspace);
         type_text(&mut workspace, query);
@@ -2441,7 +2446,7 @@ fn all_notes_keeps_default_excerpts_and_shortens_links_before_showing_hits() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let text = concat!(
         "# Survey plan\n",
-        "[Source](didakt://arxiv/astro-ph%2F0601001/v1?p=3) Compare spectra"
+        "[Chen & Rao, 2022, p. 3](didakt://arxiv/astro-ph%2F0601001/v1?p=3) Compare spectra"
     );
     fs::write(&path, text).unwrap();
 
@@ -2462,6 +2467,12 @@ fn all_notes_keeps_default_excerpts_and_shortens_links_before_showing_hits() {
 
     type_text(&mut workspace, "/didakt");
     assert!(excerpt(&workspace).contains("Survey plan"));
+    press(&mut workspace, KeyCode::Esc);
+
+    type_text(&mut workspace, "/chen");
+    let label = excerpt(&workspace);
+    assert!(label.contains("Chen & Rao"), "{label}");
+    assert!(!label.contains("didakt://"));
     press(&mut workspace, KeyCode::Esc);
 
     type_text(&mut workspace, "/spectra");

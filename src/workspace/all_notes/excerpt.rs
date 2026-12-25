@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ratatui::{
     style::Style,
     text::{Line, Span},
@@ -40,6 +41,10 @@ impl Entry {
                 if let Some(range) = match_range(&visible, query) {
                     return passage(&visible, range, width);
                 }
+
+                if let Some(label) = matching_source_label(line, query, width) {
+                    return label;
+                }
             }
         }
 
@@ -50,6 +55,30 @@ impl Entry {
         let text = display_excerpt(first, paper, width);
         Line::styled(truncate(&text, width), theme::muted())
     }
+}
+
+// A compact paper or page reference can replace the very label that matched.
+fn matching_source_label(line: &str, query: &str, width: usize) -> Option<Line<'static>> {
+    let mut label = String::new();
+    let mut in_source = false;
+    for event in Parser::new_ext(line, crate::markdown::parser_options()) {
+        match event {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                in_source = dest_url.starts_with("didakt://");
+                label.clear();
+            }
+            Event::Text(text) | Event::Code(text) if in_source => label.push_str(&text),
+            Event::End(TagEnd::Link) if in_source => {
+                if let Some(range) = match_range(&label, query) {
+                    return Some(passage(&label, range, width));
+                }
+                in_source = false;
+            }
+            _ => {}
+        }
+    }
+
+    None
 }
 
 // Lowercasing can change byte lengths. Map the hit back to whole original graphemes.
