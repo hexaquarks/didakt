@@ -2391,42 +2391,44 @@ fn all_notes_shows_matching_passages_in_the_existing_excerpt_row() {
     let path = profile.notes_path(1);
     let text = concat!(
         "# Field observations\n\n",
-        "The measurements in the outer region confirm a Redshift of 0.03 for this cluster."
+        "The measurements in the outer region confirm a Redshift of 0.03 for this cluster.\n",
+        "#redshift measurements"
     );
     fs::write(&path, text).unwrap();
 
-    let mut workspace = profile.workspace();
-    open_all_notes(&mut workspace);
-    type_text(&mut workspace, "/redshift");
-    press(&mut workspace, KeyCode::Enter);
-
-    let mut matches = Vec::new();
-    for (width, height) in [(58, 18), (124, 28)] {
+    let highlighted = |workspace: &Workspace, width, height| {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
         let buffer = terminal.backend().buffer();
-        println!("{buffer:?}");
 
         let title = "Mapping nearby";
         let start = buffer
             .content()
             .windows(title.len())
             .position(|cells| {
-                cells.iter().map(|cell| cell.symbol()).collect::<String>() == title
+                let label = cells.iter().map(|cell| cell.symbol()).collect::<String>();
+                label == title
             })
             .unwrap();
         let (x, y) = buffer.pos_of(start);
-        let emphasized: String = (x..width)
+        (x..width)
             .map(|column| &buffer[(column, y + 2)])
             .take_while(|cell| cell.bg == theme::SELECTION)
-            .filter(|cell| cell.fg == theme::ACCENT)
+            .filter(|cell| cell.fg == theme::ATTENTION)
             .filter(|cell| cell.modifier.contains(Modifier::BOLD))
             .map(|cell| cell.symbol())
-            .collect();
-        matches.push(emphasized);
-    }
+            .collect::<String>()
+    };
 
-    assert_eq!(matches, ["Redshift", "Redshift"]);
+    for (query, expected) in [("/redshift", "Redshift"), ("/#redshift", "#redshift")] {
+        let mut workspace = profile.workspace();
+        open_all_notes(&mut workspace);
+        type_text(&mut workspace, query);
+        press(&mut workspace, KeyCode::Enter);
+
+        assert_eq!(highlighted(&workspace, 58, 18), expected);
+        assert_eq!(highlighted(&workspace, 124, 28), expected);
+    }
 
     assert_eq!(fs::read_to_string(path).unwrap(), text);
 }

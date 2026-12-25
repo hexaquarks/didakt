@@ -16,17 +16,15 @@ use crate::{
 
 use super::{Entry, Source};
 
+const MARKUP: [char; 3] = ['#', '>', ' '];
+
 impl Entry {
     pub(super) fn excerpt(&self, query: &str, width: usize) -> Line<'static> {
         let paper = match &self.source {
             Source::Paper(paper) => Some(paper.as_ref()),
             Source::Notebook(_) => None,
         };
-        let mut lines = self
-            .text
-            .lines()
-            .map(|line| line.trim().trim_start_matches(['#', '>', ' ']))
-            .filter(|line| !line.is_empty());
+        let lines = self.text.lines().map(str::trim);
 
         if !query.is_empty() {
             for line in lines.clone() {
@@ -45,7 +43,10 @@ impl Entry {
             }
         }
 
-        let first = lines.next().unwrap_or_default();
+        let first = lines
+            .map(|line| line.trim_start_matches(MARKUP))
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
         let text = display_excerpt(first, paper, width);
         Line::styled(truncate(&text, width), theme::muted())
     }
@@ -76,10 +77,10 @@ fn match_range(text: &str, query: &str) -> Option<Range<usize>> {
 }
 
 fn passage(text: &str, range: Range<usize>, width: usize) -> Line<'static> {
-    let before = &text[..range.start];
+    let before = text[..range.start].trim_start_matches(MARKUP);
     let hit = &text[range.clone()];
     let after = &text[range.end..];
-    let hit_style = Style::new().fg(theme::ACCENT).bold();
+    let hit_style = Style::new().fg(theme::ATTENTION).bold();
     let hit_width = Span::raw(hit).width();
     if hit_width >= width {
         return Line::styled(truncate(hit, width), hit_style);
