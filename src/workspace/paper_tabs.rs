@@ -61,10 +61,10 @@ pub(super) struct Parked {
     zoom: Option<Focus>,
 }
 
-impl Parked {
+impl ReaderOrigin {
     // A second visit to this edition can hide a different note deeper in the stack.
     fn suspended_draft(&self, id: &PaperId) -> Option<&SuspendedDraft> {
-        let original = match self.origin.as_ref()? {
+        let original = match self {
             ReaderOrigin::Note(origin) => {
                 if let Some(note) = &origin.detached
                     && let Some(draft) = note.draft_for(id)
@@ -77,24 +77,25 @@ impl Parked {
             _ => return None,
         };
 
-        original.as_ref()?.suspended_draft(id)
+        original.as_ref()?.origin.as_ref()?.suspended_draft(id)
     }
 }
 
 impl Tabs {
-    fn borrow_note(&mut self, id: &PaperId, notes: &mut Notes) {
-        self.draft_owner = self.borrow_suspended_note(id, notes);
-    }
-
     pub(super) fn borrow_suspended_note(
         &self,
         id: &PaperId,
         notes: &mut Notes,
+        origin: Option<&ReaderOrigin>,
     ) -> Option<SuspendedDraft> {
-        let draft = self
-            .parked
-            .values()
-            .find_map(|tab| tab.suspended_draft(id))?;
+        // A note opening its own PDF is suspended in the incoming origin.
+        // Other visits can find the same draft in a parked reader.
+        let parked = self.parked.values().filter_map(|tab| tab.origin.as_ref());
+        let draft = origin
+            .into_iter()
+            .chain(parked)
+            .find_map(|origin| origin.suspended_draft(id))?;
+
         draft.swap(notes);
         Some(draft.clone())
     }
@@ -253,7 +254,9 @@ impl Workspace {
         self.reader_origin = tab.origin;
         self.notes = tab.notes;
         self.citations = tab.citations;
-        self.tabs.borrow_note(id, &mut self.notes);
+        self.tabs.draft_owner =
+            self.tabs
+                .borrow_suspended_note(id, &mut self.notes, self.reader_origin.as_ref());
         if tab.reset_input_mode {
             self.notes.reset_input_mode();
         }
@@ -302,14 +305,15 @@ impl Workspace {
         // A page-specific reader can itself hold a suspended notebook.
         // Keep the entire return path when a citation revisits an edition.
         let mut previous = self.tabs.parked.remove(id);
+        if matches!(origin, ReaderOrigin::Note(_)) {
+            self.tabs.draft_owner =
+                self.tabs
+                    .borrow_suspended_note(id, &mut self.notes, Some(origin));
+        }
+
         let original = match origin {
             ReaderOrigin::ProjectNotebook(source) => &mut source.original,
             ReaderOrigin::Note(source) => {
-                // All Notes A → B → A must edit the suspended A draft, too.
-                if source.detached.is_none() {
-                    self.tabs.borrow_note(id, &mut self.notes);
-                }
-
                 if source.detached.is_none()
                     && self.tabs.draft_owner.is_none()
                     && let Some(tab) = &mut previous

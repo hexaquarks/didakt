@@ -415,7 +415,7 @@ impl Workspace {
         let returned = self.tabs.return_note(&mut self.notes);
         if let Some(ReaderOrigin::Note(note)) = &mut origin {
             if let Some(detached) = note.detached.take() {
-                self.all_notes.resume_note(detached, &mut self.notes);
+                self.all_notes.resume_note(detached);
             } else if !returned && let Some(original) = &mut note.original {
                 original.notes.swap_draft(&mut self.notes);
             }
@@ -544,9 +544,12 @@ impl Workspace {
             } else {
                 self.paper_for_source(&link)
             };
-            let Some(editor) = self.all_notes.suspend_note(&mut self.notes, shared) else {
+            let Some(editor) = self.all_notes.suspend_note() else {
                 return;
             };
+            if shared {
+                self.notes.visible = true;
+            }
             (paper, Some(editor))
         } else {
             if self

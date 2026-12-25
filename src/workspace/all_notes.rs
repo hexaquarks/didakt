@@ -63,7 +63,6 @@ struct NotebookVisit {
 }
 
 pub(super) struct SuspendedNote {
-    shared: bool,
     mode: Mode,
     editor: Notes,
 }
@@ -112,34 +111,23 @@ impl AllNotes {
         }
     }
 
-    pub(super) fn suspend_note(
-        &mut self,
-        reader: &mut Notes,
-        shared: bool,
-    ) -> Option<SuspendedNote> {
+    pub(super) fn suspend_note(&mut self) -> Option<SuspendedNote> {
         self.editor.flush().ok()?;
         self.editor.take_nonempty_write();
-        let mut editor = self.editor.suspend();
 
-        // The same edition must keep one live editor, including its undo history.
-        if shared {
-            std::mem::swap(&mut editor, reader);
-        } else if let Mode::Edit { draft, .. } = &self.mode {
+        let mut editor = self.editor.suspend();
+        if let Mode::Edit { draft, .. } = &self.mode {
             draft.swap(&mut editor);
         }
 
         Some(SuspendedNote {
             mode: std::mem::take(&mut self.mode),
             editor,
-            shared,
         })
     }
 
-    pub(super) fn resume_note(&mut self, mut note: SuspendedNote, reader: &mut Notes) {
-        if note.shared {
-            std::mem::swap(&mut note.editor, reader);
-            note.editor.visible = true;
-        } else if let Mode::Edit { draft, .. } = &note.mode {
+    pub(super) fn resume_note(&mut self, mut note: SuspendedNote) {
+        if let Mode::Edit { draft, .. } = &note.mode {
             draft.swap(&mut note.editor);
         }
 
@@ -385,7 +373,7 @@ impl Workspace {
         self.all_notes.editor.visible = true;
         let draft = self
             .tabs
-            .borrow_suspended_note(&paper.id, &mut self.all_notes.editor)
+            .borrow_suspended_note(&paper.id, &mut self.all_notes.editor, None)
             .unwrap_or_default();
         self.all_notes.editor.attach(&paper, None);
 
