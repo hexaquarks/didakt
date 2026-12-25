@@ -78,24 +78,38 @@ impl Parked {
 
 impl Tabs {
     fn borrow_note(&mut self, id: &PaperId, notes: &mut Notes) {
+        self.draft_owner = self.borrow_suspended_note(id, notes);
+    }
+
+    // Detached editors can themselves be suspended by another source visit.
+    // Each borrower keeps its own return address until the edit finishes.
+    pub(super) fn borrow_suspended_note(
+        &mut self,
+        id: &PaperId,
+        notes: &mut Notes,
+    ) -> Option<PaperId> {
         for (owner, tab) in &mut self.parked {
             if let Some(editor) = tab.suspended_editor()
                 && editor.link_paper().is_some_and(|paper| &paper.id == id)
             {
                 editor.swap_draft(notes);
-                self.draft_owner = Some(owner.clone());
-                return;
+                return Some(owner.clone());
             }
         }
+        None
     }
 
     pub(super) fn return_note(&mut self, notes: &mut Notes) -> bool {
         let Some(owner) = self.draft_owner.take() else {
             return false;
         };
+        self.restore_suspended_note(&owner, notes)
+    }
+
+    pub(super) fn restore_suspended_note(&mut self, owner: &PaperId, notes: &mut Notes) -> bool {
         let Some(editor) = self
             .parked
-            .get_mut(&owner)
+            .get_mut(owner)
             .and_then(Parked::suspended_editor)
         else {
             return false;

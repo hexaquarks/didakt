@@ -12,7 +12,12 @@ use std::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
-use crate::{paper::Paper, paper_source::PaperSource, projects::ProjectId, scrollbar::ListScroll};
+use crate::{
+    paper::{Paper, PaperId},
+    paper_source::PaperSource,
+    projects::ProjectId,
+    scrollbar::ListScroll,
+};
 
 use super::{
     Focus, Workspace,
@@ -72,6 +77,8 @@ enum Mode {
     Edit {
         title: String,
         origin: Destination,
+        reader: Option<PaperId>,
+        draft_owner: Option<PaperId>,
     },
 }
 
@@ -340,23 +347,38 @@ impl Workspace {
     }
 
     pub(super) fn edit_paper_note(&mut self, paper: Paper) {
+        self.edit_note_from(paper, None);
+    }
+
+    pub(super) fn edit_note_from(&mut self, paper: Paper, reader: Option<PaperId>) {
         if self.all_notes.editing() && !self.finish_note_edit() {
             return;
         }
 
         self.tabs.invalidate_note(&paper.id);
         self.all_notes.editor.visible = true;
+        let draft_owner = self
+            .tabs
+            .borrow_suspended_note(&paper.id, &mut self.all_notes.editor);
         self.all_notes.editor.attach(&paper, None);
+
         self.all_notes.mode = Mode::Edit {
             title: paper.title,
             origin: self.destination,
+            reader,
+            draft_owner,
         };
         self.destination = Destination::AllNotes;
         self.focus_pane(Focus::Content);
     }
 
     pub(super) fn finish_note_edit(&mut self) -> bool {
-        let Mode::Edit { origin, .. } = self.all_notes.mode else {
+        let Mode::Edit {
+            origin,
+            ref draft_owner,
+            ..
+        } = self.all_notes.mode
+        else {
             return true;
         };
 
@@ -365,7 +387,11 @@ impl Workspace {
             return false;
         }
 
-        self.citation_note_origin = None;
+        if let Some(owner) = draft_owner {
+            self.tabs
+                .restore_suspended_note(owner, &mut self.all_notes.editor);
+        }
+
         self.all_notes.editor.detach();
         self.all_notes.mode = Mode::List;
         self.destination = origin;
@@ -524,9 +550,9 @@ impl Workspace {
         let notes = &mut self.all_notes;
 
         match &mut notes.mode {
-            Mode::Edit { .. } => {
+            Mode::Edit { reader, .. } => {
                 if !notes.editor.handle_key(key, mode) && key.code == KeyCode::Esc {
-                    let origin = self.citation_note_origin.clone();
+                    let origin = reader.clone();
                     if self.finish_note_edit()
                         && let Some(id) = origin
                     {
