@@ -113,6 +113,7 @@ enum Control {
     Retry,
     Recover,
     Sources,
+    ExportNote,
     Insert,
 }
 
@@ -173,6 +174,7 @@ pub(super) enum Navigation {
     PaperNotes(ProjectId),
     CloseSources,
     Insert,
+    ExportNote,
     Export,
 }
 
@@ -290,6 +292,18 @@ impl Notebook {
         self.document = Some(document);
         self.visible = true;
         self.load();
+    }
+
+    pub(super) fn export_text(&self) -> Option<(String, String)> {
+        let doc = self.document.as_ref()?;
+        if !doc.loaded || self.editor_blocked() || doc.sources.is_some() {
+            return None;
+        }
+
+        Some((
+            doc.target.name.clone(),
+            store::visible_markdown(&doc.text()),
+        ))
     }
 
     pub(super) fn editor_command(&mut self, command: char) {
@@ -411,6 +425,7 @@ impl Notebook {
             KeyCode::Char('e') if doc.loaded => doc.begin_edit(),
             KeyCode::Enter if doc.loaded && doc.is_empty() => doc.begin_edit(),
             KeyCode::Char('p') if doc.loaded => return Navigation::PaperNotes(doc.target.id),
+            KeyCode::Char('x') if doc.loaded && !doc.is_empty() => return Navigation::ExportNote,
             KeyCode::Char('g') if doc.loaded => doc.open_sources(&self.page_counts),
             KeyCode::Char('r') if !doc.loaded && self.job.is_none() => {
                 self.load();
@@ -1088,6 +1103,7 @@ impl Notebook {
             }
             Control::Recover => self.recover(),
             Control::Insert => return Navigation::Insert,
+            Control::ExportNote => return Navigation::ExportNote,
             Control::Sources => {
                 if let Some(doc) = &mut self.document {
                     doc.open_sources(&self.page_counts);
@@ -1162,10 +1178,7 @@ impl Document {
 
     fn sync_preview(&mut self) {
         let text = self.text();
-        let visible = text
-            .split_inclusive('\n')
-            .filter(|line| !store::is_transfer_marker(line.trim_end_matches(['\r', '\n'])))
-            .collect();
+        let visible = store::visible_markdown(&text);
         self.preview.get_mut().replace_source(visible);
     }
 
@@ -1257,6 +1270,11 @@ impl Document {
                     "Insert source",
                     Control::Insert,
                 ),
+                (
+                    if self.typing { "Ctrl-x e" } else { "e" },
+                    "Export",
+                    Control::ExportNote,
+                ),
             ];
         }
 
@@ -1269,6 +1287,7 @@ impl Document {
 
         if !empty {
             buttons.push(("g", "Sources", Control::Key(KeyCode::Char('g'))));
+            buttons.push(("x", "Export", Control::ExportNote));
         }
 
         buttons.push(("Esc", "Back", Control::Key(KeyCode::Esc)));

@@ -143,6 +143,18 @@ impl AllNotes {
         self.editing() || matches!(self.mode, Mode::Search(_))
     }
 
+    pub(super) fn export_text(&self) -> Option<(String, String)> {
+        if self.editing() {
+            return self.editor.export_text();
+        }
+        if self.pending.is_some() || self.typing() {
+            return None;
+        }
+
+        let entry = self.selected()?;
+        Some((entry.title.clone(), entry.text.clone()))
+    }
+
     fn selected(&self) -> Option<&Entry> {
         self.catalog.notes.get(*self.results.get(self.selected)?)
     }

@@ -56,7 +56,7 @@ pub(super) fn save(
     confirmed: Option<&ExistingFile>,
 ) -> io::Result<Option<ExistingFile>> {
     if requested.file_name().is_none() || contents.trim().is_empty() {
-        return Err(io::Error::other("Missing file name or bibliography"));
+        return Err(io::Error::other("Missing file name or content"));
     }
 
     let destination = storage.destination(requested)?;
@@ -71,7 +71,7 @@ pub(super) fn save(
 
     // Stage beside the destination so the completed file can be renamed atomically.
     let mut staged = NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-    writeln!(staged, "{}", contents.trim_end())?;
+    staged.write_all(contents.as_bytes())?;
     staged.as_file().sync_all()?;
 
     if storage.destination(requested)? != destination {
@@ -106,7 +106,7 @@ mod tests {
     fn requires_fresh_confirmation_and_never_truncates_the_destination() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("papers.bib");
-        assert_eq!(save(&path, "original", None).unwrap(), None);
+        assert_eq!(save(&path, "original\n", None).unwrap(), None);
 
         let first = save(&path, "replacement", None).unwrap().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "original\n");
@@ -119,7 +119,7 @@ mod tests {
         assert!(save(&path, "", Some(&second)).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "updated");
 
-        assert_eq!(save(&path, "replacement", Some(&second)).unwrap(), None);
+        assert_eq!(save(&path, "replacement\n", Some(&second)).unwrap(), None);
         assert_eq!(fs::read_to_string(&path).unwrap(), "replacement\n");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }

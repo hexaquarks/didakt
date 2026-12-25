@@ -258,6 +258,7 @@ impl Workspace {
     fn apply_notebook_navigation(&mut self, outcome: Navigation) {
         match outcome {
             Navigation::Insert => self.begin_insert_source(),
+            Navigation::ExportNote => self.export_note(),
             Navigation::Export => self.export_cited_papers(),
             Navigation::PaperNotes(project) => self.open_project_paper_notes(project),
             Navigation::Close => self.close_notebook_destination(),

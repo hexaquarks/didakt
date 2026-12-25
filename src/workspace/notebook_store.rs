@@ -105,6 +105,12 @@ pub(super) fn append_to_text(text: &str, transfer: Uuid, markdown: &str) -> io::
     Ok(combined)
 }
 
+pub(super) fn visible_markdown(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| !is_transfer_marker(line.trim_end_matches(['\r', '\n'])))
+        .collect()
+}
+
 pub(super) fn is_transfer_marker(line: &str) -> bool {
     let Some(transfer) = line
         .strip_prefix(TRANSFER_MARKER_PREFIX)

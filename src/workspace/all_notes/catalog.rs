@@ -85,11 +85,7 @@ impl Entry {
         };
 
         // Transfer markers are bookkeeping, never part of search results or excerpts.
-        let text = markdown
-            .lines()
-            .filter(|line| !notebook_store::is_transfer_marker(line))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = notebook_store::visible_markdown(&markdown);
         if text.trim().is_empty() {
             return Ok(None);
         }

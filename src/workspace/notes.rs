@@ -328,6 +328,12 @@ impl Notes {
         }
     }
 
+    pub(super) fn export_text(&self) -> Option<(String, String)> {
+        let paper = self.link_paper()?;
+        let editor = self.page_editor(&paper.id)?;
+        Some((paper.title.clone(), editor.source()))
+    }
+
     pub(super) fn citations(&self) -> Option<super::notebook_sources::Citations> {
         let editor = self.page_editor(&self.link_paper()?.id)?;
         Some(super::notebook_sources::Citations::collect(

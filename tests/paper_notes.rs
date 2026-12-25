@@ -4326,3 +4326,124 @@ fn paper_tabs_save_counted_vim_inserts_completed_on_resume() {
     prefix(&mut workspace, '[');
     assert_eq!(fs::read_to_string(path).unwrap(), "xxx");
 }
+
+fn enter_export_path(workspace: &mut Workspace, path: &Path) {
+    press_control(workspace, 'a');
+    assert!(workspace.handle_paste(path.display().to_string()));
+    press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn export_paper_note_keeps_live_markdown_and_caret_through_replace_and_retry() {
+    let profile = Profile::new();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+
+    prefix(&mut workspace, 'e');
+    assert!(screen(&workspace).contains("No text to export"));
+    press(&mut workspace, KeyCode::Esc);
+
+    let text = "# 星雲\n\n**Δ** [p. 2](didakt://arxiv/astro-ph%2F0601001/v2?p=2)  \n\n";
+    assert!(workspace.handle_paste(text.into()));
+    press(&mut workspace, KeyCode::Left);
+    prefix(&mut workspace, 'e');
+
+    for (width, height) in [(132, 32), (42, 12)] {
+        let dialog = screen_at(&workspace, width, height);
+        for label in ["Export note as Markdown", ".md", "Save", "Esc"] {
+            assert!(dialog.contains(label), "{dialog}");
+        }
+    }
+
+    let file = profile.0.path().join("星雲.md");
+    fs::write(&file, "original").unwrap();
+    enter_export_path(&mut workspace, &file);
+    assert!(screen(&workspace).contains("Replace existing file?"));
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "original");
+
+    prefix(&mut workspace, 'e');
+    enter_export_path(&mut workspace, &file);
+    fs::write(&file, "changed elsewhere").unwrap();
+    press(&mut workspace, KeyCode::Char('y'));
+    assert!(screen(&workspace).contains("File changed during export"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "changed elsewhere");
+
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Char('y'));
+    assert!(screen(&workspace).contains("Markdown saved"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+
+    press(&mut workspace, KeyCode::Enter);
+    type_text(&mut workspace, "more");
+    workspace.finish_notes().unwrap();
+    let updated = fs::read_to_string(profile.notes_path(1)).unwrap();
+    assert_eq!(
+        updated,
+        format!("{}more\n", text.strip_suffix('\n').unwrap())
+    );
+}
+
+#[test]
+fn export_notebook_reads_preview_then_unsaved_edits_without_flushing_on_failure() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    let original = "Evidence [文](didakt://arxiv/astro-ph%2F0601001/v1?p=3)  ";
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, original).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Evidence");
+    prefix(&mut workspace, 'e');
+    assert!(screen(&workspace).contains("agent-audit.md"));
+    let file = profile.0.path().join("review.md");
+    enter_export_path(&mut workspace, &file);
+    assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Char('e'));
+    type_text(&mut workspace, "e **draft** ");
+    prefix(&mut workspace, 'e');
+    let invalid = profile.0.path().join("review.txt");
+    enter_export_path(&mut workspace, &invalid);
+    assert!(screen(&workspace).contains("Choose a .md file"));
+    assert!(!invalid.exists());
+
+    enter_export_path(&mut workspace, &profile.0.path().join("missing/file.md"));
+    assert!(screen(&workspace).contains("Could not save"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+    let copy = profile.0.path().join("edited.md");
+    enter_export_path(&mut workspace, &copy);
+    assert_eq!(
+        fs::read_to_string(copy).unwrap(),
+        format!("e **draft** {original}")
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn export_all_notes_uses_selected_entry_then_its_live_editor() {
+    let profile = Profile::new();
+    fs::write(profile.notes_path(2), "Second edition").unwrap();
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "Second edition");
+
+    prefix(&mut workspace, 'e');
+    let preview = profile.0.path().join("preview.md");
+    enter_export_path(&mut workspace, &preview);
+    assert_eq!(fs::read_to_string(preview).unwrap(), "Second edition");
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Enter);
+    type_text(&mut workspace, "Ψ ");
+    prefix(&mut workspace, 'e');
+    let draft = profile.0.path().join("draft.md");
+    enter_export_path(&mut workspace, &draft);
+    assert_eq!(fs::read_to_string(draft).unwrap(), "Ψ Second edition");
+}

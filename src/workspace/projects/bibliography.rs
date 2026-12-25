@@ -53,10 +53,11 @@ struct Targets {
     path: Rect,
 }
 
-pub(in crate::workspace) struct Bibliography {
+pub(in crate::workspace) struct ExportDialog {
     papers: Vec<Paper>,
     unresolved: usize,
     name: String,
+    markdown: Option<String>,
     step: Step,
     selection: Option<Selection>,
     formats: Cursor<CitationStyle>,
@@ -97,8 +98,23 @@ impl Workspace {
 
         let name = project.name().to_owned();
         self.open_bibliography(papers, unresolved, &name);
-        if let Some(dialog) = &mut self.bibliography {
+        if let Some(dialog) = &mut self.export_dialog {
             dialog.select_project_papers();
+        }
+    }
+
+    pub(in crate::workspace) fn export_note(&mut self) {
+        let note = if self.notebook_screen() {
+            self.notebook.export_text()
+        } else if self.notes_screen() {
+            self.all_notes.export_text()
+        } else {
+            self.notes.export_text()
+        };
+
+        if let Some((name, text)) = note {
+            self.graphics.get_mut().set_occluded(true);
+            self.open_export(ExportDialog::note(&name, text));
         }
     }
 
@@ -108,13 +124,16 @@ impl Workspace {
         unresolved: usize,
         name: &str,
     ) {
-        let mut dialog = Bibliography::new(papers, unresolved, name);
+        self.open_export(ExportDialog::new(papers, unresolved, name));
+    }
+
+    fn open_export(&mut self, mut dialog: ExportDialog) {
         dialog.storage.library = self.library_directory.clone();
         dialog.storage.pdf_cache = self
             .pdf_loads
             .as_ref()
             .map(|loads| loads.cache().directory().to_owned());
-        self.bibliography = Some(Box::new(dialog));
+        self.export_dialog = Some(Box::new(dialog));
     }
 }
 
@@ -132,26 +151,18 @@ fn formats() -> Vec<(CitationStyle, Line<'static>)> {
     rows
 }
 
-fn filename(name: &str, style: CitationStyle) -> String {
+fn filename(name: &str, fallback: &str, extension: &str) -> String {
     let stem = name
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join("-")
         .to_lowercase();
-    let stem = if stem.is_empty() {
-        "bibliography"
-    } else {
-        &stem
-    };
-    if style == CitationStyle::Bibtex {
-        format!("{stem}.bib")
-    } else {
-        format!("{stem}.txt")
-    }
+    let stem = if stem.is_empty() { fallback } else { &stem };
+    format!("{stem}.{extension}")
 }
 
-impl Bibliography {
+impl ExportDialog {
     fn new(mut papers: Vec<Paper>, unresolved: usize, name: &str) -> Self {
         let mut seen = HashSet::new();
         papers.retain(|paper| seen.insert(paper.id.clone()));
@@ -160,6 +171,7 @@ impl Bibliography {
             papers,
             unresolved,
             name: name.to_owned(),
+            markdown: None,
             step: Step::Format,
             selection: None,
             formats: Cursor::default(),
@@ -167,6 +179,22 @@ impl Bibliography {
             path: field(""),
             error: None,
             targets: Cell::default(),
+        }
+    }
+
+    fn note(name: &str, text: String) -> Self {
+        let mut dialog = Self::new(Vec::new(), 0, name);
+        dialog.path = field(&filename(name, "notes", "md"));
+        dialog.path.select_all();
+        dialog.markdown = Some(text);
+        dialog.step = Step::Path;
+        dialog
+    }
+
+    fn empty(&self) -> bool {
+        match &self.markdown {
+            Some(text) => text.trim().is_empty(),
+            None => self.papers.is_empty(),
         }
     }
 
@@ -188,6 +216,7 @@ impl Bibliography {
         self.step = match self.step {
             Step::Format if self.selection.is_some() => Step::Papers,
             Step::Papers | Step::Format | Step::Saved => return true,
+            Step::Path if self.markdown.is_some() => return true,
             Step::Path => Step::Format,
             Step::Replace(_) => Step::Path,
         };
@@ -196,14 +225,19 @@ impl Bibliography {
 
     fn submit(&mut self) -> bool {
         self.targets.set(Targets::default());
-        if self.papers.is_empty() {
+        if self.empty() {
             return true;
         }
 
         match &self.step {
             Step::Papers => self.step = Step::Format,
             Step::Format => {
-                self.path = field(&filename(&self.name, self.style()));
+                let extension = if self.style() == CitationStyle::Bibtex {
+                    "bib"
+                } else {
+                    "txt"
+                };
+                self.path = field(&filename(&self.name, "bibliography", extension));
                 self.path.select_all();
                 self.step = Step::Path;
             }
@@ -224,6 +258,31 @@ impl Bibliography {
             Step::Replace(existing) => Some(existing),
             _ => None,
         };
+
+        let result = if let Some(markdown) = &self.markdown {
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            if !extension.is_some_and(|ext| ext.eq_ignore_ascii_case("md")) {
+                self.error = Some("Choose a .md file".into());
+                return;
+            }
+
+            file::save(&self.storage, &path, markdown, confirmed)
+        } else {
+            file::save(&self.storage, &path, &self.bibliography_text(), confirmed)
+        };
+
+        self.error = None;
+        self.step = match result {
+            Ok(Some(existing)) => Step::Replace(existing),
+            Ok(None) => Step::Saved,
+            Err(error) => {
+                self.error = Some(format!("Could not save: {error}"));
+                Step::Path
+            }
+        };
+    }
+
+    fn bibliography_text(&self) -> String {
         let papers = self
             .papers
             .iter()
@@ -233,17 +292,7 @@ impl Bibliography {
                     .is_none_or(|selection| selection.includes(paper))
             })
             .collect::<Vec<_>>();
-        let contents = format_set(&papers, self.style());
-
-        self.error = None;
-        self.step = match file::save(&self.storage, &path, &contents, confirmed) {
-            Ok(Some(existing)) => Step::Replace(existing),
-            Ok(None) => Step::Saved,
-            Err(error) => {
-                self.error = Some(format!("Could not save: {error}"));
-                Step::Path
-            }
-        };
+        format!("{}\n", format_set(&papers, self.style()).trim_end())
     }
 
     fn draw_destination(&self, frame: &mut Frame, mut area: Rect) {
@@ -267,7 +316,7 @@ impl Bibliography {
     }
 
     pub(in crate::workspace) fn paste(&mut self, text: &str) -> bool {
-        if !matches!(self.step, Step::Path) {
+        if self.empty() || !matches!(self.step, Step::Path) {
             return false;
         }
         if text.chars().any(char::is_control) {
@@ -356,6 +405,10 @@ impl Bibliography {
     }
 
     fn summary(&self) -> String {
+        if self.markdown.is_some() {
+            return self.name.clone();
+        }
+
         let mut summary = match &self.selection {
             Some(selection) => selection.summary(self.papers.len()),
             None => crate::workspace::sidebar::paper_count(self.papers.len()),
@@ -378,6 +431,8 @@ impl Bibliography {
         let title = match self.step {
             Step::Papers => " Export bibliography ",
             Step::Format => " Bibliography format ",
+            Step::Path if self.markdown.is_some() => " Export note as Markdown ",
+            Step::Saved if self.markdown.is_some() => " Markdown saved ",
             Step::Path => " Save bibliography as ",
             Step::Replace(_) => " Replace existing file? ",
             Step::Saved => " Bibliography saved ",
@@ -415,10 +470,10 @@ impl Bibliography {
             targets.submit = button(key, action);
         } else {
             targets.submit = button(key, action);
-            if matches!(self.step, Step::Papers) && !self.papers.is_empty() {
+            if matches!(self.step, Step::Papers) && !self.empty() {
                 targets.toggle = button("Space", "Select");
             }
-            if !matches!(self.step, Step::Saved) && !self.papers.is_empty() {
+            if !matches!(self.step, Step::Saved) && !self.empty() {
                 targets.back = button("Esc", "Back");
             }
         }
@@ -431,8 +486,13 @@ impl Bibliography {
         content: Rect,
         targets: &mut Targets,
     ) -> (&'static str, &'static str) {
-        if self.papers.is_empty() {
-            frame.render_widget("No papers to export", content);
+        if self.empty() {
+            let message = if self.markdown.is_some() {
+                "No text to export"
+            } else {
+                "No papers to export"
+            };
+            frame.render_widget(message, content);
             ("Enter", "Close")
         } else {
             match self.step {
@@ -478,7 +538,7 @@ mod tests {
     use super::*;
     use std::num::NonZeroU32;
 
-    fn press(dialog: &mut Bibliography, code: KeyCode) -> bool {
+    fn press(dialog: &mut ExportDialog, code: KeyCode) -> bool {
         dialog.key(KeyEvent::from(code))
     }
 
@@ -500,7 +560,7 @@ mod tests {
         untitled.pdf_url.clear();
         untitled.authors = vec!["René Smith Jr.".into()];
 
-        let mut dialog = Bibliography::new(vec![article, untitled], 0, "Survey");
+        let mut dialog = ExportDialog::new(vec![article, untitled], 0, "Survey");
         dialog.select_project_papers();
         press(&mut dialog, KeyCode::Enter);
         press(&mut dialog, KeyCode::Enter);
@@ -523,7 +583,7 @@ mod tests {
         let first = paper("Study", NonZeroU32::MIN);
         let second = paper("Study", NonZeroU32::new(2).unwrap());
         let third = paper("Study", NonZeroU32::new(3).unwrap());
-        let mut dialog = Bibliography::new(vec![first.clone(), second, third.clone()], 1, "Test");
+        let mut dialog = ExportDialog::new(vec![first.clone(), second, third.clone()], 1, "Test");
         dialog.select_project_papers();
         assert_eq!(dialog.summary(), "Entire project   3 papers   1 unresolved");
 
@@ -558,7 +618,7 @@ mod tests {
         let first = paper("Study", NonZeroU32::MIN);
         let second = paper("Study", NonZeroU32::new(2).unwrap());
         let input = vec![second.clone(), first.clone(), second.clone()];
-        let mut dialog = Bibliography::new(input, 1, "Alpine / Hydrology");
+        let mut dialog = ExportDialog::new(input, 1, "Alpine / Hydrology");
         assert_eq!(dialog.summary(), "2 papers   1 unresolved");
         assert_eq!(dialog.style(), CitationStyle::Bibtex);
 
@@ -594,7 +654,7 @@ mod tests {
         let path = parent.join("exact.bib");
         std::fs::write(&path, "original").unwrap();
 
-        let mut dialog = Bibliography::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
+        let mut dialog = ExportDialog::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
         press(&mut dialog, KeyCode::Enter);
         dialog.paste(path.to_str().unwrap());
         let backend = ratatui::backend::TestBackend::new(76, 22);
@@ -620,7 +680,7 @@ mod tests {
     #[test]
     fn failure_keeps_the_path_and_overwrite_requires_an_explicit_press() {
         let directory = tempfile::tempdir().unwrap();
-        let mut dialog = Bibliography::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
+        let mut dialog = ExportDialog::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
         press(&mut dialog, KeyCode::Enter);
         let invalid = directory.path().to_str().unwrap();
         dialog.paste(invalid);
@@ -663,7 +723,7 @@ mod tests {
             ..Workspace::default()
         };
         app.open_bibliography(vec![paper("Study", NonZeroU32::MIN)], 0, "Survey");
-        let dialog = app.bibliography.as_mut().unwrap();
+        let dialog = app.export_dialog.as_mut().unwrap();
         press(dialog, KeyCode::Enter);
 
         for target in [
@@ -690,7 +750,7 @@ mod tests {
 
     #[test]
     fn empty_bibliography_cannot_enter_save_as() {
-        let mut dialog = Bibliography::new(Vec::new(), 2, "Missing");
+        let mut dialog = ExportDialog::new(Vec::new(), 2, "Missing");
         assert_eq!(dialog.summary(), "0 papers   2 unresolved");
         assert!(press(&mut dialog, KeyCode::Enter));
         assert!(matches!(dialog.step, Step::Format));
