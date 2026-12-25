@@ -302,15 +302,13 @@ impl Workspace {
     }
 
     fn prepare_citation_visit(&mut self, id: &PaperId, origin: &mut ReaderOrigin) {
-        // A page-specific reader can itself hold a suspended notebook.
-        // Keep the entire return path when a citation revisits an edition.
-        let mut previous = self.tabs.parked.remove(id);
-        if matches!(origin, ReaderOrigin::Note(_)) {
-            self.tabs.draft_owner =
-                self.tabs
-                    .borrow_suspended_note(id, &mut self.notes, Some(origin));
-        }
+        // Look up the draft before removing the previous visit. Its origin
+        // can be the only place holding the editor for this very edition.
+        self.tabs.draft_owner = self
+            .tabs
+            .borrow_suspended_note(id, &mut self.notes, Some(origin));
 
+        let mut previous = self.tabs.parked.remove(id);
         let original = match origin {
             ReaderOrigin::ProjectNotebook(source) => &mut source.original,
             ReaderOrigin::Note(source) => {
