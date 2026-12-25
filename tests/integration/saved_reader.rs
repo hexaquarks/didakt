@@ -464,15 +464,21 @@ fn saved_field_search_preserves_subject_selection_return_and_clear() {
     press(&mut workspace, KeyCode::Char(' '));
     press(&mut workspace, KeyCode::Enter);
 
+    let screen = Rect::new(0, 0, 120, 28);
+    press(&mut workspace, KeyCode::Down);
+    assert_selected(&workspace, screen, "Survey C");
+
     press(&mut workspace, KeyCode::Char('/'));
     for character in "title:survey year:1970".chars() {
         press(&mut workspace, KeyCode::Char(character));
     }
     press(&mut workspace, KeyCode::Enter);
-    press(&mut workspace, KeyCode::End);
-
-    let screen = Rect::new(0, 0, 120, 28);
     assert!(render_at(&workspace, 120, 28).contains("2 of 4"));
+    assert_selected(&workspace, screen, "Survey C");
+
+    press(&mut workspace, KeyCode::Up);
+    assert_selected(&workspace, screen, "Survey A");
+    press(&mut workspace, KeyCode::Down);
     assert_selected(&workspace, screen, "Survey C");
     press(&mut workspace, KeyCode::Enter);
     wait_for_page(&mut workspace, PAGE_ONE);
