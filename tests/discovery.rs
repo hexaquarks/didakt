@@ -3194,9 +3194,11 @@ fn discover_control_gaps_keep_the_first_records_and_preview_aligned() {
     let mut workspace = Workspace::with_profile(profile.path().join("library"), cache).unwrap();
     let request = browse_galaxies(&mut workspace);
     complete(&mut workspace, request, PAPERS);
-    wait_for_thumbnail(&mut workspace, 132, 42);
 
     for (width, height) in [(132, 42), (80, 28), (55, 19)] {
+        // Resizing can request a new cover size. Finish that render before comparing click frames.
+        wait_for_thumbnail(&mut workspace, width, height);
+
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
