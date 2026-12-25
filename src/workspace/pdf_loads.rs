@@ -29,6 +29,7 @@ struct LoadRequest {
     url: String,
     mode: LoadMode,
     cache_checked: bool,
+    prior_error: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,6 +65,7 @@ impl PdfLoads {
             url: paper.pdf_url.clone(),
             mode,
             cache_checked: false,
+            prior_error: None,
         });
         self.start_queued();
     }
@@ -87,11 +89,19 @@ impl PdfLoads {
 
             // A newer open of the same edition must read the current file. The old
             // worker may already have queued dimensions for a replaced PDF.
-            let superseded = self
+            if let Some(next) = self
                 .queued
-                .as_ref()
-                .is_some_and(|next| next.id == job.request.id);
-            if selected == Some(&job.request.id) && !superseded {
+                .as_mut()
+                .filter(|next| next.id == job.request.id)
+            {
+                // Recheck local replacements without retrying a failed transfer.
+                if let Err(error) = outcome {
+                    next.prior_error = Some(error.to_string());
+                }
+                return false;
+            }
+
+            if selected == Some(&job.request.id) {
                 match outcome {
                     Ok(Some(document)) => selected_result = Some(Ok(document)),
                     Ok(None) => {
@@ -164,9 +174,13 @@ impl PdfLoads {
             .name("paper-pdf".into())
             .spawn(move || {
                 let repair = matches!(request.mode, LoadMode::Retry);
-                let outcome = match scope {
-                    LoadScope::CacheOnly => cache.open_cached(&request.id, repair),
-                    LoadScope::DownloadAllowed => {
+                let outcome = match (scope, request.prior_error) {
+                    (_, Some(error)) => match cache.open_cached(&request.id, repair) {
+                        Ok(None) => Err(io::Error::other(error)),
+                        result => result,
+                    },
+                    (LoadScope::CacheOnly, None) => cache.open_cached(&request.id, repair),
+                    (LoadScope::DownloadAllowed, None) => {
                         let download_started = || worker_downloading.store(true, Ordering::Relaxed);
                         cache
                             .open_for_reader(&request.id, &request.url, repair, download_started)

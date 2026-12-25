@@ -2936,21 +2936,16 @@ fn repeated_dashboard_opens_share_one_in_flight_pdf_request() {
 
 #[test]
 fn reopening_a_held_download_waits_for_explicit_retry_after_failure() {
-    use std::io::Write;
-
     let profile = TestProfile::new();
     let server = PdfServer::new();
     let paper = seed_uncached_paper(&profile, &server, 1);
     let mut workspace = profile.workspace();
     workspace.open(paper.clone());
-    let (_, mut first) = server.accept();
+    let (_, first) = server.accept();
     press(&mut workspace, KeyCode::Esc);
     workspace.open(paper);
 
-    first
-        .write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n")
-        .unwrap();
-    drop(first);
+    rate_limit_pdf(first);
     wait_until_screen(&mut workspace, |screen| {
         assert!(server.try_accept().is_none(), "Unexpected automatic retry");
         screen.contains("Could not open PDF")
@@ -2960,6 +2955,31 @@ fn reopening_a_held_download_waits_for_explicit_retry_after_failure() {
     let (_, retry) = server.accept();
     respond_pdf(retry, PDF);
     wait_for_screen(&mut workspace, PAGE_ONE);
+}
+
+#[test]
+fn reopening_after_a_failed_download_uses_a_local_replacement() {
+    let profile = TestProfile::new();
+    let server = PdfServer::new();
+    let paper = seed_uncached_paper(&profile, &server, 1);
+    let mut workspace = profile.workspace();
+    workspace.open(paper.clone());
+    let (_, first) = server.accept();
+    press(&mut workspace, KeyCode::Esc);
+
+    rate_limit_pdf(first);
+    fs::write(profile.cache_dir().join(format!("{}.pdf", paper.id)), PDF).unwrap();
+    workspace.open(paper);
+    wait_for_screen(&mut workspace, PAGE_ONE);
+    server.assert_no_request();
+}
+
+fn rate_limit_pdf(mut connection: std::net::TcpStream) {
+    use std::io::Write;
+
+    connection
+        .write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
 }
 
 #[test]
