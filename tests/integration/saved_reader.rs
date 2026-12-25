@@ -447,6 +447,56 @@ fn saved_field_search_keeps_terms_scoped_and_plain_text_literal() {
     }
 }
 
+fn single_result_preview(profile: &TestProfile, screen: Rect) -> Workspace {
+    let mut workspace = saved_dashboard(profile, &["Coastal", "Marine"]);
+    press(&mut workspace, KeyCode::End);
+    assert_selected(&workspace, screen, "Marine");
+
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("title:coastal".into()));
+    assert_selected(&workspace, screen, "Coastal");
+    workspace
+}
+
+#[test]
+fn saved_preview_only_remembers_clicks_on_a_paper() {
+    let screen = Rect::new(0, 0, 120, 28);
+    for on_paper in [true, false] {
+        let profile = TestProfile::new();
+        let mut workspace = single_result_preview(&profile, screen);
+        let paper = dashboard_label(&workspace, screen, "Coastal");
+        let blank = Position::new(paper.x, screen.height / 2);
+        click(&mut workspace, screen, if on_paper { paper } else { blank });
+
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        let expected = if on_paper { "Coastal" } else { "Marine" };
+        assert_selected(&workspace, screen, expected);
+    }
+}
+
+#[test]
+fn saved_preview_ignores_movement_at_the_list_boundary() {
+    let profile = TestProfile::new();
+    let screen = Rect::new(0, 0, 120, 28);
+    let mut workspace = single_result_preview(&profile, screen);
+
+    press(&mut workspace, KeyCode::Down);
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_selected(&workspace, screen, "Marine");
+}
+
+#[test]
+fn saved_preview_ignores_wheel_events_that_leave_selection_unchanged() {
+    let profile = TestProfile::new();
+    let screen = Rect::new(0, 0, 120, 28);
+    let mut workspace = single_result_preview(&profile, screen);
+
+    let paper = dashboard_label(&workspace, screen, "Coastal");
+    mouse(&mut workspace, screen, paper, MouseEventKind::ScrollDown);
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_selected(&workspace, screen, "Marine");
+}
+
 #[test]
 fn saved_field_search_preserves_subject_selection_return_and_clear() {
     let profile = TestProfile::new();
