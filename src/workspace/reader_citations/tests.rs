@@ -672,3 +672,62 @@ fn bookmark_failure_and_retry_follow_the_selected_citation() {
     assert!(path.is_file());
     assert!(!render(&workspace, 66, 20).contains("Bookmark failed"));
 }
+
+fn nested_note(repeat: bool) -> (tempfile::TempDir, Workspace) {
+    let (profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Char('n'));
+
+    let link = format!(
+        "[Snowmelt](didakt://openalex/W33/{}?p=3)",
+        blake3::hash(PDF)
+    );
+    assert!(workspace.handle_paste(format!("tail\n{link}")));
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Right);
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_reader(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
+
+    seed(&mut workspace);
+    if !repeat {
+        workspace.citations.references.rows[0].paper = paper("W44", "Stream flow", false);
+    }
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Char('n'));
+    assert!(workspace.handle_paste("X".into()));
+    (profile, workspace)
+}
+
+fn return_to_outer_note(workspace: &mut Workspace) {
+    press(workspace, KeyCode::Esc);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
+    prefix(workspace, 'p');
+    press(workspace, KeyCode::Esc);
+    assert!(workspace.all_notes.editing());
+}
+
+#[test]
+fn nested_note_returns_to_the_first_reader() {
+    let (_profile, mut workspace) = nested_note(false);
+    return_to_outer_note(&mut workspace);
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(
+        workspace.active_document().map(|doc| doc.0.id.work_id()),
+        Some("W11")
+    );
+}
+
+#[test]
+fn nested_note_reuses_the_suspended_caret_and_edits() {
+    let (_profile, mut workspace) = nested_note(true);
+    return_to_outer_note(&mut workspace);
+    assert!(workspace.handle_paste("Y".into()));
+    let screen = render(&workspace, 120, 28);
+    assert!(screen.contains("tXYail"), "{screen}");
+}
