@@ -2503,4 +2503,5 @@ fn passage_notes_vim_undo_keeps_the_previous_insert_group_intact() {
     assert_eq!(edit(redo), "abc\n\nFirst\nline\n\n");
 }
 
+mod saved_range;
 mod history;
