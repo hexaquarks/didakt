@@ -2378,6 +2378,60 @@ fn all_notes_distinguishes_source_labels_from_editions_and_excerpts() {
 }
 
 #[test]
+fn all_notes_shows_matching_passages_in_the_existing_excerpt_row() {
+    use didakt::theme;
+
+    let profile = Profile::new();
+    let mut paper = profile.paper(1);
+    paper.title = "Mapping nearby galaxies".into();
+    Library::new(profile.library_dir())
+        .save(paper, ReadingPosition::default())
+        .unwrap();
+
+    let path = profile.notes_path(1);
+    let text = concat!(
+        "# Field observations\n\n",
+        "The measurements in the outer region confirm a Redshift of 0.03 for this cluster."
+    );
+    fs::write(&path, text).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    type_text(&mut workspace, "/redshift");
+    press(&mut workspace, KeyCode::Enter);
+
+    let mut matches = Vec::new();
+    for (width, height) in [(58, 18), (124, 28)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        println!("{buffer:?}");
+
+        let title = terminal
+            .backend()
+            .to_string()
+            .lines()
+            .position(|row| row.contains("Mapping nearby"))
+            .unwrap();
+        let row = buffer
+            .content()
+            .chunks(width as usize)
+            .nth(title + 2)
+            .unwrap();
+        let emphasized: String = row
+            .iter()
+            .filter(|cell| cell.fg == theme::ACCENT)
+            .map(|cell| cell.symbol())
+            .collect();
+        matches.push(emphasized);
+    }
+
+    assert_eq!(matches, ["Redshift", "Redshift"]);
+
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+}
+
+#[test]
 fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
     let profile = Profile::new();
     let paper = profile.paper(1);
