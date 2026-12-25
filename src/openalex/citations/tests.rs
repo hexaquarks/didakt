@@ -67,7 +67,7 @@ fn worker_delivers_explicit_and_unknown_pdf_status_for_the_requested_generation(
     request.direction = CitationDirection::CitedBy;
 
     let page = serde_json::from_value(json!({
-        "meta": {"count": 2},
+        "meta": {"count": 3},
         "results": [{
             "id": "https://openalex.org/W73",
             "title": "Headwater observations",
@@ -77,6 +77,10 @@ fn worker_delivers_explicit_and_unknown_pdf_status_for_the_requested_generation(
             "id": "https://openalex.org/W74",
             "title": "Water quality",
             "locations": []
+        }, {
+            "id": "https://openalex.org/W75",
+            "title": "Flood history",
+            "has_content": {"pdf": false}
         }]
     }))
     .unwrap();
@@ -111,8 +115,8 @@ fn worker_delivers_explicit_and_unknown_pdf_status_for_the_requested_generation(
     assert_eq!(completion.generation, generation);
     let page = completion.result.unwrap();
     assert_eq!(page.provider, Provider::OpenAlex);
-    assert_eq!(page.total, Some(2));
-    assert_eq!(page.rows.len(), 2);
+    assert_eq!(page.total, Some(3));
+    assert_eq!(page.rows.len(), 3);
 
     let external = &page.rows[0];
     assert_eq!(external.paper.id.work_id(), "W73");
@@ -122,6 +126,11 @@ fn worker_delivers_explicit_and_unknown_pdf_status_for_the_requested_generation(
     let unknown = &page.rows[1];
     assert_eq!(unknown.paper.id.work_id(), "W74");
     assert_eq!(unknown.availability, CitationAvailability::Unchecked);
+
+    let missing_locations = &page.rows[2];
+    assert_eq!(missing_locations.paper.id.work_id(), "W75");
+    assert_eq!(missing_locations.availability, CitationAvailability::Unchecked);
+
     assert!(shared.page_response.borrow().is_none());
     assert!(channel.poll().is_none());
 }
@@ -335,22 +344,25 @@ fn europe_pages_hydrate_only_matching_ids_and_preserve_the_index_total() {
         "referenceList": {"reference": [
             {"source":"MED", "id":"34"},
             {"source":"MED", "id":"34"},
+            {"source":"MED", "id":"35"},
             {"title":"No identifier"},
             {"source":"MED", "id":"12 OR *"}
         ]}
     });
     let records = json!({
-        "hitCount": 2,
+        "hitCount": 3,
         "resultList": {"result": [
+            {"source":"MED","id":"35","title":"Unknown access","firstPublicationDate":"2012-01-01"},
             {"source":"MED","id":"99","title":"Shared title","firstPublicationDate":"2010-01-01"},
             {"source":"MED","id":"34","hasPDF":"N","title":"Shared title","firstPublicationDate":"2011-01-01"}
         ]}
     });
 
+    let query = "(SRC:MED AND EXT_ID:34) OR (SRC:MED AND EXT_ID:35)";
     let mut search = Url::parse(europe::SEARCH).unwrap();
     search
         .query_pairs_mut()
-        .append_pair("query", "(SRC:MED AND EXT_ID:34)")
+        .append_pair("query", query)
         .append_pair("format", "json")
         .append_pair("resultType", "core")
         .append_pair("pageSize", &PAGE_SIZE.to_string())
@@ -369,9 +381,11 @@ fn europe_pages_hydrate_only_matching_ids_and_preserve_the_index_total() {
         .unwrap();
     assert_eq!(page.total, Some(9));
     assert_eq!(page.next, Some(2));
-    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows.len(), 2);
     assert_eq!(page.rows[0].paper.id.work_id(), "MED34");
     assert_eq!(page.rows[0].availability, CitationAvailability::External);
+    assert_eq!(page.rows[1].paper.id.work_id(), "MED35");
+    assert_eq!(page.rows[1].availability, CitationAvailability::Unchecked);
 
     let cached = runtime
         .block_on(lookup(&shared, &mut pages, &request))
