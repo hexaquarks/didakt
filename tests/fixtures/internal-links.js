@@ -1,7 +1,7 @@
 var pdf = new PDFDocument("tests/fixtures/continuous-pages.pdf");
 var first = pdf.findPage(0);
 var second = pdf.findPage(1);
-var citation = [second, "XYZ", 60, 100, null];
+var citation = [second, "XYZ", 60, 20, null];
 pdf.getTrailer().Root.put("Dests", { citation: citation });
 
 first.put("Annots", [
@@ -12,6 +12,6 @@ first.put("Annots", [
     { Subtype: "Link", Rect: [130, 280, 150, 310], Dest: [first, "XYZ", 80, 60, null] }
 ]);
 second.put("Annots", [
-    { Subtype: "Link", Rect: [20, 80, 100, 120], A: { S: "GoTo", D: [first, "Fit"] } }
+    { Subtype: "Link", Rect: [20, 5, 100, 35], A: { S: "GoTo", D: [first, "Fit"] } }
 ]);
 pdf.save(scriptArgs[0]);

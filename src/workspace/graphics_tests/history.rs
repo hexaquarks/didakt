@@ -402,3 +402,54 @@ fn internal_links_keep_each_keyboard_stop_and_restore_the_view() {
     assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
     assert_eq!(key(&mut workspace, KeyCode::Char('f')), 1);
 }
+
+#[test]
+fn internal_links_distinguish_clicks_from_drags_on_zoomed_scrolled_pages() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('+'));
+    key(&mut workspace, KeyCode::Down);
+    let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let first = buffer
+        .area
+        .positions()
+        .find(|&point| buffer[point].symbol().contains(IMAGE_CELL))
+        .unwrap();
+    let citation = Position::new(first.x + 6, first.y + 1);
+    let away = Position::new(citation.x + 12, citation.y + 3);
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    let up = MouseEventKind::Up(MouseButton::Left);
+
+    mouse(&mut workspace, citation, down, KeyModifiers::NONE);
+    mouse(&mut workspace, away, drag, KeyModifiers::NONE);
+    mouse(&mut workspace, citation, up, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 1);
+
+    mouse(&mut workspace, citation, down, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 1);
+    mouse(&mut workspace, citation, up, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert!(workspace.graphics.borrow().at_anchor(origin));
+}
+
+#[test]
+fn internal_links_can_jump_within_one_page() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+    key(&mut workspace, KeyCode::Char('V'));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+    let target = workspace.graphics.borrow().displayed_anchor().unwrap();
+    assert!(target.position.pdf_scroll_row > 0);
+
+    key(&mut workspace, KeyCode::Char('b'));
+    assert!(workspace.graphics.borrow().at_anchor(origin));
+    key(&mut workspace, KeyCode::Char('f'));
+    assert!(workspace.graphics.borrow().at_anchor(target));
+}
