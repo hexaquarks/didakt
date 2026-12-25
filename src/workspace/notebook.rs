@@ -32,7 +32,7 @@ use super::{
     notebook_capture::{Capture, Target},
     notebook_sources::{Citations, SourceLink},
     notebook_store as store,
-    notes::{AUTOSAVE_DELAY, MarkdownEditor, Paste, Preview, feedback_rows},
+    notes::{AUTOSAVE_DELAY, MarkdownEditor, NoteExport, Paste, Preview, feedback_rows},
     research::ResearchStore,
     sidebar::project_heading,
     text::truncate,
@@ -294,16 +294,17 @@ impl Notebook {
         self.load();
     }
 
-    pub(super) fn export_text(&self) -> Option<(String, String)> {
+    pub(super) fn export_text(&self) -> Option<NoteExport> {
         let doc = self.document.as_ref()?;
         if !doc.loaded || self.editor_blocked() || doc.sources.is_some() {
             return None;
         }
 
-        Some((
-            doc.target.name.clone(),
-            store::visible_markdown(&doc.text()),
-        ))
+        Some(NoteExport {
+            title: doc.target.name.clone(),
+            text: store::visible_markdown(&doc.text()),
+            source: doc.path.clone(),
+        })
     }
 
     pub(super) fn editor_command(&mut self, command: char) {

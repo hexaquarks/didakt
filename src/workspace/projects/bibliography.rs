@@ -26,7 +26,7 @@ use crate::{
     paper::Paper,
     projects::ProjectId,
     theme,
-    workspace::{Workspace, view},
+    workspace::{Workspace, notes::NoteExport, view},
 };
 
 use super::{
@@ -57,7 +57,7 @@ pub(in crate::workspace) struct ExportDialog {
     papers: Vec<Paper>,
     unresolved: usize,
     name: String,
-    markdown: Option<String>,
+    markdown: Option<NoteExport>,
     step: Step,
     selection: Option<Selection>,
     formats: Cursor<CitationStyle>,
@@ -107,14 +107,16 @@ impl Workspace {
         let note = if self.notebook_screen() {
             self.notebook.export_text()
         } else if self.notes_screen() {
-            self.all_notes.export_text()
+            self.library_directory
+                .as_deref()
+                .and_then(|library| self.all_notes.export_text(library))
         } else {
             self.notes.export_text()
         };
 
-        if let Some((name, text)) = note {
+        if let Some(note) = note {
             self.graphics.get_mut().set_occluded(true);
-            self.open_export(ExportDialog::note(&name, text));
+            self.open_export(ExportDialog::note(note));
         }
     }
 
@@ -182,18 +184,19 @@ impl ExportDialog {
         }
     }
 
-    fn note(name: &str, text: String) -> Self {
+    fn note(note: NoteExport) -> Self {
+        let name = &note.title;
         let mut dialog = Self::new(Vec::new(), 0, name);
         dialog.path = field(&filename(name, "notes", "md"));
         dialog.path.select_all();
-        dialog.markdown = Some(text);
+        dialog.markdown = Some(note);
         dialog.step = Step::Path;
         dialog
     }
 
     fn empty(&self) -> bool {
         match &self.markdown {
-            Some(text) => text.trim().is_empty(),
+            Some(note) => note.text.trim().is_empty(),
             None => self.papers.is_empty(),
         }
     }
@@ -266,7 +269,13 @@ impl ExportDialog {
                 return;
             }
 
-            file::save(&self.storage, &path, markdown, confirmed)
+            if file::is_source(&path, &markdown.source) {
+                self.error = Some("Choose a different file".into());
+                self.step = Step::Path;
+                return;
+            }
+
+            file::save(&self.storage, &path, &markdown.text, confirmed)
         } else {
             file::save(&self.storage, &path, &self.bibliography_text(), confirmed)
         };

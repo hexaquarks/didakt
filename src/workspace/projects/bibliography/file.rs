@@ -49,6 +49,33 @@ fn existing(path: &Path) -> io::Result<Option<ExistingFile>> {
     }))
 }
 
+pub(super) fn is_source(path: &Path, source: &Path) -> bool {
+    if path == source {
+        return true;
+    }
+
+    if let (Ok(destination), Ok(original)) = (path.canonicalize(), source.canonicalize()) {
+        return destination == original;
+    }
+
+    // A new draft may not have a file yet. Resolve directory aliases separately.
+    let (Some(name), Some(original)) = (path.file_name(), source.file_name()) else {
+        return false;
+    };
+    if !name.eq_ignore_ascii_case(original) {
+        return false;
+    }
+
+    let directory = |file: &Path| {
+        std::path::absolute(file)
+            .ok()?
+            .parent()?
+            .canonicalize()
+            .ok()
+    };
+    matches!((directory(path), directory(source)), (Some(a), Some(b)) if a == b)
+}
+
 pub(super) fn save(
     storage: &Storage,
     requested: &Path,
@@ -100,6 +127,22 @@ mod tests {
         confirmed: Option<&ExistingFile>,
     ) -> io::Result<Option<ExistingFile>> {
         super::save(&Storage::default(), path, contents, confirmed)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recognizes_the_source_through_a_directory_alias_before_and_after_save() {
+        let root = tempfile::tempdir().unwrap();
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(root.path(), &alias).unwrap();
+
+        let source = root.path().join("notebook.md");
+        let destination = alias.join("notebook.md");
+        assert!(is_source(&destination, &source));
+        assert!(!is_source(&alias.join("copy.md"), &source));
+
+        fs::write(&source, "original").unwrap();
+        assert!(is_source(&destination, &source));
     }
 
     #[test]

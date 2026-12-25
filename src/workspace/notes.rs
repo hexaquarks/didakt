@@ -77,6 +77,12 @@ pub(super) fn display_excerpt(text: &str, paper: Option<&Paper>, width: usize) -
     excerpt
 }
 
+pub(super) struct NoteExport {
+    pub title: String,
+    pub text: String,
+    pub source: PathBuf,
+}
+
 #[derive(Default)]
 pub(super) struct Notes {
     pub(super) activity: super::activity::Recorder,
@@ -328,10 +334,16 @@ impl Notes {
         }
     }
 
-    pub(super) fn export_text(&self) -> Option<(String, String)> {
+    pub(super) fn export_text(&self) -> Option<NoteExport> {
         let paper = self.link_paper()?;
         let editor = self.page_editor(&paper.id)?;
-        Some((paper.title.clone(), editor.source()))
+        let source = self.store.as_ref()?.path(&paper.id).ok()?;
+
+        Some(NoteExport {
+            title: paper.title.clone(),
+            text: editor.source(),
+            source,
+        })
     }
 
     pub(super) fn citations(&self) -> Option<super::notebook_sources::Citations> {
