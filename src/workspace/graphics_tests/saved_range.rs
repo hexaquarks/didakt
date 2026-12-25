@@ -27,9 +27,13 @@ fn saved_range_ignores_a_completed_load_from_before_reopen() {
     fs::rename(replacement, path).unwrap();
     workspace.open(paper);
 
-    wait_for_frame(&mut workspace, |frame| {
-        frame.contains("1/2") || frame.contains("1/3")
-    });
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while workspace.active_document().is_none() {
+        workspace.poll();
+        assert!(Instant::now() < deadline, "{}", render(&workspace));
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
     let (_, document, _) = workspace.active_document().unwrap();
     assert_eq!(document.page_count(), 3);
 }
