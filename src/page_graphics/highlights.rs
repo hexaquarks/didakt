@@ -10,6 +10,7 @@ const CYAN: Rgb<u8> = Rgb([89, 225, 244]);
 const OUTLINE: Rgb<u8> = Rgb([0, 117, 151]);
 
 pub(super) struct Marks {
+    pub link: Option<Region>,
     pub saved: Vec<(Region, super::Ink)>,
     pub matches: Option<Arc<PageMatches>>,
     pub selection: Vec<Region>,
@@ -21,7 +22,11 @@ impl Marks {
         source: &Arc<DynamicImage>,
         current: Option<usize>,
     ) -> Arc<DynamicImage> {
-        if self.saved.is_empty() && self.matches.is_none() && self.selection.is_empty() {
+        if self.link.is_none()
+            && self.saved.is_empty()
+            && self.matches.is_none()
+            && self.selection.is_empty()
+        {
             return Arc::clone(source);
         }
 
@@ -35,6 +40,10 @@ impl Marks {
 
         if let Some(matches) = &self.matches {
             mark_matches(&mut image, source, matches, current);
+        }
+
+        if let Some(link) = self.link {
+            mark(&mut image, source, link, CYAN, true);
         }
 
         for line in &self.selection {
@@ -115,6 +124,7 @@ mod tests {
             ..first
         };
         let mut marks = Marks {
+            link: None,
             saved: vec![(first, Ink::Pink), (second, Ink::Green)],
             matches: None,
             selection: vec![second],

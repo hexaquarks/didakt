@@ -204,6 +204,13 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
+        if !matches!(
+            key.code,
+            KeyCode::Char('v' | 'V') | KeyCode::Esc | KeyCode::Enter
+        ) {
+            self.graphics.get_mut().clear_link_focus();
+        }
+
         if self.tab_key(key.code) {
             return ControlFlow::Continue(());
         }
@@ -295,6 +302,10 @@ impl Workspace {
             && let Some(reader) = &mut self.reader
             && reader.document().is_some()
         {
+            if reader.link_key(key, self.graphics.get_mut()) {
+                return ControlFlow::Continue(());
+            }
+
             match reader.toolbar_input(key) {
                 ToolbarInput::Handled => return ControlFlow::Continue(()),
                 ToolbarInput::Activate(action) => {
@@ -738,6 +749,7 @@ impl Workspace {
             return self.update_mouse_hover(mouse, screen) || cancelled || menu_changed;
         }
 
+        let link_cleared = self.graphics.get_mut().clear_link_focus();
         // A click or scroll can arrive without hover support, such as from a terminal
         // that reports button events only. Follow non-move events after tracking starts.
         let hover_changed =
@@ -756,7 +768,7 @@ impl Workspace {
         self.prefix.cancel();
 
         let menu_dismissed = menu_was_open && !self.tabs.menu_open();
-        handled || dismissed || hover_changed || prefix_was_armed || menu_dismissed
+        handled || link_cleared || dismissed || hover_changed || prefix_was_armed || menu_dismissed
     }
 
     fn update_mouse_hover(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
@@ -1222,6 +1234,18 @@ impl Workspace {
         match mouse.kind {
             MouseEventKind::Drag(MouseButton::Left) => graphics.drag_to(point),
             MouseEventKind::Up(MouseButton::Left) => {
+                if mouse.modifiers.is_empty()
+                    && let Some(reader) = &mut self.reader
+                    && graphics.presented_request(reader.position)
+                    && !graphics.can_retry()
+                    && let Some(document) = reader.document()
+                    && let Some(target) = graphics.clicked_link(document, point)
+                {
+                    graphics.end_drag();
+                    reader.follow_link(target, graphics);
+                    return true;
+                }
+
                 graphics.release_drag(point, self.editor_settings.auto_copy)
             }
             _ => {

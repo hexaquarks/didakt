@@ -689,6 +689,32 @@ impl PageGraphics {
         });
     }
 
+    pub(crate) fn clicked_link(
+        &self,
+        document: &crate::pdf::PdfDocument,
+        point: Position,
+    ) -> Option<crate::pdf::Destination> {
+        let drag = self.selection.drag.as_ref()?;
+        if drag.moved || drag.pointer != point || self.selection.last_click.is_none() {
+            return None;
+        }
+
+        let hit = Point::from(self.displayed.as_ref()?.hit(self.painted_area, point)?);
+        if hit != drag.start {
+            return None;
+        }
+
+        let mut links = document
+            .links(hit.page)
+            .iter()
+            .filter(|link| link.source.intersects(hit.cell));
+        let first = links.next()?;
+        // A terminal cell can cover two adjacent citation numbers.
+        links
+            .all(|link| link.target == first.target)
+            .then_some(first.target)
+    }
+
     pub(crate) fn end_drag(&mut self) {
         self.selection.drag = None;
     }

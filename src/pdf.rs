@@ -126,11 +126,7 @@ impl PdfCache {
         })
     }
 
-    fn stage_download(
-        &self,
-        id: &PaperId,
-        url: &str,
-    ) -> io::Result<(NamedTempFile, PageGeometry)> {
+    fn stage_download(&self, id: &PaperId, url: &str) -> io::Result<(NamedTempFile, PageGeometry)> {
         if matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -302,9 +298,15 @@ fn parse_page_dimensions(output: std::process::Output) -> io::Result<PageGeometr
         ));
     }
 
-    let dimensions = bounds.into_iter().map(page_dimensions).collect::<io::Result<_>>()?;
+    let dimensions = bounds
+        .into_iter()
+        .map(page_dimensions)
+        .collect::<io::Result<_>>()?;
     // Discovery validation runs only the bounds script.
-    let links = lines.next().and_then(|line| serde_json::from_slice(line).ok()).unwrap_or_default();
+    let links = lines
+        .next()
+        .and_then(|line| serde_json::from_slice(line).ok())
+        .unwrap_or_default();
 
     Ok(PageGeometry { dimensions, links })
 }

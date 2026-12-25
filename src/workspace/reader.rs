@@ -5,7 +5,7 @@ use std::{
     io,
 };
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use ratatui::{
     Frame,
@@ -260,6 +260,46 @@ impl Reader {
         }
 
         None
+    }
+
+    pub(super) fn link_key(&mut self, key: KeyEvent, graphics: &mut PageGraphics) -> bool {
+        if self.search_field.is_some()
+            || self.toolbar_focus.get().is_some()
+            || self.pages.borrow().focused
+            || !graphics.presented_request(self.position)
+            || graphics.selection_status().is_some()
+        {
+            return false;
+        }
+        let Some(document) = self.document() else {
+            return false;
+        };
+
+        match (key.code, key.modifiers) {
+            (KeyCode::Char('v'), KeyModifiers::NONE) => graphics.step_link(document, false),
+            (KeyCode::Char('V'), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
+                graphics.step_link(document, true)
+            }
+            (KeyCode::Esc, KeyModifiers::NONE) => return graphics.clear_link_focus(),
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                let Some(target) = graphics.take_link(document) else {
+                    return false;
+                };
+                self.follow_link(target, graphics);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn follow_link(
+        &mut self,
+        target: crate::pdf::Destination,
+        graphics: &mut PageGraphics,
+    ) {
+        self.history.begin(history::Jump::Link, graphics);
+        self.release_search();
+        self.position = graphics.reveal_link(target);
     }
 
     fn set_page(&mut self, page: usize, graphics: &mut PageGraphics) {

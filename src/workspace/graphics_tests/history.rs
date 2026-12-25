@@ -377,3 +377,28 @@ fn resumed_tab_accepts_history_and_new_jumps_before_the_first_repaint() {
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
     assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
 }
+
+#[test]
+fn internal_links_keep_each_keyboard_stop_and_restore_the_view() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    let origin = raster_cells(&workspace);
+    key(&mut workspace, KeyCode::Char('v'));
+    assert_ne!(raster_cells(&workspace), origin);
+    key(&mut workspace, KeyCode::Esc);
+    assert_eq!(raster_cells(&workspace), origin);
+
+    key(&mut workspace, KeyCode::Char('v'));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+    let destination = workspace.active_document().unwrap().2;
+    assert!(destination.pdf_scroll_row > 0);
+    key(&mut workspace, KeyCode::Char('v'));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 2);
+    assert_eq!(workspace.active_document().unwrap().2, destination);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert_eq!(raster_cells(&workspace), origin);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 1);
+}

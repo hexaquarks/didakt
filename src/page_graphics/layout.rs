@@ -51,6 +51,7 @@ struct PageLayout {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct PageKey {
+    pub(super) link: Option<usize>,
     pub(super) annotations: Option<u64>,
     pub(super) selection: Option<crate::pdf::search::selection::Span>,
     pub(super) highlight: Option<crate::pdf::search::HighlightKey>,
@@ -294,6 +295,7 @@ impl DocumentLayout {
 
         PageKey {
             selection: None,
+            link: None,
             annotations: None,
             highlight: None,
             page: index + 1,
