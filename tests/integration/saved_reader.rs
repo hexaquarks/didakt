@@ -3474,7 +3474,7 @@ fn paper_tabs_moved_menu_consumes_stale_click_and_enter() {
     let short = Rect::new(0, 0, normal.width, 4);
     let strip = Rect::new(0, 0, normal.width, 1);
 
-    for enter_first in [true, false] {
+    for (enter_first, dismiss_with_escape) in [(true, false), (false, false), (true, true)] {
         let profile = TestProfile::new();
         let mut workspace = profile.workspace();
         workspace.open(profile.paper("Aster", 1));
@@ -3506,9 +3506,13 @@ fn paper_tabs_moved_menu_consumes_stale_click_and_enter() {
 
         if enter_first {
             press(&mut workspace, KeyCode::Enter);
-            click(&mut workspace, short, former_close);
+        }
+        if dismiss_with_escape {
+            press(&mut workspace, KeyCode::Esc);
         } else {
             click(&mut workspace, short, former_close);
+        }
+        if !enter_first {
             press(&mut workspace, KeyCode::Enter);
         }
 

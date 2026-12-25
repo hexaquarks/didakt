@@ -721,7 +721,7 @@ impl Workspace {
         }
 
         let Some(mut menu) = self.tabs.menu.take() else {
-            return false;
+            return key == KeyCode::Esc && self.tabs.former_menu_bounds.take().is_some();
         };
 
         if menu.invalidated() {
