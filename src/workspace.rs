@@ -49,9 +49,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use directories::ProjectDirs;
 use ratatui::{Frame, layout::Rect};
 
-use crate::assistant::{
-    Assistant, AssistantTransport, ChatPaper, Findings, PaperEvidence, ReplyUpdate,
-};
+use crate::assistant::{Assistant, AssistantTransport, ChatPaper, Findings, ReplyUpdate};
 use crate::discovery::{Completion, Request};
 use crate::library::ReadingPosition;
 use crate::page_graphics::PageGraphics;
@@ -682,9 +680,10 @@ impl Workspace {
         self.assistant
             .activate_tab(active.map(|(paper, _, _)| &paper.id));
 
-        let notice_changed = active
-            .and_then(|(_, document, _)| document.ready_pages())
-            .is_some_and(|pages| self.assistant.finish_text_loading(pages));
+        let notice_changed = self.assistant.waiting_for_text()
+            && active
+                .and_then(|(_, document, _)| document.ready_pages())
+                .is_some_and(|pages| self.assistant.finish_text_loading(pages));
 
         let mut finalized_papers = Vec::new();
         let changed = self.assistant.poll_with_reply_updates(|update| {
@@ -876,8 +875,9 @@ impl Workspace {
             .and_then(|_| self.graphics.get_mut().displayed_resume_position());
 
         if from_note {
+            let turns = self.assistant.finalized_turns(&paper.id);
             self.dashboard
-                .ensure_saved_from_note(paper, initial_position);
+                .ensure_saved_from_note(paper, initial_position, turns);
         } else {
             self.dashboard.ensure_saved(paper, initial_position);
         }
@@ -891,17 +891,11 @@ impl Workspace {
     fn assistant_with_paper(&mut self) -> (&mut Assistant, Option<ChatPaper<'_>>) {
         let active = self.reader.as_ref().and_then(ready_document);
         let displayed = self.graphics.get_mut().displayed_position();
-        let context = active.map(|(paper, document, position)| {
-            let Some(pages) = document.ready_pages() else {
-                return ChatPaper::Loading(&paper.id);
-            };
-
-            ChatPaper::Ready(PaperEvidence {
-                id: &paper.id,
-                title: &paper.title,
-                current_page: displayed.unwrap_or(position).page,
-                pages,
-            })
+        let context = active.map(|(paper, document, position)| ChatPaper::Reader {
+            id: &paper.id,
+            title: &paper.title,
+            current_page: displayed.unwrap_or(position).page,
+            document,
         });
 
         (&mut self.assistant, context)

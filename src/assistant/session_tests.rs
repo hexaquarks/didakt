@@ -1812,7 +1812,20 @@ fn discarded_previews_clear_unread_activity_without_moving_history() {
 fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
     let (mut assistant, requests) = fake_assistant();
     let id = version(1);
-    let loading = super::ChatPaper::Loading(&id);
+    let directory = tempfile::tempdir().unwrap();
+    let cache = crate::pdf::PdfCache::new(directory.path().to_owned());
+    std::fs::write(
+        directory.path().join(format!("{id}.pdf")),
+        include_bytes!("../../tests/fixtures/physical-pages.pdf"),
+    )
+    .unwrap();
+    let document = cache.open_cached(&id, false).unwrap().unwrap();
+    let loading = super::ChatPaper::Reader {
+        id: &id,
+        title: "Delayed paper",
+        current_page: 2,
+        document: &document,
+    };
     let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
 
     assistant.select_paper(Some(&id));

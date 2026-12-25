@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use tokio::task::JoinSet;
 
 use crate::paper::PaperId;
+use crate::pdf::PdfDocument;
 use crate::scrollbar::{ListScroll, Scroll};
 
 use super::AnswerProgress;
@@ -65,14 +66,19 @@ type FindingsCache = Arc<Mutex<LruCache<String, RenderedAnswer>>>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ChatPaper<'a> {
-    Loading(&'a PaperId),
+    Reader {
+        id: &'a PaperId,
+        title: &'a str,
+        current_page: usize,
+        document: &'a PdfDocument,
+    },
     Ready(PaperEvidence<'a>),
 }
 
 impl<'a> ChatPaper<'a> {
     fn id(self) -> &'a PaperId {
         match self {
-            Self::Loading(id) => id,
+            Self::Reader { id, .. } => id,
             Self::Ready(paper) => paper.id,
         }
     }
@@ -766,6 +772,10 @@ impl Assistant {
         }
     }
 
+    pub(crate) fn waiting_for_text(&self) -> bool {
+        matches!(self.notice(), Some(Notice::LoadingText))
+    }
+
     pub(crate) fn finish_text_loading(&mut self, pages: &[String]) -> bool {
         let Some(chat) = self.conversation_mut() else {
             return false;
@@ -819,9 +829,26 @@ impl Assistant {
             return;
         }
 
-        let ChatPaper::Ready(paper) = paper else {
-            conversation.notice = Some(Notice::LoadingText);
-            return;
+        let paper = match paper {
+            ChatPaper::Ready(evidence) => evidence,
+            ChatPaper::Reader {
+                id,
+                title,
+                current_page,
+                document,
+            } => {
+                let Some(pages) = document.ready_pages() else {
+                    conversation.notice = Some(Notice::LoadingText);
+                    return;
+                };
+
+                PaperEvidence {
+                    id,
+                    title,
+                    current_page,
+                    pages,
+                }
+            }
         };
 
         let level = conversation.selected_level.unwrap_or(default_level);

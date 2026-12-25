@@ -262,6 +262,13 @@ impl PdfCache {
 }
 
 pub(crate) fn check_edition(id: &PaperId, path: &std::path::Path) -> io::Result<()> {
+    check_edition_digest(id, || pdf_digest(path))
+}
+
+pub(super) fn check_edition_digest(
+    id: &PaperId,
+    digest: impl FnOnce() -> io::Result<String>,
+) -> io::Result<()> {
     if let PaperId::OpenAlex {
         pdf_digest: expected,
         ..
@@ -270,7 +277,7 @@ pub(crate) fn check_edition(id: &PaperId, path: &std::path::Path) -> io::Result<
         pdf_digest: expected,
         ..
     } = id
-        && pdf_digest(path)? != *expected
+        && digest()? != *expected
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

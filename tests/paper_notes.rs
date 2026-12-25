@@ -2749,11 +2749,13 @@ fn note_icon_and_label_open_the_unselected_edition_with_editor_focus() {
             let profile = Profile::new();
             let mut workspace = paper_lists_with_notes(&profile, queue);
 
+            let expected = PaperId::new("astro-ph/0601001", 2.try_into().unwrap());
+
             // Exercise both a cold open and a return to an already loaded tab.
             if click_icon {
                 click_label(&mut workspace, "Edition 2");
                 press(&mut workspace, KeyCode::Enter);
-                wait_for_document(&mut workspace, &profile.paper(2).id);
+                wait_for_document(&mut workspace, &expected);
                 press(&mut workspace, KeyCode::Esc);
                 wait_for(&mut workspace, |app| !screen(app).contains("Refreshing"));
                 click_label(&mut workspace, "Edition 1");
@@ -2801,7 +2803,6 @@ fn note_icon_and_label_open_the_unselected_edition_with_editor_focus() {
 
             mouse.kind = MouseEventKind::Down(MouseButton::Left);
             workspace.handle_mouse(mouse, area);
-            let expected = PaperId::new("astro-ph/0601001", 2.try_into().unwrap());
             wait_for_document(&mut workspace, &expected);
 
             type_text(&mut workspace, "My ");
