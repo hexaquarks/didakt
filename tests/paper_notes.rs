@@ -2420,7 +2420,8 @@ fn all_notes_shows_matching_passages_in_the_existing_excerpt_row() {
             .unwrap();
         let emphasized: String = row
             .iter()
-            .filter(|cell| cell.fg == theme::ACCENT)
+            .filter(|cell| cell.fg == theme::ACCENT && cell.bg == theme::SELECTION)
+            .filter(|cell| cell.modifier.contains(Modifier::BOLD))
             .map(|cell| cell.symbol())
             .collect();
         matches.push(emphasized);
@@ -2428,6 +2429,42 @@ fn all_notes_shows_matching_passages_in_the_existing_excerpt_row() {
 
     assert_eq!(matches, ["Redshift", "Redshift"]);
 
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+}
+
+#[test]
+fn all_notes_keeps_default_excerpts_and_shortens_links_before_showing_hits() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = concat!(
+        "# Survey plan\n",
+        "[Source](didakt://arxiv/astro-ph%2F0601001/v1?p=3) Compare spectra"
+    );
+    fs::write(&path, text).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    let excerpt = |workspace: &Workspace| {
+        let screen = screen_at(workspace, 58, 18);
+        let mut rows = screen.lines().skip_while(|line| !line.contains(NOTEBOOK_PROJECT));
+        rows.nth(2).unwrap().split('│').nth(1).unwrap().to_owned()
+    };
+    assert!(excerpt(&workspace).contains("Survey plan"));
+
+    type_text(&mut workspace, "/agent");
+    assert!(excerpt(&workspace).contains("Survey plan"));
+    press(&mut workspace, KeyCode::Esc);
+
+    type_text(&mut workspace, "/didakt");
+    assert!(excerpt(&workspace).contains("Survey plan"));
+    press(&mut workspace, KeyCode::Esc);
+
+    type_text(&mut workspace, "/spectra");
+    let result = excerpt(&workspace);
+    assert!(result.contains("Compare spectra"), "{result}");
+    assert!(!result.contains("didakt://"));
     assert_eq!(fs::read_to_string(path).unwrap(), text);
 }
 
