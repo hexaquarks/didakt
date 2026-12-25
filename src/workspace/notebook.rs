@@ -931,7 +931,7 @@ impl Notebook {
         if body.width < 43 && doc.typing {
             for (_, label, action) in &mut buttons {
                 if matches!(action, Control::Insert) {
-                    *label = "Insert";
+                    *label = "Cite";
                 }
             }
         }

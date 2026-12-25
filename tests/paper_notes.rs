@@ -4406,6 +4406,11 @@ fn export_notebook_reads_preview_then_unsaved_edits_without_flushing_on_failure(
     press(&mut workspace, KeyCode::Esc);
 
     press(&mut workspace, KeyCode::Char('e'));
+    let compact = screen_at(&workspace, 36, 10);
+    for action in ["Back", "Sources", "Cite", "Export"] {
+        assert!(compact.contains(action), "{compact}");
+    }
+
     type_text(&mut workspace, "e **draft** ");
     prefix(&mut workspace, 'e');
     let invalid = profile.0.path().join("review.txt");
