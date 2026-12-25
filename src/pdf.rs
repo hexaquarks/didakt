@@ -678,10 +678,15 @@ mod tests {
 
 #[cfg(test)]
 pub(crate) fn internal_link_fixture() -> Vec<u8> {
+    link_fixture("tests/fixtures/internal-links.js")
+}
+
+#[cfg(test)]
+pub(crate) fn link_fixture(script: &str) -> Vec<u8> {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("links.pdf");
     let output = Command::new("mutool")
-        .args(["run", "tests/fixtures/internal-links.js"])
+        .args(["run", script])
         .arg(&path)
         .output()
         .unwrap();

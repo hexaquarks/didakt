@@ -16,6 +16,15 @@ impl PageGraphics {
         self.focused_link.take().is_some()
     }
 
+    pub(super) fn clear_offscreen_link_focus(&mut self, document: &PdfDocument) {
+        // A Find result can arrive after the user focused a link on the previous view.
+        if let Some(focus) = self.focused_link
+            && !self.visible_links(document).contains(&focus)
+        {
+            self.clear_link_focus();
+        }
+    }
+
     fn visible_links(&self, document: &PdfDocument) -> Vec<(usize, usize)> {
         let Some(view) = &self.displayed else {
             return Vec::new();

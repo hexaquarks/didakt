@@ -729,6 +729,7 @@ impl PageGraphics {
                         .eq(candidates[..visible].iter().copied())
             });
             if presented && status == GraphicsStatus::Pdf {
+                self.clear_offscreen_link_focus(document);
                 search.finish_reveal(true);
                 search.presented = Some(requested);
             } else {

@@ -378,6 +378,100 @@ fn resumed_tab_accepts_history_and_new_jumps_before_the_first_repaint() {
     assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
 }
 
+fn searchable_link_reader() -> (tempfile::TempDir, Workspace) {
+    let pdf = crate::pdf::link_fixture("tests/fixtures/searchable-link.js");
+    let (profile, mut workspace, _) = open_reader_fixture(&pdf);
+    assert_eq!(present(&mut workspace), 1);
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.poll();
+    render(&workspace);
+    workspace.record_pdf_presentation();
+    (profile, workspace)
+}
+
+#[derive(Clone, Copy)]
+enum FindDelivery {
+    EveryEvent,
+    HeldUntilFocus,
+}
+
+fn check_find_escape(delivery: FindDelivery, focus_link: bool) {
+    let (_profile, mut workspace) = searchable_link_reader();
+    let redraw = |workspace: &mut Workspace| {
+        if matches!(delivery, FindDelivery::EveryEvent) {
+            workspace.poll();
+        }
+        render(workspace);
+        workspace.record_pdf_presentation();
+    };
+
+    assert!(workspace.handle_paste("the".to_owned()));
+    redraw(&mut workspace);
+    press(&mut workspace, KeyCode::Enter);
+    redraw(&mut workspace);
+    press(&mut workspace, KeyCode::Char('n'));
+    redraw(&mut workspace);
+
+    if matches!(delivery, FindDelivery::HeldUntilFocus) {
+        let reader = workspace.reader.as_ref().unwrap();
+        assert_eq!(reader.position.page, 1);
+        assert!(reader.search.borrow().as_ref().unwrap().has_request());
+        assert!(workspace.graphics.borrow().presented_request(reader.position));
+    }
+
+    if focus_link {
+        press(&mut workspace, KeyCode::Char('v'));
+        if matches!(delivery, FindDelivery::HeldUntilFocus) {
+            assert!(workspace.graphics.borrow().has_link_focus());
+        }
+        redraw(&mut workspace);
+    }
+
+    wait_for_frame(&mut workspace, |frame| frame.contains("2 / 2"));
+    workspace.record_pdf_presentation();
+    let reader = workspace.reader.as_ref().unwrap();
+    assert_eq!(reader.position.page, 3);
+    assert!(workspace.graphics.borrow().presented_request(reader.position));
+    assert!(reader.search.borrow().is_some());
+    assert!(!workspace.graphics.borrow().has_link_focus());
+
+    assert_eq!(key(&mut workspace, KeyCode::Esc), 3);
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
+}
+
+#[test]
+fn internal_links_find_reveal_drops_offscreen_focus_on_event_redraw() {
+    check_find_escape(FindDelivery::EveryEvent, true);
+}
+
+#[test]
+fn internal_links_find_reveal_drops_focus_acquired_while_pending() {
+    check_find_escape(FindDelivery::HeldUntilFocus, true);
+}
+
+#[test]
+fn internal_links_find_escape_without_link_focus_clears_the_search() {
+    check_find_escape(FindDelivery::HeldUntilFocus, false);
+}
+
+#[test]
+fn internal_links_visible_focus_takes_escape_before_submitted_find() {
+    let (_profile, mut workspace) = searchable_link_reader();
+    assert!(workspace.handle_paste("missing phrase".to_owned()));
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
+    workspace.record_pdf_presentation();
+
+    assert_eq!(key(&mut workspace, KeyCode::Char('v')), 1);
+    assert!(workspace.graphics.borrow().has_link_focus());
+    assert_eq!(key(&mut workspace, KeyCode::Esc), 1);
+    assert!(!workspace.graphics.borrow().has_link_focus());
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_some());
+
+    assert_eq!(key(&mut workspace, KeyCode::Esc), 1);
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
+}
+
 #[test]
 fn internal_links_handle_keys_before_the_focus_outline_is_ready() {
     for next in [KeyCode::Esc, KeyCode::Enter, KeyCode::Char('v')] {
