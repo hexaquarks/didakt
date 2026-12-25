@@ -3469,6 +3469,102 @@ fn paper_tabs_keyboard_menu_closes_unpinned_and_final_tabs_at_both_sizes() {
 }
 
 #[test]
+fn paper_tabs_moved_menu_consumes_stale_click_and_enter() {
+    let normal = Rect::new(0, 0, 58, 18);
+    let short = Rect::new(0, 0, normal.width, 4);
+    let strip = Rect::new(0, 0, normal.width, 1);
+
+    for enter_first in [true, false] {
+        let profile = TestProfile::new();
+        let mut workspace = profile.workspace();
+        workspace.open(profile.paper("Aster", 1));
+        wait_for_page(&mut workspace, PAGE_ONE);
+        workspace.open(profile.paper("Birch", 2));
+        wait_for_page(&mut workspace, PAGE_ONE);
+
+        let aster = label_in(&workspace, normal, strip, "Aster");
+        mouse(
+            &mut workspace,
+            normal,
+            aster,
+            MouseEventKind::Down(MouseButton::Right),
+        );
+        let close_row = Rect::new(0, 3, normal.width, 1);
+        let former_close = label_in(&workspace, normal, close_row, "Close");
+        if enter_first {
+            press(&mut workspace, KeyCode::Down);
+            press(&mut workspace, KeyCode::Down);
+        } else {
+            let bulk_row = Rect::new(0, 4, normal.width, 1);
+            let bulk_close = label_in(&workspace, normal, bulk_row, "Close all");
+            mouse(&mut workspace, normal, bulk_close, MouseEventKind::Moved);
+        }
+
+        let resized = render_at(&workspace, short.width, short.height);
+        assert!(!resized.contains("Close all"), "{resized}");
+        assert!(resized.contains("Show tree"), "{resized}");
+
+        if enter_first {
+            press(&mut workspace, KeyCode::Enter);
+            click(&mut workspace, short, former_close);
+        } else {
+            click(&mut workspace, short, former_close);
+            press(&mut workspace, KeyCode::Enter);
+        }
+
+        assert_eq!(
+            workspace.active_document().unwrap().0.id,
+            TestProfile::paper_id(2)
+        );
+        let after_input = render_at(&workspace, short.width, short.height);
+        let tabs = after_input.lines().next().unwrap();
+        assert!(
+            tabs.contains("Aster") && tabs.contains("Birch"),
+            "{after_input}"
+        );
+        assert!(after_input.contains("Show tree"), "{after_input}");
+
+        click(&mut workspace, short, former_close);
+        let tree = render_at(&workspace, short.width, short.height);
+        assert!(tree.contains("Hide tree"), "{tree}");
+    }
+}
+
+#[test]
+fn paper_tabs_unchanged_menu_keeps_its_close_selection() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    workspace.open(profile.paper("Aster", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+    workspace.open(profile.paper("Birch", 2));
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let screen = Rect::new(0, 0, 58, 18);
+    let strip = Rect::new(0, 0, screen.width, 1);
+    let aster = label_in(&workspace, screen, strip, "Aster");
+    mouse(
+        &mut workspace,
+        screen,
+        aster,
+        MouseEventKind::Down(MouseButton::Right),
+    );
+    let _ = render_at(&workspace, screen.width, screen.height);
+    press(&mut workspace, KeyCode::Down);
+
+    let resized = render_at(&workspace, screen.width, screen.height + 1);
+    assert!(resized.contains("Close all"), "{resized}");
+    press(&mut workspace, KeyCode::Enter);
+
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(2)
+    );
+    let view = render_at(&workspace, screen.width, screen.height);
+    let tabs = view.lines().next().unwrap();
+    assert!(!tabs.contains("Aster") && tabs.contains("Birch"), "{view}");
+}
+
+#[test]
 fn paper_tabs_keep_drag_and_keyboard_moves_within_each_pin_group() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();

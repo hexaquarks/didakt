@@ -24,6 +24,7 @@ pub(super) struct Tabs {
     order: Vec<Tab>,
     parked: HashMap<PaperId, Parked>,
     menu: Option<Menu>,
+    former_menu_bounds: Cell<Option<Rect>>,
     press: Cell<Option<TabPress>>,
     hovered: Cell<Option<usize>>,
 }
@@ -85,7 +86,26 @@ impl Tabs {
     }
 
     pub(super) fn menu_open(&self) -> bool {
-        self.menu.is_some()
+        self.menu.as_ref().is_some_and(|menu| !menu.invalidated())
+    }
+
+    pub(super) fn former_menu_click(&self, mouse: MouseEvent, screen: Rect) -> bool {
+        let point = Position::new(mouse.column, mouse.row);
+        mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && screen.contains(point)
+            && self
+                .former_menu_bounds
+                .get()
+                .is_some_and(|bounds| bounds.contains(point))
+    }
+
+    pub(super) fn consume_former_menu_click(&self, mouse: MouseEvent, screen: Rect) -> bool {
+        let consume = self.former_menu_click(mouse, screen);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            self.former_menu_bounds.set(None);
+        }
+
+        consume
     }
 
     pub(super) fn restore_original(&mut self, mut original: Parked) {
@@ -360,8 +380,15 @@ struct Menu {
     id: PaperId,
     pinned: bool,
     selected: usize,
-    bounds: Cell<Option<Rect>>,
+    placement: Cell<MenuPlacement>,
     anchor: Position,
+}
+
+#[derive(Clone, Copy)]
+enum MenuPlacement {
+    Unpainted,
+    Painted(Rect),
+    Invalidated,
 }
 
 const MIN_TAB_WIDTH: u16 = 12;
@@ -571,11 +598,7 @@ impl Workspace {
                     self.apply_tab_action(&menu, row);
                     return true;
                 }
-                if menu
-                    .bounds
-                    .get()
-                    .is_some_and(|bounds| bounds.contains(point))
-                {
+                if menu.bounds().is_some_and(|bounds| bounds.contains(point)) {
                     return true;
                 }
             }
@@ -648,17 +671,19 @@ impl Workspace {
 
     fn open_tab_menu(&mut self, index: usize, anchor: Position) {
         let tab = &self.tabs.order[index];
+        self.tabs.former_menu_bounds.set(None);
         self.tabs.menu = Some(Menu {
             id: tab.id.clone(),
             pinned: tab.pinned,
             selected: 0,
-            bounds: Cell::default(),
+            placement: Cell::new(MenuPlacement::Unpainted),
             anchor,
         });
     }
 
     pub(super) fn dismiss_tab_menu(&mut self) {
         self.tabs.cancel_press();
+        self.tabs.former_menu_bounds.set(None);
         self.tabs.menu = None;
     }
 
@@ -699,10 +724,20 @@ impl Workspace {
             return false;
         };
 
+        if menu.invalidated() {
+            match key {
+                KeyCode::Up | KeyCode::Down => self.tabs.menu = Some(menu),
+                KeyCode::Enter => {}
+                KeyCode::Esc => self.tabs.former_menu_bounds.set(None),
+                _ => return false,
+            }
+
+            return true;
+        }
+
         match key {
             KeyCode::Enter => {
-                // A resize can hide the menu. Dismiss it without activating an unseen row.
-                if menu.bounds.get().is_none_or(|bounds| !bounds.is_empty()) {
+                if menu.bounds().is_none_or(|bounds| !bounds.is_empty()) {
                     self.apply_tab_action(&menu, menu.selected);
                 }
             }
@@ -722,7 +757,7 @@ impl Workspace {
     }
 
     pub(super) fn draw_tab_menu(&self, frame: &mut Frame) {
-        if let Some(menu) = &self.tabs.menu {
+        if let Some(menu) = self.tabs.menu.as_ref().filter(|menu| !menu.invalidated()) {
             let mut graphics = self.graphics.borrow_mut();
             let active = Some(menu.selected);
             let screen = frame.area();
@@ -745,13 +780,35 @@ impl Workspace {
                 }
             }
 
-            menu.bounds.set(Some(bounds));
+            if let Some(previous) = menu.bounds()
+                && !previous.is_empty()
+                && previous != bounds
+            {
+                // Keep the old footprint to intercept a click meant for the vanished picker.
+                self.tabs.former_menu_bounds.set(Some(previous));
+                menu.placement.set(MenuPlacement::Invalidated);
+                self.tabs.cancel_press();
+                return;
+            }
+
+            menu.placement.set(MenuPlacement::Painted(bounds));
             graphics.draw_picker(frame, bounds, menu.label(), active);
         }
     }
 }
 
 impl Menu {
+    fn bounds(&self) -> Option<Rect> {
+        match self.placement.get() {
+            MenuPlacement::Painted(bounds) => Some(bounds),
+            MenuPlacement::Unpainted | MenuPlacement::Invalidated => None,
+        }
+    }
+
+    fn invalidated(&self) -> bool {
+        matches!(self.placement.get(), MenuPlacement::Invalidated)
+    }
+
     fn label(&self) -> &'static str {
         if self.pinned {
             "Unpin\nClose all\nClose all but pinned"
@@ -761,7 +818,7 @@ impl Menu {
     }
 
     fn row_at(&self, point: Position) -> Option<usize> {
-        let rows = action_picker::menu_rows(self.bounds.get()?, self.label());
+        let rows = action_picker::menu_rows(self.bounds()?, self.label());
         if !rows.contains(point) {
             return None;
         }

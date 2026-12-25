@@ -713,6 +713,7 @@ impl Workspace {
     pub fn repeatable_toolbar_press(&self, mouse: MouseEvent, screen: Rect) -> bool {
         if mouse.kind != MouseEventKind::Down(MouseButton::Left)
             || !mouse.modifiers.is_empty()
+            || self.tabs.former_menu_click(mouse, screen)
             || !self.over_reader(mouse, screen)
         {
             return false;
@@ -731,6 +732,11 @@ impl Workspace {
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if self.tabs.consume_former_menu_click(mouse, screen) {
+            self.prefix.cancel();
+            return true;
+        }
+
         if mouse.kind == MouseEventKind::Moved {
             // A button-free move can be the first event after a release outside the terminal.
             let cancelled = self.tabs.cancel_press();
