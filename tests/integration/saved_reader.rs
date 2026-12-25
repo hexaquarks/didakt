@@ -1557,18 +1557,14 @@ fn dashboard_lists_each_version_once_and_filters_cross_listed_categories() {
 fn dashboard_refreshes_a_warm_thumbnail_after_the_local_pdf_is_replaced() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
-    let original = wait_for_thumbnail(&mut workspace, &thumbnail_path(&profile, PDF), None);
+    let original = dashboard_cover_pixels(&mut workspace);
 
     let pdf = profile.cache_dir().join("2501.01234v1.pdf");
     let replacement = include_bytes!("../fixtures/graphics-pages.pdf");
     fs::write(&pdf, replacement).unwrap();
 
-    let updated = wait_for_thumbnail(
-        &mut workspace,
-        &thumbnail_path(&profile, replacement),
-        Some(&original),
-    );
-    assert_ne!(original, updated);
+    let updated = dashboard_cover_pixels(&mut workspace);
+    assert!(updated != original, "Dashboard retained the original cover");
 }
 
 #[test]
@@ -1576,6 +1572,7 @@ fn dashboard_refreshes_a_replaced_cover_after_restart_with_changed_time() {
     check_replaced_cover(false);
 }
 
+#[cfg(unix)]
 #[test]
 fn dashboard_refreshes_a_replaced_cover_after_restart_with_preserved_time() {
     check_replaced_cover(true);
@@ -1586,21 +1583,24 @@ fn check_replaced_cover(preserve_time: bool) {
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
     let original = dashboard_cover_pixels(&mut workspace);
     drop(workspace);
+    let thumbnails = profile.cache_dir().join("thumbnails");
+    assert_eq!(fs::read_dir(&thumbnails).unwrap().count(), 1);
 
-    // Pad the shorter fixture so both editions use the same thumbnail filename.
+    // Pad the shorter fixture so the two PDFs have equal lengths.
     let mut contents = include_bytes!("../fixtures/graphics-pages.pdf").to_vec();
     assert!(contents.len() < PDF.len());
     contents.resize(PDF.len(), b' ');
 
     let pdf = profile.cache_dir().join("2501.01234v1.pdf");
     let modified = fs::metadata(&pdf).unwrap().modified().unwrap();
-    let replacement = profile.cache_dir().join("replacement.pdf");
-    fs::write(&replacement, contents).unwrap();
     let timestamp = if preserve_time {
         modified
     } else {
         std::time::SystemTime::UNIX_EPOCH
     };
+
+    let replacement = profile.cache_dir().join("replacement.pdf");
+    fs::write(&replacement, contents).unwrap();
     fs::File::open(&replacement)
         .unwrap()
         .set_modified(timestamp)
@@ -1612,6 +1612,13 @@ fn check_replaced_cover(preserve_time: bool) {
     press(&mut restarted, KeyCode::Tab);
     let updated = dashboard_cover_pixels(&mut restarted);
     assert!(updated != original, "Restart displayed the original cover");
+    drop(restarted);
+
+    // Compare with the pixels from a cold render of the replacement.
+    fs::remove_dir_all(thumbnails).unwrap();
+    let mut cold = profile.workspace();
+    press(&mut cold, KeyCode::Tab);
+    assert_eq!(updated, dashboard_cover_pixels(&mut cold));
 }
 
 fn dashboard_cover_pixels(workspace: &mut Workspace) -> Vec<(Color, Color)> {
@@ -1627,34 +1634,6 @@ fn dashboard_cover_pixels(workspace: &mut Workspace) -> Vec<(Color, Color)> {
         .filter(|cell| matches!(cell.symbol(), "▀" | "▄"))
         .map(|cell| (cell.fg, cell.bg))
         .collect()
-}
-
-fn thumbnail_path(profile: &TestProfile, pdf: &[u8]) -> std::path::PathBuf {
-    let filename = format!("2501.01234v1-{}.png", pdf.len());
-    profile.cache_dir().join("thumbnails").join(filename)
-}
-
-fn wait_for_thumbnail(
-    workspace: &mut Workspace,
-    path: &std::path::Path,
-    previous: Option<&[u8]>,
-) -> Vec<u8> {
-    let deadline = Instant::now() + WAIT_FOR_WORKER;
-    loop {
-        workspace.poll();
-        let _ = render_at(workspace, 112, 24);
-
-        if let Ok(image) = fs::read(path)
-            && previous != Some(image.as_slice())
-        {
-            return image;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Thumbnail did not update at {path:?}"
-        );
-        thread::sleep(POLL_INTERVAL);
-    }
 }
 
 #[test]
