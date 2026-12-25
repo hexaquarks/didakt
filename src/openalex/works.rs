@@ -174,6 +174,13 @@ impl Work {
         }
     }
 
+    pub(super) fn matches_doi(&self, expected: &str) -> bool {
+        self.doi.as_deref().is_some_and(|doi| {
+            let identifier = doi.strip_prefix("https://doi.org/").unwrap_or(doi);
+            identifier.eq_ignore_ascii_case(expected)
+        })
+    }
+
     pub(super) fn key(&self) -> Option<&str> {
         if let Some(article) = &self.article {
             return self.publication_date().map(|_| article.key());

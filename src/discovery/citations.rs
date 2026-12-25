@@ -48,10 +48,16 @@ pub enum CitationAvailability {
 }
 
 impl CitationRequest {
-    /// A journal DOI supplied by arXiv does not identify the selected preprint version.
+    /// OpenAlex reports paper-level relationships for arXiv, shared across versions.
     pub fn provider(&self) -> Result<Provider, DiscoveryError> {
         let key = self.paper.id.work_id();
-        if self.paper.id.version().is_some() || PaperId::record(key).is_none() {
+        if self.paper.id.version().is_some() {
+            return crate::arxiv::valid_arxiv_id(key)
+                .then_some(Provider::OpenAlex)
+                .ok_or_else(|| "Invalid arXiv identifier.".into());
+        }
+
+        if PaperId::record(key).is_none() {
             return Err("No citation index for this edition.".into());
         }
 

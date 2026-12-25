@@ -165,7 +165,7 @@ struct Shared {
     next_request: Mutex<Instant>,
     europe: europe::Archive,
     #[cfg(test)]
-    page_response: RefCell<Option<(Url, Page)>>,
+    page_responses: RefCell<std::collections::VecDeque<(Url, Page)>>,
     #[cfg(test)]
     pdf_responses: RefCell<std::collections::HashMap<Url, tempfile::NamedTempFile>>,
     editions: RefCell<LruCache<String, Edition>>,
@@ -302,7 +302,7 @@ impl Shared {
             next_request: Mutex::new(Instant::now()),
             europe: europe::Archive::default(),
             #[cfg(test)]
-            page_response: RefCell::default(),
+            page_responses: RefCell::default(),
             #[cfg(test)]
             pdf_responses: RefCell::default(),
             editions: RefCell::new(LruCache::new(MAX_EDITIONS)),
@@ -416,8 +416,9 @@ impl Shared {
         #[cfg(test)]
         if url.host_str() == Some("api.openalex.org") {
             let (expected, page) = self
-                .page_response
-                .take()
+                .page_responses
+                .borrow_mut()
+                .pop_front()
                 .expect("unexpected OpenAlex request");
             assert_eq!(url, expected);
             return Ok(page);

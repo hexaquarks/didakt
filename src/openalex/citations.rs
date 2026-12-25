@@ -101,15 +101,24 @@ impl Worker {
     }
 }
 
-fn page_url(request: &CitationRequest) -> Result<Url, DiscoveryError> {
+fn validate_page(request: &CitationRequest) -> Result<(), DiscoveryError> {
     if !(1..=SEARCH_LIMIT / PAGE_SIZE).contains(&request.page) {
         return Err("Citation page out of range.".into());
     }
 
+    Ok(())
+}
+
+fn page_url(request: &CitationRequest) -> Result<Url, DiscoveryError> {
+    validate_page(request)?;
     let paper = &request.paper;
     let key = paper.id.work_id();
     let mut url = match request.provider()? {
         Provider::OpenAlex => {
+            if paper.id.version().is_some() {
+                return Err(INVALID.into());
+            }
+
             // OpenAlex filters describe the returned work's relation to the selected one.
             let relation = match request.direction {
                 CitationDirection::References => "cited_by",
@@ -156,13 +165,61 @@ fn valid_page_size(page: usize, total: usize, rows: usize) -> bool {
     rows <= PAGE_SIZE && rows <= total.saturating_sub(offset)
 }
 
+// https://info.arxiv.org/help/doi.html defines one DOI for all revisions.
+// The journal DOI in Atom can instead point to a different publication.
+async fn resolve_preprint(
+    shared: &Shared,
+    pages: &mut LruCache<Url, (Instant, Page)>,
+    submission: &str,
+) -> Result<PaperId, DiscoveryError> {
+    let doi = format!("10.48550/arXiv.{submission}");
+    let mut url = Url::parse(works::WORKS).unwrap();
+    url.query_pairs_mut()
+        .append_pair("filter", &format!("doi:{doi}"))
+        .append_pair("select", "id,doi");
+
+    // Keep the resolved identity stable across directions and continuation pages.
+    if let Some((_, page)) = pages.get(&url) {
+        return matching_record(page, &doi);
+    }
+
+    let page = shared.load_page(url.clone()).await?;
+    let record = matching_record(&page, &doi)?;
+    pages.put(url, (Instant::now(), page));
+    Ok(record)
+}
+
+fn matching_record(page: &Page, doi: &str) -> Result<PaperId, DiscoveryError> {
+    if page.meta.count == 0 && page.results.is_empty() {
+        return Err("OpenAlex has no record for this arXiv paper.".into());
+    }
+
+    let [work] = page.results.as_slice() else {
+        return Err(INVALID.into());
+    };
+    if page.meta.count != 1 || !work.matches_doi(doi) {
+        return Err(INVALID.into());
+    }
+
+    work.key()
+        .and_then(PaperId::record)
+        .ok_or_else(|| INVALID.into())
+}
+
 async fn lookup(
     shared: &Shared,
     pages: &mut LruCache<Url, (Instant, Page)>,
     request: &CitationRequest,
 ) -> Result<CitationPage, DiscoveryError> {
     let provider = request.provider()?;
-    let url = page_url(request)?;
+    validate_page(request)?;
+    let url = if request.paper.id.version().is_some() {
+        let mut resolved = request.clone();
+        resolved.paper.id = resolve_preprint(shared, pages, request.paper.id.work_id()).await?;
+        page_url(&resolved)?
+    } else {
+        page_url(request)?
+    };
     let cached = pages.get(&url).map(|(time, _)| time.elapsed());
     let mut age = cached;
     let mut fresh = None;

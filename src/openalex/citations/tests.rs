@@ -114,8 +114,9 @@ fn contradictory_totals_are_rejected_before_caching() {
     }))
     .unwrap();
     shared
-        .page_response
-        .replace(Some((page_url(&request).unwrap(), page)));
+        .page_responses
+        .borrow_mut()
+        .push_back((page_url(&request).unwrap(), page));
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -151,8 +152,9 @@ fn retry_uses_fresh_metadata_after_a_failed_pdf_check() {
     }))
     .unwrap();
     shared
-        .page_response
-        .replace(Some((page_url(&request).unwrap(), page)));
+        .page_responses
+        .borrow_mut()
+        .push_back((page_url(&request).unwrap(), page));
     let empty = tempfile::NamedTempFile::new_in(root.path()).unwrap();
     shared.pdf_responses.borrow_mut().insert(url.clone(), empty);
 
@@ -350,4 +352,117 @@ fn quota_pause_uses_only_the_matching_stale_page_and_never_invents_zero() {
             .block_on(lookup(&shared, &mut pages, &request))
             .is_err()
     );
+}
+
+#[test]
+fn arxiv_doi_resolves_once_for_both_directions_and_versions() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new(
+        PdfCache::new(root.path().into()),
+        reqwest::Client::new(),
+        Quota::default(),
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut pages = LruCache::new(MAX_METADATA_PAGES);
+    let mut query = request("W1");
+    query.paper.id = PaperId::new("2401.12345", 2u32.try_into().unwrap());
+    let original = query.paper.id.clone();
+    assert_eq!(query.provider(), Ok(Provider::OpenAlex));
+
+    let resolver = Url::parse(
+        "https://api.openalex.org/works?filter=doi%3A10.48550%2FarXiv.2401.12345&select=id%2Cdoi",
+    )
+    .unwrap();
+    let mapping = serde_json::from_value(json!({
+        "meta": {"count": 1},
+        "results": [{
+            "id": "https://openalex.org/W42",
+            "doi": "https://doi.org/10.48550/arxiv.2401.12345"
+        }]
+    }))
+    .unwrap();
+    shared
+        .page_responses
+        .borrow_mut()
+        .push_back((resolver, mapping));
+
+    let mut indexed = request("W42");
+    for (direction, page, total) in [
+        (CitationDirection::References, 1, 6),
+        (CitationDirection::References, 2, 6),
+        (CitationDirection::CitedBy, 1, 0),
+    ] {
+        query.direction = direction;
+        query.page = page;
+        indexed.direction = direction;
+        indexed.page = page;
+        let results = if total == 0 {
+            json!([])
+        } else {
+            json!([{"id": "https://openalex.org/W30", "title": "Neighbor"}])
+        };
+        let links = serde_json::from_value(json!({
+            "meta": {"count": total},
+            "results": results
+        }))
+        .unwrap();
+        shared
+            .page_responses
+            .borrow_mut()
+            .push_back((page_url(&indexed).unwrap(), links));
+
+        let response = runtime
+            .block_on(lookup(&shared, &mut pages, &query))
+            .unwrap();
+        assert_eq!(response.provider, Provider::OpenAlex);
+        assert_eq!(response.total, Some(total));
+        assert_eq!(response.rows.is_empty(), total == 0);
+        assert_eq!(query.paper.id, original);
+        assert!(shared.page_responses.borrow().is_empty());
+    }
+
+    query.paper.id = PaperId::ArxivRecord {
+        submission: "2401.12345".into(),
+        version: std::num::NonZeroU32::MIN,
+    };
+    let cached = runtime
+        .block_on(lookup(&shared, &mut pages, &query))
+        .unwrap();
+    assert_eq!(cached.total, Some(0));
+    assert!(cached.cached_age.is_some());
+}
+
+#[test]
+fn arxiv_rejects_missing_ambiguous_and_unrelated_matches() {
+    let doi = "10.48550/arXiv.hep-th/9901001";
+    let work = json!({"id": "https://openalex.org/W1", "doi": doi});
+    for results in [
+        json!([]),
+        json!([work, work]),
+        json!([{"id": "https://openalex.org/W1", "doi": "10.1234/journal"}]),
+        json!([{"id": "https://openalex.org/W1"}]),
+        json!([{"id": "https://example.org/W1", "doi": doi}]),
+    ] {
+        let page = serde_json::from_value(json!({
+            "meta": {"count": results.as_array().unwrap().len()},
+            "results": results
+        }))
+        .unwrap();
+        assert!(matching_record(&page, doi).is_err());
+    }
+
+    let mut query = request("W1");
+    query.paper.id = PaperId::new("hep-th/9901001", std::num::NonZeroU32::MIN);
+    let client = crate::discovery::Client::start(None).unwrap();
+    client.set_sources(Sources::ArxivEuropePmc);
+    assert_eq!(
+        client.submit_citations(query.clone()),
+        Err("Citation source is disabled.".into())
+    );
+
+    query.paper.id = PaperId::new("2401.12345|W1", std::num::NonZeroU32::MIN);
+    assert!(query.provider().is_err());
 }
