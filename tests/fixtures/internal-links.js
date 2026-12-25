@@ -1,0 +1,17 @@
+var pdf = new PDFDocument("tests/fixtures/continuous-pages.pdf");
+var first = pdf.findPage(0);
+var second = pdf.findPage(1);
+var citation = [second, "XYZ", 60, 100, null];
+pdf.getTrailer().Root.put("Dests", { citation: citation });
+
+first.put("Annots", [
+    { Subtype: "Link", Rect: [10, 280, 60, 310], Dest: "citation" },
+    { Subtype: "Link", Rect: [70, 280, 90, 310], A: { S: "URI", URI: "(#page=2)" } },
+    { Subtype: "Link", Rect: [90, 280, 110, 310], A: { S: "GoToR", D: citation } },
+    { Subtype: "Link", Rect: [110, 280, 130, 310], Dest: "missing" },
+    { Subtype: "Link", Rect: [130, 280, 150, 310], Dest: [first, "XYZ", 80, 60, null] }
+]);
+second.put("Annots", [
+    { Subtype: "Link", Rect: [20, 80, 100, 120], A: { S: "GoTo", D: [first, "Fit"] } }
+]);
+pdf.save(scriptArgs[0]);

@@ -5,7 +5,13 @@ fn document(pages: usize) -> PdfDocument {
     let size = PageDimensions {
         height_over_width: 1.0,
     };
-    PdfDocument::new(PathBuf::new(), vec![size; pages])
+    PdfDocument::new(
+        PathBuf::new(),
+        crate::pdf::PageGeometry {
+            dimensions: vec![size; pages],
+            links: Vec::new(),
+        },
+    )
 }
 
 fn search(pages: usize) -> Search {
