@@ -2,15 +2,13 @@ use super::*;
 
 fn pending_open() -> (tempfile::TempDir, Workspace, Paper, std::path::PathBuf) {
     let profile = tempfile::tempdir().unwrap();
-    let cache = crate::pdf::PdfCache::new(profile.path().to_owned());
+    let pdf_dir = profile.path().join("pdf");
+    fs::create_dir(&pdf_dir).unwrap();
     let paper = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
-    let path = cache.cached_path(&paper.id).unwrap();
+    let path = pdf_dir.join(format!("{}.pdf", paper.id));
     fs::write(&path, PDF).unwrap();
 
-    let mut workspace = Workspace {
-        pdf_loads: Some(crate::workspace::PdfLoads::new(cache)),
-        ..Workspace::default()
-    };
+    let mut workspace = Workspace::with_profile(profile.path().join("library"), pdf_dir).unwrap();
     *workspace.graphics.get_mut() = PageGraphics::for_test();
     workspace.open(paper.clone());
 
@@ -50,9 +48,12 @@ fn reopening_ignores_a_completed_load_from_before_replacement() {
     assert_eq!(document.page_count(), 3);
 
     wait_for_pdf(&mut workspace);
+    workspace.record_pdf_presentation();
+
     for expected in ["2/3", "3/3"] {
         press(&mut workspace, KeyCode::Right);
         wait_for_frame(&mut workspace, |frame| frame.contains(expected));
+        workspace.record_pdf_presentation();
     }
     press(&mut workspace, KeyCode::Left);
     wait_for_frame(&mut workspace, |frame| frame.contains("2/3"));
