@@ -91,7 +91,10 @@ impl<'a> Record<'a> {
         let field = |value: Option<&str>| value.map(clean).filter(|s| !s.is_empty());
         let venue = field(publication.and_then(|p| p.venue.as_deref()));
 
-        let kind = if matches!(paper.id, PaperId::Arxiv { .. }) {
+        let kind = if matches!(
+            paper.id,
+            PaperId::Arxiv { .. } | PaperId::ArxivRecord { .. }
+        ) {
             Kind::Preprint
         } else if let Some(name) = &venue {
             if name.to_ascii_lowercase().starts_with("proceedings of ")
@@ -112,11 +115,15 @@ impl<'a> Record<'a> {
             (start, _) => start,
         };
 
+        let openalex = matches!(paper.id, PaperId::OpenAlex { .. })
+            || matches!(&paper.id, PaperId::Record { record_id } if record_id.starts_with('W'));
+        let europe_pmc =
+            matches!(paper.id, PaperId::EuropePmc { .. } | PaperId::Record { .. }) && !openalex;
         let authors = paper
             .authors
             .iter()
             .filter_map(|name| field(Some(name)))
-            .map(|name| Author::parse(name, matches!(paper.id, PaperId::EuropePmc { .. })))
+            .map(|name| Author::parse(name, europe_pmc))
             .collect();
         let doi = field(publication.and_then(|p| p.doi.as_deref()))
             .and_then(|value| doi_identifier(&value));
@@ -124,10 +131,8 @@ impl<'a> Record<'a> {
         Self {
             id: &paper.id,
             kind,
-            // OpenAlex uses the internal label for untitled rows in the paper list.
-            title: if matches!(paper.id, PaperId::OpenAlex { .. })
-                && paper.title == paper.id.label()
-            {
+            // OpenAlex substitutes the internal label for a missing title.
+            title: if openalex && paper.title == paper.id.label() {
                 String::new()
             } else {
                 clean(&paper.title)
@@ -139,16 +144,6 @@ impl<'a> Record<'a> {
             issue: field(publication.and_then(|p| p.issue.as_deref())),
             pages,
             doi,
-        }
-    }
-
-    fn url(&self) -> String {
-        match self.id {
-            PaperId::Arxiv { .. } => format!("https://arxiv.org/abs/{}", self.id),
-            PaperId::OpenAlex { openalex_id, .. } => format!("https://openalex.org/{openalex_id}"),
-            PaperId::EuropePmc { pmcid, version, .. } => {
-                format!("https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}.{version}/")
-            }
         }
     }
 

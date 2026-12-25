@@ -246,6 +246,7 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
                 ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17")),
             ] {
                 let result = client.submit_arrivals(ArrivalRequest {
+                    include_without_pdf: false,
                     generation: 1,
                     filter,
                     from: today,

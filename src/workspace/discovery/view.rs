@@ -20,7 +20,7 @@ use crate::{
     theme,
     workspace::{
         Workspace,
-        library::row::publication_line,
+        library::{PaperPreview, row::publication_line},
         pdf_loading::{PdfLoading, Surface},
         sidebar::{Destination, guide_style, tree_branch},
         terminal_icons::ghostty_icons_available,
@@ -206,7 +206,7 @@ pub(in crate::workspace) fn draw(
         draw_preview_thumbnail(
             frame,
             bounds,
-            paper,
+            PaperPreview::new(paper, workspace.dashboard.saved()),
             &mut preview,
             loading,
             Surface::Discover,
@@ -225,7 +225,7 @@ pub(in crate::workspace) fn draw(
 pub(in crate::workspace) fn draw_preview_thumbnail(
     frame: &mut Frame,
     bounds: Rect,
-    paper: &Paper,
+    target: PaperPreview<'_>,
     preview: &mut super::preview::Preview,
     loading: &PdfLoading,
     surface: Surface,
@@ -236,13 +236,28 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
         return;
     }
 
-    let label = match preview.draw(frame, image, paper, dimmed) {
+    let paper = target.paper;
+    let notice = target.notice(image.width);
+    let status = if notice.is_some() {
+        Status::Unavailable
+    } else {
+        preview.draw(frame, image, paper, dimmed)
+    };
+    let label = match status {
         Status::Ready => return,
         Status::Loading => {
             if !loading.draw(frame, image, surface, &paper.id, None) {
                 return;
             }
             "Loading preview…"
+        }
+        Status::Unavailable if !paper.id.has_pdf() => {
+            let middle = Rect::new(image.x, image.y + image.height / 2, image.width, 1);
+            frame.render_widget(
+                Line::styled(notice.unwrap_or("No PDF"), theme::muted()).centered(),
+                middle,
+            );
+            return;
         }
         Status::Unavailable if bounds.width <= COMPACT_THUMBNAIL_WIDTH => "No preview",
         Status::Unavailable => "PDF preview unavailable",
@@ -2334,6 +2349,9 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
             workspace.action_target().is_some(),
             workspace.queue_shortcut_target().is_some(),
             preview_column.is_some(),
+            discovery
+                .selected_paper()
+                .is_some_and(|paper| paper.id.has_pdf()),
         );
     } else {
         if let Some(label) = dismiss {

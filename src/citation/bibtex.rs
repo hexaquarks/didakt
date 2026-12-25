@@ -88,7 +88,7 @@ impl Record<'_> {
             }
         }
 
-        add("url", &self.url());
+        add("url", &self.id.source_url());
         format!("@{entry}{{{key},\n{}\n}}", fields.join(",\n"))
     }
 }

@@ -44,6 +44,7 @@ fn arrival(work: &str, title: &str) -> Paper {
         summary: "Offline arrival".into(),
         categories: vec!["subfield:1702".into()],
         pdf_url: "offline".into(),
+        pdf_check_failed: false,
         published_at: Some(OffsetDateTime::now_utc()),
         publication: None,
     }

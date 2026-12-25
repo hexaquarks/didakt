@@ -441,6 +441,7 @@ fn fixture_paper(id: &str, title: &str, unavailable: std::net::SocketAddr) -> Pa
         summary: String::new(),
         categories: Vec::new(),
         pdf_url: format!("http://{unavailable}/pdf/{id}v1"),
+        pdf_check_failed: false,
         published_at: None,
         publication: None,
     }

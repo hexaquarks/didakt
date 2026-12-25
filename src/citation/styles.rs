@@ -58,11 +58,11 @@ impl Record<'_> {
 
     fn locator(&self) -> String {
         if self.kind == Kind::Preprint {
-            return format!("arXiv. {}", self.url());
+            return format!("arXiv. {}", self.id.source_url());
         }
 
         self.doi.as_ref().map_or_else(
-            || self.url(),
+            || self.id.source_url(),
             |doi| {
                 let path = doi.replace('#', "%23").replace('?', "%3F");
                 format!("https://doi.org/{path}")
@@ -156,7 +156,7 @@ impl Record<'_> {
         }
         let mut text = sentence(&text);
         if self.doi.is_none() && self.kind != Kind::Preprint {
-            text.push_str(&format!(" [Online]. Available: {}", self.url()));
+            text.push_str(&format!(" [Online]. Available: {}", self.id.source_url()));
         }
         text
     }

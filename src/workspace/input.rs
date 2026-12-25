@@ -1583,10 +1583,11 @@ impl Workspace {
 
         match key {
             KeyCode::Char('i') => {
-                self.paper_information = self
-                    .reader
-                    .as_ref()
-                    .map(|reader| super::paper_information::Dialog::new(&reader.paper));
+                self.paper_information = self.reader.as_ref().map(|reader| {
+                    let preview =
+                        super::library::PaperPreview::new(&reader.paper, self.dashboard.saved());
+                    super::paper_information::Dialog::new(preview)
+                });
             }
             KeyCode::Char('p') => self.toggle_pages(),
             KeyCode::Char('?') => self.open_shortcut_help(),

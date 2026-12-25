@@ -10,6 +10,7 @@ fn article() -> Paper {
         issue: Some("3".into()),
         first_page: Some("41".into()),
         last_page: Some("55".into()),
+        ..Publication::default()
     };
 
     Paper {
@@ -19,6 +20,7 @@ fn article() -> Paper {
         summary: String::new(),
         categories: Vec::new(),
         pdf_url: String::new(),
+        pdf_check_failed: false,
         published_at: Some(OffsetDateTime::UNIX_EPOCH.replace_year(2022).unwrap()),
         publication: Some(Box::new(publication)),
     }
@@ -246,4 +248,29 @@ fn chicago_capitalizes_unicode_words_and_preserves_scientific_case() {
     let chicago = format_set(&[&paper], CitationStyle::Chicago);
     assert!(chicago.contains("“Élan and Inertia in Öresund: À Propos of mRNA.”"));
     assert!(format_set(&[&paper], CitationStyle::Bibtex).contains(&paper.title));
+}
+
+#[test]
+fn records_without_pdfs_cite_their_source_and_keep_the_arxiv_version() {
+    let mut paper = article();
+    paper.publication = None;
+    for (key, url) in [
+        ("W42", "https://openalex.org/W42"),
+        ("MED42", "https://europepmc.org/article/MED/42"),
+        ("PMC42", "https://europepmc.org/article/PMC/PMC42"),
+    ] {
+        paper.id = PaperId::record(key).unwrap();
+        for style in CitationStyle::ALL {
+            let citation = format_set(&[&paper], style);
+            assert!(citation.contains(url), "{citation}");
+        }
+    }
+
+    paper.id = PaperId::ArxivRecord {
+        submission: "2501.12345".into(),
+        version: 2.try_into().unwrap(),
+    };
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.contains("eprint = {2501.12345v2}"), "{bib}");
+    assert!(bib.contains("https://arxiv.org/abs/2501.12345v2"), "{bib}");
 }

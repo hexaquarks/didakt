@@ -32,11 +32,13 @@ pub(in crate::workspace) const HEIGHT: u16 = 5;
 
 const RETAINED_THUMBNAILS: NonZeroUsize = NonZeroUsize::new(32).unwrap();
 
+const SAVED_ICON_ROWS: u16 = 3;
+
 pub(in crate::workspace) fn draw_thumbnail(
     frame: &mut Frame,
     area: Rect,
     rows: Range<u16>,
-    paper: &Paper,
+    preview: super::PaperPreview<'_>,
     thumbnails: &mut Thumbnails,
     loading: &PdfLoading,
 ) {
@@ -44,7 +46,13 @@ pub(in crate::workspace) fn draw_thumbnail(
         height: HEIGHT,
         ..area
     };
-    let status = thumbnails.draw(frame, bounds, rows.clone(), paper);
+    let paper = preview.paper;
+    let notice = preview.notice(bounds.width);
+    let status = if notice.is_some() {
+        Status::NoPdf
+    } else {
+        thumbnails.draw(frame, bounds, rows.clone(), paper)
+    };
     let center = HEIGHT / 2;
     if !rows.contains(&center) {
         return;
@@ -57,6 +65,7 @@ pub(in crate::workspace) fn draw_thumbnail(
             return;
         }
         Status::Loading { active: false } => return,
+        Status::NoPdf => notice.unwrap_or("No PDF"),
         Status::Unavailable => "No preview",
     };
 
@@ -97,6 +106,7 @@ enum Revision {
 }
 
 enum Status {
+    NoPdf,
     Ready,
     Loading { active: bool },
     Unavailable,
@@ -105,6 +115,7 @@ enum Status {
 pub(in crate::workspace) struct Thumbnails {
     pdfs: Option<PdfCache>,
     renderer: ThumbnailRenderer,
+    missing_pdf: Option<Thumbnail>,
     visible: Vec<Key>,
     cache: LruCache<Key, Thumbnail>,
     unavailable: HashMap<PaperId, Cover>,
@@ -120,6 +131,7 @@ impl Default for Thumbnails {
         Self {
             pdfs: None,
             renderer: ThumbnailRenderer::default(),
+            missing_pdf: None,
             visible: Vec::new(),
             cache: LruCache::new(RETAINED_THUMBNAILS),
             unavailable: HashMap::new(),
@@ -141,6 +153,7 @@ impl Thumbnails {
     }
 
     pub(in crate::workspace) fn set_renderer(&mut self, renderer: ThumbnailRenderer) {
+        self.missing_pdf = None;
         self.renderer = renderer;
     }
 
@@ -150,6 +163,27 @@ impl Thumbnails {
     }
 
     fn draw(&mut self, frame: &mut Frame, bounds: Rect, rows: Range<u16>, paper: &Paper) -> Status {
+        if !paper.id.has_pdf() {
+            if self.missing_pdf.is_none() {
+                self.missing_pdf = self
+                    .renderer
+                    .missing_pdf_icon(SAVED_ICON_ROWS, bounds.width);
+            }
+
+            let Some(icon) = self
+                .missing_pdf
+                .as_mut()
+                .filter(|icon| icon.fits(bounds.as_size()))
+            else {
+                return Status::NoPdf;
+            };
+
+            if let Some(upload) = icon.draw_rows(frame, bounds, rows, self.dimmed) {
+                self.uploads.push(upload);
+            }
+            return Status::Ready;
+        }
+
         let Some(pdfs) = &self.pdfs else {
             return Status::Unavailable;
         };
@@ -360,6 +394,10 @@ impl Thumbnails {
 
     pub(in crate::workspace) fn shutdown(&mut self, writer: &mut impl io::Write) -> io::Result<()> {
         self.active = None;
+        if let Some(icon) = self.missing_pdf.take() {
+            self.retired.extend(icon.uploaded_ids());
+        }
+
         self.retired.extend(
             self.cache
                 .iter()

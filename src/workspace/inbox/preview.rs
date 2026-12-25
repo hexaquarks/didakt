@@ -56,6 +56,7 @@ pub(super) fn split(area: Rect) -> Option<(Rect, Rect)> {
 }
 
 pub(super) struct Panel<'a> {
+    pub saved: &'a crate::library::SavedPapers,
     pub preview: &'a RefCell<Preview>,
     pub loading: &'a PdfLoading,
 }
@@ -83,7 +84,7 @@ impl Details {
         draw_preview_thumbnail(
             frame,
             bounds,
-            paper,
+            crate::workspace::library::PaperPreview::new(paper, panel.saved),
             &mut panel.preview.borrow_mut(),
             panel.loading,
             Surface::Inbox,

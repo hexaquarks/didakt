@@ -8,6 +8,13 @@ use time::OffsetDateTime;
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum PaperId {
+    Record {
+        record_id: String,
+    },
+    ArxivRecord {
+        submission: String,
+        version: NonZeroU32,
+    },
     Arxiv {
         arxiv_id: String,
         version: NonZeroU32,
@@ -24,6 +31,21 @@ pub enum PaperId {
 }
 
 impl PaperId {
+    pub(crate) fn record(key: &str) -> Option<Self> {
+        let digits = key
+            .strip_prefix('W')
+            .or_else(|| key.strip_prefix("PMC"))
+            .or_else(|| key.strip_prefix("MED"))?;
+        let number = digits.parse::<std::num::NonZeroU64>().ok()?;
+        (number.to_string() == digits).then(|| Self::Record {
+            record_id: key.to_owned(),
+        })
+    }
+
+    pub fn has_pdf(&self) -> bool {
+        !matches!(self, Self::Record { .. } | Self::ArxivRecord { .. })
+    }
+
     /// Supply the arXiv identifier without its version suffix, including the archive prefix for legacy IDs.
     pub fn new(arxiv_id: impl Into<String>, version: NonZeroU32) -> Self {
         Self::Arxiv {
@@ -85,6 +107,8 @@ impl PaperId {
 
     pub fn work_id(&self) -> &str {
         match self {
+            Self::Record { record_id } => record_id,
+            Self::ArxivRecord { submission, .. } => submission,
             Self::Arxiv { arxiv_id, .. } => arxiv_id,
             Self::EuropePmc { pmcid, .. } => pmcid,
             Self::OpenAlex { openalex_id, .. } => openalex_id,
@@ -93,23 +117,49 @@ impl PaperId {
 
     pub fn version(&self) -> Option<NonZeroU32> {
         match self {
-            Self::Arxiv { version, .. } => Some(*version),
-            Self::OpenAlex { .. } | Self::EuropePmc { .. } => None,
+            Self::ArxivRecord { version, .. } | Self::Arxiv { version, .. } => Some(*version),
+            Self::Record { .. } | Self::OpenAlex { .. } | Self::EuropePmc { .. } => None,
         }
     }
 
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::Arxiv { .. } => format!("arXiv {self}"),
+            Self::Record { record_id } if record_id.starts_with('W') => format!("OpenAlex {self}"),
+            Self::Record { .. } => format!("Europe PMC {self}"),
+            Self::ArxivRecord { .. } | Self::Arxiv { .. } => format!("arXiv {self}"),
             Self::EuropePmc { .. } => format!("Europe PMC {self}"),
             Self::OpenAlex { .. } => format!("OpenAlex {self}"),
+        }
+    }
+
+    pub(crate) fn source_url(&self) -> String {
+        match self {
+            Self::Arxiv { .. } | Self::ArxivRecord { .. } => {
+                format!("https://arxiv.org/abs/{self}")
+            }
+            Self::EuropePmc { pmcid, version, .. } => {
+                format!("https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}.{version}/")
+            }
+            Self::OpenAlex { openalex_id, .. } => format!("https://openalex.org/{openalex_id}"),
+            Self::Record { record_id } => {
+                if record_id.starts_with('W') {
+                    format!("https://openalex.org/{record_id}")
+                } else if let Some(id) = record_id.strip_prefix("MED") {
+                    format!("https://europepmc.org/article/MED/{id}")
+                } else {
+                    format!("https://europepmc.org/article/PMC/{record_id}")
+                }
+            }
         }
     }
 
     pub(crate) fn fallback_url(&self) -> String {
         match self {
             Self::Arxiv { .. } => format!("https://arxiv.org{}", self.pdf_path()),
-            Self::OpenAlex { .. } | Self::EuropePmc { .. } => String::new(),
+            Self::ArxivRecord { .. }
+            | Self::Record { .. }
+            | Self::OpenAlex { .. }
+            | Self::EuropePmc { .. } => String::new(),
         }
     }
 
@@ -148,6 +198,11 @@ impl PaperId {
 impl fmt::Display for PaperId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ArxivRecord {
+                submission,
+                version,
+            } => write!(formatter, "{submission}v{version}"),
+            Self::Record { record_id } => formatter.write_str(record_id),
             Self::Arxiv { arxiv_id, version } => write!(formatter, "{arxiv_id}v{version}"),
             Self::EuropePmc {
                 pmcid,
@@ -173,7 +228,10 @@ pub struct Paper {
     pub authors: Vec<String>,
     pub summary: String,
     pub categories: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pdf_url: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pdf_check_failed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<OffsetDateTime>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -182,6 +240,8 @@ pub struct Paper {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Publication {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub medline_id: Option<String>,
     pub doi: Option<String>,
     pub venue: Option<String>,
     pub volume: Option<String>,
@@ -203,6 +263,17 @@ impl Publication {
 }
 
 impl Paper {
+    // A PMC edition can arrive after the original MED record was saved.
+    // Keep the archive identifier and digest intact for page-specific state.
+    pub(crate) fn medline_id(&self) -> Option<&str> {
+        if !self.id.work_id().starts_with("PMC") {
+            return None;
+        }
+
+        let key = self.publication.as_ref()?.medline_id.as_deref()?;
+        key.starts_with("MED").then_some(key)
+    }
+
     pub(crate) fn fill_missing_publication(&mut self, fallback: Option<Box<Publication>>) {
         let Some(fallback) = fallback else {
             return;
@@ -213,6 +284,7 @@ impl Paper {
         };
 
         for (field, value) in [
+            (&mut current.medline_id, fallback.medline_id),
             (&mut current.doi, fallback.doi),
             (&mut current.venue, fallback.venue),
             (&mut current.volume, fallback.volume),

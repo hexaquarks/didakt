@@ -11,7 +11,7 @@ use ratatui::{
 
 use super::{text::search_paste, view};
 use crate::{
-    paper::{Paper, PaperId, Publication},
+    paper::{PaperId, Publication},
     scrollbar::{ListRows, ListScroll, Scroll},
     theme,
 };
@@ -33,7 +33,8 @@ pub(super) struct Dialog {
 }
 
 impl Dialog {
-    pub(super) fn new(paper: &Paper) -> Self {
+    pub(super) fn new(preview: super::library::PaperPreview<'_>) -> Self {
+        let paper = preview.paper;
         let mut dialog = Self::default();
         dialog.space();
 
@@ -51,7 +52,16 @@ impl Dialog {
             dialog.publication(publication);
         }
 
+        if !paper.id.has_pdf() {
+            dialog.push(
+                preview.notice(WIDTH).unwrap_or("No readable PDF"),
+                theme::muted(),
+            );
+        }
+
         let (source, date_label) = match &paper.id {
+            PaperId::ArxivRecord { .. } => (paper.id.source_url(), "Submitted"),
+            PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
             PaperId::EuropePmc { pmcid, .. } => (format!("Europe PMC {pmcid}"), "Published"),
             PaperId::OpenAlex { openalex_id, .. } => {

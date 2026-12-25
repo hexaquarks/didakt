@@ -33,6 +33,7 @@ pub const LOAD_LIMIT: usize = 6;
 
 #[derive(Clone, Debug)]
 pub struct ArrivalRequest {
+    pub include_without_pdf: bool,
     pub generation: u64,
     pub filter: ArrivalFilter,
     pub from: Date,
@@ -89,11 +90,24 @@ impl ArrivalRequest {
         let filter = match self.filter {
             ArrivalFilter::OpenAlex(filter) => filter,
             ArrivalFilter::EuropePmc(key) => {
-                return super::europe::arrival_url(key, from, through, start);
+                return super::europe::arrival_url(
+                    key,
+                    from,
+                    through,
+                    start,
+                    self.include_without_pdf,
+                );
             }
         };
 
-        let mut url = works::page_url(Some(filter), Some(from), through, start, PAGE_SIZE);
+        let mut url = works::page_url(
+            Some(filter),
+            Some(from),
+            through,
+            start,
+            PAGE_SIZE,
+            self.include_without_pdf,
+        );
         url.query_pairs_mut()
             .append_pair("sort", "publication_date:desc");
         url
@@ -276,13 +290,25 @@ impl ArrivalRequest {
             }
 
             oldest = oldest.min(date);
-            let has_copy = work.article.is_some() || !work.copies().is_empty();
-            if !has_copy || !sample.ids.insert(key.to_owned()) {
+            let has_copy = work
+                .article
+                .as_ref()
+                .is_some_and(|article| article.offers_pdf())
+                || !work.copies().is_empty();
+            if (!has_copy && !self.include_without_pdf) || !sample.ids.insert(key.to_owned()) {
                 continue;
             }
             if self.known.contains(key) {
                 *known_per_day.entry(date).or_default() += 1;
                 batch.matched_known.push(key.to_owned());
+
+                // A known archive can reveal a MED link without another PDF request.
+                if work.article.is_some()
+                    && let Some(record) = work.metadata()
+                    && record.medline_id().is_some()
+                {
+                    batch.papers.push(record);
+                }
                 continue;
             }
 
@@ -573,29 +599,39 @@ impl Scan<'_> {
         let mut result = Verified::default();
         let checked = self
             .shared
-            .verify_batch(candidates, target, Some(&self.slots), |_, paper| {
-                // Repeat successes in the final transaction so a failed interim
-                // write cannot advance the cursor past a missing paper.
-                let key = paper.id.work_id();
-                let mut progress = ArrivalBatch {
-                    papers: vec![paper.clone()],
-                    partial: true,
-                    ..ArrivalBatch::default()
-                };
-                if let Some(date) = arrivals.get(key) {
-                    progress.arrivals.insert(key.to_owned(), *date);
-                }
-                result.papers.push(paper);
-                let _ = self.outgoing.send(ArrivalCompletion {
-                    generation: self.request.generation,
-                    result: Ok(progress),
-                });
-            })
+            .verify_batch(
+                candidates,
+                target,
+                self.request.include_without_pdf,
+                Some(&self.slots),
+                |_, paper| {
+                    // Repeat successes in the final transaction so a failed interim
+                    // write cannot advance the cursor past a missing paper.
+                    let key = paper.id.work_id();
+                    let mut progress = ArrivalBatch {
+                        papers: vec![paper.clone()],
+                        partial: true,
+                        ..ArrivalBatch::default()
+                    };
+                    if let Some(date) = arrivals.get(key) {
+                        progress.arrivals.insert(key.to_owned(), *date);
+                    }
+                    result.papers.push(paper);
+                    let _ = self.outgoing.send(ArrivalCompletion {
+                        generation: self.request.generation,
+                        result: Ok(progress),
+                    });
+                },
+            )
             .await?;
 
         for (_, work) in &works[..checked] {
             let key = work.key().expect("planned work");
-            if !result.papers.iter().any(|paper| paper.id.work_id() == key) {
+            if !result
+                .papers
+                .iter()
+                .any(|paper| paper.id.work_id() == key && !paper.pdf_check_failed)
+            {
                 result.failed.insert(
                     key.to_owned(),
                     work.publication_date().expect("planned date"),
@@ -640,6 +676,7 @@ mod tests {
 
     fn request() -> ArrivalRequest {
         ArrivalRequest {
+            include_without_pdf: false,
             generation: 17,
             continuation: false,
             previous_sample: Sample::default(),
@@ -699,8 +736,13 @@ mod tests {
             .append_pair("pageSize", "100")
             .append_pair("cursorMark", "*");
         let row = json!({
-            "pmcid": "PMC123", "title": "Cardiology", "firstPublicationDate": "2026-12-17",
-            "hasPDF": "Y", "isOpenAccess": "Y"
+            "source": "MED",
+            "id": "456",
+            "pmcid": "PMC123",
+            "title": "Cardiology",
+            "firstPublicationDate": "2026-12-17",
+            "hasPDF": "Y",
+            "isOpenAccess": "Y"
         });
         let response = json!({"hitCount": 2, "resultList": {"result": [row, row]}});
         shared
@@ -716,6 +758,12 @@ mod tests {
         let plan = check.plan(&page, check.through, 0);
         assert_eq!(plan.groups[&check.through].len(), 1);
         assert_eq!(plan.groups[&check.through][0].1.key(), Some("PMC123"));
+
+        check.known.insert("PMC123".into());
+        let known = check.plan(&page, check.through, 0);
+        assert!(known.groups.is_empty());
+        assert_eq!(known.batch.papers.len(), 1);
+        assert_eq!(known.batch.papers[0].medline_id(), Some("MED456"));
     }
 
     #[test]
@@ -932,6 +980,69 @@ mod tests {
         );
         assert!(!params.contains_key("search"));
         assert!(!params.contains_key("api_key"));
+    }
+
+    #[test]
+    fn failed_pdf_check_keeps_metadata_and_retries_only_the_advertised_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        let blocked = directory.path().join("pdf");
+        std::fs::write(&blocked, b"blocked before DNS").unwrap();
+        let cache = PdfCache::new(blocked.clone());
+        let shared = Rc::new(Shared::new(cache, reqwest::Client::new(), Quota::default()));
+        let mut worker = Worker::new(shared.clone());
+        let mut request = request();
+        request.include_without_pdf = true;
+        request.continuation = true;
+
+        let url = "https://example.org/paper.pdf";
+        let page = serde_json::from_value(json!({
+            "meta": {"count": 2},
+            "results": [{
+                "id": "https://openalex.org/W2",
+                "title": "Advertised copy",
+                "language": "en",
+                "publication_date": "2026-12-10",
+                "has_content": {"pdf": true},
+                "locations": [{"is_oa": true, "pdf_url": url}]
+            }, {
+                "id": "https://openalex.org/W3",
+                "title": "Metadata only",
+                "language": "en",
+                "publication_date": "2026-12-10"
+            }]
+        }))
+        .unwrap();
+        worker.pages.put(request.url(), page);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (send, _) = mpsc::channel();
+        let batch = runtime
+            .block_on(worker.arrivals(request.clone(), &send))
+            .unwrap();
+        assert_eq!(batch.papers.len(), 2);
+        assert_eq!(batch.failed.keys().collect::<Vec<_>>(), ["W2"]);
+        for paper in batch.papers {
+            assert!(!paper.id.has_pdf());
+            assert!(paper.pdf_url.is_empty());
+            assert_eq!(paper.pdf_check_failed, paper.id.work_id() == "W2");
+        }
+
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        let bytes = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+        let id = PaperId::openalex("W2", &blake3::hash(bytes).to_hex()).unwrap();
+        std::fs::write(shared.cache.cached_path(&id).unwrap(), bytes).unwrap();
+        *shared.edition("W2").blocking_lock() = Some((id.clone(), url.parse().unwrap()));
+        let retry = runtime.block_on(worker.arrivals(request, &send)).unwrap();
+        assert!(retry.failed.is_empty());
+        assert!(
+            retry
+                .papers
+                .iter()
+                .any(|paper| paper.id == id && !paper.pdf_check_failed)
+        );
     }
 
     #[test]

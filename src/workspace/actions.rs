@@ -45,6 +45,8 @@ pub(super) struct Target {
 pub(super) enum Command {
     Cite,
     SaveToLibrary,
+    PaperDetails,
+    OpenSavedCopy,
     RetryLibraryMembership,
     SaveAndQueue,
     AddToQueue,
@@ -70,6 +72,8 @@ impl Command {
             Self::FollowPageLink(_) => "Go to PDF page",
             Self::CaptureNotebook(action) => action.label(),
             Self::SaveToLibrary => "Bookmark",
+            Self::PaperDetails => "Paper details",
+            Self::OpenSavedCopy => "Open saved PDF",
             Self::RetryLibraryMembership => "Retry adding paper to library",
             Self::SaveAndQueue => "Bookmark & queue",
             Self::AddToQueue => "Add to queue",
@@ -411,6 +415,14 @@ impl Workspace {
         } else if !saved && !matches!(source, Source::Saved) {
             commands.push(Command::SaveToLibrary);
         }
+        if !paper.id.has_pdf() {
+            if self.dashboard.saved().readable_copy(&paper.id).is_some() {
+                commands.push(Command::OpenSavedCopy);
+            }
+            commands.push(Command::PaperDetails);
+            return commands;
+        }
+
         if queue.retry_opened(&paper.id).is_some() {
             commands.push(Command::RetryOpened);
         }
@@ -510,6 +522,28 @@ impl Workspace {
                     .unwrap_or_default();
                 self.project_ui
                     .show_destinations(target.paper, saved, position);
+            }
+            (Command::PaperDetails, _) => {
+                self.show_record(&target.paper);
+            }
+            (Command::OpenSavedCopy, source) => {
+                let Some(copy) = self
+                    .dashboard
+                    .saved()
+                    .readable_copy(&target.paper.id)
+                    .cloned()
+                else {
+                    return;
+                };
+
+                match (source, self.destination) {
+                    (Source::Browse, _) => self.open_discovery_result(copy),
+                    (Source::Inbox, _) => self.open_inbox_paper(copy),
+                    (Source::ProjectPapers, Destination::ProjectPapers(id)) => {
+                        self.start_reader(copy, super::ReaderOrigin::ProjectPapers(id));
+                    }
+                    _ => self.open(copy),
+                }
             }
             (Command::SaveToLibrary, Source::Saved) => {}
             (Command::SaveToLibrary | Command::RetryLibraryMembership, _) => {

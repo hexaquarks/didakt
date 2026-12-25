@@ -77,6 +77,8 @@ enum PdfFit {
 #[derive(Clone, Copy, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct EditorSettings {
+    #[serde(default)]
+    pub(super) include_without_pdf: bool,
     pub(super) input_mode: EditorInputMode,
     pub(super) sources: Sources,
     #[serde(default, deserialize_with = "screen_choice")]
@@ -91,6 +93,7 @@ pub(super) struct EditorSettings {
 impl Default for EditorSettings {
     fn default() -> Self {
         Self {
+            include_without_pdf: false,
             input_mode: EditorInputMode::default(),
             sources: Sources::default(),
             browse_provider: Sources::default(),
@@ -131,6 +134,7 @@ enum Control {
     Sources,
     Keybindings,
     Source(Provider),
+    ReadableOnly,
     Cancel,
     Apply,
 }
@@ -405,16 +409,18 @@ impl SettingsDialog {
                 Sources => Source(OpenAlex),
                 Source(OpenAlex) => Source(Arxiv),
                 Source(Arxiv) => Source(EuropePmc),
+                Source(EuropePmc) => ReadableOnly,
                 Cancel => Apply,
                 Apply => page,
                 _ => Cancel,
             },
             KeyCode::BackTab => match self.focus {
                 Apply => Cancel,
-                Cancel if self.show_sources => Source(EuropePmc),
+                Cancel if self.show_sources => ReadableOnly,
                 Cancel => Row(Preference::ChatLevel),
                 Row(row) => row.previous(),
                 Source(Arxiv) => Source(OpenAlex),
+                ReadableOnly => Source(EuropePmc),
                 Source(EuropePmc) => Source(Arxiv),
                 Source(OpenAlex) => Sources,
                 _ => Apply,
@@ -425,6 +431,7 @@ impl SettingsDialog {
                 Sources => Keybindings,
                 Source(OpenAlex) => Source(Arxiv),
                 Source(Arxiv) => Source(EuropePmc),
+                Source(EuropePmc) => ReadableOnly,
                 Cancel | Apply => page,
                 _ => Cancel,
             },
@@ -434,13 +441,14 @@ impl SettingsDialog {
                 Sources => General,
                 Keybindings | Source(OpenAlex) => Sources,
                 Source(Arxiv) => Source(OpenAlex),
+                ReadableOnly => Source(EuropePmc),
                 Source(EuropePmc) => Source(Arxiv),
                 Cancel | Apply => page,
             },
             KeyCode::Left | KeyCode::Char('h') => match self.focus {
                 Source(EuropePmc) if side_by_side() => Source(Arxiv),
                 Source(Arxiv) if side_by_side() => Source(OpenAlex),
-                Source(_) => Sources,
+                Source(_) | ReadableOnly => Sources,
                 Apply => Cancel,
                 _ => return,
             },
@@ -476,6 +484,9 @@ impl SettingsDialog {
             return self.activate();
         } else if !self.show_sources {
             self.click_general(layout.content, point);
+        } else if providers::pdf_row(&layout).contains(point) {
+            self.select(Control::ReadableOnly);
+            return self.activate();
         } else if first.contains(point) || second.contains(point) || third.contains(point) {
             let provider = if first.contains(point) {
                 Provider::OpenAlex
@@ -503,6 +514,9 @@ impl SettingsDialog {
                     self.error = Some(LAST_PROVIDER);
                 }
             }
+            Control::ReadableOnly => {
+                self.draft.include_without_pdf = !self.draft.include_without_pdf
+            }
             Control::Cancel => return Some(SettingsAction::Cancel),
             Control::Apply => return Some(SettingsAction::Apply(self.draft)),
             Control::Keybindings => return Some(SettingsAction::Keybindings),
@@ -518,6 +532,7 @@ impl SettingsDialog {
         hover.paint_all(frame, layout.sidebar);
         if self.show_sources {
             hover.paint_all(frame, layout.options);
+            hover.paint_all(frame, [providers::pdf_row(&layout)]);
         } else {
             self.hover_general(frame, hover, layout.content);
         }
@@ -625,6 +640,7 @@ impl SettingsDialog {
     fn draw_focus_marker(&self, frame: &mut Frame, layout: &SettingsLayout) {
         let area = match self.focus {
             Control::Cancel | Control::Apply => return,
+            Control::ReadableOnly => providers::pdf_row(layout),
             Control::Source(Provider::OpenAlex) => layout.options[0],
             Control::Source(Provider::Arxiv) => layout.options[1],
             Control::Source(Provider::EuropePmc) => layout.options[2],
@@ -727,7 +743,10 @@ impl Workspace {
         }
 
         self.discovery.set_sources(settings.browse_sources());
-        if settings.inbox_sources() != self.editor_settings.inbox_sources()
+        self.discovery.filter_pdfs(settings.include_without_pdf);
+        self.inbox.filter_pdfs(settings.include_without_pdf);
+        if settings.include_without_pdf != self.editor_settings.include_without_pdf
+            || settings.inbox_sources() != self.editor_settings.inbox_sources()
             || settings.inbox_provider != self.editor_settings.inbox_provider
         {
             self.inbox
@@ -778,6 +797,25 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readable_only_defaults_on_and_does_not_expand_provider_choices() {
+        let settings: EditorSettings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.include_without_pdf);
+
+        let mut dialog = SettingsDialog::new(EditorSettings {
+            browse_provider: Sources::Arxiv,
+            inbox_provider: Sources::OpenAlex,
+            ..settings
+        });
+        dialog.select(Control::ReadableOnly);
+        dialog.activate();
+        let saved = serde_json::to_vec(&dialog.draft).unwrap();
+        let restored: EditorSettings = serde_json::from_slice(&saved).unwrap();
+        assert!(restored.include_without_pdf);
+        assert_eq!(restored.browse_sources(), Sources::Arxiv);
+        assert_eq!(restored.inbox_sources(), Sources::OpenAlex);
+    }
 
     #[test]
     fn contextual_provider_choices_intersect_settings_independently() {

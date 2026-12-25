@@ -340,6 +340,7 @@ fn paper_id(arxiv_id: &str, version: u32) -> PaperId {
 fn paper(id: PaperId) -> Paper {
     Paper {
         pdf_url: format!("https://arxiv.org/pdf/{id}"),
+        pdf_check_failed: false,
         id,
         title: "A fixture paper".into(),
         authors: vec!["Fixture Author".into()],

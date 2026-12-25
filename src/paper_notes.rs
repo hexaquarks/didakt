@@ -180,6 +180,7 @@ fn unidentified_paper(id: PaperId) -> Paper {
     Paper {
         title: id.to_string(),
         pdf_url: id.fallback_url(),
+        pdf_check_failed: false,
         id,
         authors: Vec::new(),
         categories: Vec::new(),

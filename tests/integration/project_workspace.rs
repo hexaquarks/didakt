@@ -34,6 +34,55 @@ const LONG_PROJECT_PREFIX: &str = concat!(
 const PROJECT_COHORTS: [&str; 2] = ["North cohort", "South cohort"];
 
 #[test]
+fn project_papers_and_queue_reload_with_a_record_without_a_pdf() {
+    let mut app = Fixture::with_projects(|store, paper| {
+        store
+            .apply_queue(QueueCommand::Add {
+                id: paper.clone(),
+                queued_at: time::OffsetDateTime::UNIX_EPOCH,
+                opened_at: None,
+            })
+            .unwrap();
+    });
+    let record = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    let paper = Paper {
+        id: record.clone(),
+        title: "Field observations".into(),
+        pdf_url: String::new(),
+        pdf_check_failed: false,
+        ..app.library.load().unwrap().entries()[0].paper.clone()
+    };
+    app.library.ensure_saved(paper).unwrap();
+    app.store
+        .apply_project(ProjectCommand::Create {
+            name: "Ecology".into(),
+            papers: vec![record],
+        })
+        .unwrap();
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.wait("Ecology");
+    app.click("Ecology", 0);
+    app.wait("Ecology / Papers");
+    app.wait("Field observations");
+
+    let screen = app.screen();
+    assert_eq!(screen.matches("No PDF").count(), 2, "{screen}");
+
+    app.press(KeyCode::Char('y'));
+    app.wait("Cite paper");
+    app.wait("https://openalex.org/W42");
+    app.press(KeyCode::Esc);
+
+    app.click("Reading queue", 0);
+    app.wait("Up next");
+    app.wait("Budget Study");
+}
+
+#[test]
 fn project_manager_docks_controls_and_selects_both_lines_of_a_project() {
     let mut app = Fixture::with_projects(|store, id| {
         for (name, papers) in [
@@ -1233,6 +1282,7 @@ impl Fixture {
                     summary: String::new(),
                     categories: vec!["cs.AI".into()],
                     pdf_url: "offline".into(),
+                    pdf_check_failed: false,
                     published_at: None,
                     publication: None,
                 },
