@@ -1051,13 +1051,14 @@ fn return_from_citation(workspace: &mut Workspace) {
     press(workspace, KeyCode::Esc);
 }
 
-fn check_nested_draft(leave: impl FnOnce(&mut Workspace), expected: &str) {
-    let profile = Profile::new();
-    let first = save_citation_paper(&profile, 1);
-    let second = save_citation_paper(&profile, 2);
+const NESTED_NOTE: &str = "tail\n[Second](didakt://arxiv/astro-ph%2F0601001/v2?p=3)";
+const RETURN_LINK: &str = "[First](didakt://arxiv/astro-ph%2F0601001/v1?p=1)";
+
+fn open_nested_draft(profile: &Profile) -> Workspace {
+    let first = save_citation_paper(profile, 1);
+    let second = save_citation_paper(profile, 2);
     let path = profile.notes_path(1);
-    let text = "tail\n[Second](didakt://arxiv/astro-ph%2F0601001/v2?p=3)";
-    fs::write(&path, text).unwrap();
+    fs::write(path, NESTED_NOTE).unwrap();
 
     let mut workspace = profile.workspace();
     open_all_notes(&mut workspace);
@@ -1069,13 +1070,21 @@ fn check_nested_draft(leave: impl FnOnce(&mut Workspace), expected: &str) {
     wait_for_document(&mut workspace, &second.id);
 
     toggle_notes(&mut workspace);
-    let link = "[First](didakt://arxiv/astro-ph%2F0601001/v1?p=1)";
-    assert!(workspace.handle_paste(link.into()));
+    assert!(workspace.handle_paste(RETURN_LINK.into()));
     prefix(&mut workspace, 'g');
     press(&mut workspace, KeyCode::Enter);
     wait_for_document(&mut workspace, &first.id);
     press_control(&mut workspace, 'j');
     type_text(&mut workspace, "b");
+
+    workspace
+}
+
+fn check_nested_draft(leave: impl FnOnce(&mut Workspace), expected: &str) {
+    let profile = Profile::new();
+    let mut workspace = open_nested_draft(&profile);
+    let second = profile.paper(2);
+    let path = profile.notes_path(1);
 
     leave(&mut workspace);
     wait_for_document(&mut workspace, &second.id);
@@ -1085,9 +1094,67 @@ fn check_nested_draft(leave: impl FnOnce(&mut Workspace), expected: &str) {
     workspace.finish_notes().unwrap();
     assert_eq!(
         fs::read_to_string(path).unwrap(),
-        format!("{expected}{text}")
+        format!("{expected}{NESTED_NOTE}")
     );
-    assert_eq!(fs::read_to_string(profile.notes_path(2)).unwrap(), link);
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(2)).unwrap(),
+        RETURN_LINK
+    );
+}
+
+#[test]
+fn closing_the_inactive_citing_tab_preserves_the_active_draft() {
+    let profile = Profile::new();
+    let mut workspace = open_nested_draft(&profile);
+    prefix(&mut workspace, 'P');
+    close_unpinned_tabs(&mut workspace);
+
+    assert!(workspace.handle_paste("c".into()));
+    open(&mut workspace, profile.paper(3));
+    check_resumed_draft(&mut workspace, &profile);
+}
+
+#[test]
+fn closing_the_inactive_citing_tab_preserves_the_parked_draft() {
+    let profile = Profile::new();
+    let mut workspace = open_nested_draft(&profile);
+    prefix(&mut workspace, 'P');
+    assert!(workspace.handle_paste("c".into()));
+
+    open(&mut workspace, profile.paper(3));
+    prefix(&mut workspace, 'P');
+    close_unpinned_tabs(&mut workspace);
+    check_resumed_draft(&mut workspace, &profile);
+}
+
+fn close_unpinned_tabs(workspace: &mut Workspace) {
+    prefix(workspace, 'W');
+    press(workspace, KeyCode::Up);
+    press(workspace, KeyCode::Enter);
+}
+
+fn check_resumed_draft(workspace: &mut Workspace, profile: &Profile) {
+    prefix(workspace, '[');
+    wait_for_document(workspace, &profile.paper(1).id);
+    assert!(
+        screen(workspace).contains("abctail"),
+        "{}",
+        screen(workspace)
+    );
+
+    press_control(workspace, 'u');
+    assert!(
+        screen(workspace).contains("abtail"),
+        "{}",
+        screen(workspace)
+    );
+    press_control(workspace, 'r');
+    assert!(workspace.handle_paste("d".into()));
+    workspace.finish_notes().unwrap();
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(1)).unwrap(),
+        format!("abcd{NESTED_NOTE}")
+    );
 }
 
 #[test]
