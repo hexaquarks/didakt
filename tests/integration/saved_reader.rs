@@ -473,7 +473,7 @@ fn saved_field_search_preserves_subject_selection_return_and_clear() {
     press(&mut workspace, KeyCode::Enter);
 
     let screen = Rect::new(0, 0, 120, 28);
-    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::End);
     assert_selected(&workspace, screen, "Survey C");
 
     press(&mut workspace, KeyCode::Char('/'));
@@ -2716,6 +2716,7 @@ fn saved_dashboard(profile: &TestProfile, titles: &[&str]) -> Workspace {
     workspace
 }
 
+#[track_caller]
 fn assert_selected(workspace: &Workspace, screen: Rect, label: &str) {
     let point = dashboard_label(workspace, screen, label);
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
