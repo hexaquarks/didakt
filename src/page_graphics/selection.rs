@@ -1665,6 +1665,58 @@ mod tests {
     }
 
     #[test]
+    fn reopened_highlights_keep_their_colors_and_removal_is_scoped_to_one_edition() {
+        use crate::{page_graphics::Ink, paper::PaperId};
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let first = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let second = PaperId::new(first.work_id(), NonZeroU32::new(2).unwrap());
+        let open = |id: &PaperId| {
+            let mut reader = keyboard_reader(2, ReadingPosition::default());
+            reader.open_highlights(Some(directory.path()), id);
+            reader
+        };
+
+        let edit = |reader: &mut PageGraphics, number, ink| {
+            let position = ReadingPosition {
+                page: number,
+                ..ReadingPosition::default()
+            };
+            reader.selection.pages.insert(number, page("A"));
+            reader.extend_selection(KeyCode::Right, position);
+            assert_eq!(reader.selected_passage().as_deref(), Some("A"));
+            reader.change_highlight(ink);
+        };
+
+        let mut reader = open(&first);
+        edit(&mut reader, 1, Some(Ink::Green));
+        edit(&mut reader, 2, Some(Ink::Pink));
+        drop(reader);
+
+        // The same passage in another edition has its own color.
+        let mut neighbor = open(&second);
+        assert_eq!(neighbor.highlight_count(), 0);
+        edit(&mut neighbor, 1, Some(Ink::Purple));
+        drop(neighbor);
+
+        let line = page("A").region(0);
+        let mut reopened = open(&first);
+        assert_eq!(reopened.annotations.lines(1), [(line, Ink::Green)]);
+        assert_eq!(reopened.annotations.lines(2), [(line, Ink::Pink)]);
+        edit(&mut reopened, 1, None);
+        drop(reopened);
+
+        let remaining = open(&first);
+        assert!(remaining.annotations.lines(1).is_empty());
+        assert_eq!(remaining.annotations.lines(2), [(line, Ink::Pink)]);
+
+        let neighbor = open(&second);
+        assert_eq!(neighbor.annotations.lines(1), [(line, Ink::Purple)]);
+        assert!(neighbor.annotations.lines(2).is_empty());
+    }
+
+    #[test]
     fn saved_highlight_picker_removes_only_the_newest_visible_overlap() {
         use super::super::Ink;
         use crate::paper::PaperId;
