@@ -3187,6 +3187,7 @@ fn paper_tabs_drag_across_the_plus_then_cancel_browse_in_overflow() {
     press(&mut workspace, KeyCode::Esc);
     label_in(&workspace, screen, row, "5  L");
     tab_shortcut(&mut workspace, ']');
+    wait_for_page(&mut workspace, PAGE_ONE);
     assert_eq!(
         workspace.active_document().unwrap().0.id,
         TestProfile::paper_id(4)

@@ -392,7 +392,7 @@ struct TabStrip {
 }
 
 fn tab_strip(area: Rect, order: &[Tab], active: usize) -> TabStrip {
-    // Share the cost of the button across the visible tabs without hiding another title.
+    // Keep room for at least one title cell beside the button.
     let show_button = area.width >= TAB_PADDING + 1 + NEW_TAB_GAP + NEW_TAB_WIDTH;
     let available = if show_button {
         area.width - NEW_TAB_GAP - NEW_TAB_WIDTH
@@ -404,11 +404,24 @@ fn tab_strip(area: Rect, order: &[Tab], active: usize) -> TabStrip {
     let count = capacity.min(order.len());
     let first = active.saturating_sub(count / 2).min(order.len() - count);
     let gap = u16::from(count > 1);
-    let limit = (available / count.max(1) as u16 - gap).min(MAX_TAB_WIDTH);
+
+    // Preserve the active title and the overflow window. Narrow neighboring tabs first.
+    let active_limit = (area.width / count.max(1) as u16 - gap)
+        .min(MAX_TAB_WIDTH)
+        .min(available);
+    let neighbors = count.saturating_sub(1) as u16;
+    let neighbor_limit = (available - active_limit) / neighbors.max(1) - gap;
+
     let mut x = area.x;
 
     let mut tabs = Vec::with_capacity(count);
     for index in first..first + count {
+        let limit = if index == active {
+            active_limit
+        } else {
+            neighbor_limit.min(MAX_TAB_WIDTH)
+        };
+
         let label = tab_label(order, index, count < order.len());
         let title_width = Span::raw(label.as_str()).width().min(usize::from(limit));
         let width = (title_width as u16 + TAB_PADDING)
