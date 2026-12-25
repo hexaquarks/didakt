@@ -396,6 +396,102 @@ fn compact_saved_scope_shows_the_code_and_preserves_mouse_clear() {
 }
 
 #[test]
+fn saved_field_search_keeps_terms_scoped_and_plain_text_literal() {
+    let profile = TestProfile::new();
+    let library = Library::new(profile.library_dir());
+    let mut study = profile.paper("Étoiles rouges: C++ tag:blue https://example.org/a:b", 1);
+    study.authors = vec!["Ana García".into(), "李 明".into()];
+    library.save(study, ReadingPosition::default()).unwrap();
+
+    let mut other = profile.paper("Ana García 1970", 2);
+    other.authors = vec!["Étoiles rouges".into()];
+    other.published_at = None;
+    library.save(other, ReadingPosition::default()).unwrap();
+
+    let mut anonymous = profile.paper("Étoiles très rouges", 3);
+    anonymous.authors.clear();
+    library.save(anonymous, ReadingPosition::default()).unwrap();
+
+    let mut workspace = profile.workspace();
+    press(&mut workspace, KeyCode::Tab);
+    wait_for_screen(&mut workspace, "astro.GA");
+    press(&mut workspace, KeyCode::Char('/'));
+
+    for (query, count) in [
+        (r#"AUTHOR:"Ana García" title:"ÉTOILES rouges" year:1970 C++"#, 1),
+        ("author:李 author:garcía 2501.01234v1", 1),
+        (r#"author:"García 李""#, 0),
+        (r#"title:"étoiles rouges""#, 1),
+        (r#"title:"étoiles rou"#, 1),
+        ("title:étoiles author:", 2),
+        (r#"title:étoiles author:"""#, 2),
+        ("title:garcía author:ana", 0),
+        ("title:garcía year:1970", 0),
+        ("year:1970", 2),
+        ("year:197", 0),
+        ("year:01970", 0),
+        ("year:2501", 0),
+        ("1970", 1),
+        ("étoiles García", 2),
+        ("tag:blue https://example.org/a:b C++", 1),
+        ("unknown:garcía", 0),
+        ("title:2501.01234v1", 0),
+    ] {
+        let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert!(workspace.handle_paste(query.into()));
+        let view = render_at(&workspace, 160, 44);
+        assert!(view.contains(&format!("{count} of 3")), "{query}\n{view}");
+    }
+}
+
+#[test]
+fn saved_field_search_preserves_subject_selection_return_and_clear() {
+    let profile = TestProfile::new();
+    let library = Library::new(profile.library_dir());
+    for (version, title) in [(1, "Survey A"), (2, "Survey B"), (3, "Survey C"), (4, "Atlas")] {
+        let mut paper = profile.paper(title, version);
+        if version == 2 {
+            paper.categories = vec!["astro-ph.GA".into()];
+        }
+        library.save(paper, ReadingPosition::default()).unwrap();
+    }
+
+    let mut workspace = profile.workspace();
+    press(&mut workspace, KeyCode::Tab);
+    wait_for_screen(&mut workspace, "astro.GA");
+    press(&mut workspace, KeyCode::Char('f'));
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Enter);
+
+    press(&mut workspace, KeyCode::Char('/'));
+    for character in "title:survey year:1970".chars() {
+        press(&mut workspace, KeyCode::Char(character));
+    }
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::End);
+
+    let screen = Rect::new(0, 0, 120, 28);
+    assert!(render_at(&workspace, 120, 28).contains("2 of 4"));
+    assert_selected(&workspace, screen, "Survey C");
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_page(&mut workspace, PAGE_ONE);
+    assert!(render(&workspace).contains("Survey C"));
+
+    press(&mut workspace, KeyCode::Esc);
+    wait_until_screen(&mut workspace, |view| {
+        view.contains("2 of 4") && !view.contains("Refreshing")
+    });
+    assert_selected(&workspace, screen, "Survey C");
+
+    press(&mut workspace, KeyCode::Char('c'));
+    let cleared = render_at(&workspace, 120, 44);
+    assert!(cleared.contains("Survey B"), "{cleared}");
+    assert!(cleared.contains("Atlas"), "{cleared}");
+    assert_selected(&workspace, screen, "Survey C");
+}
+
+#[test]
 fn saved_search_previews_and_cancels_without_losing_the_selected_edition() {
     for (width, height) in [(160, 44), (100, 24), (80, 24), (55, 13), (36, 7)] {
         let profile = TestProfile::new();
