@@ -1572,31 +1572,61 @@ fn dashboard_refreshes_a_warm_thumbnail_after_the_local_pdf_is_replaced() {
 }
 
 #[test]
-fn dashboard_disregards_an_older_cover_after_restarting_with_a_replaced_pdf() {
-    let profile = TestProfile::new();
-    let replacement = profile.cache_dir().join("replacement.pdf");
-    let contents = include_bytes!("../fixtures/graphics-pages.pdf");
-    fs::write(&replacement, contents).unwrap();
-    fs::File::open(&replacement)
-        .unwrap()
-        .set_modified(std::time::SystemTime::UNIX_EPOCH)
-        .unwrap();
+fn dashboard_refreshes_a_replaced_cover_after_restart_with_changed_time() {
+    check_replaced_cover(false);
+}
 
+#[test]
+fn dashboard_refreshes_a_replaced_cover_after_restart_with_preserved_time() {
+    check_replaced_cover(true);
+}
+
+fn check_replaced_cover(preserve_time: bool) {
+    let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
-    let original = wait_for_thumbnail(&mut workspace, &thumbnail_path(&profile, PDF), None);
+    let original = dashboard_cover_pixels(&mut workspace);
     drop(workspace);
 
+    // Pad the shorter fixture so both editions use the same thumbnail filename.
+    let mut contents = include_bytes!("../fixtures/graphics-pages.pdf").to_vec();
+    assert!(contents.len() < PDF.len());
+    contents.resize(PDF.len(), b' ');
+
     let pdf = profile.cache_dir().join("2501.01234v1.pdf");
-    fs::rename(replacement, pdf).unwrap();
+    let modified = fs::metadata(&pdf).unwrap().modified().unwrap();
+    let replacement = profile.cache_dir().join("replacement.pdf");
+    fs::write(&replacement, contents).unwrap();
+    let timestamp = if preserve_time {
+        modified
+    } else {
+        std::time::SystemTime::UNIX_EPOCH
+    };
+    fs::File::open(&replacement)
+        .unwrap()
+        .set_modified(timestamp)
+        .unwrap();
+    fs::rename(replacement, &pdf).unwrap();
+    assert_eq!(fs::metadata(&pdf).unwrap().modified().unwrap(), timestamp);
+
     let mut restarted = profile.workspace();
     press(&mut restarted, KeyCode::Tab);
+    let updated = dashboard_cover_pixels(&mut restarted);
+    assert!(updated != original, "Restart displayed the original cover");
+}
 
-    let updated = wait_for_thumbnail(
-        &mut restarted,
-        &thumbnail_path(&profile, contents),
-        Some(&original),
-    );
-    assert_ne!(original, updated);
+fn dashboard_cover_pixels(workspace: &mut Workspace) -> Vec<(Color, Color)> {
+    wait_until_screen_at(workspace, 112, 24, |screen| screen.contains(['▀', '▄']));
+
+    let mut terminal = Terminal::new(TestBackend::new(112, 24)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .filter(|cell| matches!(cell.symbol(), "▀" | "▄"))
+        .map(|cell| (cell.fg, cell.bg))
+        .collect()
 }
 
 fn thumbnail_path(profile: &TestProfile, pdf: &[u8]) -> std::path::PathBuf {
