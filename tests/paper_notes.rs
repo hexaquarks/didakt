@@ -4356,6 +4356,10 @@ fn export_paper_note_keeps_live_markdown_and_caret_through_replace_and_retry() {
         }
     }
 
+    enter_export_path(&mut workspace, &profile.notes_path(1));
+    assert!(screen(&workspace).contains("Choose a different file"));
+    assert!(!profile.notes_path(1).exists());
+
     let file = profile.0.path().join("星雲.md");
     fs::write(&file, "original").unwrap();
     enter_export_path(&mut workspace, &file);
@@ -4451,4 +4455,44 @@ fn export_all_notes_uses_selected_entry_then_its_live_editor() {
     let draft = profile.0.path().join("draft.md");
     enter_export_path(&mut workspace, &draft);
     assert_eq!(fs::read_to_string(draft).unwrap(), "Ψ Second edition");
+}
+
+#[test]
+fn export_rejects_the_source_notebook_from_both_views_and_keeps_it_editable() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    let original = "Evidence\n\n<!-- didakt-transfer:12345678-1234-1234-1234-123456789abc -->\n";
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, original).unwrap();
+
+    for open_view in [open_all_notes, open_notebook] {
+        let mut workspace = profile.workspace();
+        open_view(&mut workspace);
+        wait_for_text(&mut workspace, "Evidence");
+        prefix(&mut workspace, 'e');
+        enter_export_path(&mut workspace, &path);
+        assert!(screen(&workspace).contains("Choose a different file"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Evidence");
+    press(&mut workspace, KeyCode::Char('e'));
+    type_text(&mut workspace, "New ");
+    prefix(&mut workspace, 'e');
+    enter_export_path(&mut workspace, &path);
+    assert!(screen(&workspace).contains("Choose a different file"));
+
+    let copy = path.with_file_name("copy.md");
+    enter_export_path(&mut workspace, &copy);
+    assert_eq!(fs::read_to_string(copy).unwrap(), "New Evidence\n\n");
+    press(&mut workspace, KeyCode::Esc);
+    type_text(&mut workspace, "data ");
+    workspace.finish_notes().unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("New data {original}")
+    );
 }
