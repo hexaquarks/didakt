@@ -383,10 +383,12 @@ fn internal_links_handle_keys_before_the_focus_outline_is_ready() {
     for next in [KeyCode::Esc, KeyCode::Enter, KeyCode::Char('v')] {
         let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
         present(&mut workspace);
-        let origin = workspace.active_document().unwrap().2;
+        let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+        let requested = workspace.active_document().unwrap().2;
+
         press(&mut workspace, KeyCode::Char('v'));
         render(&workspace);
-        assert!(!workspace.graphics.borrow().presented_request(origin));
+        assert!(!workspace.graphics.borrow().presented_request(requested));
 
         press(&mut workspace, next);
         if next == KeyCode::Esc {
@@ -402,7 +404,7 @@ fn internal_links_handle_keys_before_the_focus_outline_is_ready() {
             assert!(workspace.active_document().unwrap().2.pdf_scroll_row > 0);
         }
         assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
-        assert_eq!(workspace.active_document().unwrap().2, origin);
+        assert!(workspace.graphics.borrow().at_anchor(origin));
     }
 }
 
@@ -423,7 +425,7 @@ fn internal_links_footer_clears_focus_before_leaving_the_reader() {
 fn internal_links_ignore_hidden_and_no_view_clicks_beside_a_visible_link() {
     let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
     present(&mut workspace);
-    let origin = workspace.active_document().unwrap().2;
+    let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
@@ -445,13 +447,13 @@ fn internal_links_ignore_hidden_and_no_view_clicks_beside_a_visible_link() {
 
     for x in [170, 210] {
         click(&mut workspace, x);
-        assert_eq!(workspace.active_document().unwrap().2, origin);
+        assert!(workspace.graphics.borrow().at_anchor(origin));
     }
 
     click(&mut workspace, 140);
     assert!(workspace.active_document().unwrap().2.pdf_scroll_row > 0);
     key(&mut workspace, KeyCode::Char('b'));
-    assert_eq!(workspace.active_document().unwrap().2, origin);
+    assert!(workspace.graphics.borrow().at_anchor(origin));
 }
 
 #[test]
