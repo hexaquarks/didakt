@@ -1091,6 +1091,60 @@ fn check_nested_draft(leave: impl FnOnce(&mut Workspace), expected: &str) {
 }
 
 #[test]
+fn nested_citation_back_to_the_same_pdf_preserves_the_caret() {
+    let profile = Profile::new();
+    let first = save_citation_paper(&profile, 1);
+    let second = save_citation_paper(&profile, 2);
+    let path = profile.notes_path(1);
+    let text = concat!(
+        "tail\n",
+        "[Self](didakt://arxiv/astro-ph%2F0601001/v1)\n",
+        "[Second](didakt://arxiv/astro-ph%2F0601001/v2?p=3)",
+    );
+    fs::write(&path, text).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "tail");
+    press(&mut workspace, KeyCode::Enter);
+    type_text(&mut workspace, "a");
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &first.id);
+
+    press_control(&mut workspace, 'j');
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &second.id);
+
+    press_control(&mut workspace, 'j');
+    let revisit = "[First](didakt://arxiv/astro-ph%2F0601001/v1?p=1)";
+    assert!(workspace.handle_paste(revisit.into()));
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &first.id);
+    press_control(&mut workspace, 'j');
+    type_text(&mut workspace, "b");
+    assert!(
+        screen(&workspace).contains("abtail"),
+        "{}",
+        screen(&workspace)
+    );
+
+    return_from_citation(&mut workspace);
+    wait_for_document(&mut workspace, &second.id);
+    return_from_citation(&mut workspace);
+    wait_for_document(&mut workspace, &first.id);
+    assert!(workspace.handle_paste("c".into()));
+    return_from_citation(&mut workspace);
+    assert!(workspace.handle_paste("d".into()));
+
+    workspace.finish_notes().unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), format!("abcd{text}"));
+}
+
+#[test]
 fn visiting_the_same_edition_returns_the_live_editor_to_all_notes() {
     let profile = Profile::new();
     let paper = save_citation_paper(&profile, 1);
