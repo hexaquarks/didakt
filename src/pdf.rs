@@ -703,4 +703,10 @@ fn internal_links_resolve_named_and_direct_destinations_only() {
     assert_eq!(links[0].source.top, 10.0 / 320.0);
     assert_eq!(links[1].target.y, 260.0 / 320.0);
     assert_eq!(document.links(2)[0].target.page, 1);
+
+    let rotated = document.links(3)[0];
+    assert_eq!(rotated.source.left, 0.25);
+    assert_eq!(rotated.source.top, 0.1);
+    assert_eq!(rotated.target.x, 0.5);
+    assert_eq!(rotated.target.y, 0.0);
 }

@@ -9,9 +9,18 @@ first.put("Annots", [
     { Subtype: "Link", Rect: [70, 280, 90, 310], A: { S: "URI", URI: "(#page=2)" } },
     { Subtype: "Link", Rect: [90, 280, 110, 310], A: { S: "GoToR", D: citation } },
     { Subtype: "Link", Rect: [110, 280, 130, 310], Dest: "missing" },
+    { Subtype: "Link", Rect: [70, 280, 90, 310], Dest: [first, "XYZ", "bad", 42, null] },
+    { Subtype: "Link", Rect: [70, 280, 90, 310], Dest: [first, "FitH"] },
     { Subtype: "Link", Rect: [130, 280, 150, 310], Dest: [first, "XYZ", 80, 60, null] }
 ]);
 second.put("Annots", [
     { Subtype: "Link", Rect: [20, 5, 100, 35], A: { S: "GoTo", D: [first, "Fit"] } }
+]);
+var rotated = pdf.findPage(2);
+rotated.put("MediaBox", [0, 0, 240, 320]);
+rotated.put("CropBox", [20, 20, 220, 300]);
+rotated.put("Rotate", 90);
+rotated.put("Annots", [
+    { Subtype: "Link", Rect: [40, 90, 80, 160], Dest: [rotated, "FitH", 160] }
 ]);
 pdf.save(scriptArgs[0]);

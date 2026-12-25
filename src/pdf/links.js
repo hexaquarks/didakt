@@ -27,32 +27,43 @@ function destination(annotation) {
     }
 
     var kind = dest[1].asName();
-    var x = 0;
-    var y = 0;
-    if (kind === "XYZ" || kind === "FitH" || kind === "FitBH" || kind === "FitR") {
-        var top = 2;
-        if (kind === "XYZ") {
-            top = 3;
-        } else if (kind === "FitR") {
-            top = 5;
+    var left = null;
+    var top = null;
+    if (kind === "XYZ" && dest.length === 5) {
+        left = dest[2];
+        top = dest[3];
+    } else if ((kind === "FitH" || kind === "FitBH") && dest.length === 3) {
+        top = dest[2];
+    } else if ((kind === "FitV" || kind === "FitBV") && dest.length === 3) {
+        left = dest[2];
+    } else if (kind === "FitR" && dest.length === 6) {
+        for (var i = 2; i < 6; i++) {
+            if (!dest[i] || !dest[i].isNumber()) {
+                return null;
+            }
         }
-        var left = kind === "XYZ" || kind === "FitR" ? dest[2] : null;
-        var point = Point.transform([
-            left ? left.asNumber() : 0,
-            dest[top] ? dest[top].asNumber() : 0
-        ], transform(index));
-        var box = bounds[index];
-        if (left) {
-            x = fraction(point[0], box[0], box[2]);
-        }
-        if (dest[top]) {
-            y = fraction(point[1], box[1], box[3]);
-        }
+        left = dest[2];
+        top = dest[5];
     } else if (kind !== "Fit" && kind !== "FitB") {
         return null;
     }
+    if ((left && !left.isNumber()) || (top && !top.isNumber())) {
+        return null;
+    }
 
-    return { page: index + 1, x: x, y: y };
+    // A quarter turn exchanges the two axes, including an omitted coordinate.
+    var matrix = transform(index);
+    var rotated = matrix[0] === 0;
+    var point = Point.transform([
+        left ? left.asNumber() : 0,
+        top ? top.asNumber() : 0
+    ], matrix);
+    var box = bounds[index];
+    return {
+        page: index + 1,
+        x: (rotated ? top : left) ? fraction(point[0], box[0], box[2]) : 0,
+        y: (rotated ? left : top) ? fraction(point[1], box[1], box[3]) : 0
+    };
 }
 
 var transforms = [];
