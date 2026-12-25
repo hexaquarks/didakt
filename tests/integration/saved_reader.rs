@@ -476,6 +476,29 @@ fn saved_field_search_preserves_subject_selection_return_and_clear() {
     press(&mut workspace, KeyCode::End);
     assert_selected(&workspace, screen, "Survey C");
 
+    for paste in [false, true] {
+        press(&mut workspace, KeyCode::Char('/'));
+        press(&mut workspace, KeyCode::Up);
+        assert_selected(&workspace, screen, "Survey A");
+
+        press(&mut workspace, KeyCode::Char('z'));
+        assert!(render_at(&workspace, 120, 28).contains("0 of 4"));
+        press(&mut workspace, KeyCode::Backspace);
+        assert_selected(&workspace, screen, "Survey A");
+
+        if paste {
+            assert!(workspace.handle_paste("year:1970".into()));
+        } else {
+            for character in "year:1970".chars() {
+                press(&mut workspace, KeyCode::Char(character));
+            }
+        }
+        assert_selected(&workspace, screen, "Survey A");
+
+        press(&mut workspace, KeyCode::Esc);
+        assert_selected(&workspace, screen, "Survey C");
+    }
+
     press(&mut workspace, KeyCode::Char('/'));
     for character in "title:survey year:1970".chars() {
         press(&mut workspace, KeyCode::Char(character));
