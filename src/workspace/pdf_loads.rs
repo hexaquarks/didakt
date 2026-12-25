@@ -59,11 +59,6 @@ impl PdfLoads {
     }
 
     pub(super) fn request(&mut self, paper: &Paper, mode: LoadMode) {
-        self.queued = None;
-        if self.active.iter().any(|job| job.request.id == paper.id) {
-            return;
-        }
-
         self.queued = Some(LoadRequest {
             id: paper.id.clone(),
             url: paper.pdf_url.clone(),
@@ -90,7 +85,13 @@ impl PdfLoads {
                 )),
             };
 
-            if selected == Some(&job.request.id) {
+            // A newer open of the same edition must read the current file. The old
+            // worker may already have queued dimensions for a replaced PDF.
+            let superseded = self
+                .queued
+                .as_ref()
+                .is_some_and(|next| next.id == job.request.id);
+            if selected == Some(&job.request.id) && !superseded {
                 match outcome {
                     Ok(Some(document)) => selected_result = Some(Ok(document)),
                     Ok(None) => {
@@ -122,6 +123,11 @@ impl PdfLoads {
         let Some(request) = &self.queued else {
             return;
         };
+        // Let any in-flight download finish before checking the cache again.
+        if self.active.iter().any(|job| job.request.id == request.id) {
+            return;
+        }
+
         let download_jobs = self
             .active
             .iter()

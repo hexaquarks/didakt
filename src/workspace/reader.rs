@@ -184,7 +184,8 @@ impl Reader {
                     page: resume.page.clamp(1, document.page_count()),
                     ..resume
                 };
-                self.last_presented_request = self.position;
+                // A shorter replacement needs a position write once the clamped page is visible.
+                self.last_presented_request = resume;
 
                 LoadState::Ready(document)
             }

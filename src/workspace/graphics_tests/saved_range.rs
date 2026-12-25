@@ -1,7 +1,6 @@
 use super::*;
 
-#[test]
-fn saved_range_ignores_a_completed_load_from_before_reopen() {
+fn pending_open() -> (tempfile::TempDir, Workspace, Paper, std::path::PathBuf) {
     let profile = tempfile::tempdir().unwrap();
     let cache = crate::pdf::PdfCache::new(profile.path().to_owned());
     let paper = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
@@ -12,30 +11,80 @@ fn saved_range_ignores_a_completed_load_from_before_reopen() {
         pdf_loads: Some(crate::workspace::PdfLoads::new(cache)),
         ..Workspace::default()
     };
+    *workspace.graphics.get_mut() = PageGraphics::for_test();
     workspace.open(paper.clone());
 
     // Extraction starts after the open result is queued. Leave that result unpolled.
     let deadline = Instant::now() + WAIT_FOR_WORKER;
     while !path.with_extension("text.json").exists() {
-        assert!(Instant::now() < deadline, "First PDF did not finish opening");
+        assert!(
+            Instant::now() < deadline,
+            "First PDF did not finish opening"
+        );
         thread::sleep(WORKER_POLL_INTERVAL);
     }
 
     workspace.return_from_paper();
+    (profile, workspace, paper, path)
+}
+
+fn wait_for_open(workspace: &mut Workspace) {
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while workspace.reader.as_ref().unwrap().is_loading() {
+        workspace.poll();
+        assert!(Instant::now() < deadline, "{}", render(workspace));
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+}
+
+#[test]
+fn reopening_ignores_a_completed_load_from_before_replacement() {
+    let (profile, mut workspace, paper, path) = pending_open();
     let replacement = profile.path().join("replacement.pdf");
     fs::copy("tests/fixtures/physical-pages.pdf", &replacement).unwrap();
     fs::rename(replacement, path).unwrap();
     workspace.open(paper);
 
-    let deadline = Instant::now() + WAIT_FOR_WORKER;
-    while workspace.active_document().is_none() {
-        workspace.poll();
-        assert!(Instant::now() < deadline, "{}", render(&workspace));
-        thread::sleep(WORKER_POLL_INTERVAL);
-    }
-
+    wait_for_open(&mut workspace);
     let (_, document, _) = workspace.active_document().unwrap();
     assert_eq!(document.page_count(), 3);
+
+    wait_for_pdf(&mut workspace);
+    for expected in ["2/3", "3/3"] {
+        press(&mut workspace, KeyCode::Right);
+        wait_for_frame(&mut workspace, |frame| frame.contains(expected));
+    }
+    press(&mut workspace, KeyCode::Left);
+    wait_for_frame(&mut workspace, |frame| frame.contains("2/3"));
+}
+
+#[test]
+fn reopening_an_unchanged_pending_pdf_keeps_its_range() {
+    let (_profile, mut workspace, paper, _path) = pending_open();
+    workspace.open(paper);
+    wait_for_open(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().1.page_count(), 2);
+}
+
+#[test]
+fn missing_or_invalid_replacement_does_not_resurrect_a_queued_document() {
+    for missing in [true, false] {
+        let (_profile, mut workspace, paper, path) = pending_open();
+        fs::remove_file(&path).unwrap();
+        if !missing {
+            fs::write(&path, b"invalid PDF").unwrap();
+        }
+
+        workspace.open(paper.clone());
+        wait_for_open(&mut workspace);
+        assert!(workspace.reader.as_ref().unwrap().can_retry());
+
+        workspace.return_from_paper();
+        fs::write(path, PDF).unwrap();
+        workspace.open(paper);
+        wait_for_open(&mut workspace);
+        assert_eq!(workspace.active_document().unwrap().1.page_count(), 2);
+    }
 }
 
 #[test]
@@ -57,6 +106,7 @@ fn saved_range_persists_a_presented_clamp_after_shrink() {
     *workspace.graphics.get_mut() = PageGraphics::for_test();
     workspace.open(paper.clone());
     assert!(wait_for_pdf(&mut workspace).contains("2/2"));
+    assert_eq!(workspace.dashboard.position(&paper.id).page, 3);
     workspace.record_pdf_presentation();
     drop(workspace);
 
