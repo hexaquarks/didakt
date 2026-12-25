@@ -1983,6 +1983,46 @@ fn pdf_search_reveals_physical_pages_and_clears_without_closing_the_reader() {
 }
 
 #[test]
+fn pdf_search_control_shortcuts_step_only_after_submission_and_share_history() {
+    let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(bytes);
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Right);
+    wait_for_pdf(&mut workspace);
+    workspace.record_pdf_presentation();
+
+    let next = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    let previous = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("body".to_owned());
+    let _ = workspace.handle_key(next);
+    assert!(workspace.reader.as_ref().unwrap().search_field.is_some());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("1 / 20"));
+    workspace.record_pdf_presentation();
+
+    press(&mut workspace, KeyCode::Tab);
+    assert!(workspace.reader.as_ref().unwrap().pages.borrow().focused);
+    let _ = workspace.handle_key(previous);
+    assert!(!workspace.reader.as_ref().unwrap().pages.borrow().focused);
+    wait_for_frame(&mut workspace, |frame| frame.contains("20 / 20"));
+    workspace.record_pdf_presentation();
+
+    let _ = workspace.handle_key(next);
+    wait_for_frame(&mut workspace, |frame| frame.contains("1 / 20"));
+    press(&mut workspace, KeyCode::Char('n'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("2 / 20"));
+    workspace.record_pdf_presentation();
+
+    press(&mut workspace, KeyCode::Char('b'));
+    wait_for_pdf(&mut workspace);
+    workspace.record_pdf_presentation();
+    assert_eq!(workspace.reader.as_ref().unwrap().position.page, 2);
+    assert!(toolbar_control(&workspace, KeyCode::Char('b')).is_none());
+}
+
+#[test]
 fn pdf_search_updates_highlights_while_typing_pasting_and_deleting_before_enter() {
     let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(bytes);
