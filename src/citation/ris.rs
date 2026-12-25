@@ -21,7 +21,11 @@ pub(crate) fn format_ris(papers: &[&Paper]) -> String {
 
         if let Some(date) = paper.published_at {
             field(&mut output, "PY", &date.year().to_string());
-            field(&mut output, "DA", &date.date().to_string().replace('-', "/"));
+            field(
+                &mut output,
+                "DA",
+                &date.date().to_string().replace('-', "/"),
+            );
         }
 
         let publication = paper.publication.as_deref();

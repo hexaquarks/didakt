@@ -525,7 +525,9 @@ fn ris_omits_placeholders_and_private_links_and_contains_multiline_fields() {
             .collect();
         assert_eq!(
             tags,
-            ["TY", "AU", "AB", "PY", "DA", "T2", "VL", "IS", "SP", "EP", "ID", "AN", "UR", "ER"]
+            [
+                "TY", "AU", "AB", "PY", "DA", "T2", "VL", "IS", "SP", "EP", "ID", "AN", "UR", "ER"
+            ]
         );
         assert!(output.starts_with("TY  - CONF\n"));
         assert!(output.contains("AB  - First ER - TY - BOOK AU - Fake\n"));

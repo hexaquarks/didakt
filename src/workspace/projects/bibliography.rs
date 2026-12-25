@@ -586,7 +586,10 @@ mod tests {
         let input = vec![second.clone(), first.clone(), second.clone()];
         let mut dialog = Bibliography::new(input, 1, "Alpine / Hydrology");
         assert_eq!(dialog.summary(), "2 papers   1 unresolved");
-        assert_eq!(dialog.format(), ExportFormat::Citation(CitationStyle::Bibtex));
+        assert_eq!(
+            dialog.format(),
+            ExportFormat::Citation(CitationStyle::Bibtex)
+        );
 
         let directory = tempfile::tempdir().unwrap();
         for (style, _) in formats() {
