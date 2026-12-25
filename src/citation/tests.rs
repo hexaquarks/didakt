@@ -1,3 +1,5 @@
+mod zotero;
+
 use super::*;
 use crate::paper::Publication;
 use time::OffsetDateTime;
@@ -89,7 +91,7 @@ fn preserve_literals_particles_unicode_and_escape_tex() {
     let bib = format_set(&[&paper], CitationStyle::Bibtex);
     assert!(bib.starts_with("@inproceedings{"));
     assert!(bib.contains(r"van der Meer, Lin and {Science \& Art Group} and {张伟}"));
-    assert!(bib.contains(r"α \textbraceleft{}x\textbraceright{}\textbackslash{}y\_\#\%\$\textasciitilde{}\textasciicircum{}"));
+    assert!(bib.contains(r"α \{x\}\textbackslash{}y\_\#\%\$\textasciitilde{}\textasciicircum{}"));
     assert!(bib.contains("booktitle = {Proceedings of TUI}"));
     assert_eq!(short_label(&paper), "van der Meer et al., 2022");
 }
@@ -326,6 +328,7 @@ fn bibtex_undated_unicode_editions_keep_their_keys_when_reordered() {
   author = {{张伟}},
   title = {{雪解け}},
   archivePrefix = {arXiv},
+  eprinttype = {arXiv},
   eprint = {ID},
   url = {https://arxiv.org/abs/ID}
 }"
