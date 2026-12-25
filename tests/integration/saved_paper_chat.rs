@@ -580,10 +580,13 @@ fn a_busy_chat_checkpoint_reports_a_retriable_error() {
     let profile = TestProfile::new();
     let paper = profile.paper(1);
     profile.save_record(&paper);
-    profile
-        .storage()
-        .checkpoint(&paper.id, &[completed_turn(QUESTION, ANSWER, 1)])
+
+    let storage = profile.storage();
+    let previous = completed_turn(QUESTION, ANSWER, 1);
+    storage
+        .checkpoint(&paper.id, std::slice::from_ref(&previous))
         .unwrap();
+
     let (mut workspace, requests) = profile.workspace();
     open(&mut workspace, &paper);
     wait_for_screen(&mut workspace, "measured signal");
@@ -591,9 +594,16 @@ fn a_busy_chat_checkpoint_reports_a_retriable_error() {
     let path = profile.transcript_path(&paper.id).with_file_name(".lock");
     let lock = fs::File::options().write(true).open(path).unwrap();
     lock.lock().unwrap();
-    ask(&mut workspace, "Does the result generalize?");
-    answer(&requests, "The sample is limited.", 1);
+
+    let question = "Does the result generalize?";
+    let response = "The sample is limited.";
+    ask(&mut workspace, question);
+    answer(&requests, response, 1);
     wait_for_screen(&mut workspace, "Could not save chat");
+
+    let unchanged = storage.load(&paper.id).unwrap();
+    assert_eq!(unchanged, std::slice::from_ref(&previous));
+
     lock.unlock().unwrap();
     drop(lock);
 
@@ -601,6 +611,9 @@ fn a_busy_chat_checkpoint_reports_a_retriable_error() {
     wait_for(&mut workspace, |_| {
         profile.storage().load(&paper.id).unwrap().len() == 2
     });
+
+    let follow_up = completed_turn(question, response, 1);
+    assert_eq!(storage.load(&paper.id).unwrap(), [previous, follow_up]);
 }
 
 #[test]
