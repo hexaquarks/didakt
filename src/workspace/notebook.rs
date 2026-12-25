@@ -927,7 +927,15 @@ impl Notebook {
         }
 
         let pending = self.editor_blocked();
-        let buttons = doc.buttons(pending);
+        let mut buttons = doc.buttons(pending);
+        if body.width < 43 && doc.typing {
+            for (_, label, action) in &mut buttons {
+                if matches!(action, Control::Insert) {
+                    *label = "Insert";
+                }
+            }
+        }
+
         let min_body = 1 + u16::from(doc.loaded && doc.feedback.is_some());
         let gap = if doc.loaded && !pending {
             control_gap(&buttons, body.width)
@@ -938,6 +946,8 @@ impl Notebook {
         let wrapped_rows = 2;
         let wrap = gap.is_none() && body.height >= min_body + wrapped_rows;
 
+        // Spend the header spacer on controls instead of hiding another line of notes.
+        let body = if wrap { below_header(area, 1) } else { body };
         let footer_rows = if wrap { wrapped_rows } else { 1 };
         let [mut body, rule, footer] = shortcut_rows(body, footer_rows, min_body);
         draw_footer_rule(frame, rule);
@@ -959,7 +969,7 @@ impl Notebook {
                     actions,
                     &mut controls,
                     selected_in_row,
-                    CONTROL_GAP,
+                    control_gap(actions, row.width).unwrap_or(COMPACT_CONTROL_GAP),
                 );
                 start += actions.len();
             }

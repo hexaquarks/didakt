@@ -249,7 +249,7 @@ fn project_notebooks_share_one_paper_note_without_sharing_synthesis() {
     assert!(short.contains("Audit only"), "{short}");
 
     let compact = screen_at(&workspace, 36, 10);
-    for action in ["Edit", "Paper notes", "Sources", "Back"] {
+    for action in ["Edit", "Paper notes", "Sources", "Export", "Back"] {
         assert!(compact.contains(action), "{compact}");
     }
 
