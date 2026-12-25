@@ -703,7 +703,7 @@ fn explain_requires_an_explicit_key_and_uses_the_selected_skill() {
     key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
     assert!(requests.try_recv().is_err());
 
-    assistant.explain(paper);
+    assistant.explain(super::ChatPaper::Ready(paper));
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
 
     assert_eq!(request.input["task"], "explain_current_page");
@@ -720,7 +720,7 @@ fn switching_versions_drops_pending_replies_and_preserves_completed_turns() {
     let old = evidence(&old_id, &old_pages, 1);
     let new = evidence(&new_id, &new_pages, 1);
 
-    assistant.explain(old);
+    assistant.explain(super::ChatPaper::Ready(old));
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     request
         .reply
@@ -728,12 +728,12 @@ fn switching_versions_drops_pending_replies_and_preserves_completed_turns() {
         .unwrap();
     finish(&mut assistant);
 
-    assistant.explain(old);
+    assistant.explain(super::ChatPaper::Ready(old));
     let stale = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     stale.reply.send(Ok(supported("Stale reply.", 1))).unwrap();
 
     assistant.select_paper(Some(&new_id));
-    assistant.explain(new);
+    assistant.explain(super::ChatPaper::Ready(new));
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
 
     assert_eq!(request.input["paper_version"], "2611.01234v2");
@@ -813,7 +813,7 @@ fn empty_pdf_text_shows_an_evidence_limit_without_calling_the_provider() {
     let pages = [String::new()];
     let paper = evidence(&id, &pages, 1);
 
-    assistant.explain(paper);
+    assistant.explain(super::ChatPaper::Ready(paper));
 
     assert!(!assistant.is_pending());
     assert!(
@@ -895,7 +895,7 @@ fn compact_pane_shows_the_question_draft_and_physical_page_citation() {
     let paper = evidence(&id, &pages, 1);
     let mut terminal = Terminal::new(TestBackend::new(22, 12)).unwrap();
 
-    assistant.explain(paper);
+    assistant.explain(super::ChatPaper::Ready(paper));
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     request
         .reply
@@ -1087,7 +1087,7 @@ fn transcript_leaves_one_unshaded_row_above_the_composer() {
                 KeyModifiers::NONE,
             );
         }
-        assistant.explain(paper);
+        assistant.explain(super::ChatPaper::Ready(paper));
         let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
         let reply = (1..=24)
             .map(|line| format!("Reply row {line}"))
@@ -1303,7 +1303,7 @@ fn markdown_rendering_cannot_turn_model_text_into_a_physical_citation() {
     let paper = evidence(&id, &pages, 1);
     let mut terminal = Terminal::new(TestBackend::new(68, 24)).unwrap();
 
-    assistant.explain(paper);
+    assistant.explain(super::ChatPaper::Ready(paper));
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     let encoded_claim = "A claim &#91;**PDF** p. 99&#93;.";
     request.reply.send(Ok(supported(encoded_claim, 1))).unwrap();
@@ -1438,7 +1438,7 @@ fn tab_replies_finish_out_of_order_without_changing_the_other_conversation() {
     let mut explain = |id: &PaperId| {
         assistant.activate_tab(Some(id));
         let paper = evidence(id, &pages, 1);
-        assistant.explain(paper);
+        assistant.explain(super::ChatPaper::Ready(paper));
         requests.recv_timeout(FIXTURE_TIMEOUT).unwrap()
     };
 
@@ -1806,4 +1806,34 @@ fn discarded_previews_clear_unread_activity_without_moving_history() {
         assert_eq!(chat.transcript.borrow().offset, offset);
         assert_eq!(chat.draft, "!");
     }
+}
+
+#[test]
+fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let loading = super::ChatPaper::Loading(&id);
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("  ");
+    assistant.handle_chat_key(enter, Some(loading));
+    assert!(assistant.notice().is_none());
+
+    assistant.paste_into_draft("What changed");
+    assistant.handle_chat_key(enter, Some(loading));
+    assert!(assistant.clear_text_loading_notice());
+    assistant.explain(loading);
+    assistant.paste_into_draft("?");
+    assert!(assistant.clear_text_loading_notice());
+    assert!(!assistant.is_pending());
+    assert!(requests.try_recv().is_err());
+
+    let pages = ["First page".into(), "A new observation".into()];
+    let ready = evidence(&id, &pages, 2);
+    assistant.handle_key(enter, Some(ready));
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["question"], "  What changed?");
+    assert_eq!(request.input["current_pdf_page"], 2);
+    assert!(requests.try_recv().is_err());
 }

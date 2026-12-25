@@ -201,6 +201,11 @@ impl PdfDocument {
             .get_or_init(|| self.load_evidence().unwrap_or_default())
     }
 
+    /// Never start extraction or wait for the reader worker on the input thread.
+    pub fn ready_pages(&self) -> Option<&[String]> {
+        self.evidence.get().map(Vec::as_slice)
+    }
+
     fn load_evidence(&self) -> io::Result<Vec<String>> {
         let pdf_digest = pdf_digest(&self.path)?;
         if let Some(text) = ExtractedText::read(&self.path)

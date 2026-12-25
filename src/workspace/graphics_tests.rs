@@ -2503,4 +2503,80 @@ fn passage_notes_vim_undo_keeps_the_previous_insert_group_intact() {
     assert_eq!(edit(redo), "abc\n\nFirst\nline\n\n");
 }
 
+#[test]
+fn chat_stays_editable_while_each_tab_loads_pdf_text() {
+    use crate::pdf::{PdfCache, PdfDocument};
+
+    let profile = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(profile.path().to_owned());
+    let mut workspace = Workspace::default();
+
+    // Deliver the same document as the reader worker, but hold back its text until pages() below.
+    let open_without_text = |workspace: &mut Workspace, id: &PaperId| -> PdfDocument {
+        let path = profile.path().join(format!("{id}.pdf"));
+        fs::write(
+            path,
+            include_bytes!("../../tests/fixtures/physical-pages.pdf"),
+        )
+        .unwrap();
+        let document = cache.open_cached(id, false).unwrap().unwrap();
+
+        workspace.open(test_paper(id.clone()));
+        let reader = workspace.reader.as_mut().unwrap();
+        reader.finish_open(Ok(document.clone()), ReadingPosition::default());
+        workspace.poll_assistant();
+        press(workspace, KeyCode::Tab);
+        document
+    };
+
+    let first_id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    let first = open_without_text(&mut workspace, &first_id);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(first.ready_pages().is_none());
+    assert!(!render(&workspace).contains("PDF text"));
+
+    for character in "Why".chars() {
+        press(&mut workspace, KeyCode::Char(character));
+    }
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Char('?'));
+    assert!(first.ready_pages().is_none());
+    assert!(!workspace.assistant_reply_pending());
+
+    for width in [60, WIDTH] {
+        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("PDF text is loading"), "{screen}");
+        assert!(screen.contains("Why?"), "{screen}");
+    }
+
+    let second_id = PaperId::new("2501.05678", NonZeroU32::MIN);
+    let second = open_without_text(&mut workspace, &second_id);
+    assert!(!render(&workspace).contains("Why?"));
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('e'));
+    press(&mut workspace, KeyCode::Char('B'));
+    assert!(second.ready_pages().is_none());
+
+    assert!(!first.pages().is_empty());
+    workspace.poll_assistant();
+    assert!(render(&workspace).contains("PDF text is loading"));
+    assert!(!workspace.assistant_reply_pending());
+
+    assert!(!second.pages().is_empty());
+    assert!(workspace.poll_assistant());
+    assert!(!render(&workspace).contains("PDF text is loading"));
+    assert!(!workspace.assistant_reply_pending());
+
+    workspace.open(test_paper(first_id));
+    workspace.poll_assistant();
+    press(&mut workspace, KeyCode::Tab);
+    let restored = render(&workspace);
+    assert!(restored.contains("Why?"), "{restored}");
+    assert!(!restored.contains("PDF text is loading"));
+    assert!(!workspace.assistant_reply_pending());
+}
+
 mod history;

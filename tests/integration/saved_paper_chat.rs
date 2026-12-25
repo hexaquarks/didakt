@@ -888,7 +888,9 @@ fn open(workspace: &mut Workspace, paper: &Paper) {
     wait_for(workspace, |workspace| {
         workspace
             .active_document()
-            .is_some_and(|(active, _, _)| active.id == paper.id)
+            .is_some_and(|(active, document, _)| {
+                active.id == paper.id && document.ready_pages().is_some()
+            })
     });
 }
 
