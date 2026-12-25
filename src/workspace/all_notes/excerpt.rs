@@ -128,10 +128,13 @@ fn passage(text: &str, range: Range<usize>, width: usize) -> Line<'static> {
             ""
         };
         let context = trailing_excerpt(before, left.saturating_sub(1 + gap.len()));
-        if context.is_empty() {
-            "…".to_owned()
+
+        // A zero-cell suffix can survive even when the gap no longer fits.
+        let candidate = format!("…{context}{gap}");
+        if !context.is_empty() && Span::raw(&candidate).width() <= left {
+            candidate
         } else {
-            format!("…{context}{gap}")
+            "…".to_owned()
         }
     };
 
@@ -145,7 +148,49 @@ fn passage(text: &str, range: Range<usize>, width: usize) -> Line<'static> {
 
 #[cfg(test)]
 mod tests {
+    use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
+
     use super::*;
+
+    #[test]
+    fn all_notes_keeps_the_full_hit_after_a_one_cell_prefix() {
+        let hit = "İ12345678901234567890";
+        let query = hit.to_lowercase();
+        let area = Rect::new(0, 0, 22, 1);
+        let width = usize::from(area.width);
+
+        for separator in ["", "\u{200b}"] {
+            let text = format!("abc{separator} {hit}");
+            let range = match_range(&text, &query).unwrap();
+            let link = format!("[abc{separator} **{hit}**](didakt://arxiv/astro-ph%2F0601001/v2)");
+            let plain = passage(&text, range, width);
+            let formatted = matching_source_label(&link, &query, width).unwrap();
+
+            for line in [plain, formatted] {
+                assert_eq!(line.width(), width);
+                let mut buffer = Buffer::empty(area);
+                line.render(area, &mut buffer);
+
+                let highlighted: String = buffer
+                    .content()
+                    .iter()
+                    .filter(|cell| cell.fg == theme::ATTENTION)
+                    .filter(|cell| cell.modifier.contains(Modifier::BOLD))
+                    .map(|cell| cell.symbol())
+                    .collect();
+                assert_eq!(buffer[(0, 0)].symbol(), "…");
+                assert_eq!(highlighted, hit);
+            }
+        }
+    }
+
+    #[test]
+    fn all_notes_reserves_right_context_after_a_zero_width_space() {
+        let text = "abc\u{200b} hitxyz";
+        let range = match_range(text, "hit").unwrap();
+        assert_eq!(passage(text, range.clone(), 4).to_string(), "hit…");
+        assert_eq!(passage(text, range, 5).to_string(), "…hit…");
+    }
 
     #[test]
     fn all_notes_keeps_original_graphemes_within_the_excerpt_width() {
