@@ -11,7 +11,7 @@ use super::{CitationAvailability, CitationRow, Panel, Provider, Results, State, 
 use crate::{
     scrollbar::ListRows,
     theme,
-    workspace::text::{search_paste, truncate},
+    workspace::text::{search_paste, truncate, wrapped_excerpt},
 };
 
 pub(super) struct Hit {
@@ -184,44 +184,72 @@ impl Results {
         }
     }
 
+    fn layout(&self, area: Rect) -> (ListRows, Vec<Vec<String>>) {
+        let width = usize::from(area.width.saturating_sub(2));
+        let options =
+            textwrap::Options::new(width).wrap_algorithm(textwrap::WrapAlgorithm::FirstFit);
+        let height = usize::from(area.height);
+        let titles: Vec<_> = self
+            .filtered
+            .iter()
+            .map(|&index| {
+                let title = search_paste(&self.rows[index].paper.title);
+                wrapped_excerpt(&title, options.clone(), height.min(2))
+            })
+            .collect();
+
+        let heights = titles
+            .iter()
+            .map(|lines| (lines.len().max(1) + 1).min(height));
+        let tail = self.tail_action().map(|_| 1);
+        let geometry = ListRows::new(heights.chain(tail), area.height);
+        (geometry, titles)
+    }
+
     fn draw_rows(&self, frame: &mut Frame, area: Rect, focused: bool, hits: &mut Vec<Hit>) {
-        let height = if area.height < 2 { 1 } else { 2 };
-        let heights = (0..self.count()).map(|i| if i == self.filtered.len() { 1 } else { height });
-        let geometry = ListRows::new(heights, area.height);
+        let (mut geometry, mut titles) = self.layout(area);
         let mut body = geometry.body(area);
+        if body.width != area.width {
+            // The scrollbar can push an exact-fit title onto a second line.
+            (geometry, titles) = self.layout(body);
+        }
+
         let mut scroll = self.scroll.borrow_mut();
         let visible = scroll.visible(&geometry, Some(self.selected));
         let start = visible.start;
 
         for index in visible {
             let selected = self.selected == index;
-            let mut bounds = take_line(&mut body);
-            let width = usize::from(bounds.width.saturating_sub(2));
-            let label = if let Some(row) = self.filtered.get(index).map(|index| &self.rows[*index])
-            {
-                if height == 2 {
-                    draw_metadata(frame, take_line(&mut body), row, selected);
-                    bounds.height += 1;
+            let mut bounds = body;
+            if let Some(&row) = self.filtered.get(index) {
+                draw_title(frame, &mut body, &titles[index], selected, focused);
+                if body.height > 0 {
+                    draw_metadata(frame, take_line(&mut body), &self.rows[row], selected);
                 }
-                truncate(&search_paste(&row.paper.title), width)
-            } else {
-                self.tail_action().unwrap_or_default().to_owned()
-            };
+            } else if let Some(action) = self.tail_action() {
+                let line = theme::choice_line(Line::from(action), selected, focused);
+                frame.render_widget(line, take_line(&mut body));
+            }
 
-            let line = theme::choice_line(Line::from(label), selected, focused);
-            frame.render_widget(
-                line,
-                Rect {
-                    height: 1,
-                    ..bounds
-                },
-            );
+            bounds.height = body.y - bounds.y;
             hits.push(Hit {
                 area: bounds,
                 target: Target::Row(index),
             });
         }
         scroll.draw(frame, area, geometry, start, focused);
+    }
+}
+
+fn draw_title(frame: &mut Frame, body: &mut Rect, lines: &[String], selected: bool, focused: bool) {
+    let label = lines.first().map_or("", String::as_str);
+    let first = theme::choice_line(Line::from(label), selected, focused);
+    let style = first.style;
+    frame.render_widget(first, take_line(body));
+
+    if let Some(rest) = lines.get(1) {
+        let line = Line::styled(format!("  {rest}"), style);
+        frame.render_widget(line, take_line(body));
     }
 }
 

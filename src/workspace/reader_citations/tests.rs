@@ -260,6 +260,73 @@ fn settings_are_initial_only_and_disabled_indexes_never_launch() {
     assert!(!workspace.citations.incoming);
 }
 
+fn render_panel(panel: &Panel, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| panel.draw(frame, frame.area(), true))
+        .unwrap();
+    terminal.backend().to_string()
+}
+
+#[test]
+fn citation_titles_wrap_before_truncation_and_share_one_click_target() {
+    use ratatui::layout::Position;
+
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    let title = "A field atlas of wetland soils across alpine valleys";
+    workspace.citations.references.rows[0].paper.title = title.into();
+
+    let wide = render_panel(&workspace.citations, 80, 9);
+    assert!(wide.contains(title), "{wide}");
+
+    let compact = render_panel(&workspace.citations, 32, 9);
+    let lines: Vec<_> = compact.lines().collect();
+    assert!(
+        lines[3].contains("A field atlas of wetland soils"),
+        "{compact}"
+    );
+    assert!(lines[4].contains("  across alpine valleys"), "{compact}");
+    assert!(lines[5].contains("External"), "{compact}");
+    assert!(lines[6].contains("Snowmelt timing"), "{compact}");
+    assert!(lines[7].contains("Readable"), "{compact}");
+    assert!(lines[8].contains("Load more"), "{compact}");
+
+    workspace.click_reader_citation(Position::new(3, 4));
+    assert_eq!(workspace.citations.selected().unwrap().title, title);
+
+    workspace.citations.references.rows[0]
+        .paper
+        .title
+        .push_str(" during the spring thaw");
+    let clipped = render_panel(&workspace.citations, 32, 9);
+    let lines: Vec<_> = clipped.lines().collect();
+    assert!(!lines[3].contains('…'), "{clipped}");
+    assert!(lines[4].contains('…'), "{clipped}");
+    assert!(lines[5].contains("External"), "{clipped}");
+    assert!(lines[8].contains("Load more"), "{clipped}");
+}
+
+#[test]
+fn scrollbar_reflows_exact_fit_titles_and_keeps_load_more_reachable() {
+    let mut panel = Panel::default();
+    panel.references.append(page(), false);
+
+    let wide = render_panel(&panel, 32, 8);
+    assert!(wide.contains("A field atlas of wetland soils"), "{wide}");
+    assert!(wide.contains("Load more"), "{wide}");
+
+    let narrow = render_panel(&panel, 32, 7);
+    assert!(narrow.lines().nth(4).unwrap().contains("soils"), "{narrow}");
+    assert!(!narrow.contains("Load more"), "{narrow}");
+
+    panel.references.selected = 2;
+    let tail = render_panel(&panel, 32, 7);
+    assert!(tail.contains("Snowmelt timing"), "{tail}");
+    assert!(tail.contains("Load more"), "{tail}");
+}
+
 #[test]
 fn mouse_filter_direction_and_scroll_survive_switching_tabs() {
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
