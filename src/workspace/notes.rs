@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
@@ -109,6 +110,24 @@ struct Draft {
     editor: io::Result<PaperEditor>,
     save: SaveState,
     nonempty_write: bool,
+}
+
+// Several source visits can return to the same note in any order. They share
+// one parking place for the draft, even if the most recent tab is closed.
+#[derive(Clone, Default)]
+pub(super) struct SuspendedDraft(Rc<RefCell<Option<Draft>>>);
+
+impl SuspendedDraft {
+    pub(super) fn matches(&self, id: &PaperId) -> bool {
+        self.0
+            .borrow()
+            .as_ref()
+            .is_some_and(|draft| &draft.paper.id == id)
+    }
+
+    pub(super) fn swap(&self, editor: &mut Notes) {
+        std::mem::swap(&mut *self.0.borrow_mut(), &mut editor.draft);
+    }
 }
 
 struct PaperEditor {

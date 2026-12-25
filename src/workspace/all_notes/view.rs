@@ -98,9 +98,7 @@ impl Workspace {
         notes.header_hits.borrow_mut().clear();
         notes.preview_area.set(Rect::ZERO);
 
-        let standalone_edit =
-            matches!(&notes.mode, Mode::Edit { origin, .. } if *origin != Destination::AllNotes);
-        if standalone_edit {
+        if notes.editing() && !notes.mode.editing_from_list() {
             notes.scroll.borrow_mut().clear_geometry();
             notes.draw_preview(frame, area, PreviewLayout::Standalone, focused, self);
             return;
@@ -438,10 +436,10 @@ impl AllNotes {
         self.preview_area.set(area);
         let mut preview = self.preview.borrow_mut();
 
-        if let Mode::Edit { title, origin, .. } = &self.mode {
+        if let Mode::Edit { title, .. } = &self.mode {
             preview.hide();
             let body = layout.body(frame, area, title, focused);
-            let from_list = *origin == Destination::AllNotes && self.behind.is_none();
+            let from_list = self.mode.editing_from_list() && self.behind.is_none();
             self.editor.draw(
                 frame,
                 body,

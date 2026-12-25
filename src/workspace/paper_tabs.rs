@@ -18,6 +18,7 @@ use crate::pdf::PdfDocument;
 use crate::theme;
 
 use super::navigation::PaneOrigin;
+use super::notes::SuspendedDraft;
 use super::{Destination, Focus, LoadMode, Notes, ReaderOrigin, Workspace, reader::Reader};
 
 #[derive(Default)]
@@ -25,7 +26,7 @@ pub(super) struct Tabs {
     order: Vec<Tab>,
     parked: HashMap<PaperId, Parked>,
     // The active reader may be editing a draft suspended in another tab.
-    draft_owner: Option<PaperId>,
+    draft_owner: Option<SuspendedDraft>,
     menu: Option<Menu>,
     former_menu_bounds: Cell<Option<Rect>>,
     press: Cell<Option<TabPress>>,
@@ -61,18 +62,22 @@ pub(super) struct Parked {
 }
 
 impl Parked {
-    // A repeated visit to an edition can put the All Notes return address
-    // underneath another page of that same edition.
-    fn suspended_editor(&mut self) -> Option<&mut Notes> {
-        let ReaderOrigin::Note(origin) = self.origin.as_mut()? else {
-            return None;
+    // A second visit to this edition can hide a different note deeper in the stack.
+    fn suspended_draft(&self, id: &PaperId) -> Option<&SuspendedDraft> {
+        let original = match self.origin.as_ref()? {
+            ReaderOrigin::Note(origin) => {
+                if let Some(note) = &origin.detached
+                    && let Some(draft) = note.draft_for(id)
+                {
+                    return Some(draft);
+                }
+                &origin.original
+            }
+            ReaderOrigin::ProjectNotebook(origin) => &origin.original,
+            _ => return None,
         };
 
-        if let Some(note) = &mut origin.detached {
-            return Some(&mut note.editor);
-        }
-
-        origin.original.as_mut()?.suspended_editor()
+        original.as_ref()?.suspended_draft(id)
     }
 }
 
@@ -81,41 +86,25 @@ impl Tabs {
         self.draft_owner = self.borrow_suspended_note(id, notes);
     }
 
-    // Detached editors can themselves be suspended by another source visit.
-    // Each borrower keeps its own return address until the edit finishes.
     pub(super) fn borrow_suspended_note(
-        &mut self,
+        &self,
         id: &PaperId,
         notes: &mut Notes,
-    ) -> Option<PaperId> {
-        for (owner, tab) in &mut self.parked {
-            if let Some(editor) = tab.suspended_editor()
-                && editor.link_paper().is_some_and(|paper| &paper.id == id)
-            {
-                editor.swap_draft(notes);
-                return Some(owner.clone());
-            }
-        }
-        None
+    ) -> Option<SuspendedDraft> {
+        let draft = self
+            .parked
+            .values()
+            .find_map(|tab| tab.suspended_draft(id))?;
+        draft.swap(notes);
+        Some(draft.clone())
     }
 
     pub(super) fn return_note(&mut self, notes: &mut Notes) -> bool {
-        let Some(owner) = self.draft_owner.take() else {
-            return false;
-        };
-        self.restore_suspended_note(&owner, notes)
-    }
-
-    pub(super) fn restore_suspended_note(&mut self, owner: &PaperId, notes: &mut Notes) -> bool {
-        let Some(editor) = self
-            .parked
-            .get_mut(owner)
-            .and_then(Parked::suspended_editor)
-        else {
+        let Some(draft) = self.draft_owner.take() else {
             return false;
         };
 
-        editor.swap_draft(notes);
+        draft.swap(notes);
         true
     }
 
