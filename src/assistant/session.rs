@@ -148,6 +148,12 @@ impl Assistant {
             return;
         }
 
+        if let Some(chat) = self.conversation_mut()
+            && matches!(chat.notice, Some(Notice::TextReady))
+        {
+            chat.notice = None;
+        }
+
         self.clear_usage();
         self.active_paper = paper.cloned();
         self.selection.take();
@@ -705,6 +711,10 @@ impl Assistant {
             return;
         }
         if let Some(conversation) = self.conversation_mut() {
+            if matches!(conversation.notice, Some(Notice::TextReady)) {
+                conversation.notice = None;
+            }
+
             conversation.preferred_column = None;
             conversation.draft_scroll.get_mut().reveal_selection();
             edit(conversation);
@@ -756,17 +766,22 @@ impl Assistant {
         }
     }
 
-    pub(crate) fn clear_text_loading_notice(&mut self) -> bool {
+    pub(crate) fn finish_text_loading(&mut self, pages: &[String]) -> bool {
         let Some(chat) = self.conversation_mut() else {
             return false;
         };
 
-        if matches!(chat.notice, Some(Notice::LoadingText)) {
-            chat.notice = None;
-            return true;
+        if !matches!(chat.notice, Some(Notice::LoadingText)) {
+            return false;
         }
 
-        false
+        // The first poll can precede the first draw after a declined request.
+        chat.notice = Some(if pages.iter().any(|page| !page.trim().is_empty()) {
+            Notice::TextReady
+        } else {
+            Notice::NoEvidence
+        });
+        true
     }
 
     pub(crate) fn explain(&mut self, paper: ChatPaper<'_>) {
@@ -1024,6 +1039,7 @@ pub(super) enum Notice {
     Cancelled,
     Failed(AssistantError),
     LoadingText,
+    TextReady,
     NoEvidence,
 }
 
@@ -1033,6 +1049,7 @@ impl fmt::Display for Notice {
             Self::Cancelled => formatter.write_str("Request cancelled."),
             Self::Failed(error) => error.fmt(formatter),
             Self::LoadingText => formatter.write_str("PDF text is loading. Try again shortly."),
+            Self::TextReady => formatter.write_str("PDF text ready. Try again."),
             Self::NoEvidence => {
                 formatter.write_str("Evidence limit. This PDF has no extractable text.")
             }

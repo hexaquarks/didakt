@@ -682,8 +682,9 @@ impl Workspace {
         self.assistant
             .activate_tab(active.map(|(paper, _, _)| &paper.id));
 
-        let text_ready = active.is_some_and(|(_, document, _)| document.ready_pages().is_some());
-        let notice_cleared = text_ready && self.assistant.clear_text_loading_notice();
+        let notice_changed = active
+            .and_then(|(_, document, _)| document.ready_pages())
+            .is_some_and(|pages| self.assistant.finish_text_loading(pages));
 
         let mut finalized_papers = Vec::new();
         let changed = self.assistant.poll_with_reply_updates(|update| {
@@ -696,7 +697,7 @@ impl Workspace {
             self.checkpoint_chat(&id);
         }
 
-        changed || notice_cleared
+        changed || notice_changed
     }
 
     fn load_reader_chat(&mut self, refresh: bool) {

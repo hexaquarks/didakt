@@ -1822,14 +1822,20 @@ fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
 
     assistant.paste_into_draft("What changed");
     assistant.handle_chat_key(enter, Some(loading));
-    assert!(assistant.clear_text_loading_notice());
+    assert!(assistant.finish_text_loading(&["  ".into()]));
+    assert!(matches!(
+        assistant.notice(),
+        Some(super::Notice::NoEvidence)
+    ));
+
     assistant.explain(loading);
     assistant.paste_into_draft("?");
-    assert!(assistant.clear_text_loading_notice());
+    let pages = ["First page".into(), "A new observation".into()];
+    assert!(assistant.finish_text_loading(&pages));
+    assert!(!assistant.finish_text_loading(&pages));
     assert!(!assistant.is_pending());
     assert!(requests.try_recv().is_err());
 
-    let pages = ["First page".into(), "A new observation".into()];
     let ready = evidence(&id, &pages, 2);
     assistant.explain(super::ChatPaper::Ready(ready));
     let explanation = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();

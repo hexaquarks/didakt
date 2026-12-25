@@ -2543,14 +2543,17 @@ fn chat_stays_editable_while_each_tab_loads_pdf_text() {
     assert!(first.ready_pages().is_none());
     assert!(!workspace.assistant_reply_pending());
 
-    for width in [60, WIDTH] {
-        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
-        terminal.draw(|frame| workspace.draw(frame)).unwrap();
-        let screen = terminal.backend().to_string();
-        println!("{screen}");
-        assert!(screen.contains("PDF text is loading"), "{screen}");
-        assert!(screen.contains("Why?"), "{screen}");
-    }
+    let check_chat = |workspace: &Workspace, notice: &str, draft: &str| {
+        for width in [60, WIDTH] {
+            let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
+            let screen = terminal.backend().to_string();
+            println!("{screen}");
+            assert!(screen.contains(notice), "{screen}");
+            assert!(screen.contains(draft), "{screen}");
+        }
+    };
+    check_chat(&workspace, "PDF text is loading", "Why?");
 
     let second_id = PaperId::new("2501.05678", NonZeroU32::MIN);
     let second = open_without_text(&mut workspace, &second_id);
@@ -2569,9 +2572,14 @@ fn chat_stays_editable_while_each_tab_loads_pdf_text() {
     assert!(render(&workspace).contains("PDF text is loading"));
     assert!(!workspace.assistant_reply_pending());
 
+    // Text can arrive between the request and the very first redraw.
+    press(&mut workspace, KeyCode::Enter);
     assert!(!second.pages().is_empty());
     assert!(workspace.poll_assistant());
-    assert!(!render(&workspace).contains("PDF text is loading"));
+    check_chat(&workspace, "PDF text ready. Try again.", "Second draft");
+
+    press(&mut workspace, KeyCode::Char('!'));
+    assert!(!render(&workspace).contains("PDF text ready"));
     assert!(!workspace.assistant_reply_pending());
 
     workspace.open(test_paper(first_id));
@@ -2579,7 +2587,10 @@ fn chat_stays_editable_while_each_tab_loads_pdf_text() {
     press(&mut workspace, KeyCode::Tab);
     let restored = render(&workspace);
     assert!(restored.contains("Why?"), "{restored}");
-    assert!(!restored.contains("PDF text is loading"));
+    assert!(
+        restored.contains("PDF text ready. Try again."),
+        "{restored}"
+    );
     assert!(!workspace.assistant_reply_pending());
 }
 
