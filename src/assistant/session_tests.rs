@@ -1825,7 +1825,7 @@ fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
     assert!(assistant.finish_text_loading(&["  ".into()]));
     assert!(matches!(
         assistant.notice(),
-        Some(super::Notice::NoEvidence)
+        Some(super::session::Notice::NoEvidence)
     ));
 
     assistant.explain(loading);
