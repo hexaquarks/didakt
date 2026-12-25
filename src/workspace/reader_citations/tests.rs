@@ -708,7 +708,14 @@ fn open_outer_note(workspace: &mut Workspace) -> usize {
     offset
 }
 
-fn nested_note(repeat: bool) -> (tempfile::TempDir, Workspace, usize) {
+#[derive(Clone, Copy)]
+enum InnerNote {
+    DifferentPaper,
+    SameRecord,
+    ReadableEdition,
+}
+
+fn nested_note(target: InnerNote) -> (tempfile::TempDir, Workspace, usize) {
     let (profile, mut workspace) = fixture();
     let offset = open_outer_note(&mut workspace);
 
@@ -726,20 +733,28 @@ fn nested_note(repeat: bool) -> (tempfile::TempDir, Workspace, usize) {
     assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
 
     seed(&mut workspace);
-    if !repeat {
-        workspace.citations.references.rows[0].paper = paper("W44", "Stream flow", false);
+    let row = &mut workspace.citations.references.rows[0];
+    match target {
+        InnerNote::DifferentPaper => row.paper = paper("W44", "Stream flow", false),
+        InnerNote::SameRecord => {}
+        InnerNote::ReadableEdition => {
+            row.paper = paper("W22", "Wetland soils PDF", true);
+            row.availability = CitationAvailability::Readable;
+        }
     }
+
     press(&mut workspace, KeyCode::Char(' '));
     press(&mut workspace, KeyCode::Home);
-    if repeat {
-        press(&mut workspace, KeyCode::Char('n'));
-    } else {
+    if matches!(target, InnerNote::DifferentPaper) {
         press(&mut workspace, KeyCode::Char('a'));
         for _ in ["Bookmark", "Paper details", "Open externally"] {
             press(&mut workspace, KeyCode::Down);
         }
         press(&mut workspace, KeyCode::Enter);
+    } else {
+        press(&mut workspace, KeyCode::Char('n'));
     }
+
     assert!(workspace.all_notes.editing());
     assert!(workspace.handle_paste("X".into()));
     (profile, workspace, offset)
@@ -758,7 +773,7 @@ fn return_to_outer_note(workspace: &mut Workspace) {
 
 #[test]
 fn nested_note_returns_to_the_first_reader() {
-    let (profile, mut workspace, offset) = nested_note(false);
+    let (profile, mut workspace, offset) = nested_note(InnerNote::DifferentPaper);
     return_to_outer_note(&mut workspace);
     let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
     let inner = PaperId::record("W44").unwrap();
@@ -781,7 +796,7 @@ fn nested_note_returns_to_the_first_reader() {
 
 #[test]
 fn nested_note_reuses_the_suspended_caret_and_edits() {
-    let (profile, mut workspace, _) = nested_note(true);
+    let (profile, mut workspace, _) = nested_note(InnerNote::SameRecord);
     return_to_outer_note(&mut workspace);
     assert!(render(&workspace, 120, 28).contains("tXail"));
     let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
@@ -804,7 +819,7 @@ fn nested_note_reuses_the_suspended_caret_and_edits() {
 
 #[test]
 fn nested_note_save_failures_preserve_both_return_paths() {
-    let (profile, mut workspace, _) = nested_note(true);
+    let (profile, mut workspace, _) = nested_note(InnerNote::SameRecord);
     let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
     let path = store.path(&PaperId::record("W22").unwrap()).unwrap();
     let fail_save = |workspace: &mut Workspace| {
@@ -828,7 +843,7 @@ fn nested_note_save_failures_preserve_both_return_paths() {
 
 #[test]
 fn nested_note_does_not_reopen_a_closed_origin() {
-    let (_profile, mut workspace, _) = nested_note(true);
+    let (_profile, mut workspace, _) = nested_note(InnerNote::SameRecord);
     press(&mut workspace, KeyCode::Esc);
     prefix(&mut workspace, '[');
     assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
@@ -842,4 +857,18 @@ fn nested_note_does_not_reopen_a_closed_origin() {
     assert!(workspace.reader.is_none());
     assert!(!workspace.all_notes.editing());
     assert!(!workspace.activate_edition(&paper("W11", "", true).id));
+}
+
+#[test]
+fn nested_note_keeps_a_readable_edition_separate_from_its_metadata_record() {
+    let (profile, mut workspace, _) = nested_note(InnerNote::ReadableEdition);
+    return_to_outer_note(&mut workspace);
+    assert!(workspace.handle_paste("Y".into()));
+    press(&mut workspace, KeyCode::Esc);
+
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let edition = paper("W22", "", true).id;
+    let record = PaperId::record("W22").unwrap();
+    assert_eq!(store.read(&edition).unwrap().as_deref(), Some("X"));
+    assert!(store.read(&record).unwrap().unwrap().starts_with("tYail"));
 }
