@@ -250,8 +250,11 @@ impl Dashboard {
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
                 if key.modifiers == KeyModifiers::NONE =>
             {
+                let before = self.browser.selection_index();
                 self.browser.handle_key(key.code);
-                self.remember_search_selection();
+                if self.browser.selection_index() != before {
+                    self.remember_search_selection();
+                }
             }
             _ => {
                 if search.edit(key) {
@@ -373,12 +376,13 @@ impl Dashboard {
                 }
             }
             Some(Field::Search(_)) | None => {
-                self.browser.select_at(point);
-                self.remember_search_selection();
-                if self.browser.notes_at(point) {
+                let hit = self.browser.select_hit(point)?;
+                if hit.notes.is_some_and(|area| area.contains(point)) {
                     self.field = None;
                     return Some(Action::OpenNotes);
                 }
+
+                self.remember_search_selection();
             }
         }
 
@@ -396,8 +400,9 @@ impl Dashboard {
         match &mut self.field {
             Some(Field::Subject(picker)) => picker.scroll_mouse(mouse),
             Some(Field::Search(_)) | None => {
+                let before = self.browser.selection_index();
                 let handled = self.browser.scroll_mouse(mouse);
-                if handled {
+                if self.browser.selection_index() != before {
                     self.remember_search_selection();
                 }
                 handled

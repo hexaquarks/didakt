@@ -303,20 +303,21 @@ impl Browser {
         );
     }
 
-    pub(in crate::workspace) fn select_at(&mut self, point: Position) {
-        for hit in self.hits.get_mut().iter() {
-            if hit.area.contains(point) {
-                self.selected = hit.index;
-                return;
-            }
-        }
+    pub(super) fn selection_index(&self) -> usize {
+        self.selected
     }
 
-    pub(super) fn notes_at(&self, point: Position) -> bool {
-        self.hits
-            .borrow()
-            .iter()
-            .any(|hit| hit.notes.is_some_and(|area| area.contains(point)))
+    pub(in crate::workspace) fn select_at(&mut self, point: Position) {
+        self.select_hit(point);
+    }
+
+    pub(super) fn select_hit(&mut self, point: Position) -> Option<&row::Hit> {
+        let hits = self.hits.get_mut();
+        let hit = hits.iter().find(|hit| hit.area.contains(point))?;
+
+
+        self.selected = hit.index;
+        Some(hit)
     }
 
     pub(super) fn cancel_scroll_drag(&mut self) {
