@@ -673,12 +673,44 @@ fn bookmark_failure_and_retry_follow_the_selected_citation() {
     assert!(!render(&workspace, 66, 20).contains("Bookmark failed"));
 }
 
-fn nested_note(repeat: bool) -> (tempfile::TempDir, Workspace) {
+fn open_outer_note(workspace: &mut Workspace) -> usize {
+    workspace
+        .reader
+        .as_mut()
+        .unwrap()
+        .jump_to_page(7, workspace.graphics.get_mut());
+    prefix(workspace, '1');
+    assert!(workspace.handle_paste("unsent draft".into()));
+
+    seed(workspace);
+    press(workspace, KeyCode::Right);
+    press(workspace, KeyCode::Char(' '));
+    let mut incoming = page();
+    incoming.next = None;
+    incoming.rows.truncate(1);
+    for n in 40..65 {
+        incoming.rows.insert(
+            0,
+            CitationRow {
+                paper: paper(&format!("W{n}"), &format!("Paper {n}"), true),
+                availability: CitationAvailability::Readable,
+            },
+        );
+    }
+    incoming.total = Some(incoming.rows.len());
+    workspace.citations.cited_by.append(incoming, false);
+    press(workspace, KeyCode::End);
+    render(workspace, 58, 18);
+    let offset = workspace.citations.current().scroll.borrow().start();
+    assert!(offset > 0);
+    assert_eq!(workspace.citations.selected().unwrap().id.work_id(), "W22");
+    press(workspace, KeyCode::Char('n'));
+    offset
+}
+
+fn nested_note(repeat: bool) -> (tempfile::TempDir, Workspace, usize) {
     let (profile, mut workspace) = fixture();
-    seed(&mut workspace);
-    press(&mut workspace, KeyCode::Char(' '));
-    press(&mut workspace, KeyCode::Home);
-    press(&mut workspace, KeyCode::Char('n'));
+    let offset = open_outer_note(&mut workspace);
 
     let link = format!(
         "[Snowmelt](didakt://openalex/W33/{}?p=3)",
@@ -699,14 +731,26 @@ fn nested_note(repeat: bool) -> (tempfile::TempDir, Workspace) {
     }
     press(&mut workspace, KeyCode::Char(' '));
     press(&mut workspace, KeyCode::Home);
-    press(&mut workspace, KeyCode::Char('n'));
+    if repeat {
+        press(&mut workspace, KeyCode::Char('n'));
+    } else {
+        press(&mut workspace, KeyCode::Char('a'));
+        for _ in ["Bookmark", "Paper details", "Open externally"] {
+            press(&mut workspace, KeyCode::Down);
+        }
+        press(&mut workspace, KeyCode::Enter);
+    }
+    assert!(workspace.all_notes.editing());
     assert!(workspace.handle_paste("X".into()));
-    (profile, workspace)
+    (profile, workspace, offset)
 }
 
 fn return_to_outer_note(workspace: &mut Workspace) {
     press(workspace, KeyCode::Esc);
     assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
+    assert_eq!(workspace.active_document().unwrap().2.page, 3);
+    assert!(workspace.showing_citations());
+    assert!(!workspace.citations.only());
     prefix(workspace, 'p');
     press(workspace, KeyCode::Esc);
     assert!(workspace.all_notes.editing());
@@ -714,20 +758,88 @@ fn return_to_outer_note(workspace: &mut Workspace) {
 
 #[test]
 fn nested_note_returns_to_the_first_reader() {
-    let (_profile, mut workspace) = nested_note(false);
+    let (profile, mut workspace, offset) = nested_note(false);
     return_to_outer_note(&mut workspace);
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let inner = PaperId::record("W44").unwrap();
+    assert_eq!(store.read(&inner).unwrap().as_deref(), Some("X"));
     press(&mut workspace, KeyCode::Esc);
+
+    let (source, _, position) = workspace.active_document().unwrap();
+    assert_eq!(source.id, paper("W11", "", true).id);
+    assert_eq!(position.page, 7);
+    assert!(workspace.showing_citations() && workspace.citations.incoming);
+    assert!(!workspace.citations.only());
+    assert_eq!(workspace.citations.selected().unwrap().id.work_id(), "W22");
     assert_eq!(
-        workspace.active_document().map(|doc| doc.0.id.work_id()),
-        Some("W11")
+        workspace.citations.current().scroll.borrow().start(),
+        offset
     );
+    prefix(&mut workspace, '1');
+    assert!(render(&workspace, 138, 30).contains("unsent draft"));
 }
 
 #[test]
 fn nested_note_reuses_the_suspended_caret_and_edits() {
-    let (_profile, mut workspace) = nested_note(true);
+    let (profile, mut workspace, _) = nested_note(true);
     return_to_outer_note(&mut workspace);
+    assert!(render(&workspace, 120, 28).contains("tXail"));
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert!(render(&workspace, 120, 28).contains("tail"));
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
     assert!(workspace.handle_paste("Y".into()));
     let screen = render(&workspace, 120, 28);
     assert!(screen.contains("tXYail"), "{screen}");
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
+
+    drop(workspace);
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let saved = store
+        .read(&PaperId::record("W22").unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(saved.starts_with("tXYail\n[Snowmelt]"), "{saved}");
+}
+
+#[test]
+fn nested_note_save_failures_preserve_both_return_paths() {
+    let (profile, mut workspace, _) = nested_note(true);
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let path = store.path(&PaperId::record("W22").unwrap()).unwrap();
+    let fail_save = |workspace: &mut Workspace| {
+        let previous = fs::read(&path).unwrap();
+        fs::write(&path, "external edit").unwrap();
+        press(workspace, KeyCode::Esc);
+        assert!(workspace.all_notes.editing());
+        assert!(workspace.focus.get() == Focus::Content);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "external edit");
+        fs::write(&path, previous).unwrap();
+    };
+
+    fail_save(&mut workspace);
+    return_to_outer_note(&mut workspace);
+    assert!(workspace.handle_paste("Y".into()));
+    fail_save(&mut workspace);
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
+    assert!(fs::read_to_string(path).unwrap().starts_with("tXYail"));
+}
+
+#[test]
+fn nested_note_does_not_reopen_a_closed_origin() {
+    let (_profile, mut workspace, _) = nested_note(true);
+    press(&mut workspace, KeyCode::Esc);
+    prefix(&mut workspace, '[');
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
+    prefix(&mut workspace, 'w');
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
+
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace, 120, 28).contains("tXail"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.reader.is_none());
+    assert!(!workspace.all_notes.editing());
+    assert!(!workspace.activate_edition(&paper("W11", "", true).id));
 }
