@@ -116,8 +116,14 @@ pub(super) enum Action {
     Browse,
 }
 
+struct SearchOrigin {
+    cancel: Origin,
+    // Keep the last explicit choice through partial prefixes and empty previews.
+    selection: browser::Cursor,
+}
+
 enum Field {
-    Search(Box<Search>),
+    Search(Box<Search<SearchOrigin>>),
     Subject(filter::Picker),
 }
 
@@ -239,12 +245,13 @@ impl Dashboard {
                 let Some(Field::Search(search)) = self.field.take() else {
                     return;
                 };
-                self.browser.restore(search.previous, &self.saved);
+                self.browser.restore(search.previous.cancel, &self.saved);
             }
             KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
                 if key.modifiers == KeyModifiers::NONE =>
             {
                 self.browser.handle_key(key.code);
+                self.remember_search_selection();
             }
             _ => {
                 if search.edit(key) {
@@ -254,13 +261,21 @@ impl Dashboard {
         }
     }
 
+    fn remember_search_selection(&mut self) {
+        if let Some(Field::Search(search)) = &mut self.field
+            && self.browser.selected(&self.saved).is_some()
+        {
+            search.previous.selection = self.browser.cursor();
+        }
+    }
+
     fn preview_search(&mut self) {
         let Some(Field::Search(search)) = &self.field else {
             return;
         };
 
         self.browser
-            .preview_query(search.query(), &search.previous, &self.saved);
+            .preview_query(search.query(), &search.previous.selection, &self.saved);
     }
 
     pub(super) fn paste(&mut self, text: &str) -> bool {
@@ -277,7 +292,11 @@ impl Dashboard {
         match key {
             KeyCode::Char('/') if self.can_filter() => {
                 let query = self.browser.filters().query.clone();
-                self.field = Some(Field::Search(Box::new(Search::new(query, self.origin()))));
+                let origin = SearchOrigin {
+                    cancel: self.origin(),
+                    selection: self.browser.cursor(),
+                };
+                self.field = Some(Field::Search(Box::new(Search::new(query, origin))));
             }
             KeyCode::Char('f') if self.can_filter() => {
                 self.field = Some(Field::Subject(filter::Picker::new(
@@ -355,6 +374,7 @@ impl Dashboard {
             }
             Some(Field::Search(_)) | None => {
                 self.browser.select_at(point);
+                self.remember_search_selection();
                 if self.browser.notes_at(point) {
                     self.field = None;
                     return Some(Action::OpenNotes);
@@ -375,7 +395,13 @@ impl Dashboard {
     pub(super) fn scroll_mouse(&mut self, mouse: MouseEvent) -> bool {
         match &mut self.field {
             Some(Field::Subject(picker)) => picker.scroll_mouse(mouse),
-            Some(Field::Search(_)) | None => self.browser.scroll_mouse(mouse),
+            Some(Field::Search(_)) | None => {
+                let handled = self.browser.scroll_mouse(mouse);
+                if handled {
+                    self.remember_search_selection();
+                }
+                handled
+            }
         }
     }
 
@@ -434,7 +460,7 @@ impl Dashboard {
         }
 
         let bookmark = match &self.field {
-            Some(Field::Search(search)) => search.previous.bookmark(),
+            Some(Field::Search(search)) => search.previous.cancel.bookmark(),
             _ => self.origin().bookmark(),
         };
         if let Some(worker) = &mut self.worker {

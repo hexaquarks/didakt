@@ -164,7 +164,7 @@ impl Origin {
 }
 
 #[derive(Clone, Default)]
-struct Cursor {
+pub(super) struct Cursor {
     ids: Arc<[PaperId]>,
     selected: usize,
     viewport: ListPosition,
@@ -198,11 +198,15 @@ impl Browser {
     pub(super) fn origin(&self) -> Origin {
         Origin {
             filters: self.filters.clone(),
-            cursor: Cursor {
-                ids: self.ids.clone(),
-                selected: self.selected,
-                viewport: self.scroll.borrow().position(),
-            },
+            cursor: self.cursor(),
+        }
+    }
+
+    pub(super) fn cursor(&self) -> Cursor {
+        Cursor {
+            ids: self.ids.clone(),
+            selected: self.selected,
+            viewport: self.scroll.borrow().position(),
         }
     }
 
@@ -222,20 +226,13 @@ impl Browser {
         self.scroll.get_mut().reveal_selection();
     }
 
-    pub(super) fn preview_query(&mut self, query: String, previous: &Origin, saved: &SavedPapers) {
+    pub(super) fn preview_query(&mut self, query: String, cursor: &Cursor, saved: &SavedPapers) {
         if self.filters.query == query {
             return;
         }
 
-        // Partial prefixes and years can temporarily leave no row to anchor the next edit.
-        let cursor = if self.ids.is_empty() {
-            previous.cursor.clone()
-        } else {
-            self.origin().cursor
-        };
-
         self.filters.query = query;
-        self.reindex(saved, &cursor);
+        self.reindex(saved, cursor);
         self.scroll.get_mut().reveal_selection();
     }
 
@@ -265,7 +262,7 @@ impl Browser {
         }
 
         self.subjects = subjects.into_iter().map(str::to_owned).collect();
-        self.reindex(saved, &self.origin().cursor);
+        self.reindex(saved, &self.cursor());
     }
 
     fn reindex(&mut self, saved: &SavedPapers, cursor: &Cursor) {
