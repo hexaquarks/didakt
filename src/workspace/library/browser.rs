@@ -315,7 +315,6 @@ impl Browser {
         let hits = self.hits.get_mut();
         let hit = hits.iter().find(|hit| hit.area.contains(point))?;
 
-
         self.selected = hit.index;
         Some(hit)
     }
