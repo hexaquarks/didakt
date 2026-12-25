@@ -366,6 +366,8 @@ struct Menu {
 
 const MIN_TAB_WIDTH: u16 = 12;
 const MAX_TAB_WIDTH: u16 = 24;
+const NEW_TAB_WIDTH: u16 = 3;
+const NEW_TAB_GAP: u16 = 1;
 const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
 const TAB_PADDING: u16 = 4; // One leading cell and space for the close button.
@@ -384,19 +386,29 @@ fn tab_label(order: &[Tab], index: usize, overflow: bool) -> String {
     }
 }
 
-fn visible_tabs(
-    area: Rect,
-    order: &[Tab],
-    active: usize,
-) -> impl Iterator<Item = (usize, Rect, String)> + '_ {
+struct TabStrip {
+    tabs: Vec<(usize, Rect, String)>,
+    new_tab: Rect,
+}
+
+fn tab_strip(area: Rect, order: &[Tab], active: usize) -> TabStrip {
+    // Share the cost of the button across the visible tabs without hiding another title.
+    let show_button = area.width >= TAB_PADDING + 1 + NEW_TAB_GAP + NEW_TAB_WIDTH;
+    let available = if show_button {
+        area.width - NEW_TAB_GAP - NEW_TAB_WIDTH
+    } else {
+        area.width
+    };
+
     let capacity = usize::from((area.width / MIN_TAB_WIDTH).max(1));
     let count = capacity.min(order.len());
     let first = active.saturating_sub(count / 2).min(order.len() - count);
     let gap = u16::from(count > 1);
-    let limit = (area.width / count.max(1) as u16 - gap).min(MAX_TAB_WIDTH);
+    let limit = (available / count.max(1) as u16 - gap).min(MAX_TAB_WIDTH);
     let mut x = area.x;
 
-    (first..first + count).map(move |index| {
+    let mut tabs = Vec::with_capacity(count);
+    for index in first..first + count {
         let label = tab_label(order, index, count < order.len());
         let title_width = Span::raw(label.as_str()).width().min(usize::from(limit));
         let width = (title_width as u16 + TAB_PADDING)
@@ -405,8 +417,21 @@ fn visible_tabs(
         let rect = Rect::new(x, area.y, width, area.height);
         x = rect.right().saturating_add(gap);
 
-        (index, rect, label)
-    })
+        tabs.push((index, rect, label));
+    }
+
+    let new_tab = if show_button && let Some((_, last, _)) = tabs.last() {
+        Rect::new(
+            last.right() + NEW_TAB_GAP,
+            area.y,
+            NEW_TAB_WIDTH,
+            area.height,
+        )
+    } else {
+        Rect::default()
+    };
+
+    TabStrip { tabs, new_tab }
 }
 
 // Resolve the gap against the same visible rectangles used for drawing.
@@ -424,7 +449,7 @@ fn insertion_gap(
 
     // Only show drop positions within the dragged tab's group.
     let mut trailing = None;
-    for (index, rect, _) in visible_tabs(area, order, active) {
+    for (index, rect, _) in tab_strip(area, order, active).tabs {
         if order[index].pinned != order[from].pinned {
             continue;
         }
@@ -451,7 +476,8 @@ impl Workspace {
         let order = &self.tabs.order;
         let drag = self.tabs.press.get().filter(|press| press.drag.is_some());
 
-        for (index, rect, label) in visible_tabs(area, order, active) {
+        let strip = tab_strip(area, order, active);
+        for (index, rect, label) in strip.tabs {
             let (fill, title) = if index == active {
                 (theme::ACCENT, Style::new().fg(theme::CANVAS).bold())
             } else {
@@ -496,6 +522,14 @@ impl Workspace {
             {
                 self.tabs.hovered.set(Some(index));
                 frame.buffer_mut()[(rect.right() - CLOSE_OFFSET, rect.y)].set_symbol("×");
+            }
+        }
+
+        if !strip.new_tab.is_empty() {
+            let style = Style::new().fg(theme::ACCENT).bg(theme::SELECTION).bold();
+            frame.render_widget(Paragraph::new(" + ").style(style), strip.new_tab);
+            if drag.is_none() && !self.overlay_open() {
+                self.hover.borrow().paint(frame, strip.new_tab);
             }
         }
 
@@ -601,7 +635,15 @@ impl Workspace {
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollUp => self.tab_command('['),
             MouseEventKind::ScrollRight | MouseEventKind::ScrollDown => self.tab_command(']'),
             MouseEventKind::Down(button) => {
-                let hit = visible_tabs(area, &self.tabs.order, active)
+                let strip = tab_strip(area, &self.tabs.order, active);
+                if button == MouseButton::Left && strip.new_tab.contains(point) {
+                    self.show_discovery();
+                    return true;
+                }
+
+                let hit = strip
+                    .tabs
+                    .into_iter()
                     .find(|(_, rect, _)| rect.contains(point));
                 let Some((index, rect, _)) = hit else {
                     return true;
@@ -639,8 +681,10 @@ impl Workspace {
             return;
         }
 
-        let target =
-            visible_tabs(area, &self.tabs.order, active).find(|(index, _, _)| *index == active);
+        let target = tab_strip(area, &self.tabs.order, active)
+            .tabs
+            .into_iter()
+            .find(|(index, _, _)| *index == active);
         if let Some((_, rect, _)) = target {
             self.open_tab_menu(active, rect.as_position());
         }

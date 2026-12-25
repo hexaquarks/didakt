@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use didakt::arxiv::Search;
+use didakt::discovery::{Completion, FeedResults};
 use didakt::library::{Library, ReadingPosition};
 use didakt::paper::{Paper, PaperId};
 use didakt::theme;
@@ -3109,6 +3110,87 @@ fn tab_shortcut(workspace: &mut Workspace, command: char) {
     let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
     let _ = workspace.handle_key(prefix);
     press(workspace, KeyCode::Char(command));
+}
+
+fn select_tab_result(workspace: &mut Workspace, paper: Paper) {
+    press(workspace, KeyCode::Char('/'));
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert!(workspace.handle_paste(paper.title.clone()));
+    press(workspace, KeyCode::Enter);
+
+    let query = workspace.take_discovery_update().unwrap();
+    assert!(workspace.finish_discovery(Completion {
+        generation: query.generation,
+        result: Ok(FeedResults::Papers(vec![paper])),
+    }));
+    press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn paper_tabs_add_from_browse_and_reuse_the_pinned_edition() {
+    for (width, height) in [(120, 28), (58, 18)] {
+        let profile = TestProfile::new();
+        let mut workspace = profile.workspace();
+        let first = profile.paper("Atlas", 1);
+        let second = profile.paper("Binary stars", 2);
+        workspace.open(first.clone());
+        wait_for_page(&mut workspace, PAGE_ONE);
+        press(&mut workspace, KeyCode::Right);
+        wait_for_page(&mut workspace, "2 / 3");
+        tab_shortcut(&mut workspace, 'P');
+
+        let screen = Rect::new(0, 0, width, height);
+        let row = Rect::new(0, 0, width, 1);
+        let plus = label_in(&workspace, screen, row, "+");
+        click(&mut workspace, screen, plus);
+        release_tab(&mut workspace, screen, plus);
+        select_tab_result(&mut workspace, second.clone());
+        wait_for_page(&mut workspace, PAGE_ONE);
+        assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+
+        tab_shortcut(&mut workspace, 'n');
+        select_tab_result(&mut workspace, first.clone());
+        wait_for_page(&mut workspace, "2 / 3");
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+        label_in(&workspace, screen, row, "📌");
+
+        tab_shortcut(&mut workspace, ']');
+        assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+        tab_shortcut(&mut workspace, ']');
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+    }
+}
+
+#[test]
+fn paper_tabs_drag_across_the_plus_then_cancel_browse_in_overflow() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    for version in 1..=6 {
+        workspace.open(profile.paper("Long repeated title", version));
+    }
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let screen = Rect::new(0, 0, 36, 14);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let fourth = label_in(&workspace, screen, row, "4  L");
+    let plus = label_in(&workspace, screen, row, "+");
+    drag_tab(&mut workspace, screen, fourth, plus);
+    release_tab(&mut workspace, screen, plus);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(6)
+    );
+
+    let plus = label_in(&workspace, screen, row, "+");
+    click(&mut workspace, screen, plus);
+    assert!(!render_at(&workspace, screen.width, screen.height).contains("5  L"));
+    press(&mut workspace, KeyCode::Esc);
+    label_in(&workspace, screen, row, "5  L");
+    tab_shortcut(&mut workspace, ']');
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(4)
+    );
 }
 
 #[test]

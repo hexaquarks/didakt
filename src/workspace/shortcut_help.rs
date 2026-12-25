@@ -38,7 +38,11 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         "prefix+q / Ctrl+Q",
         "Quit (q or Ctrl+C in tree/PDF)",
     ),
-    ("General", "prefix+n / Ctrl+D", "Open Browse"),
+    (
+        "General",
+        "prefix+n / Ctrl+D",
+        "Open Browse for a new paper tab",
+    ),
     ("Panes", "prefix+h/j/k/l", "Select pane"),
     ("Panes", "prefix+H/J/K/L", "Resize pane"),
     ("Panes", "prefix+=", "Reset pane sizes to defaults"),
