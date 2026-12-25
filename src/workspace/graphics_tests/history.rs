@@ -530,12 +530,35 @@ fn focus_before_shrink(page: usize) -> (tempfile::TempDir, Workspace) {
     (profile, workspace)
 }
 
+fn assert_first_shrink_footer(workspace: &Workspace, expected_escape: &str) {
+    use crate::workspace::view::{StatusCommand, status_command};
+
+    // A second draw would rebuild the footer from the already reconciled focus.
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+
+    let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+    let mut escape = String::new();
+    let mut actions = String::new();
+    for point in layout.paper.positions() {
+        match status_command(&mut layout, workspace, point) {
+            Some(StatusCommand::Key(KeyCode::Esc)) => escape.push_str(buffer[point].symbol()),
+            Some(StatusCommand::Actions) => actions.push_str(buffer[point].symbol()),
+            _ => {}
+        }
+    }
+
+    assert_eq!(escape.trim(), expected_escape);
+    assert_eq!(actions.trim(), "a  Actions");
+}
+
 #[test]
 fn internal_links_shrink_clips_pending_focus_before_escape_or_enter() {
     for next in [KeyCode::Esc, KeyCode::Enter] {
         let (_profile, mut workspace) = focus_before_shrink(2);
         let requested = workspace.active_document().unwrap().2;
-        render(&workspace);
+        assert_first_shrink_footer(&workspace, "Esc  Back");
         assert!(!workspace.graphics.borrow().presented_request(requested));
         workspace.record_pdf_presentation();
         assert!(!workspace.graphics.borrow().has_link_focus());
@@ -555,7 +578,12 @@ fn internal_links_shrink_drops_a_painted_link_outside_the_new_view() {
     present_at(&mut workspace, WIDTH, TALL_HEIGHT);
     assert!(workspace.graphics.borrow().has_link_focus());
 
-    assert_eq!(present(&mut workspace), 2);
+    assert_first_shrink_footer(&workspace, "Esc  Back");
+    let settled = wait_for_pdf(&mut workspace);
+    assert!(settled.contains("Esc  Back"));
+    assert!(!settled.contains("Esc  Clear"));
+    workspace.record_pdf_presentation();
+    assert_eq!(workspace.reader.as_ref().unwrap().position.page, 2);
     assert!(!workspace.graphics.borrow().has_link_focus());
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.reader.is_none());
@@ -565,7 +593,7 @@ fn internal_links_shrink_drops_a_painted_link_outside_the_new_view() {
 fn internal_links_shrink_keeps_a_visible_link_actionable_during_redraw() {
     for next in [KeyCode::Esc, KeyCode::Enter] {
         let (_profile, mut workspace) = focus_before_shrink(1);
-        render(&workspace);
+        assert_first_shrink_footer(&workspace, "Esc  Clear");
         workspace.record_pdf_presentation();
         assert!(workspace.graphics.borrow().has_link_focus());
 
