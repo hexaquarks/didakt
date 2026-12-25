@@ -412,7 +412,7 @@ impl Workspace {
 
     pub(super) fn leave_reader(&mut self, keep_reader: bool) {
         let mut origin = self.reader_origin.take();
-        let returned = self.tabs.return_note(&mut self.notes);
+        let returned = self.tabs.return_note(&mut self.notes).is_some();
         if let Some(ReaderOrigin::Note(note)) = &mut origin {
             if let Some(detached) = note.detached.take() {
                 self.all_notes.resume_note(detached);
