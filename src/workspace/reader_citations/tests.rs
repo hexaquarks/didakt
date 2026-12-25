@@ -673,7 +673,7 @@ fn bookmark_failure_and_retry_follow_the_selected_citation() {
     assert!(!render(&workspace, 66, 20).contains("Bookmark failed"));
 }
 
-fn open_outer_note(workspace: &mut Workspace) -> usize {
+fn open_outer_note(workspace: &mut Workspace, target: InnerNote) -> usize {
     workspace
         .reader
         .as_mut()
@@ -688,6 +688,10 @@ fn open_outer_note(workspace: &mut Workspace) -> usize {
     let mut incoming = page();
     incoming.next = None;
     incoming.rows.truncate(1);
+    if matches!(target, InnerNote::SameEdition) {
+        incoming.rows[0].paper = paper("W22", "Wetland soils PDF", true);
+        incoming.rows[0].availability = CitationAvailability::Readable;
+    }
     for n in 40..65 {
         incoming.rows.insert(
             0,
@@ -712,12 +716,13 @@ fn open_outer_note(workspace: &mut Workspace) -> usize {
 enum InnerNote {
     DifferentPaper,
     SameRecord,
+    SameEdition,
     ReadableEdition,
 }
 
 fn nested_note(target: InnerNote) -> (tempfile::TempDir, Workspace, usize) {
     let (profile, mut workspace) = fixture();
-    let offset = open_outer_note(&mut workspace);
+    let offset = open_outer_note(&mut workspace, target);
 
     let link = format!(
         "[Snowmelt](didakt://openalex/W33/{}?p=3)",
@@ -737,7 +742,7 @@ fn nested_note(target: InnerNote) -> (tempfile::TempDir, Workspace, usize) {
     match target {
         InnerNote::DifferentPaper => row.paper = paper("W44", "Stream flow", false),
         InnerNote::SameRecord => {}
-        InnerNote::ReadableEdition => {
+        InnerNote::SameEdition | InnerNote::ReadableEdition => {
             row.paper = paper("W22", "Wetland soils PDF", true);
             row.availability = CitationAvailability::Readable;
         }
@@ -875,14 +880,28 @@ fn nested_note_keeps_a_readable_edition_separate_from_its_metadata_record() {
 
 #[test]
 fn nested_note_survives_leaving_an_inner_source_out_of_order() {
-    for leave in ['[', 'w'] {
-        let (profile, mut workspace, _) = nested_note(InnerNote::SameRecord);
-        let source = paper("W55", "River basins", true);
+    check_inner_source_return(InnerNote::SameRecord, "W55");
+}
+
+#[test]
+fn nested_note_survives_leaving_its_own_pdf_out_of_order() {
+    check_inner_source_return(InnerNote::SameEdition, "W22");
+}
+
+fn check_inner_source_return(target: InnerNote, work: &str) {
+    for leave in ['w', '[', 'p'] {
+        let (profile, mut workspace, _) = nested_note(target);
+        let source = paper(work, "River basins", true);
         let stem = paper_files::file_stem(&source.id).unwrap();
         fs::write(profile.path().join("pdf").join(format!("{stem}.pdf")), PDF).unwrap();
 
+        let page = if matches!(target, InnerNote::SameEdition) {
+            ""
+        } else {
+            "?p=4"
+        };
         let link = format!(
-            "\n[River](didakt://openalex/W55/{}?p=4)\n",
+            "\n[River](didakt://openalex/{work}/{}{page})\n",
             blake3::hash(PDF)
         );
         assert!(workspace.handle_paste(link));
@@ -895,6 +914,13 @@ fn nested_note_survives_leaving_an_inner_source_out_of_order() {
         assert_eq!(workspace.active_document().unwrap().0.id, source.id);
 
         prefix(&mut workspace, leave);
+        if leave == 'p' {
+            press(&mut workspace, KeyCode::Esc);
+            assert!(workspace.all_notes.editing());
+            assert!(render(&workspace, 120, 28).contains("tX"));
+            press(&mut workspace, KeyCode::Esc);
+        }
+
         assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
         prefix(&mut workspace, 'p');
         press(&mut workspace, KeyCode::Esc);
@@ -934,7 +960,7 @@ fn nested_note_finds_the_draft_under_a_second_visit_to_the_same_reader() {
 
 #[test]
 fn nested_note_shows_the_citation_title_instead_of_the_notes_list() {
-    let (_profile, mut workspace, _) = nested_note(InnerNote::SameRecord);
+    let (_profile, workspace, _) = nested_note(InnerNote::SameRecord);
     for (width, height) in [(62, 19), (144, 36)] {
         let screen = render(&workspace, width, height);
         assert!(
