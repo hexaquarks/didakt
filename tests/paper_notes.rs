@@ -2407,20 +2407,19 @@ fn all_notes_shows_matching_passages_in_the_existing_excerpt_row() {
         let buffer = terminal.backend().buffer();
         println!("{buffer:?}");
 
-        let title = terminal
-            .backend()
-            .to_string()
-            .lines()
-            .position(|row| row.contains("Mapping nearby"))
-            .unwrap();
-        let row = buffer
+        let title = "Mapping nearby";
+        let start = buffer
             .content()
-            .chunks(width as usize)
-            .nth(title + 2)
+            .windows(title.len())
+            .position(|cells| {
+                cells.iter().map(|cell| cell.symbol()).collect::<String>() == title
+            })
             .unwrap();
-        let emphasized: String = row
-            .iter()
-            .filter(|cell| cell.fg == theme::ACCENT && cell.bg == theme::SELECTION)
+        let (x, y) = buffer.pos_of(start);
+        let emphasized: String = (x..width)
+            .map(|column| &buffer[(column, y + 2)])
+            .take_while(|cell| cell.bg == theme::SELECTION)
+            .filter(|cell| cell.fg == theme::ACCENT)
             .filter(|cell| cell.modifier.contains(Modifier::BOLD))
             .map(|cell| cell.symbol())
             .collect();
@@ -2448,7 +2447,9 @@ fn all_notes_keeps_default_excerpts_and_shortens_links_before_showing_hits() {
     open_all_notes(&mut workspace);
     let excerpt = |workspace: &Workspace| {
         let screen = screen_at(workspace, 58, 18);
-        let mut rows = screen.lines().skip_while(|line| !line.contains(NOTEBOOK_PROJECT));
+        let mut rows = screen
+            .lines()
+            .skip_while(|line| !line.contains(NOTEBOOK_PROJECT));
         rows.nth(2).unwrap().split('│').nth(1).unwrap().to_owned()
     };
     assert!(excerpt(&workspace).contains("Survey plan"));
