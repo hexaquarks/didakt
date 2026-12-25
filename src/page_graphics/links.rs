@@ -2,6 +2,16 @@ use super::{PageGraphics, PdfDocument, ReadingPosition};
 use crate::pdf::{Destination, search::Region};
 
 impl PageGraphics {
+    pub(crate) fn has_link_focus(&self) -> bool {
+        self.focused_link.is_some()
+    }
+
+    pub(crate) fn accepts_link_keys(&self, requested: ReadingPosition) -> bool {
+        // Painting the focus outline can lag behind the next key on the same view.
+        (self.presented || self.has_link_focus())
+            && self.displayed_resume_position_for(requested).is_some()
+    }
+
     pub(crate) fn clear_link_focus(&mut self) -> bool {
         self.focused_link.take().is_some()
     }

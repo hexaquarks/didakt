@@ -5,6 +5,12 @@ function destination(annotation) {
         return null;
     }
 
+    // Hidden and NoView annotations have no on-screen interaction.
+    var flags = annotation.F;
+    if (flags && (flags.asNumber() & (2 | 32))) {
+        return null;
+    }
+
     var action = annotation.A;
     if (action && (!action.S || action.S.asName() !== "GoTo")) {
         return null;

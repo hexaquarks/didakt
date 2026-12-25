@@ -266,7 +266,7 @@ impl Reader {
         if self.search_field.is_some()
             || self.toolbar_focus.get().is_some()
             || self.pages.borrow().focused
-            || !graphics.presented_request(self.position)
+            || !graphics.accepts_link_keys(self.position)
             || graphics.selection_status().is_some()
         {
             return false;

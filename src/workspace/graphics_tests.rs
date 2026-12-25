@@ -2056,7 +2056,7 @@ fn pdf_search_replacement_and_empty_submission_discard_old_jobs() {
     wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
 }
 
-fn click_search_footer_escape(workspace: &mut Workspace, label: &str) {
+fn click_pdf_footer_escape(workspace: &mut Workspace, label: &str) {
     assert!(render(workspace).contains(label));
     let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
     let escape = layout.paper.positions().find(|point| {
@@ -2084,7 +2084,7 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
         press(&mut workspace, KeyCode::Char('q'));
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Char('/'));
-        click_search_footer_escape(&mut workspace, "Cancel");
+        click_pdf_footer_escape(&mut workspace, "Cancel");
         assert!(render(&workspace).contains("Clear"));
 
         press(&mut workspace, KeyCode::Enter);
@@ -2096,7 +2096,7 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
             Some(KeyCode::Char(action))
         );
 
-        click_search_footer_escape(&mut workspace, "Clear");
+        click_pdf_footer_escape(&mut workspace, "Clear");
         assert!(render(&workspace).contains("Esc  Back"));
         let reader = workspace.reader.as_ref().unwrap();
         assert!(reader.search.borrow().is_none());

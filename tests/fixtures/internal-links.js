@@ -5,7 +5,9 @@ var citation = [second, "XYZ", 60, 20, null];
 pdf.getTrailer().Root.put("Dests", { citation: citation });
 
 first.put("Annots", [
-    { Subtype: "Link", Rect: [10, 280, 60, 310], Dest: "citation" },
+    { Subtype: "Link", Rect: [150, 280, 190, 310], F: 2, Dest: "citation" },
+    { Subtype: "Link", Rect: [190, 280, 230, 310], F: 36, Dest: "citation" },
+    { Subtype: "Link", Rect: [10, 280, 60, 310], F: 4, Dest: "citation" },
     { Subtype: "Link", Rect: [70, 280, 90, 310], A: { S: "URI", URI: "(#page=2)" } },
     { Subtype: "Link", Rect: [90, 280, 110, 310], A: { S: "GoToR", D: citation } },
     { Subtype: "Link", Rect: [110, 280, 130, 310], Dest: "missing" },

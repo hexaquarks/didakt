@@ -749,7 +749,6 @@ impl Workspace {
             return self.update_mouse_hover(mouse, screen) || cancelled || menu_changed;
         }
 
-        let link_cleared = self.graphics.get_mut().clear_link_focus();
         // A click or scroll can arrive without hover support, such as from a terminal
         // that reports button events only. Follow non-move events after tracking starts.
         let hover_changed =
@@ -765,6 +764,7 @@ impl Workspace {
             || (!menu_was_open && self.open_passage_picker(mouse, screen))
             || self.handle_mouse_action(mouse, screen);
 
+        let link_cleared = self.graphics.get_mut().clear_link_focus();
         self.prefix.cancel();
 
         let menu_dismissed = menu_was_open && !self.tabs.menu_open();
@@ -1494,7 +1494,9 @@ impl Workspace {
                 }
 
                 if matches!(command, view::StatusCommand::Key(KeyCode::Esc)) {
-                    if self.handle_selection_key(KeyCode::Esc.into()) {
+                    if self.graphics.get_mut().clear_link_focus()
+                        || self.handle_selection_key(KeyCode::Esc.into())
+                    {
                         return;
                     }
 
