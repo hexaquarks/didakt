@@ -7,6 +7,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use crate::workspace::library::browser::ProjectSort;
 use crate::{
     paper::Paper,
     projects::ProjectId,
@@ -14,10 +15,7 @@ use crate::{
     workspace::{
         Focus, Workspace,
         keybindings::{ADD_PAPERS_KEY, REMOVE_PAPER_KEY},
-        library::{
-            browser::{Browser, ProjectSort},
-            paper_list_heading,
-        },
+        library::{browser::Browser, paper_list_heading},
         library_worker::ProjectReply,
         navigation::ReaderOrigin,
         sidebar::{Destination, paper_count, project_heading},
