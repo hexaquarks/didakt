@@ -418,7 +418,10 @@ fn saved_field_search_keeps_terms_scoped_and_plain_text_literal() {
     press(&mut workspace, KeyCode::Char('/'));
 
     for (query, count) in [
-        (r#"AUTHOR:"Ana García" title:"ÉTOILES rouges" year:1970 C++"#, 1),
+        (
+            r#"AUTHOR:"Ana García" title:"ÉTOILES rouges" year:1970 C++"#,
+            1,
+        ),
         ("author:李 author:garcía 2501.01234v1", 1),
         (r#"author:"García 李""#, 0),
         (r#"title:"étoiles rouges""#, 1),
@@ -448,7 +451,12 @@ fn saved_field_search_keeps_terms_scoped_and_plain_text_literal() {
 fn saved_field_search_preserves_subject_selection_return_and_clear() {
     let profile = TestProfile::new();
     let library = Library::new(profile.library_dir());
-    for (version, title) in [(1, "Survey A"), (2, "Survey B"), (3, "Survey C"), (4, "Atlas")] {
+    for (version, title) in [
+        (1, "Survey A"),
+        (2, "Survey B"),
+        (3, "Survey C"),
+        (4, "Atlas"),
+    ] {
         let mut paper = profile.paper(title, version);
         if version == 2 {
             paper.categories = vec!["astro-ph.GA".into()];

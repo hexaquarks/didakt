@@ -222,6 +222,23 @@ impl Browser {
         self.scroll.get_mut().reveal_selection();
     }
 
+    pub(super) fn preview_query(&mut self, query: String, previous: &Origin, saved: &SavedPapers) {
+        if self.filters.query == query {
+            return;
+        }
+
+        // Partial prefixes and years can temporarily leave no row to anchor the next edit.
+        let cursor = if self.ids.is_empty() {
+            previous.cursor.clone()
+        } else {
+            self.origin().cursor
+        };
+
+        self.filters.query = query;
+        self.reindex(saved, &cursor);
+        self.scroll.get_mut().reveal_selection();
+    }
+
     pub(super) fn refresh(&mut self, saved: &SavedPapers) {
         self.refresh_scoped(saved, None);
     }

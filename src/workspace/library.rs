@@ -259,9 +259,8 @@ impl Dashboard {
             return;
         };
 
-        let mut filters = self.browser.filters().clone();
-        filters.query = search.query();
-        self.browser.filter(filters, &self.saved);
+        self.browser
+            .preview_query(search.query(), &search.previous, &self.saved);
     }
 
     pub(super) fn paste(&mut self, text: &str) -> bool {

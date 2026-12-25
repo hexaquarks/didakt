@@ -14,7 +14,11 @@ impl SearchRow {
             index,
             title: paper.title.to_lowercase(),
             identifier: paper.id.to_string().to_lowercase(),
-            authors: paper.authors.iter().map(|name| name.to_lowercase()).collect(),
+            authors: paper
+                .authors
+                .iter()
+                .map(|name| name.to_lowercase())
+                .collect(),
             year: paper.published_at.map(|date| date.year().to_string()),
         }
     }
