@@ -2547,6 +2547,7 @@ fn chat_stays_editable_while_each_tab_loads_pdf_text() {
         let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
         let screen = terminal.backend().to_string();
+        println!("{screen}");
         assert!(screen.contains("PDF text is loading"), "{screen}");
         assert!(screen.contains("Why?"), "{screen}");
     }
@@ -2557,8 +2558,11 @@ fn chat_stays_editable_while_each_tab_loads_pdf_text() {
     let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
     let _ = workspace.handle_key(prefix);
     press(&mut workspace, KeyCode::Char('e'));
-    press(&mut workspace, KeyCode::Char('B'));
+    for character in "Second draft".chars() {
+        press(&mut workspace, KeyCode::Char(character));
+    }
     assert!(second.ready_pages().is_none());
+    assert!(render(&workspace).contains("Second draft"));
 
     assert!(!first.pages().is_empty());
     workspace.poll_assistant();

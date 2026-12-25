@@ -1831,6 +1831,16 @@ fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
 
     let pages = ["First page".into(), "A new observation".into()];
     let ready = evidence(&id, &pages, 2);
+    assistant.explain(super::ChatPaper::Ready(ready));
+    let explanation = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(explanation.input["task"], "explain_current_page");
+    assert_eq!(explanation.input["current_pdf_page"], 2);
+    explanation
+        .reply
+        .send(Ok(supported("New data.", 2)))
+        .unwrap();
+    finish(&mut assistant);
+
     assistant.handle_key(enter, Some(ready));
     let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
     assert_eq!(request.input["question"], "  What changed?");
