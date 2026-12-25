@@ -1778,6 +1778,89 @@ fn pointer_zoom_and_drag_start_only_on_displayed_pdf_cells() {
     assert_eq!(workspace.active_document().unwrap().2, anchored);
 }
 
+fn disable_auto_copy(workspace: &mut Workspace) {
+    assert!(workspace.editor_settings.auto_copy);
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(workspace, KeyCode::Char('s'));
+
+    // General -> Input mode -> Auto-copy, then back through General to Apply.
+    press(workspace, KeyCode::Tab);
+    press(workspace, KeyCode::Tab);
+    press(workspace, KeyCode::Right);
+    for _ in 0..3 {
+        press(workspace, KeyCode::BackTab);
+    }
+    press(workspace, KeyCode::Enter);
+    assert!(!workspace.editor_settings.auto_copy);
+}
+
+fn drag_without_auto_copy(workspace: &mut Workspace, start: Position, end: Position) -> String {
+    workspace.graphics.get_mut().hold_clipboard_writes();
+
+    let left = MouseButton::Left;
+    let modifiers = KeyModifiers::NONE;
+    mouse(workspace, start, MouseEventKind::Down(left), modifiers);
+    mouse(workspace, end, MouseEventKind::Drag(left), modifiers);
+    mouse(workspace, end, MouseEventKind::Up(left), modifiers);
+
+    let automatic = workspace.graphics.get_mut().take_clipboard_writes();
+    assert!(automatic.is_empty(), "unexpected writes: {automatic:?}");
+
+    let copy = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(copy);
+    let mut manual = workspace.graphics.get_mut().take_clipboard_writes();
+    assert_eq!(manual.len(), 1);
+    manual.pop().unwrap()
+}
+
+#[test]
+fn auto_copy_off_keeps_explicit_pdf_copy_after_apply() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    disable_auto_copy(&mut workspace);
+
+    // Find the title on the painted page and warm the text cache before holding writes.
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    let graphics = workspace.graphics.get_mut();
+    let title = workspace
+        .reader_pane
+        .get()
+        .positions()
+        .find(|&point| graphics.open_picker(point, true))
+        .expect("selected title");
+    graphics.dismiss_picker();
+
+    let end = Position::new(title.x + 2, title.y);
+    let text = drag_without_auto_copy(&mut workspace, title, end);
+    assert_eq!(text, "FI");
+}
+
+#[test]
+fn auto_copy_off_keeps_explicit_chat_copy_after_reopen() {
+    let (profile, mut workspace, id) = open_graphics_fixture();
+    disable_auto_copy(&mut workspace);
+    drop(workspace);
+
+    let library = profile.path().join("library");
+    let pdf = profile.path().join("pdf");
+    let mut workspace = Workspace::with_profile(library, pdf).unwrap();
+    assert!(!workspace.editor_settings.auto_copy);
+    *workspace.graphics.get_mut() = PageGraphics::for_test();
+    open_discovery_result(&mut workspace, test_paper(id));
+    wait_for_pdf(&mut workspace);
+
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('c'));
+    assert!(workspace.handle_paste("λabcd".into()));
+    let start = reader_symbol(&workspace, "λ");
+    let end = Position::new(start.x + 3, start.y);
+    assert_eq!(drag_without_auto_copy(&mut workspace, start, end), "λabc");
+}
+
 fn mouse(
     workspace: &mut Workspace,
     point: Position,
