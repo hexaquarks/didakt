@@ -1,3 +1,5 @@
+mod query;
+
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap, HashSet},
@@ -28,6 +30,8 @@ use crate::{
         text::{truncate, wrapped_excerpt},
     },
 };
+
+use query::SearchRow;
 
 use super::{
     Dashboard, METADATA_SEPARATOR, row,
@@ -74,11 +78,6 @@ pub(in crate::workspace) struct Browser {
     visible_rows: Cell<usize>,
     hits: RefCell<Vec<row::Hit>>,
     scroll: RefCell<ListScroll>,
-}
-
-struct SearchRow {
-    index: usize,
-    fields: Vec<String>,
 }
 
 #[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -254,18 +253,13 @@ impl Browser {
 
     fn reindex(&mut self, saved: &SavedPapers, cursor: &Cursor) {
         let query = self.filters.query.to_lowercase();
-        let terms: Vec<_> = query.split_whitespace().collect();
+        let terms = query::parse(&query);
         let mut ids = Vec::new();
         self.indices.clear();
 
         for row in &self.rows {
             let paper = &saved.entries()[row.index].paper;
-            let matches_subject = self.filters.matches_subject(paper);
-            let matches_query = terms
-                .iter()
-                .all(|term| row.fields.iter().any(|field| field.contains(term)));
-
-            if matches_subject && matches_query {
+            if self.filters.matches_subject(paper) && row.matches(&terms) {
                 self.indices.push(row.index);
                 ids.push(paper.id.clone());
             }
@@ -401,18 +395,6 @@ impl Browser {
         }
 
         scroll.draw(frame, area, heights, window.start, presentation.focused);
-    }
-}
-
-impl SearchRow {
-    fn new(index: usize, paper: &Paper) -> Self {
-        let mut fields = vec![
-            paper.title.to_lowercase(),
-            paper.id.to_string().to_lowercase(),
-        ];
-        fields.extend(paper.authors.iter().map(|author| author.to_lowercase()));
-
-        Self { index, fields }
     }
 }
 
