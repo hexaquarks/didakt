@@ -425,6 +425,10 @@ fn internal_links_distinguish_clicks_from_drags_on_zoomed_scrolled_pages() {
     let drag = MouseEventKind::Drag(MouseButton::Left);
     let up = MouseEventKind::Up(MouseButton::Left);
 
+    mouse(&mut workspace, citation, down, KeyModifiers::SHIFT);
+    mouse(&mut workspace, citation, up, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 1);
+
     mouse(&mut workspace, citation, down, KeyModifiers::NONE);
     mouse(&mut workspace, away, drag, KeyModifiers::NONE);
     mouse(&mut workspace, citation, up, KeyModifiers::NONE);
@@ -452,4 +456,30 @@ fn internal_links_can_jump_within_one_page() {
     assert!(workspace.graphics.borrow().at_anchor(origin));
     key(&mut workspace, KeyCode::Char('f'));
     assert!(workspace.graphics.borrow().at_anchor(target));
+}
+
+#[test]
+fn internal_links_preserve_forward_on_failed_render_and_branch_after_retry() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    jump(&mut workspace, 3);
+    present(&mut workspace);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    key(&mut workspace, KeyCode::Char('v'));
+    workspace.graphics.get_mut().fail_page_for_test(2);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace).contains("Retry"));
+    workspace.record_pdf_presentation();
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    key(&mut workspace, KeyCode::Char('v'));
+    workspace.graphics.get_mut().fail_page_for_test(2);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace).contains("Retry"));
+    workspace.record_pdf_presentation();
+    assert_eq!(key(&mut workspace, KeyCode::Char('r')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
 }

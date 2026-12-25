@@ -1238,8 +1238,7 @@ impl Workspace {
                     && let Some(reader) = &mut self.reader
                     && graphics.presented_request(reader.position)
                     && !graphics.can_retry()
-                    && let Some(document) = reader.document()
-                    && let Some(target) = graphics.clicked_link(document, point)
+                    && let Some(target) = graphics.clicked_link(point)
                 {
                     graphics.end_drag();
                     reader.follow_link(target, graphics);
@@ -1469,7 +1468,7 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && let Some((focus, area)) = pane
         {
-            self.handle_pane_click(focus, layout.content_pane(area), point);
+            self.handle_pane_click(focus, layout.content_pane(area), point, mouse.modifiers);
             return true;
         }
         if let Some((focus, _)) = pane {
@@ -1606,7 +1605,13 @@ impl Workspace {
         }
     }
 
-    fn handle_pane_click(&mut self, focus: Focus, area: Rect, point: Position) {
+    fn handle_pane_click(
+        &mut self,
+        focus: Focus,
+        area: Rect,
+        point: Position,
+        modifiers: KeyModifiers,
+    ) {
         if focus == Focus::Assistant
             && !self.notes.visible
             && self.assistant.click_back_to_bottom(point)
@@ -1636,10 +1641,19 @@ impl Workspace {
                 reader.toolbar_focus.set(None);
                 match reader.toolbar_key(point) {
                     Some(key) => self.activate_reader_control(key),
-                    None if self.editing_pdf_search() => {}
+                    None if reader.search_field.is_some() => {}
                     None => {
-                        self.graphics.get_mut().palette = None;
-                        self.graphics.get_mut().begin_drag(point);
+                        let graphics = self.graphics.get_mut();
+                        let document = if modifiers.is_empty()
+                            && graphics.presented_request(reader.position)
+                        {
+                            reader.document()
+                        } else {
+                            None
+                        };
+
+                        graphics.palette = None;
+                        graphics.begin_drag(point, document);
                     }
                 }
             }
