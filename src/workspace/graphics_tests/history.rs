@@ -221,24 +221,24 @@ fn leaving_pages_for_chat_splits_keyboard_browsing_without_moving_focus() {
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
 }
 
+fn present_at(workspace: &mut Workspace, width: u16, height: u16) {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    loop {
+        workspace.poll();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        workspace.record_pdf_presentation();
+        if !workspace.pdf_graphics_pending() {
+            return;
+        }
+
+        assert!(Instant::now() < deadline);
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+}
+
 #[test]
 fn compact_traversal_keeps_the_unrounded_source_anchor_across_reflow() {
-    fn present_compact(workspace: &mut Workspace) {
-        let mut terminal = Terminal::new(TestBackend::new(58, HEIGHT)).unwrap();
-        let deadline = Instant::now() + WAIT_FOR_WORKER;
-        loop {
-            workspace.poll();
-            terminal.draw(|frame| workspace.draw(frame)).unwrap();
-            workspace.record_pdf_presentation();
-            if !workspace.pdf_graphics_pending() {
-                return;
-            }
-
-            assert!(Instant::now() < deadline);
-            thread::sleep(WORKER_POLL_INTERVAL);
-        }
-    }
-
     let (_profile, mut workspace, _) = open_graphics_fixture();
     present(&mut workspace);
     key(&mut workspace, KeyCode::Char('+'));
@@ -249,10 +249,10 @@ fn compact_traversal_keeps_the_unrounded_source_anchor_across_reflow() {
 
     jump(&mut workspace, 2);
     present(&mut workspace);
-    present_compact(&mut workspace);
+    present_at(&mut workspace, 58, HEIGHT);
     for direction in ['b', 'f', 'b'] {
         press(&mut workspace, KeyCode::Char(direction));
-        present_compact(&mut workspace);
+        present_at(&mut workspace, 58, HEIGHT);
     }
 
     present(&mut workspace);
@@ -510,6 +510,68 @@ fn internal_links_handle_keys_before_the_focus_outline_is_ready() {
         }
         assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
         assert!(workspace.graphics.borrow().at_anchor(origin));
+    }
+}
+
+const TALL_HEIGHT: u16 = 50;
+
+fn focus_before_shrink(page: usize) -> (tempfile::TempDir, Workspace) {
+    let (profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    workspace.zoom = Some(crate::workspace::Focus::Content);
+    present(&mut workspace);
+
+    // Page two's return link is near the bottom. Page one's citation stays at the top.
+    if page != 1 {
+        jump(&mut workspace, page);
+    }
+    present_at(&mut workspace, WIDTH, TALL_HEIGHT);
+    press(&mut workspace, KeyCode::Char('v'));
+    assert!(workspace.graphics.borrow().has_link_focus());
+    (profile, workspace)
+}
+
+#[test]
+fn internal_links_shrink_clips_pending_focus_before_escape_or_enter() {
+    for next in [KeyCode::Esc, KeyCode::Enter] {
+        let (_profile, mut workspace) = focus_before_shrink(2);
+        let requested = workspace.active_document().unwrap().2;
+        render(&workspace);
+        assert!(!workspace.graphics.borrow().presented_request(requested));
+        workspace.record_pdf_presentation();
+        assert!(!workspace.graphics.borrow().has_link_focus());
+
+        press(&mut workspace, next);
+        if next == KeyCode::Esc {
+            assert!(workspace.reader.is_none());
+        } else {
+            assert_eq!(present(&mut workspace), 2);
+        }
+    }
+}
+
+#[test]
+fn internal_links_shrink_drops_a_painted_link_outside_the_new_view() {
+    let (_profile, mut workspace) = focus_before_shrink(2);
+    present_at(&mut workspace, WIDTH, TALL_HEIGHT);
+    assert!(workspace.graphics.borrow().has_link_focus());
+
+    assert_eq!(present(&mut workspace), 2);
+    assert!(!workspace.graphics.borrow().has_link_focus());
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.reader.is_none());
+}
+
+#[test]
+fn internal_links_shrink_keeps_a_visible_link_actionable_during_redraw() {
+    for next in [KeyCode::Esc, KeyCode::Enter] {
+        let (_profile, mut workspace) = focus_before_shrink(1);
+        render(&workspace);
+        workspace.record_pdf_presentation();
+        assert!(workspace.graphics.borrow().has_link_focus());
+
+        let expected = if next == KeyCode::Esc { 1 } else { 2 };
+        assert_eq!(key(&mut workspace, next), expected);
+        assert!(!workspace.graphics.borrow().has_link_focus());
     }
 }
 

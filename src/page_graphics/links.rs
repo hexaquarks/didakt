@@ -17,37 +17,51 @@ impl PageGraphics {
     }
 
     pub(super) fn clear_offscreen_link_focus(&mut self, document: &PdfDocument) {
-        // A Find result can arrive after the user focused a link on the previous view.
         if let Some(focus) = self.focused_link
-            && !self.visible_links(document).contains(&focus)
+            && !self.link_is_visible(document, focus)
         {
             self.clear_link_focus();
         }
     }
 
-    fn visible_links(&self, document: &PdfDocument) -> Vec<(usize, usize)> {
-        let Some(view) = &self.displayed else {
-            return Vec::new();
-        };
-        if self.occluded || self.painted_area.is_empty() || self.can_retry {
-            return Vec::new();
-        }
+    fn visible_link_regions(&self) -> impl Iterator<Item = (usize, Region)> {
+        let view = self
+            .displayed
+            .as_ref()
+            .filter(|_| !self.occluded && !self.can_retry);
+        let slices = view.into_iter().flat_map(|view| &view.slices);
 
+        slices.copied().filter_map(move |mut slice| {
+            // A resize can clip the retained frame before the new raster arrives.
+            let area = slice.area(self.painted_area);
+            if area.is_empty() {
+                return None;
+            }
+
+            slice.rows = area.height;
+            Some((slice.key.page, slice.visible_region(area.width)))
+        })
+    }
+
+    fn link_is_visible(&self, document: &PdfDocument, (page, index): (usize, usize)) -> bool {
+        let Some(link) = document.links(page).get(index) else {
+            return false;
+        };
+
+        self.visible_link_regions()
+            .any(|(number, region)| number == page && link.source.intersects(region))
+    }
+
+    pub(crate) fn step_link(&mut self, document: &PdfDocument, reverse: bool) {
         let mut links = Vec::new();
-        for slice in &view.slices {
-            let page = slice.key.page;
-            let visible = slice.visible_region(view.size.width);
+        for (page, visible) in self.visible_link_regions() {
             for (index, link) in document.links(page).iter().enumerate() {
                 if link.source.intersects(visible) {
                     links.push((page, index));
                 }
             }
         }
-        links
-    }
 
-    pub(crate) fn step_link(&mut self, document: &PdfDocument, reverse: bool) {
-        let mut links = self.visible_links(document);
         if reverse {
             links.reverse();
         }
@@ -63,8 +77,7 @@ impl PageGraphics {
 
     pub(crate) fn take_link(&mut self, document: &PdfDocument) -> Option<Destination> {
         let focus = self.focused_link.take()?;
-        self.visible_links(document)
-            .contains(&focus)
+        self.link_is_visible(document, focus)
             .then(|| document.links(focus.0)[focus.1].target)
     }
 

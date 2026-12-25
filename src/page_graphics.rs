@@ -659,6 +659,7 @@ impl PageGraphics {
         self.painted_area = Rect::ZERO;
 
         if area.is_empty() {
+            self.clear_link_focus();
             return GraphicsStatus::Pdf;
         }
 
@@ -715,6 +716,10 @@ impl PageGraphics {
             search.as_deref(),
         );
 
+        if status == GraphicsStatus::Pdf && !self.occluded {
+            self.clear_offscreen_link_focus(document);
+        }
+
         // A cold or failed jump must leave both axes and the ordinal on the previous frame.
         if let Some(search) = search
             && reveal.is_some()
@@ -729,7 +734,6 @@ impl PageGraphics {
                         .eq(candidates[..visible].iter().copied())
             });
             if presented && status == GraphicsStatus::Pdf {
-                self.clear_offscreen_link_focus(document);
                 search.finish_reveal(true);
                 search.presented = Some(requested);
             } else {
