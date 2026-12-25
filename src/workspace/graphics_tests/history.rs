@@ -416,7 +416,12 @@ fn check_find_escape(delivery: FindDelivery, focus_link: bool) {
         let reader = workspace.reader.as_ref().unwrap();
         assert_eq!(reader.position.page, 1);
         assert!(reader.search.borrow().as_ref().unwrap().has_request());
-        assert!(workspace.graphics.borrow().presented_request(reader.position));
+        assert!(
+            workspace
+                .graphics
+                .borrow()
+                .presented_request(reader.position)
+        );
     }
 
     if focus_link {
@@ -431,7 +436,12 @@ fn check_find_escape(delivery: FindDelivery, focus_link: bool) {
     workspace.record_pdf_presentation();
     let reader = workspace.reader.as_ref().unwrap();
     assert_eq!(reader.position.page, 3);
-    assert!(workspace.graphics.borrow().presented_request(reader.position));
+    assert!(
+        workspace
+            .graphics
+            .borrow()
+            .presented_request(reader.position)
+    );
     assert!(reader.search.borrow().is_some());
     assert!(!workspace.graphics.borrow().has_link_focus());
 
