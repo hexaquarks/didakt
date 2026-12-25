@@ -306,6 +306,121 @@ fn project_papers_show_reading_status_and_resume_from_the_card_list() {
 }
 
 #[test]
+fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
+    let mut app = Fixture::new();
+    let mut revision = app.cached_unsaved_paper("Budget Study");
+    revision.authors = vec!["Ada Chen".into(), "Zoe Reed".into()];
+    revision.published_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+
+    let sparse = Paper {
+        id: PaperId::new("2611.34935", NonZeroU32::MIN),
+        title: "adaptive models".into(),
+        authors: Vec::new(),
+        published_at: Some(time::OffsetDateTime::UNIX_EPOCH + time::Duration::DAY),
+        ..revision.clone()
+    };
+    let untitled = Paper {
+        id: PaperId::Record {
+            record_id: "W42".into(),
+        },
+        title: "OpenAlex W42".into(),
+        authors: Vec::new(),
+        pdf_url: String::new(),
+        published_at: None,
+        ..revision.clone()
+    };
+    let members = vec![
+        sparse.id.clone(),
+        app.paper.clone(),
+        revision.id.clone(),
+        untitled.id.clone(),
+    ];
+    app.library.ensure_saved(untitled).unwrap();
+    for paper in [sparse, revision.clone()] {
+        app.library.save(paper, ReadingPosition::default()).unwrap();
+    }
+    app.store
+        .apply_project(ProjectCommand::Create {
+            name: "Comparisons".into(),
+            papers: members.clone(),
+        })
+        .unwrap();
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.terminal.backend_mut().resize(WIDTH, 50);
+    app.wait("Comparisons");
+    app.click("Comparisons", 0);
+    app.wait("Sort");
+    app.wait("adaptive models");
+    app.press(KeyCode::Down);
+
+    let assert_order = |screen: String, labels: [&str; 4]| {
+        let rows =
+            labels.map(|label| click_position(&screen, label, PROJECT_SIDEBAR_WIDTH as u16).0);
+        assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{screen}");
+    };
+    let original = [
+        "Fixture Author",
+        "Ada Chen",
+        "OpenAlex W42",
+        "adaptive models",
+    ];
+    assert_order(app.screen(), original);
+
+    app.press(KeyCode::Char('s'));
+    app.wait("Title");
+    assert_order(
+        app.screen(),
+        [
+            "adaptive models",
+            "Fixture Author",
+            "Ada Chen",
+            "OpenAlex W42",
+        ],
+    );
+
+    app.click("Title", PROJECT_SIDEBAR_WIDTH as u16);
+    app.wait("First author");
+    assert_order(
+        app.screen(),
+        [
+            "Ada Chen",
+            "Fixture Author",
+            "OpenAlex W42",
+            "adaptive models",
+        ],
+    );
+    app.press(KeyCode::Enter);
+    app.wait("1/9");
+    assert_eq!(app.workspace.active_document().unwrap().0.id, revision.id);
+    app.press(KeyCode::Esc);
+    app.wait("First author");
+
+    app.press(KeyCode::Char('s'));
+    app.wait("Newest");
+    assert_order(
+        app.screen(),
+        [
+            "adaptive models",
+            "Ada Chen",
+            "Fixture Author",
+            "OpenAlex W42",
+        ],
+    );
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from project?");
+    assert!(app.screen().contains(&revision.id.to_string()));
+    app.press(KeyCode::Esc);
+
+    app.press(KeyCode::Char('s'));
+    app.wait("Sort");
+    assert_order(app.screen(), original);
+    let projects = app.store.load_projects().unwrap();
+    assert_eq!(projects.records()[0].papers(), members);
+}
+
+#[test]
 fn tab_return_to_project_restores_its_papers_before_the_next_poll() {
     let mut app = Fixture::new();
     let second = app.cached_unsaved_paper("Second study");
