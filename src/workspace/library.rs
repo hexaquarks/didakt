@@ -521,13 +521,17 @@ impl Dashboard {
         }
 
         if changed {
-            self.queue.reconcile(&self.saved);
+            self.reconcile_queue();
         }
         changed
     }
 
     pub(super) fn saved(&self) -> &SavedPapers {
         &self.saved
+    }
+
+    pub(super) fn reconcile_queue(&mut self) {
+        self.queue.reconcile(&self.saved);
     }
 
     pub(super) fn queue_job(&mut self, mut job: QueueJob) {

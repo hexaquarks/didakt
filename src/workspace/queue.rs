@@ -22,14 +22,15 @@ use super::{
     Focus, Workspace,
     actions::Source,
     input::{is_list_navigation, move_list_selection},
-    keybindings::REMOVE_PAPER_KEY,
+    keybindings::{CLEAR_SAVED_FILTERS_KEY, REMOVE_PAPER_KEY},
+    library::search::Search,
     navigation::ReaderOrigin,
     queue_worker::{QueueDetails, QueueJob, QueueReply},
     research::{MoveDirection, QueueOutcome, QueueUndo, ReadingQueue},
     sidebar::Destination,
-    view::below_header,
 };
 
+mod filter;
 mod rows;
 
 pub(super) const TITLE: &str = "Reading queue";
@@ -44,6 +45,9 @@ pub(super) struct QueueView {
     reading_count: usize,
     repeated_titles: HashSet<String>,
     selected: usize,
+    query: String,
+    search: Option<Search<filter::Origin>>,
+    hidden_selection: Option<PaperId>,
     undo: Option<(QueueUndo, PaperId)>,
     restore_selection: Option<PaperId>,
     offer_undo: bool,
@@ -59,6 +63,7 @@ pub(super) struct QueueView {
 
 #[derive(Default)]
 struct Geometry {
+    controls: Vec<(Rect, KeyCode)>,
     hits: Vec<super::library::row::Hit>,
     pinned_count: usize,
     scroll: ListScroll,
@@ -67,6 +72,7 @@ struct Geometry {
 pub(super) enum Action {
     Open(PaperId),
     Saved,
+    Refilter,
     Work(QueueJob),
 }
 
@@ -120,6 +126,7 @@ impl QueueView {
     }
 
     pub(super) fn depart(&mut self) {
+        self.search = None;
         self.offer_undo = false;
         self.undo = None;
         self.restore_selection = None;
@@ -132,27 +139,54 @@ impl QueueView {
             .take()
             .or_else(|| self.selected_id().cloned());
 
-        let is_saved = |id: &&PaperId| saved.position(id).is_some();
-        self.paper_ids = self
+        let query = self.query.to_lowercase();
+        let terms: Vec<_> = query.split_whitespace().collect();
+        let papers: HashMap<_, _> = saved
+            .entries()
+            .iter()
+            .map(|entry| (&entry.paper.id, &entry.paper))
+            .collect();
+        let visible = |id: &&PaperId| {
+            papers
+                .get(*id)
+                .is_some_and(|paper| filter::matches(paper, &terms))
+        };
+
+        let mut ids: Vec<_> = self
             .queue
             .reading()
             .iter()
             .map(|paper| &paper.id)
-            .filter(is_saved)
+            .filter(visible)
             .cloned()
             .collect();
-        self.reading_count = self.paper_ids.len();
-        self.repeated_titles = repeated_reading_titles(saved, &self.paper_ids);
+        self.reading_count = ids.len();
+        self.repeated_titles = repeated_reading_titles(saved, &ids);
 
-        self.paper_ids.extend(
+        ids.extend(
             self.queue
                 .up_next()
                 .iter()
                 .map(|paper| &paper.id)
-                .filter(is_saved)
+                .filter(visible)
                 .cloned(),
         );
 
+        if self.paper_ids != ids {
+            self.paper_ids = ids;
+            let geometry = self.geometry.get_mut();
+            geometry.clear();
+            geometry.scroll.reveal_selection();
+        }
+
+        // Retain the last selection through a temporarily empty search.
+        let previous = previous.or_else(|| self.hidden_selection.take());
+        if self.paper_ids.is_empty() && !self.query.is_empty() {
+            self.hidden_selection = previous;
+            self.selected = 0;
+            return;
+        }
+        self.hidden_selection = None;
         let retained = previous
             .as_ref()
             .and_then(|id| self.paper_ids.iter().position(|entry| entry == id));
@@ -304,8 +338,20 @@ impl QueueView {
         self.add_retries.get(id).map(|(_, job)| job.clone())
     }
 
+    fn retry_hidden(&self) -> bool {
+        if self.query.is_empty() {
+            return false;
+        }
+
+        match &self.retry {
+            Some(QueueJob::Move(..)) => true,
+            Some(QueueJob::Finish(id) | QueueJob::Remove(id)) => !self.paper_ids.contains(id),
+            _ => false,
+        }
+    }
+
     pub(super) fn retry(&self) -> Option<QueueJob> {
-        if self.working {
+        if self.working || self.retry_hidden() {
             return None;
         }
 
@@ -319,7 +365,12 @@ impl QueueView {
         let pending_open = self
             .selected_id()
             .and_then(|id| self.open_retries.get_key_value(id))
-            .or_else(|| self.open_retries.iter().max_by_key(|(id, at)| (**at, *id)));
+            .or_else(|| {
+                self.open_retries
+                    .iter()
+                    .filter(|(id, _)| self.query.is_empty() || self.paper_ids.contains(id))
+                    .max_by_key(|(id, at)| (**at, *id))
+            });
         if let Some((id, at)) = pending_open {
             // An open can be recorded as soon as the worker finishes an existing refresh.
             return Some(QueueJob::Opened(id.clone(), *at));
@@ -329,6 +380,11 @@ impl QueueView {
     }
 
     pub(super) fn move_available(&self, id: &PaperId, direction: MoveDirection) -> bool {
+        // Moves swap neighbors in the stored queue, including hidden papers.
+        if !self.query.is_empty() {
+            return false;
+        }
+
         let pending = self.queue.up_next();
         let Some(index) = pending.iter().position(|paper| paper.id == *id) else {
             return false;
@@ -341,6 +397,13 @@ impl QueueView {
     }
 
     pub(super) fn key(&mut self, key: KeyCode) -> Option<Action> {
+        if key == KeyCode::Char('/') {
+            self.start_search();
+            return None;
+        }
+        if key == KeyCode::Char(CLEAR_SAVED_FILTERS_KEY) {
+            return self.clear_filter();
+        }
         if key == KeyCode::Char('r') {
             return self.retry().or(Some(QueueJob::Refresh)).map(Action::Work);
         }
@@ -375,6 +438,25 @@ impl QueueView {
         Some(Action::Work(command))
     }
 
+    fn clear_filter(&mut self) -> Option<Action> {
+        self.search = None;
+        if self.query.is_empty() {
+            return None;
+        }
+
+        self.query.clear();
+        Some(Action::Refilter)
+    }
+
+    pub(super) fn filter_control(&self, point: Position) -> Option<KeyCode> {
+        self.geometry
+            .borrow()
+            .controls
+            .iter()
+            .find(|(area, _)| area.contains(point))
+            .map(|(_, key)| *key)
+    }
+
     pub(super) fn cancel_drag(&mut self) {
         self.geometry.get_mut().scroll.cancel_drag();
     }
@@ -386,13 +468,14 @@ impl QueueView {
             return false;
         };
 
+        self.search = None;
         self.selected = hit.index;
         geometry.scroll.reveal_selection();
         hit.notes.is_some_and(|area| area.contains(point))
     }
 
     pub(super) fn has_retry(&self) -> bool {
-        self.retry.is_some() || !self.open_retries.is_empty()
+        self.retry().is_some()
     }
 
     pub(super) fn has_undo(&self) -> bool {
@@ -400,7 +483,7 @@ impl QueueView {
     }
 
     pub(super) fn can_browse_saved(&self) -> bool {
-        self.paper_ids.is_empty() && !self.loading && !self.has_retry()
+        self.query.is_empty() && self.paper_ids.is_empty() && !self.loading && !self.has_retry()
     }
 
     pub(super) fn scroll(&mut self, mouse: MouseEvent) -> bool {
@@ -413,9 +496,12 @@ impl QueueView {
     fn visible_notice(&self) -> Option<&str> {
         // Returning from the reader can fail a refresh before the next draw.
         // Match Retry, which records pending opens ahead of a refresh.
-        let refresh_failed = matches!(self.retry, Some(QueueJob::Refresh));
-        if !self.open_retries.is_empty() && (self.notice.is_none() || refresh_failed) {
+        if matches!(self.retry(), Some(QueueJob::Opened(..))) {
             return Some("Could not record successful open");
+        }
+
+        if self.retry_hidden() {
+            return Some("Clear search to retry queue update");
         }
 
         self.notice.as_deref()
@@ -430,13 +516,11 @@ impl QueueView {
         }
 
         let title = Line::styled(TITLE, theme::page_title(focused));
-        frame.render_widget(Destination::ReadingQueue.heading(title, area.width), area);
-        let heading_rows = if area.height > HEADING_ROWS {
-            HEADING_ROWS
-        } else {
-            1
-        };
-        let content = below_header(area, heading_rows);
+        let heading = Destination::ReadingQueue.heading(title, area.width);
+        let title_width = heading.width() as u16;
+        frame.render_widget(heading, area);
+
+        let content = self.draw_filter(frame, area, title_width, focused, &mut geometry);
         let notice = self
             .visible_notice()
             .or_else(|| workspace.project_ui.feedback());
@@ -461,8 +545,10 @@ impl QueueView {
             geometry.scroll.clear_geometry();
             let message = if self.loading {
                 "Loading reading queue…"
-            } else if self.retry.is_some() {
+            } else if matches!(self.retry, Some(QueueJob::Refresh)) {
                 "Reading queue unavailable"
+            } else if !self.query.is_empty() {
+                "No matching queued papers"
             } else {
                 "No papers in the reading queue"
             };
@@ -481,6 +567,7 @@ impl QueueView {
 
 impl Geometry {
     fn clear(&mut self) {
+        self.controls.clear();
         self.hits.clear();
         self.scroll.cancel_drag();
         self.scroll.clear_geometry();
@@ -578,6 +665,8 @@ impl Workspace {
 
     pub(super) fn open_queue_entry(&mut self, id: PaperId) {
         if self.show_reading_queue() {
+            let action = self.dashboard.queue.clear_filter();
+            self.apply_queue_action(action);
             self.dashboard.queue.select(id);
         }
     }
@@ -613,6 +702,7 @@ impl Workspace {
                     self.start_reader(paper, super::navigation::ReaderOrigin::ReadingQueue(id));
                 }
             }
+            Some(Action::Refilter) => self.dashboard.reconcile_queue(),
             Some(Action::Saved) => {
                 self.show_saved_papers();
             }
