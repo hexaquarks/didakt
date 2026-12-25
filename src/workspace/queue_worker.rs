@@ -1,13 +1,11 @@
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
-use std::{collections::HashMap, fs, io, path::Path, time::SystemTime};
+use std::{collections::HashMap, io, path::Path};
 
 use time::OffsetDateTime;
 
 use crate::{
     library::{Library, ReadingPosition, SaveOutcome},
     paper::{Paper, PaperId},
-    pdf::{PdfCache, check_edition, validate_cached_pdf},
+    pdf::{CachedPdfRevision, PdfCache, check_edition, validate_cached_pdf},
 };
 
 use super::research::{
@@ -50,32 +48,6 @@ pub(super) enum QueuePdfStatus {
     Ready,
     Missing,
     Unavailable,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct CachedPdfRevision {
-    bytes: u64,
-    modified: SystemTime,
-    #[cfg(unix)]
-    file_identity: (u64, u64),
-    #[cfg(unix)]
-    changed_at: (i64, i64),
-}
-
-impl CachedPdfRevision {
-    fn read(path: &Path) -> io::Result<Self> {
-        let metadata = fs::metadata(path)?;
-
-        Ok(Self {
-            bytes: metadata.len(),
-            modified: metadata.modified()?,
-            // Replacements can preserve size and mtime. Change time also guards inode reuse.
-            #[cfg(unix)]
-            file_identity: (metadata.dev(), metadata.ino()),
-            #[cfg(unix)]
-            changed_at: (metadata.ctime(), metadata.ctime_nsec()),
-        })
-    }
 }
 
 #[derive(Default)]
@@ -262,7 +234,7 @@ fn paper_details(
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
+    use std::{fs, num::NonZeroU32};
 
     use super::*;
 

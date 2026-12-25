@@ -104,6 +104,7 @@ mod tests {
         let pdf = include_bytes!("../../tests/fixtures/graphics-pages.pdf");
         let digest = blake3::hash(pdf).to_string();
 
+        let mut reader = None;
         for number in 1..=INBOX_CACHE_FILES + 1 {
             let id = PaperId::openalex(&format!("W{number}"), &digest).unwrap();
             let mut staged = NamedTempFile::new_in(root.path()).unwrap();
@@ -113,7 +114,12 @@ mod tests {
             cache.keep_inbox_pdf(&id).unwrap();
 
             if number == 1 {
-                cache.open_cached(&id, false).unwrap().unwrap();
+                let first = cache.inbox_pdf(&id).unwrap().unwrap();
+                fs::File::open(first)
+                    .unwrap()
+                    .set_modified(std::time::UNIX_EPOCH)
+                    .unwrap();
+                reader = cache.open_cached(&id, false).unwrap();
             }
         }
         drop(cache);
@@ -122,6 +128,8 @@ mod tests {
         let count = fs::read_dir(root.path().join("inbox")).unwrap().count();
         assert_eq!(count, INBOX_CACHE_FILES);
         let first = PaperId::openalex("W1", &digest).unwrap();
+        assert!(cache.inbox_pdf(&first).unwrap().is_none());
+        assert_eq!(reader.unwrap().pages().len(), 2);
         assert!(cache.open_cached(&first, false).unwrap().is_some());
 
         let recent = PaperId::openalex(&format!("W{}", INBOX_CACHE_FILES + 1), &digest).unwrap();
