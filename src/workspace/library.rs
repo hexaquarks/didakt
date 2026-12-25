@@ -711,9 +711,20 @@ impl Dashboard {
         &mut self,
         paper: Paper,
         initial_position: Option<ReadingPosition>,
+        turns: &[CompletedTurn],
     ) {
-        let position = self.note_retry_position(&paper.id).or(initial_position);
+        let id = paper.id.clone();
+        let position = self.note_retry_position(&id).or(initial_position);
+        let checkpoint_queued = self
+            .pending
+            .get(&id)
+            .is_some_and(|save| matches!(save.kind, SaveKind::Note | SaveKind::Position));
         self.submit_save(paper, position, SaveKind::Note);
+
+        // The worker verifies membership before writing, even if the reader has switched tabs.
+        if !checkpoint_queued {
+            self.checkpoint_chat(&id, turns);
+        }
     }
 
     pub(super) fn note_retry_position(&self, id: &PaperId) -> Option<ReadingPosition> {

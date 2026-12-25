@@ -873,8 +873,9 @@ impl Workspace {
             .and_then(|_| self.graphics.get_mut().displayed_resume_position());
 
         if from_note {
+            let turns = self.assistant.finalized_turns(&paper.id);
             self.dashboard
-                .ensure_saved_from_note(paper, initial_position);
+                .ensure_saved_from_note(paper, initial_position, turns);
         } else {
             self.dashboard.ensure_saved(paper, initial_position);
         }
