@@ -9,7 +9,7 @@ fn saved_range_ignores_a_completed_load_from_before_reopen() {
     fs::write(&path, PDF).unwrap();
 
     let mut workspace = Workspace {
-        pdf_loads: Some(super::PdfLoads::new(cache)),
+        pdf_loads: Some(crate::workspace::PdfLoads::new(cache)),
         ..Workspace::default()
     };
     workspace.open(paper.clone());
