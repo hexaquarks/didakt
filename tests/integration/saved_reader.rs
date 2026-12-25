@@ -2948,7 +2948,7 @@ fn reopening_a_held_download_waits_for_explicit_retry_after_failure() {
     rate_limit_pdf(first);
     wait_until_screen(&mut workspace, |screen| {
         assert!(server.try_accept().is_none(), "Unexpected automatic retry");
-        screen.contains("Could not open PDF")
+        screen.contains("429") && screen.contains("Retry")
     });
 
     press(&mut workspace, KeyCode::Char('r'));
