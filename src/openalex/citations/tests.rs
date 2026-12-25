@@ -129,7 +129,10 @@ fn worker_delivers_explicit_and_unknown_pdf_status_for_the_requested_generation(
 
     let missing_locations = &page.rows[2];
     assert_eq!(missing_locations.paper.id.work_id(), "W75");
-    assert_eq!(missing_locations.availability, CitationAvailability::Unchecked);
+    assert_eq!(
+        missing_locations.availability,
+        CitationAvailability::Unchecked
+    );
 
     assert!(shared.page_response.borrow().is_none());
     assert!(channel.poll().is_none());
@@ -409,7 +412,7 @@ fn quota_pause_uses_only_the_matching_stale_page_and_never_invents_zero() {
         &headers,
         super::super::FILTER_COST,
     );
-    let mut request = request("W25");
+    let request = request("W25");
     let url = Url::parse("https://example.org/expired.pdf").unwrap();
     let file = tempfile::NamedTempFile::new_in(root.path()).unwrap();
     std::fs::write(
@@ -451,6 +454,14 @@ fn quota_pause_uses_only_the_matching_stale_page_and_never_invents_zero() {
     );
     assert_eq!(cached.rows[0].availability, CitationAvailability::Unchecked);
 
+    let mut other_direction = request.clone();
+    other_direction.direction = CitationDirection::CitedBy;
+    assert!(
+        runtime
+            .block_on(lookup(&shared, &mut pages, &other_direction))
+            .is_err()
+    );
+
     // The same offer must be verifiable when the metadata is fresh.
     pages.get_mut(&key).unwrap().0 = Instant::now();
     let fresh = runtime
@@ -458,13 +469,6 @@ fn quota_pause_uses_only_the_matching_stale_page_and_never_invents_zero() {
         .unwrap();
     assert_eq!(fresh.rows[0].availability, CitationAvailability::Readable);
     assert!(shared.pdf_responses.borrow().is_empty());
-
-    request.direction = CitationDirection::CitedBy;
-    assert!(
-        runtime
-            .block_on(lookup(&shared, &mut pages, &request))
-            .is_err()
-    );
 }
 
 #[test]
