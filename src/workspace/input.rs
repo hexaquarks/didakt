@@ -1536,7 +1536,7 @@ impl Workspace {
 
     fn handle_paper_information(&mut self, event: Event) {
         if let Some(dialog) = &mut self.paper_information
-            && dialog.handle(event)
+            && dialog.handle(event, self.graphics.get_mut())
         {
             self.paper_information = None;
         }
