@@ -467,6 +467,7 @@ fn paper(id: &str, version: u32) -> Paper {
         summary: "A deterministic local fixture.".into(),
         categories: vec!["cs.AI".into()],
         pdf_url: "offline".into(),
+        pdf_check_failed: false,
         published_at: None,
         publication: None,
     }

@@ -495,6 +495,17 @@ impl PageSlice {
         (numerator / denominator).min(u64::from(bitmap_height)) as u32
     }
 
+    // Clip only the painted slice. Keep the original layout for scrolling,
+    // history and PDF hit testing while the drawer slides over the page.
+    pub(super) fn beside_drawer(mut self, pane: Rect, right: u16) -> (Self, Rect) {
+        let mut area = self.area(pane);
+        let covered = right.saturating_sub(area.x).min(area.width);
+        area.x += covered;
+        area.width -= covered;
+        self.left += covered;
+        (self, area)
+    }
+
     pub(super) fn area(self, pane: Rect) -> Rect {
         let image_width = self
             .key

@@ -6,8 +6,8 @@ use std::{
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use time::Month;
 
+use crate::arxiv::valid_arxiv_id;
 use crate::markdown;
 use crate::paper::PaperId;
 
@@ -18,19 +18,6 @@ const PAGE_QUERY_PREFIX: &str = "?p=";
 // A validated identifier needs only its legacy archive slash escaped.
 const ID_PATH_ENCODING: &AsciiSet = &CONTROLS.add(b'/');
 
-const YEAR_DIGITS: usize = 2;
-const YEAR_MONTH_DIGITS: usize = 4;
-const LEGACY_SEQUENCE_DIGITS: usize = 3;
-const EARLY_MODERN_SEQUENCE_DIGITS: usize = 4;
-const CURRENT_SEQUENCE_DIGITS: usize = 5;
-const LEGACY_SUBJECT_LETTERS: usize = 2;
-
-// arXiv records the submission month as YYMM in both identifier formats.
-const FIRST_LEGACY_MONTH: &str = "9107";
-const LAST_LEGACY_MONTH: &str = "0703";
-const FIRST_MODERN_MONTH: &str = "0704";
-const FIRST_FIVE_DIGIT_MONTH: &str = "1501";
-
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct SourceLink {
     paper_id: PaperId,
@@ -39,6 +26,10 @@ pub(super) struct SourceLink {
 
 impl SourceLink {
     pub(super) fn new(paper_id: PaperId, page: Option<NonZeroUsize>) -> Option<Self> {
+        if !paper_id.has_pdf() {
+            return None;
+        }
+
         if paper_id.version().is_some() && !valid_arxiv_id(paper_id.work_id()) {
             return None;
         }
@@ -65,6 +56,9 @@ impl SourceLink {
 
     fn destination(&self) -> String {
         let mut destination = match &self.paper_id {
+            PaperId::ArxivRecord { .. } | PaperId::Record { .. } => {
+                unreachable!("notebook sources require a PDF edition")
+            }
             PaperId::Arxiv { arxiv_id, version } => {
                 let encoded_id = utf8_percent_encode(arxiv_id, ID_PATH_ENCODING);
                 format!("{SOURCE_PREFIX}{encoded_id}/v{version}")
@@ -150,72 +144,6 @@ pub(super) fn links(markdown: &str) -> impl Iterator<Item = (Range<usize>, Sourc
         })
 }
 
-fn valid_arxiv_id(id: &str) -> bool {
-    if let Some((archive, number)) = id.split_once('/') {
-        if !valid_archive(archive) || number.len() != YEAR_MONTH_DIGITS + LEGACY_SEQUENCE_DIGITS {
-            return false;
-        }
-
-        let Some(year_month) = number.get(..YEAR_MONTH_DIGITS) else {
-            return false;
-        };
-        let sequence = &number[YEAR_MONTH_DIGITS..];
-
-        // Legacy identifiers span the rollover from 1999 to 2000.
-        let legacy_month = year_month >= FIRST_LEGACY_MONTH || year_month <= LAST_LEGACY_MONTH;
-
-        return legacy_month && valid_year_month(year_month) && valid_sequence(sequence);
-    }
-
-    let Some((year_month, sequence)) = id.split_once('.') else {
-        return false;
-    };
-
-    if !valid_year_month(year_month) || year_month < FIRST_MODERN_MONTH {
-        return false;
-    }
-
-    let sequence_digits = if year_month < FIRST_FIVE_DIGIT_MONTH {
-        EARLY_MODERN_SEQUENCE_DIGITS
-    } else {
-        CURRENT_SEQUENCE_DIGITS
-    };
-
-    sequence.len() == sequence_digits && valid_sequence(sequence)
-}
-
-fn valid_archive(archive: &str) -> bool {
-    let name = if let Some((name, subject)) = archive.split_once('.') {
-        if subject.len() != LEGACY_SUBJECT_LETTERS
-            || !subject.bytes().all(|byte| byte.is_ascii_uppercase())
-        {
-            return false;
-        }
-
-        name
-    } else {
-        archive
-    };
-
-    name.split('-')
-        .all(|word| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase()))
-}
-
-fn valid_year_month(value: &str) -> bool {
-    if value.len() != YEAR_MONTH_DIGITS || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return false;
-    }
-
-    let month = &value[YEAR_DIGITS..];
-    month
-        .parse::<u8>()
-        .is_ok_and(|month| Month::try_from(month).is_ok())
-}
-
-fn valid_sequence(value: &str) -> bool {
-    value.bytes().all(|byte| byte.is_ascii_digit()) && value.parse::<NonZeroU32>().is_ok()
-}
-
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
@@ -230,6 +158,19 @@ mod tests {
         SourceLink {
             paper_id: paper(id, version),
             page: page.map(|page| NonZeroUsize::new(page).unwrap()),
+        }
+    }
+
+    #[test]
+    fn metadata_records_cannot_create_notebook_pdf_sources() {
+        let preprint = PaperId::ArxivRecord {
+            submission: "2501.12345".into(),
+            version: NonZeroU32::MIN,
+        };
+
+        for record in [PaperId::record("W42").unwrap(), preprint] {
+            assert!(SourceLink::new(record.clone(), None).is_none());
+            assert!(SourceLink::new(record, Some(NonZeroUsize::MIN)).is_none());
         }
     }
 

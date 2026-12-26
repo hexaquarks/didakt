@@ -1,3 +1,4 @@
+mod citations;
 mod europe;
 pub(crate) use europe::EuropeAccess;
 pub(crate) mod inbox;
@@ -13,7 +14,7 @@ use quota::{FILTER_COST, Quota, SEARCH_COST};
 use std::{cell::RefCell, io, num::NonZeroUsize, rc::Rc, sync::mpsc, thread, time::Duration};
 
 use futures_util::{
-    future::{Either, join, select},
+    future::{Either, select},
     stream::{FuturesUnordered, StreamExt},
 };
 use lru::LruCache;
@@ -43,6 +44,7 @@ const RATE_LIMIT: &str = "Search limit reached. Try again later.";
 const UNAVAILABLE: &str = "Could not reach the paper index.";
 
 pub(crate) struct Client {
+    pub(crate) citations: citations::Channel,
     arrivals: watch::Sender<Option<ArrivalRequest>>,
     batches: mpsc::Receiver<ArrivalCompletion>,
     quota: Quota,
@@ -52,6 +54,7 @@ pub(crate) struct Client {
 
 impl Client {
     pub(crate) fn start(cache: PdfCache) -> io::Result<Self> {
+        let (citations, worker) = citations::Channel::new();
         let (updates, incoming) = watch::channel(None);
         let (outgoing, completions) = mpsc::channel();
         let (arrivals, requests) = watch::channel(None);
@@ -75,9 +78,10 @@ impl Client {
             .spawn(move || {
                 let shared = Rc::new(Shared::new(cache, http, budget));
                 let mut browse = Worker::new(shared.clone());
-                let mut inbox = Worker::new(shared);
+                let mut inbox = Worker::new(shared.clone());
 
-                runtime.block_on(join(
+                runtime.block_on(futures_util::future::join3(
+                    worker.run(shared),
                     browse.run(incoming, outgoing),
                     inbox.run_arrivals(requests, results),
                 ));
@@ -85,6 +89,7 @@ impl Client {
             })?;
 
         Ok(Self {
+            citations,
             updates,
             completions,
             arrivals,
@@ -104,6 +109,7 @@ impl Client {
     }
 
     pub(crate) fn cancel_disabled(&self, sources: crate::discovery::Sources) {
+        self.citations.cancel_disabled(sources);
         self.updates.send_if_modified(|pending| {
             if pending
                 .as_ref()
@@ -158,6 +164,10 @@ struct Shared {
     quota: Quota,
     next_request: Mutex<Instant>,
     europe: europe::Archive,
+    #[cfg(test)]
+    page_responses: RefCell<std::collections::VecDeque<(Url, Page)>>,
+    #[cfg(test)]
+    pdf_responses: RefCell<std::collections::HashMap<Url, tempfile::NamedTempFile>>,
     editions: RefCell<LruCache<String, Edition>>,
 }
 
@@ -258,10 +268,16 @@ impl Worker {
             .skip(query.start % PAGE_SIZE);
         let checked = self
             .shared
-            .verify_batch(candidates, target, None, |index, paper| {
-                found = true;
-                publish(query.start + index, paper);
-            })
+            .verify_batch(
+                candidates,
+                target,
+                query.include_without_pdf,
+                None,
+                |index, paper| {
+                    found = true;
+                    publish(query.start + index, paper);
+                },
+            )
             .await?;
 
         if matches!(query.route(), crate::discovery::Route::EuropePmc(_)) {
@@ -285,6 +301,10 @@ impl Shared {
             quota,
             next_request: Mutex::new(Instant::now()),
             europe: europe::Archive::default(),
+            #[cfg(test)]
+            page_responses: RefCell::default(),
+            #[cfg(test)]
+            pdf_responses: RefCell::default(),
             editions: RefCell::new(LruCache::new(MAX_EDITIONS)),
         }
     }
@@ -293,6 +313,7 @@ impl Shared {
         &self,
         candidates: impl Iterator<Item = &'a Work>,
         target: usize,
+        include_without_pdf: bool,
         slots: Option<&tokio::sync::Semaphore>,
         mut publish: impl FnMut(usize, Paper),
     ) -> Result<usize, DiscoveryError> {
@@ -326,8 +347,8 @@ impl Shared {
                 // Paging counts whole works. Don't split an alternate copy
                 // across batches or let a slow host hold up a faster one.
                 let copies = work.copies();
-                let attempts = if work.article.is_some() {
-                    1
+                let attempts = if let Some(article) = &work.article {
+                    usize::from(article.offers_pdf())
                 } else {
                     copies.len()
                 };
@@ -339,6 +360,10 @@ impl Shared {
                 let index = offset;
                 offset += 1;
                 if attempts == 0 || work.key().is_none() {
+                    if include_without_pdf && let Some(paper) = work.metadata() {
+                        publish(index, paper);
+                        found += 1;
+                    }
                     continue;
                 }
 
@@ -349,7 +374,7 @@ impl Shared {
                         Some(slots) => Some(slots.acquire().await.expect("open PDF queue")),
                         None => None,
                     };
-                    (index, self.verify(work, copies).await)
+                    (index, self.verify(work, copies, include_without_pdf).await)
                 });
             }
 
@@ -387,6 +412,17 @@ impl Shared {
         tokio::time::sleep_until(*next).await;
         self.quota.reserve(cost)?;
         *next = Instant::now() + REQUEST_INTERVAL;
+
+        #[cfg(test)]
+        if url.host_str() == Some("api.openalex.org") {
+            let (expected, page) = self
+                .page_responses
+                .borrow_mut()
+                .pop_front()
+                .expect("unexpected OpenAlex request");
+            assert_eq!(url, expected);
+            return Ok(page);
+        }
 
         let mut response = self
             .http
@@ -430,10 +466,20 @@ impl Shared {
             .clone()
     }
 
+    async fn stage_copy(&self, url: &Url) -> io::Result<tempfile::NamedTempFile> {
+        #[cfg(test)]
+        if let Some(file) = self.pdf_responses.borrow_mut().remove(url) {
+            return Ok(file);
+        }
+
+        self.cache.stage_external(url.as_str()).await
+    }
+
     async fn verify(
         &self,
         work: &Work,
         copies: Vec<Url>,
+        include_without_pdf: bool,
     ) -> Result<(Option<Paper>, usize), DiscoveryError> {
         let key = work.key().expect("checked work identifier");
 
@@ -442,7 +488,10 @@ impl Shared {
         let edition = self.edition(key);
         let mut verified = edition.lock().await;
         if work.article.is_some() {
-            return Ok((self.verify_article(work, key, &mut verified).await?, 0));
+            let paper = self
+                .verify_article(work, key, &mut verified, include_without_pdf)
+                .await?;
+            return Ok((paper, 0));
         }
 
         if let Some((id, url)) = verified.as_ref()
@@ -454,7 +503,7 @@ impl Shared {
 
         let mut copies = copies.into_iter();
         while let Some(url) = copies.next() {
-            if let Ok(file) = self.cache.stage_external(url.as_str()).await
+            if let Ok(file) = self.stage_copy(&url).await
                 && let Ok(id) = self.cache.accept_external(key, file).await
             {
                 *verified = Some((id.clone(), url.clone()));
@@ -463,7 +512,7 @@ impl Shared {
             }
         }
 
-        Ok((None, 0))
+        Ok((work.failed_check(include_without_pdf), 0))
     }
 }
 
@@ -507,7 +556,7 @@ mod tests {
         runtime.block_on(async {
             let edition = shared.edition("W1");
             let pending = edition.lock().await;
-            let waiting = std::pin::pin!(shared.verify(&work, work.copies()));
+            let waiting = std::pin::pin!(shared.verify(&work, work.copies(), false));
             let ready = std::pin::pin!(std::future::ready(()));
             let Either::Right(((), waiting)) = select(waiting, ready).await else {
                 panic!("A second verifier bypassed the active transfer");
@@ -586,6 +635,7 @@ mod tests {
             let (updates, incoming) = watch::channel(None);
 
             let client = Self {
+                citations: citations::Channel::new().0,
                 updates,
                 completions: mpsc::channel().1,
                 arrivals: watch::channel(None).0,
@@ -595,6 +645,44 @@ mod tests {
 
             (client, incoming)
         }
+    }
+
+    #[test]
+    fn broad_search_returns_metadata_without_a_pdf_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let shared = Rc::new(Shared::new(cache, reqwest::Client::new(), Quota::default()));
+        let mut worker = Worker::new(shared);
+        let mut query = Query::new(Route::OpenAlex(None), "botany").unwrap();
+        assert!(works::url(&query).unwrap().as_str().contains("has_pdf_url"));
+
+        query.include_without_pdf = true;
+        let url = works::url(&query).unwrap();
+        assert!(!url.as_str().contains("has_pdf_url"));
+        let page = serde_json::from_value(json!({
+            "meta": {"count": 2},
+            "results": [
+                {"id": "invalid", "language": "en", "title": "Bad ID"},
+                {"id": "https://openalex.org/W42", "language": "en", "title": "Botany"}
+            ]
+        }))
+        .unwrap();
+        worker.pages.put(url, page);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let mut published = Vec::new();
+        let result = runtime
+            .block_on(worker.discover(query, |rank, paper| {
+                published.push((rank, paper.id, paper.pdf_url));
+            }))
+            .unwrap();
+
+        let id = crate::paper::PaperId::record("W42").unwrap();
+        assert_eq!(published, vec![(1, id, String::new())]);
+        assert!(matches!(result, FeedResults::Verified { next: None }));
     }
 
     #[test]

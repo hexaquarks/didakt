@@ -13,6 +13,7 @@ use super::{WorkspaceLayout, pane_content};
 use crate::workspace::{
     EditorInputMode, Focus, Workspace,
     actions::{Command, Source},
+    cite,
     keybindings::{
         ABSTRACT_HINT, ABSTRACT_KEY, ACTIONS_HINT, ADD_PAPERS_HINT, ADD_PAPERS_KEY,
         EDITOR_ACTIONS_HINT, KEYBINDINGS_KEY, NOTES_RETRY_HINT, NOTES_RETRY_KEY,
@@ -278,6 +279,11 @@ impl PaneFooter {
         }
     }
 
+    pub(in crate::workspace) fn cite_shortcut(&mut self) {
+        let command = StatusCommand::Key(KeyCode::Char(cite::KEY));
+        self.push(theme::shortcuts(&[(cite::HINT, "Cite")]), Some(command));
+    }
+
     pub(in crate::workspace) fn open_shortcut(&mut self, label: &str) {
         let command = StatusCommand::Key(KeyCode::Enter);
         let style = theme::primary_action();
@@ -348,6 +354,7 @@ impl PaneFooter {
         actions: bool,
         queued: bool,
         has_preview_column: bool,
+        has_pdf: bool,
     ) {
         let mut controls = Vec::new();
         if let Some(label) = dismiss {
@@ -366,7 +373,8 @@ impl PaneFooter {
         }
 
         // Browse only opens a paper on a keyboard Enter press.
-        self.paper_controls("Open", None, controls, queued, escape_available);
+        let label = if has_pdf { "Open" } else { "Details" };
+        self.paper_controls(label, None, controls, queued, escape_available);
     }
 
     pub(in crate::workspace) fn preview_findings(&mut self, column: u16) {
@@ -433,7 +441,7 @@ impl PaneFooter {
 
         let open_label = theme::action_label(label, theme::primary_action());
         let room_for_labels = open_label.width() + controls_width(true) <= self.width;
-        let resume = label != "Open";
+        let resume = !matches!(label, "Open" | "Details");
         let keep_enter = open.width() + controls_width(true) <= self.width
             || (resume && open.width() + controls_width(false) <= self.width);
         let show_labels = room_for_labels && !resume;
@@ -618,6 +626,12 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
             theme::shortcuts(&[("n", "Notes")]),
             Some(StatusCommand::Key(key)),
         );
+    }
+
+    if (saved || workspace.on_reading_queue() || project_papers)
+        && workspace.cite_target().is_some()
+    {
+        footer.cite_shortcut();
     }
 
     footer.place(pane, content, min_body_rows);

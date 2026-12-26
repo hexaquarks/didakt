@@ -95,6 +95,7 @@ impl Workspace {
                     self.inbox.toggle_read(id);
                 }
             }
+            Command::Cite => self.cite_selected(),
             Command::Actions => self.open_actions(),
             Command::OpenQueue => self.open_selected_queue_entry(),
             Command::NextProblem => {
@@ -122,6 +123,7 @@ impl Workspace {
             picker.hover_actions(frame, &self.hover.borrow());
         } else if let Some(dialog) = &self.inbox.view.preview_dialog {
             let panel = preview::Panel {
+                saved: self.dashboard.saved(),
                 preview: &self.discovery.preview,
                 loading: &self.pdf_loading,
             };
@@ -144,7 +146,11 @@ impl Workspace {
 
     pub(in crate::workspace) fn handle_inbox_overlay(&mut self, event: Event) -> bool {
         if let Some(dialog) = &mut self.inbox.view.preview_dialog {
-            if self.dashboard.queue.contains(dialog.paper_id()) && dialog.opens_queue(&event) {
+            if dialog.requests_cite(&event) {
+                let paper = dialog.paper.clone();
+                self.open_citation(&paper);
+            } else if self.dashboard.queue.contains(dialog.paper_id()) && dialog.opens_queue(&event)
+            {
                 let id = dialog.paper_id().clone();
                 self.inbox.view.preview_dialog = None;
                 self.open_queue_entry(id);
@@ -179,7 +185,10 @@ impl Workspace {
         true
     }
 
-    fn open_inbox_paper(&mut self, paper: Paper) {
+    pub(in crate::workspace) fn open_inbox_paper(&mut self, paper: Paper) {
+        if self.show_record(&paper) {
+            return;
+        }
         if !self.prepare_paper_change() {
             return;
         }

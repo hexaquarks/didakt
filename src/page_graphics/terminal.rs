@@ -470,6 +470,10 @@ impl PreparedPage {
             Self::Herdr { .. } | Self::Halfblocks(_) => {
                 self.draw_cell_raster(frame, area, skip, left);
             }
+            // Fixed image rows cannot be cropped horizontally by the terminal.
+            Self::Fixed { .. } if left > 0 => {
+                self.draw_cell_raster(frame, area, skip, left);
+            }
             Self::Fixed {
                 protocol: SlicedProtocol::Sliced(rows),
                 ..
@@ -621,7 +625,11 @@ fn add_kitty_coordinates(
 }
 
 impl KittyTerminal {
-    fn prepare_page(&self, image: DynamicImage, cells: Size) -> io::Result<PreparedPage> {
+    pub(super) fn prepare_page(
+        &self,
+        image: DynamicImage,
+        cells: Size,
+    ) -> io::Result<PreparedPage> {
         let fallback = native_image_fallback(&image, cells)?;
         let id = rand::random::<NonZeroU32>();
         let kitty = Kitty::new(image, cells, id.get(), self.tmux, self.compress, false)

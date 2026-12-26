@@ -18,6 +18,7 @@ use crate::{
     theme,
     workspace::{
         actions::Command as PaperCommand,
+        cite,
         discovery::preview::{Preview, ResultList},
         input::{is_list_navigation, move_list_selection},
         keybindings::{ACTIONS_HINT, OPEN_QUEUE_HINT},
@@ -52,6 +53,7 @@ pub(in crate::workspace) struct Controls<'a> {
     pub actions_available: bool,
     pub queued: bool,
     pub loading: &'a PdfLoading,
+    pub saved: &'a crate::library::SavedPapers,
     pub preview: &'a RefCell<Preview>,
     pub visible: bool,
 }
@@ -159,6 +161,7 @@ pub(in crate::workspace) enum Command {
     Refresh,
     Browse,
     Actions,
+    Cite,
     OpenQueue,
     NextProblem,
     ShowMore(usize),
@@ -285,6 +288,7 @@ impl InboxView {
             .follows
             .iter()
             .filter(|(key, _)| self.can_fetch(key))
+            .filter(|(_, follow)| follow.include_without_pdf == state.include_without_pdf)
             .filter_map(|(key, follow)| Some((key, follow.failed_at, follow.day_offset(date)?)))
             .min_by_key(|(_, failed, offset)| (*failed, *offset))
             .map(|(key, _, _)| key.clone())
@@ -303,7 +307,7 @@ impl InboxView {
 
         let mut candidates = Vec::new();
         for (key, follow) in &state.follows {
-            if !self.can_fetch(key) {
+            if !self.can_fetch(key) || follow.include_without_pdf != state.include_without_pdf {
                 continue;
             }
             if let Some(cursor) = follow
@@ -334,11 +338,17 @@ impl InboxView {
             if !self.matches_subject(key) {
                 continue;
             }
-            if self.deferred.contains(key)
-                || follow
-                    .cursor
-                    .and_then(|cursor| cursor.within_week(self.today))
-                    .is_some()
+            if self.deferred.contains(key) {
+                return Some("Partial results");
+            }
+            if follow.include_without_pdf != state.include_without_pdf {
+                continue;
+            }
+
+            if follow
+                .cursor
+                .and_then(|cursor| cursor.within_week(self.today))
+                .is_some()
             {
                 return Some("Partial results");
             }
@@ -393,13 +403,16 @@ impl InboxView {
             self.reveal_in_days(&days, id);
         }
 
-        let current = self.rows.get(self.selected);
+        let current = self.retained_row(self.selected, state);
         let mut viewport = self.scroll.get_mut().position();
-        let anchor = self.rows.get(viewport.record);
+        let anchor = self.retained_row(viewport.record, state);
 
-        for retained in [current, anchor.filter(|_| viewport.detached)]
-            .into_iter()
-            .flatten()
+        for retained in [
+            current.as_ref(),
+            anchor.as_ref().filter(|_| viewport.detached),
+        ]
+        .into_iter()
+        .flatten()
         {
             let Some(shown) = self.expanded.get_mut(&retained.date) else {
                 continue;
@@ -474,7 +487,7 @@ impl InboxView {
                 record: heading,
                 ..ListPosition::default()
             };
-        } else if let Some(index) = anchor.and_then(|row| index_of(&row.key)) {
+        } else if let Some(index) = anchor.as_ref().and_then(|row| index_of(&row.key)) {
             viewport.record = index;
         } else {
             viewport.record = anchor
@@ -507,6 +520,19 @@ impl InboxView {
                 Command::ShowMore(_) | Command::Fetch(_) | Command::ToggleDay(_)
             )
         });
+    }
+
+    // A newly assigned PMCID can change both the key and the sort order.
+    fn retained_row(&self, index: usize, state: &InboxState) -> Option<feed::Row> {
+        let mut row = self.rows.get(index)?.clone();
+        if let feed::Key::Paper(id) = &row.key
+            && let Some(event) = state.event(id)
+        {
+            row.key = feed::Key::Paper(EventId::NewPaper(event.paper.id.work_id().to_owned()));
+            row.date = event.feed_date();
+        }
+
+        Some(row)
     }
 
     fn expand_default_days(&mut self, days: &[feed::Day]) {
@@ -935,6 +961,7 @@ impl InboxView {
     ) {
         if let Some(event) = self.selected().and_then(|id| state.event(id)) {
             let panel = preview::Panel {
+                saved: controls.saved,
                 preview: controls.preview,
                 loading: controls.loading,
             };
@@ -1247,6 +1274,8 @@ impl InboxView {
             if self.checking.contains(subject)
                 || self.deferred.contains(subject)
                 || follow.failed_at.is_some()
+                || (follow.sample.is_some()
+                    && follow.include_without_pdf != state.include_without_pdf)
                 || follow.day_offset(date).is_some()
             {
                 return None;
@@ -1493,7 +1522,14 @@ impl InboxView {
                         controls.push(("↵", label, Command::Fetch(day)));
                     }
                 }
-                feed::Kind::Paper => controls.push(("↵", "Open", Command::Open)),
+                feed::Kind::Paper => {
+                    let label = if event.is_some_and(|event| !event.paper.id.has_pdf()) {
+                        "Details"
+                    } else {
+                        "Open"
+                    };
+                    controls.push(("↵", label, Command::Open));
+                }
                 feed::Kind::More {
                     external,
                     remaining,
@@ -1587,11 +1623,21 @@ impl InboxView {
                 (key, label, command, line)
             })
             .collect();
-        let spaced_width = controls
+        let mut spaced_width = controls
             .iter()
             .map(|(_, _, _, text)| text.width())
             .sum::<usize>()
             + controls.len().saturating_sub(1);
+
+        // Cite remains in Actions when the extra key would compress the entire footer.
+        let cite = theme::shortcuts(&[(cite::HINT, "Cite")]);
+        if paper_controls.actions_available
+            && event.is_some()
+            && spaced_width + 1 + cite.width() <= usize::from(area.width)
+        {
+            spaced_width += 1 + cite.width();
+            controls.push((cite::HINT, "Cite", Command::Cite, cite));
+        }
 
         // Expand Open only when the other controls can keep their space.
         if let Some((_, label, Command::Open, line)) = controls.first_mut() {

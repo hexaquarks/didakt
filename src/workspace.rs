@@ -1,6 +1,7 @@
 mod actions;
 mod activity;
 mod all_notes;
+mod cite;
 mod confirmation;
 mod discovery;
 pub mod inbox;
@@ -77,6 +78,8 @@ pub struct Workspace {
     pane_drag: Option<PaneDrag>,
     zoom: Option<Focus>,
     prefix: Prefix,
+    cite: Option<cite::Dialog>,
+    cite_write_pending: bool,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
     settings: Option<SettingsDialog>,
@@ -133,6 +136,8 @@ impl Default for Workspace {
             pane_drag: None,
             zoom: None,
             prefix: Prefix::default(),
+            cite: None,
+            cite_write_pending: false,
             paper_information: None,
             provider_picker: None,
             settings: None,
@@ -201,10 +206,12 @@ impl Workspace {
                 .sources
                 .allows(crate::discovery::Provider::EuropePmc),
         );
+        discovery.include_without_pdf = editor_settings.include_without_pdf;
         discovery.set_sources(editor_settings.browse_sources());
 
         let mut notebook = notebook::Notebook::in_profile(library_dir.clone());
         let mut inbox = inbox::session::Inbox::with_profile(&library_dir, cache.clone())?;
+        inbox.filter_pdfs(editor_settings.include_without_pdf);
         inbox.filter_providers(
             editor_settings.inbox_sources(),
             editor_settings.inbox_provider,
@@ -289,11 +296,12 @@ impl Workspace {
 
     pub fn pdf_graphics_pending(&self) -> bool {
         self.reader.as_ref().is_some_and(|reader| {
-            reader
-                .search
-                .borrow()
-                .as_ref()
-                .is_some_and(|search| search.pending())
+            reader.pages.borrow().pending()
+                || reader
+                    .search
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|search| search.pending())
         }) || self.graphics.borrow().is_pending()
             || self.dashboard.thumbnails.borrow().is_pending()
             || self.discovery.preview.borrow().is_pending()
@@ -370,8 +378,20 @@ impl Workspace {
         reader.and(preview).and(thumbnails)
     }
 
+    fn show_record(&mut self, paper: &Paper) -> bool {
+        if paper.id.has_pdf() {
+            return false;
+        }
+        let preview = library::PaperPreview::new(paper, self.dashboard.saved());
+        self.paper_information = Some(paper_information::Dialog::new(preview));
+        true
+    }
+
     /// Open a paper in the reading workspace.
     pub fn open(&mut self, paper: Paper) {
+        if self.show_record(&paper) {
+            return;
+        }
         if !self.prepare_paper_change() {
             return;
         }
@@ -386,6 +406,10 @@ impl Workspace {
     }
 
     fn start_reader_instance(&mut self, mut reader: reader::Reader, origin: ReaderOrigin) {
+        if self.show_record(&reader.paper) {
+            return;
+        }
+
         self.project_ui.clear_feedback();
         self.page_visit = None;
         self.park_reader();
@@ -521,6 +545,7 @@ impl Workspace {
         let preview_changed = preview.poll(now);
         let thumbnails_changed = self.dashboard.thumbnails.get_mut().poll();
         let graphics_changed = self.graphics.get_mut().poll();
+        let cite_changed = self.poll_cite_write();
         let mut selection_moved = false;
         if let Some(reader) = &mut self.reader
             && let Some(position) = self.graphics.get_mut().selection_scroll(reader.position)
@@ -532,6 +557,10 @@ impl Workspace {
         self.finish_requested_note();
 
         let citation_changed = self.poll_citation();
+        let sections_changed = self
+            .reader
+            .as_mut()
+            .is_some_and(|reader| reader.pages.get_mut().poll());
         let search_changed = self
             .reader
             .as_mut()
@@ -566,7 +595,9 @@ impl Workspace {
             || dashboard_changed
             || preview_changed
             || thumbnails_changed
+            || cite_changed
             || citation_changed
+            || sections_changed
             || search_changed
             || reader_changed
             || selection_moved
@@ -855,8 +886,9 @@ impl Workspace {
             .and_then(|_| self.graphics.get_mut().displayed_resume_position());
 
         if from_note {
+            let turns = self.assistant.finalized_turns(&paper.id);
             self.dashboard
-                .ensure_saved_from_note(paper, initial_position);
+                .ensure_saved_from_note(paper, initial_position, turns);
         } else {
             self.dashboard.ensure_saved(paper, initial_position);
         }
@@ -983,6 +1015,10 @@ impl Workspace {
     }
 
     fn open_selected_paper_notes(&mut self) {
+        if let Some(paper) = self.paper_row_note().filter(|paper| !paper.id.has_pdf()) {
+            self.edit_paper_note(paper.clone());
+            return;
+        }
         self.handle_content_key(KeyCode::Enter);
         if let Some(reader) = &mut self.reader {
             self.notes.visible = true;

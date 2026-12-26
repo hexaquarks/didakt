@@ -36,6 +36,7 @@ impl Default for ReadingPosition {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SavedPaper {
     pub paper: Paper,
+    #[serde(default)]
     pub position: ReadingPosition,
     #[serde(default)]
     pub(crate) progress: ReadingProgress,
@@ -76,6 +77,27 @@ impl SavedPapers {
         }
 
         subjects
+    }
+
+    // A provider record has no pagination of its own. Only offer a shortcut
+    // when it identifies one saved copy, without moving notes across editions.
+    pub(crate) fn readable_copy(&self, id: &PaperId) -> Option<&Paper> {
+        if id.has_pdf() {
+            return None;
+        }
+
+        let mut matches = self
+            .entries
+            .iter()
+            .map(|entry| &entry.paper)
+            .filter(|paper| {
+                paper.id.has_pdf()
+                    && (paper.id.work_id() == id.work_id()
+                        || paper.medline_id() == Some(id.work_id()))
+                    && paper.id.version() == id.version()
+            });
+        let copy = matches.next()?;
+        matches.next().is_none().then_some(copy)
     }
 
     pub fn position(&self, id: &PaperId) -> Option<ReadingPosition> {
@@ -259,6 +281,11 @@ impl Library {
             .categories
             .retain(|category| unique.insert(category.clone()));
 
+        // Pending resume updates compare this record with the copy read from disk.
+        if let Some(publication) = &mut paper.publication {
+            publication.cited_by_count = None;
+        }
+
         let record = SavedPaper {
             paper,
             position,
@@ -407,7 +434,11 @@ impl Library {
     }
 
     fn write_record(&self, path: &Path, record: &SavedPaper) -> io::Result<()> {
-        let data = serde_json::to_vec(record)?;
+        let data = if record.paper.id.has_pdf() {
+            serde_json::to_vec(record)?
+        } else {
+            serde_json::to_vec(&serde_json::json!({ "paper": record.paper }))?
+        };
         let mut staged = NamedTempFile::new_in(&self.directory)?;
 
         staged.write_all(&data)?;

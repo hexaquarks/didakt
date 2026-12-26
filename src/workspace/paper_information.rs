@@ -11,7 +11,7 @@ use ratatui::{
 
 use super::{text::search_paste, view};
 use crate::{
-    paper::{Paper, PaperId, Publication},
+    paper::{PaperId, Publication},
     scrollbar::{ListRows, ListScroll, Scroll},
     theme,
 };
@@ -24,6 +24,7 @@ const WHEEL_ROWS: usize = 3;
 pub(super) struct Dialog {
     paragraphs: Vec<(String, Style)>,
     area: Cell<Rect>,
+    pub(super) cite: Cell<Rect>,
     pub(super) close: Cell<Rect>,
     scroll: Cell<usize>,
     limit: Cell<usize>,
@@ -32,7 +33,8 @@ pub(super) struct Dialog {
 }
 
 impl Dialog {
-    pub(super) fn new(paper: &Paper) -> Self {
+    pub(super) fn new(preview: super::library::PaperPreview<'_>) -> Self {
+        let paper = preview.paper;
         let mut dialog = Self::default();
         dialog.space();
 
@@ -50,7 +52,16 @@ impl Dialog {
             dialog.publication(publication);
         }
 
+        if !paper.id.has_pdf() {
+            dialog.push(
+                preview.notice(WIDTH).unwrap_or("No readable PDF"),
+                theme::muted(),
+            );
+        }
+
         let (source, date_label) = match &paper.id {
+            PaperId::ArxivRecord { .. } => (paper.id.source_url(), "Submitted"),
+            PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
             PaperId::EuropePmc { pmcid, .. } => (format!("Europe PMC {pmcid}"), "Published"),
             PaperId::OpenAlex { openalex_id, .. } => {
@@ -182,6 +193,12 @@ impl Dialog {
             ..footer
         });
         frame.render_widget(close, footer);
+
+        let cite = theme::keycap_action(super::cite::HINT, "Cite", theme::dialog());
+        let x = self.close.get().right().saturating_add(2);
+        let width = footer.right().saturating_sub(x).min(cite.width() as u16);
+        self.cite.set(Rect::new(x, footer.y, width, footer.height));
+        frame.render_widget(cite, self.cite.get());
     }
 
     /// Return true when the reader should regain control.

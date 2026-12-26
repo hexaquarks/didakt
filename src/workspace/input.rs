@@ -76,6 +76,7 @@ impl Workspace {
 
         // Bracket pastes outside text fields too, so clipboard text cannot trigger local shortcuts.
         self.shortcuts.is_some()
+            || self.cite.is_some()
             || self.paper_information.is_some()
             || self.notebook.appended.is_some()
             || self.provider_picker.is_some()
@@ -83,6 +84,7 @@ impl Workspace {
             || self.actions.is_some()
             || self.inbox_overlay_open()
             || self.accepts_provider_paste()
+            || self.editing_sections()
             || self.editing_pdf_search()
             || self.discovery_has_focus()
             || self.confirmation.is_some()
@@ -112,7 +114,8 @@ impl Workspace {
             return handled;
         }
 
-        if self.paper_information.is_some()
+        if self.cite.is_some()
+            || self.paper_information.is_some()
             || self.provider_picker.is_some()
             || self.settings.is_some()
         {
@@ -137,6 +140,11 @@ impl Workspace {
 
         if self.inbox_overlay_open() {
             return self.handle_inbox_overlay(Event::Paste(text));
+        }
+
+        if self.editing_sections() {
+            self.paste_sections(&text);
+            return true;
         }
 
         if self.accepts_provider_paste() {
@@ -204,6 +212,11 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
+        if self.cite.is_some() {
+            self.handle_cite(Event::Key(key));
+            return ControlFlow::Continue(());
+        }
+
         if self.tab_key(key.code) {
             return ControlFlow::Continue(());
         }
@@ -230,7 +243,12 @@ impl Workspace {
             self.handle_paper_information(Event::Key(key));
             return ControlFlow::Continue(());
         }
-        if self.handle_selection_key(key) {
+        let editing_sections = !self.prefix.armed && self.editing_sections();
+        if editing_sections && self.pages_key(key) {
+            return ControlFlow::Continue(());
+        }
+
+        if self.handle_selection_shortcut(key) {
             return ControlFlow::Continue(());
         }
         if self.is_quit_shortcut(key) {
@@ -284,6 +302,7 @@ impl Workspace {
         if self.focus.get() == Focus::Content
             && self.browse.is_none()
             && !self.overlay_open()
+            && !editing_sections
             && self.pages_key(key)
         {
             return ControlFlow::Continue(());
@@ -307,6 +326,14 @@ impl Workspace {
                     }
                 }
             }
+        }
+
+        if key.code == KeyCode::Char(super::cite::KEY)
+            && key.modifiers.is_empty()
+            && self.cite_target().is_some()
+        {
+            self.cite_selected();
+            return ControlFlow::Continue(());
         }
 
         if (key.code, key.modifiers) == (KeyCode::Char(OPEN_QUEUE_KEY), KeyModifiers::NONE)
@@ -734,6 +761,11 @@ impl Workspace {
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         if self.tabs.consume_former_menu_click(mouse, screen) {
             self.prefix.cancel();
+            return true;
+        }
+
+        if self.cite.is_some() {
+            self.handle_cite(Event::Mouse(mouse));
             return true;
         }
 
@@ -1330,17 +1362,43 @@ impl Workspace {
         true
     }
 
-    fn handle_selection_key(&mut self, key: KeyEvent) -> bool {
-        if !self.accepts_pdf_selection_keys() {
-            return false;
+    fn handle_selection_shortcut(&mut self, key: KeyEvent) -> bool {
+        let sections_focused = self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.pages.borrow().sections_focused());
+
+        // Modified copy shortcuts must still reach the selection before
+        // Ctrl+C can be interpreted as Quit.
+        let copy_key = !key.modifiers.is_empty()
+            && matches!(key.code, KeyCode::Char('c' | 'C') | KeyCode::Insert);
+        if !sections_focused || copy_key {
+            return self.handle_selection_key(key);
         }
 
+        // The palette sits above Sections. A key that dismisses it belongs
+        // to the drawer, even if text is still selected in the PDF.
+        let palette_open = self.graphics.get_mut().palette.is_some();
+        (palette_open || key.code == KeyCode::Char('c'))
+            && self.accepts_pdf_selection_keys()
+            && self.handle_highlight_shortcut(key)
+    }
+
+    fn handle_highlight_shortcut(&mut self, key: KeyEvent) -> bool {
         let highlight_key = match (key.code, key.modifiers) {
             (code, KeyModifiers::NONE) => Some(code),
             (KeyCode::Tab | KeyCode::BackTab, KeyModifiers::SHIFT) => Some(KeyCode::BackTab),
             _ => None,
         };
-        if highlight_key.is_some_and(|code| self.highlight_key(code)) {
+        highlight_key.is_some_and(|code| self.highlight_key(code))
+    }
+
+    fn handle_selection_key(&mut self, key: KeyEvent) -> bool {
+        if !self.accepts_pdf_selection_keys() {
+            return false;
+        }
+
+        if self.handle_highlight_shortcut(key) {
             return true;
         }
 
@@ -1493,6 +1551,10 @@ impl Workspace {
         }
 
         match command {
+            view::StatusCommand::Key(KeyCode::Char(super::cite::KEY)) => {
+                self.focus_pane(Focus::Content);
+                self.cite_selected();
+            }
             view::StatusCommand::OpenQueue => {
                 self.open_selected_queue_entry();
             }
@@ -1541,9 +1603,14 @@ impl Workspace {
     }
 
     fn handle_paper_information(&mut self, event: Event) {
-        if let Some(dialog) = &mut self.paper_information
-            && dialog.handle(event)
-        {
+        let Some(dialog) = &mut self.paper_information else {
+            return;
+        };
+        if super::cite::requested(&event, dialog.cite.get()) {
+            if let Some(reader) = &self.reader {
+                self.open_citation(&reader.paper.clone());
+            }
+        } else if dialog.handle(event) {
             self.paper_information = None;
         }
     }
@@ -1560,12 +1627,14 @@ impl Workspace {
 
         match key {
             KeyCode::Char('i') => {
-                self.paper_information = self
-                    .reader
-                    .as_ref()
-                    .map(|reader| super::paper_information::Dialog::new(&reader.paper));
+                self.paper_information = self.reader.as_ref().map(|reader| {
+                    let preview =
+                        super::library::PaperPreview::new(&reader.paper, self.dashboard.saved());
+                    super::paper_information::Dialog::new(preview)
+                });
             }
             KeyCode::Char('p') => self.toggle_pages(),
+            KeyCode::Char('t') => self.toggle_sections(),
             KeyCode::Char('?') => self.open_shortcut_help(),
             KeyCode::Char('N' | 'n') => {
                 if let Some(reader) = &mut self.reader {
