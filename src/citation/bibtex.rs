@@ -112,7 +112,10 @@ impl Record<'_> {
             }
         }
 
-        add("url", &self.id.source_url());
+        let url = self.id.source_url();
+        if !url.is_empty() {
+            add("url", &url);
+        }
         format!("@{entry}{{{key},\n{}\n}}", fields.join(",\n"))
     }
 }

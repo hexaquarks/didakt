@@ -239,9 +239,10 @@ pub(in crate::workspace) fn publication_line(paper: &Paper, width: usize) -> Lin
 }
 
 fn publication_date(paper: &Paper) -> Option<String> {
-    paper
-        .published_at
-        .map(|published| published.date().to_string())
+    paper.published_at.map(|published| match paper.id {
+        crate::paper::PaperId::Zotero { .. } => published.year().to_string(),
+        _ => published.date().to_string(),
+    })
 }
 
 /// Keep short bylines readable and move the entire edition to the status row if needed.

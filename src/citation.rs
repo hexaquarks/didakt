@@ -61,7 +61,7 @@ fn clean(value: &str) -> String {
         .replace(char::is_control, "")
 }
 
-fn doi_identifier(value: &str) -> Option<String> {
+pub(crate) fn doi_identifier(value: &str) -> Option<String> {
     let prefixes = [
         "https://doi.org/",
         "http://doi.org/",

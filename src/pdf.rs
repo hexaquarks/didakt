@@ -101,6 +101,15 @@ impl PdfCache {
 
     fn plan_open(&self, id: &PaperId, repair: bool) -> io::Result<OpenPlan> {
         let path = self.cached_path(id)?;
+        if matches!(id, PaperId::Zotero { .. }) {
+            return match read_cached_pdf(path, id) {
+                Ok(CachedPdf::Ready(document)) => Ok(OpenPlan::Cached(document)),
+                _ => Err(io::Error::other(
+                    "Cannot open local PDF. Reimport the Zotero export or check the saved copy.",
+                )),
+            };
+        }
+
         let corrupt_digest = if path.try_exists()? {
             match read_cached_pdf(path.clone(), id)? {
                 CachedPdf::Ready(document) => return Ok(OpenPlan::Cached(document)),

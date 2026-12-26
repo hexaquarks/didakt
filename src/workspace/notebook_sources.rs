@@ -13,6 +13,7 @@ use crate::paper::PaperId;
 
 const EUROPE_PMC_PREFIX: &str = "didakt://europe-pmc/";
 const OPENALEX_PREFIX: &str = "didakt://openalex/";
+const ZOTERO_PREFIX: &str = "didakt://zotero/";
 const SOURCE_PREFIX: &str = "didakt://arxiv/";
 const PAGE_QUERY_PREFIX: &str = "?p=";
 // A validated identifier needs only its legacy archive slash escaped.
@@ -80,7 +81,13 @@ impl SourceLink {
 
     fn destination(&self) -> String {
         let mut destination = match &self.paper_id {
-            PaperId::ArxivRecord { .. } | PaperId::Record { .. } => {
+            PaperId::Zotero {
+                zotero_id,
+                pdf_digest: Some(digest),
+            } => {
+                format!("{ZOTERO_PREFIX}{zotero_id}/{digest}")
+            }
+            PaperId::ArxivRecord { .. } | PaperId::Record { .. } | PaperId::Zotero { .. } => {
                 unreachable!("notebook sources require a PDF edition")
             }
             PaperId::Arxiv { arxiv_id, version } => {
@@ -119,6 +126,9 @@ impl SourceLink {
             let (work, digest) = path.split_once('/')?;
             let (pmcid, version) = work.split_once('.')?;
             PaperId::europe_pmc(pmcid, version.parse().ok()?, digest)?
+        } else if let Some(path) = edition.strip_prefix(ZOTERO_PREFIX) {
+            let (work, digest) = path.split_once('/')?;
+            PaperId::zotero(work, Some(digest))?
         } else if let Some(path) = edition.strip_prefix(OPENALEX_PREFIX) {
             let (work, digest) = path.split_once('/')?;
             PaperId::openalex(work, digest)?

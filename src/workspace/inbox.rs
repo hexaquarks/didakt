@@ -110,15 +110,16 @@ impl InboxEvent {
         }
     }
 
-    fn provider(&self) -> Provider {
+    fn provider(&self) -> Option<Provider> {
         use crate::paper::PaperId;
 
-        match &self.paper.id {
+        Some(match &self.paper.id {
+            PaperId::Zotero { .. } => return None,
             PaperId::Record { record_id } if record_id.starts_with('W') => Provider::OpenAlex,
             PaperId::Record { .. } | PaperId::EuropePmc { .. } => Provider::EuropePmc,
             PaperId::OpenAlex { .. } => Provider::OpenAlex,
             PaperId::ArxivRecord { .. } | PaperId::Arxiv { .. } => Provider::Arxiv,
-        }
+        })
     }
 
     fn merge_metadata(&mut self, paper: Paper, complete: bool) {
@@ -293,9 +294,10 @@ impl InboxState {
 
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
         let viewed = match event.provider() {
-            Provider::Arxiv => self.viewed_arxiv,
-            Provider::OpenAlex => self.viewed_openalex,
-            Provider::EuropePmc => self.viewed_europe_pmc,
+            None => return false,
+            Some(Provider::Arxiv) => self.viewed_arxiv,
+            Some(Provider::OpenAlex) => self.viewed_openalex,
+            Some(Provider::EuropePmc) => self.viewed_europe_pmc,
         };
         !event.seen_in_pdf_view
             && self.visible_at(event, today)
@@ -317,7 +319,9 @@ impl InboxState {
         for event in self.events.values_mut() {
             if event.observed_at <= through
                 && event.paper.id.has_pdf()
-                && sources.allows(event.provider())
+                && event
+                    .provider()
+                    .is_some_and(|provider| sources.allows(provider))
             {
                 event.seen_in_pdf_view = true;
             }
