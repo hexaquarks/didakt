@@ -30,14 +30,17 @@ impl<T> Search<T> {
         self.field.borrow().lines()[0].trim().to_owned()
     }
 
+    pub(super) fn clear(&mut self) -> bool {
+        let field = self.field.get_mut();
+        let removed_before = field.delete_line_by_head();
+        let removed_after = field.delete_line_by_end();
+        removed_before || removed_after
+    }
+
     pub(in crate::workspace) fn edit(&mut self, key: KeyEvent) -> bool {
         let field = self.field.get_mut();
         match (key.code, key.modifiers) {
-            (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
-                let removed_before = field.delete_line_by_head();
-                let removed_after = field.delete_line_by_end();
-                removed_before || removed_after
-            }
+            (KeyCode::Char('u'), KeyModifiers::CONTROL) => self.clear(),
             (KeyCode::Char(character), modifiers)
                 if !modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER)
                     && !character.is_control() =>

@@ -571,6 +571,23 @@ fn saved_field_search_preserves_subject_selection_return_and_clear() {
     });
     assert_selected(&workspace, screen, "Survey C");
 
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Left);
+    let clear = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(workspace.handle_key(clear).is_continue());
+    let preview = render_at(&workspace, 120, 44);
+    assert!(preview.contains("3 of 4"), "{preview}");
+    assert!(!preview.contains("Survey B"), "{preview}");
+    assert!(preview.contains("Atlas"), "{preview}");
+    assert_selected(&workspace, screen, "Survey C");
+
+    assert!(workspace.handle_key(clear).is_continue());
+    assert!(workspace.handle_paste("title:atlas".into()));
+    assert_selected(&workspace, screen, "Atlas");
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render_at(&workspace, 120, 28).contains("2 of 4"));
+    assert_selected(&workspace, screen, "Survey C");
+
     press(&mut workspace, KeyCode::Char('c'));
     let cleared = render_at(&workspace, 120, 44);
     assert!(cleared.contains("Survey B"), "{cleared}");

@@ -257,7 +257,12 @@ impl Dashboard {
                 }
             }
             _ => {
-                if search.edit(key) {
+                let changed = match (key.code, key.modifiers) {
+                    (KeyCode::Char('c'), KeyModifiers::CONTROL) => search.clear(),
+                    _ => search.edit(key),
+                };
+
+                if changed {
                     self.preview_search();
                 }
             }
