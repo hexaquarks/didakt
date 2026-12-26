@@ -353,6 +353,15 @@ impl ExportDialog {
 
         // Scrolling the wrapped path can leave just the last character of the filename.
         let name = value(&self.form.filename);
+        if let Some(folder) = path.parent().and_then(|parent| parent.file_name()) {
+            let preview = format!("…/{}/{name}", folder.to_string_lossy());
+            let with_folder = Paragraph::new(preview).wrap(wrap);
+            if with_folder.line_count(area.width) <= rows {
+                frame.render_widget(with_folder, area);
+                return true;
+            }
+        }
+
         let shortened = Paragraph::new(format!("…/{name}")).wrap(wrap);
         if shortened.line_count(area.width) <= rows {
             frame.render_widget(shortened, area);
