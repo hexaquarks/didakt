@@ -373,7 +373,9 @@ impl Dialog {
             Self::Name(form) => (form.submit_label(), "Tab"),
             Self::Destinations(_) => ("Select", "↑/↓"),
             Self::Add(picker) if picker.search_focused => ("List", "Tab"),
-            Self::Add(picker) if picker.selected.is_empty() => ("", "Tab"),
+            Self::Add(picker) if picker.selected.is_empty() || layout.submit.is_empty() => {
+                ("", "Tab")
+            }
             Self::Add(_) => ("Add", "Tab"),
             Self::Confirm(_) if layout.submit.is_empty() => ("Cancel", ""),
             Self::Confirm(confirm) if confirm.submit_focused.get() => (confirm.label, "←/→"),
@@ -445,6 +447,17 @@ impl Dialog {
             button_width(&submit_label),
             min_rows,
         );
+        if layout.cancel.width < CANCEL_LABEL.len() as u16 {
+            layout.cancel = Rect::default();
+        }
+        let minimum = match self {
+            Self::Add(picker) => picker.compact_label().len(),
+            _ => submit_label.len(),
+        };
+        if usize::from(layout.submit.width) < minimum {
+            layout.submit = Rect::default();
+        }
+
         if let Self::Confirm(confirm) = self
             && (layout.submit.width < button_width(confirm.label)
                 || usize::from(layout.body.height) < confirm.lines.len()
@@ -822,6 +835,10 @@ impl AddPicker {
         format!("Add selected ({})", self.selected.len())
     }
 
+    fn compact_label(&self) -> String {
+        format!("Add ({})", self.selected.len())
+    }
+
     fn draw(&self, frame: &mut Frame, layout: Layout, saved: &SavedPapers, projects: &Projects) {
         frame.render_widget(
             Line::from(vec![
@@ -860,13 +877,11 @@ impl AddPicker {
             ActionStyle::Secondary,
             false,
         );
-        draw_button(
-            frame,
-            layout.submit,
-            &self.submit_label(),
-            submit_style,
-            false,
-        );
+        let mut label = self.submit_label();
+        if usize::from(layout.submit.width) < label.len() {
+            label = self.compact_label();
+        }
+        draw_button(frame, layout.submit, &label, submit_style, false);
     }
 }
 

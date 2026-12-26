@@ -23,6 +23,8 @@ pub(super) const HINT: &str = "y";
 const WIDTH: u16 = 78;
 const HEIGHT: u16 = 19;
 const WHEEL_ROWS: usize = 3;
+const COMPACT_STYLE_WIDTH: u16 = "Chicago".len() as u16;
+const INLINE_STYLE_WIDTH: u16 = COMPACT_STYLE_WIDTH + 3;
 
 #[derive(Default)]
 struct Controls {
@@ -31,6 +33,7 @@ struct Controls {
     copy: Rect,
     close: Rect,
     format: Rect,
+    format_hidden: bool,
 }
 
 enum Action {
@@ -172,21 +175,22 @@ impl Dialog {
         let start = self.start.get();
         let count = self.entries.len();
         let writing = matches!(self.copy, CopyState::Writing);
+        let can_select = !writing && !self.controls.borrow().format_hidden;
         let next = match event {
             Event::Key(key) => {
                 self.scrollbar.get_mut().cancel_drag();
                 match key.code {
                     KeyCode::Esc => return Action::Close,
-                    KeyCode::BackTab if !writing => {
+                    KeyCode::BackTab if can_select => {
                         self.select((self.selected + count - 1) % count);
                         return Action::Stay;
                     }
                     _ if !key.modifiers.is_empty() => return Action::Stay,
-                    KeyCode::Left | KeyCode::Char('h') if !writing => {
+                    KeyCode::Left | KeyCode::Char('h') if can_select => {
                         self.select((self.selected + count - 1) % count);
                         return Action::Stay;
                     }
-                    KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') if !writing => {
+                    KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') if can_select => {
                         self.select((self.selected + 1) % count);
                         return Action::Stay;
                     }
@@ -260,6 +264,9 @@ impl Dialog {
         let content = view::dialog_content(area);
         let [mut body, rule, footer] =
             view::shortcut_rows(content, u16::from(content.height > 1), 1);
+        controls.format_hidden = body.is_empty()
+            || body.width < COMPACT_STYLE_WIDTH
+            || (body.height == 1 && body.width < INLINE_STYLE_WIDTH);
         self.draw_footer(frame, footer, &mut controls);
         view::draw_footer_rule(frame, rule);
 
@@ -269,7 +276,18 @@ impl Dialog {
             body.y += 1;
             body.height -= 1;
         }
-        if body.height >= 2 {
+        if body.height == 1 && !controls.format_hidden {
+            let width = self.draw_current_style(
+                frame,
+                Rect {
+                    width: COMPACT_STYLE_WIDTH,
+                    ..body
+                },
+                &mut controls,
+            );
+            body.x += width + 1;
+            body.width -= width + 1;
+        } else if body.height >= 2 && !controls.format_hidden {
             self.draw_styles(frame, body, &mut controls);
             let used = if body.height >= 5 { 2 } else { 1 };
             body.y += used;
@@ -300,29 +318,52 @@ impl Dialog {
     fn draw_styles(&self, frame: &mut Frame, row: Rect, controls: &mut Controls) {
         let styles = CitationStyle::ALL;
         let total: usize = styles.iter().map(|style| style.label().len() + 2).sum();
-        let collapsed = total > usize::from(row.width);
-        let mut available = row.width;
-        if collapsed && controls.format.is_empty() {
-            let format = theme::keycap_action("Tab", "Format", theme::dialog());
-            let width = (format.width() as u16).min(row.width);
-            controls.format = Rect::new(row.right() - width, row.y, width, 1);
-            frame.render_widget(format, controls.format);
-            available = available.saturating_sub(width + 1);
+        if total > usize::from(row.width) {
+            self.draw_current_style(frame, row, controls);
+            return;
         }
 
         let mut x = row.x;
         for (index, style) in styles.into_iter().enumerate() {
             let active = index == self.selected;
-            if collapsed && !active {
-                continue;
-            }
             let label = format!(" {} ", style.label());
-            let width = (label.len() as u16).min(available);
+            let width = label.len() as u16;
             let bounds = Rect::new(x, row.y, width, 1);
             frame.render_widget(Line::styled(label, theme::active_tab(active)), bounds);
             controls.styles.push((bounds, index));
             x += width;
         }
+    }
+
+    fn draw_current_style(&self, frame: &mut Frame, row: Rect, controls: &mut Controls) -> u16 {
+        let style = CitationStyle::ALL[self.selected];
+        let name = match style {
+            CitationStyle::Chicago if usize::from(row.width) < style.label().len() => "Chicago",
+            _ => style.label(),
+        };
+        let active = theme::active_tab(true);
+        let switch = controls.format.is_empty() && !matches!(self.copy, CopyState::Writing);
+        let format = theme::keycap_action("Tab", "Format", theme::dialog());
+        if switch && name.len() + 1 + format.width() <= usize::from(row.width) {
+            let width = format.width() as u16;
+            controls.format = Rect::new(row.right() - width, row.y, width, 1);
+            frame.render_widget(format, controls.format);
+        }
+
+        let key = theme::keycap_action("Tab", name, active);
+        let label = if switch && controls.format.is_empty() && key.width() <= usize::from(row.width)
+        {
+            key
+        } else {
+            Line::styled(name, active)
+        };
+
+        let bounds = Rect::new(row.x, row.y, label.width() as u16, 1);
+        if switch && controls.format.is_empty() {
+            controls.format = bounds;
+        }
+        frame.render_widget(label, bounds);
+        bounds.width
     }
 
     fn draw_preview(&self, frame: &mut Frame, area: Rect) {
@@ -400,4 +441,38 @@ fn dialog_copy_states() {
         dialog.copy = state;
         super::dialog_tests::assert_dialog("Cite paper", "Esc", |frame| dialog.draw(frame));
     }
+}
+
+#[test]
+fn dialog_compact_citation_keeps_the_active_format_visible() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut dialog = Dialog::new(&super::dialog_tests::paper());
+    dialog.select(3);
+    for (width, height, name) in [
+        (26, 10, "Chicago author-date"),
+        (12, 10, "Chicago"),
+        (26, 5, "Chicago"),
+        (66, 4, "Chicago"),
+    ] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| dialog.draw(frame)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains(name), "{screen}");
+        assert!(
+            !screen.contains("Tab  Form") || screen.contains("Tab  Format"),
+            "{screen}"
+        );
+        assert!(!dialog.controls.borrow().format.is_empty());
+    }
+
+    let mut terminal = Terminal::new(TestBackend::new(8, 10)).unwrap();
+    terminal.draw(|frame| dialog.draw(frame)).unwrap();
+    dialog.handle(Event::Key(KeyCode::Tab.into()));
+    assert_eq!(dialog.selected, 3);
+
+    let mut terminal = Terminal::new(TestBackend::new(26, 10)).unwrap();
+    terminal.draw(|frame| dialog.draw(frame)).unwrap();
+    dialog.handle(Event::Key(KeyCode::Tab.into()));
+    assert_eq!(dialog.selected, 0);
 }

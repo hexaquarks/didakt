@@ -630,8 +630,12 @@ impl Capture {
             return;
         }
 
+        if self.hidden_submit(frame.area()) {
+            theme::draw_keys(frame, area, &[("Esc", "Cancel"), ("Tab", "Focus")], false);
+            return;
+        }
+
         let bindings: &[(&str, &str)] = match (self.button, self.step) {
-            _ if self.hidden_submit(frame.area()) => &[("Esc", "Cancel"), ("Tab", "Focus")],
             (Some(_), _) => &[("Enter", "Activate"), ("Esc", "Cancel"), ("Tab", "Focus")],
             (_, Step::Preview) => &[("↑/↓", "Scroll"), ("Esc", "Cancel"), ("Tab", "Buttons")],
             _ if self.choice_count() > 0 => &[
@@ -1256,6 +1260,22 @@ mod tests {
         check(&capture, "Saving");
         capture.failed("Notebook is locked".into());
         check(&capture, "Cancel");
+
+        for (width, hint, expected) in [
+            (17, "Esc", theme::KEYCAP),
+            (76, "Enter", theme::PRIMARY_ACTION),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            terminal.draw(|frame| capture.draw(frame)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let key = buffer
+                .content
+                .windows(hint.len())
+                .find(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>() == hint)
+                .unwrap();
+            assert_eq!(key[0].bg, expected);
+        }
+
         for height in 7..=9 {
             let backend = ratatui::backend::TestBackend::new(76, height);
             let mut terminal = ratatui::Terminal::new(backend).unwrap();

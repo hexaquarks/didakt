@@ -71,6 +71,13 @@ fn picker_can_filter_multiple_editions_without_losing_a_checked_row() {
     assert!(ui.key(key(KeyCode::Char(' ')), &saved).is_none());
     assert!(ui.key(key(KeyCode::Enter), &saved).is_none());
     assert!(ui.mouse(marker, &saved).is_none());
+    let clipped_cancel = MouseEvent {
+        column: 1,
+        row: 12,
+        ..marker
+    };
+    assert!(ui.mouse(clipped_cancel, &saved).is_none());
+    assert!(ui.has_dialog());
     assert!(ui.key(key(KeyCode::Enter), &saved).is_none());
 
     for (width, height, label) in [(58, 18, "Space  Toggle"), (40, 12, "Space")] {
