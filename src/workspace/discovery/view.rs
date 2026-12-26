@@ -63,6 +63,8 @@ const CATEGORY_TAB_LABELS: [(CategoryList, &str); 2] = [
 ];
 const PAPER_CURSOR_WIDTH: usize = 2;
 const PAPER_SELECTION_BAR: &str = "▌";
+const PDF_NOTICE_GAP: &str = "  ";
+const MIN_PAPER_TEXT_COLUMNS_WITH_NOTICE: usize = 8;
 // Ghostty bundles these Font Awesome tag, text document and image symbols.
 const SUBJECTS_ICON: &str = "";
 const RESULTS_ICON: &str = "";
@@ -1772,6 +1774,8 @@ fn draw_papers(
     } else {
         LIST_TITLE_ROWS
     };
+    let show_pdf_notice = thumbnail.is_none() && discovery.findings.is_none();
+    let saved = workspace.dashboard.saved();
 
     // The loader and its blank line scroll with the last paper, outside its hit area.
     const LOADING_ROWS: u16 = 2;
@@ -1796,6 +1800,10 @@ fn draw_papers(
         .collect::<Vec<_>>();
 
     let items = |area: Rect| {
+        let notice_width = usize::from(area.width).saturating_sub(
+            PAPER_CURSOR_WIDTH + PDF_NOTICE_GAP.len() + MIN_PAPER_TEXT_COLUMNS_WITH_NOTICE,
+        );
+
         papers
             .iter()
             .enumerate()
@@ -1809,11 +1817,25 @@ fn draw_papers(
                 };
 
                 let selected = index == discovery.result_cursor;
-                Choice::new(
-                    index,
-                    paper_item(paper, area, gap, title_limit, selected, focused, &terms),
-                    gap,
-                )
+                let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
+                    let preview = PaperPreview::new(paper, saved);
+                    let notice = preview.notice(notice_width as u16).unwrap_or("No PDF");
+                    (notice.len() <= notice_width).then_some(notice)
+                } else {
+                    None
+                };
+
+                let mut lines = paper_item(
+                    paper,
+                    area,
+                    title_limit,
+                    selected,
+                    focused,
+                    &terms,
+                    pdf_notice,
+                );
+                lines.resize_with(lines.len() + usize::from(gap), Line::default);
+                Choice::new(index, lines, gap)
             })
             .collect()
     };
@@ -2153,11 +2175,11 @@ fn choice_rows(choices: &[Choice<'_>], height: u16) -> ListRows {
 fn paper_item(
     paper: &Paper,
     area: Rect,
-    gap: u16,
     title_limit: usize,
     selected: bool,
     focused: bool,
     terms: &[String],
+    pdf_notice: Option<&'static str>,
 ) -> Vec<Line<'static>> {
     let width = usize::from(area.width).saturating_sub(PAPER_CURSOR_WIDTH);
     let available_rows = usize::from(area.height);
@@ -2179,6 +2201,21 @@ fn paper_item(
 
     let title = render_prose(&paper.title);
     let mut lines = title::lines(&title, width, title_rows, terms, title_style);
+    if let Some(notice) = pdf_notice {
+        let notice_columns = PDF_NOTICE_GAP.len() + notice.len();
+        let title_width = width - notice_columns;
+
+        // Keep the normal wrap if the final title line already has space for the notice.
+        if lines.last().is_some_and(|line| line.width() > title_width) {
+            lines = title::lines(&title, title_width, title_rows, terms, title_style);
+        }
+
+        if let Some(line) = lines.last_mut() {
+            line.push_span(Span::raw(PDF_NOTICE_GAP));
+            line.push_span(Span::styled(notice, theme::muted()));
+        }
+    }
+
     for line in &mut lines {
         line.spans.insert(0, prefix.clone());
     }
@@ -2187,10 +2224,6 @@ fn paper_item(
         let mut metadata = discovery_metadata(paper, width);
         metadata.spans.insert(0, prefix);
         lines.push(metadata);
-    }
-
-    for _ in 0..gap {
-        lines.push(Line::default());
     }
 
     lines

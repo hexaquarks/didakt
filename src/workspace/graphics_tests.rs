@@ -31,6 +31,103 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace =
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf"))
+            .unwrap();
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('t'));
+    let browse = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(browse);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("galaxy".into()));
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    workspace.discovery.include_without_pdf = true;
+
+    let mut unavailable = test_paper(PaperId::record("W42").unwrap());
+    unavailable.title = "Unavailable edition".into();
+    unavailable.pdf_url.clear();
+
+    let mut unknown = test_paper(PaperId::record("W43").unwrap());
+    unknown.title = "Unverified edition".into();
+    unknown.pdf_url.clear();
+    unknown.pdf_check_failed = true;
+
+    let mut readable = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
+    readable.title = "Readable edition".into();
+    readable.pdf_url.clear();
+
+    workspace.finish_discovery(Completion {
+        generation: request.generation,
+        result: Ok(FeedResults::Papers(vec![unavailable, unknown, readable])),
+    });
+
+    for (width, height) in [(72, 18), (66, 14)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut draw = |workspace: &Workspace| {
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
+            terminal.backend().to_string()
+        };
+
+        let missing = draw(&workspace);
+        assert!(
+            missing
+                .lines()
+                .any(|line| line.contains("▌ Unavailable edition") && line.contains("No PDF")),
+            "{missing}"
+        );
+        assert_eq!(missing.matches("No PDF").count(), 1, "{missing}");
+        assert!(missing.contains("Enter  Details"), "{missing}");
+
+        press(&mut workspace, KeyCode::Down);
+        let unknown = draw(&workspace);
+        assert!(
+            unknown.lines().any(|line| {
+                line.contains("▌ Unverified edition")
+                    && (line.contains("Check failed") || line.contains("PDF check failed"))
+            }),
+            "{unknown}"
+        );
+        assert!(unknown.contains("Enter  Details"), "{unknown}");
+
+        press(&mut workspace, KeyCode::Down);
+        let readable = draw(&workspace);
+        assert!(
+            readable.lines().any(|line| {
+                line.contains("▌ Readable edition")
+                    && !line.contains("No PDF")
+                    && !line.contains("Check failed")
+                    && !line.contains("PDF check failed")
+            }),
+            "{readable}"
+        );
+        assert!(readable.contains("Enter  Open"), "{readable}");
+
+        let date_column = |frame: &str| {
+            let metadata = frame
+                .lines()
+                .find(|line| line.contains("▌ Fixture author"))
+                .unwrap_or_else(|| panic!("missing selected byline in {frame}"));
+            metadata
+                .find("1970-01-01")
+                .unwrap_or_else(|| panic!("missing date in {metadata}"))
+        };
+        assert_eq!(date_column(&missing), date_column(&readable));
+        assert_eq!(date_column(&unknown), date_column(&readable));
+
+        press(&mut workspace, KeyCode::Up);
+        press(&mut workspace, KeyCode::Up);
+    }
+
+    let wide = render(&workspace);
+    assert_eq!(wide.matches("No PDF").count(), 1, "{wide}");
+    assert!(!wide.contains("PDF check failed"), "{wide}");
+}
+
+#[test]
 fn saved_record_draws_a_file_icon_without_starting_pdf_work() {
     let profile = tempfile::tempdir().unwrap();
     let library_dir = profile.path().join("library");
