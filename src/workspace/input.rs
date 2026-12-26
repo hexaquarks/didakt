@@ -84,6 +84,7 @@ impl Workspace {
             || self.actions.is_some()
             || self.inbox_overlay_open()
             || self.accepts_provider_paste()
+            || self.editing_sections()
             || self.editing_pdf_search()
             || self.discovery_has_focus()
             || self.confirmation.is_some()
@@ -139,6 +140,11 @@ impl Workspace {
 
         if self.inbox_overlay_open() {
             return self.handle_inbox_overlay(Event::Paste(text));
+        }
+
+        if self.editing_sections() {
+            self.paste_sections(&text);
+            return true;
         }
 
         if self.accepts_provider_paste() {
@@ -237,7 +243,12 @@ impl Workspace {
             self.handle_paper_information(Event::Key(key));
             return ControlFlow::Continue(());
         }
-        if self.handle_selection_key(key) {
+        let editing_sections = !self.prefix.armed && self.editing_sections();
+        if editing_sections && self.pages_key(key) {
+            return ControlFlow::Continue(());
+        }
+
+        if self.handle_selection_shortcut(key) {
             return ControlFlow::Continue(());
         }
         if self.is_quit_shortcut(key) {
@@ -291,6 +302,7 @@ impl Workspace {
         if self.focus.get() == Focus::Content
             && self.browse.is_none()
             && !self.overlay_open()
+            && !editing_sections
             && self.pages_key(key)
         {
             return ControlFlow::Continue(());
@@ -1344,17 +1356,43 @@ impl Workspace {
         true
     }
 
-    fn handle_selection_key(&mut self, key: KeyEvent) -> bool {
-        if !self.accepts_pdf_selection_keys() {
-            return false;
+    fn handle_selection_shortcut(&mut self, key: KeyEvent) -> bool {
+        let sections_focused = self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.pages.borrow().sections_focused());
+
+        // Modified copy shortcuts must still reach the selection before
+        // Ctrl+C can be interpreted as Quit.
+        let copy_key = !key.modifiers.is_empty()
+            && matches!(key.code, KeyCode::Char('c' | 'C') | KeyCode::Insert);
+        if !sections_focused || copy_key {
+            return self.handle_selection_key(key);
         }
 
+        // The palette sits above Sections. A key that dismisses it belongs
+        // to the drawer, even if text is still selected in the PDF.
+        let palette_open = self.graphics.get_mut().palette.is_some();
+        (palette_open || key.code == KeyCode::Char('c'))
+            && self.accepts_pdf_selection_keys()
+            && self.handle_highlight_shortcut(key)
+    }
+
+    fn handle_highlight_shortcut(&mut self, key: KeyEvent) -> bool {
         let highlight_key = match (key.code, key.modifiers) {
             (code, KeyModifiers::NONE) => Some(code),
             (KeyCode::Tab | KeyCode::BackTab, KeyModifiers::SHIFT) => Some(KeyCode::BackTab),
             _ => None,
         };
-        if highlight_key.is_some_and(|code| self.highlight_key(code)) {
+        highlight_key.is_some_and(|code| self.highlight_key(code))
+    }
+
+    fn handle_selection_key(&mut self, key: KeyEvent) -> bool {
+        if !self.accepts_pdf_selection_keys() {
+            return false;
+        }
+
+        if self.handle_highlight_shortcut(key) {
             return true;
         }
 
@@ -1590,6 +1628,7 @@ impl Workspace {
                 });
             }
             KeyCode::Char('p') => self.toggle_pages(),
+            KeyCode::Char('t') => self.toggle_sections(),
             KeyCode::Char('?') => self.open_shortcut_help(),
             KeyCode::Char('N' | 'n') => {
                 if let Some(reader) = &mut self.reader {

@@ -16,6 +16,7 @@ use crate::paper_files;
 mod evidence_tests;
 mod external;
 mod inbox;
+pub(crate) mod outline;
 mod preview;
 mod revision;
 pub(crate) mod search;
