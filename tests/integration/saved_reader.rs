@@ -3385,6 +3385,49 @@ fn select_tab_result(workspace: &mut Workspace, paper: Paper) {
 }
 
 #[test]
+fn paper_tabs_consume_horizontal_wheel_bursts_and_keep_vertical_navigation() {
+    for (width, height) in [(120, 28), (58, 18)] {
+        let profile = TestProfile::new();
+        let mut workspace = profile.workspace();
+        for (version, title) in [(1, "Atlas"), (2, "Orion"), (3, "Vega")] {
+            workspace.open(profile.paper(title, version));
+            wait_for_page(&mut workspace, PAGE_ONE);
+        }
+
+        let screen = Rect::new(0, 0, width, height);
+        let row = Rect::new(0, 0, width, 1);
+        let point = label_in(&workspace, screen, row, "Vega");
+        let selected = TestProfile::paper_id(3);
+
+        for kind in [MouseEventKind::ScrollLeft, MouseEventKind::ScrollRight] {
+            for _ in 0..12 {
+                let event = MouseEvent {
+                    kind,
+                    column: point.x,
+                    row: point.y,
+                    modifiers: KeyModifiers::NONE,
+                };
+                assert!(workspace.handle_mouse(event, screen));
+                assert_eq!(
+                    workspace.active_document().unwrap().0.id,
+                    selected,
+                    "{kind:?}"
+                );
+            }
+        }
+
+        mouse(&mut workspace, screen, point, MouseEventKind::ScrollUp);
+        assert_eq!(
+            workspace.active_document().unwrap().0.id,
+            TestProfile::paper_id(2)
+        );
+
+        mouse(&mut workspace, screen, point, MouseEventKind::ScrollDown);
+        assert_eq!(workspace.active_document().unwrap().0.id, selected);
+    }
+}
+
+#[test]
 fn paper_tabs_add_from_browse_and_reuse_the_pinned_edition() {
     for (width, height) in [(120, 28), (58, 18)] {
         let profile = TestProfile::new();
