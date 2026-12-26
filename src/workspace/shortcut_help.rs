@@ -254,6 +254,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         NOTEBOOK_SOURCES_HINT,
         "Show Sources",
     ),
+    ("Notes and Notebook", "Ctrl-x e", "Export note as Markdown"),
     ("Sources", EXPORT_HINT, "Export cited bibliography"),
     (
         "Notebook (editing)",

@@ -49,6 +49,33 @@ fn existing(path: &Path) -> io::Result<Option<ExistingFile>> {
     }))
 }
 
+pub(super) fn is_source(path: &Path, source: &Path) -> bool {
+    if path == source {
+        return true;
+    }
+
+    if let (Ok(destination), Ok(original)) = (path.canonicalize(), source.canonicalize()) {
+        return destination == original;
+    }
+
+    // A new draft may not have a file yet. Resolve directory aliases separately.
+    let (Some(name), Some(original)) = (path.file_name(), source.file_name()) else {
+        return false;
+    };
+    if !name.eq_ignore_ascii_case(original) {
+        return false;
+    }
+
+    let directory = |file: &Path| {
+        std::path::absolute(file)
+            .ok()?
+            .parent()?
+            .canonicalize()
+            .ok()
+    };
+    matches!((directory(path), directory(source)), (Some(a), Some(b)) if a == b)
+}
+
 pub(super) fn save(
     storage: &Storage,
     requested: &Path,
@@ -56,7 +83,7 @@ pub(super) fn save(
     confirmed: Option<&ExistingFile>,
 ) -> io::Result<Option<ExistingFile>> {
     if requested.file_name().is_none() || contents.trim().is_empty() {
-        return Err(io::Error::other("Missing file name or bibliography"));
+        return Err(io::Error::other("Missing file name or content"));
     }
 
     let destination = storage.destination(requested)?;
@@ -71,7 +98,7 @@ pub(super) fn save(
 
     // Stage beside the destination so the completed file can be renamed atomically.
     let mut staged = NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-    writeln!(staged, "{}", contents.trim_end())?;
+    staged.write_all(contents.as_bytes())?;
     staged.as_file().sync_all()?;
 
     if storage.destination(requested)? != destination {
@@ -102,11 +129,27 @@ mod tests {
         super::save(&Storage::default(), path, contents, confirmed)
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn recognizes_the_source_through_a_directory_alias_before_and_after_save() {
+        let root = tempfile::tempdir().unwrap();
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(root.path(), &alias).unwrap();
+
+        let source = root.path().join("notebook.md");
+        let destination = alias.join("notebook.md");
+        assert!(is_source(&destination, &source));
+        assert!(!is_source(&alias.join("copy.md"), &source));
+
+        fs::write(&source, "original").unwrap();
+        assert!(is_source(&destination, &source));
+    }
+
     #[test]
     fn requires_fresh_confirmation_and_never_truncates_the_destination() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("papers.bib");
-        assert_eq!(save(&path, "original", None).unwrap(), None);
+        assert_eq!(save(&path, "original\n", None).unwrap(), None);
 
         let first = save(&path, "replacement", None).unwrap().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "original\n");
@@ -119,7 +162,7 @@ mod tests {
         assert!(save(&path, "", Some(&second)).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "updated");
 
-        assert_eq!(save(&path, "replacement", Some(&second)).unwrap(), None);
+        assert_eq!(save(&path, "replacement\n", Some(&second)).unwrap(), None);
         assert_eq!(fs::read_to_string(&path).unwrap(), "replacement\n");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }

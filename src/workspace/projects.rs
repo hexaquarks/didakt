@@ -3,7 +3,7 @@ mod dialog;
 mod list;
 mod native;
 
-pub(super) use bibliography::Bibliography;
+pub(super) use bibliography::ExportDialog;
 pub(super) use native::ProjectPapers;
 mod view;
 

@@ -27,7 +27,7 @@ use super::{
     library::search::Search,
     navigation::ReaderOrigin,
     notebook_sources::{self, SourceLink},
-    notes::{Notes, Preview, SuspendedDraft},
+    notes::{NoteExport, Notes, Preview, SuspendedDraft},
     sidebar::Destination,
 };
 pub(super) use catalog::Catalog;
@@ -141,6 +141,29 @@ impl AllNotes {
 
     pub(super) fn typing(&self) -> bool {
         self.editing() || matches!(self.mode, Mode::Search(_))
+    }
+
+    pub(super) fn export_text(&self, library: &Path) -> Option<NoteExport> {
+        if self.editing() {
+            return self.editor.export_text();
+        }
+        if self.pending.is_some() || self.typing() {
+            return None;
+        }
+
+        let entry = self.selected()?;
+        let source = match &entry.source {
+            Source::Paper(paper) => crate::paper_notes::PaperNotes::new(library)
+                .path(&paper.id)
+                .ok()?,
+            Source::Notebook(project) => super::notebook_store::path(library, *project),
+        };
+
+        Some(NoteExport {
+            title: entry.title.clone(),
+            text: entry.text.clone(),
+            source,
+        })
     }
 
     fn selected(&self) -> Option<&Entry> {
