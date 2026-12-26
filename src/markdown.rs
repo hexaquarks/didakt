@@ -532,14 +532,14 @@ fn normalize_tex_delimiters(source: &str, options: Options) -> Cow<'_, str> {
             }
         }
 
-        let Some((start, delimiter)) = tex_delimiter_at_text_start(source, range.start) else {
+        let Some((start, delimiter)) =
+            tex_delimiter_at_text_start(source, range.start, in_source_label)
+        else {
             continue;
         };
 
         match delimiter {
             r"\(" => opening = Some((start, r"\)")),
-            // Generated source labels escape literal title brackets.
-            r"\[" | r"\]" if in_source_label => continue,
             r"\[" => opening = Some((start, r"\]")),
             closing => {
                 let Some((open, expected)) = opening.take() else {
@@ -581,12 +581,21 @@ fn ends_with_unescaped_dollar(body: &str) -> bool {
     backslashes.is_multiple_of(2)
 }
 
-fn tex_delimiter_at_text_start(source: &str, offset: usize) -> Option<(usize, &str)> {
+fn tex_delimiter_at_text_start(
+    source: &str,
+    offset: usize,
+    in_source_label: bool,
+) -> Option<(usize, &str)> {
     // CommonMark omits the consumed backslash from the text event's range.
     let start = offset.checked_sub(1)?;
     let delimiter = source.get(start..=offset)?;
 
-    matches!(delimiter, r"\(" | r"\[" | r"\)" | r"\]").then_some((start, delimiter))
+    // Generated source labels escape literal title brackets.
+    match delimiter {
+        r"\[" | r"\]" if in_source_label => None,
+        r"\(" | r"\[" | r"\)" | r"\]" => Some((start, delimiter)),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -650,7 +659,12 @@ impl<'a> Renderer<'a> {
                     fence.content_end = range.end;
                     fence.content.push_str(&text);
                 } else {
-                    if tex_delimiter_at_text_start(self.source, range.start).is_some() {
+                    let in_source_label = self.destinations.last().is_some_and(|destination| {
+                        !destination.image && destination.text.starts_with("didakt://")
+                    });
+                    if tex_delimiter_at_text_start(self.source, range.start, in_source_label)
+                        .is_some()
+                    {
                         self.write("\\");
                     }
                     self.write(&text);
