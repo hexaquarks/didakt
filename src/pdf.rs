@@ -178,11 +178,7 @@ pub struct PdfDocument {
 }
 
 impl PdfDocument {
-    fn published(
-        path: PathBuf,
-        dimensions: PageGeometry,
-        file: fs::File,
-    ) -> io::Result<Self> {
+    fn published(path: PathBuf, dimensions: PageGeometry, file: fs::File) -> io::Result<Self> {
         let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
         revision.check_path(&path)?;
 
