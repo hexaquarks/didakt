@@ -1,0 +1,698 @@
+mod destination;
+mod file;
+mod selection;
+
+use selection::Selection;
+
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
+
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::{
+    Frame,
+    layout::{Constraint, Position, Rect},
+    text::Line,
+    widgets::{Block, Clear, Paragraph, Wrap},
+};
+use ratatui_textarea::TextArea;
+
+use crate::{
+    citation::{CitationStyle, format_set},
+    paper::Paper,
+    projects::ProjectId,
+    theme,
+    workspace::{Workspace, view},
+};
+
+use super::{
+    dialog::{edit_field, field, place_caret, value},
+    list::Cursor,
+};
+
+const WIDTH: u16 = 68;
+const HEIGHT: u16 = 12;
+
+enum Step {
+    Papers,
+    Format,
+    Path,
+    Replace(file::ExistingFile),
+    Saved,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Targets {
+    toggle: Rect,
+    back: Rect,
+    submit: Rect,
+    path: Rect,
+}
+
+pub(in crate::workspace) struct Bibliography {
+    papers: Vec<Paper>,
+    unresolved: usize,
+    name: String,
+    step: Step,
+    selection: Option<Selection>,
+    formats: Cursor<CitationStyle>,
+    storage: destination::Storage,
+    path: TextArea<'static>,
+    error: Option<String>,
+    targets: Cell<Targets>,
+}
+
+impl Workspace {
+    pub(super) fn export_project(&mut self, id: ProjectId) {
+        let Some(project) = self
+            .project_ui
+            .projects()
+            .get(id)
+            .filter(|project| !project.is_archived())
+        else {
+            return;
+        };
+
+        let mut saved: HashMap<_, _> = self
+            .dashboard
+            .saved()
+            .entries()
+            .iter()
+            .map(|record| (&record.paper.id, &record.paper))
+            .collect();
+
+        let mut papers = Vec::new();
+        let mut unresolved = 0;
+        for member in project.papers() {
+            if let Some(paper) = saved.remove(member) {
+                papers.push(paper.clone());
+            } else {
+                unresolved += 1;
+            }
+        }
+
+        let name = project.name().to_owned();
+        self.open_bibliography(papers, unresolved, &name);
+        if let Some(dialog) = &mut self.bibliography {
+            dialog.select_project_papers();
+        }
+    }
+
+    pub(in crate::workspace) fn open_bibliography(
+        &mut self,
+        papers: Vec<Paper>,
+        unresolved: usize,
+        name: &str,
+    ) {
+        let mut dialog = Bibliography::new(papers, unresolved, name);
+        dialog.storage.library = self.library_directory.clone();
+        dialog.storage.pdf_cache = self
+            .pdf_loads
+            .as_ref()
+            .map(|loads| loads.cache().directory().to_owned());
+        self.bibliography = Some(Box::new(dialog));
+    }
+}
+
+fn formats() -> Vec<(CitationStyle, Line<'static>)> {
+    let mut rows = Vec::new();
+    for style in CitationStyle::ALL {
+        let suffix = if style == CitationStyle::Bibtex {
+            ".bib"
+        } else {
+            ".txt"
+        };
+        rows.push((style, Line::raw(format!("{}  {suffix}", style.label()))));
+    }
+    rows.sort_by_key(|(style, _)| *style != CitationStyle::Bibtex);
+    rows
+}
+
+fn filename(name: &str, style: CitationStyle) -> String {
+    let stem = name
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+        .to_lowercase();
+    let stem = if stem.is_empty() {
+        "bibliography"
+    } else {
+        &stem
+    };
+    if style == CitationStyle::Bibtex {
+        format!("{stem}.bib")
+    } else {
+        format!("{stem}.txt")
+    }
+}
+
+impl Bibliography {
+    fn new(mut papers: Vec<Paper>, unresolved: usize, name: &str) -> Self {
+        let mut seen = HashSet::new();
+        papers.retain(|paper| seen.insert(paper.id.clone()));
+
+        Self {
+            papers,
+            unresolved,
+            name: name.to_owned(),
+            step: Step::Format,
+            selection: None,
+            formats: Cursor::default(),
+            storage: destination::Storage::default(),
+            path: field(""),
+            error: None,
+            targets: Cell::default(),
+        }
+    }
+
+    fn select_project_papers(&mut self) {
+        self.selection = Some(Selection::default());
+        self.step = Step::Papers;
+    }
+
+    fn style(&self) -> CitationStyle {
+        self.formats
+            .selected(&formats())
+            .copied()
+            .unwrap_or(CitationStyle::Bibtex)
+    }
+
+    fn back(&mut self) -> bool {
+        self.targets.set(Targets::default());
+        self.error = None;
+        self.step = match self.step {
+            Step::Format if self.selection.is_some() => Step::Papers,
+            Step::Papers | Step::Format | Step::Saved => return true,
+            Step::Path => Step::Format,
+            Step::Replace(_) => Step::Path,
+        };
+        false
+    }
+
+    fn submit(&mut self) -> bool {
+        self.targets.set(Targets::default());
+        if self.papers.is_empty() {
+            return true;
+        }
+
+        match &self.step {
+            Step::Papers => self.step = Step::Format,
+            Step::Format => {
+                self.path = field(&filename(&self.name, self.style()));
+                self.path.select_all();
+                self.step = Step::Path;
+            }
+            Step::Path | Step::Replace(_) => self.save(),
+            Step::Saved => return true,
+        }
+        false
+    }
+
+    fn save(&mut self) {
+        let path = PathBuf::from(value(&self.path));
+        if value(&self.path).trim().is_empty() {
+            self.error = Some("Enter a file name".into());
+            return;
+        }
+
+        let confirmed = match &self.step {
+            Step::Replace(existing) => Some(existing),
+            _ => None,
+        };
+        let papers = self
+            .papers
+            .iter()
+            .filter(|paper| {
+                self.selection
+                    .as_ref()
+                    .is_none_or(|selection| selection.includes(paper))
+            })
+            .collect::<Vec<_>>();
+        let contents = format_set(&papers, self.style());
+
+        self.error = None;
+        self.step = match file::save(&self.storage, &path, &contents, confirmed) {
+            Ok(Some(existing)) => Step::Replace(existing),
+            Ok(None) => Step::Saved,
+            Err(error) => {
+                self.error = Some(format!("Could not save: {error}"));
+                Step::Path
+            }
+        };
+    }
+
+    fn draw_destination(&self, frame: &mut Frame, mut area: Rect) {
+        let path = value(&self.path);
+        let destination = match std::path::absolute(path) {
+            Ok(absolute) => absolute.display().to_string(),
+            Err(_) => path.to_owned(),
+        };
+        let mut paragraph = Paragraph::new(destination).wrap(Wrap { trim: false });
+        if paragraph.line_count(area.width) > usize::from(area.height) && area.width > 1 {
+            // Keep the filename visible even when the parent directories fill the dialog.
+            frame.render_widget("…", area);
+            area.x += 1;
+            area.width -= 1;
+            let hidden = paragraph
+                .line_count(area.width)
+                .saturating_sub(usize::from(area.height));
+            paragraph = paragraph.scroll((hidden as u16, 0));
+        }
+        frame.render_widget(paragraph, area);
+    }
+
+    pub(in crate::workspace) fn paste(&mut self, text: &str) -> bool {
+        if !matches!(self.step, Step::Path) {
+            return false;
+        }
+        if text.chars().any(char::is_control) {
+            self.error = Some("Enter a single file path".into());
+            return true;
+        }
+
+        self.error = None;
+        self.path.insert_str(text)
+    }
+
+    pub(in crate::workspace) fn key(&mut self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::Esc {
+            return self.back();
+        }
+        if key.kind == KeyEventKind::Press && key.modifiers.is_empty() {
+            match (&self.step, key.code) {
+                (Step::Replace(_), KeyCode::Char('y')) => return self.submit(),
+                (Step::Replace(_), KeyCode::Enter | KeyCode::Char('n')) => return self.back(),
+                (_, KeyCode::Enter) => return self.submit(),
+                _ => {}
+            }
+        }
+
+        match self.step {
+            Step::Papers => {
+                if let Some(selection) = &mut self.selection {
+                    selection.key(key.code, &self.papers);
+                }
+            }
+            Step::Format => self.formats.select_key(key.code, &formats()),
+            Step::Path => {
+                self.error = None;
+                if key.code == KeyCode::Char('a') && key.modifiers == KeyModifiers::CONTROL {
+                    self.path.select_all();
+                } else {
+                    edit_field(&mut self.path, key);
+                }
+            }
+            _ => {}
+        }
+        false
+    }
+
+    pub(in crate::workspace) fn mouse(&mut self, mouse: MouseEvent) -> bool {
+        let point = Position::new(mouse.column, mouse.row);
+        let targets = self.targets.get();
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            if targets.back.contains(point) {
+                return self.back();
+            }
+            if targets.submit.contains(point) {
+                return self.submit();
+            }
+            if matches!(self.step, Step::Path) && targets.path.contains(point) {
+                place_caret(&mut self.path, targets.path, point);
+            }
+        }
+        if matches!(self.step, Step::Papers) {
+            if let Some(selection) = &mut self.selection {
+                if targets.toggle.contains(point)
+                    && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                {
+                    selection.key(KeyCode::Char(' '), &self.papers);
+                } else {
+                    selection.mouse(mouse, &self.papers);
+                }
+            }
+        } else if matches!(self.step, Step::Format) {
+            self.formats.mouse(mouse, &formats());
+        }
+        false
+    }
+
+    pub(in crate::workspace) fn hover(&self, frame: &mut Frame, hover: &theme::Hover) {
+        let targets = self.targets.get();
+        hover.paint_all(frame, [targets.submit, targets.back, targets.toggle]);
+        if matches!(self.step, Step::Papers)
+            && let Some(selection) = &self.selection
+        {
+            selection.hover(frame, hover);
+        }
+        if matches!(self.step, Step::Format) {
+            self.formats.hover_rows(frame, hover);
+        }
+    }
+
+    fn summary(&self) -> String {
+        let mut summary = match &self.selection {
+            Some(selection) => selection.summary(self.papers.len()),
+            None => crate::workspace::sidebar::paper_count(self.papers.len()),
+        };
+        if self.unresolved > 0 {
+            summary.push_str(&format!("   {} unresolved", self.unresolved));
+        }
+        summary
+    }
+
+    pub(in crate::workspace) fn draw(&self, frame: &mut Frame) {
+        let height = if matches!(self.step, Step::Papers) {
+            HEIGHT + self.papers.len().saturating_sub(4).min(12) as u16
+        } else {
+            HEIGHT
+        };
+        let area = frame
+            .area()
+            .centered(Constraint::Length(WIDTH), Constraint::Length(height));
+        let title = match self.step {
+            Step::Papers => " Export bibliography ",
+            Step::Format => " Bibliography format ",
+            Step::Path => " Save bibliography as ",
+            Step::Replace(_) => " Replace existing file? ",
+            Step::Saved => " Bibliography saved ",
+        };
+        let block = Block::bordered()
+            .border_style(theme::focus_rail(true))
+            .style(theme::dialog())
+            .title(Line::styled(title, theme::dialog_title()));
+        frame.render_widget(Clear, area);
+        frame.render_widget(block, area);
+
+        let [body, rule, footer] = view::shortcut_rows(view::dialog_content(area), 1, 5);
+        let mut targets = Targets::default();
+        if let Some(row) = body.rows().next() {
+            frame.render_widget(Line::styled(self.summary(), theme::title(true)), row);
+        }
+
+        let content = view::below_header(body, if body.height >= 6 { 2 } else { 1 });
+        let (key, action) = self.draw_content(frame, content, &mut targets);
+        view::draw_footer_rule(frame, rule);
+
+        let mut x = footer.x;
+        let mut button = |key: &str, label: &str| {
+            let line = theme::shortcuts(&[(key, label)]);
+            let width = footer.right().saturating_sub(x).min(line.width() as u16);
+            let area = Rect::new(x, footer.y, width, footer.height);
+            frame.render_widget(line, area);
+            x = area.right().saturating_add(2);
+            area
+        };
+
+        if matches!(self.step, Step::Replace(_)) {
+            // Keep Replace away from Save so a double click cannot confirm an overwrite.
+            targets.back = button("Esc", "Back");
+            targets.submit = button(key, action);
+        } else {
+            targets.submit = button(key, action);
+            if matches!(self.step, Step::Papers) && !self.papers.is_empty() {
+                targets.toggle = button("Space", "Select");
+            }
+            if !matches!(self.step, Step::Saved) && !self.papers.is_empty() {
+                targets.back = button("Esc", "Back");
+            }
+        }
+        self.targets.set(targets);
+    }
+
+    fn draw_content(
+        &self,
+        frame: &mut Frame,
+        content: Rect,
+        targets: &mut Targets,
+    ) -> (&'static str, &'static str) {
+        if self.papers.is_empty() {
+            frame.render_widget("No papers to export", content);
+            ("Enter", "Close")
+        } else {
+            match self.step {
+                Step::Papers => {
+                    if let Some(selection) = &self.selection {
+                        selection.draw(frame, content, &self.papers);
+                    }
+                    ("Enter", "Format")
+                }
+                Step::Format => {
+                    self.formats.draw(frame, content, &formats(), true);
+                    ("Enter", "Save as…")
+                }
+                Step::Path => {
+                    targets.path = content.rows().next().unwrap_or_default();
+                    frame.render_widget(&self.path, targets.path);
+                    if let Some(error) = &self.error {
+                        frame.render_widget(
+                            Paragraph::new(error.as_str())
+                                .style(theme::attention(true))
+                                .wrap(Wrap { trim: false }),
+                            view::below_header(content, 1),
+                        );
+                    }
+                    ("Enter", "Save")
+                }
+                Step::Replace(_) | Step::Saved => {
+                    self.draw_destination(frame, content);
+                    if matches!(self.step, Step::Saved) {
+                        ("Enter", "Close")
+                    } else {
+                        ("y", "Replace")
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::paper;
+    use super::*;
+    use std::num::NonZeroU32;
+
+    fn press(dialog: &mut Bibliography, code: KeyCode) -> bool {
+        dialog.key(KeyEvent::from(code))
+    }
+
+    #[test]
+    fn project_export_preserves_provider_names_and_links_without_pdfs() {
+        use crate::paper::PaperId;
+
+        let mut article = paper("Coastal ice", NonZeroU32::MIN);
+        article.id = PaperId::record("MED42").unwrap();
+        article.pdf_url.clear();
+        article.authors = vec![
+            "Ivanov II".into(),
+            "de Silva IV".into(),
+            "Smith JA III".into(),
+        ];
+
+        let mut untitled = paper("OpenAlex W71", NonZeroU32::MIN);
+        untitled.id = PaperId::record("W71").unwrap();
+        untitled.pdf_url.clear();
+        untitled.authors = vec!["René Smith Jr.".into()];
+
+        let mut dialog = Bibliography::new(vec![article, untitled], 0, "Survey");
+        dialog.select_project_papers();
+        press(&mut dialog, KeyCode::Enter);
+        press(&mut dialog, KeyCode::Enter);
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("survey.bib");
+        assert!(dialog.paste(path.to_str().unwrap()));
+        press(&mut dialog, KeyCode::Enter);
+
+        let output = std::fs::read_to_string(path).unwrap();
+        assert!(output.contains("Ivanov, I. I. and de Silva, I. V. and Smith, III, J. A."));
+        assert!(output.contains("Smith, Jr., René"));
+        assert!(output.contains("https://europepmc.org/article/MED/42"));
+        assert!(output.contains("https://openalex.org/W71"));
+        assert!(!output.contains("OpenAlex W71"));
+    }
+
+    #[test]
+    fn project_subset_exports_in_membership_order_after_backtracking() {
+        let first = paper("Study", NonZeroU32::MIN);
+        let second = paper("Study", NonZeroU32::new(2).unwrap());
+        let third = paper("Study", NonZeroU32::new(3).unwrap());
+        let mut dialog = Bibliography::new(vec![first.clone(), second, third.clone()], 1, "Test");
+        dialog.select_project_papers();
+        assert_eq!(dialog.summary(), "Entire project   3 papers   1 unresolved");
+
+        for key in [
+            KeyCode::End,
+            KeyCode::Char(' '),
+            KeyCode::Home,
+            KeyCode::Char(' '),
+            KeyCode::Enter,
+            KeyCode::Esc,
+        ] {
+            assert!(!press(&mut dialog, key));
+        }
+        assert_eq!(dialog.summary(), "Selection   2 of 3 papers   1 unresolved");
+
+        press(&mut dialog, KeyCode::Enter);
+        press(&mut dialog, KeyCode::Down);
+        press(&mut dialog, KeyCode::Enter);
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("export.txt");
+        dialog.paste(path.to_str().unwrap());
+        press(&mut dialog, KeyCode::Enter);
+        let expected = format_set(&[&first, &third], CitationStyle::Apa7);
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap().trim_end(),
+            expected.trim_end()
+        );
+    }
+
+    #[test]
+    fn notebook_order_and_exact_editions_are_preserved_for_every_format() {
+        let first = paper("Study", NonZeroU32::MIN);
+        let second = paper("Study", NonZeroU32::new(2).unwrap());
+        let input = vec![second.clone(), first.clone(), second.clone()];
+        let mut dialog = Bibliography::new(input, 1, "Alpine / Hydrology");
+        assert_eq!(dialog.summary(), "2 papers   1 unresolved");
+        assert_eq!(dialog.style(), CitationStyle::Bibtex);
+
+        let directory = tempfile::tempdir().unwrap();
+        for (style, _) in formats() {
+            assert_eq!(dialog.style(), style);
+            assert!(!press(&mut dialog, KeyCode::Enter));
+            let name = value(&dialog.path);
+            assert!(name.starts_with("alpine-hydrology."));
+            assert_eq!(name.ends_with(".bib"), style == CitationStyle::Bibtex);
+
+            let path = directory.path().join(style.label());
+            assert!(dialog.paste(path.to_str().unwrap()));
+            assert!(!press(&mut dialog, KeyCode::Enter));
+            assert!(matches!(dialog.step, Step::Saved), "{:?}", dialog.error);
+
+            let expected = format_set(&[&second, &first], style);
+            assert_eq!(
+                std::fs::read_to_string(path).unwrap().trim_end(),
+                expected.trim_end()
+            );
+            assert!(press(&mut dialog, KeyCode::Esc));
+            dialog.step = Step::Format;
+            press(&mut dialog, KeyCode::Down);
+        }
+    }
+
+    #[test]
+    fn long_destination_shows_the_filename_on_confirmation_and_receipt() {
+        let directory = tempfile::tempdir().unwrap();
+        let parent = directory.path().join("directory/".repeat(50));
+        std::fs::create_dir_all(&parent).unwrap();
+        let path = parent.join("exact.bib");
+        std::fs::write(&path, "original").unwrap();
+
+        let mut dialog = Bibliography::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
+        press(&mut dialog, KeyCode::Enter);
+        dialog.paste(path.to_str().unwrap());
+        let backend = ratatui::backend::TestBackend::new(76, 22);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+        for key in [KeyCode::Enter, KeyCode::Char('y')] {
+            press(&mut dialog, key);
+            terminal.draw(|frame| dialog.draw(frame)).unwrap();
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains('…'));
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(text.replace([' ', '│'], "").contains("exact.bib"));
+        }
+        assert!(matches!(dialog.step, Step::Saved));
+    }
+
+    #[test]
+    fn failure_keeps_the_path_and_overwrite_requires_an_explicit_press() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut dialog = Bibliography::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
+        press(&mut dialog, KeyCode::Enter);
+        let invalid = directory.path().to_str().unwrap();
+        dialog.paste(invalid);
+        press(&mut dialog, KeyCode::Enter);
+        assert!(dialog.error.is_some());
+        assert_eq!(value(&dialog.path), invalid);
+
+        let path = directory.path().join("my papers.bib");
+        std::fs::write(&path, "original").unwrap();
+        dialog.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        dialog.paste(path.to_str().unwrap());
+        press(&mut dialog, KeyCode::Enter);
+        assert!(matches!(dialog.step, Step::Replace(_)));
+        assert!(!dialog.paste("y"));
+        dialog.key(KeyEvent::new_with_kind(
+            KeyCode::Char('y'),
+            KeyModifiers::NONE,
+            KeyEventKind::Repeat,
+        ));
+        press(&mut dialog, KeyCode::Esc);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+
+        press(&mut dialog, KeyCode::Enter);
+        press(&mut dialog, KeyCode::Char('y'));
+        assert!(matches!(dialog.step, Step::Saved));
+        assert_ne!(std::fs::read_to_string(path).unwrap(), "original");
+    }
+
+    #[test]
+    fn managed_files_are_rejected_before_replace_and_the_path_can_be_corrected() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("library");
+        let workspace = library.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let state = workspace.join("research.json");
+        std::fs::write(&state, "project data").unwrap();
+
+        let mut app = Workspace {
+            library_directory: Some(library.clone()),
+            ..Workspace::default()
+        };
+        app.open_bibliography(vec![paper("Study", NonZeroU32::MIN)], 0, "Survey");
+        let dialog = app.bibliography.as_mut().unwrap();
+        press(dialog, KeyCode::Enter);
+
+        for target in [
+            state.clone(),
+            workspace.join("new.bib"),
+            library.join("paper.json"),
+            library.join(".lock"),
+        ] {
+            dialog.path = field(target.to_str().unwrap());
+            press(dialog, KeyCode::Enter);
+            assert!(matches!(dialog.step, Step::Path));
+            assert!(dialog.error.as_ref().unwrap().contains("Didakt storage"));
+            assert_eq!(value(&dialog.path), target.to_str().unwrap());
+        }
+        assert_eq!(std::fs::read_to_string(state).unwrap(), "project data");
+        assert_eq!(std::fs::read_dir(workspace).unwrap().count(), 1);
+
+        let export = library.join("survey.bib");
+        dialog.path = field(export.to_str().unwrap());
+        press(dialog, KeyCode::Enter);
+        assert!(matches!(dialog.step, Step::Saved));
+        assert!(std::fs::read_to_string(export).unwrap().contains("Study"));
+    }
+
+    #[test]
+    fn empty_bibliography_cannot_enter_save_as() {
+        let mut dialog = Bibliography::new(Vec::new(), 2, "Missing");
+        assert_eq!(dialog.summary(), "0 papers   2 unresolved");
+        assert!(press(&mut dialog, KeyCode::Enter));
+        assert!(matches!(dialog.step, Step::Format));
+    }
+}

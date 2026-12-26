@@ -83,6 +83,44 @@ fn project_papers_and_queue_reload_with_a_record_without_a_pdf() {
 }
 
 #[test]
+fn project_bibliography_opens_from_actions_and_exports_from_the_papers_footer() {
+    let mut app = Fixture::with_projects(|store, id| {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: "Agent evaluations".into(),
+                papers: vec![id.clone()],
+            })
+            .unwrap();
+    });
+    app.wait("Agent evaluations");
+    app.wait("Budget Study");
+    app.click("Manage projects", 0);
+    app.press(KeyCode::Char('a'));
+    app.click("Export bibliography", 0);
+    app.wait("Entire project   1 paper");
+    app.press(KeyCode::Esc);
+    app.press(KeyCode::Enter);
+    app.wait("Agent evaluations / Papers");
+
+    app.click("Export", 0);
+    app.click("2611.34934v1  Budget Study", 0);
+    app.wait("Selection   1 of 1");
+    app.press(KeyCode::Enter);
+    app.wait("BibTeX");
+    app.press(KeyCode::Enter);
+    app.wait("agent-evaluations.bib");
+    let path = app._profile.path().join("references.bib");
+    assert!(app.workspace.handle_paste(path.to_str().unwrap().into()));
+    app.press(KeyCode::Enter);
+    app.wait("Bibliography saved");
+    app.press(KeyCode::Enter);
+    app.wait("Agent evaluations / Papers");
+    assert!(fs::read_to_string(path).unwrap().contains("Budget Study"));
+    app.press(KeyCode::Char('e'));
+    app.wait("Entire project   1 paper");
+}
+
+#[test]
 fn project_manager_docks_controls_and_selects_both_lines_of_a_project() {
     let mut app = Fixture::with_projects(|store, id| {
         for (name, papers) in [

@@ -75,7 +75,8 @@ impl Workspace {
         }
 
         // Bracket pastes outside text fields too, so clipboard text cannot trigger local shortcuts.
-        self.shortcuts.is_some()
+        self.bibliography.is_some()
+            || self.shortcuts.is_some()
             || self.cite.is_some()
             || self.paper_information.is_some()
             || self.notebook.appended.is_some()
@@ -109,6 +110,10 @@ impl Workspace {
         if self.confirmation.is_some() {
             text.zeroize();
             return false;
+        }
+
+        if let Some(dialog) = &mut self.bibliography {
+            return dialog.paste(&text);
         }
 
         self.dismiss_tab_menu();
@@ -214,6 +219,13 @@ impl Workspace {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
         if key.kind == KeyEventKind::Release {
+            return ControlFlow::Continue(());
+        }
+
+        if let Some(dialog) = &mut self.bibliography {
+            if dialog.key(key) {
+                self.bibliography = None;
+            }
             return ControlFlow::Continue(());
         }
 
@@ -797,6 +809,16 @@ impl Workspace {
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         if self.tabs.consume_former_menu_click(mouse, screen) {
             self.prefix.cancel();
+            return true;
+        }
+
+        if let Some(dialog) = &mut self.bibliography {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
+            if dialog.mouse(mouse) {
+                self.bibliography = None;
+            }
             return true;
         }
 

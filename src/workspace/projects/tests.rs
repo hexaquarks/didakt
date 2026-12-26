@@ -187,7 +187,7 @@ fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
 
-fn paper(title: &str, version: NonZeroU32) -> Paper {
+pub(super) fn paper(title: &str, version: NonZeroU32) -> Paper {
     Paper {
         id: PaperId::new("2611.34934", version),
         title: title.into(),

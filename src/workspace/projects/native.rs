@@ -14,7 +14,7 @@ use crate::{
     theme,
     workspace::{
         Focus, Workspace,
-        keybindings::{ADD_PAPERS_KEY, REMOVE_PAPER_KEY},
+        keybindings::{ADD_PAPERS_KEY, EXPORT_KEY, REMOVE_PAPER_KEY},
         library::{browser::Browser, paper_list_heading},
         library_worker::ProjectReply,
         navigation::ReaderOrigin,
@@ -143,6 +143,7 @@ impl Workspace {
             Some(ProjectAction::Open(id)) => {
                 self.show_project_destination(Destination::ProjectPapers(id))
             }
+            Some(ProjectAction::Export(id)) => self.export_project(id),
             Some(ProjectAction::Options) => self.open_actions(),
             Some(ProjectAction::Refresh) => self.refresh_projects(),
             Some(ProjectAction::Submit(write)) => {
@@ -171,6 +172,7 @@ impl Workspace {
             return false;
         };
         match key.code {
+            KeyCode::Char(EXPORT_KEY) if key.modifiers.is_empty() => self.export_project(id),
             KeyCode::Char(ADD_PAPERS_KEY) => self.project_ui.show_add(id),
             KeyCode::Char('s') if key.modifiers.is_empty() => self.cycle_project_sort(),
             KeyCode::Char(REMOVE_PAPER_KEY) => {

@@ -93,6 +93,7 @@ impl Command {
             Self::AddToProject { saved: false } => "Bookmark & add to project…",
             Self::Project(ProjectOption::Rename(_)) => "Rename…",
             Self::Project(ProjectOption::Archive(_)) => "Archive…",
+            Self::Project(ProjectOption::Export(_)) => "Export bibliography…",
             Self::Project(ProjectOption::Restore(_)) => "Restore",
         }
     }
@@ -693,9 +694,10 @@ impl Workspace {
             return;
         };
         let id = match first {
-            ProjectOption::Rename(id) | ProjectOption::Archive(id) | ProjectOption::Restore(id) => {
-                *id
-            }
+            ProjectOption::Export(id)
+            | ProjectOption::Rename(id)
+            | ProjectOption::Archive(id)
+            | ProjectOption::Restore(id) => *id,
         };
         let Some(project) = self.project_ui.projects().get(id) else {
             return;

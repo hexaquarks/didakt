@@ -8,6 +8,7 @@ use crate::workspace::{
 };
 
 enum Overlay<'a> {
+    Bibliography(&'a crate::workspace::projects::Bibliography),
     Provider,
     Inbox,
     PaperInformation(&'a super::super::paper_information::Dialog),
@@ -43,6 +44,7 @@ impl Workspace {
             self.project_ui.has_dialog().then_some(Overlay::Project),
             self.confirmation.as_ref().map(Overlay::Confirmation),
             self.cite.as_ref().map(Overlay::Cite),
+            self.bibliography.as_deref().map(Overlay::Bibliography),
         ]
         .into_iter()
         .flatten()
@@ -59,6 +61,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
         }
 
         match overlay {
+            Overlay::Bibliography(dialog) => dialog.draw(frame),
             Overlay::Provider => {
                 let pane = layout.content_pane(layout.chat);
                 let chat = super::chat_pane_content(workspace, pane);
