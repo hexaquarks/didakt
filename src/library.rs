@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -485,8 +485,20 @@ fn read_optional_record(path: &Path) -> io::Result<Option<SavedPaper>> {
 }
 
 fn read_record(path: &Path) -> io::Result<SavedPaper> {
+    const BUFFER_SIZE: usize = 8192;
+
     let file = fs::File::open(path)?;
-    let record: SavedPaper = serde_json::from_reader(BufReader::new(file))?;
+    let mut bytes = Vec::with_capacity(BUFFER_SIZE);
+    (&file).take(BUFFER_SIZE as u64).read_to_end(&mut bytes)?;
+
+    // Parse ordinary records directly from memory. Stream larger ones from the
+    // same open file so the input buffer stays bounded across large abstracts.
+    let record: SavedPaper = if bytes.len() < BUFFER_SIZE {
+        serde_json::from_slice(&bytes)?
+    } else {
+        let reader = bytes.as_slice().chain(BufReader::new(file));
+        serde_json::from_reader(reader)?
+    };
 
     // A misplaced record cannot represent membership for the version named by its file.
     let expected_stem = paper_files::file_stem(&record.paper.id)?;

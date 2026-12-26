@@ -3,7 +3,7 @@ mod queue;
 use super::activity::{Action, Event, Recorder, Target};
 
 use std::fs::{self, File};
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -415,9 +415,13 @@ impl ResearchStore {
 
     fn write_state(&self, state: &ResearchState) -> io::Result<()> {
         fs::create_dir_all(&self.directory)?;
-        let mut staged = NamedTempFile::new_in(&self.directory)?;
+        let staged = NamedTempFile::new_in(&self.directory)?;
+        {
+            let mut writer = BufWriter::new(staged.as_file());
+            serde_json::to_writer(&mut writer, state)?;
+            writer.flush()?;
+        }
 
-        serde_json::to_writer(staged.as_file_mut(), state)?;
         staged.as_file().sync_all()?;
         staged.persist(self.directory.join(STATE_FILE))?;
 
