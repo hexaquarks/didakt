@@ -27,7 +27,10 @@ const STRIP_WIDTH: u16 = 15;
 const MIN_READER_WIDTH: u16 = 12;
 const HEADER_ROWS: u16 = 2;
 const CLOSE_BUTTON_WIDTH: u16 = 3;
-const CARD_ROWS: u16 = 9;
+const MAX_CARD_ROWS: u16 = 9;
+const TARGET_CARDS: u16 = 4;
+// Five image rows plus a gap and page number.
+const MIN_ROWS_PER_CARD_FOR_FOUR: u16 = 7;
 const MIN_CARD_ROWS: u16 = 3;
 const MIN_STRIP_ROWS: u16 = HEADER_ROWS + MIN_CARD_ROWS;
 
@@ -213,6 +216,16 @@ impl Pages {
         }
     }
 
+    fn card_height(list_height: u16, page_count: usize) -> u16 {
+        let rows_per_card = list_height / TARGET_CARDS;
+        if page_count >= usize::from(TARGET_CARDS) && rows_per_card >= MIN_ROWS_PER_CARD_FOR_FOUR {
+            return rows_per_card.min(MAX_CARD_ROWS);
+        }
+
+        // Keep two previews where possible in short terminals.
+        (list_height / 2).clamp(MIN_CARD_ROWS, MAX_CARD_ROWS)
+    }
+
     fn visible_pages(&self, page: usize, count: usize, capacity: usize) -> Range<usize> {
         let position = self.scroll.position();
         let preferred_start = if position.detached {
@@ -249,7 +262,7 @@ impl Pages {
             self.scroll.reveal_selection();
         }
 
-        let card_height = (list.height / 2).clamp(MIN_CARD_ROWS, CARD_ROWS);
+        let card_height = Self::card_height(list.height, document.page_count());
         let capacity = usize::from(list.height / card_height);
         let visible = self.visible_pages(page, document.page_count(), capacity);
 
@@ -530,6 +543,18 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::Pages;
+
+    #[test]
+    fn pages_fit_four_cards_without_shrinking_short_documents_or_tall_views() {
+        assert_eq!(Pages::card_height(34, 51), 8);
+        assert_eq!(Pages::card_height(34, 3), 9);
+        assert_eq!(Pages::card_height(45, 51), 9);
+
+        assert_eq!(Pages::card_height(28, 51), 7);
+        assert_eq!(Pages::card_height(27, 51), 9);
+        assert_eq!(Pages::card_height(10, 51), 5);
+        assert_eq!(Pages::card_height(3, 51), 3);
+    }
 
     #[test]
     fn pages_center_whole_cards_and_clamp_at_both_ends() {

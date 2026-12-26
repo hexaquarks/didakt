@@ -1252,9 +1252,7 @@ fn pages_center_the_displayed_page_after_document_and_strip_navigation() {
         press(&mut workspace, KeyCode::Right);
     }
 
-    // Three whole cards fit here. The last card should advance the document by one page.
-    let height = 38;
-    let mut terminal = Terminal::new(TestBackend::new(WIDTH, height)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(167, 45)).unwrap();
     draw_page(&mut workspace, &mut terminal, 6);
 
     let buffer = terminal.backend().buffer();
@@ -1268,7 +1266,9 @@ fn pages_center_the_displayed_page_after_document_and_strip_navigation() {
         .filter(|&point| buffer[point].symbol().parse::<usize>().is_ok())
         .collect();
 
-    assert_eq!(labels.len(), 3);
+    assert_eq!(labels.len(), 4);
+    assert_eq!(buffer[labels[0]].symbol(), "5");
+    assert_eq!(buffer[labels[3]].symbol(), "8");
     assert_eq!(buffer[labels[1]].symbol(), "6");
     assert_eq!(buffer[labels[1]].fg, crate::theme::ACCENT);
 
@@ -1284,9 +1284,13 @@ fn pages_center_the_displayed_page_after_document_and_strip_navigation() {
 
     send_mouse(
         &mut workspace,
-        labels[2],
+        labels[3],
         MouseEventKind::Down(MouseButton::Left),
     );
+    draw_page(&mut workspace, &mut terminal, 8);
+    assert_eq!(terminal.backend().buffer()[labels[1]].symbol(), "8");
+
+    press(&mut workspace, KeyCode::Up);
     draw_page(&mut workspace, &mut terminal, 7);
     assert_eq!(terminal.backend().buffer()[labels[1]].symbol(), "7");
 
