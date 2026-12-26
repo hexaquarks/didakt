@@ -3686,6 +3686,31 @@ fn compact_picker_selects_a_scrolled_paper_before_enter_opens_it() {
     assert!(picker.contains("(18/18)"), "{picker}");
 }
 
+#[test]
+fn replacing_a_long_list_at_the_same_size_rewraps_rows_and_updates_clicks() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete_numbered_results(&mut workspace, request, 50, 50);
+
+    render(&workspace, 136, 30);
+    press(&mut workspace, KeyCode::End);
+    assert!(render(&workspace, 64, 30).contains("Author 50"));
+    press(&mut workspace, KeyCode::Home);
+    render(&workspace, 64, 30);
+
+    type_text(&mut workspace, "/short");
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    complete_numbered_results(&mut workspace, request, 50, 0);
+
+    let mut terminal = Terminal::new(TestBackend::new(64, 30)).unwrap();
+    mouse_at(&mut workspace, &mut terminal, "Author 3", LEFT_CLICK);
+    assert_eq!(
+        workspace.selected_paper().unwrap().title,
+        "Paper 3 is short"
+    );
+}
+
 fn complete_numbered_results(
     workspace: &mut Workspace,
     request: Request,

@@ -42,6 +42,7 @@ pub(super) struct HitAreas {
     pub(super) branches: Vec<(Rect, usize)>,
     pub(super) stars: Vec<(Rect, usize)>,
     pub(super) papers: Panel,
+    pub(super) paper_heights: Option<super::view::PaperHeights>,
     pub(super) paper_capacity: usize,
     pub(super) loading_tail: Option<super::view::LoadingTail>,
     pub(super) providers: Rect,

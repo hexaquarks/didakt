@@ -1,6 +1,10 @@
 mod title;
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
 
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -1741,6 +1745,16 @@ pub(super) struct LoadingTail {
     list: Rect,
 }
 
+// Keep only the last layout. A weak reference identifies the immutable result
+// batch without keeping its titles, abstracts or other paper data alive.
+pub(super) struct PaperHeights {
+    papers: Weak<[Paper]>,
+    list: Rect,
+    title_limit: usize,
+    reserve_tail: bool,
+    heights: Vec<usize>,
+}
+
 fn draw_papers(
     frame: &mut Frame,
     area: Rect,
@@ -1809,52 +1823,93 @@ fn draw_papers(
             PAPER_CURSOR_WIDTH + PDF_NOTICE_GAP.len() + MIN_PAPER_TEXT_COLUMNS_WITH_NOTICE,
         );
 
-        papers
-            .iter()
-            .enumerate()
-            .map(|(index, paper)| {
-                let mut area = area;
-                let gap = if reserve_tail && index + 1 == papers.len() {
-                    area.height -= LOADING_ROWS;
-                    LOADING_ROWS
-                } else {
-                    gap
-                };
+        let terms = &terms;
+        papers.iter().enumerate().map(move |(index, paper)| {
+            let mut area = area;
+            let gap = if reserve_tail && index + 1 == papers.len() {
+                area.height -= LOADING_ROWS;
+                LOADING_ROWS
+            } else {
+                gap
+            };
 
-                let selected = index == discovery.result_cursor;
-                let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
-                    let preview = PaperPreview::new(paper, saved);
-                    let notice = preview.notice(notice_width as u16).unwrap_or("No PDF");
-                    (notice.len() <= notice_width).then_some(notice)
-                } else {
-                    None
-                };
+            let selected = index == discovery.result_cursor;
+            let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
+                let preview = PaperPreview::new(paper, saved);
+                let notice = preview.notice(notice_width as u16).unwrap_or("No PDF");
+                (notice.len() <= notice_width).then_some(notice)
+            } else {
+                None
+            };
 
-                let mut lines = paper_item(
-                    paper,
-                    area,
-                    title_limit,
-                    selected,
-                    focused,
-                    &terms,
-                    pdf_notice,
-                );
-                lines.resize_with(lines.len() + usize::from(gap), Line::default);
-                Choice::new(index, lines, gap)
-            })
-            .collect()
+            let mut lines = paper_item(
+                paper,
+                area,
+                title_limit,
+                selected,
+                focused,
+                terms,
+                pdf_notice,
+            );
+            lines.resize_with(lines.len() + usize::from(gap), Line::default);
+            Choice::new(index, lines, gap)
+        })
     };
 
     hits.papers.show_partial_tail = discovery.paging.verified;
-    draw_choices(
-        frame,
-        list,
-        items,
-        Some(discovery.result_cursor),
-        Pane::Papers,
-        &mut hits.papers,
-        focused,
-    );
+    let cursor = Some(discovery.result_cursor);
+
+    // Each paper has at least a metadata row at this height (or the loading
+    // tail). Reserve the scrollbar immediately when overflow is certain.
+    // Saved status can change the width of a PDF notice between frames.
+    let overflow = list.width > 1 && list.height >= 2 && papers.len() > usize::from(list.height);
+    if overflow && (!show_pdf_notice || papers.iter().all(|paper| paper.id.has_pdf())) {
+        let mut body = list;
+        body.width -= 1;
+
+        let batch = Arc::downgrade(papers);
+        let cached = hits.paper_heights.take().filter(|cached| {
+            cached.papers.ptr_eq(&batch)
+                && cached.list == list
+                && cached.title_limit == title_limit
+                && cached.reserve_tail == reserve_tail
+        });
+        let layout = cached.unwrap_or_else(|| PaperHeights {
+            papers: batch,
+            list,
+            title_limit,
+            reserve_tail,
+            heights: items(body).map(|choice| choice.height()).collect(),
+        });
+        let rows =
+            ListRows::new(layout.heights.iter().copied(), list.height).with_clipped_records();
+        hits.paper_heights = Some(layout);
+
+        render_choices(
+            frame,
+            list,
+            ChoiceLayout {
+                body,
+                rows,
+                items: items(body),
+            },
+            cursor,
+            Pane::Papers,
+            &mut hits.papers,
+            focused,
+        );
+    } else {
+        hits.paper_heights = None;
+        draw_choices(
+            frame,
+            list,
+            |body| items(body).collect(),
+            cursor,
+            Pane::Papers,
+            &mut hits.papers,
+            focused,
+        );
+    }
 
     if reserve_tail
         && let Some(last) = hits.papers.choices.last()
@@ -2090,13 +2145,6 @@ fn draw_choices<'a>(
         return;
     }
 
-    let highlight = if pane == Pane::Papers {
-        Style::new().bg(theme::SELECTION)
-    } else {
-        Style::default()
-    };
-    let list = List::default().highlight_style(highlight);
-
     let mut body = area;
     if pane == Pane::Categories && area.width > SUBJECT_SCROLLBAR_COLUMNS {
         // Keep the subject labels' wrapping stable when the track appears.
@@ -2112,6 +2160,37 @@ fn draw_choices<'a>(
         rows = choice_rows(&choices_at_width, area.height);
     }
 
+    let layout = ChoiceLayout {
+        body,
+        rows,
+        items: choices_at_width.into_iter(),
+    };
+    render_choices(frame, area, layout, cursor, pane, panel, focused);
+}
+
+struct ChoiceLayout<I> {
+    body: Rect,
+    rows: ListRows,
+    items: I,
+}
+
+fn render_choices<'a>(
+    frame: &mut Frame,
+    area: Rect,
+    layout: ChoiceLayout<impl ExactSizeIterator<Item = Choice<'a>>>,
+    cursor: Option<usize>,
+    pane: Pane,
+    panel: &mut Panel,
+    focused: bool,
+) {
+    let ChoiceLayout { body, rows, items } = layout;
+    let highlight = if pane == Pane::Papers {
+        Style::new().bg(theme::SELECTION)
+    } else {
+        Style::default()
+    };
+    let list = List::default().highlight_style(highlight);
+
     // Show the start of the next wrapped title in any remaining rows.
     let visible = if panel.show_partial_tail {
         panel.scroll.visible_with_partial_tail(&rows, cursor)
@@ -2123,13 +2202,12 @@ fn draw_choices<'a>(
         .filter(|index| visible.contains(index))
         .map(|index| index - visible.start);
     let mut state = ListState::default().with_selected(selection);
-    panel.item_count = choices_at_width.len();
+    panel.item_count = items.len();
 
     // Slice the lines before handing them to Ratatui so its record-based list
     // and the mouse targets agree when the viewport cuts through a record.
     let mut gaps = Vec::new();
-    let items = choices_at_width
-        .into_iter()
+    let items = items
         .enumerate()
         .skip(visible.start)
         .take(visible.len())
