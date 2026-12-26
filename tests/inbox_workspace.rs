@@ -263,6 +263,11 @@ fn preview_shortcut_tracks_the_layout_and_leaves_the_paper_unread() {
         screen.contains("Close preview") && screen.contains(['▀', '▄'])
     });
     let dialog = render(&workspace, 72, 24);
+    click_label(&mut workspace, 72, 24, "y  Cite");
+    assert!(render(&workspace, 72, 24).contains("Cite paper"));
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(render(&workspace, 72, 24).contains("Close preview"));
+
     assert!(!dialog.contains("PDF page"), "{dialog}");
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
 
@@ -1289,6 +1294,16 @@ fn inbox_actions_save_or_queue_exact_editions_without_reading_or_fetching_them()
     wait(&mut workspace, |workspace| {
         render(workspace, 100, 24).contains(&queued.title)
     });
+
+    click_label(&mut workspace, 100, 24, "Nearby transient");
+    press(&mut workspace, KeyCode::Char('y'), KeyModifiers::NONE);
+    let cite = render(&workspace, 100, 24);
+    assert!(
+        cite.contains("Cite paper") && cite.contains("2501.99999v2"),
+        "{cite}"
+    );
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    assert_no_pdf_requests(&mut workspace, &pdf_requests);
 
     click_label(&mut workspace, 100, 24, "Galaxies & their neighbors");
     click_label(&mut workspace, 100, 24, "a  Actions");

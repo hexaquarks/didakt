@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use didakt::arxiv::Search;
+use didakt::discovery::{Completion, FeedResults};
 use didakt::library::{Library, ReadingPosition};
 use didakt::paper::{Paper, PaperId};
 use didakt::theme;
@@ -1557,74 +1558,83 @@ fn dashboard_lists_each_version_once_and_filters_cross_listed_categories() {
 fn dashboard_refreshes_a_warm_thumbnail_after_the_local_pdf_is_replaced() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
-    let original = wait_for_thumbnail(&mut workspace, &thumbnail_path(&profile, PDF), None);
+    let original = dashboard_cover_pixels(&mut workspace);
 
     let pdf = profile.cache_dir().join("2501.01234v1.pdf");
     let replacement = include_bytes!("../fixtures/graphics-pages.pdf");
     fs::write(&pdf, replacement).unwrap();
 
-    let updated = wait_for_thumbnail(
-        &mut workspace,
-        &thumbnail_path(&profile, replacement),
-        Some(&original),
-    );
-    assert_ne!(original, updated);
+    let updated = dashboard_cover_pixels(&mut workspace);
+    assert!(updated != original, "Dashboard retained the original cover");
 }
 
 #[test]
-fn dashboard_disregards_an_older_cover_after_restarting_with_a_replaced_pdf() {
+fn dashboard_refreshes_a_replaced_cover_after_restart_with_changed_time() {
+    check_replaced_cover(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn dashboard_refreshes_a_replaced_cover_after_restart_with_preserved_time() {
+    check_replaced_cover(true);
+}
+
+fn check_replaced_cover(preserve_time: bool) {
     let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Atlas"]);
+    let original = dashboard_cover_pixels(&mut workspace);
+    drop(workspace);
+    let thumbnails = profile.cache_dir().join("thumbnails");
+    assert_eq!(fs::read_dir(&thumbnails).unwrap().count(), 1);
+
+    // Pad the shorter fixture so the two PDFs have equal lengths.
+    let mut contents = include_bytes!("../fixtures/graphics-pages.pdf").to_vec();
+    assert!(contents.len() < PDF.len());
+    contents.resize(PDF.len(), b' ');
+
+    let pdf = profile.cache_dir().join("2501.01234v1.pdf");
+    let modified = fs::metadata(&pdf).unwrap().modified().unwrap();
+    let timestamp = if preserve_time {
+        modified
+    } else {
+        std::time::SystemTime::UNIX_EPOCH
+    };
+
     let replacement = profile.cache_dir().join("replacement.pdf");
-    let contents = include_bytes!("../fixtures/graphics-pages.pdf");
     fs::write(&replacement, contents).unwrap();
     fs::File::open(&replacement)
         .unwrap()
-        .set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .set_modified(timestamp)
         .unwrap();
+    fs::rename(replacement, &pdf).unwrap();
+    assert_eq!(fs::metadata(&pdf).unwrap().modified().unwrap(), timestamp);
 
-    let mut workspace = saved_dashboard(&profile, &["Atlas"]);
-    let original = wait_for_thumbnail(&mut workspace, &thumbnail_path(&profile, PDF), None);
-    drop(workspace);
-
-    let pdf = profile.cache_dir().join("2501.01234v1.pdf");
-    fs::rename(replacement, pdf).unwrap();
     let mut restarted = profile.workspace();
     press(&mut restarted, KeyCode::Tab);
+    let updated = dashboard_cover_pixels(&mut restarted);
+    assert!(updated != original, "Restart displayed the original cover");
+    drop(restarted);
 
-    let updated = wait_for_thumbnail(
-        &mut restarted,
-        &thumbnail_path(&profile, contents),
-        Some(&original),
-    );
-    assert_ne!(original, updated);
+    // Compare with the pixels from a cold render of the replacement.
+    fs::remove_dir_all(thumbnails).unwrap();
+    let mut cold = profile.workspace();
+    press(&mut cold, KeyCode::Tab);
+    assert_eq!(updated, dashboard_cover_pixels(&mut cold));
 }
 
-fn thumbnail_path(profile: &TestProfile, pdf: &[u8]) -> std::path::PathBuf {
-    let filename = format!("2501.01234v1-{}.png", pdf.len());
-    profile.cache_dir().join("thumbnails").join(filename)
-}
+fn dashboard_cover_pixels(workspace: &mut Workspace) -> Vec<(Color, Color)> {
+    wait_until_screen_at(workspace, 112, 24, |screen| screen.contains(['▀', '▄']));
 
-fn wait_for_thumbnail(
-    workspace: &mut Workspace,
-    path: &std::path::Path,
-    previous: Option<&[u8]>,
-) -> Vec<u8> {
-    let deadline = Instant::now() + WAIT_FOR_WORKER;
-    loop {
-        workspace.poll();
-        let _ = render_at(workspace, 112, 24);
-
-        if let Ok(image) = fs::read(path)
-            && previous != Some(image.as_slice())
-        {
-            return image;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Thumbnail did not update at {path:?}"
-        );
-        thread::sleep(POLL_INTERVAL);
-    }
+    let mut terminal = Terminal::new(TestBackend::new(112, 24)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .filter(|cell| matches!(cell.symbol(), "▀" | "▄"))
+        .map(|cell| (cell.fg, cell.bg))
+        .collect()
 }
 
 #[test]
@@ -3111,6 +3121,88 @@ fn tab_shortcut(workspace: &mut Workspace, command: char) {
     press(workspace, KeyCode::Char(command));
 }
 
+fn select_tab_result(workspace: &mut Workspace, paper: Paper) {
+    press(workspace, KeyCode::Char('/'));
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert!(workspace.handle_paste(paper.title.clone()));
+    press(workspace, KeyCode::Enter);
+
+    let query = workspace.take_discovery_update().unwrap();
+    assert!(workspace.finish_discovery(Completion {
+        generation: query.generation,
+        result: Ok(FeedResults::Papers(vec![paper])),
+    }));
+    press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn paper_tabs_add_from_browse_and_reuse_the_pinned_edition() {
+    for (width, height) in [(120, 28), (58, 18)] {
+        let profile = TestProfile::new();
+        let mut workspace = profile.workspace();
+        let first = profile.paper("Atlas", 1);
+        let second = profile.paper("Binary stars", 2);
+        workspace.open(first.clone());
+        wait_for_page(&mut workspace, PAGE_ONE);
+        press(&mut workspace, KeyCode::Right);
+        wait_for_page(&mut workspace, "2 / 3");
+        tab_shortcut(&mut workspace, 'P');
+
+        let screen = Rect::new(0, 0, width, height);
+        let row = Rect::new(0, 0, width, 1);
+        let plus = label_in(&workspace, screen, row, "+");
+        click(&mut workspace, screen, plus);
+        release_tab(&mut workspace, screen, plus);
+        select_tab_result(&mut workspace, second.clone());
+        wait_for_page(&mut workspace, PAGE_ONE);
+        assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+
+        tab_shortcut(&mut workspace, 'n');
+        select_tab_result(&mut workspace, first.clone());
+        wait_for_page(&mut workspace, "2 / 3");
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+        label_in(&workspace, screen, row, "📌");
+
+        tab_shortcut(&mut workspace, ']');
+        assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+        tab_shortcut(&mut workspace, ']');
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+    }
+}
+
+#[test]
+fn paper_tabs_drag_across_the_plus_then_cancel_browse_in_overflow() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    for version in 1..=6 {
+        workspace.open(profile.paper("Long repeated title", version));
+    }
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let screen = Rect::new(0, 0, 36, 14);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let fourth = label_in(&workspace, screen, row, "4  L");
+    let plus = label_in(&workspace, screen, row, "+");
+    drag_tab(&mut workspace, screen, fourth, plus);
+    release_tab(&mut workspace, screen, plus);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(6)
+    );
+
+    let plus = label_in(&workspace, screen, row, "+");
+    click(&mut workspace, screen, plus);
+    assert!(!render_at(&workspace, screen.width, screen.height).contains("5  L"));
+    press(&mut workspace, KeyCode::Esc);
+    label_in(&workspace, screen, row, "5  L");
+    tab_shortcut(&mut workspace, ']');
+    wait_for_page(&mut workspace, PAGE_ONE);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(4)
+    );
+}
+
 #[test]
 fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
     let profile = TestProfile::new();
@@ -3156,7 +3248,6 @@ fn paper_tabs_reuse_editions_and_restore_positions_across_overflow() {
 fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
-    // Leave the active title outside the menu so its style remains observable.
     for (version, title) in [(1, "First"), (2, "Second paper on galaxies"), (3, "Third")] {
         workspace.open(profile.paper(title, version));
         wait_for_page(&mut workspace, PAGE_ONE);
@@ -3178,9 +3269,9 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
         first,
         MouseEventKind::Down(MouseButton::Right),
     );
-    assert_eq!(label_in(&workspace, screen, row, "┌"), first);
+    assert_eq!(label_in(&workspace, screen, row, "First"), first);
     let option = label_in(&workspace, screen, screen, "Close");
-    assert_eq!(option.y, first.y + 2);
+    assert_eq!(option.y, first.y + 3);
 
     let outside = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Right),
@@ -3256,31 +3347,33 @@ fn paper_tabs_open_the_same_unpin_menu_from_both_pin_cells() {
     let pin = label_in(&workspace, screen, row, "📌");
     let trailing = Position::new(pin.x + 1, pin.y);
     let right_click = MouseEventKind::Down(MouseButton::Right);
+    let title = label_in(&workspace, screen, row, "Aster");
 
     mouse(&mut workspace, screen, pin, right_click);
-    assert_eq!(label_in(&workspace, screen, row, "┌"), pin);
+    assert_eq!(label_in(&workspace, screen, row, "Aster"), title);
     let unpin = label_in(&workspace, screen, screen, "Unpin");
+    assert_eq!(unpin.y, pin.y + 2);
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(label_in(&workspace, screen, row, "📌"), pin);
 
     mouse(&mut workspace, screen, trailing, right_click);
-    assert_eq!(label_in(&workspace, screen, row, "┌"), pin);
-    assert_eq!(label_in(&workspace, screen, screen, "Unpin"), unpin);
-    click(&mut workspace, screen, unpin);
+    assert_eq!(label_in(&workspace, screen, row, "Aster"), title);
+    let trailing_unpin = label_in(&workspace, screen, screen, "Unpin");
+    assert_eq!(trailing_unpin.y, unpin.y);
+    click(&mut workspace, screen, trailing_unpin);
     assert_eq!(
         workspace.active_document().unwrap().0.id,
         TestProfile::paper_id(2)
     );
 
     mouse(&mut workspace, screen, trailing, right_click);
-    assert_eq!(label_in(&workspace, screen, row, "┌"), trailing);
     let close = label_in(&workspace, screen, screen, "Close");
     click(&mut workspace, screen, close);
     assert!(!render_at(&workspace, screen.width, screen.height).contains("Aster"));
 }
 
 #[test]
-fn paper_tabs_keep_unpin_visible_when_the_screen_edge_moves_it_over_a_wide_title() {
+fn paper_tabs_clamp_the_menu_below_a_wide_title_near_the_screen_edge() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
     let titles = ["Alpha", "Bravo", "Charlie", "Delta", "日本語", "Echo"];
@@ -3290,21 +3383,27 @@ fn paper_tabs_keep_unpin_visible_when_the_screen_edge_moves_it_over_a_wide_title
         tab_shortcut(&mut workspace, 'P');
     }
 
-    // At this width the text menu would start on the second cell of 本.
     let screen = Rect::new(0, 0, 76, 27);
     let last = Rect::new(60, 0, 16, 1);
     let pin = label_in(&workspace, screen, last, "📌");
     let row = Rect::new(0, 0, screen.width, 1);
-    let origin = label_in(&workspace, screen, row, "本");
+    let title = label_in(&workspace, screen, row, "本");
     mouse(
         &mut workspace,
         screen,
         pin,
         MouseEventKind::Down(MouseButton::Right),
     );
-    assert_eq!(label_in(&workspace, screen, row, "┌"), origin);
-    press(&mut workspace, KeyCode::Esc);
-    assert_eq!(label_in(&workspace, screen, row, "本"), origin);
+    assert_eq!(label_in(&workspace, screen, row, "本"), title);
+    let right_edge = Rect::new(screen.right() - 1, 1, 1, 1);
+    label_in(&workspace, screen, right_edge, "┐");
+    let unpin = label_in(&workspace, screen, screen, "Unpin");
+    click(&mut workspace, screen, unpin);
+    assert!(!render_at(&workspace, screen.width, screen.height).contains("Unpin"));
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(6)
+    );
 }
 
 #[test]
@@ -3326,7 +3425,7 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     let second = label_in(&workspace, screen, row, "2  Same");
     mouse(&mut workspace, screen, second, right_click);
     let pin = label_in(&workspace, screen, screen, "Pin");
-    assert_eq!(pin.y, second.y + 1);
+    assert_eq!(pin.y, second.y + 2);
     click(&mut workspace, screen, pin);
 
     let (paper, _, current) = workspace.active_document().unwrap();
@@ -3353,7 +3452,7 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
 
     mouse(&mut workspace, screen, first, right_click);
     let unpin = label_in(&workspace, screen, screen, "Unpin");
-    assert_eq!(unpin.y, first.y + 1);
+    assert_eq!(unpin.y, first.y + 2);
     let close_all = label_in(&workspace, screen, screen, "Close all");
     assert_eq!(close_all.y, unpin.y + 1);
     press(&mut workspace, KeyCode::Esc);
@@ -3439,6 +3538,7 @@ fn paper_tabs_keyboard_menu_closes_unpinned_and_final_tabs_at_both_sizes() {
 
         tab_shortcut(&mut workspace, 'W');
         let menu = render_at(&workspace, width, height);
+        assert_eq!(menu.lines().next(), before.lines().next());
         assert!(menu.contains("Close all but pinned"), "{menu}");
         press(&mut workspace, KeyCode::Esc);
         assert_eq!(render_at(&workspace, width, height), before);
@@ -3459,6 +3559,106 @@ fn paper_tabs_keyboard_menu_closes_unpinned_and_final_tabs_at_both_sizes() {
         press(&mut workspace, KeyCode::Enter);
         assert!(workspace.active_document().is_none());
     }
+}
+
+#[test]
+fn paper_tabs_moved_menu_consumes_stale_click_and_enter() {
+    let normal = Rect::new(0, 0, 58, 18);
+    let short = Rect::new(0, 0, normal.width, 4);
+    let strip = Rect::new(0, 0, normal.width, 1);
+
+    for (enter_first, dismiss_with_escape) in [(true, false), (false, false), (true, true)] {
+        let profile = TestProfile::new();
+        let mut workspace = profile.workspace();
+        workspace.open(profile.paper("Aster", 1));
+        wait_for_page(&mut workspace, PAGE_ONE);
+        workspace.open(profile.paper("Birch", 2));
+        wait_for_page(&mut workspace, PAGE_ONE);
+
+        let aster = label_in(&workspace, normal, strip, "Aster");
+        mouse(
+            &mut workspace,
+            normal,
+            aster,
+            MouseEventKind::Down(MouseButton::Right),
+        );
+        let close_row = Rect::new(0, 3, normal.width, 1);
+        let former_close = label_in(&workspace, normal, close_row, "Close");
+        if enter_first {
+            press(&mut workspace, KeyCode::Down);
+            press(&mut workspace, KeyCode::Down);
+        } else {
+            let bulk_row = Rect::new(0, 4, normal.width, 1);
+            let bulk_close = label_in(&workspace, normal, bulk_row, "Close all");
+            mouse(&mut workspace, normal, bulk_close, MouseEventKind::Moved);
+        }
+
+        let resized = render_at(&workspace, short.width, short.height);
+        assert!(!resized.contains("Close all"), "{resized}");
+        assert!(resized.contains("Show tree"), "{resized}");
+
+        if enter_first {
+            press(&mut workspace, KeyCode::Enter);
+        }
+        if dismiss_with_escape {
+            press(&mut workspace, KeyCode::Esc);
+        } else {
+            click(&mut workspace, short, former_close);
+        }
+        if !enter_first {
+            press(&mut workspace, KeyCode::Enter);
+        }
+
+        assert_eq!(
+            workspace.active_document().unwrap().0.id,
+            TestProfile::paper_id(2)
+        );
+        let after_input = render_at(&workspace, short.width, short.height);
+        let tabs = after_input.lines().next().unwrap();
+        assert!(
+            tabs.contains("Aster") && tabs.contains("Birch"),
+            "{after_input}"
+        );
+        assert!(after_input.contains("Show tree"), "{after_input}");
+
+        click(&mut workspace, short, former_close);
+        let tree = render_at(&workspace, short.width, short.height);
+        assert!(tree.contains("Hide tree"), "{tree}");
+    }
+}
+
+#[test]
+fn paper_tabs_unchanged_menu_keeps_its_close_selection() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    workspace.open(profile.paper("Aster", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+    workspace.open(profile.paper("Birch", 2));
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let screen = Rect::new(0, 0, 58, 18);
+    let strip = Rect::new(0, 0, screen.width, 1);
+    let aster = label_in(&workspace, screen, strip, "Aster");
+    mouse(
+        &mut workspace,
+        screen,
+        aster,
+        MouseEventKind::Down(MouseButton::Right),
+    );
+    let _ = render_at(&workspace, screen.width, screen.height);
+    press(&mut workspace, KeyCode::Down);
+
+    let resized = render_at(&workspace, screen.width, screen.height + 1);
+    assert!(resized.contains("Close all"), "{resized}");
+    press(&mut workspace, KeyCode::Enter);
+
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(2)
+    );
+    let view = render_at(&workspace, screen.width, screen.height);
+    let tabs = view.lines().next().unwrap();
+    assert!(!tabs.contains("Aster") && tabs.contains("Birch"), "{view}");
 }
 
 #[test]

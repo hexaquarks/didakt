@@ -1958,6 +1958,58 @@ fn compact_search_keeps_both_followed_cross_lists_selectable() {
 }
 
 #[test]
+fn cite_browse_result_and_expanded_abstract_without_a_pdf() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+    let id = workspace.selected_paper().unwrap().id.clone();
+
+    for expanded in [false, true] {
+        if expanded {
+            press(&mut workspace, KeyCode::Char('b'));
+        }
+        let before = render(&workspace, 120, 28);
+        assert!(before.contains("Cite"), "{before}");
+        press(&mut workspace, KeyCode::Char('y'));
+        let preview = render(&workspace, 60, 16);
+        assert!(preview.contains("Cite paper"), "{preview}");
+        assert!(preview.contains(&id.to_string()), "{preview}");
+
+        press(&mut workspace, KeyCode::Left);
+        press(&mut workspace, KeyCode::End);
+        let chicago = render(&workspace, 40, 12);
+        assert!(chicago.contains("Chicago"), "{chicago}");
+        press(&mut workspace, KeyCode::Esc);
+        assert_eq!(workspace.selected_paper().unwrap().id, id);
+        assert_eq!(render(&workspace, 120, 28), before);
+    }
+}
+
+#[test]
+fn cite_browse_mouse_focus_and_compact_format_switch() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+    let mut wide = Terminal::new(TestBackend::new(135, 32)).unwrap();
+    let mut compact = Terminal::new(TestBackend::new(40, 13)).unwrap();
+
+    for expanded in [false, true] {
+        if expanded {
+            press(&mut workspace, KeyCode::Char('b'));
+        }
+        wide.draw(|frame| workspace.draw(frame)).unwrap();
+        prefix(&mut workspace, 'r');
+        press(&mut workspace, KeyCode::Char('y'));
+        assert!(!render(&workspace, 135, 32).contains("Cite paper"));
+        assert!(mouse_at(&mut workspace, &mut wide, "Cite", LEFT_CLICK));
+        assert!(render(&workspace, 40, 13).contains("Cite paper"));
+        assert!(mouse_at(&mut workspace, &mut compact, "Format", LEFT_CLICK));
+        assert!(render(&workspace, 40, 13).contains("@misc"));
+        press(&mut workspace, KeyCode::Esc);
+    }
+}
+
+#[test]
 fn abstract_and_reader_shortcuts_fit_at_55_by_13() {
     assert_short_paper_hints(55, 13);
 }
@@ -2319,12 +2371,21 @@ fn browse_title_is_bold_only_while_the_page_has_focus() {
     assert!(!unfocused.modifier.contains(Modifier::BOLD));
 }
 
+fn cache_browse_pdfs(cache: &std::path::Path) {
+    std::fs::create_dir_all(cache).unwrap();
+
+    // A slow cover render can let Browse preload neighboring papers.
+    for paper in parse_feed(PAPERS).unwrap() {
+        let filename = format!("{}.pdf", paper.id.to_string().replace('/', "_"));
+        std::fs::write(cache.join(filename), PDF).unwrap();
+    }
+}
+
 #[test]
 fn wide_browse_fills_the_content_area_beside_the_sidebar() {
     let profile = tempfile::tempdir().unwrap();
     let cache = profile.path().join("pdf");
-    std::fs::create_dir(&cache).unwrap();
-    std::fs::write(cache.join("2501.01234v3.pdf"), PDF).unwrap();
+    cache_browse_pdfs(&cache);
 
     let mut workspace = Workspace::with_profile(profile.path().join("library"), cache).unwrap();
     let request = browse_galaxies(&mut workspace);
@@ -3188,15 +3249,16 @@ fn discover_leaves_a_blank_row_after_standalone_headings() {
 fn discover_control_gaps_keep_the_first_records_and_preview_aligned() {
     let profile = tempfile::tempdir().unwrap();
     let cache = profile.path().join("pdf");
-    std::fs::create_dir_all(&cache).unwrap();
-    std::fs::write(cache.join("2501.01234v3.pdf"), PDF).unwrap();
+    cache_browse_pdfs(&cache);
 
     let mut workspace = Workspace::with_profile(profile.path().join("library"), cache).unwrap();
     let request = browse_galaxies(&mut workspace);
     complete(&mut workspace, request, PAPERS);
-    wait_for_thumbnail(&mut workspace, 132, 42);
 
     for (width, height) in [(132, 42), (80, 28), (55, 19)] {
+        // Resizing can request a new cover size. Finish that render before comparing click frames.
+        wait_for_thumbnail(&mut workspace, width, height);
+
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
@@ -4084,8 +4146,7 @@ fn queued_browse_paper_keeps_the_preview_and_a_single_rule_above_the_keys() {
     let cache = profile.path().join("pdf");
     let paper = parse_feed(PAPERS).unwrap().remove(0);
 
-    std::fs::create_dir_all(&cache).unwrap();
-    std::fs::write(cache.join(format!("{}.pdf", paper.id)), PDF).unwrap();
+    cache_browse_pdfs(&cache);
     Library::new(library.clone())
         .save(paper.clone(), ReadingPosition::default())
         .unwrap();
@@ -4218,7 +4279,13 @@ fn confirming_a_downloaded_thumbnail_opens_the_same_cached_pdf() {
 
     let versioned_path = "/pdf/astro-ph/9901234v2";
     let (pdf_url, download) = serve_pdf(versioned_path);
-    let feed = PAPERS.replace("https://arxiv.org/pdf/astro-ph/9901234v2", &pdf_url);
+
+    // Keep the first result uncached even if Browse preloads it during the download.
+    let pending = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let first_url = format!("http://{}/pdf/2501.01234v3", pending.local_addr().unwrap());
+    let feed = PAPERS
+        .replace("http://arxiv.org/pdf/2501.01234v3", &first_url)
+        .replace("https://arxiv.org/pdf/astro-ph/9901234v2", &pdf_url);
     let request = browse_galaxies(&mut workspace);
     complete(&mut workspace, request, &feed);
 
@@ -5714,6 +5781,42 @@ fn discover_papers_show_a_track_only_when_the_rendered_rows_overflow() {
     let tall = render(&workspace, 54, 100);
     assert!(!tall.contains('▐'), "All papers should fit in {tall}");
     assert!(!tall.contains('▕'), "All papers should fit in {tall}");
+}
+
+#[test]
+fn discovery_shows_index_counts_only_when_known_at_both_widths() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    filter_subjects(&mut workspace, "dec.GDS");
+    press(&mut workspace, KeyCode::Enter);
+    let first = workspace.take_discovery_update().unwrap();
+    let mut paper = parse_feed(PAPERS).unwrap().remove(0);
+
+    for (rank, count) in [Some(1452), Some(0), None].into_iter().enumerate() {
+        paper.id = PaperId::OpenAlex {
+            openalex_id: format!("W{}", rank + 1),
+            pdf_digest: blake3::hash(PDF).to_hex().to_string(),
+        };
+        paper.title = format!("Results for group {rank}");
+        paper
+            .publication
+            .get_or_insert_with(Default::default)
+            .cited_by_count = count;
+        assert!(workspace.finish_discovery(Completion {
+            generation: first.generation,
+            result: Ok(FeedResults::Readable {
+                rank,
+                paper: Box::new(paper.clone()),
+            }),
+        }));
+    }
+
+    for width in [58, 132] {
+        let screen = render(&workspace, width, 32);
+        assert!(screen.contains("Cited by 1452"), "{screen}");
+        assert!(screen.contains("Cited by 0"), "{screen}");
+        assert_eq!(screen.matches("Cited by").count(), 2, "{screen}");
+    }
 }
 
 fn stream_verified_papers() -> (Workspace, Request) {

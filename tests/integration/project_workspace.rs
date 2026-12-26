@@ -34,8 +34,16 @@ const LONG_PROJECT_PREFIX: &str = concat!(
 const PROJECT_COHORTS: [&str; 2] = ["North cohort", "South cohort"];
 
 #[test]
-fn project_papers_show_a_cover_for_a_record_without_a_pdf() {
-    let mut app = Fixture::new();
+fn project_papers_and_queue_reload_with_a_record_without_a_pdf() {
+    let mut app = Fixture::with_projects(|store, paper| {
+        store
+            .apply_queue(QueueCommand::Add {
+                id: paper.clone(),
+                queued_at: time::OffsetDateTime::UNIX_EPOCH,
+                opened_at: None,
+            })
+            .unwrap();
+    });
     let record = PaperId::Record {
         record_id: "W42".into(),
     };
@@ -63,6 +71,15 @@ fn project_papers_show_a_cover_for_a_record_without_a_pdf() {
 
     let screen = app.screen();
     assert_eq!(screen.matches("No PDF").count(), 2, "{screen}");
+
+    app.press(KeyCode::Char('y'));
+    app.wait("Cite paper");
+    app.wait("https://openalex.org/W42");
+    app.press(KeyCode::Esc);
+
+    app.click("Reading queue", 0);
+    app.wait("Up next");
+    app.wait("Budget Study");
 }
 
 #[test]
@@ -215,6 +232,13 @@ fn project_papers_align_with_saved_papers_at_wide_and_compact_sizes() {
         app.wait("Agent evaluations / Papers");
         let project = app.screen();
         assert!(project.contains("Papers  1 paper "), "{project}");
+
+        app.press(KeyCode::Char('y'));
+        let cite = app.screen();
+        assert!(cite.contains("Cite paper"), "{cite}");
+        assert!(cite.contains("Budget Study"), "{cite}");
+        app.press(KeyCode::Esc);
+        assert!(app.screen().contains("Agent evaluations / Papers"));
 
         for label in ["▌", "Budget Study"] {
             let (_, saved_column) = click_position(&saved, label, pane_start);

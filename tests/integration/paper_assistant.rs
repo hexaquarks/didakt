@@ -723,7 +723,11 @@ fn render_at(workspace: &Workspace, width: u16, height: u16) -> String {
 }
 
 fn wait_for_document(workspace: &mut Workspace) {
-    wait_for(workspace, |workspace| workspace.active_document().is_some());
+    wait_for(workspace, |workspace| {
+        workspace
+            .active_document()
+            .is_some_and(|(_, document, _)| document.ready_pages().is_some())
+    });
 }
 
 fn wait_for(workspace: &mut Workspace, ready: impl Fn(&Workspace) -> bool) {

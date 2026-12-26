@@ -24,7 +24,7 @@ use crate::{
     paper::{Paper, PaperId, Publication},
 };
 
-const SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
+pub(super) const SEARCH: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest/search";
 const ARCHIVE: &str = "https://pmc-oa-opendata.s3.amazonaws.com/";
 // Local pacing limits. Search and article storage are separate services.
 const SEARCH_INTERVAL: Duration = Duration::from_secs(3);
@@ -157,6 +157,7 @@ pub(super) struct Article {
     title: String,
     first_publication_date: String,
     author_string: Option<String>,
+    cited_by_count: Option<usize>,
     abstract_text: Option<String>,
     #[serde(default)]
     is_open_access: String,
@@ -183,6 +184,10 @@ impl Article {
         Work::from_article(article)
     }
 
+    pub(super) fn external_only(&self) -> bool {
+        self.is_open_access == "N" || self.has_pdf == "N"
+    }
+
     pub(super) fn offers_pdf(&self) -> bool {
         self.is_open_access == "Y" && self.has_pdf == "Y" && valid_pmcid(&self.pmcid)
     }
@@ -195,17 +200,20 @@ impl Article {
         &self.first_publication_date
     }
 
-    fn medline_publication(&self) -> Option<Box<Publication>> {
-        if self.source != "MED" || !valid_pmcid(&self.pmcid) {
-            return None;
+    fn publication(&self) -> Option<Box<Publication>> {
+        let mut publication = Publication {
+            cited_by_count: self.cited_by_count,
+            ..Publication::default()
+        };
+
+        if self.source == "MED" && valid_pmcid(&self.pmcid) {
+            let key = format!("MED{}", self.id);
+            if PaperId::record(&key).is_some() {
+                publication.medline_id = Some(key);
+            }
         }
 
-        let medline_id = format!("MED{}", self.id);
-        PaperId::record(&medline_id)?;
-        Some(Box::new(Publication {
-            medline_id: Some(medline_id),
-            ..Publication::default()
-        }))
+        publication.into_details()
     }
 
     pub(super) fn paper(&self, id: PaperId, url: String, date: Option<Date>) -> Paper {
@@ -223,7 +231,7 @@ impl Article {
             pdf_url: url,
             pdf_check_failed: false,
             published_at: date.map(|date| date.midnight().assume_utc()),
-            publication: self.medline_publication(),
+            publication: self.publication(),
         }
     }
 }
@@ -369,7 +377,7 @@ impl crate::pdf::PdfCache {
 }
 
 impl Shared {
-    async fn europe_bytes(&self, url: Url) -> Result<Vec<u8>, DiscoveryError> {
+    pub(super) async fn europe_bytes(&self, url: Url) -> Result<Vec<u8>, DiscoveryError> {
         #[cfg(test)]
         {
             let (expected, response) = self
@@ -654,6 +662,24 @@ mod tests {
     use crate::discovery::{PublicationWindow, Sources};
     use serde_json::json;
     use std::collections::HashMap;
+
+    #[test]
+    fn medline_counts_survive_linking_to_the_exact_archive_record() {
+        let work = Article::parse(
+            json!({
+                "source": "MED",
+                "id": "1234",
+                "pmcid": "PMC2345",
+                "title": "Neuroscience",
+                "firstPublicationDate": "2026-01-01",
+                "citedByCount": 27
+            }),
+            None,
+        );
+        let paper = work.metadata().unwrap();
+        assert_eq!(paper.medline_id(), Some("MED1234"));
+        assert_eq!(paper.publication.unwrap().cited_by_count, Some(27));
+    }
 
     #[test]
     fn med_record_keeps_notes_and_finds_only_its_own_later_archive_copy() {

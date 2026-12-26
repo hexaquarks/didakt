@@ -8,9 +8,15 @@ use ratatui::{
     text::Line,
 };
 
+mod drawer;
+mod sections;
+use drawer::Drawer;
+use sections::Sections;
+
 use super::{Reader, history::Jump};
 use crate::{
     page_graphics::PdfRevision,
+    pdf::outline::Destination,
     scrollbar::{ListRows, ListScroll, is_wheel},
     theme,
     workspace::{Focus, Workspace},
@@ -22,10 +28,12 @@ const HEADER_ROWS: u16 = 2;
 const CLOSE_BUTTON_WIDTH: u16 = 3;
 const CARD_ROWS: u16 = 9;
 const MIN_CARD_ROWS: u16 = 3;
+const MIN_STRIP_ROWS: u16 = HEADER_ROWS + MIN_CARD_ROWS;
 
 #[derive(Default)]
 pub(in crate::workspace) struct Pages {
     pub(in crate::workspace) focused: bool,
+    pub(super) drawer: Drawer,
     area: Rect,
     toggle: Option<Position>,
     scroll: ListScroll,
@@ -34,42 +42,96 @@ pub(in crate::workspace) struct Pages {
 }
 
 impl Pages {
+    pub(in crate::workspace) fn sections_focused(&self) -> bool {
+        self.focused && self.drawer.open
+    }
+
+    pub(in crate::workspace) fn set_tree_focus(&mut self, focused: bool) {
+        self.drawer.set_tree_focus(focused);
+    }
+
     pub(in crate::workspace) fn cancel_drag(&mut self) {
         self.scroll.cancel_drag();
+        if let Sections::Ready(tree) = &mut self.drawer.sections {
+            tree.scroll.cancel_drag();
+        }
     }
 
     pub(in crate::workspace) fn contains(&self, point: Position) -> bool {
-        self.area.contains(point) || self.toggle == Some(point)
+        self.drawer.contains(point) || self.area.contains(point) || self.toggle == Some(point)
+    }
+
+    pub(in crate::workspace) fn pending(&self) -> bool {
+        self.drawer.pending()
+    }
+
+    pub(in crate::workspace) fn poll(&mut self) -> bool {
+        self.drawer.poll()
+    }
+
+    fn scroll_mouse(&mut self, mouse: MouseEvent, point: Position) -> bool {
+        if self.area.is_empty() {
+            return false;
+        }
+        let scroll = &mut self.scroll;
+        if scroll.mouse(mouse).is_some() {
+            scroll.keep_viewport();
+            return true;
+        }
+        if !is_wheel(mouse) || !self.area.contains(point) {
+            return false;
+        }
+
+        // The heading and divider belong to the same wheel target as the rows.
+        scroll.wheel(MouseEvent {
+            column: self.area.x,
+            row: self.area.bottom() - 1,
+            ..mouse
+        });
+        true
     }
 
     fn fits(inner: Rect) -> bool {
         inner.x > 0
             && inner.width >= MIN_READER_WIDTH + STRIP_WIDTH
-            && inner.height >= HEADER_ROWS + MIN_CARD_ROWS
+            && inner.height >= 1 + super::TOOLBAR_ROWS + MIN_STRIP_ROWS
     }
 
-    // The toolbar needs the divider's availability before the PDF is drawn.
-    pub(in crate::workspace) fn layout(&mut self, inner: Rect, expanded: bool) {
-        self.hits.clear();
-        self.area = Rect::default();
-        self.toggle = None;
+    // The footer reserves the thumbnail column before the reader draws. Leave
+    // enough space below the toolbar for the Pages heading and one thumbnail.
+    pub(super) fn header_budget(pane: Rect, available: u16) -> u16 {
+        let inner = crate::workspace::view::pane_content(pane);
         if !Self::fits(inner) {
-            self.focused = false;
-            return;
+            return available;
         }
 
-        if expanded {
-            self.area = Rect {
-                width: STRIP_WIDTH,
-                ..inner
-            };
-        } else {
-            self.focused = false;
-            self.scroll = ListScroll::default();
-        }
+        available.min(inner.height - super::TOOLBAR_ROWS - MIN_STRIP_ROWS)
+    }
 
-        let toggle = Position::new(inner.x + self.area.width - 1, inner.y + inner.height / 2);
-        self.toggle = Some(toggle);
+    pub(super) fn layout(&mut self, pane: Rect, top: u16, page_top: u16, expanded: bool) -> u16 {
+        self.hits.clear();
+        self.area = Rect::ZERO;
+        self.toggle = None;
+        let inner = crate::workspace::view::pane_content(pane);
+        let strip = Rect::new(
+            inner.x,
+            page_top,
+            STRIP_WIDTH,
+            inner.bottom().saturating_sub(page_top),
+        );
+        let fits = Self::fits(inner) && strip.height >= MIN_STRIP_ROWS;
+        if fits && expanded {
+            self.area = strip;
+        } else if !self.drawer.open {
+            self.focused = false;
+        }
+        if fits {
+            let x = inner.x + self.area.width - 1;
+            self.toggle = Some(Position::new(x, strip.y + strip.height / 2));
+        }
+        self.drawer
+            .layout(pane, top, page_top, inner.x + self.area.width);
+        self.area.width
     }
 
     pub(super) fn can_toggle(&self) -> bool {
@@ -91,14 +153,19 @@ impl Pages {
         ))
     }
 
-    fn draw(&mut self, frame: &mut Frame, workspace: &Workspace, reader: &Reader, page_top: u16) {
+    fn draw(&mut self, frame: &mut Frame, workspace: &Workspace, reader: &Reader) {
         let Some(toggle) = self.toggle else {
             return;
         };
+        if self.drawer.right() > toggle.x {
+            return;
+        }
 
         let expanded = !self.area.is_empty();
-        let focused =
-            self.focused && workspace.focus.get() == Focus::Content && !workspace.overlay_open();
+        let focused = self.focused
+            && !self.drawer.open
+            && workspace.focus.get() == Focus::Content
+            && !workspace.overlay_open();
         if expanded {
             for y in self.area.rows() {
                 frame.buffer_mut()[(toggle.x, y.y)]
@@ -114,16 +181,17 @@ impl Pages {
             return;
         }
 
-        // Leave one row above the image for its selection backdrop.
-        let top = page_top.saturating_sub(1).clamp(
-            self.area.y + HEADER_ROWS,
-            self.area.bottom() - MIN_CARD_ROWS,
-        );
+        let top = self.area.y + HEADER_ROWS;
         let list = Rect::new(
             self.area.x,
             top,
             self.area.width - 1,
             self.area.bottom() - top,
+        );
+        let heading = Rect::new(self.area.x, self.area.y, self.area.width - 2, 1);
+        frame.render_widget(
+            Line::styled("Pages", theme::title(true)).centered(),
+            heading,
         );
         self.draw_list(frame, list, workspace, reader, focused);
 
@@ -193,12 +261,6 @@ impl Pages {
         };
         self.scroll.draw(frame, list, rows, visible.start, focused);
 
-        let heading = Rect::new(body.x, self.area.y, body.width, 1);
-        frame.render_widget(
-            Line::styled("Pages", theme::title(true)).centered(),
-            heading,
-        );
-
         let revision = PdfRevision::read(document.path()).ok();
         let mut thumbnails = workspace.dashboard.thumbnails.borrow_mut();
         let mut y = body.y;
@@ -223,8 +285,8 @@ impl Pages {
                     bounds,
                     &reader.paper,
                     document,
-                    revision,
-                    NonZeroUsize::new(number).expect("one-based page"),
+                    (revision, NonZeroUsize::new(number).expect("one-based page")),
+                    self.drawer.right(),
                 );
             }
 
@@ -241,37 +303,37 @@ impl Workspace {
     pub(in crate::workspace) fn pdf_content(&self, mut inner: Rect) -> Rect {
         if self.pane_sizes.pages_visible
             && Pages::fits(inner)
-            && self
-                .reader
-                .as_ref()
-                .is_some_and(|reader| reader.document().is_some())
+            && let Some(reader) = &self.reader
+            && reader.document().is_some()
         {
-            inner.x += STRIP_WIDTH;
-            inner.width -= STRIP_WIDTH;
+            let width = STRIP_WIDTH;
+            inner.x += width;
+            inner.width -= width;
         }
         inner
     }
 
-    pub(in crate::workspace) fn draw_pages(
-        &self,
-        frame: &mut Frame,
-        reader: &Reader,
-        page_top: u16,
-    ) {
+    pub(in crate::workspace) fn draw_pages(&self, frame: &mut Frame, reader: &Reader) {
         if reader.document().is_some() {
-            reader
-                .pages
-                .borrow_mut()
-                .draw(frame, self, reader, page_top);
+            reader.pages.borrow_mut().draw(frame, self, reader);
         }
     }
 
     pub(in crate::workspace) fn toggle_pages(&mut self) {
+        if self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.pages.borrow().drawer.open)
+        {
+            self.toggle_sections();
+        }
+
         let reader = self.reader.as_mut().expect("reader control");
         if !reader.pages.get_mut().can_toggle() {
             return;
         }
 
+        reader.pages.get_mut().drawer.keep_pages_visible();
         reader.toolbar_focus.set(None);
         reader.cancel_search_field();
         if let Some(anchor) = self
@@ -288,6 +350,15 @@ impl Workspace {
         reader.pages.get_mut().focused = self.pane_sizes.pages_visible;
     }
 
+    fn jump_section(&mut self, target: Destination) {
+        let reader = self.reader.as_mut().expect("open reader");
+        let graphics = self.graphics.get_mut();
+        reader.history.begin(Jump::Link, graphics);
+        reader.release_search();
+        reader.position = target.position();
+        graphics.show_section(target);
+    }
+
     pub(in crate::workspace) fn pages_key(&mut self, key: KeyEvent) -> bool {
         let Some(reader) = &mut self.reader else {
             return false;
@@ -296,24 +367,47 @@ impl Workspace {
             return false;
         };
 
-        if !key.modifiers.is_empty() || reader.search_field.is_some() {
+        if reader.search_field.is_some() {
             return false;
+        }
+
+        let pages = reader.pages.get_mut();
+        if pages.sections_focused() && pages.drawer.filter_key(key) {
+            return true;
+        }
+
+        if !key.modifiers.is_empty() {
+            return false;
+        }
+        if key.code == KeyCode::Char('t') || (pages.drawer.open && key.code == KeyCode::Esc) {
+            self.toggle_sections();
+            return true;
         }
         if key.code == KeyCode::Char('p') {
             self.toggle_pages();
             return true;
         }
 
-        let pages = reader.pages.get_mut();
         if !pages.focused {
             if key.code == KeyCode::Tab
                 && reader.toolbar_focus.get().is_none()
-                && !pages.area.is_empty()
+                && (pages.drawer.open || !pages.area.is_empty())
             {
                 pages.focused = true;
                 return true;
             }
             return false;
+        }
+
+        if pages.drawer.open {
+            if !Sections::handles(key.code) {
+                reader.leave_pages();
+                return key.code == KeyCode::Esc;
+            }
+            if let Some(target) = pages.drawer.sections.key(key.code) {
+                self.jump_section(target);
+            }
+            return true;
         }
 
         match key.code {
@@ -346,22 +440,14 @@ impl Workspace {
         };
         let pages = reader.pages.get_mut();
         let point = Position::new(mouse.column, mouse.row);
-        if !pages.area.is_empty() && pages.scroll.mouse(mouse).is_some() {
-            pages.scroll.keep_viewport();
+        if pages.drawer.visible() {
+            return self.drawer_mouse(mouse, point);
+        }
+        if pages.scroll_mouse(mouse, point) {
             return true;
         }
-
         if !pages.contains(point) {
             return false;
-        }
-        if is_wheel(mouse) && !pages.area.is_empty() {
-            // The heading and divider belong to the same wheel target as the cards.
-            pages.scroll.wheel(MouseEvent {
-                column: pages.area.x,
-                row: pages.hits.first().map_or(pages.area.y, |(card, _)| card.y),
-                ..mouse
-            });
-            return true;
         }
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
             return false;
@@ -373,6 +459,7 @@ impl Workspace {
         if pages.toggle == Some(point) || close_clicked {
             self.toggle_pages();
         } else {
+            pages.drawer.keep_pages_visible();
             pages.focused = true;
             reader.toolbar_focus.set(None);
             let target = pages

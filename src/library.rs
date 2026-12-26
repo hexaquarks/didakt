@@ -281,6 +281,11 @@ impl Library {
             .categories
             .retain(|category| unique.insert(category.clone()));
 
+        // Pending resume updates compare this record with the copy read from disk.
+        if let Some(publication) = &mut paper.publication {
+            publication.cited_by_count = None;
+        }
+
         let record = SavedPaper {
             paper,
             position,

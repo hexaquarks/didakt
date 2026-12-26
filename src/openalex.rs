@@ -1,3 +1,4 @@
+mod citations;
 mod europe;
 pub(crate) use europe::EuropeAccess;
 pub(crate) mod inbox;
@@ -13,7 +14,7 @@ use quota::{FILTER_COST, Quota, SEARCH_COST};
 use std::{cell::RefCell, io, num::NonZeroUsize, rc::Rc, sync::mpsc, thread, time::Duration};
 
 use futures_util::{
-    future::{Either, join, select},
+    future::{Either, select},
     stream::{FuturesUnordered, StreamExt},
 };
 use lru::LruCache;
@@ -43,6 +44,7 @@ const RATE_LIMIT: &str = "Search limit reached. Try again later.";
 const UNAVAILABLE: &str = "Could not reach the paper index.";
 
 pub(crate) struct Client {
+    pub(crate) citations: citations::Channel,
     arrivals: watch::Sender<Option<ArrivalRequest>>,
     batches: mpsc::Receiver<ArrivalCompletion>,
     quota: Quota,
@@ -52,6 +54,7 @@ pub(crate) struct Client {
 
 impl Client {
     pub(crate) fn start(cache: PdfCache) -> io::Result<Self> {
+        let (citations, worker) = citations::Channel::new();
         let (updates, incoming) = watch::channel(None);
         let (outgoing, completions) = mpsc::channel();
         let (arrivals, requests) = watch::channel(None);
@@ -75,9 +78,10 @@ impl Client {
             .spawn(move || {
                 let shared = Rc::new(Shared::new(cache, http, budget));
                 let mut browse = Worker::new(shared.clone());
-                let mut inbox = Worker::new(shared);
+                let mut inbox = Worker::new(shared.clone());
 
-                runtime.block_on(join(
+                runtime.block_on(futures_util::future::join3(
+                    worker.run(shared),
                     browse.run(incoming, outgoing),
                     inbox.run_arrivals(requests, results),
                 ));
@@ -85,6 +89,7 @@ impl Client {
             })?;
 
         Ok(Self {
+            citations,
             updates,
             completions,
             arrivals,
@@ -104,6 +109,7 @@ impl Client {
     }
 
     pub(crate) fn cancel_disabled(&self, sources: crate::discovery::Sources) {
+        self.citations.cancel_disabled(sources);
         self.updates.send_if_modified(|pending| {
             if pending
                 .as_ref()
@@ -158,6 +164,10 @@ struct Shared {
     quota: Quota,
     next_request: Mutex<Instant>,
     europe: europe::Archive,
+    #[cfg(test)]
+    page_responses: RefCell<std::collections::VecDeque<(Url, Page)>>,
+    #[cfg(test)]
+    pdf_responses: RefCell<std::collections::HashMap<Url, tempfile::NamedTempFile>>,
     editions: RefCell<LruCache<String, Edition>>,
 }
 
@@ -291,6 +301,10 @@ impl Shared {
             quota,
             next_request: Mutex::new(Instant::now()),
             europe: europe::Archive::default(),
+            #[cfg(test)]
+            page_responses: RefCell::default(),
+            #[cfg(test)]
+            pdf_responses: RefCell::default(),
             editions: RefCell::new(LruCache::new(MAX_EDITIONS)),
         }
     }
@@ -399,6 +413,17 @@ impl Shared {
         self.quota.reserve(cost)?;
         *next = Instant::now() + REQUEST_INTERVAL;
 
+        #[cfg(test)]
+        if url.host_str() == Some("api.openalex.org") {
+            let (expected, page) = self
+                .page_responses
+                .borrow_mut()
+                .pop_front()
+                .expect("unexpected OpenAlex request");
+            assert_eq!(url, expected);
+            return Ok(page);
+        }
+
         let mut response = self
             .http
             .get(url)
@@ -441,6 +466,15 @@ impl Shared {
             .clone()
     }
 
+    async fn stage_copy(&self, url: &Url) -> io::Result<tempfile::NamedTempFile> {
+        #[cfg(test)]
+        if let Some(file) = self.pdf_responses.borrow_mut().remove(url) {
+            return Ok(file);
+        }
+
+        self.cache.stage_external(url.as_str()).await
+    }
+
     async fn verify(
         &self,
         work: &Work,
@@ -469,7 +503,7 @@ impl Shared {
 
         let mut copies = copies.into_iter();
         while let Some(url) = copies.next() {
-            if let Ok(file) = self.cache.stage_external(url.as_str()).await
+            if let Ok(file) = self.stage_copy(&url).await
                 && let Ok(id) = self.cache.accept_external(key, file).await
             {
                 *verified = Some((id.clone(), url.clone()));
@@ -601,6 +635,7 @@ mod tests {
             let (updates, incoming) = watch::channel(None);
 
             let client = Self {
+                citations: citations::Channel::new().0,
                 updates,
                 completions: mpsc::channel().1,
                 arrivals: watch::channel(None).0,

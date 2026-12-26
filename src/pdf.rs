@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Seek, Write};
 use std::path::{self, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
@@ -12,12 +12,17 @@ use tempfile::NamedTempFile;
 use crate::paper::PaperId;
 use crate::paper_files;
 
+#[cfg(test)]
+mod evidence_tests;
 mod external;
 mod inbox;
+pub(crate) mod outline;
 mod preview;
+mod revision;
 pub(crate) mod search;
 pub(crate) use external::{ArchiveRestriction, check_edition, external_url};
 pub(crate) use preview::PreviewPdf;
+pub(crate) use revision::CachedPdfRevision;
 
 const PDF_USER_AGENT: &str = concat!("Didakt/", env!("CARGO_PKG_VERSION"));
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
@@ -74,10 +79,10 @@ impl PdfCache {
         download_started();
         let (staged, dimensions) = self.stage_download(id, url)?;
         if let Some(digest) = corrupt_digest {
-            return replace_corrupt_pdf(path, &digest, staged, dimensions);
+            return replace_corrupt_pdf(id, path, &digest, staged, dimensions);
         }
 
-        publish_new_pdf(path, staged, dimensions)
+        publish_new_pdf(id, path, staged, dimensions)
     }
 
     pub(crate) fn directory(&self) -> &Path {
@@ -89,30 +94,31 @@ impl PdfCache {
         Ok(self.directory.join(filename))
     }
 
-    pub(crate) fn thumbnail_path(&self, id: &PaperId, pdf_bytes: u64) -> io::Result<PathBuf> {
-        let filename = format!("{}-{pdf_bytes}.png", paper_files::file_stem(id)?);
+    pub(crate) fn thumbnail_path(&self, id: &PaperId, revision: &str) -> io::Result<PathBuf> {
+        let filename = format!("{}-{revision}.png", paper_files::file_stem(id)?);
         Ok(self.directory.join("thumbnails").join(filename))
     }
 
     fn plan_open(&self, id: &PaperId, repair: bool) -> io::Result<OpenPlan> {
         let path = self.cached_path(id)?;
         let corrupt_digest = if path.try_exists()? {
-            external::check_edition(id, &path)?;
-            match read_cached_pdf(path.clone())? {
+            match read_cached_pdf(path.clone(), id)? {
                 CachedPdf::Ready(document) => return Ok(OpenPlan::Cached(document)),
                 CachedPdf::Corrupt { digest, .. } if repair => Some(digest),
                 CachedPdf::Corrupt { error, .. } => return Err(error),
             }
         } else {
             if let Some(staged) = self.previews.take(id)
-                && let Some(document) = open_staged_preview(path.clone(), &staged)?
+                && let Some(document) =
+                    open_staged_preview(id, path.clone(), PreviewPdf::Staged(staged))?
             {
                 return Ok(OpenPlan::Cached(document));
             }
 
             if let Some(inbox) = self.inbox_pdf(id)? {
-                external::check_edition(id, &inbox)?;
-                if let Some(document) = open_staged_preview(path.clone(), &inbox)? {
+                if let Some(document) =
+                    open_staged_preview(id, path.clone(), PreviewPdf::Cached(inbox))?
+                {
                     return Ok(OpenPlan::Cached(document));
                 }
             }
@@ -126,11 +132,7 @@ impl PdfCache {
         })
     }
 
-    fn stage_download(
-        &self,
-        id: &PaperId,
-        url: &str,
-    ) -> io::Result<(NamedTempFile, Vec<PageDimensions>)> {
+    fn stage_download(&self, id: &PaperId, url: &str) -> io::Result<(NamedTempFile, PageGeometry)> {
         if matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -170,15 +172,28 @@ enum OpenPlan {
 #[derive(Clone, Debug)]
 pub struct PdfDocument {
     path: PathBuf,
-    dimensions: Arc<[PageDimensions]>,
+    geometry: Arc<PageGeometry>,
+    revision: CachedPdfRevision,
     evidence: Arc<OnceLock<Vec<String>>>,
 }
 
 impl PdfDocument {
-    fn new(path: PathBuf, dimensions: Vec<PageDimensions>) -> Self {
+    fn published(
+        path: PathBuf,
+        dimensions: PageGeometry,
+        file: fs::File,
+    ) -> io::Result<Self> {
+        let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+        revision.check_path(&path)?;
+
+        Ok(Self::new(path, dimensions, revision))
+    }
+
+    fn new(path: PathBuf, dimensions: PageGeometry, revision: CachedPdfRevision) -> Self {
         Self {
             path,
-            dimensions: dimensions.into(),
+            geometry: dimensions.into(),
+            revision,
             evidence: Arc::default(),
         }
     }
@@ -188,33 +203,75 @@ impl PdfDocument {
     }
 
     pub fn page_count(&self) -> usize {
-        self.dimensions.len()
+        self.geometry.dimensions.len()
     }
 
     pub(crate) fn dimensions(&self) -> &[PageDimensions] {
-        &self.dimensions
+        &self.geometry.dimensions
+    }
+
+    pub(crate) fn links(&self, page: usize) -> &[InternalLink] {
+        self.geometry.links.get(page - 1).map_or(&[], Vec::as_slice)
     }
 
     /// Assistant evidence in physical page order. Empty pages keep their original index.
     pub fn pages(&self) -> &[String] {
-        self.evidence
-            .get_or_init(|| self.load_evidence().unwrap_or_default())
+        let pages = self
+            .evidence
+            .get_or_init(|| self.load_evidence(extract_text).unwrap_or_default());
+        self.current_pages(pages)
     }
 
-    fn load_evidence(&self) -> io::Result<Vec<String>> {
-        let pdf_digest = pdf_digest(&self.path)?;
-        if let Some(text) = ExtractedText::read(&self.path)
-            && text.pdf_digest == pdf_digest
-            && text.pages.len() == self.page_count()
-        {
-            return Ok(text.pages);
+    /// Check completed evidence without waiting for or starting extraction.
+    pub fn ready_pages(&self) -> Option<&[String]> {
+        let pages = self.evidence.get()?;
+        Some(self.current_pages(pages))
+    }
+
+    fn current_pages<'a>(&self, pages: &'a [String]) -> &'a [String] {
+        if self.revision.check_path(&self.path).is_err() {
+            return &[];
         }
 
-        let pages = extract_text(&self.path, self.page_count())?;
-        let text = ExtractedText { pdf_digest, pages };
+        pages
+    }
 
-        // A missing or damaged sidecar never affects the original PDF.
-        let _ = text.write(&self.path);
+    fn load_evidence(
+        &self,
+        extract: impl FnOnce(&Path, usize) -> io::Result<Vec<String>>,
+    ) -> io::Result<Vec<String>> {
+        let file = fs::File::open(&self.path)?;
+        let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+        self.revision.check_revision(revision)?;
+
+        // A valid cache hit needs only a streaming hash, without a scratch copy.
+        let mut source = BufReader::new(file);
+        if let Some(text) = ExtractedText::read(&self.path)
+            && text.pages.len() == self.page_count()
+        {
+            let mut digest = blake3::Hasher::new();
+            digest.update_reader(&mut source)?;
+            if text.snapshot_digest == digest.finalize().to_hex().as_str() {
+                revision.check_path(&self.path)?;
+                return Ok(text.pages);
+            }
+
+            source.rewind()?;
+        }
+
+        let mut snapshot = NamedTempFile::new()?;
+        let snapshot_digest = snapshot_pdf(source, &mut snapshot)?;
+        revision.check_path(&self.path)?;
+        let pages = extract(snapshot.path(), self.page_count())?;
+        revision.check_path(&self.path)?;
+
+        let text = ExtractedText {
+            snapshot_digest,
+            pages,
+        };
+
+        // Sidecar failures are harmless, but a stale document must never supply evidence.
+        let _ = text.write(&self.path, revision);
 
         Ok(text.pages)
     }
@@ -222,7 +279,7 @@ impl PdfDocument {
 
 impl PartialEq for PdfDocument {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && self.dimensions == other.dimensions
+        self.path == other.path && self.geometry == other.geometry
     }
 }
 
@@ -231,6 +288,25 @@ impl Eq for PdfDocument {}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PageDimensions {
     pub(crate) height_over_width: f64,
+}
+
+#[derive(Debug, PartialEq)]
+struct PageGeometry {
+    dimensions: Vec<PageDimensions>,
+    links: Vec<Vec<InternalLink>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(crate) struct InternalLink {
+    pub source: search::Region,
+    pub target: Destination,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(crate) struct Destination {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// Check reader compatibility without downloading, publishing previews, or repairing files.
@@ -251,8 +327,9 @@ fn page_bounds_script() -> io::Result<NamedTempFile> {
     Ok(script)
 }
 
-fn read_page_dimensions(path: &Path) -> io::Result<Vec<PageDimensions>> {
-    let script = page_bounds_script()?;
+fn read_page_dimensions(path: &Path) -> io::Result<PageGeometry> {
+    let mut script = page_bounds_script()?;
+    script.write_all(include_bytes!("pdf/links.js"))?;
     let output = Command::new("mutool")
         .arg("run")
         .arg(script.path())
@@ -263,12 +340,13 @@ fn read_page_dimensions(path: &Path) -> io::Result<Vec<PageDimensions>> {
     parse_page_dimensions(output)
 }
 
-fn parse_page_dimensions(output: std::process::Output) -> io::Result<Vec<PageDimensions>> {
+fn parse_page_dimensions(output: std::process::Output) -> io::Result<PageGeometry> {
     if !output.status.success() {
         return Err(page_bounds_error(&String::from_utf8_lossy(&output.stderr)));
     }
 
-    let bounds: Vec<[f64; 4]> = serde_json::from_slice(&output.stdout)
+    let mut lines = output.stdout.split(|byte| *byte == b'\n');
+    let bounds: Vec<[f64; 4]> = serde_json::from_slice(lines.next().unwrap_or_default())
         .map_err(|error| io::Error::other(format!("Unexpected MuPDF page bounds: {error}")))?;
     if bounds.is_empty() {
         return Err(io::Error::new(
@@ -277,7 +355,17 @@ fn parse_page_dimensions(output: std::process::Output) -> io::Result<Vec<PageDim
         ));
     }
 
-    bounds.into_iter().map(page_dimensions).collect()
+    let dimensions = bounds
+        .into_iter()
+        .map(page_dimensions)
+        .collect::<io::Result<_>>()?;
+    // Discovery validation runs only the bounds script.
+    let links = lines
+        .next()
+        .and_then(|line| serde_json::from_slice(line).ok())
+        .unwrap_or_default();
+
+    Ok(PageGeometry { dimensions, links })
 }
 
 fn page_bounds_error(details: &str) -> io::Error {
@@ -326,11 +414,19 @@ impl CachedPdf {
     }
 }
 
-fn read_cached_pdf(path: PathBuf) -> io::Result<CachedPdf> {
-    match read_page_dimensions(&path) {
-        Ok(dimensions) => Ok(CachedPdf::Ready(PdfDocument::new(path, dimensions))),
+fn read_cached_pdf(path: PathBuf, id: &PaperId) -> io::Result<CachedPdf> {
+    let revision = CachedPdfRevision::read(&path)?;
+    external::check_edition(id, &path)?;
+    let dimensions = read_page_dimensions(&path);
+    revision.check_path(&path)?;
+
+    match dimensions {
+        Ok(dimensions) => Ok(CachedPdf::Ready(PdfDocument::new(
+            path, dimensions, revision,
+        ))),
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             let digest = pdf_digest(&path)?;
+            revision.check_path(&path)?;
 
             Ok(CachedPdf::Corrupt { digest, error })
         }
@@ -339,19 +435,44 @@ fn read_cached_pdf(path: PathBuf) -> io::Result<CachedPdf> {
 }
 
 fn publish_new_pdf(
+    id: &PaperId,
     path: PathBuf,
     staged: NamedTempFile,
-    dimensions: Vec<PageDimensions>,
+    dimensions: PageGeometry,
 ) -> io::Result<PdfDocument> {
-    let publication = staged
-        .persist_noclobber(&path)
-        .map(|_| ())
-        .map_err(|error| error.error);
+    let publication = staged.persist_noclobber(&path).map_err(|error| error.error);
 
-    resolve_publication(path, dimensions, publication)
+    resolve_publication(id, path, dimensions, publication)
 }
 
-fn open_staged_preview(path: PathBuf, staged: &Path) -> io::Result<Option<PdfDocument>> {
+fn open_staged_preview(
+    id: &PaperId,
+    path: PathBuf,
+    preview: PreviewPdf,
+) -> io::Result<Option<PdfDocument>> {
+    let file = fs::File::open(preview.path())?;
+    let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+
+    // An exclusive arXiv preview has no inbox link and can be promoted directly.
+    // Other sources can lose links during raster cleanup or inbox eviction.
+    // Give the reader its own file while checking the edition in the same pass.
+    let exclusive = matches!(&preview, PreviewPdf::Staged(staged) if Arc::strong_count(staged) == 1)
+        && matches!(id, PaperId::Arxiv { .. });
+    let mut copy = None;
+    if !exclusive {
+        let directory = path
+            .parent()
+            .ok_or_else(|| io::Error::other("PDF has no cache directory"))?;
+        let mut snapshot = NamedTempFile::new_in(directory)?;
+        let digest = snapshot_pdf(BufReader::new(&file), &mut snapshot)?;
+        revision.check_path(preview.path())?;
+        external::check_edition_digest(id, || Ok(digest))?;
+        copy = Some(snapshot);
+    }
+
+    let staged = copy
+        .as_ref()
+        .map_or_else(|| preview.path(), |file| file.path());
     let dimensions = match read_page_dimensions(staged) {
         Ok(dimensions) => dimensions,
         // The first page can draw even when later pages are invalid. Fetch a fresh copy.
@@ -359,32 +480,40 @@ fn open_staged_preview(path: PathBuf, staged: &Path) -> io::Result<Option<PdfDoc
         Err(error) => return Err(error),
     };
 
-    fs::File::open(staged)?.sync_all()?;
-    // The staged path can still be in use by a raster job. Publish without moving it.
-    let publication = fs::hard_link(staged, &path);
+    if let Some(copy) = copy {
+        copy.as_file().sync_all()?;
+        return publish_new_pdf(id, path, copy, dimensions).map(Some);
+    }
 
-    resolve_publication(path, dimensions, publication).map(Some)
+    revision.check_path(staged)?;
+    file.sync_all()?;
+    let publication = fs::hard_link(staged, &path).map(|()| file);
+    drop(preview);
+
+    resolve_publication(id, path, dimensions, publication).map(Some)
 }
 
 fn resolve_publication(
+    id: &PaperId,
     path: PathBuf,
-    dimensions: Vec<PageDimensions>,
-    publication: io::Result<()>,
+    dimensions: PageGeometry,
+    publication: io::Result<fs::File>,
 ) -> io::Result<PdfDocument> {
     match publication {
-        Ok(_) => Ok(PdfDocument::new(path, dimensions)),
+        Ok(file) => PdfDocument::published(path, dimensions, file),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            read_cached_pdf(path)?.into_result()
+            read_cached_pdf(path, id)?.into_result()
         }
         Err(error) => Err(error),
     }
 }
 
 fn replace_corrupt_pdf(
+    id: &PaperId,
     path: PathBuf,
     corrupt_digest: &str,
     staged: NamedTempFile,
-    dimensions: Vec<PageDimensions>,
+    dimensions: PageGeometry,
 ) -> io::Result<PdfDocument> {
     let lock = fs::File::options()
         .write(true)
@@ -396,20 +525,39 @@ fn replace_corrupt_pdf(
     // Another process may have repaired this version while the replacement downloaded.
     match pdf_digest(&path) {
         Ok(digest) if digest == corrupt_digest => {
-            staged.persist(&path).map_err(|error| error.error)?;
-            Ok(PdfDocument::new(path, dimensions))
+            let file = staged.persist(&path).map_err(|error| error.error)?;
+            PdfDocument::published(path, dimensions, file)
         }
-        Ok(_) => read_cached_pdf(path)?.into_result(),
+        Ok(_) => read_cached_pdf(path, id)?.into_result(),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            publish_new_pdf(path, staged, dimensions)
+            publish_new_pdf(id, path, staged, dimensions)
         }
         Err(error) => Err(error),
     }
 }
 
+fn snapshot_pdf(mut source: impl BufRead, snapshot: &mut NamedTempFile) -> io::Result<String> {
+    let mut digest = blake3::Hasher::new();
+
+    loop {
+        let bytes = source.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+
+        digest.update(bytes);
+        snapshot.write_all(bytes)?;
+        let count = bytes.len();
+        source.consume(count);
+    }
+
+    Ok(digest.finalize().to_string())
+}
+
 #[derive(Deserialize, Serialize)]
 struct ExtractedText {
-    pdf_digest: String,
+    // Old pdf_digest entries could describe a different file than the extracted pages.
+    snapshot_digest: String,
     pages: Vec<String>,
 }
 
@@ -420,7 +568,7 @@ impl ExtractedText {
         serde_json::from_reader(BufReader::new(cached)).ok()
     }
 
-    fn write(&self, pdf_path: &Path) -> io::Result<()> {
+    fn write(&self, pdf_path: &Path, revision: CachedPdfRevision) -> io::Result<()> {
         let directory = pdf_path
             .parent()
             .ok_or_else(|| io::Error::other("PDF has no cache directory"))?;
@@ -430,6 +578,8 @@ impl ExtractedText {
         serde_json::to_writer(&mut output, self)?;
         output.flush()?;
         drop(output);
+
+        revision.check_path(pdf_path)?;
         staged
             .persist(pdf_path.with_extension("text.json"))
             .map_err(|error| error.error)?;
@@ -528,7 +678,7 @@ mod tests {
     fn inherited_crop_and_rotation_match_the_rotated_sheet() {
         // The same boxes and rotation as rotated-crop.pdf, stored on the parent Pages node.
         let path = Path::new("tests/fixtures/inherited-geometry.pdf");
-        let dimensions = read_page_dimensions(path).unwrap();
+        let dimensions = read_page_dimensions(path).unwrap().dimensions;
 
         assert_eq!(dimensions.len(), 1);
         assert_eq!(dimensions[0].height_over_width, 2.0 / 3.0);
@@ -643,4 +793,44 @@ mod tests {
             assert!(url.query().is_none());
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn internal_link_fixture() -> Vec<u8> {
+    link_fixture("tests/fixtures/internal-links.js")
+}
+
+#[cfg(test)]
+pub(crate) fn link_fixture(script: &str) -> Vec<u8> {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("links.pdf");
+    let output = Command::new("mutool")
+        .args(["run", script])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    fs::read(path).unwrap()
+}
+
+#[test]
+fn internal_links_resolve_named_and_direct_destinations_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("links.pdf");
+    fs::write(&path, internal_link_fixture()).unwrap();
+    let document = read_cached_pdf(path).unwrap().into_result().unwrap();
+
+    let links = document.links(1);
+    assert_eq!(links.len(), 2, "{links:?}");
+    assert_eq!(links[0].target.page, 2);
+    assert_eq!(links[0].source.top, 10.0 / 320.0);
+    assert_eq!(links[1].target.y, 260.0 / 320.0);
+    assert_eq!(document.links(2)[0].target.page, 1);
+
+    let rotated = document.links(3)[0];
+    assert_eq!(rotated.source.left, 0.25);
+    assert_eq!(rotated.source.top, 0.1);
+    assert_eq!(rotated.target.x, 0.5);
+    assert_eq!(rotated.target.y, 0.0);
 }

@@ -190,6 +190,7 @@ impl History {
 impl Reader {
     pub(in crate::workspace) fn leave_pages(&mut self) {
         self.pages.get_mut().focused = false;
+        self.pages.get_mut().drawer.editing = false;
         self.history.leave_pages();
     }
 

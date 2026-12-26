@@ -596,7 +596,7 @@ fn load_thumbnail(
     };
     let cached_image = if matches!(&pdf, PreviewPdf::Cached(_)) {
         let revision = PdfRevision::read(pdf.path())?;
-        let image = cache.thumbnail_path(&key.paper, revision.bytes)?;
+        let image = cache.thumbnail_path(&key.paper, &revision.cache_key())?;
         Some((image, revision))
     } else {
         None

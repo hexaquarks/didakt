@@ -937,6 +937,7 @@ fn pdf_toolbar_keyboard_activation_and_search_return_to_the_document() {
     press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::BackTab);
+    press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::Enter);
     assert!(workspace.accepts_paste());
 
@@ -969,6 +970,7 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
                     frame,
                     frame.area(),
                     super::reader::ReaderPresentation {
+                        pane: frame.area(),
                         focused: true,
                         pages_visible: true,
                         stacked_above_chat: false,
@@ -987,7 +989,8 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
             .unwrap();
         let row = info.y;
         let margin = crate::theme::PANEL_PADDING;
-        let first_icon = margin + 1;
+        assert_eq!(rendered.buffer[(1, row)].symbol(), "≡");
+        let first_icon = " ≡ Sections".chars().count() as u16 + margin + 1;
         assert_eq!(rendered.buffer[(first_icon, row)].symbol(), "󱞳");
         assert_eq!(rendered.buffer[(first_icon + 3, row)].symbol(), "󱞷");
         assert_eq!(rendered.buffer[(first_icon + 7, row)].symbol(), "←");
@@ -1080,7 +1083,7 @@ fn pages_click_moves_the_backdrop_and_leaves_the_heading_plain() {
     let inner = super::view::pane_content(layout.paper);
     let pdf = workspace.pdf_content(inner);
     let center = (inner.x + pdf.x - 2) / 2;
-    let heading = Position::new(center, inner.y);
+    let heading = Position::new(center, reader_symbol(&workspace, "×").y);
     let buffer = terminal.backend().buffer();
     assert_eq!(buffer[heading].symbol(), "g");
     let title_style = buffer[heading].style();
@@ -2056,15 +2059,19 @@ fn pdf_search_replacement_and_empty_submission_discard_old_jobs() {
     wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
 }
 
-fn click_search_footer_escape(workspace: &mut Workspace, label: &str) {
+fn click_pdf_footer_escape(workspace: &mut Workspace, label: &str) {
     assert!(render(workspace).contains(label));
     let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
-    let escape = layout.paper.positions().find(|point| {
-        matches!(
-            super::view::status_command(&mut layout, workspace, *point),
-            Some(super::view::StatusCommand::Key(KeyCode::Esc))
-        )
-    });
+    let escape = layout
+        .paper
+        .positions()
+        .filter(|point| {
+            matches!(
+                super::view::status_command(&mut layout, workspace, *point),
+                Some(super::view::StatusCommand::Key(KeyCode::Esc))
+            )
+        })
+        .last();
 
     mouse(
         workspace,
@@ -2084,7 +2091,7 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
         press(&mut workspace, KeyCode::Char('q'));
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Char('/'));
-        click_search_footer_escape(&mut workspace, "Cancel");
+        click_pdf_footer_escape(&mut workspace, "Cancel");
         assert!(render(&workspace).contains("Clear"));
 
         press(&mut workspace, KeyCode::Enter);
@@ -2096,7 +2103,7 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
             Some(KeyCode::Char(action))
         );
 
-        click_search_footer_escape(&mut workspace, "Clear");
+        click_pdf_footer_escape(&mut workspace, "Clear");
         assert!(render(&workspace).contains("Esc  Back"));
         let reader = workspace.reader.as_ref().unwrap();
         assert!(reader.search.borrow().is_none());
@@ -2105,6 +2112,18 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
         press(&mut workspace, KeyCode::Right);
         assert_eq!(workspace.active_document().unwrap().2.page, 2);
     }
+}
+
+#[test]
+fn sections_button_stays_available_while_editing_find() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(render(&workspace).contains("≡ Sections"));
+    click_toolbar(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    assert!(workspace.reader.as_ref().unwrap().search_field.is_none());
 }
 
 #[test]
@@ -2127,6 +2146,7 @@ fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
                     frame,
                     frame.area(),
                     super::reader::ReaderPresentation {
+                        pane: frame.area(),
                         focused: true,
                         pages_visible: true,
                         stacked_above_chat: false,
@@ -2138,6 +2158,12 @@ fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
             })
             .unwrap();
 
+        assert!(
+            rendered
+                .area
+                .positions()
+                .any(|point| reader.toolbar_key(point) == Some(KeyCode::Char('t')))
+        );
         let last_key = KeyCode::Char(last_button);
         let last_hit = rendered
             .area
@@ -2152,6 +2178,11 @@ fn narrow_pdf_search_skips_clipped_buttons_for_focus_and_clicks() {
         );
 
         press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::BackTab);
+        assert_eq!(
+            workspace.reader.as_ref().unwrap().toolbar_focus.get(),
+            Some(KeyCode::Char('t'))
+        );
         press(&mut workspace, KeyCode::BackTab);
         assert_eq!(
             workspace.reader.as_ref().unwrap().toolbar_focus.get(),
@@ -2193,6 +2224,7 @@ fn paper_information_uses_current_reader_and_restores_position_pixels_and_focus(
 
     press(&mut workspace, KeyCode::Enter);
     press(&mut workspace, KeyCode::Left);
+    press(&mut workspace, KeyCode::Left);
     press(&mut workspace, KeyCode::Enter);
     let first = render(&workspace);
     for expected in [
@@ -2212,6 +2244,17 @@ fn paper_information_uses_current_reader_and_restores_position_pixels_and_focus(
     }
     assert_ne!(raster_cells(&workspace), before);
     assert!(!first.contains("Endpoint"));
+    assert!(first.contains("Cite"));
+
+    press(&mut workspace, KeyCode::Char('y'));
+    assert!(render(&workspace).contains("Cite paper"));
+    assert!(workspace.accepts_paste());
+    assert!(!workspace.handle_paste("q".into()));
+    press(&mut workspace, KeyCode::Tab);
+    assert!(render(&workspace).contains("Current reader"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(first, render(&workspace));
+
     assert!(workspace.accepts_paste());
     assert!(!workspace.handle_paste("q".into()));
 
@@ -2287,6 +2330,7 @@ fn paper_information_handles_sparse_records_and_reflows_unicode_after_resize() {
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
         if workspace.paper_information.is_none() {
             press(&mut workspace, KeyCode::Enter);
+            press(&mut workspace, KeyCode::Left);
             press(&mut workspace, KeyCode::Left);
             press(&mut workspace, KeyCode::Enter);
         }
@@ -2372,6 +2416,89 @@ fn the_first_action_claims_the_range_while_pdf_text_loads() {
             assert_eq!(fs::read_dir(highlights).unwrap().count(), 1);
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn focused_sections_copy_selected_text_before_quit() {
+    use std::{env, process::Command};
+
+    // Never send a test passage to the desktop clipboard.
+    if env::var_os("DIDAKT_TEST_SECTIONS_COPY").is_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let mutool = env::split_paths(&env::var_os("PATH").unwrap())
+            .map(|path| path.join("mutool"))
+            .find(|path| path.is_file())
+            .expect("PDF tests require mutool");
+        std::os::unix::fs::symlink(mutool, directory.path().join("mutool")).unwrap();
+
+        let status = Command::new(env::current_exe().unwrap())
+            .arg("focused_sections_copy_selected_text_before_quit")
+            .env("DIDAKT_TEST_SECTIONS_COPY", "1")
+            .env("PATH", directory.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    for palette in [false, true] {
+        let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+        wait_for_pdf(&mut workspace);
+
+        let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+        let _ = workspace.handle_key(select);
+        wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+        click_toolbar(&mut workspace, KeyCode::Char('t'));
+        wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+        if palette {
+            press(&mut workspace, KeyCode::Char('c'));
+        }
+
+        let copy = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(workspace.handle_key(copy).is_continue());
+        let graphics = workspace.graphics.get_mut();
+        assert_eq!(graphics.selection_status(), Some(("Copying…", true)));
+        assert_eq!(graphics.palette.is_some(), palette);
+    }
+}
+
+#[test]
+fn focused_sections_close_without_saving_the_underlying_selection() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    click_toolbar(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    assert!(workspace.pdf_selection_active());
+
+    press(&mut workspace, KeyCode::Char('h'));
+    assert!(!workspace.graphics.get_mut().highlight_pending());
+    assert!(workspace.pdf_selection_active());
+
+    press(&mut workspace, KeyCode::Char('c'));
+    assert!(workspace.graphics.get_mut().palette.is_some());
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.editing_sections());
+    assert!(workspace.pdf_selection_active());
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Char('c'));
+    assert!(workspace.graphics.get_mut().palette.is_some());
+    press(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Pages"));
+    assert!(!workspace.notes.visible);
+    assert!(workspace.pdf_selection_active());
+
+    click_toolbar(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    click_pdf_footer_escape(&mut workspace, "Esc");
+    assert!(!workspace.pdf_selection_active());
+    assert!(render(&workspace).contains("No sections"));
 }
 
 #[test]
@@ -2501,6 +2628,97 @@ fn passage_notes_vim_undo_keeps_the_previous_insert_group_intact() {
     assert_eq!(edit(undo), "");
     assert_eq!(edit(redo), "abc");
     assert_eq!(edit(redo), "abc\n\nFirst\nline\n\n");
+}
+
+#[test]
+fn chat_stays_editable_while_each_tab_loads_pdf_text() {
+    use crate::pdf::{PdfCache, PdfDocument};
+
+    let profile = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(profile.path().to_owned());
+    let mut workspace = Workspace::default();
+
+    // Deliver the same document as the reader worker, but hold back its text until pages() below.
+    let open_without_text = |workspace: &mut Workspace, id: &PaperId| -> PdfDocument {
+        let path = profile.path().join(format!("{id}.pdf"));
+        fs::write(
+            path,
+            include_bytes!("../../tests/fixtures/physical-pages.pdf"),
+        )
+        .unwrap();
+        let document = cache.open_cached(id, false).unwrap().unwrap();
+
+        workspace.open(test_paper(id.clone()));
+        let reader = workspace.reader.as_mut().unwrap();
+        reader.finish_open(Ok(document.clone()), ReadingPosition::default());
+        workspace.poll_assistant();
+        press(workspace, KeyCode::Tab);
+        document
+    };
+
+    let first_id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    let first = open_without_text(&mut workspace, &first_id);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(first.ready_pages().is_none());
+    assert!(!render(&workspace).contains("PDF text"));
+
+    for character in "Why".chars() {
+        press(&mut workspace, KeyCode::Char(character));
+    }
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Char('?'));
+    assert!(first.ready_pages().is_none());
+    assert!(!workspace.assistant_reply_pending());
+
+    let check_chat = |workspace: &Workspace, notice: &str, draft: &str| {
+        for width in [60, WIDTH] {
+            let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
+            let screen = terminal.backend().to_string();
+            println!("{screen}");
+            assert!(screen.contains(notice), "{screen}");
+            assert!(screen.contains(draft), "{screen}");
+        }
+    };
+    check_chat(&workspace, "PDF text is loading", "Why?");
+
+    let second_id = PaperId::new("2501.05678", NonZeroU32::MIN);
+    let second = open_without_text(&mut workspace, &second_id);
+    assert!(!render(&workspace).contains("Why?"));
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('e'));
+    for character in "Second draft".chars() {
+        press(&mut workspace, KeyCode::Char(character));
+    }
+    assert!(second.ready_pages().is_none());
+    assert!(render(&workspace).contains("Second draft"));
+
+    assert!(!first.pages().is_empty());
+    workspace.poll_assistant();
+    assert!(render(&workspace).contains("PDF text is loading"));
+    assert!(!workspace.assistant_reply_pending());
+
+    // Text can arrive between the request and the very first redraw.
+    press(&mut workspace, KeyCode::Enter);
+    assert!(!second.pages().is_empty());
+    assert!(workspace.poll_assistant());
+    check_chat(&workspace, "PDF text ready. Try again.", "Second draft");
+
+    press(&mut workspace, KeyCode::Char('!'));
+    assert!(!render(&workspace).contains("PDF text ready"));
+    assert!(!workspace.assistant_reply_pending());
+
+    workspace.open(test_paper(first_id));
+    workspace.poll_assistant();
+    press(&mut workspace, KeyCode::Tab);
+    let restored = render(&workspace);
+    assert!(restored.contains("Why?"), "{restored}");
+    assert!(
+        restored.contains("PDF text ready. Try again."),
+        "{restored}"
+    );
+    assert!(!workspace.assistant_reply_pending());
 }
 
 mod history;

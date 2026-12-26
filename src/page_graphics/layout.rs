@@ -51,6 +51,7 @@ struct PageLayout {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct PageKey {
+    pub(super) link: Option<usize>,
     pub(super) annotations: Option<u64>,
     pub(super) selection: Option<crate::pdf::search::selection::Span>,
     pub(super) highlight: Option<crate::pdf::search::HighlightKey>,
@@ -294,6 +295,7 @@ impl DocumentLayout {
 
         PageKey {
             selection: None,
+            link: None,
             annotations: None,
             highlight: None,
             page: index + 1,
@@ -493,6 +495,17 @@ impl PageSlice {
         let denominator = u64::from(source.height) * u64::from(target.width);
 
         (numerator / denominator).min(u64::from(bitmap_height)) as u32
+    }
+
+    // Clip only the painted slice. Keep the original layout for scrolling,
+    // history and PDF hit testing while the drawer slides over the page.
+    pub(super) fn beside_drawer(mut self, pane: Rect, right: u16) -> (Self, Rect) {
+        let mut area = self.area(pane);
+        let covered = right.saturating_sub(area.x).min(area.width);
+        area.x += covered;
+        area.width -= covered;
+        self.left += covered;
+        (self, area)
     }
 
     pub(super) fn area(self, pane: Rect) -> Rect {

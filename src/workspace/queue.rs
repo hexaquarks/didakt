@@ -522,7 +522,17 @@ impl Workspace {
             }
         }
 
+        // Adding to the queue can also retry a failed note bookmark.
+        let note_retry = job
+            .add_target()
+            .filter(|id| self.dashboard.note_membership_failed(id))
+            .filter(|id| !self.dashboard.note_membership_pending(id))
+            .cloned();
         self.dashboard.queue_job(job);
+
+        if let Some(id) = note_retry {
+            self.checkpoint_chat(&id);
+        }
     }
 
     pub(super) fn on_reading_queue(&self) -> bool {

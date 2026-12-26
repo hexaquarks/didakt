@@ -24,6 +24,7 @@ pub(super) struct Tabs {
     order: Vec<Tab>,
     parked: HashMap<PaperId, Parked>,
     menu: Option<Menu>,
+    former_menu_bounds: Cell<Option<Rect>>,
     press: Cell<Option<TabPress>>,
     hovered: Cell<Option<usize>>,
 }
@@ -85,7 +86,26 @@ impl Tabs {
     }
 
     pub(super) fn menu_open(&self) -> bool {
-        self.menu.is_some()
+        self.menu.as_ref().is_some_and(|menu| !menu.invalidated())
+    }
+
+    pub(super) fn former_menu_click(&self, mouse: MouseEvent, screen: Rect) -> bool {
+        let point = Position::new(mouse.column, mouse.row);
+        mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && screen.contains(point)
+            && self
+                .former_menu_bounds
+                .get()
+                .is_some_and(|bounds| bounds.contains(point))
+    }
+
+    pub(super) fn consume_former_menu_click(&self, mouse: MouseEvent, screen: Rect) -> bool {
+        let consume = self.former_menu_click(mouse, screen);
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            self.former_menu_bounds.set(None);
+        }
+
+        consume
     }
 
     pub(super) fn restore_original(&mut self, mut original: Parked) {
@@ -360,12 +380,21 @@ struct Menu {
     id: PaperId,
     pinned: bool,
     selected: usize,
-    bounds: Cell<Option<Rect>>,
+    placement: Cell<MenuPlacement>,
     anchor: Position,
+}
+
+#[derive(Clone, Copy)]
+enum MenuPlacement {
+    Unpainted,
+    Painted(Rect),
+    Invalidated,
 }
 
 const MIN_TAB_WIDTH: u16 = 12;
 const MAX_TAB_WIDTH: u16 = 24;
+const NEW_TAB_WIDTH: u16 = 3;
+const NEW_TAB_GAP: u16 = 1;
 const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
 const TAB_PADDING: u16 = 4; // One leading cell and space for the close button.
@@ -384,19 +413,42 @@ fn tab_label(order: &[Tab], index: usize, overflow: bool) -> String {
     }
 }
 
-fn visible_tabs(
-    area: Rect,
-    order: &[Tab],
-    active: usize,
-) -> impl Iterator<Item = (usize, Rect, String)> + '_ {
+struct TabStrip {
+    tabs: Vec<(usize, Rect, String)>,
+    new_tab: Rect,
+}
+
+fn tab_strip(area: Rect, order: &[Tab], active: usize) -> TabStrip {
+    // Keep room for at least one title cell beside the button.
+    let show_button = area.width >= TAB_PADDING + 1 + NEW_TAB_GAP + NEW_TAB_WIDTH;
+    let available = if show_button {
+        area.width - NEW_TAB_GAP - NEW_TAB_WIDTH
+    } else {
+        area.width
+    };
+
     let capacity = usize::from((area.width / MIN_TAB_WIDTH).max(1));
     let count = capacity.min(order.len());
     let first = active.saturating_sub(count / 2).min(order.len() - count);
     let gap = u16::from(count > 1);
-    let limit = (area.width / count.max(1) as u16 - gap).min(MAX_TAB_WIDTH);
+
+    // Preserve the active title and the overflow window. Narrow neighboring tabs first.
+    let active_limit = (area.width / count.max(1) as u16 - gap)
+        .min(MAX_TAB_WIDTH)
+        .min(available);
+    let neighbors = count.saturating_sub(1) as u16;
+    let neighbor_limit = (available - active_limit) / neighbors.max(1) - gap;
+
     let mut x = area.x;
 
-    (first..first + count).map(move |index| {
+    let mut tabs = Vec::with_capacity(count);
+    for index in first..first + count {
+        let limit = if index == active {
+            active_limit
+        } else {
+            neighbor_limit.min(MAX_TAB_WIDTH)
+        };
+
         let label = tab_label(order, index, count < order.len());
         let title_width = Span::raw(label.as_str()).width().min(usize::from(limit));
         let width = (title_width as u16 + TAB_PADDING)
@@ -405,8 +457,21 @@ fn visible_tabs(
         let rect = Rect::new(x, area.y, width, area.height);
         x = rect.right().saturating_add(gap);
 
-        (index, rect, label)
-    })
+        tabs.push((index, rect, label));
+    }
+
+    let new_tab = if show_button && let Some((_, last, _)) = tabs.last() {
+        Rect::new(
+            last.right() + NEW_TAB_GAP,
+            area.y,
+            NEW_TAB_WIDTH,
+            area.height,
+        )
+    } else {
+        Rect::default()
+    };
+
+    TabStrip { tabs, new_tab }
 }
 
 // Resolve the gap against the same visible rectangles used for drawing.
@@ -424,7 +489,7 @@ fn insertion_gap(
 
     // Only show drop positions within the dragged tab's group.
     let mut trailing = None;
-    for (index, rect, _) in visible_tabs(area, order, active) {
+    for (index, rect, _) in tab_strip(area, order, active).tabs {
         if order[index].pinned != order[from].pinned {
             continue;
         }
@@ -451,7 +516,8 @@ impl Workspace {
         let order = &self.tabs.order;
         let drag = self.tabs.press.get().filter(|press| press.drag.is_some());
 
-        for (index, rect, label) in visible_tabs(area, order, active) {
+        let strip = tab_strip(area, order, active);
+        for (index, rect, label) in strip.tabs {
             let (fill, title) = if index == active {
                 (theme::ACCENT, Style::new().fg(theme::CANVAS).bold())
             } else {
@@ -496,6 +562,14 @@ impl Workspace {
             {
                 self.tabs.hovered.set(Some(index));
                 frame.buffer_mut()[(rect.right() - CLOSE_OFFSET, rect.y)].set_symbol("×");
+            }
+        }
+
+        if !strip.new_tab.is_empty() {
+            let style = Style::new().fg(theme::ACCENT).bg(theme::SELECTION).bold();
+            frame.render_widget(Paragraph::new(" + ").style(style), strip.new_tab);
+            if drag.is_none() && !self.overlay_open() {
+                self.hover.borrow().paint(frame, strip.new_tab);
             }
         }
 
@@ -571,11 +645,7 @@ impl Workspace {
                     self.apply_tab_action(&menu, row);
                     return true;
                 }
-                if menu
-                    .bounds
-                    .get()
-                    .is_some_and(|bounds| bounds.contains(point))
-                {
+                if menu.bounds().is_some_and(|bounds| bounds.contains(point)) {
                     return true;
                 }
             }
@@ -601,7 +671,15 @@ impl Workspace {
             MouseEventKind::ScrollLeft | MouseEventKind::ScrollUp => self.tab_command('['),
             MouseEventKind::ScrollRight | MouseEventKind::ScrollDown => self.tab_command(']'),
             MouseEventKind::Down(button) => {
-                let hit = visible_tabs(area, &self.tabs.order, active)
+                let strip = tab_strip(area, &self.tabs.order, active);
+                if button == MouseButton::Left && strip.new_tab.contains(point) {
+                    self.show_discovery();
+                    return true;
+                }
+
+                let hit = strip
+                    .tabs
+                    .into_iter()
                     .find(|(_, rect, _)| rect.contains(point));
                 let Some((index, rect, _)) = hit else {
                     return true;
@@ -639,8 +717,10 @@ impl Workspace {
             return;
         }
 
-        let target =
-            visible_tabs(area, &self.tabs.order, active).find(|(index, _, _)| *index == active);
+        let target = tab_strip(area, &self.tabs.order, active)
+            .tabs
+            .into_iter()
+            .find(|(index, _, _)| *index == active);
         if let Some((_, rect, _)) = target {
             self.open_tab_menu(active, rect.as_position());
         }
@@ -648,17 +728,19 @@ impl Workspace {
 
     fn open_tab_menu(&mut self, index: usize, anchor: Position) {
         let tab = &self.tabs.order[index];
+        self.tabs.former_menu_bounds.set(None);
         self.tabs.menu = Some(Menu {
             id: tab.id.clone(),
             pinned: tab.pinned,
             selected: 0,
-            bounds: Cell::default(),
+            placement: Cell::new(MenuPlacement::Unpainted),
             anchor,
         });
     }
 
     pub(super) fn dismiss_tab_menu(&mut self) {
         self.tabs.cancel_press();
+        self.tabs.former_menu_bounds.set(None);
         self.tabs.menu = None;
     }
 
@@ -696,13 +778,23 @@ impl Workspace {
         }
 
         let Some(mut menu) = self.tabs.menu.take() else {
-            return false;
+            return key == KeyCode::Esc && self.tabs.former_menu_bounds.take().is_some();
         };
+
+        if menu.invalidated() {
+            match key {
+                KeyCode::Up | KeyCode::Down => self.tabs.menu = Some(menu),
+                KeyCode::Enter => {}
+                KeyCode::Esc => self.tabs.former_menu_bounds.set(None),
+                _ => return false,
+            }
+
+            return true;
+        }
 
         match key {
             KeyCode::Enter => {
-                // A resize can hide the menu. Dismiss it without activating an unseen row.
-                if menu.bounds.get().is_none_or(|bounds| !bounds.is_empty()) {
+                if menu.bounds().is_none_or(|bounds| !bounds.is_empty()) {
                     self.apply_tab_action(&menu, menu.selected);
                 }
             }
@@ -722,28 +814,58 @@ impl Workspace {
     }
 
     pub(super) fn draw_tab_menu(&self, frame: &mut Frame) {
-        if let Some(menu) = &self.tabs.menu {
+        if let Some(menu) = self.tabs.menu.as_ref().filter(|menu| !menu.invalidated()) {
             let mut graphics = self.graphics.borrow_mut();
             let active = Some(menu.selected);
-            let mut bounds =
-                graphics.picker_bounds(frame.area(), menu.anchor, menu.label(), active);
+            let screen = frame.area();
+            let below_tabs = Rect::new(
+                screen.x,
+                screen.y.saturating_add(1),
+                screen.width,
+                screen.height.saturating_sub(1),
+            );
+            let mut bounds = graphics.picker_bounds(below_tabs, menu.anchor, menu.label(), active);
+            if bounds.is_empty() {
+                bounds = graphics.picker_bounds(screen, menu.anchor, menu.label(), active);
+            }
 
-            // Fitting the menu to the screen can land its first cell inside a wide
-            // title or pin. Start on the glyph itself so the terminal draws the menu.
-            if bounds.x > frame.area().left() {
+            // A menu can start on the trailing cell of a wide glyph underneath it.
+            if bounds.x > screen.left() {
                 let previous = &frame.buffer_mut()[(bounds.x - 1, bounds.y)];
                 if previous.symbol().cell_width() > 1 {
                     bounds.x -= 1;
                 }
             }
 
-            menu.bounds.set(Some(bounds));
+            if let Some(previous) = menu.bounds()
+                && !previous.is_empty()
+                && previous != bounds
+            {
+                // Keep the old footprint to intercept a click meant for the vanished picker.
+                self.tabs.former_menu_bounds.set(Some(previous));
+                menu.placement.set(MenuPlacement::Invalidated);
+                self.tabs.cancel_press();
+                return;
+            }
+
+            menu.placement.set(MenuPlacement::Painted(bounds));
             graphics.draw_picker(frame, bounds, menu.label(), active);
         }
     }
 }
 
 impl Menu {
+    fn bounds(&self) -> Option<Rect> {
+        match self.placement.get() {
+            MenuPlacement::Painted(bounds) => Some(bounds),
+            MenuPlacement::Unpainted | MenuPlacement::Invalidated => None,
+        }
+    }
+
+    fn invalidated(&self) -> bool {
+        matches!(self.placement.get(), MenuPlacement::Invalidated)
+    }
+
     fn label(&self) -> &'static str {
         if self.pinned {
             "Unpin\nClose all\nClose all but pinned"
@@ -753,7 +875,7 @@ impl Menu {
     }
 
     fn row_at(&self, point: Position) -> Option<usize> {
-        let rows = action_picker::menu_rows(self.bounds.get()?, self.label());
+        let rows = action_picker::menu_rows(self.bounds()?, self.label());
         if !rows.contains(point) {
             return None;
         }

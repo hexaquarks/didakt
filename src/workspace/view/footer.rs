@@ -13,6 +13,7 @@ use super::{WorkspaceLayout, pane_content};
 use crate::workspace::{
     EditorInputMode, Focus, Workspace,
     actions::{Command, Source},
+    cite,
     keybindings::{
         ABSTRACT_HINT, ABSTRACT_KEY, ACTIONS_HINT, ADD_PAPERS_HINT, ADD_PAPERS_KEY,
         EDITOR_ACTIONS_HINT, KEYBINDINGS_KEY, NOTES_RETRY_HINT, NOTES_RETRY_KEY,
@@ -276,6 +277,11 @@ impl PaneFooter {
         } else {
             self.link(command, label);
         }
+    }
+
+    pub(in crate::workspace) fn cite_shortcut(&mut self) {
+        let command = StatusCommand::Key(KeyCode::Char(cite::KEY));
+        self.push(theme::shortcuts(&[(cite::HINT, "Cite")]), Some(command));
     }
 
     pub(in crate::workspace) fn open_shortcut(&mut self, label: &str) {
@@ -620,6 +626,12 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
             theme::shortcuts(&[("n", "Notes")]),
             Some(StatusCommand::Key(key)),
         );
+    }
+
+    if (saved || workspace.on_reading_queue() || project_papers)
+        && workspace.cite_target().is_some()
+    {
+        footer.cite_shortcut();
     }
 
     footer.place(pane, content, min_body_rows);
@@ -1094,7 +1106,7 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
         pdf_actions(footer, queued, "Cancel");
     } else if selection.is_some_and(|(_, active)| active) || graphics.has_unsaved_highlights() {
         selection_controls(footer, queued, graphics.show_copy_confirmation());
-    } else if searching || selection.is_some() {
+    } else if searching || selection.is_some() || graphics.has_link_focus() {
         pdf_actions(footer, queued, "Clear");
     } else {
         pdf_actions(footer, queued, "Back");

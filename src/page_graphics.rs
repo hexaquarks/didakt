@@ -25,6 +25,7 @@ mod clipboard;
 mod herdr;
 mod highlights;
 mod layout;
+mod links;
 mod picker;
 mod raster;
 mod selection;
@@ -69,7 +70,7 @@ pub enum GraphicsStatus {
 pub(crate) struct ViewAnchor {
     pub(crate) position: ReadingPosition,
     zoom: Zoom,
-    left_fraction: f64,
+    pub(crate) left_fraction: f64,
 }
 
 /// Document geometry to resume after a detour. Raster jobs and terminal images stay with the renderer.
@@ -109,7 +110,9 @@ pub struct PageGraphics {
     wheel_scroll: Option<WheelScroll>,
     zoom_preview_until: Option<Instant>,
     displayed_area: Rect,
+    pub(crate) drawer_right: u16,
     painted_area: Rect,
+    focused_link: Option<(usize, usize)>,
     annotations: annotations::Annotations,
     pub(crate) ink: Ink,
     pub(crate) palette: Option<PaletteAction>,
@@ -165,7 +168,9 @@ impl PageGraphics {
             wheel_scroll: None,
             zoom_preview_until: None,
             displayed_area: Rect::ZERO,
+            drawer_right: 0,
             painted_area: Rect::ZERO,
+            focused_link: None,
             annotations: annotations::Annotations::default(),
             ink: Ink::default(),
             palette: None,
@@ -312,6 +317,15 @@ impl PageGraphics {
         current.zoom == anchor.zoom
             && layout.position(anchor.position) == position
             && layout.same_column(position.page, current.left_fraction, anchor.left_fraction)
+    }
+
+    pub(crate) fn show_section(&mut self, target: crate::pdf::outline::Destination) {
+        self.stop_following_selection();
+        self.wheel_scroll = None;
+        self.wheel_anchor = None;
+        if let Some(layout) = &mut self.layout {
+            layout.left_fraction = target.left;
+        }
     }
 
     pub(crate) fn restore_anchor(&mut self, document: &PdfDocument, anchor: ViewAnchor) {
@@ -496,6 +510,7 @@ impl PageGraphics {
     }
 
     pub fn clear(&mut self) {
+        self.focused_link = None;
         self.wheel_scroll = None;
         self.path = None;
         self.layout = None;
@@ -549,6 +564,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn begin_frame(&mut self, screen: Size) {
+        self.drawer_right = 0;
         self.presented = false;
         self.displayed_area = Rect::ZERO;
 
@@ -655,6 +671,7 @@ impl PageGraphics {
         self.painted_area = Rect::ZERO;
 
         if area.is_empty() {
+            self.clear_link_focus();
             return GraphicsStatus::Pdf;
         }
 
@@ -691,6 +708,10 @@ impl PageGraphics {
         }
 
         for slice in &mut desired.slices {
+            slice.key.link = self
+                .focused_link
+                .filter(|(page, _)| *page == slice.key.page)
+                .map(|(_, index)| index);
             slice.key.annotations = self.annotations.revision(slice.key.page);
             slice.key.selection = self.selection.span(slice.key.page);
             slice.prepared_key = slice.key;
@@ -706,6 +727,10 @@ impl PageGraphics {
             &candidates,
             search.as_deref(),
         );
+
+        if status == GraphicsStatus::Pdf && !self.occluded {
+            self.clear_offscreen_link_focus(document);
+        }
 
         // A cold or failed jump must leave both axes and the ordinal on the previous frame.
         if let Some(search) = search
@@ -825,6 +850,7 @@ impl PageGraphics {
                 .filter(|(key, page)| {
                     key.page == slice.key.page
                         && key.highlight == slice.key.highlight
+                        && key.link == slice.key.link
                         && key.annotations == slice.key.annotations
                         && key.selection == slice.key.selection
                         && page.uploaded_id().is_some()
@@ -984,8 +1010,9 @@ impl PageGraphics {
             return GraphicsStatus::Loading;
         };
 
+        let right = if self.occluded { 0 } else { self.drawer_right };
         for slice in &displayed.slices {
-            let slice_area = slice.area(area);
+            let (slice, slice_area) = slice.beside_drawer(area, right);
             if slice_area.is_empty() {
                 continue;
             }
@@ -997,14 +1024,14 @@ impl PageGraphics {
 
             if self.occluded {
                 self.backdrop
-                    .draw(frame, slice_area, *slice, &self.backend, image);
+                    .draw(frame, slice_area, slice, &self.backend, image);
             } else if slice.prepared_key != slice.key {
-                image.draw_zoom_preview(frame, slice_area, *slice);
+                image.draw_zoom_preview(frame, slice_area, slice);
             } else if picker.intersects(slice_area) {
                 self.backdrop.draw_around_picker(
                     frame,
                     slice_area,
-                    *slice,
+                    slice,
                     &self.backend,
                     image,
                     picker,
@@ -1269,6 +1296,7 @@ impl PageGraphics {
             None => Vec::new(),
         };
         let marks = highlights::Marks {
+            link: key.link.map(|index| document.links(key.page)[index].source),
             saved,
             matches,
             selection: self.selection.highlights(key),
@@ -1334,14 +1362,14 @@ impl PageGraphics {
         } else if let Some(displayed) = &self.displayed {
             let picker = self.overlay_bounds();
             for slice in &displayed.slices {
-                let area = slice.area(self.displayed_area);
+                let (slice, area) = slice.beside_drawer(self.displayed_area, self.drawer_right);
                 if !area.is_empty() {
                     let page = self
                         .prepared
                         .peek_mut(&slice.prepared_key)
                         .expect("displayed Herdr page retained");
                     for (index, region) in picker::uncovered(area, picker).enumerate() {
-                        let mut clipped = *slice;
+                        let mut clipped = slice;
                         clipped.left += region.x - area.x;
                         clipped.skip += region.y - area.y;
                         place(page, region, clipped, index)?;

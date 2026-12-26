@@ -27,6 +27,7 @@ pub use provider_profile::Provider;
 mod provider_tests;
 
 mod session;
+pub(crate) use session::ChatPaper;
 pub use session::{Assistant, ReplyUpdate};
 
 #[cfg(test)]

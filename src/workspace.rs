@@ -1,6 +1,7 @@
 mod actions;
 mod activity;
 mod all_notes;
+mod cite;
 mod confirmation;
 mod discovery;
 pub mod inbox;
@@ -49,7 +50,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use directories::ProjectDirs;
 use ratatui::{Frame, layout::Rect};
 
-use crate::assistant::{Assistant, AssistantTransport, Findings, PaperEvidence, ReplyUpdate};
+use crate::assistant::{Assistant, AssistantTransport, ChatPaper, Findings, ReplyUpdate};
 use crate::discovery::{Completion, Request};
 use crate::library::ReadingPosition;
 use crate::page_graphics::PageGraphics;
@@ -77,6 +78,8 @@ pub struct Workspace {
     pane_drag: Option<PaneDrag>,
     zoom: Option<Focus>,
     prefix: Prefix,
+    cite: Option<cite::Dialog>,
+    cite_write_pending: bool,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
     settings: Option<SettingsDialog>,
@@ -133,6 +136,8 @@ impl Default for Workspace {
             pane_drag: None,
             zoom: None,
             prefix: Prefix::default(),
+            cite: None,
+            cite_write_pending: false,
             paper_information: None,
             provider_picker: None,
             settings: None,
@@ -291,11 +296,12 @@ impl Workspace {
 
     pub fn pdf_graphics_pending(&self) -> bool {
         self.reader.as_ref().is_some_and(|reader| {
-            reader
-                .search
-                .borrow()
-                .as_ref()
-                .is_some_and(|search| search.pending())
+            reader.pages.borrow().pending()
+                || reader
+                    .search
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|search| search.pending())
         }) || self.graphics.borrow().is_pending()
             || self.dashboard.thumbnails.borrow().is_pending()
             || self.discovery.preview.borrow().is_pending()
@@ -539,6 +545,7 @@ impl Workspace {
         let preview_changed = preview.poll(now);
         let thumbnails_changed = self.dashboard.thumbnails.get_mut().poll();
         let graphics_changed = self.graphics.get_mut().poll();
+        let cite_changed = self.poll_cite_write();
         let mut selection_moved = false;
         if let Some(reader) = &mut self.reader
             && let Some(position) = self.graphics.get_mut().selection_scroll(reader.position)
@@ -550,6 +557,10 @@ impl Workspace {
         self.finish_requested_note();
 
         let citation_changed = self.poll_citation();
+        let sections_changed = self
+            .reader
+            .as_mut()
+            .is_some_and(|reader| reader.pages.get_mut().poll());
         let search_changed = self
             .reader
             .as_mut()
@@ -584,7 +595,9 @@ impl Workspace {
             || dashboard_changed
             || preview_changed
             || thumbnails_changed
+            || cite_changed
             || citation_changed
+            || sections_changed
             || search_changed
             || reader_changed
             || selection_moved
@@ -676,13 +689,15 @@ impl Workspace {
     }
 
     fn poll_assistant(&mut self) -> bool {
-        let paper = self
-            .reader
-            .as_ref()
-            .and_then(ready_document)
-            .map(|(paper, _, _)| &paper.id);
+        let active = self.reader.as_ref().and_then(ready_document);
+        self.assistant
+            .activate_tab(active.map(|(paper, _, _)| &paper.id));
 
-        self.assistant.activate_tab(paper);
+        let notice_changed = self.assistant.waiting_for_text()
+            && active
+                .and_then(|(_, document, _)| document.ready_pages())
+                .is_some_and(|pages| self.assistant.finish_text_loading(pages));
+
         let mut finalized_papers = Vec::new();
         let changed = self.assistant.poll_with_reply_updates(|update| {
             if let ReplyUpdate::Finalized { paper_id, .. } = update {
@@ -694,7 +709,7 @@ impl Workspace {
             self.checkpoint_chat(&id);
         }
 
-        changed
+        changed || notice_changed
     }
 
     fn load_reader_chat(&mut self, refresh: bool) {
@@ -873,37 +888,30 @@ impl Workspace {
             .and_then(|_| self.graphics.get_mut().displayed_resume_position());
 
         if from_note {
+            let turns = self.assistant.finalized_turns(&paper.id);
             self.dashboard
-                .ensure_saved_from_note(paper, initial_position);
+                .ensure_saved_from_note(paper, initial_position, turns);
         } else {
             self.dashboard.ensure_saved(paper, initial_position);
         }
     }
 
     fn handle_assistant_key(&mut self, key: KeyEvent) -> bool {
-        let submit = key.code == KeyCode::Enter && key.modifiers.is_empty();
-        let (assistant, evidence) = self.assistant_with_evidence(submit);
-        assistant.handle_key(key, evidence)
+        let (assistant, paper) = self.assistant_with_paper();
+        assistant.handle_chat_key(key, paper)
     }
 
-    fn assistant_with_evidence(
-        &mut self,
-        requests_evidence: bool,
-    ) -> (&mut Assistant, Option<PaperEvidence<'_>>) {
-        let document = self.reader.as_ref().and_then(ready_document);
+    fn assistant_with_paper(&mut self) -> (&mut Assistant, Option<ChatPaper<'_>>) {
+        let active = self.reader.as_ref().and_then(ready_document);
         let displayed = self.graphics.get_mut().displayed_position();
-        let evidence = document.map(|(paper, document, position)| PaperEvidence {
+        let context = active.map(|(paper, document, position)| ChatPaper::Reader {
             id: &paper.id,
             title: &paper.title,
             current_page: displayed.unwrap_or(position).page,
-            pages: if requests_evidence {
-                document.pages()
-            } else {
-                &[]
-            },
+            document,
         });
 
-        (&mut self.assistant, evidence)
+        (&mut self.assistant, context)
     }
 
     fn handle_discovery_key(&mut self, key: KeyEvent) {

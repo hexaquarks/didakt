@@ -25,6 +25,7 @@ const WHEEL_ROWS: usize = 3;
 pub(super) struct Dialog {
     paragraphs: Vec<(String, Style)>,
     area: Cell<Rect>,
+    pub(super) cite: Cell<Rect>,
     pub(super) close: Cell<Rect>,
     pub(super) copy: Cell<Rect>,
     doi_link: Option<String>,
@@ -63,19 +64,8 @@ impl Dialog {
         }
 
         let (source, date_label) = match &paper.id {
-            PaperId::ArxivRecord { .. } => {
-                (format!("https://arxiv.org/abs/{}", paper.id), "Submitted")
-            }
-            PaperId::Record { record_id } => {
-                let url = if record_id.starts_with('W') {
-                    format!("https://openalex.org/{record_id}")
-                } else if let Some(id) = record_id.strip_prefix("MED") {
-                    format!("https://europepmc.org/article/MED/{id}")
-                } else {
-                    format!("https://europepmc.org/article/PMC/{record_id}")
-                };
-                (url, "Published")
-            }
+            PaperId::ArxivRecord { .. } => (paper.id.source_url(), "Submitted"),
+            PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
             PaperId::EuropePmc { pmcid, .. } => (format!("Europe PMC {pmcid}"), "Published"),
             PaperId::OpenAlex { openalex_id, .. } => {
@@ -168,10 +158,12 @@ impl Dialog {
         let bounds = Rect::new(0, 0, width, max_height);
         let inner = view::dialog_content(bounds);
         let close = theme::keycap_action("Esc", "Close", theme::dialog());
+        let cite = theme::keycap_action(super::cite::HINT, "Cite", theme::dialog());
         let copy = theme::keycap_action("d", "Copy DOI link", theme::dialog());
         let gap = 1;
+        let first_row = close.width() + gap + cite.width();
         let stacked = self.doi_link.is_some()
-            && usize::from(inner.width) < close.width() + gap + copy.width();
+            && usize::from(inner.width) < first_row + gap + copy.width();
         let footer_rows = if stacked { 2 } else { 1 };
 
         let [available, _, _] = view::shortcut_rows(inner, footer_rows, 1);
@@ -220,6 +212,12 @@ impl Dialog {
         self.close.set(close_area);
         frame.render_widget(close, close_area);
 
+        let cite_x = close_area.right().saturating_add(gap as u16);
+        let cite_width = footer.right().saturating_sub(cite_x).min(cite.width() as u16);
+        let cite_area = Rect::new(cite_x, footer.y, cite_width, close_area.height);
+        self.cite.set(cite_area);
+        frame.render_widget(cite, cite_area);
+
         self.copy.set(Rect::default());
         if self.doi_link.is_none() || footer.height < footer_rows {
             return;
@@ -228,7 +226,7 @@ impl Dialog {
         let x = if stacked {
             footer.x
         } else {
-            close_area.right() + gap as u16
+            cite_area.right() + gap as u16
         };
         let width = (footer.right() - x).min(copy.width() as u16);
         let copy_area = Rect::new(x, footer.bottom() - 1, width, 1);
