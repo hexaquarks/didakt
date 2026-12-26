@@ -228,6 +228,7 @@ impl Dialog {
                 NameFocus::Field => layout.field.is_empty(),
             },
             Self::Add(picker) if picker.search_focused => layout.field.is_empty(),
+            Self::Add(_) if key == KeyCode::Enter && layout.submit.is_empty() => true,
             Self::Confirm(_) if key != KeyCode::Enter => layout.submit.is_empty(),
             Self::Confirm(confirm) if !confirm.submit_focused.get() => layout.cancel.is_empty(),
             _ => self.action_hidden(&layout),
@@ -237,12 +238,9 @@ impl Dialog {
     fn action_hidden(&self, layout: &Layout) -> bool {
         match self {
             Self::Name(_) => layout.field.is_empty(),
-            Self::Add(picker) => {
-                layout.submit.is_empty()
-                    || !picker
-                        .cursor
-                        .labels_fit(layout.body, terminal_icons::CHECKBOX_WIDTH)
-            }
+            Self::Add(picker) => !picker
+                .cursor
+                .labels_fit(layout.body, terminal_icons::CHECKBOX_WIDTH),
             Self::Destinations(picker) => !picker.cursor.labels_fit(layout.body, 0),
             Self::Confirm(_) => layout.submit.is_empty(),
         }

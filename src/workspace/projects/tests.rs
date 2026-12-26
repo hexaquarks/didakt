@@ -113,6 +113,56 @@ fn picker_can_filter_multiple_editions_without_losing_a_checked_row() {
 }
 
 #[test]
+fn hidden_add_button_leaves_checked_rows_editable() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = Library::new(profile.path().join("library"));
+    for version in 1..=10 {
+        let edition = paper("Study", NonZeroU32::new(version).unwrap());
+        library.save(edition, ReadingPosition::default()).unwrap();
+    }
+    let saved = library.load().unwrap();
+    let mut projects = Projects::default();
+    let project = projects.create("Study").unwrap();
+    let mut ui = ProjectUi::default();
+    ui.replace(projects);
+    ui.show_add(project);
+
+    let mut terminal = Terminal::new(TestBackend::new(16, 16)).unwrap();
+    draw_dialog(&ui, &saved, &mut terminal);
+    for _ in 0..9 {
+        ui.key(key(KeyCode::Char(' ')), &saved);
+        ui.key(key(KeyCode::Down), &saved);
+        draw_dialog(&ui, &saved, &mut terminal);
+    }
+    assert!(terminal.backend().to_string().contains("Add (9)"));
+
+    for pointer in [false, true] {
+        ui.key(key(KeyCode::Char(' ')), &saved);
+        draw_dialog(&ui, &saved, &mut terminal);
+        let screen = terminal.backend().to_string();
+        assert!(!screen.contains("Add ("), "{screen}");
+        assert!(ui.key(key(KeyCode::Enter), &saved).is_none());
+
+        if pointer {
+            ui.mouse(click(&screen, crate::theme::LIST_POINTER), &saved);
+        } else {
+            ui.key(key(KeyCode::Char(' ')), &saved);
+        }
+        draw_dialog(&ui, &saved, &mut terminal);
+        assert!(terminal.backend().to_string().contains("Add (9)"));
+    }
+
+    ui.key(key(KeyCode::Char(' ')), &saved);
+    let mut wide = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    draw_dialog(&ui, &saved, &mut wide);
+    assert!(wide.backend().to_string().contains("Add selected (10)"));
+    let Some(ProjectAction::Submit(write)) = ui.key(key(KeyCode::Enter), &saved) else {
+        panic!("Visible Add should submit");
+    };
+    assert!(matches!(write.command, ProjectCommand::Add { papers, .. } if papers.len() == 10));
+}
+
+#[test]
 fn from_unsaved_source_new_project_remains_staged_until_submit() {
     let saved = SavedPapers::default();
     let paper = paper("Budget Study", NonZeroU32::MIN);
