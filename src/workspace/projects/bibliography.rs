@@ -524,6 +524,9 @@ impl ExportDialog {
             let browsing = !targets.menu.is_empty();
             let cancel_key = if browsing { "" } else { "Esc" };
             targets.back = button(cancel_key, "Cancel");
+            // Keep Save reachable only when its full shortcut fits beside Cancel.
+            let save_width = theme::shortcuts(&[(key, action)]).width() as u16;
+            targets.path_hidden |= footer.width < targets.back.width + 2 + save_width;
             if !targets.path_hidden {
                 let choosing = browsing && self.form.choosing();
                 let save_key = if choosing || self.form.focus == Focus::Cancel {
@@ -543,7 +546,8 @@ impl ExportDialog {
                 .set_style(focused, theme::primary_action());
         } else if matches!(self.step, Step::Replace(_)) {
             // Keep Replace away from Save so a double click cannot confirm an overwrite.
-            targets.path_hidden = content.width < 10 || content.is_empty();
+            let replace_width = theme::shortcuts(&[(key, action)]).width() as u16;
+            targets.path_hidden = content.is_empty() || footer.width < replace_width;
             if !targets.path_hidden {
                 targets.submit = button(key, action);
             }
