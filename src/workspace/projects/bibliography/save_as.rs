@@ -114,36 +114,37 @@ impl SaveAs {
     }
 }
 
-// Preserve full-path paste on entry without treating an existing folder
-// named e.g. "archive.md" as a request to replace the suggested filename.
-fn pasted_export_path(text: &str) -> bool {
-    let Some(extension) = Path::new(text).extension().and_then(|ext| ext.to_str()) else {
-        return false;
-    };
-    let known = ["md", "bib", "ris", "txt"]
-        .iter()
-        .any(|ext| extension.eq_ignore_ascii_case(ext));
-
-    known && !text.ends_with('/') && completion::resolve(text).is_some_and(|path| !path.is_dir())
-}
-
 impl ExportDialog {
     pub(super) fn paste_field(&mut self, text: &str) -> bool {
         let form = &mut self.form;
         let absolute = Path::new(text).is_absolute() || text.starts_with("~/");
-        if absolute && matches!(form.focus, Focus::Folder | Focus::Filename) {
-            if (form.focus == Focus::Filename || pasted_export_path(text))
-                && let Some(slash) = text.rfind('/')
-            {
-                let (directory, name) = text.split_at(slash + 1);
-                form.folder = field(directory);
-                form.filename = field(name);
-                form.focus(Focus::Filename);
-                self.targets.get_mut().menu = Rect::default();
-                return true;
+        if absolute
+            && matches!(form.focus, Focus::Folder | Focus::Filename)
+            && let Some(slash) = text.rfind('/')
+        {
+            self.targets.get_mut().menu = Rect::default();
+            if form.focus == Focus::Folder {
+                let cleared = value(&form.folder).is_empty();
+                form.folder = field(text);
+                form.completion.refresh(text);
+
+                // Keep folder prefixes available for Tab. A complete destination
+                // can have any filename, including one without an extension.
+                let folder = match completion::resolve(text) {
+                    Some(path) if path.is_file() => false,
+                    Some(path) => path.is_dir() || form.menu_rows() > 0,
+                    None => true,
+                };
+                if cleared || text.ends_with('/') || folder {
+                    return true;
+                }
             }
 
-            form.folder.select_all();
+            let (directory, name) = text.split_at(slash + 1);
+            form.folder = field(directory);
+            form.filename = field(name);
+            form.focus(Focus::Filename);
+            return true;
         }
 
         let Some(input) = form.active() else {

@@ -723,7 +723,6 @@ mod tests {
             };
             assert_eq!(name, format!("alpine-hydrology.{extension}"));
 
-            focus_filename(&mut dialog);
             let path = directory.path().join(style.label());
             assert!(dialog.paste(path.to_str().unwrap()));
             assert!(!press(&mut dialog, KeyCode::Enter));

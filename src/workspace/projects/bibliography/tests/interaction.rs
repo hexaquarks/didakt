@@ -418,3 +418,19 @@ fn pasted_directory_with_a_file_extension_keeps_the_suggested_name() {
     assert_eq!(dialog.form.focus, Focus::Folder);
     assert_eq!(dialog.form.destination().unwrap(), folder.join("test.bib"));
 }
+
+#[test]
+fn pasted_file_takes_priority_over_a_matching_folder_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("notes");
+    fs::write(&file, "original").unwrap();
+    fs::create_dir(root.path().join("notes-backup")).unwrap();
+
+    let mut dialog = form();
+    assert!(dialog.paste(file.to_str().unwrap()));
+    assert_eq!(dialog.form.focus, Focus::Filename);
+    assert_eq!(dialog.form.destination().unwrap(), file);
+    press(&mut dialog, KeyCode::Enter);
+    assert!(matches!(dialog.step, Step::Replace(_)));
+    assert_eq!(fs::read_to_string(file).unwrap(), "original");
+}
