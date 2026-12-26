@@ -119,6 +119,14 @@ impl Workspace {
             .or_else(|| self.notebook_paper(id))
     }
 
+    pub(super) fn poll_sources(&mut self) -> bool {
+        let sources = match self.source_dialog.as_deref_mut() {
+            Some(Dialog::Sources(sources)) => Some(sources),
+            _ => self.notebook.sources_mut(),
+        };
+        sources.is_some_and(|sources| sources.poll_cache_checks(&self.dashboard))
+    }
+
     pub(super) fn export_cited_papers(&mut self) {
         let (sources, name) = match self.source_dialog.as_deref() {
             Some(Dialog::Sources(sources)) => {

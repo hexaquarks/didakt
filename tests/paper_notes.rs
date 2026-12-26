@@ -910,6 +910,45 @@ fn notebook_citations_validate_pages_and_export_only_live_editions_after_restart
 }
 
 #[test]
+fn paper_note_sources_distinguish_unsaved_cached_and_missing_editions() {
+    let profile = Profile::new();
+    let paper = profile.paper(1);
+    let cached = profile.paper(2);
+    let mut workspace = profile.workspace();
+    open(&mut workspace, paper.clone());
+    toggle_notes(&mut workspace);
+
+    let links = concat!(
+        "[Cached](didakt://arxiv/astro-ph%2F0601001/v2?p=3) ",
+        "[Missing](didakt://arxiv/astro-ph%2F0601001/v3?p=3)",
+    );
+    assert!(workspace.handle_paste(links.into()));
+    prefix(&mut workspace, 'g');
+    wait_for_text(&mut workspace, "1 broken");
+
+    let wide = screen_at(&workspace, 164, 32);
+    let compact = screen_at(&workspace, 58, 18);
+    assert!(
+        wide.lines()
+            .any(|line| line.contains("0601001v3") && line.contains("Missing paper")),
+        "{wide}"
+    );
+    assert!(wide.contains("1 broken"), "{wide}");
+    assert!(compact.contains("1 broken"), "{compact}");
+    assert_eq!(wide.matches("Missing paper").count(), 1);
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &cached.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 3);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_document(&mut workspace, &paper.id);
+
+    fs::remove_file(profile.pdf_path(2)).unwrap();
+    prefix(&mut workspace, 'g');
+    wait_for_text(&mut workspace, "2 broken");
+}
+
+#[test]
 fn paper_note_citations_visit_another_edition_and_resume_the_same_caret() {
     let profile = Profile::new();
     let other = save_citation_paper(&profile, 2);
@@ -1459,6 +1498,41 @@ fn notebook_sources_preserve_the_scrolled_reading_view() {
 
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(screen(&workspace), scrolled);
+}
+
+#[test]
+fn notebook_checks_unselected_editions_without_opening_them() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    save_citation_paper(&profile, 1);
+    profile.paper(2);
+    fs::write(profile.pdf_path(3), b"invalid").unwrap();
+    fs::write(
+        &path,
+        concat!(
+            "[Saved](didakt://arxiv/astro-ph%2F0601001/v1) ",
+            "[Cached](didakt://arxiv/astro-ph%2F0601001/v2?p=2) ",
+            "[Corrupt](didakt://arxiv/astro-ph%2F0601001/v3) ",
+            "[Missing](didakt://arxiv/astro-ph%2F0601001/v4)",
+        ),
+    )
+    .unwrap();
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Saved Cached Corrupt Missing");
+    press(&mut workspace, KeyCode::Char('g'));
+    wait_for_text(&mut workspace, "2 broken");
+    let wide = screen_at(&workspace, 164, 32);
+    assert!(
+        wide.lines()
+            .any(|line| line.contains("0601001v2") && !line.contains("Missing paper")),
+        "{wide}"
+    );
+    assert!(screen_at(&workspace, 58, 18).contains("2 broken"));
+    assert!(workspace.active_document().is_none());
 }
 
 #[test]

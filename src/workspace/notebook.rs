@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -29,6 +29,8 @@ use super::{
         ACTIONS_KEY, EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, EXPORT_HINT, EXPORT_KEY,
         INSERT_SOURCE_HINT, NOTEBOOK_SOURCES_HINT, NOTEBOOK_SOURCES_KEY,
     },
+    library::Dashboard,
+    library_worker::Request,
     notebook_capture::{Capture, Target},
     notebook_sources::{Citations, SourceLink},
     notebook_store as store,
@@ -86,7 +88,16 @@ pub(super) struct Sources {
     pub(super) citations: Citations,
     state: RefCell<SourceRows>,
     context: WritingContext,
+    checks: Box<SourceChecks>,
     page_counts: HashMap<PaperId, usize>,
+}
+
+// Checks belong to one Sources view. Closing or replacing it drops the reply channel.
+#[derive(Default)]
+struct SourceChecks {
+    remaining: Option<std::vec::IntoIter<PaperId>>,
+    pending: Option<(PaperId, Receiver<bool>)>,
+    missing: HashSet<PaperId>,
 }
 
 // Rendering at split width changes the widget's viewport. Keep the original
@@ -500,6 +511,10 @@ impl Notebook {
         self.document.as_ref()?.sources.as_ref()
     }
 
+    pub(super) fn sources_mut(&mut self) -> Option<&mut Sources> {
+        self.document.as_mut()?.sources.as_mut()
+    }
+
     pub(super) fn paper_sources(&self, citations: Citations) -> Sources {
         Sources::new(citations, WritingContext::Paper, &self.page_counts)
     }
@@ -516,6 +531,9 @@ impl Notebook {
             && let Some(sources) = &mut doc.sources
         {
             sources.update_page_counts(&self.page_counts);
+            if pages.is_some() {
+                sources.checks.missing.remove(id);
+            }
         }
     }
 
@@ -1207,6 +1225,7 @@ impl Document {
                 .min(citations.entries.len().saturating_sub(1))
         });
         sources.citations = citations;
+        sources.checks = Box::default();
         self.sources = Some(sources);
     }
 
@@ -1365,10 +1384,49 @@ impl Sources {
             citations,
             state: RefCell::default(),
             context,
+            checks: Box::default(),
             page_counts: HashMap::new(),
         };
         sources.update_page_counts(known_pages);
         sources
+    }
+
+    pub(super) fn poll_cache_checks(&mut self, dashboard: &Dashboard) -> bool {
+        let mut changed = false;
+        if let Some((id, reply)) = &self.checks.pending {
+            match reply.try_recv() {
+                Err(TryRecvError::Empty) => return false,
+                Ok(true) => {}
+                Ok(false) | Err(TryRecvError::Disconnected) => {
+                    changed = self.checks.missing.insert(id.clone());
+                }
+            }
+            self.checks.pending = None;
+        }
+
+        // Validate only unsaved editions, one at a time so library writes can interleave.
+        let remaining = self.checks.remaining.get_or_insert_with(|| {
+            self.citations
+                .ids()
+                .filter(|id| dashboard.saved().position(id).is_none())
+                .cloned()
+                .collect::<Vec<_>>()
+                .into_iter()
+        });
+
+        for id in remaining {
+            let (send, reply) = mpsc::channel();
+            if dashboard.send(Request::CheckSource(id.clone(), send)) {
+                self.checks.pending = Some((id, reply));
+                break;
+            }
+            changed |= self.checks.missing.insert(id);
+        }
+        changed
+    }
+
+    fn missing(&self, id: &PaperId) -> bool {
+        self.checks.missing.contains(id)
     }
 
     fn update_page_counts(&mut self, known_pages: &HashMap<PaperId, usize>) {
@@ -1486,8 +1544,7 @@ impl Sources {
         }
 
         // A successful PDF load resolves the link, but cannot supply export metadata.
-        let broken =
-            self.broken_count(|id| self.page_counts.contains_key(id) || title(id).is_some());
+        let broken = self.broken_count(|id| !self.missing(id) || title(id).is_some());
         let count = self.citations.entries.len();
         let editions = self.citations.editions;
         let links = if count == 1 { "link" } else { "links" };
@@ -1587,9 +1644,7 @@ impl Sources {
             };
             let row = Rect::new(list_body.x, list_body.y + row as u16, list_body.width, 1);
             let name = if row.width > COMPACT_REFERENCE_COLUMNS {
-                title(id).or_else(|| {
-                    (!self.page_counts.contains_key(id)).then(|| "Missing paper".to_owned())
-                })
+                title(id).or_else(|| self.missing(id).then(|| "Missing paper".to_owned()))
             } else {
                 None
             };

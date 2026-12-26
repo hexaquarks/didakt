@@ -14,7 +14,7 @@ use crate::projects::{ProjectCommand, Projects};
 
 use super::library::browser::Bookmark;
 use super::projects::ProjectWrite;
-use super::queue_worker::{QueueJob, QueuePdfChecks, QueueReply};
+use super::queue_worker::{QueueJob, QueuePdfChecks, QueuePdfStatus, QueueReply};
 use super::research::{RemovalConsent, ResearchStore};
 use super::workspace_state::{self, PaneSizes, WorkspaceSave};
 
@@ -42,6 +42,7 @@ pub(super) enum Request {
     EnsureSavedAt(Paper, ReadingPosition),
     Remove(PaperId, RemovalConsent),
     CheckCachedPdf(PaperId, PathBuf),
+    CheckSource(PaperId, Sender<bool>),
     RecordPage {
         id: PaperId,
         page: usize,
@@ -220,6 +221,17 @@ fn run(
             }
             Request::Queue(job) => {
                 queue_reply(job, &library, &research, &cache, &mut queue_pdf_checks)
+            }
+            Request::CheckSource(id, result) => {
+                let readable = cache
+                    .local_preview_pdf(&id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|pdf| {
+                        queue_pdf_checks.status(&id, pdf.path()) == QueuePdfStatus::Ready
+                    });
+                let _ = result.send(readable);
+                continue;
             }
             Request::CheckCachedPdf(id, path) => Reply::CachedPdfChecked(id, path.is_file()),
             Request::RecordPage {
