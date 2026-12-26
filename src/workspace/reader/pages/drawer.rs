@@ -10,6 +10,7 @@ use ratatui::{
 };
 use ratatui_textarea::TextArea;
 
+use super::annotations::Annotations;
 use super::{Focus, Reader, Sections, Workspace, theme};
 use crate::workspace::view::{draw_pane_border, pane_content};
 
@@ -20,6 +21,10 @@ pub(in crate::workspace::reader) struct Drawer {
     pub(in crate::workspace::reader) open: bool,
     pub(in crate::workspace::reader) editing: bool,
     pub(super) sections: Sections,
+    pub(super) annotations: Annotations,
+    pub(super) showing_annotations: bool,
+    sections_tab: Rect,
+    annotations_tab: Rect,
     parked: bool,
     query: TextArea<'static>,
     slide: Option<Instant>,
@@ -31,11 +36,13 @@ pub(in crate::workspace::reader) struct Drawer {
 
 impl Drawer {
     pub(super) fn pending(&self) -> bool {
-        self.slide.is_some() || matches!(self.sections, Sections::Loading(_))
+        self.slide.is_some()
+            || self.annotations.pending()
+            || matches!(self.sections, Sections::Loading(_))
     }
 
     pub(super) fn poll(&mut self) -> bool {
-        let changed = self.sections.poll();
+        let changed = self.sections.poll() | self.annotations.poll();
         if self.slide.is_some_and(|start| start.elapsed() >= SLIDE) {
             self.slide = None;
             return true;
@@ -49,6 +56,7 @@ impl Drawer {
         if focused && self.open {
             self.open = false;
             self.parked = true;
+            self.annotations.hide();
             self.slide = None;
         } else if !focused && self.parked {
             self.open = true;
@@ -60,14 +68,28 @@ impl Drawer {
         self.parked = false;
     }
 
+    fn select_annotations(&mut self, active: bool) {
+        self.editing = false;
+        self.showing_annotations = active;
+        if !active {
+            self.annotations.hide();
+        }
+        if let Sections::Ready(tree) = &mut self.sections {
+            tree.scroll.cancel_drag();
+        }
+    }
+
     fn toggle(&mut self) {
         self.parked = false;
         self.open = !self.open;
+        if !self.open {
+            self.annotations.hide();
+        }
         self.editing = false;
         let now = Instant::now();
         let elapsed = self.slide.map_or(SLIDE, |start| now.duration_since(start));
         self.slide = Some(now - SLIDE.saturating_sub(elapsed));
-        if self.open {
+        if self.open && !self.showing_annotations {
             match &mut self.sections {
                 Sections::Ready(tree) => tree.reveal_current(),
                 Sections::Failed => self.sections = Sections::Idle,
@@ -172,6 +194,9 @@ impl Drawer {
     }
 
     pub(super) fn filter_key(&mut self, key: KeyEvent) -> bool {
+        if self.showing_annotations {
+            return false;
+        }
         if !self.editing {
             if key == KeyEvent::from(KeyCode::Char('/')) {
                 self.editing = true;
@@ -270,7 +295,39 @@ impl Drawer {
         }
     }
 
-    fn draw_footer(frame: &mut Frame, body: &mut Rect) {
+    fn draw_tabs(&mut self, frame: &mut Frame, body: &mut Rect) {
+        self.sections_tab = Rect::ZERO;
+        self.annotations_tab = Rect::ZERO;
+        if body.height < 2 {
+            return;
+        }
+
+        let (sections, annotations) = match body.width {
+            23.. => (" Sections ", " Annotations "),
+            16.. => (" Sec ", "Annotations"),
+            _ => ("Sec ", "Marks"),
+        };
+        let width = body.width.min(sections.len() as u16);
+        self.sections_tab = Rect::new(body.x, body.y, width, 1);
+        self.annotations_tab = Rect::new(
+            body.x + width,
+            body.y,
+            (body.width - width).min(annotations.len() as u16),
+            1,
+        );
+        frame.render_widget(
+            Line::styled(sections, theme::active_tab(!self.showing_annotations)),
+            self.sections_tab,
+        );
+        frame.render_widget(
+            Line::styled(annotations, theme::active_tab(self.showing_annotations)),
+            self.annotations_tab,
+        );
+        body.y += 1;
+        body.height -= 1;
+    }
+
+    fn draw_footer(&self, frame: &mut Frame, body: &mut Rect) {
         body.height -= 2;
         let rule = Rect::new(body.x + 1, body.bottom(), body.width.saturating_sub(1), 1);
         frame.render_widget(
@@ -278,7 +335,9 @@ impl Drawer {
             rule,
         );
         let footer = Rect::new(body.x, rule.y + 1, body.width, 1);
-        let actions: &[(&str, &str)] = if body.width >= 39 {
+        let actions: &[(&str, &str)] = if self.showing_annotations && body.width >= 30 {
+            &[("↑↓", "Move"), ("Enter", "Jump"), ("Esc", "Close")]
+        } else if body.width >= 39 {
             &[
                 ("↑ ↓", "Move"),
                 ("← →", "Fold"),
@@ -320,7 +379,15 @@ impl Drawer {
         let area = self.area;
         let close = self.close_button();
         frame.render_widget(Clear, self.filter);
-        self.draw_filter(frame, self.filter, focused);
+        if self.showing_annotations {
+            let label = Rect {
+                width: self.filter.width - close.width,
+                ..self.filter
+            };
+            frame.render_widget(Line::styled(" Highlights", theme::muted()), label);
+        } else {
+            self.draw_filter(frame, self.filter, focused);
+        }
         let mut style = Style::new().fg(theme::ACCENT);
         if !workspace.overlay_open()
             && workspace
@@ -339,16 +406,24 @@ impl Drawer {
             return;
         }
         if body.height >= 7 {
-            Self::draw_footer(frame, &mut body);
+            self.draw_footer(frame, &mut body);
         }
         for row in body.rows() {
             frame.buffer_mut()[(area.right() - 1, row.y)]
                 .set_symbol("│")
                 .set_fg(theme::DIVIDER);
         }
+        self.draw_tabs(frame, &mut body);
         if body.height >= 3 {
             let heading = Rect { height: 1, ..body };
-            frame.render_widget(Line::styled(" PAPER", theme::muted()), heading);
+            let label = if self.showing_annotations {
+                " EXCERPT"
+            } else {
+                " PAPER"
+            };
+            if body.width >= label.len() as u16 + 5 {
+                frame.render_widget(Line::styled(label, theme::muted()), heading);
+            }
             frame.render_widget(
                 Line::styled("Page", theme::muted()).right_aligned(),
                 heading,
@@ -356,8 +431,23 @@ impl Drawer {
             body.y += 1;
             body.height -= 1;
         }
+
+        if self.showing_annotations {
+            self.annotations.draw(
+                frame,
+                body,
+                &workspace.graphics.borrow(),
+                reader.document().expect("open PDF"),
+                focused,
+                self.open,
+            );
+            return;
+        }
+
         let anchor = workspace.graphics.borrow().displayed_anchor();
-        let position = anchor.map_or(reader.position, |view| view.position);
+        let position = anchor
+            .as_ref()
+            .map_or(reader.position, |view| view.position);
         let left = anchor.map_or(0.0, |view| view.left_fraction);
         self.sections.draw(
             frame,
@@ -399,6 +489,16 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn toggle_sections(&mut self) {
+        self.toggle_drawer(false);
+    }
+
+    pub(super) fn close_drawer(&mut self) {
+        let reader = self.reader.as_ref().expect("open reader");
+        let annotations = reader.pages.borrow().drawer.showing_annotations;
+        self.toggle_drawer(annotations);
+    }
+
+    pub(super) fn toggle_drawer(&mut self, annotations: bool) {
         let Some(reader) = &mut self.reader else {
             return;
         };
@@ -407,7 +507,11 @@ impl Workspace {
         reader.leave_pages();
         let pages = reader.pages.get_mut();
         pages.cancel_drag();
-        pages.drawer.toggle();
+        let switch = pages.drawer.open && pages.drawer.showing_annotations != annotations;
+        pages.drawer.select_annotations(annotations);
+        if !switch {
+            pages.drawer.toggle();
+        }
         pages.focused = pages.drawer.open;
     }
 
@@ -420,7 +524,11 @@ impl Workspace {
         {
             return false;
         }
-        if let Sections::Ready(tree) = &mut drawer.sections
+        if drawer.showing_annotations && drawer.annotations.scroll(mouse) {
+            return true;
+        }
+        if !drawer.showing_annotations
+            && let Sections::Ready(tree) = &mut drawer.sections
             && tree.scroll.mouse(mouse).is_some()
         {
             tree.scroll.keep_viewport();
@@ -431,7 +539,9 @@ impl Workspace {
             return false;
         }
         if super::is_wheel(mouse) {
-            if let Sections::Ready(tree) = &mut drawer.sections {
+            if !drawer.showing_annotations
+                && let Sections::Ready(tree) = &mut drawer.sections
+            {
                 tree.scroll.wheel(mouse);
             }
             return true;
@@ -440,11 +550,26 @@ impl Workspace {
             return true;
         }
         if drawer.close_button().contains(point) {
-            self.toggle_sections();
+            self.close_drawer();
             return true;
         }
         pages.focused = true;
         reader.toolbar_focus.set(None);
+        if drawer.annotations_tab.contains(point) || drawer.sections_tab.contains(point) {
+            drawer.select_annotations(drawer.annotations_tab.contains(point));
+            reader.cancel_search_field();
+            self.focus_pane(Focus::Content);
+            return true;
+        }
+        if drawer.showing_annotations {
+            let target = drawer.annotations.click(point);
+            reader.cancel_search_field();
+            self.focus_pane(Focus::Content);
+            if let Some(id) = target {
+                self.jump_annotation(&id);
+            }
+            return true;
+        }
         drawer.editing = drawer.filter.contains(point);
         let target = match &mut drawer.sections {
             Sections::Ready(tree) => tree.click(point),

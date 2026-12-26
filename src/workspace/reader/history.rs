@@ -101,7 +101,7 @@ impl History {
                 Jump::Back
             };
             if trip.waiting && !trip.distinct && direction == reverse && !graphics.can_retry() {
-                return Some(Target::Cancel(trip.origin));
+                return Some(Target::Cancel(trip.origin.clone()));
             }
         }
 
@@ -113,7 +113,7 @@ impl History {
         };
         stops
             .iter()
-            .rposition(|stop| !graphics.at_anchor(*stop))
+            .rposition(|stop| !graphics.at_anchor(stop))
             .map(Target::Stop)
     }
 
@@ -133,7 +133,7 @@ impl History {
             Target::Stop(index) => index,
         };
 
-        let target = self.stacks(direction).0[index];
+        let target = self.stacks(direction).0[index].clone();
         self.begin(direction, graphics);
         self.trip.as_mut()?.destination_index = Some(index);
         Some(target)
@@ -158,7 +158,7 @@ impl History {
             return;
         }
 
-        trip.distinct = !graphics.at_anchor(trip.origin);
+        trip.distinct = !graphics.at_anchor(&trip.origin);
 
         match trip.kind {
             Jump::Find | Jump::Pages => self.trip = Some(trip),
@@ -227,6 +227,10 @@ impl Reader {
     }
 
     pub(in crate::workspace) fn record_jump(&mut self, graphics: &PageGraphics) {
+        if let Some(position) = graphics.presented_highlight_position() {
+            self.position = position;
+        }
+
         if !self.pages.get_mut().focused {
             self.history.leave_pages();
         }
@@ -251,7 +255,7 @@ impl Reader {
             && trip.distinct
         {
             let back =
-                !graphics.at_anchor(trip.origin) || history.target(Jump::Back, graphics).is_some();
+                !graphics.at_anchor(&trip.origin) || history.target(Jump::Back, graphics).is_some();
             return (back, false);
         }
 
@@ -266,7 +270,7 @@ impl Reader {
         };
 
         self.release_search();
-        graphics.restore_anchor(self.document().expect("open PDF"), anchor);
+        graphics.restore_anchor(self.document().expect("open PDF"), &anchor);
         self.position = anchor.position;
     }
 }

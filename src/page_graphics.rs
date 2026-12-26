@@ -34,6 +34,23 @@ mod thumbnail;
 mod worker;
 
 pub(crate) use annotations::Ink;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HighlightId(Arc<annotations::Passage>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SavedHighlight {
+    pub(crate) id: HighlightId,
+    pub(crate) page: usize,
+    pub(crate) color: Ink,
+}
+
+impl SavedHighlight {
+    pub(crate) fn regions(&self) -> &[crate::pdf::search::Region] {
+        &self.id.0[&self.page]
+    }
+}
+
 use herdr::HerdrPlacement;
 use layout::{DocumentLayout, PageHit, PageKey, Viewport, Zoom};
 pub(crate) use picker::PaletteAction;
@@ -66,8 +83,9 @@ pub enum GraphicsStatus {
 }
 
 /// A lightweight return point, independent of the renderer and its cached images.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct ViewAnchor {
+    focused_mark: Option<Arc<annotations::Passage>>,
     pub(crate) position: ReadingPosition,
     zoom: Zoom,
     pub(crate) left_fraction: f64,
@@ -78,6 +96,7 @@ pub(crate) struct PdfViewport {
     path: PathBuf,
     layout: DocumentLayout,
     anchor: Option<ViewAnchor>,
+    focused_mark: Option<Arc<annotations::Passage>>,
 }
 
 // A terminal gives us whole rows, often many in one read. Bound the
@@ -207,8 +226,27 @@ impl PageGraphics {
     }
 
     #[cfg(test)]
+    pub(crate) fn save_mark_for_test(&mut self, page: usize, top: f32) {
+        let line = crate::pdf::search::Region {
+            left: 0.1,
+            top,
+            right: 0.4,
+            bottom: top + 0.03,
+        };
+        self.annotations
+            .update([(page, vec![line])].into(), Some(Ink::Green))
+            .unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focused_mark_for_test(&self) -> Option<usize> {
+        self.annotations.focused_index()
+    }
+
+    #[cfg(test)]
     pub(crate) fn fail_page_for_test(&mut self, page: usize) {
-        let key = self.layout.as_ref().unwrap().key(page).unwrap();
+        let mut key = self.layout.as_ref().unwrap().key(page).unwrap();
+        key.annotations = self.annotations.revision(page);
         self.prepared.pop(&key);
         self.rasters.remove(&page);
         for job in &self.jobs {
@@ -292,10 +330,11 @@ impl PageGraphics {
     pub(crate) fn displayed_anchor(&self) -> Option<ViewAnchor> {
         // A resumed tab can receive jumps before its first repaint.
         let Some(view) = &self.displayed else {
-            return self.resumed_anchor;
+            return self.resumed_anchor.clone();
         };
 
         Some(ViewAnchor {
+            focused_mark: view.focused_mark.clone(),
             position: view.resume_position(),
             zoom: view.zoom,
             left_fraction: view.left_fraction,
@@ -303,10 +342,14 @@ impl PageGraphics {
     }
 
     pub(crate) fn presented_request(&self, requested: ReadingPosition) -> bool {
-        self.presented && self.displayed_resume_position_for(requested).is_some()
+        self.presented
+            && self.displayed.as_ref().is_some_and(|view| {
+                view.requested_position == requested
+                    && view.focused_mark == self.annotations.focused
+            })
     }
 
-    pub(crate) fn at_anchor(&self, anchor: ViewAnchor) -> bool {
+    pub(crate) fn at_anchor(&self, anchor: &ViewAnchor) -> bool {
         let (Some(layout), Some(current)) = (&self.layout, self.displayed_anchor()) else {
             return false;
         };
@@ -314,6 +357,21 @@ impl PageGraphics {
         let position = self
             .displayed_position()
             .unwrap_or_else(|| layout.position(current.position));
+        let target = anchor
+            .focused_mark
+            .as_deref()
+            .filter(|mark| self.annotations.contains(mark));
+        let focused = current
+            .focused_mark
+            .as_deref()
+            .filter(|mark| self.annotations.contains(mark));
+        if target != focused {
+            return false;
+        }
+        if target.is_some() {
+            return current.zoom == anchor.zoom;
+        }
+
         current.zoom == anchor.zoom
             && layout.position(anchor.position) == position
             && layout.same_column(position.page, current.left_fraction, anchor.left_fraction)
@@ -328,8 +386,9 @@ impl PageGraphics {
         }
     }
 
-    pub(crate) fn restore_anchor(&mut self, document: &PdfDocument, anchor: ViewAnchor) {
+    pub(crate) fn restore_anchor(&mut self, document: &PdfDocument, anchor: &ViewAnchor) {
         self.stop_following_selection();
+        self.annotations.focus(anchor.focused_mark.clone());
         self.wheel_scroll = None;
         self.wheel_anchor = None;
 
@@ -337,6 +396,39 @@ impl PageGraphics {
             self.reflow(document, layout.area, anchor.position.page, anchor.zoom);
             self.layout.as_mut().unwrap().left_fraction = anchor.left_fraction;
         }
+    }
+
+    pub(crate) fn saved_highlights(&self) -> impl Iterator<Item = SavedHighlight> + '_ {
+        (0..self.highlight_count()).map(|index| {
+            let (pages, color) = self.annotations.destination(index).unwrap();
+            SavedHighlight {
+                id: HighlightId(Arc::new(pages.clone())),
+                page: *pages.first_key_value().unwrap().0,
+                color,
+            }
+        })
+    }
+
+    pub(crate) fn reveal_highlight(&mut self, id: &HighlightId) -> Option<ReadingPosition> {
+        let (&page, lines) = id.0.first_key_value()?;
+        let layout = self.layout.as_mut()?;
+        if page > layout.page_count() || !self.annotations.contains(&id.0) {
+            return None;
+        }
+
+        let position = layout.reveal(page, lines[0]);
+        self.stop_following_selection();
+        self.wheel_scroll = None;
+        self.wheel_anchor = None;
+        self.annotations.focus(Some(id.0.clone()));
+        Some(position)
+    }
+
+    pub(crate) fn presented_highlight_position(&self) -> Option<ReadingPosition> {
+        let view = self.displayed.as_ref()?;
+        let focused = self.annotations.focused.as_ref()?;
+        (self.presented && view.focused_mark.as_ref() == Some(focused))
+            .then_some(view.requested_position)
     }
 
     pub(crate) fn displayed_position(&self) -> Option<ReadingPosition> {
@@ -488,6 +580,7 @@ impl PageGraphics {
             path,
             layout,
             anchor,
+            focused_mark: self.annotations.focused.take(),
         })
     }
 
@@ -495,6 +588,7 @@ impl PageGraphics {
         self.path = Some(viewport.path);
         self.layout = Some(viewport.layout);
         self.resumed_anchor = viewport.anchor;
+        self.annotations.focused = viewport.focused_mark;
     }
 
     pub(crate) fn open_highlights(
@@ -504,9 +598,11 @@ impl PageGraphics {
     ) {
         self.palette = None;
         self.palette_area = Rect::ZERO;
+        let focused = self.annotations.focused.take();
         self.annotations = directory
             .map(|path| annotations::Annotations::open(path, id))
             .unwrap_or_default();
+        self.annotations.focus(focused);
     }
 
     pub fn clear(&mut self) {
@@ -516,6 +612,7 @@ impl PageGraphics {
         self.layout = None;
         self.displayed = None;
         self.resumed_anchor = None;
+        self.annotations.focus(None);
         self.zoom_preview_until = None;
         self.wheel_anchor = None;
         self.painted_area = Rect::ZERO;
@@ -698,7 +795,14 @@ impl PageGraphics {
             .filter(|_| !self.occluded)
             .and_then(Search::reveal);
         let requested = reveal.map_or(position, |(page, region)| layout.reveal(page, region));
-        let mut desired = layout.viewport(requested);
+        let focused = self.annotations.focused.as_ref().filter(|_| !self.occluded);
+        let centered = focused
+            .and_then(|mark| mark.first_key_value())
+            .filter(|&(&page, _)| page <= layout.page_count())
+            .map(|(&page, lines)| layout.reveal(page, lines[0]));
+        let mut desired = layout.viewport(centered.unwrap_or(requested));
+        desired.focused_mark = focused.cloned();
+
         if let Some(search) = search.as_deref_mut() {
             search.visible_pages(desired.slices.iter().map(|slice| slice.key.page));
             for slice in &mut desired.slices {
@@ -1295,8 +1399,14 @@ impl PageGraphics {
             Some(_) => self.annotations.lines(key.page),
             None => Vec::new(),
         };
+        let outline = key
+            .annotations
+            .and_then(|_| self.annotations.focused.as_ref()?.get(&key.page))
+            .cloned()
+            .unwrap_or_default();
         let marks = highlights::Marks {
             link: key.link.map(|index| document.links(key.page)[index].source),
+            outline,
             saved,
             matches,
             selection: self.selection.highlights(key),
