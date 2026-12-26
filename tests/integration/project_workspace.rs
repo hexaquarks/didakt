@@ -834,7 +834,29 @@ fn saved_removal_preserves_a_replacement_outside_the_current_filter() {
 
 #[test]
 fn saved_removal_requires_fresh_consent_even_for_an_identical_replacement() {
+    check_identical_replacement(Fixture::new());
+}
+
+#[test]
+fn saved_removal_requires_fresh_consent_for_a_replacement_without_a_pdf() {
     let mut app = Fixture::new();
+    let mut paper = app.library.load().unwrap().entries()[0].paper.clone();
+    app.store.unlink_saved(&paper.id).unwrap();
+
+    paper.id = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    paper.pdf_url.clear();
+    app.paper = paper.id.clone();
+    let saved = app.library.ensure_saved(paper).unwrap();
+    assert_eq!(app.library.load().unwrap().entries(), &[saved]);
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    check_identical_replacement(app);
+}
+
+fn check_identical_replacement(mut app: Fixture) {
     app.wait("Budget Study");
     app.click("Budget Study", 32);
     app.press(KeyCode::Char('x'));

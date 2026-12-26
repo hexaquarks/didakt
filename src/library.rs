@@ -452,7 +452,10 @@ impl Library {
         let data = if record.paper.id.has_pdf() {
             serde_json::to_vec(record)?
         } else {
-            serde_json::to_vec(&serde_json::json!({ "paper": record.paper }))?
+            serde_json::to_vec(&serde_json::json!({
+                "save_id": record.save_id,
+                "paper": record.paper,
+            }))?
         };
         let mut staged = NamedTempFile::new_in(&self.directory)?;
 
