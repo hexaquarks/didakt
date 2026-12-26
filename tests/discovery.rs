@@ -3853,6 +3853,36 @@ fn browse_groups_paper_actions_on_one_row_with_a_single_primary_button() {
 }
 
 #[test]
+fn compact_footer_keeps_browse_shortcuts_at_the_frame_boundary() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    for (width, height) in [(38, 15), (38, 18), (39, 18), (40, 15), (42, 18)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let open = find_label_after_draw(&workspace, &mut terminal, "Open");
+        let buffer = terminal.backend().buffer();
+        let screen = terminal.backend().to_string();
+
+        for (key, label) in [
+            ("↵", "Open"),
+            ("i", "Findings"),
+            ("b", "Abstract"),
+            ("a", "Actions"),
+        ] {
+            let mut position = find_label(buffer, label);
+            assert_eq!(position.y, open.y, "{screen}");
+            position.x -= 1;
+            if buffer[position].symbol() == " " {
+                position.x -= 1;
+            }
+            assert_eq!(buffer[position].symbol(), key, "{screen}");
+            assert_eq!(buffer[position].bg, theme::KEYCAP, "{screen}");
+        }
+    }
+}
+
+#[test]
 fn compact_footer_keeps_browse_keys_when_the_results_gain_height() {
     let mut workspace = Workspace::default();
     let request = browse_galaxies(&mut workspace);

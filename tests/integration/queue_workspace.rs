@@ -604,17 +604,28 @@ fn compact_queue_names_finish_and_remove_and_keeps_undo_clickable() {
     let mut workspace = profile.workspace();
     enter_queue(&mut workspace);
 
-    for (width, height, action) in [(48, 18, "Finish"), (48, 15, "Remove")] {
+    for (width, height, action) in [
+        (38, 15, "Finish"),
+        (38, 18, "Remove"),
+        (48, 18, "Finish"),
+        (48, 15, "Remove"),
+    ] {
         let queue = wait_at(&mut workspace, "Up next  2", width, height);
         let controls = queue.split_whitespace().collect::<Vec<_>>().join(" ");
+        let enter = if width == 38 { "↵" } else { "Enter" };
         assert!(
-            controls.contains("Enter Open f Finish x Remove a Actions"),
+            controls.contains(&format!("{enter} Open f Finish x Remove a Actions")),
             "{queue}"
         );
 
         click(&mut workspace, &queue, action, width, height);
         let changed = wait_at(&mut workspace, "Up next  1", width, height);
-        assert!(changed.contains("Undo"), "{changed}");
+        let controls = changed.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(controls.contains("u Undo"), "{changed}");
+        assert!(
+            controls.contains("f Finish x Remove a Actions"),
+            "{changed}"
+        );
         click(&mut workspace, &changed, "Undo", width, height);
     }
 

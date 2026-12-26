@@ -111,9 +111,13 @@ fn footer_rule(width: u16) -> Line<'static> {
 }
 
 fn compact_shortcut(key: &str, label: &str, style: Style) -> Line<'static> {
+    shortcut_with_gap(key, label, style, " ")
+}
+
+fn shortcut_with_gap(key: &str, label: &str, style: Style, gap: &str) -> Line<'static> {
     Line::from(vec![
         Span::styled(key.to_owned(), theme::text().bg(theme::KEYCAP)),
-        Span::styled(format!(" {label}"), style),
+        Span::styled(format!("{gap}{label}"), style),
     ])
 }
 
@@ -411,25 +415,37 @@ impl PaneFooter {
         open_command: Option<StatusCommand>,
         controls: &[(StatusCommand, &str, &str)],
     ) -> bool {
-        let shortcuts = controls
+        // Allow one space between commands and one between each key and label.
+        let reserved = controls
             .iter()
-            .map(|&(command, key, label)| (command, compact_shortcut(key, label, theme::muted())))
-            .collect::<Vec<_>>();
-        let reserved = shortcuts
-            .iter()
-            .map(|(_, line)| 1 + line.width())
+            .map(|(_, key, label)| 2 + Line::raw(*key).width() + Line::raw(*label).width())
             .sum::<usize>();
         let mut primary = theme::keycap_action("Enter", label, theme::primary_action());
         if !self.fits_width(primary.width() + reserved) {
             primary = compact_shortcut("Enter", label, theme::primary_action());
         }
         if !self.fits_width(primary.width() + reserved) {
-            return false;
+            // Keep the full Enter key on tiny queues with room for only the menu and keys.
+            if open_command.is_some() && self.width < COMPACT_FOOTER_COLUMNS {
+                return false;
+            }
+            primary = compact_shortcut("↵", label, theme::primary_action());
         }
+        let gap = if self.fits_width(primary.width() + reserved) {
+            " "
+        } else if open_command.is_none()
+            && self.fits_width(primary.width() + reserved - controls.len())
+        {
+            // Framed Browse results can fit the keycaps directly beside their labels.
+            ""
+        } else {
+            return false;
+        };
 
         self.gap = 1;
         self.push(primary, open_command);
-        for (command, line) in shortcuts {
+        for &(command, key, label) in controls {
+            let line = shortcut_with_gap(key, label, theme::muted(), gap);
             self.push(line, Some(command));
         }
         true
@@ -658,7 +674,7 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     } else if saved {
         saved_controls(workspace, &mut footer, content);
     } else if workspace.on_reading_queue() {
-        queue_controls(workspace, &mut footer);
+        queue_controls(workspace, &mut footer, available);
     } else {
         if project_papers {
             project_paper_controls(workspace, &mut footer);
@@ -904,7 +920,7 @@ fn queued_saved_controls(footer: &mut PaneFooter, label: &str, show_remove: bool
     footer.push(actions_link, Some(actions.0));
 }
 
-fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter) {
+fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter, available: usize) {
     let dashboard = &workspace.dashboard;
     let queue = &dashboard.queue;
     let enter = StatusCommand::Key(KeyCode::Enter);
@@ -957,6 +973,19 @@ fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     }
 
     if footer.compact_paper_controls(&open_label, OPEN_PAPER, &controls) {
+        return;
+    }
+
+    // Keep recovery visible without dropping labels from the ordinary queue commands.
+    if available >= 2
+        && footer.width >= COMPACT_FOOTER_COLUMNS
+        && footer.compact_paper_controls(&open_label, OPEN_PAPER, &recovery)
+    {
+        footer.max_rows = 2;
+        footer.new_row();
+        for (command, key, label) in [finish, remove, actions] {
+            footer.shortcut(command, key, label);
+        }
         return;
     }
 
