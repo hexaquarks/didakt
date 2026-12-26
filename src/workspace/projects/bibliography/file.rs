@@ -76,12 +76,18 @@ pub(super) fn is_source(path: &Path, source: &Path) -> bool {
     matches!((directory(path), directory(source)), (Some(a), Some(b)) if a == b)
 }
 
+#[derive(Debug, PartialEq)]
+pub(super) enum SaveOutcome {
+    Replace(ExistingFile),
+    Saved(std::path::PathBuf),
+}
+
 pub(super) fn save(
     storage: &Storage,
     requested: &Path,
     contents: &str,
     confirmed: Option<&ExistingFile>,
-) -> io::Result<Option<ExistingFile>> {
+) -> io::Result<SaveOutcome> {
     if requested.file_name().is_none() || contents.trim().is_empty() {
         return Err(io::Error::other("Missing file name or content"));
     }
@@ -92,8 +98,10 @@ pub(super) fn save(
     if confirmed.is_some() && current.as_ref() != confirmed {
         return Err(io::Error::other("File changed during export"));
     }
-    if current.is_some() && confirmed.is_none() {
-        return Ok(current);
+    if confirmed.is_none()
+        && let Some(existing) = current
+    {
+        return Ok(SaveOutcome::Replace(existing));
     }
 
     // Stage beside the destination so the completed file can be renamed atomically.
@@ -114,7 +122,7 @@ pub(super) fn save(
         staged.persist(path)?;
     }
 
-    Ok(None)
+    Ok(SaveOutcome::Saved(destination))
 }
 
 #[cfg(test)]
@@ -126,7 +134,13 @@ mod tests {
         contents: &str,
         confirmed: Option<&ExistingFile>,
     ) -> io::Result<Option<ExistingFile>> {
-        super::save(&Storage::default(), path, contents, confirmed)
+        match super::save(&Storage::default(), path, contents, confirmed)? {
+            SaveOutcome::Replace(existing) => Ok(Some(existing)),
+            SaveOutcome::Saved(destination) => {
+                assert_eq!(destination, path.canonicalize()?);
+                Ok(None)
+            }
+        }
     }
 
     #[cfg(unix)]

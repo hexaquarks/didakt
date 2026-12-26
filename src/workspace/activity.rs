@@ -26,6 +26,7 @@ const MAX_LABEL_CHARS: usize = 240;
 pub(super) enum Action {
     Opened,
     Saved,
+    Exported,
     Removed,
     CreatedNote,
     EditedNote,
@@ -49,6 +50,7 @@ pub(super) enum Action {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) enum Target {
+    ExportFile,
     Paper(PaperId),
     Note(PaperId),
     Project(ProjectId),
@@ -69,17 +71,20 @@ pub(super) struct Event {
 
 impl Event {
     pub(super) fn new(action: Action, target: Target, label: &str) -> Self {
+        // An export path can exceed the title limit, with the filename at the end.
+        let printable = label.chars().filter(|c| !c.is_control());
+        let label = match action {
+            Action::Exported => printable.collect(),
+            _ => printable.take(MAX_LABEL_CHARS).collect(),
+        };
+
         Self {
             id: Uuid::new_v4(),
             at: OffsetDateTime::now_utc(),
             grouped_ids: Vec::new(),
             action,
             target,
-            label: label
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(MAX_LABEL_CHARS)
-                .collect(),
+            label,
         }
     }
 
@@ -222,7 +227,8 @@ impl Activity {
         self.events.get(self.selected).is_some_and(|event| {
             !matches!(
                 event.action,
-                Action::Removed
+                Action::Exported
+                    | Action::Removed
                     | Action::ArchivedProject
                     | Action::ClearedNote
                     | Action::ClearedNotebook
