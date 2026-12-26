@@ -214,7 +214,7 @@ fn contradictory_totals_are_rejected_before_caching() {
 }
 
 #[test]
-fn retry_uses_fresh_metadata_after_a_failed_pdf_check() {
+fn cached_metadata_rechecks_failed_and_removed_previews() {
     let root = tempfile::tempdir().unwrap();
     let shared = Shared::new(
         PdfCache::new(root.path().into()),
@@ -260,7 +260,7 @@ fn retry_uses_fresh_metadata_after_a_failed_pdf_check() {
         include_bytes!("../../../tests/fixtures/pixel-smoke.pdf"),
     )
     .unwrap();
-    shared.pdf_responses.borrow_mut().insert(url, file);
+    shared.pdf_responses.borrow_mut().insert(url.clone(), file);
 
     let retry = runtime
         .block_on(lookup(&shared, &mut pages, &request))
@@ -270,6 +270,36 @@ fn retry_uses_fresh_metadata_after_a_failed_pdf_check() {
     assert_eq!(retry.next, None);
     assert_eq!(retry.rows[0].availability, CitationAvailability::Readable);
     assert!(retry.rows[0].paper.id.has_pdf());
+
+    let id = &retry.rows[0].paper.id;
+    let preview = shared.cache.verified_preview(id).unwrap().unwrap();
+    std::fs::remove_file(preview.path()).unwrap();
+
+    let invalid = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+    shared.pdf_responses.borrow_mut().insert(url, invalid);
+    let key = page_url(&request).unwrap();
+    pages.get_mut(&key).unwrap().0 = Instant::now() - FRESH_FOR;
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("Retry-After", "120".parse().unwrap());
+    shared.quota.observe(
+        reqwest::StatusCode::TOO_MANY_REQUESTS,
+        &headers,
+        super::super::FILTER_COST,
+    );
+
+    let stale = runtime
+        .block_on(lookup(&shared, &mut pages, &request))
+        .unwrap();
+    assert!(stale.cached_age.unwrap() >= FRESH_FOR);
+    assert_eq!(stale.rows[0].availability, CitationAvailability::Unchecked);
+    assert_eq!(shared.pdf_responses.borrow().len(), 1);
+
+    pages.get_mut(&key).unwrap().0 = Instant::now();
+    let fresh = runtime
+        .block_on(lookup(&shared, &mut pages, &request))
+        .unwrap();
+    assert_eq!(fresh.rows[0].availability, CitationAvailability::Unchecked);
+    assert!(shared.pdf_responses.borrow().is_empty());
 }
 
 #[test]

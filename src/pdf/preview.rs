@@ -111,8 +111,10 @@ impl PdfCache {
         if path.try_exists()? {
             return Ok(Some(PreviewPdf::Cached(path)));
         }
-        if let Some(staged) = self.previews.files.lock().unwrap().get(paper) {
-            return Ok(Some(PreviewPdf::Staged(Arc::clone(staged))));
+
+        let staged = self.previews.files.lock().unwrap().get(paper).cloned();
+        if let Some(staged) = staged.filter(|path| path.is_file()) {
+            return Ok(Some(PreviewPdf::Staged(staged)));
         }
 
         Ok(self.inbox_pdf(paper)?.map(PreviewPdf::Cached))

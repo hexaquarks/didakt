@@ -651,8 +651,14 @@ mod tests {
             ..ArrivalBatch::default()
         };
         state.apply_arrivals(&check, Ok(batch), now);
+        assert_eq!(state.paper_count_on(now.date(), None), 1);
+        assert_eq!(
+            state.paper_count_on(now.date().next_day().unwrap(), None),
+            0
+        );
         assert_eq!(state.unseen_edition_count(), 1);
         let mut state = restart(&state);
+        assert_eq!(state.paper_count_on(now.date(), None), 0);
         assert_eq!(state.unseen_edition_count(), 0);
         state.include_without_pdf = true;
         assert_eq!(state.unseen_edition_count(), 1);

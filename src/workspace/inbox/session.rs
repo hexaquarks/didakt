@@ -201,6 +201,18 @@ impl Inbox {
         Ok(inbox)
     }
 
+    pub fn papers_today(&self) -> Option<usize> {
+        if self.awaiting_initial_state {
+            return None;
+        }
+
+        let today = OffsetDateTime::now_utc().date();
+        Some(
+            self.state
+                .paper_count_on(today, self.view.subjects.as_ref()),
+        )
+    }
+
     pub fn refresh(&mut self, force: bool) {
         if self.worker.is_none() {
             return;
@@ -1454,6 +1466,7 @@ mod tests {
         let mut inbox = Inbox::default();
         inbox.awaiting_initial_state = true;
         inbox.apply_reply(Reply::Loaded(Err(io::Error::other("read failed"))));
+        assert_eq!(inbox.papers_today(), None);
         assert!(inbox.status().retry);
 
         inbox.filter_providers(Sources::Arxiv, Sources::Arxiv);

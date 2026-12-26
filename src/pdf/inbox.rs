@@ -98,6 +98,49 @@ mod tests {
     }
 
     #[test]
+    fn staged_open_reports_a_broken_directory_instead_of_a_cache_miss() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let id = PaperId::openalex("W1", &blake3::hash(b"preview").to_string()).unwrap();
+        let directory = root.path().join("staging");
+        fs::create_dir(&directory).unwrap();
+        let staged = NamedTempFile::new_in(&directory).unwrap().into_temp_path();
+        cache.keep_preview(id.clone(), PreviewPdf::Staged(Arc::new(staged)));
+
+        fs::remove_dir_all(&directory).unwrap();
+        fs::write(&directory, b"not a directory").unwrap();
+
+        let error = cache.open_cached(&id, false).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotADirectory);
+    }
+
+    #[test]
+    fn removed_staging_file_does_not_shadow_the_inbox_on_first_open() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let pdf = include_bytes!("../../tests/fixtures/graphics-pages.pdf");
+        let digest = blake3::hash(pdf).to_string();
+
+        for (work, retained) in [("W1", true), ("W2", false)] {
+            let id = PaperId::openalex(work, &digest).unwrap();
+            let mut staged = NamedTempFile::new_in(root.path()).unwrap();
+            staged.write_all(pdf).unwrap();
+            let path = staged.path().to_owned();
+            cache.keep_preview(
+                id.clone(),
+                PreviewPdf::Staged(Arc::new(staged.into_temp_path())),
+            );
+            if retained {
+                cache.keep_inbox_pdf(&id).unwrap();
+            }
+            fs::remove_file(path).unwrap();
+
+            assert_eq!(cache.verified_preview(&id).unwrap().is_some(), retained);
+            assert_eq!(cache.open_cached(&id, false).unwrap().is_some(), retained);
+        }
+    }
+
+    #[test]
     fn staged_inbox_editions_survive_restart_and_eviction_preserves_reader_files() {
         let root = tempfile::tempdir().unwrap();
         let cache = PdfCache::new(root.path().to_owned());

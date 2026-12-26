@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -29,6 +29,8 @@ use super::{
         ACTIONS_KEY, EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, EXPORT_HINT, EXPORT_KEY,
         INSERT_SOURCE_HINT, NOTEBOOK_SOURCES_HINT, NOTEBOOK_SOURCES_KEY,
     },
+    library::Dashboard,
+    library_worker::Request,
     notebook_capture::{Capture, Target},
     notebook_sources::{Citations, SourceLink},
     notebook_store as store,
@@ -86,7 +88,16 @@ pub(super) struct Sources {
     pub(super) citations: Citations,
     state: RefCell<SourceRows>,
     context: WritingContext,
+    checks: Box<SourceChecks>,
     page_counts: HashMap<PaperId, usize>,
+}
+
+// Checks belong to one Sources view. Closing or replacing it drops the reply channel.
+#[derive(Default)]
+struct SourceChecks {
+    remaining: Option<std::vec::IntoIter<PaperId>>,
+    pending: Option<(PaperId, Receiver<bool>)>,
+    missing: HashSet<PaperId>,
 }
 
 // Rendering at split width changes the widget's viewport. Keep the original
@@ -519,6 +530,10 @@ impl Notebook {
         self.document.as_ref()?.sources.as_ref()
     }
 
+    pub(super) fn sources_mut(&mut self) -> Option<&mut Sources> {
+        self.document.as_mut()?.sources.as_mut()
+    }
+
     pub(super) fn paper_sources(&self, citations: Citations) -> Sources {
         Sources::new(citations, WritingContext::Paper, &self.page_counts)
     }
@@ -535,6 +550,11 @@ impl Notebook {
             && let Some(sources) = &mut doc.sources
         {
             sources.update_page_counts(&self.page_counts);
+            if pages.is_some() {
+                // Opening the preview can move a staged PDF while its cache check runs.
+                sources.checks.pending.take_if(|(pending, _)| pending == id);
+                sources.checks.missing.remove(id);
+            }
         }
     }
 
@@ -1241,6 +1261,7 @@ impl Document {
                 .min(citations.entries.len().saturating_sub(1))
         });
         sources.citations = citations;
+        sources.checks = Box::default();
         self.sources = Some(sources);
     }
 
@@ -1405,10 +1426,49 @@ impl Sources {
             citations,
             state: RefCell::default(),
             context,
+            checks: Box::default(),
             page_counts: HashMap::new(),
         };
         sources.update_page_counts(known_pages);
         sources
+    }
+
+    pub(super) fn poll_cache_checks(&mut self, dashboard: &Dashboard) -> bool {
+        let mut changed = false;
+        if let Some((id, reply)) = &self.checks.pending {
+            match reply.try_recv() {
+                Err(TryRecvError::Empty) => return false,
+                Ok(true) => {}
+                Ok(false) | Err(TryRecvError::Disconnected) => {
+                    changed = self.checks.missing.insert(id.clone());
+                }
+            }
+            self.checks.pending = None;
+        }
+
+        // Validate only unsaved editions, one at a time so library writes can interleave.
+        let remaining = self.checks.remaining.get_or_insert_with(|| {
+            self.citations
+                .ids()
+                .filter(|id| dashboard.saved().position(id).is_none())
+                .cloned()
+                .collect::<Vec<_>>()
+                .into_iter()
+        });
+
+        for id in remaining {
+            let (send, reply) = mpsc::channel();
+            if dashboard.send(Request::CheckSource(id.clone(), send)) {
+                self.checks.pending = Some((id, reply));
+                break;
+            }
+            changed |= self.checks.missing.insert(id);
+        }
+        changed
+    }
+
+    fn missing(&self, id: &PaperId) -> bool {
+        self.checks.missing.contains(id)
     }
 
     fn update_page_counts(&mut self, known_pages: &HashMap<PaperId, usize>) {
@@ -1526,8 +1586,7 @@ impl Sources {
         }
 
         // A successful PDF load resolves the link, but cannot supply export metadata.
-        let broken =
-            self.broken_count(|id| self.page_counts.contains_key(id) || title(id).is_some());
+        let broken = self.broken_count(|id| !self.missing(id) || title(id).is_some());
         let count = self.citations.entries.len();
         let editions = self.citations.editions;
         let links = if count == 1 { "link" } else { "links" };
@@ -1612,33 +1671,31 @@ impl Sources {
         for (row, index) in window.enumerate() {
             let source = &self.citations.entries[index];
             let id = source.paper_id();
-            let location = match source.page() {
-                Some(page) if self.unavailable(source) => {
-                    let warning = format!("Page {page} unavailable");
-                    let width = Line::raw(format!("{id}  {warning}")).width();
-                    if width + 2 <= usize::from(list_body.width) {
-                        warning
-                    } else {
-                        format!("p. {page}!")
-                    }
-                }
-                Some(page) => format!("p. {page}"),
-                None => "Paper only".into(),
-            };
             let row = Rect::new(list_body.x, list_body.y + row as u16, list_body.width, 1);
-            let name = if row.width > COMPACT_REFERENCE_COLUMNS {
-                title(id).or_else(|| {
-                    (!self.page_counts.contains_key(id)).then(|| "Missing paper".to_owned())
-                })
-            } else {
-                None
+            let location = source.page().map(|page| {
+                if !self.unavailable(source) {
+                    return format!("p. {page}");
+                }
+
+                let warning = format!("Page {page} unavailable");
+                if warning.len() + 2 <= usize::from(row.width) {
+                    warning
+                } else {
+                    format!("p. {page}!")
+                }
+            });
+
+            let name = title(id);
+            let label = match name.as_deref().map(str::trim) {
+                None if self.missing(id) => "Missing paper",
+                None | Some("") => "Untitled paper",
+                Some(title) => title,
             };
-            let selected = index == selection;
             let line = notebook_source_line(
-                &format!("{id}  {location}"),
-                name.as_deref(),
+                location.as_deref(),
+                label,
                 row.width,
-                selected,
+                index == selection,
                 focused,
             );
             frame.render_widget(line, row);
@@ -1690,8 +1747,8 @@ impl Sources {
 }
 
 fn notebook_source_line(
-    reference: &str,
-    name: Option<&str>,
+    location: Option<&str>,
+    title: &str,
     width: u16,
     selected: bool,
     focused: bool,
@@ -1703,19 +1760,25 @@ fn notebook_source_line(
     }
 
     let marker = if selected { theme::LIST_POINTER } else { " " };
-    let available = usize::from(width.saturating_sub(2));
-    let reference = truncate(reference, available);
-    let remaining = available.saturating_sub(Line::raw(&reference).width() + 2);
-    let mut spans = vec![
+    let mut line = Line::from(vec![
         Span::styled(marker, theme::focus_rail(row_focused)),
         Span::raw(" "),
-        Span::styled(reference, Style::new().fg(theme::REFERENCE_TEXT)),
-    ];
-    if let Some(name) = name.filter(|_| remaining > 0) {
-        spans.push(Span::raw(format!("  {}", truncate(name, remaining))));
+    ])
+    .style(style);
+
+    let width = usize::from(width);
+    if let Some(location) = location {
+        let reference = truncate(location, width.saturating_sub(line.width()));
+        line.push_span(Span::styled(
+            reference,
+            Style::new().fg(theme::REFERENCE_TEXT),
+        ));
+        line.push_span("  ");
     }
 
-    Line::from(spans).style(style)
+    let remaining = width.saturating_sub(line.width());
+    line.push_span(truncate(title, remaining));
+    line
 }
 
 // Tighten the gaps before taking a row away from the notebook text.
@@ -1817,6 +1880,61 @@ mod tests {
         assert_eq!(editor.source(), "a\nalpha beta gamma xdelta\nc");
     }
 
+    fn open_notebook(library: &TempDir) -> (Notebook, ProjectId) {
+        let project = Projects::default()
+            .apply(ProjectCommand::Create {
+                name: "Notebook fixture".into(),
+                papers: Vec::new(),
+            })
+            .unwrap();
+
+        let mut notebook = Notebook::in_profile(library.path().to_path_buf());
+        assert!(notebook.open(Target {
+            id: project,
+            name: "Notebook fixture".into(),
+        }));
+        finish_job(&mut notebook);
+        (notebook, project)
+    }
+
+    #[test]
+    fn successful_preview_supersedes_an_older_cache_miss_for_that_edition_only() {
+        let library = TempDir::new().unwrap();
+        let (mut notebook, _) = open_notebook(&library);
+        notebook.keyboard(KeyCode::Char('e').into());
+        assert!(
+            notebook.paste(
+                "[first](didakt://arxiv/2501.01234/v1) [next](didakt://arxiv/2501.01234/v2)"
+            )
+        );
+        notebook
+            .document
+            .as_mut()
+            .unwrap()
+            .open_sources(&HashMap::new());
+
+        let sources = notebook.sources_mut().unwrap();
+        let first = sources.citations.entries[0].paper_id().clone();
+        let next = sources.citations.entries[1].paper_id().clone();
+        sources.checks.remaining = Some(Vec::new().into_iter());
+
+        for id in [&next, &first] {
+            let (send, reply) = mpsc::channel();
+            notebook.sources_mut().unwrap().checks.pending = Some((id.clone(), reply));
+            send.send(false).unwrap();
+
+            notebook.record_page_count(&first, Some(3));
+            notebook
+                .sources_mut()
+                .unwrap()
+                .poll_cache_checks(&Dashboard::default());
+        }
+
+        let sources = notebook.sources().unwrap();
+        assert!(!sources.missing(&first));
+        assert!(sources.missing(&next));
+    }
+
     #[test]
     fn typing_and_escape_during_autosave_commit_the_newest_draft() {
         check_back_during_autosave(false, " New text during autosave.");
@@ -1830,19 +1948,9 @@ mod tests {
 
     fn check_back_during_autosave(from_list: bool, extra: &str) {
         let library = TempDir::new().unwrap();
-        let project = Projects::default()
-            .apply(ProjectCommand::Create {
-                name: "Notebook fixture".into(),
-                papers: Vec::new(),
-            })
-            .unwrap();
+        let (mut notebook, project) = open_notebook(&library);
         let path = store::path(library.path(), project);
-        let mut notebook = Notebook::in_profile(library.path().to_path_buf());
-        assert!(notebook.open(Target {
-            id: project,
-            name: "Notebook fixture".into()
-        }));
-        finish_job(&mut notebook);
+
         if from_list {
             notebook.edit_from_list();
         } else {

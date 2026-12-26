@@ -14,7 +14,7 @@ use crate::projects::{ProjectCommand, Projects};
 
 use super::library::browser::Bookmark;
 use super::projects::ProjectWrite;
-use super::queue_worker::{QueueJob, QueuePdfChecks, QueueReply};
+use super::queue_worker::{QueueJob, QueuePdfChecks, QueuePdfStatus, QueueReply};
 use super::research::{RemovalConsent, ResearchStore};
 use super::workspace_state::{self, PaneSizes, WorkspaceSave};
 
@@ -29,6 +29,7 @@ pub(super) struct LibraryWorker {
 pub(super) enum Request {
     RecordActivity(super::activity::Recorder),
     SaveMetadataAt(Paper, ReadingPosition),
+    RetryPosition(SavedPaper, ReadingPosition),
     Load,
     NoteSummaries,
     Notes(Sender<super::all_notes::Catalog>),
@@ -42,6 +43,7 @@ pub(super) enum Request {
     EnsureSavedAt(Paper, ReadingPosition),
     Remove(PaperId, RemovalConsent),
     CheckCachedPdf(PaperId, PathBuf),
+    CheckSource(PaperId, Sender<bool>),
     RecordPage {
         id: PaperId,
         page: usize,
@@ -70,7 +72,7 @@ pub(super) enum Reply {
     RemovalFailed(PaperId, io::Error, io::Result<SavedPapers>),
     Missing(PaperId),
     ProgressUpdated(PaperId, io::Result<Option<ReadingProgress>>),
-    PositionUpdated(PaperId, io::Result<()>),
+    PositionUpdated(PaperId, io::Result<ReadingPosition>),
     PositionAdvanced(PaperId, SavedPaper),
     ChatLoaded(PaperId, io::Result<Vec<CompletedTurn>>),
     ChatCheckpointed(PaperId, io::Result<usize>),
@@ -170,6 +172,19 @@ fn run(
                 research.activity = recorder;
                 continue;
             }
+            Request::RetryPosition(expected, position) => {
+                let id = expected.paper.id.clone();
+                let result = match library.advance_position_from(&expected, position) {
+                    Ok(Some(record)) => Ok(SaveOutcome {
+                        record,
+                        created: false,
+                    }),
+                    Ok(None) => library.ensure_saved_at(expected.paper, position),
+                    Err(error) => Err(error),
+                };
+                research.record_save(&result);
+                Reply::Saved(id, result)
+            }
             Request::SaveMetadataAt(paper, initial) => {
                 let id = paper.id.clone();
                 let result = library.ensure_saved_at(paper, initial);
@@ -221,6 +236,17 @@ fn run(
             Request::Queue(job) => {
                 queue_reply(job, &library, &research, &cache, &mut queue_pdf_checks)
             }
+            Request::CheckSource(id, result) => {
+                let readable = cache
+                    .local_preview_pdf(&id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|pdf| {
+                        queue_pdf_checks.status(&id, pdf.path()) == QueuePdfStatus::Ready
+                    });
+                let _ = result.send(readable);
+                continue;
+            }
             Request::CheckCachedPdf(id, path) => Reply::CachedPdfChecked(id, path.is_file()),
             Request::RecordPage {
                 id,
@@ -233,7 +259,7 @@ fn run(
             Request::UpdatePosition(id, position) => {
                 match library.update_position_if_saved(&id, position) {
                     Ok(false) => Reply::Missing(id),
-                    result => Reply::PositionUpdated(id, result.map(|_| ())),
+                    result => Reply::PositionUpdated(id, result.map(|_| position)),
                 }
             }
             Request::AdvancePosition(expected, position) => {

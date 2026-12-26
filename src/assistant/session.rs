@@ -289,7 +289,17 @@ impl Assistant {
     pub(crate) fn paste_into_draft(&mut self, text: &str) {
         self.clear_chat_selection();
         self.clear_citation_focus();
-        self.edit(|conversation| conversation.insert_paste(text));
+
+        // A submitted question still owns the draft until the request succeeds.
+        if let Some(id) = &self.active_paper
+            && let Some(pending) = self.pending.get_mut(id)
+            && pending.kind == RequestKind::Question
+        {
+            pending.pastes.push(text.to_owned());
+            return;
+        }
+
+        self.edit_draft(|conversation| conversation.insert_paste(text));
     }
 
     pub(crate) fn provider_dialog_open(&self) -> bool {
@@ -697,6 +707,7 @@ impl Assistant {
                     ReplyUpdate::Failed { paper_id, error }
                 }
             };
+            pending.restore_pastes(conversation);
             self.reply_updates.push(update);
             false
         });
@@ -726,12 +737,13 @@ impl Assistant {
     }
 
     pub(crate) fn cancel_tab(&mut self, id: &PaperId) {
-        if let Some(pending) = self.pending.remove(id) {
+        if let Some(mut pending) = self.pending.remove(id) {
             let conversation = self
                 .conversations
                 .get_mut(&pending.paper_id)
                 .expect("request has a conversation");
             conversation.transcript.get_mut().discard_preview_activity();
+            pending.restore_pastes(conversation);
             conversation.notice = Some(Notice::Cancelled);
             self.reply_updates.push(ReplyUpdate::Cancelled {
                 paper_id: pending.paper_id.clone(),
@@ -743,6 +755,10 @@ impl Assistant {
         if self.is_pending() {
             return;
         }
+        self.edit_draft(edit);
+    }
+
+    fn edit_draft(&mut self, edit: impl FnOnce(&mut Conversation)) {
         if let Some(conversation) = self.conversation_mut() {
             if matches!(conversation.notice, Some(Notice::TextReady)) {
                 conversation.notice = None;
@@ -939,6 +955,7 @@ impl Assistant {
         self.pending.insert(
             paper_id.clone(),
             PendingReply {
+                pastes: Vec::new(),
                 show_usage: true,
                 paper_id: paper_id.clone(),
                 provider,
@@ -1123,6 +1140,7 @@ enum RequestKind {
 }
 
 pub(super) struct PendingReply {
+    pastes: Vec<String>,
     show_usage: bool,
     paper_id: PaperId,
     pub(super) provider: Provider,
@@ -1130,6 +1148,16 @@ pub(super) struct PendingReply {
     question: String,
     pub(super) supplied_page_count: usize,
     pub(super) reply: AnswerJob,
+}
+
+impl PendingReply {
+    fn restore_pastes(&mut self, conversation: &mut Conversation) {
+        for paste in self.pastes.drain(..) {
+            conversation.preferred_column = None;
+            conversation.draft_scroll.get_mut().reveal_selection();
+            conversation.insert_paste(&paste);
+        }
+    }
 }
 
 type RenderedAnswer = (String, Vec<usize>);

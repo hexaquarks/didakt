@@ -1,7 +1,7 @@
-use std::{collections::HashSet, time::Instant};
+use std::{cmp::Reverse, collections::HashSet, time::Instant};
 
 use super::{Discovery, FeedResults, ListPosition, ListScroll, Paper, Query, Request, Results};
-use crate::discovery::MAX_RESULTS;
+use crate::discovery::{Feed, MAX_RESULTS};
 
 // Bound speculative downloads even on a very tall display.
 const MAX_INITIAL_PAPERS: usize = 8;
@@ -25,7 +25,7 @@ pub(super) struct Paging {
     batches: usize,
     added_in_batch: bool,
     // Raw provider positions travel with cached and interrupted batches.
-    verified_ranks: Vec<usize>,
+    verified_order: Vec<(Reverse<Option<usize>>, usize)>,
     navigation_end: usize,
     pub(super) failure: Option<String>,
 }
@@ -145,11 +145,27 @@ impl Discovery {
 
         // Show fast copies immediately. If a higher result arrives later,
         // keep the selected work and any scrolled viewport anchored to it.
+        let most_cited = self
+            .active_query
+            .as_ref()
+            .is_some_and(|query| query.feed == Feed::MostCited);
+        let count = if most_cited {
+            paper
+                .publication
+                .as_ref()
+                .and_then(|info| info.cited_by_count)
+        } else {
+            None
+        };
+
+        // Known counts descend (including zero before unknown). Provider rank breaks ties.
+        let order = (Reverse(count), rank);
         let at = self
             .paging
-            .verified_ranks
-            .partition_point(|&old| old <= rank);
-        self.paging.verified_ranks.insert(at, rank);
+            .verified_order
+            .partition_point(|&old| old <= order);
+        self.paging.verified_order.insert(at, order);
+
         if at < papers.len() && at <= self.result_cursor {
             self.result_cursor += 1;
         }
@@ -509,7 +525,10 @@ mod tests {
         assert!(browse.finish(readable(0, paper.clone())));
         assert_eq!(browse.selected_paper(), Some(&first));
         assert_eq!(browse.result_cursor, 1);
-        assert_eq!(browse.paging.verified_ranks, [0, MAX_RESULTS - 1]);
+        assert_eq!(
+            browse.paging.verified_order,
+            [(Reverse(None), 0), (Reverse(None), MAX_RESULTS - 1)]
+        );
         assert_eq!(browse.paging.confirmed, 2);
         assert!(browse.finish(Completion {
             generation: request.generation,
@@ -716,5 +735,130 @@ mod tests {
         });
         assert!(!browse.has_more());
         assert_eq!(browse.selected_paper(), Some(&paper));
+    }
+}
+
+#[cfg(test)]
+mod most_cited_tests {
+    use super::super::{Action, Discovery, Fetch, Pane, Results};
+    use crate::arxiv::parse_feed;
+    use crate::discovery::{Completion, Feed, FeedResults, PublicationWindow, Query, Route};
+    use crate::paper::{Paper, PaperId, Publication};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn edition(route: Route, number: usize, bytes: &[u8]) -> PaperId {
+        let digest = blake3::hash(bytes).to_hex();
+        match route {
+            Route::OpenAlex(_) => PaperId::openalex(&format!("W{number}"), &digest).unwrap(),
+            Route::EuropePmc(_) => {
+                PaperId::europe_pmc(&format!("PMC{number}"), std::num::NonZeroU32::MIN, &digest)
+                    .unwrap()
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn row(route: Route, number: usize, count: Option<usize>) -> Paper {
+        let mut paper = parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml"))
+            .unwrap()
+            .remove(0);
+        paper.id = edition(route, number, b"first");
+        paper.publication = Some(Box::new(Publication {
+            cited_by_count: count,
+            ..Publication::default()
+        }));
+        paper.published_at = None;
+        paper
+    }
+
+    fn reply(browse: &mut Discovery, generation: u64, rank: usize, paper: Paper) {
+        let result = FeedResults::Readable {
+            rank,
+            paper: Box::new(paper),
+        };
+        browse.finish(Completion {
+            generation,
+            result: Ok(result),
+        });
+    }
+
+    fn check_pages(route: Route, split: bool) {
+        let query = Query::for_feed(
+            route,
+            "",
+            Feed::MostCited,
+            PublicationWindow::Any,
+            time::Date::from_ordinal_date(2026, 1).unwrap(),
+        )
+        .unwrap();
+        let mut browse = Discovery::default();
+        browse.feed = Feed::MostCited;
+        browse.pane = Pane::Papers;
+        browse.active_query = Some(query.clone());
+        browse.request(Some((Fetch::Initial, query)));
+
+        let first = browse.take_update().unwrap().generation;
+        let selected = row(route, 102, Some(2));
+        reply(&mut browse, first, 0, row(route, 101, Some(10)));
+        reply(&mut browse, first, 1, selected.clone());
+
+        let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        if split {
+            assert!(browse.finish(Completion {
+                generation: first,
+                result: Ok(FeedResults::Verified { next: Some(25) }),
+            }));
+        }
+        assert!(browse.handle_key(press(KeyCode::Down)).is_none());
+        assert_eq!(browse.selected_paper(), Some(&selected));
+
+        let (generation, start) = if split {
+            let next = browse.take_update().unwrap();
+            let query = next.query.unwrap();
+            assert_eq!(query.route(), route);
+            assert_eq!(query.feed, Feed::MostCited);
+            assert_eq!(query.start, 25);
+            (next.generation, query.start)
+        } else {
+            (first, 2)
+        };
+
+        reply(&mut browse, generation, start, row(route, 103, Some(30)));
+        reply(&mut browse, generation, start + 1, row(route, 104, None));
+        reply(&mut browse, generation, start + 2, row(route, 105, Some(0)));
+
+        let mut duplicate = selected.clone();
+        duplicate.publication.as_mut().unwrap().cited_by_count = Some(40);
+        reply(&mut browse, generation, start + 3, duplicate.clone());
+
+        duplicate.id = edition(route, 102, b"other edition");
+        reply(&mut browse, generation, start + 4, duplicate);
+        assert!(browse.finish(Completion {
+            generation,
+            result: Ok(FeedResults::Verified { next: None }),
+        }));
+
+        let Results::Loaded { papers, .. } = &browse.results else {
+            panic!("expected loaded results");
+        };
+        let counts: Vec<_> = papers
+            .iter()
+            .map(|paper| paper.publication.as_ref().unwrap().cited_by_count)
+            .collect();
+        assert_eq!(counts, [Some(30), Some(10), Some(2), Some(0), None]);
+        assert_eq!(browse.selected_paper(), Some(&selected));
+
+        let Some(Action::OpenPaper(opened)) = browse.handle_key(press(KeyCode::Enter)) else {
+            panic!("expected Enter to open the selected edition");
+        };
+        assert_eq!(opened.id, selected.id);
+    }
+
+    #[test]
+    fn most_cited_orders_loaded_editions_without_moving_selection() {
+        for route in [Route::OpenAlex(None), Route::EuropePmc(None)] {
+            check_pages(route, false);
+            check_pages(route, true);
+        }
     }
 }

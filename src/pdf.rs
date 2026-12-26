@@ -516,7 +516,11 @@ fn open_staged_preview(
     path: PathBuf,
     preview: PreviewPdf,
 ) -> io::Result<Option<PdfDocument>> {
-    let file = fs::File::open(preview.path())?;
+    let file = match fs::File::open(preview.path()) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
 
     // An exclusive arXiv preview has no inbox link and can be promoted directly.

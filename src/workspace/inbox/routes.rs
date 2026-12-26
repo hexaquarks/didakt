@@ -106,7 +106,8 @@ impl Workspace {
     }
 
     pub(in crate::workspace) fn inbox_overlay_open(&self) -> bool {
-        self.all_notes.subject_picker.is_some()
+        self.dashboard.subject_picker.is_some()
+            || self.all_notes.subject_picker.is_some()
             || self.inbox.view.picker.is_some()
             || self.inbox.view.preview_dialog.is_some()
     }
@@ -116,6 +117,7 @@ impl Workspace {
             .all_notes
             .subject_picker
             .as_deref()
+            .or(self.dashboard.subject_picker.as_deref())
             .or(self.inbox.view.picker.as_ref());
 
         if let Some(picker) = picker {
@@ -162,7 +164,12 @@ impl Workspace {
 
         let notes_picker = self.all_notes.subject_picker.as_deref_mut();
         let notes_open = notes_picker.is_some();
-        let Some(picker) = notes_picker.or(self.inbox.view.picker.as_mut()) else {
+        let saved_picker = self.dashboard.subject_picker.as_deref_mut();
+        let saved_open = saved_picker.is_some();
+        let Some(picker) = notes_picker
+            .or(saved_picker)
+            .or(self.inbox.view.picker.as_mut())
+        else {
             return false;
         };
 
@@ -172,6 +179,9 @@ impl Workspace {
             picker::Result::Apply(subjects) if notes_open => {
                 self.all_notes.apply_subjects(subjects);
             }
+            picker::Result::Apply(subjects) if saved_open => {
+                self.dashboard.apply_subjects(subjects.unwrap_or_default());
+            }
             picker::Result::Apply(subjects) => {
                 self.inbox.apply_filter(subjects);
             }
@@ -180,6 +190,7 @@ impl Workspace {
             }
         }
 
+        self.dashboard.subject_picker = None;
         self.all_notes.subject_picker = None;
         self.inbox.view.picker = None;
         true

@@ -103,11 +103,18 @@ impl SavedPapers {
         matches.next().is_none().then_some(copy)
     }
 
+    pub(crate) fn record(&self, id: &PaperId) -> Option<&SavedPaper> {
+        self.entries.iter().find(|entry| entry.paper.id == *id)
+    }
+
     pub fn position(&self, id: &PaperId) -> Option<ReadingPosition> {
-        self.entries
-            .iter()
-            .find(|entry| entry.paper.id == *id)
-            .map(|entry| entry.position)
+        self.record(id).map(|entry| entry.position)
+    }
+
+    pub(crate) fn confirm_position(&mut self, id: &PaperId, position: ReadingPosition) {
+        if let Some(record) = self.entries.iter_mut().find(|entry| entry.paper.id == *id) {
+            record.position = position;
+        }
     }
 
     pub(crate) fn progress_mut(&mut self, id: &PaperId) -> Option<&mut ReadingProgress> {
@@ -369,7 +376,7 @@ impl Library {
             .map(|record| record.is_some())
     }
 
-    /// Advance a just-created record only if it still matches, and return the current record.
+    /// Advance a saved record only if it still matches, and return the current record.
     pub(crate) fn advance_position_from(
         &self,
         expected: &SavedPaper,
@@ -392,7 +399,9 @@ impl Library {
 
         // Progress writes are independent of the initial save and its pending resume update.
         if let Some(expected) = expected
-            && (expected.paper != record.paper || expected.position != record.position)
+            && (expected.save_id != record.save_id
+                || expected.paper != record.paper
+                || expected.position != record.position)
         {
             return Ok(Some(record));
         }

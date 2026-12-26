@@ -56,7 +56,7 @@ pub(super) struct QueuePdfChecks {
 }
 
 impl QueuePdfChecks {
-    fn status(&mut self, id: &PaperId, path: &Path) -> QueuePdfStatus {
+    pub(super) fn status(&mut self, id: &PaperId, path: &Path) -> QueuePdfStatus {
         let revision = match CachedPdfRevision::read(path) {
             Ok(revision) => revision,
             Err(error) => {

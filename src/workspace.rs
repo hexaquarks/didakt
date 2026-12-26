@@ -577,6 +577,7 @@ impl Workspace {
         self.finish_requested_note();
 
         let citation_changed = self.poll_citation();
+        let sources_changed = self.poll_sources();
         let sections_changed = self
             .reader
             .as_mut()
@@ -619,6 +620,7 @@ impl Workspace {
             || thumbnails_changed
             || cite_changed
             || page_check == Some(true)
+            || sources_changed
             || citation_changed
             || sections_changed
             || index_changed
