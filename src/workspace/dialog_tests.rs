@@ -77,19 +77,19 @@ fn check_frames(title: &str, key: Option<&str>, draw: impl Fn(&mut Frame)) {
             !rows[top + 2].trim_matches([' ', '│', '▐', '▕']).is_empty(),
             "{screen}"
         );
+        let rule = rows
+            .iter()
+            .rposition(|row| row.contains("────") && !row.contains('┘') && !row.contains('┐'))
+            .unwrap_or_else(|| panic!("missing rule\n{screen}"));
         let Some(key) = key else {
             assert!(
                 !screen.contains(" Enter ") && !screen.contains(" Esc "),
                 "{screen}"
             );
-            assert!(screen.contains("Saving"), "{screen}");
+            assert!(rows[rule + 1].contains("Saving"), "{screen}");
             continue;
         };
 
-        let rule = rows
-            .iter()
-            .rposition(|row| row.contains("────") && !row.contains('┘') && !row.contains('┐'))
-            .unwrap_or_else(|| panic!("missing rule\n{screen}"));
         assert!(rows[rule + 1].contains(key), "missing {key}\n{screen}");
     }
 }

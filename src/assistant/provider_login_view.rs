@@ -60,7 +60,8 @@ impl ProviderDialog {
             0
         };
 
-        let content_rows = if matches!(self.step, Step::ChooseMethod | Step::Message) {
+        let content_rows = if matches!(self.step, Step::ChooseMethod | Step::Message | Step::Saving)
+        {
             rows.max(1)
         } else {
             rows.max(MESSAGE_ROWS)
@@ -88,12 +89,18 @@ impl ProviderDialog {
             inner.height -= 1;
         }
 
-        if self.step == Step::Saving {
-            return inner;
-        }
-
         let [body, rule, keys] = theme::shortcut_rows(inner, u16::from(spare > 0), required);
         theme::draw_footer_rule(frame, rule);
+        if self.step == Step::Saving {
+            if keys.is_empty() {
+                draw_text(frame, body, "Saving…", theme::muted());
+                return Rect::default();
+            }
+
+            draw_text(frame, keys, "Saving…", theme::muted());
+            return body;
+        }
+
         let actions: &[(&str, &str)] = match self.step {
             _ if !self.can_activate(body) => &[("Esc", "Cancel")],
             Step::Message => {
@@ -204,7 +211,14 @@ impl ProviderDialog {
             Step::LoadingModels => {
                 draw_text(frame, body, "Loading available models…", theme::muted())
             }
-            Step::Saving => draw_text(frame, body, "Saving provider preferences…", theme::muted()),
+            Step::Saving => {
+                let subject = match self.command {
+                    Command::Login => "Sign-in preferences",
+                    Command::Logout => "Sign out",
+                    Command::Model => "Model selection",
+                };
+                draw_text(frame, body, subject, theme::title(false));
+            }
             Step::EnterKey => self.draw_key(frame, body),
             _ => self.draw_choices(frame, body, model),
         }
@@ -245,10 +259,16 @@ impl ProviderDialog {
             required = required.saturating_add(self.centered_account_rows(width));
         }
         if available >= required.saturating_add(2) && width > 3 {
-            let rows = required.saturating_add(self.models.len().saturating_sub(1) as u16);
+            let rows = if self.saving_model() {
+                required
+            } else {
+                required.saturating_add(self.models.len().saturating_sub(1) as u16)
+            };
             let height = available.min(rows.saturating_add(5));
             let area = Rect::new(chat.x, bottom - height, chat.width, height);
-            let heading = if wrap_account {
+            let heading = if self.saving_model() {
+                "Provider settings"
+            } else if wrap_account {
                 "Choose a model"
             } else {
                 &title
