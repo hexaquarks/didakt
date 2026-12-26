@@ -294,14 +294,20 @@ impl Browser {
     }
 
     fn refresh_scoped(&mut self, saved: &SavedPapers, project: Option<(&[PaperId], ProjectSort)>) {
+        // Consume each project ID once, in saved order, even for duplicate entries.
+        let mut remaining = project.map(|(members, _)| members.iter().collect::<HashSet<_>>());
         let mut seen = HashSet::new();
         let mut subjects = BTreeSet::new();
         self.rows.clear();
 
         for (index, entry) in saved.entries().iter().enumerate() {
             let paper = &entry.paper;
-            let in_scope = project.is_none_or(|(members, _)| members.contains(&paper.id));
-            if in_scope && seen.insert(&paper.id) {
+            let include = match &mut remaining {
+                Some(members) => members.remove(&paper.id),
+                None => seen.insert(&paper.id),
+            };
+
+            if include {
                 subjects.extend(categories(paper));
                 self.rows.push(SearchRow::new(index, paper));
             }
