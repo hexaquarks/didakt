@@ -51,7 +51,7 @@ fn unique_prefix_hands_tab_to_filename_while_arrow_selection_keeps_browsing() {
 
     for (width, height) in [(112, 30), (42, 12)] {
         let screen = render(&dialog, width, height);
-        for label in ["Folder", "April/", "May/", "Filename", "test.bib"] {
+        for label in ["Folder", "April/", "Filename", "test.bib"] {
             assert!(screen.contains(label), "{screen}");
         }
     }
@@ -93,7 +93,7 @@ fn click_browses_directories_and_escape_dismisses_choices_before_backtracking() 
     assert!(screen.contains("Zeta/") && !screen.contains(".Secret"));
     let menu = dialog.targets.get().menu;
     assert_eq!(menu.height, 4);
-    click(&mut dialog, menu.rows().last().unwrap());
+    click(&mut dialog, menu.rows().next_back().unwrap());
     assert!(render(&dialog, 54, 16).contains("Sub/"));
 
     press(&mut dialog, KeyCode::Esc);
@@ -132,4 +132,91 @@ fn buttons_and_invalid_filename_do_not_redirect_a_save() {
     press(&mut dialog, KeyCode::Left);
     press(&mut dialog, KeyCode::Enter);
     assert!(matches!(dialog.step, Step::Format));
+}
+
+#[test]
+fn refocusing_either_field_clears_the_old_selection() {
+    let mut dialog = form();
+    let select = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    dialog.key(select);
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::Up);
+    press(&mut dialog, KeyCode::Char('x'));
+    assert_eq!(value(&dialog.form.filename), "test.bibx");
+
+    press(&mut dialog, KeyCode::BackTab);
+    let original = value(&dialog.form.folder).to_owned();
+    dialog.key(select);
+    press(&mut dialog, KeyCode::Tab);
+    press(&mut dialog, KeyCode::BackTab);
+    press(&mut dialog, KeyCode::Char('x'));
+    assert_eq!(value(&dialog.form.folder), format!("{original}x"));
+}
+
+#[test]
+fn compact_replacement_resets_horizontal_scroll_and_shows_the_active_bindings() {
+    let mut dialog = form();
+    let long = "long-folder".repeat(8);
+    replace_text(&mut dialog, &long);
+    render(&dialog, 42, 12);
+    replace_text(&mut dialog, "ok.md");
+    assert!(
+        render(&dialog, 42, 12)
+            .lines()
+            .nth(4)
+            .unwrap()
+            .contains("ok.md")
+    );
+
+    press(&mut dialog, KeyCode::BackTab);
+    replace_text(&mut dialog, &long);
+    render(&dialog, 42, 12);
+    replace_text(&mut dialog, "Reports/");
+    assert!(
+        render(&dialog, 42, 12)
+            .lines()
+            .nth(2)
+            .unwrap()
+            .contains("Reports/")
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    for folder in ["Reports", "Other"] {
+        let base = root.path().join(folder);
+        fs::create_dir_all(base.join("child")).unwrap();
+        replace_text(&mut dialog, &format!("{}/", base.display()));
+        press(&mut dialog, KeyCode::Down);
+        let screen = render(&dialog, 42, 12);
+        assert!(
+            screen.contains("Choose") && screen.contains("Hide"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Enter  Save") && !screen.contains("Esc  Cancel"));
+        let preview: String = screen
+            .lines()
+            .skip(6)
+            .take(3)
+            .flat_map(|line| line.trim_matches(['"', '│', ' ']).chars())
+            .collect();
+        assert!(preview.contains(&format!("{folder}/ok.md")), "{screen}");
+    }
+}
+
+#[test]
+fn hidden_form_does_not_accept_save_until_resize() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("small.bib");
+    let mut dialog = form();
+    replace_text(&mut dialog, path.to_str().unwrap());
+
+    for (width, height) in [(20, 8), (4, 16), (6, 16), (1, 1)] {
+        render(&dialog, width, height);
+        assert!(dialog.targets.get().submit.is_empty());
+        press(&mut dialog, KeyCode::Enter);
+        assert!(!path.exists());
+    }
+
+    render(&dialog, 40, 16);
+    press(&mut dialog, KeyCode::Enter);
+    assert!(path.exists());
 }

@@ -120,6 +120,21 @@ impl Completion {
         };
     }
 
+    pub(super) fn selected(&self) -> bool {
+        self.selected.is_some()
+    }
+
+    pub(super) fn binding(&self) -> (&'static str, &'static str) {
+        if self.selected() {
+            return ("Enter", "Choose");
+        }
+        match self.tab {
+            Tab::NextField => ("Tab", "Next field"),
+            Tab::Complete => ("Tab", "Complete"),
+            Tab::Browse => ("Tab", "Browse"),
+        }
+    }
+
     pub(super) fn clear_selection(&mut self) {
         self.selected = None;
     }

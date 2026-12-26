@@ -338,13 +338,6 @@ impl ExportDialog {
             return;
         };
         let destination = path.display().to_string();
-        if matches!(self.step, Step::Path) && area.height == 1 {
-            let label =
-                crate::workspace::text::project_label(&destination, usize::from(area.width));
-            frame.render_widget(label, area);
-            return;
-        }
-
         let mut paragraph = Paragraph::new(destination).wrap(Wrap { trim: false });
         if paragraph.line_count(area.width) > usize::from(area.height) && area.width > 1 {
             // Keep the filename visible even when the parent directories fill the dialog.
@@ -515,7 +508,11 @@ impl ExportDialog {
 
         let mut x = footer.x;
         let mut button = |key: &str, label: &str| {
-            let line = theme::shortcuts(&[(key, label)]);
+            let line = if key.is_empty() {
+                Line::from(theme::keycap(&format!("  {label}  ")))
+            } else {
+                theme::shortcuts(&[(key, label)])
+            };
             let width = footer.right().saturating_sub(x).min(line.width() as u16);
             let area = Rect::new(x, footer.y, width, footer.height);
             frame.render_widget(line, area);
@@ -524,9 +521,17 @@ impl ExportDialog {
         };
 
         if editing {
-            targets.back = button("Esc", "Cancel");
+            let browsing = !targets.menu.is_empty();
+            let cancel_key = if browsing { "" } else { "Esc" };
+            targets.back = button(cancel_key, "Cancel");
             if !targets.path_hidden {
-                targets.submit = button(key, action);
+                let choosing = browsing && self.form.choosing();
+                let save_key = if choosing || self.form.focus == Focus::Cancel {
+                    ""
+                } else {
+                    key
+                };
+                targets.submit = button(save_key, action);
             }
             let focused = match self.form.focus {
                 Focus::Cancel => targets.back,

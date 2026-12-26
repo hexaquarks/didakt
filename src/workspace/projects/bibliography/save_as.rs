@@ -69,13 +69,12 @@ impl SaveAs {
         }
         self.focus = focus;
         self.completion = Completion::default();
-        match focus {
-            Focus::Folder => {
-                self.folder.move_cursor(CursorMove::End);
-                self.completion.refresh(value(&self.folder));
-            }
-            Focus::Filename => self.filename.move_cursor(CursorMove::End),
-            _ => {}
+        if let Some(input) = self.active() {
+            input.cancel_selection();
+            input.move_cursor(CursorMove::End);
+        }
+        if focus == Focus::Folder {
+            self.completion.refresh(value(&self.folder));
         }
     }
 
@@ -95,6 +94,10 @@ impl SaveAs {
             Focus::Filename => Some(&mut self.filename),
             _ => None,
         }
+    }
+
+    pub(super) fn choosing(&self) -> bool {
+        self.completion.selected()
     }
 
     pub(super) fn menu_rows(&self) -> u16 {
@@ -231,10 +234,23 @@ impl ExportDialog {
     pub(super) fn draw_path(&self, frame: &mut Frame, content: Rect, targets: &mut Targets) {
         const MIN_FIELD_WIDTH: u16 = 10;
         const FIELD_ROWS: u16 = 4;
-        let preview_rows = if self.error.is_some() { 3 } else { 1 };
+        let path_rows = self.form.destination().map_or(1, |path| {
+            Paragraph::new(path.display().to_string())
+                .wrap(Wrap { trim: false })
+                .line_count(content.width)
+                .min(usize::from(content.height)) as u16
+        });
+        let preview_rows = if self.error.is_some() {
+            path_rows.saturating_add(2)
+        } else {
+            path_rows
+        };
 
         targets.path_hidden = content.width < MIN_FIELD_WIDTH || content.height < FIELD_ROWS + 1;
-        let capacity = content.height.saturating_sub(FIELD_ROWS + preview_rows);
+        let available = content.height.saturating_sub(FIELD_ROWS);
+        // Keep one choice reachable while giving the destination as many rows as it needs.
+        let reserved = preview_rows.min(available.saturating_sub(1)).max(1);
+        let capacity = available.saturating_sub(reserved);
         targets.menu_hidden = targets.path_hidden || capacity == 0;
         let choices = if targets.menu_hidden {
             0
@@ -251,6 +267,11 @@ impl ExportDialog {
             self.form.focus == Focus::Folder,
         );
         if choices > 0 {
+            let bindings = theme::shortcuts(&[self.form.completion.binding(), ("Esc", "Hide")]);
+            if content.width >= bindings.width() as u16 + 7 {
+                let row = content.rows().next().unwrap();
+                frame.render_widget(bindings.right_aligned(), row);
+            }
             targets.menu = Rect {
                 height: choices,
                 y: content.y + 2,
@@ -289,8 +310,8 @@ impl ExportDialog {
                 },
             );
         }
-        if preview.height >= 2 {
-            if preview.height >= 3 {
+        if preview.height > path_rows {
+            if preview.height > path_rows + 1 {
                 preview.y += 1;
                 preview.height -= 1;
             }
@@ -322,7 +343,9 @@ fn draw_input(
         return Rect::default();
     };
     if focused {
-        frame.render_widget(input, area);
+        // A TextArea retains horizontal scrolling across edits. Render from the
+        // start each time so shrinking the value never leaves only the caret.
+        frame.render_widget(&input.clone(), area);
     } else {
         let text = project_label(value(input), usize::from(area.width));
         frame.render_widget(Paragraph::new(text).style(theme::text()), area);
