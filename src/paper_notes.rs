@@ -2,7 +2,7 @@ mod transfer;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
@@ -145,7 +145,8 @@ impl PaperNotes {
             return Ok(None);
         }
 
-        let paper: Paper = serde_json::from_reader(fs::File::open(path)?)?;
+        let file = fs::File::open(path)?;
+        let paper: Paper = serde_json::from_reader(BufReader::new(file))?;
         if paper.id != *id {
             return Err(io::Error::other("Edition does not match the file name"));
         }
@@ -237,7 +238,7 @@ fn editions(directory: &Path) -> io::Result<Vec<(PaperId, PathBuf)>> {
 
 /// Count the entire note while retaining only the first nonblank line for project cards.
 fn note_summary(path: &Path) -> io::Result<Option<NoteSummary>> {
-    use std::io::{BufRead, BufReader};
+    use std::io::BufRead;
 
     let mut excerpt = None;
     let mut words = 0;

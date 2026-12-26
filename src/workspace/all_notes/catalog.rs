@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     path::Path,
 };
@@ -40,6 +40,20 @@ pub(super) struct Entry {
 pub(super) enum Source {
     Paper(Box<Paper>),
     Notebook(ProjectId),
+}
+
+pub(super) struct ProjectFilter<'a> {
+    id: ProjectId,
+    papers: HashSet<&'a PaperId>,
+}
+
+impl<'a> ProjectFilter<'a> {
+    pub(super) fn new(project: &'a Project) -> Self {
+        Self {
+            id: project.id(),
+            papers: project.papers().iter().collect(),
+        }
+    }
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -210,7 +224,7 @@ impl Entry {
         &self,
         query: &str,
         kind: Kind,
-        project: Option<&Project>,
+        project: Option<&ProjectFilter<'_>>,
         subjects: Option<&BTreeSet<String>>,
     ) -> bool {
         if let Some(selected) = subjects
@@ -226,10 +240,10 @@ impl Entry {
         match &self.source {
             Source::Paper(paper) => {
                 kind != Kind::Notebook
-                    && project.is_none_or(|project| project.papers().contains(&paper.id))
+                    && project.is_none_or(|project| project.papers.contains(&paper.id))
             }
             Source::Notebook(id) => {
-                kind != Kind::Paper && project.is_none_or(|project| project.id() == *id)
+                kind != Kind::Paper && project.is_none_or(|project| project.id == *id)
             }
         }
     }

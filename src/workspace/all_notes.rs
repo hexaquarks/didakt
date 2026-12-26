@@ -31,7 +31,7 @@ use super::{
     sidebar::Destination,
 };
 pub(super) use catalog::Catalog;
-use catalog::{Entry, Kind, Source};
+use catalog::{Entry, Kind, ProjectFilter, Source};
 
 pub(super) const TITLE: &str = "All notes";
 pub(super) const NOTE_KEY: char = 'n';
@@ -221,11 +221,15 @@ impl AllNotes {
     fn filter(&mut self, retained: Option<&Source>) {
         self.results.clear();
 
-        let project = self.project.and_then(|id| self.catalog.projects.get(id));
+        let project = self
+            .project
+            .and_then(|id| self.catalog.projects.get(id))
+            .map(ProjectFilter::new);
+
         if self.project.is_none() || project.is_some() {
             let query = self.query.to_lowercase();
             for (index, entry) in self.catalog.notes.iter().enumerate() {
-                if entry.matches(&query, self.kind, project, self.subjects.as_ref()) {
+                if entry.matches(&query, self.kind, project.as_ref(), self.subjects.as_ref()) {
                     self.results.push(index);
                 }
             }

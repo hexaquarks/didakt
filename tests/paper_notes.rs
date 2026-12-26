@@ -2893,6 +2893,32 @@ fn transfer_retains_both_conflicting_versions_and_never_replays_the_cache() {
 }
 
 #[test]
+fn note_metadata_loads_large_abstracts_and_rejects_a_different_edition() {
+    let profile = Profile::new();
+    let store = PaperNotes::with_profile(&profile.library_dir(), &profile.cache_dir());
+    let mut paper = profile.paper(1);
+    let other_edition = profile.paper(2).id;
+    paper.summary = "遠い銀河".repeat(1024);
+    let metadata = serde_json::to_vec(&paper).unwrap();
+
+    for version in [1, 2] {
+        let path = profile.notes_path(version);
+        fs::write(&path, format!("Notes for edition {version}")).unwrap();
+        fs::write(path.with_extension("json"), &metadata).unwrap();
+    }
+
+    let (mut notes, warnings) = store.list_with_warnings().unwrap();
+    notes.sort_by_key(|note| note.paper.id.version());
+
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0].paper, paper);
+    assert_eq!(notes[1].paper.id, other_edition);
+    assert_eq!(notes[1].markdown, "Notes for edition 2");
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("0601001v2"));
+}
+
+#[test]
 fn damaged_notes_and_metadata_do_not_hide_other_editions() {
     let profile = Profile::new();
     let store = PaperNotes::with_profile(&profile.library_dir(), &profile.cache_dir());
@@ -3422,6 +3448,16 @@ fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
     wait_for(&mut workspace, |app| screen(app).contains("Notes"));
     open_all_notes(&mut workspace);
     assert!(screen(&workspace).contains("Other edition"));
+
+    press(&mut workspace, KeyCode::Char('f'));
+    let filtered = screen(&workspace);
+    assert!(filtered.contains("Shared paper findings"));
+    assert!(filtered.contains("Shared notebook findings"));
+    assert!(!filtered.contains("Other edition"));
+
+    press(&mut workspace, KeyCode::Char('f'));
+    assert!(screen(&workspace).contains("Other edition"));
+
     type_text(&mut workspace, "/SHARED");
     press(&mut workspace, KeyCode::Enter);
     let results = screen(&workspace);
