@@ -136,7 +136,10 @@ impl WorkspaceLayout {
         let paper_open = workspace.browse.is_none() && workspace.active_document().is_some();
         // Texo keeps chat below the focused upper workspace when columns do not fit.
         if !fits_wide_panes(area) {
-            if !paper_open || focus == Focus::Navigation {
+            if !paper_open
+                || focus == Focus::Navigation
+                || (workspace.showing_citations() && focus == Focus::Assistant)
+            {
                 layout.set_pane(focus, body);
                 return layout;
             }
@@ -591,7 +594,12 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
             .page
     });
     let accepts_input = focused && !workspace.overlay_open();
-    if workspace.notes.visible {
+    if workspace.showing_citations() {
+        let source = workspace.reader.as_ref().map(|reader| &reader.paper.id);
+        workspace
+            .citations
+            .draw(frame, notes_content(area, None), accepts_input, source);
+    } else if workspace.notes.visible {
         let notice = note_error_in_side_pane(layout, workspace);
         workspace.notes.draw(
             frame,
@@ -620,7 +628,7 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
             let hover = workspace.hover.borrow();
             if workspace.notes.visible {
                 workspace.notes.hover_page_links(frame, &hover);
-            } else {
+            } else if !workspace.showing_citations() {
                 workspace.assistant.hover_citations(frame, &hover);
             }
             hover.paint_all(
@@ -652,7 +660,7 @@ pub(super) fn paper_side_heading(workspace: &Workspace, area: Rect) -> Rect {
     }
 
     let inner = theme::paper_side_content(right_pane_inner(workspace, area));
-    let fits = if workspace.notes.visible {
+    let fits = if workspace.notes.visible || workspace.showing_citations() {
         inner.height > 1
     } else {
         workspace.assistant.heading_fits(inner)
@@ -664,7 +672,7 @@ pub(super) fn paper_side_heading(workspace: &Workspace, area: Rect) -> Rect {
 }
 
 fn right_pane_inner(workspace: &Workspace, area: Rect) -> Rect {
-    if workspace.notes.visible {
+    if workspace.notes.visible || workspace.showing_citations() {
         paper_side_inner(area)
     } else {
         chat_pane_content(workspace, area)

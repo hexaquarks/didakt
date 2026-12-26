@@ -1043,7 +1043,29 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     }
     // At minimum height the borderless editor needs the entire pane.
     if side.height > MIN_SIDE_ROWS {
-        if workspace.notes.visible {
+        if workspace.showing_citations() {
+            let selected = workspace.citations.selected();
+            if selected.is_some() {
+                side_keys.shortcut(
+                    StatusCommand::Key(KeyCode::Char(crate::workspace::cite::KEY)),
+                    crate::workspace::cite::HINT,
+                    "Cite",
+                );
+                side_keys.shortcut(StatusCommand::Actions, "a", "Actions");
+                side_keys.shortcut(StatusCommand::Key(KeyCode::Char('n')), "n", "Notes");
+            }
+            if pdf.is_empty() {
+                side_keys.shortcut(StatusCommand::FocusPdf, "Esc", "PDF");
+            }
+
+            if let Some(paper) = selected {
+                side_keys.max_rows = READER_FEEDBACK_ROWS;
+                let source = Source::ReaderCitation {
+                    readable: workspace.citations.can_read(),
+                };
+                paper_feedback(workspace, &mut side_keys, &paper.id, source);
+            }
+        } else if workspace.notes.visible {
             side_controls(workspace, &mut side_keys, pdf.is_empty());
         } else {
             chat_controls(workspace, &mut side_keys, pdf.is_empty());
@@ -1337,7 +1359,10 @@ fn paper_feedback(
     } else if let Some(feedback) = queue.add_notice(id) {
         footer.notice(feedback, false);
     } else if !queue.contains(id)
-        && matches!(source, Source::Browse | Source::Inbox)
+        && matches!(
+            source,
+            Source::Browse | Source::Inbox | Source::ReaderCitation { .. }
+        )
         && let Some(status) = dashboard.browse_save_status(id)
     {
         footer.notice(status, false);

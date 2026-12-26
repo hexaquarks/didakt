@@ -27,6 +27,7 @@ mod provider_picker;
 mod queue;
 mod queue_worker;
 mod reader;
+mod reader_citations;
 mod reading_progress;
 pub mod research;
 mod settings;
@@ -112,6 +113,9 @@ pub struct Workspace {
     assistant: Assistant,
     all_notes: all_notes::AllNotes,
     notes: Notes,
+    citations: reader_citations::Panel,
+    citation_generation: u64,
+    citation_note_origin: Option<PaperId>,
     notebook: notebook::Notebook,
     citation: Option<notebook_routes::CitationPdf>,
     notebook_origin: Option<navigation::NotebookOrigin>,
@@ -170,6 +174,9 @@ impl Default for Workspace {
             assistant: Assistant::default(),
             all_notes: all_notes::AllNotes::default(),
             notes: Notes::default(),
+            citations: reader_citations::Panel::default(),
+            citation_generation: 0,
+            citation_note_origin: None,
             notebook: notebook::Notebook::default(),
             citation: None,
             notebook_origin: None,
@@ -571,6 +578,7 @@ impl Workspace {
             .reader
             .as_mut()
             .is_some_and(|reader| reader.pages.get_mut().poll());
+        let index_changed = self.poll_reader_citations();
         let search_changed = self
             .reader
             .as_mut()
@@ -608,6 +616,7 @@ impl Workspace {
             || cite_changed
             || citation_changed
             || sections_changed
+            || index_changed
             || search_changed
             || reader_changed
             || selection_moved
@@ -674,7 +683,7 @@ impl Workspace {
     }
 
     fn chat_feedback_visible(&self) -> bool {
-        if self.notes.visible {
+        if self.notes.visible || self.showing_citations() {
             return false;
         }
 

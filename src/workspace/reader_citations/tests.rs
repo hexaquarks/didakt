@@ -1,0 +1,674 @@
+use std::{fs, thread, time::Instant};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Terminal, backend::TestBackend};
+
+use super::*;
+use crate::{
+    page_graphics::PageGraphics,
+    paper::PaperId,
+    paper_files,
+    workspace::{Focus, cite},
+};
+
+const PDF: &[u8] = include_bytes!("../../../tests/fixtures/raster-retention.pdf");
+
+fn paper(work: &str, title: &str, pdf: bool) -> Paper {
+    let id = if pdf {
+        PaperId::openalex(work, blake3::hash(PDF).to_hex().as_str()).unwrap()
+    } else {
+        PaperId::record(work).unwrap()
+    };
+    Paper {
+        id,
+        title: title.into(),
+        authors: vec!["Arun Singh".into()],
+        summary: String::new(),
+        categories: vec![],
+        pdf_url: String::new(),
+        pdf_check_failed: false,
+        published_at: None,
+        publication: None,
+    }
+}
+
+fn page() -> CitationPage {
+    CitationPage {
+        provider: Provider::OpenAlex,
+        rows: vec![
+            CitationRow {
+                paper: paper("W22", "A field atlas of wetland soils", false),
+                availability: CitationAvailability::External,
+            },
+            CitationRow {
+                paper: paper("W33", "Snowmelt timing", true),
+                availability: CitationAvailability::Readable,
+            },
+        ],
+        total: Some(18),
+        next: Some(2),
+        cached_age: None,
+    }
+}
+
+fn fixture() -> (tempfile::TempDir, Workspace) {
+    let profile = tempfile::tempdir().unwrap();
+    let pdf_dir = profile.path().join("pdf");
+    fs::create_dir_all(&pdf_dir).unwrap();
+    let source = paper("W11", "Mapping alpine wetlands", true);
+    for id in [&source.id, &page().rows[1].paper.id] {
+        let stem = paper_files::file_stem(id).unwrap();
+        fs::write(pdf_dir.join(format!("{stem}.pdf")), PDF).unwrap();
+    }
+
+    let mut workspace = Workspace::with_profile(profile.path().join("library"), pdf_dir).unwrap();
+    *workspace.graphics.get_mut() = PageGraphics::for_test();
+    workspace.open(source);
+    wait_for_reader(&mut workspace);
+    (profile, workspace)
+}
+
+fn wait_for_reader(workspace: &mut Workspace) {
+    let start = Instant::now();
+    while workspace.active_document().is_none() {
+        workspace.poll();
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{}",
+            render(workspace, 120, 28)
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn render(workspace: &Workspace, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    terminal.backend().to_string()
+}
+
+fn press(workspace: &mut Workspace, code: KeyCode) {
+    let _ = workspace.handle_key(code.into());
+}
+
+fn prefix(workspace: &mut Workspace, command: char) {
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    press(workspace, KeyCode::Char(command));
+}
+
+fn seed(workspace: &mut Workspace) {
+    prefix(workspace, '3');
+    assert!(workspace.showing_citations());
+    let panel = &mut workspace.citations;
+    panel.sources = Some(workspace.editor_settings.sources);
+    panel.current_mut().state = State::Pending(3);
+    assert!(panel.complete(CitationCompletion {
+        generation: 3,
+        result: Ok(page())
+    }));
+}
+
+#[test]
+fn cite_external_then_return_from_a_readable_tab_with_page_and_draft() {
+    let (_profile, mut workspace) = fixture();
+    workspace
+        .reader
+        .as_mut()
+        .unwrap()
+        .jump_to_page(7, workspace.graphics.get_mut());
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("unsent draft".into()));
+    seed(&mut workspace);
+    let wide = render(&workspace, 138, 30);
+    assert!(wide.contains("Snowmelt timing"), "{wide}");
+    assert!(!wide.contains("A field atlas"));
+
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    let compact = render(&workspace, 58, 18);
+    assert!(compact.contains("External"), "{compact}");
+    assert!(!workspace.handle_paste("stray text".into()));
+    press(&mut workspace, KeyCode::Char(cite::KEY));
+    let dialog = render(&workspace, 120, 28);
+    assert!(
+        workspace.cite.is_some() && dialog.contains("A field atlas"),
+        "{dialog}"
+    );
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_reader(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
+
+    prefix(&mut workspace, '[');
+    let (source, _, position) = workspace.active_document().unwrap();
+    assert_eq!(source.id.work_id(), "W11");
+    assert_eq!(position.page, 7);
+    assert!(workspace.showing_citations() && workspace.focus.get() == Focus::Assistant);
+    assert!(!workspace.citations.only());
+    assert_eq!(workspace.citations.selected().unwrap().id.work_id(), "W33");
+    prefix(&mut workspace, '1');
+    let chat = render(&workspace, 138, 30);
+    assert!(
+        chat.contains("unsent draft") && !chat.contains("stray text"),
+        "{chat}"
+    );
+}
+
+#[test]
+fn a_partial_page_never_claims_no_pdfs_and_can_continue_after_an_offline_error() {
+    let mut panel = Panel::default();
+    let mut first = page();
+    first.rows.truncate(1);
+    panel.references.append(first, true);
+    assert!(panel.selected().is_none());
+    assert_eq!(panel.current().tail_action(), Some("Load more"));
+    assert!(!panel.current().summary(80).contains("0 readable"));
+
+    panel.references.state = State::Pending(12);
+    let stale = CitationCompletion {
+        generation: 11,
+        result: Ok(page()),
+    };
+    assert!(!panel.complete(stale));
+    assert!(matches!(panel.references.state, State::Pending(12)));
+
+    let offline = DiscoveryError::Unavailable("Timed out".into());
+    assert!(panel.complete(CitationCompletion {
+        generation: 12,
+        result: Err(offline)
+    }));
+    assert_eq!(panel.current().next, Some(2));
+    assert_eq!(panel.current().tail_action(), Some("Retry"));
+
+    let mut next = page();
+    next.next = None;
+    next.cached_age = Some(Duration::from_secs(120));
+    panel.references.state = State::Pending(13);
+    assert!(panel.complete(CitationCompletion {
+        generation: 13,
+        result: Ok(next)
+    }));
+    assert_eq!(panel.references.rows.len(), 2);
+    assert_eq!(panel.selected().unwrap().id.work_id(), "W33");
+    assert_eq!(panel.references.tail_action(), None);
+    assert_eq!(panel.references.cached_age, Some(Duration::from_secs(120)));
+}
+
+#[test]
+fn reader_actions_target_the_external_record_and_note_escape_restores_the_reader() {
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.paper_information.is_some());
+    press(&mut workspace, KeyCode::Char(cite::KEY));
+    let cited = render(&workspace, 120, 28);
+    assert!(cited.contains("OpenAlex W22"), "{cited}");
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Char('a'));
+    let menu = render(&workspace, 120, 28);
+    for label in [
+        "Bookmark",
+        "Paper notes",
+        "Open externally",
+        "Paper details",
+        "Cite…",
+    ] {
+        assert!(menu.contains(label), "{menu}");
+    }
+    assert!(
+        !menu.contains("Add to queue") && !menu.contains("Bookmark & queue"),
+        "{menu}"
+    );
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Char('n'));
+    assert!(workspace.reader.is_none());
+    assert!(render(&workspace, 120, 28).contains("A field atlas"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
+    assert_eq!(workspace.citations.selected().unwrap().id.work_id(), "W22");
+}
+
+#[test]
+fn settings_are_initial_only_and_disabled_indexes_never_launch() {
+    let (_profile, mut workspace) = fixture();
+    workspace.editor_settings.sources = Sources::EuropePmc;
+    workspace.editor_settings.include_without_pdf = true;
+    prefix(&mut workspace, '3');
+    workspace.poll();
+    assert!(matches!(
+        workspace.citations.current().state,
+        State::Unsupported(_)
+    ));
+    let disabled = render_panel(&workspace.citations, 40, 10);
+    assert!(
+        disabled.contains("OpenAlex is disabled in Settings."),
+        "{disabled}"
+    );
+    assert!(!workspace.citations.only());
+
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Right);
+    workspace.poll();
+    assert!(workspace.citations.only());
+    assert!(workspace.citations.incoming);
+    assert!(matches!(
+        workspace.citations.current().state,
+        State::Unsupported(_)
+    ));
+    press(&mut workspace, KeyCode::Left);
+    assert!(workspace.citations.only());
+    assert!(!workspace.citations.incoming);
+}
+
+fn render_panel(panel: &Panel, width: u16, height: u16) -> String {
+    render_for_source(panel, width, height, None)
+}
+
+fn render_for_source(panel: &Panel, width: u16, height: u16, source: Option<&PaperId>) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| panel.draw(frame, frame.area(), true, source))
+        .unwrap();
+    terminal.backend().to_string()
+}
+
+#[test]
+fn only_versioned_openalex_sources_show_paper_level_counts_in_both_directions() {
+    let arxiv = PaperId::new("2401.12345", std::num::NonZeroU32::MIN);
+    let ordinary = paper("W11", "Wetland mapping", true);
+    let mut panel = Panel::default();
+
+    for incoming in [false, true] {
+        panel.incoming = incoming;
+        panel.current_mut().append(page(), false);
+        for width in [80, 32] {
+            let frame = render_for_source(&panel, width, 10, Some(&arxiv));
+            assert!(frame.contains("Paper-level"), "{frame}");
+            assert!(frame.contains("OpenAlex"), "{frame}");
+            assert!(frame.contains("18 indexed"), "{frame}");
+
+            let frame = render_for_source(&panel, width, 10, Some(&ordinary.id));
+            assert!(!frame.contains("Paper-level"), "{frame}");
+        }
+
+        panel.current_mut().provider = Some(Provider::EuropePmc);
+        let frame = render_for_source(&panel, 80, 10, Some(&arxiv));
+        assert!(!frame.contains("Paper-level"), "{frame}");
+    }
+}
+
+#[test]
+fn compact_paper_level_counts_keep_the_provider_and_filter_in_both_directions() {
+    let arxiv = PaperId::new("2401.12345", std::num::NonZeroU32::MIN);
+
+    for incoming in [false, true] {
+        for (only, checkbox) in [(true, "[x]"), (false, "[ ]")] {
+            let mut panel = Panel {
+                incoming,
+                readable_only: Some(only),
+                ..Panel::default()
+            };
+            panel.current_mut().append(page(), only);
+
+            for (width, label) in [(28, "Readable"), (32, "Readable only")] {
+                let frame = render_for_source(&panel, width, 10, Some(&arxiv));
+                let filter = format!("{checkbox} {label}");
+
+                assert!(frame.contains("References"), "{frame}");
+                assert!(frame.contains("Cited by"), "{frame}");
+                assert!(frame.contains("OpenAlex"), "{frame}");
+                assert!(frame.contains(&filter), "{frame}");
+                assert!(frame.contains("Paper-level"), "{frame}");
+                assert!(frame.contains("18 indexed"), "{frame}");
+            }
+        }
+    }
+}
+
+#[test]
+fn unsupported_paper_is_distinct_from_an_empty_result() {
+    let (_profile, mut workspace) = fixture();
+    workspace.reader.as_mut().unwrap().paper.id = PaperId::Record {
+        record_id: "unknown".into(),
+    };
+    workspace.request_citations();
+    let frame = render_panel(&workspace.citations, 48, 10);
+    assert!(
+        frame.contains("Citations unavailable for this paper."),
+        "{frame}"
+    );
+}
+
+#[test]
+fn series_heading_and_gaps_are_not_targets_and_cite_keeps_the_original_title() {
+    use ratatui::layout::Position;
+
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    let first = "Wetland atlas v2.40 — Peat depth";
+    let second = "Wetland atlas v2.49 — Spring runoff";
+    let rows = &mut workspace.citations.references.rows;
+    for (row, title) in rows.iter_mut().zip([first, second]) {
+        row.paper.title = title.into();
+        row.paper.published_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+    }
+
+    for (width, height) in [(80, 20), (32, 13)] {
+        let frame = render_panel(&workspace.citations, width, height);
+        assert_eq!(frame.matches("Wetland atlas").count(), 1, "{frame}");
+        assert_eq!(frame.matches("Arun Singh, 1970").count(), 1, "{frame}");
+        assert!(frame.contains("Peat depth"), "{frame}");
+        assert!(frame.contains("v2.40   External"), "{frame}");
+        assert!(frame.contains("Spring runoff"), "{frame}");
+        assert!(frame.contains("v2.49   Readable"), "{frame}");
+    }
+
+    workspace.click_reader_citation(Position::new(2, 4));
+    workspace.click_reader_citation(Position::new(2, 9));
+    assert_eq!(workspace.citations.selected().unwrap().title, second);
+    workspace.click_reader_citation(Position::new(2, 7));
+    assert_eq!(workspace.citations.selected().unwrap().title, first);
+
+    press(&mut workspace, KeyCode::Char(cite::KEY));
+    let dialog = render(&workspace, 120, 28);
+    assert!(
+        workspace.cite.is_some() && dialog.contains("Wetland atlas v2.40"),
+        "{dialog}"
+    );
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Char(' '));
+    let filtered = render_panel(&workspace.citations, 80, 20);
+    assert!(filtered.contains(second), "{filtered}");
+    assert!(!filtered.contains("Peat depth"), "{filtered}");
+}
+
+#[test]
+fn series_heading_follows_scrolled_papers_and_leaves_load_more_reachable() {
+    let mut panel = Panel {
+        incoming: true,
+        readable_only: Some(false),
+        ..Panel::default()
+    };
+    let mut batch = page();
+    batch.rows.clear();
+    for n in 40..44 {
+        let title = format!("Wetland atlas v2.{n} — Site {n}");
+        batch.rows.push(CitationRow {
+            paper: paper(&format!("W{n}"), &title, true),
+            availability: CitationAvailability::Readable,
+        });
+    }
+    panel.cited_by.append(batch, false);
+    panel.cited_by.selected = 3;
+    let scrolled = render_panel(&panel, 32, 13);
+    assert_eq!(scrolled.matches("Wetland atlas").count(), 1, "{scrolled}");
+    assert!(!scrolled.contains("Site 40"), "{scrolled}");
+    assert!(scrolled.contains("Site 43"), "{scrolled}");
+    assert!(scrolled.contains("v2.43   Readable"), "{scrolled}");
+
+    panel.cited_by.selected = 4;
+    let tail = render_panel(&panel, 32, 13);
+    assert!(tail.contains("Load more"), "{tail}");
+    assert!(tail.contains("Wetland atlas"), "{tail}");
+
+    panel.cited_by.selected = 0;
+    let short = render_panel(&panel, 60, 9);
+    assert!(short.contains("Wetland atlas v2.40 — Site 40"), "{short}");
+
+    panel.cited_by.rows[0].paper.title =
+        "Wetland atlas v2.40 — Seasonal changes in the alpine water table across five valleys during spring".into();
+    let long = render_panel(&panel, 32, 18);
+    let lines: Vec<_> = long.lines().collect();
+    assert!(lines[7].contains("Seasonal changes"), "{long}");
+    assert!(lines[8].contains('…'), "{long}");
+    assert!(lines[9].contains("v2.40   Readable"), "{long}");
+}
+
+#[test]
+fn similar_titles_need_matching_authors_year_and_distinct_series_numbers() {
+    let first = paper("W22", "Atlas v2.40 — Peat", false);
+    let mut second = paper("W33", "Atlas v2.49 — Runoff", true);
+    let separate = |other: &Paper| {
+        assert!(
+            series::shared_titles(&[&first, other], 7)
+                .iter()
+                .all(Option::is_none)
+        );
+    };
+    second.authors.push("Kim Lee".into());
+    separate(&second);
+    second.authors.clone_from(&first.authors);
+    second.published_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+    separate(&second);
+
+    second.published_at = None;
+    for title in [
+        "Atlas v2.40 — Runoff",
+        "Atlas — Runoff",
+        "Atlas v2.49",
+        "Other v2.49 — Runoff",
+    ] {
+        second.title = title.into();
+        separate(&second);
+    }
+}
+
+#[test]
+fn citation_titles_wrap_before_truncation_and_share_one_click_target() {
+    use ratatui::layout::Position;
+
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    let title = "A field atlas of wetland soils across alpine valleys";
+    workspace.citations.references.rows[0].paper.title = title.into();
+
+    let wide = render_panel(&workspace.citations, 80, 9);
+    assert!(wide.contains(title), "{wide}");
+
+    let compact = render_panel(&workspace.citations, 32, 9);
+    let lines: Vec<_> = compact.lines().collect();
+    assert!(
+        lines[3].contains("A field atlas of wetland soils"),
+        "{compact}"
+    );
+    assert!(lines[4].contains("  across alpine valleys"), "{compact}");
+    assert!(lines[5].contains("External"), "{compact}");
+    assert!(lines[6].contains("Snowmelt timing"), "{compact}");
+    assert!(lines[7].contains("Readable"), "{compact}");
+    assert!(lines[8].contains("Load more"), "{compact}");
+
+    workspace.click_reader_citation(Position::new(3, 4));
+    assert_eq!(workspace.citations.selected().unwrap().title, title);
+
+    workspace.citations.references.rows[0]
+        .paper
+        .title
+        .push_str(" during the spring thaw");
+    let clipped = render_panel(&workspace.citations, 32, 9);
+    let lines: Vec<_> = clipped.lines().collect();
+    assert!(!lines[3].contains('…'), "{clipped}");
+    assert!(lines[4].contains('…'), "{clipped}");
+    assert!(lines[5].contains("External"), "{clipped}");
+    assert!(lines[8].contains("Load more"), "{clipped}");
+}
+
+#[test]
+fn scrollbar_reflows_exact_fit_titles_and_keeps_load_more_reachable() {
+    let mut panel = Panel::default();
+    panel.references.append(page(), false);
+
+    let wide = render_panel(&panel, 32, 8);
+    assert!(wide.contains("A field atlas of wetland soils"), "{wide}");
+    assert!(wide.contains("Load more"), "{wide}");
+
+    let narrow = render_panel(&panel, 32, 7);
+    assert!(narrow.lines().nth(4).unwrap().contains("soils"), "{narrow}");
+    assert!(!narrow.contains("Load more"), "{narrow}");
+
+    panel.references.selected = 2;
+    let tail = render_panel(&panel, 32, 7);
+    assert!(tail.contains("Snowmelt timing"), "{tail}");
+    assert!(tail.contains("Load more"), "{tail}");
+}
+
+#[test]
+fn mouse_filter_direction_and_scroll_survive_switching_tabs() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::layout::Rect;
+
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    let results = &mut workspace.citations.references;
+    let mut extra = page();
+    for n in 40..65 {
+        extra.rows.push(CitationRow {
+            paper: paper(&format!("W{n}"), &format!("Paper {n}"), true),
+            availability: CitationAvailability::Readable,
+        });
+    }
+    extra.total = Some(extra.rows.len());
+    results.append(extra, true);
+    let screen = Rect::new(0, 0, 58, 18);
+    let click = MouseEventKind::Down(MouseButton::Left);
+    let mouse = |workspace: &mut Workspace, label: &str, kind| {
+        let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let (column, row) = (0..screen.height)
+            .find_map(|y| {
+                let line: String = (0..screen.width).map(|x| buffer[(x, y)].symbol()).collect();
+                line.find(label)
+                    .map(|index| (line[..index].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("Missing {label} in {}", terminal.backend()));
+        let event = MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(workspace.handle_mouse(event, screen));
+    };
+
+    mouse(&mut workspace, "Readable only", click);
+    assert!(!workspace.citations.only());
+    mouse(&mut workspace, "Cite ", click);
+    let dialog = render(&workspace, 120, 28);
+    assert!(
+        workspace.cite.is_some() && dialog.contains("Snowmelt"),
+        "{dialog}"
+    );
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.focus.get() == Focus::Assistant);
+
+    mouse(&mut workspace, "Snowmelt", MouseEventKind::ScrollDown);
+    render(&workspace, 58, 18);
+    let offset = workspace.citations.references.scroll.borrow().start();
+    assert!(offset > 0);
+    mouse(&mut workspace, "Cited by", click);
+    assert!(workspace.citations.incoming);
+    mouse(&mut workspace, "References", click);
+    assert!(!workspace.citations.incoming);
+    assert_eq!(
+        workspace.citations.references.scroll.borrow().start(),
+        offset
+    );
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_reader(&mut workspace);
+    prefix(&mut workspace, '[');
+    render(&workspace, 58, 18);
+    assert_eq!(
+        workspace.citations.references.scroll.borrow().start(),
+        offset
+    );
+    mouse(&mut workspace, "Notes", click);
+    assert!(workspace.notes.visible);
+}
+
+#[test]
+fn unresolved_rows_and_unknown_totals_do_not_hide_a_continuation() {
+    let mut results = Results::default();
+    let mut only_external = page();
+    only_external.rows.truncate(1);
+    only_external.next = None;
+    only_external.total = Some(1);
+    results.append(only_external, true);
+    assert_eq!(results.summary(36), "0 readable / 1 indexed");
+    results.rows[0].availability = CitationAvailability::Unchecked;
+    assert!(results.summary(36).contains("unconfirmed"));
+    results.rows.clear();
+    results.total = None;
+    assert!(results.summary(36).contains("Total unknown"));
+    results.next = Some(2);
+    assert_eq!(results.tail_action(), Some("Load more"));
+}
+
+#[test]
+fn later_pages_keep_the_verified_edition_in_either_order() {
+    let mut unchecked = page();
+    unchecked.rows.truncate(1);
+    unchecked.rows[0].availability = CitationAvailability::Unchecked;
+    let mut verified = page();
+    verified.rows.remove(0);
+    verified.rows[0].paper = paper("W22", "Verified atlas", true);
+
+    for pages in [[&unchecked, &verified], [&verified, &unchecked]] {
+        let mut results = Results::default();
+        for page in pages {
+            results.append(page.clone(), true);
+        }
+
+        assert_eq!(results.rows.len(), 1);
+        let selected = results.selected_row().unwrap();
+        assert_eq!(selected.paper.id, verified.rows[0].paper.id);
+        assert!(results.summary(80).starts_with("1 readable"));
+    }
+}
+
+#[test]
+fn bookmark_failure_and_retry_follow_the_selected_citation() {
+    let (profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    let id = workspace.citations.selected().unwrap().id.clone();
+    let path = profile.path().join("library/record-W22.json");
+    fs::create_dir_all(&path).unwrap();
+
+    press(&mut workspace, KeyCode::Char('a'));
+    press(&mut workspace, KeyCode::Enter);
+
+    let start = Instant::now();
+    while workspace.dashboard.membership_error(&id).is_none() {
+        workspace.poll();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    for (width, height) in [(150, 38), (66, 20)] {
+        let output = render(&workspace, width, height);
+        assert!(output.contains("Bookmark failed"), "{output}");
+    }
+
+    fs::remove_dir(&path).unwrap();
+    press(&mut workspace, KeyCode::Char('a'));
+    press(&mut workspace, KeyCode::Enter);
+
+    let start = Instant::now();
+    while workspace.dashboard.saved().position(&id).is_none() {
+        workspace.poll();
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    assert!(path.is_file());
+    assert!(!render(&workspace, 66, 20).contains("Bookmark failed"));
+}
