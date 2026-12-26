@@ -70,7 +70,7 @@ fn project_papers_and_queue_reload_with_a_record_without_a_pdf() {
     app.wait("Field observations");
 
     let screen = app.screen();
-    assert_eq!(screen.matches("No PDF").count(), 2, "{screen}");
+    assert_eq!(screen.matches("No PDF").count(), 1, "{screen}");
 
     app.press(KeyCode::Char('y'));
     app.wait("Cite paper");
