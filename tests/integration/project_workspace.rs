@@ -826,7 +826,10 @@ fn saved_removal_preserves_a_replacement_outside_the_current_filter() {
     let saved = app.library.load().unwrap();
     assert_eq!(saved.entries(), &[replacement, sibling]);
     assert_eq!(fs::read_to_string(&app.notes_path).unwrap(), updated_notes);
-    assert_eq!(fs::read(app.notes_path.with_extension("pdf")).unwrap(), PDF);
+    assert_eq!(
+        fs::read(app.notes_path.with_file_name(format!("{}.pdf", app.paper))).unwrap(),
+        PDF
+    );
 }
 
 #[test]
