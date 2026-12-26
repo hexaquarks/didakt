@@ -153,6 +153,8 @@ impl EditorSettings {
             }
         }
 
+        let saved = serde_json::Value::Object(saved);
+        Self::deserialize(&saved)?;
         workspace_state::save(path, &saved)
     }
 

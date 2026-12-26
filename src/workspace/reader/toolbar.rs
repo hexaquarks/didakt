@@ -299,12 +299,12 @@ impl Reader {
                     theme::METADATA
                 };
                 for span in &mut item.line.spans {
-                    let foreground = if span.content.trim() == "■" {
-                        span.style.fg.unwrap_or(color)
+                    // The toolbar itself already uses the focus background.
+                    span.style = if span.content.trim() == "■" {
+                        theme::selected_control(span.style.fg.unwrap_or(color))
                     } else {
-                        color
+                        theme::selected_control(color).reversed()
                     };
-                    span.style = theme::selected_control(foreground);
                 }
             }
         }

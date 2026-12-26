@@ -46,7 +46,10 @@ impl Theme {
         for cell in &mut buffer.content {
             // The first placeholder can have a Kitty upload prefix.
             let kitty = cell.symbol().contains(KITTY_PLACEHOLDER);
-            let document = matches!(cell.symbol(), "▀" | "▄");
+            // Flat pairs of PDF pixels are encoded as a space with matching colors.
+            let solid =
+                cell.symbol() == " " && matches!(cell.bg, Color::Rgb(..)) && cell.fg == cell.bg;
+            let document = solid || matches!(cell.symbol(), "▀" | "▄");
 
             // Half blocks contain document pixels. Kitty stores an image ID in the foreground.
             if kitty {
@@ -95,6 +98,7 @@ impl Theme {
             ink,
             HOVER_TEXT | HOVER_ACCENT | HOVER_ATTENTION | HOVER_PRIMARY | HOVER_ERROR
         );
+        let hovered = hovered && cell.symbol() != " ";
         let filled = matches!(
             surface,
             ACCENT | PRIMARY_ACTION | ERROR | LAVENDER | HOVER_ACCENT | HOVER_PRIMARY | HOVER_ERROR
@@ -237,7 +241,14 @@ mod tests {
 
     #[test]
     fn terminal_dims_both_halves_of_a_document_behind_a_dialog() {
-        let mut frame = Buffer::empty(ratatui::layout::Rect::new(0, 0, 1, 1));
+        let mut frame = Buffer::empty(ratatui::layout::Rect::new(0, 0, 2, 1));
+        let white = Color::Rgb(255, 255, 255);
+        frame[(1, 0)]
+            .set_fg(white)
+            .set_bg(white)
+            .modifier
+            .insert(Modifier::DIM);
+
         let cell = &mut frame[(0, 0)];
         cell.set_symbol("▀")
             .set_fg(Color::Rgb(220, 0, 0))
@@ -249,6 +260,11 @@ mod tests {
         assert_eq!(cell.fg, Color::Rgb(110, 0, 0));
         assert_eq!(cell.bg, Color::Rgb(0, 100, 0));
         assert!(!cell.modifier.contains(Modifier::DIM));
+
+        let solid = &frame[(1, 0)];
+        assert_eq!(solid.bg, Color::Rgb(127, 127, 127));
+        assert_eq!(solid.fg, solid.bg);
+        assert!(!solid.modifier.contains(Modifier::DIM));
     }
 
     #[test]
@@ -315,6 +331,24 @@ mod tests {
             name.palette().paint(&mut frame, false);
             assert_eq!(frame[(0, 0)].fg, id, "{name:?}");
             assert_eq!(frame[(1, 0)].fg, id, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn hover_underlines_labels_without_drawing_rules_through_padding() {
+        for name in ThemeName::ALL {
+            for surface in [HOVER_ROW, HOVER_DIALOG_ROW] {
+                for symbol in [" ", "A"] {
+                    let mut cell = Cell::new(symbol);
+                    cell.set_fg(HOVER_TEXT).set_bg(surface);
+                    name.palette().paint_control(&mut cell);
+                    assert_eq!(
+                        cell.modifier.contains(Modifier::UNDERLINED),
+                        symbol != " ",
+                        "{name:?}"
+                    );
+                }
+            }
         }
     }
 

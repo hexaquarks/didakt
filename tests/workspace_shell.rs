@@ -867,6 +867,21 @@ fn open_theme_picker(workspace: &mut Workspace) {
 }
 
 #[test]
+fn theme_picker_shows_the_current_preview_even_with_one_content_row() {
+    for (width, height) in [(80, 4), (80, 5), (28, 6)] {
+        let mut workspace = Workspace::default();
+        open_theme_picker(&mut workspace);
+        press(&mut workspace, KeyCode::End);
+        let preview = text(&draw(&workspace, width, height));
+        assert!(preview.contains("Vesper"), "{preview}");
+
+        press(&mut workspace, KeyCode::Esc);
+        let restored = text(&draw(&workspace, width, height));
+        assert!(restored.contains("Texo"), "{restored}");
+    }
+}
+
+#[test]
 fn theme_picker_previews_all_choices_and_rolls_back_in_two_steps() {
     let mut workspace = Workspace::default();
     let before = draw(&workspace, COLUMNS, ROWS);
@@ -967,7 +982,11 @@ fn theme_apply_retries_without_replacing_unrelated_profile_fields() {
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Tab);
 
-    for invalid in ["{", "[]"] {
+    for invalid in [
+        "{",
+        "[]",
+        r#"{"input_mode":"vim","auto_copy":"off","extension":[1,2]}"#,
+    ] {
         fs::write(&path, invalid).unwrap();
         press(&mut workspace, KeyCode::Enter);
         let screen = text(&draw(&workspace, COLUMNS, ROWS));

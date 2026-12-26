@@ -43,6 +43,10 @@ impl SettingsDialog {
         let above = anchor.y.saturating_sub(top);
         let below = layout.cancel.y.saturating_sub(anchor.bottom());
         let height = above.max(below).min(ThemeName::ALL.len() as u16);
+        if height == 0 {
+            return layout.content;
+        }
+
         let y = if below >= above {
             anchor.bottom()
         } else {
