@@ -22,6 +22,189 @@ const DEADLINE: Duration = Duration::from_secs(8);
 const PDF: &[u8] = include_bytes!("../fixtures/raster-retention.pdf");
 
 #[test]
+fn queue_filter_keeps_actions_on_visible_editions_and_clear_restores_order() {
+    let profile = Profile::new();
+    let first = profile.save_and_queue("2611.23001", "Hidden first", 1, false);
+    let second = profile.save_and_queue("2611.23002", "Quantum optics", 1, false);
+    let third = profile.save_and_queue("2611.23003", "Hidden middle", 1, false);
+    let last = profile.save_and_queue("2611.23004", "Quantum fields", 1, false);
+    let store = ResearchStore::new(profile.library());
+
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    let start = wait(&mut workspace, "Up next  4");
+    click(&mut workspace, &start, "/  Search", WIDTH, HEIGHT);
+    assert!(
+        workspace
+            .handle_key(KeyCode::Char('q').into())
+            .is_continue()
+    );
+    assert!(workspace.handle_paste("UANTUM\nauTHor".into()));
+
+    let preview = wait_at(&mut workspace, "Up next  2", 58, 18);
+    assert!(!preview.contains("Hidden"), "{preview}");
+    assert!(!preview.contains("Finish"), "{preview}");
+    assert_numbered_row(&preview, "1", "Quantum optics");
+    assert_numbered_row(&preview, "2", "Quantum fields");
+
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Enter);
+    key(&mut workspace, KeyCode::Char('a'));
+    let actions = wait(&mut workspace, "Move earlier");
+    click(&mut workspace, &actions, "Move earlier", WIDTH, HEIGHT);
+    let unchanged = wait(&mut workspace, "Move earlier");
+    assert!(unchanged.contains("Move later"), "{unchanged}");
+    key(&mut workspace, KeyCode::Esc);
+
+    key(&mut workspace, KeyCode::Char('x'));
+    let removed = wait(&mut workspace, "Undo");
+    assert!(removed.contains("Quantum optics"), "{removed}");
+    assert!(!removed.contains("Quantum fields"), "{removed}");
+    let queue = store.load_queue().unwrap();
+    assert_eq!(queue.up_next().len(), 3);
+    assert_eq!(queue.up_next()[2].id, third.id);
+
+    key(&mut workspace, KeyCode::Char('u'));
+    let restored = wait(&mut workspace, "Up next  2");
+    click(&mut workspace, &restored, "Ctrl+C  Clear", WIDTH, HEIGHT);
+    let cleared = wait(&mut workspace, "Up next  4");
+    assert!(
+        cleared
+            .lines()
+            .any(|row| row.contains('▌') && row.contains("Quantum fields")),
+        "{cleared}"
+    );
+
+    let queue = store.load_queue().unwrap();
+    let ids: Vec<_> = queue.up_next().iter().map(|entry| &entry.id).collect();
+    assert_eq!(ids, [&first.id, &second.id, &third.id, &last.id]);
+}
+
+#[test]
+fn queue_filter_opens_the_matching_author_and_keeps_the_query_on_return() {
+    let profile = Profile::new();
+    profile.save_and_queue("2611.23001", "Hidden paper", 1, true);
+    let mut target = profile.save_and_queue("2611.23002", "Selected paper", 4, true);
+    target.authors = vec!["Ada Lovelace".into()];
+    let position = ReadingPosition {
+        page: 4,
+        ..ReadingPosition::default()
+    };
+    Library::new(profile.library())
+        .save(target, position)
+        .unwrap();
+
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, "Up next  2");
+    key(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("LoVeLaCe".into()));
+    key(&mut workspace, KeyCode::Enter);
+    let filtered = wait(&mut workspace, "Up next  1");
+    assert!(!filtered.contains("Hidden paper"), "{filtered}");
+
+    key(&mut workspace, KeyCode::Enter);
+    wait_at(&mut workspace, "4/9", 53, 18);
+    key(&mut workspace, KeyCode::Esc);
+    let returned = wait(&mut workspace, "Continue reading");
+    assert!(returned.contains("LoVeLaCe"), "{returned}");
+    assert!(returned.contains("Selected paper"), "{returned}");
+    assert!(!returned.contains("Hidden paper"), "{returned}");
+}
+
+#[test]
+fn queue_filter_ctrl_c_clears_while_typing_and_after_apply() {
+    let profile = Profile::new();
+    profile.save_and_queue("2611.23001", "Optics", 1, true);
+    profile.save_and_queue("2611.23002", "Gravity", 1, true);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, "Up next  2");
+
+    let clear = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    for apply in [false, true] {
+        key(&mut workspace, KeyCode::Char('/'));
+        key(&mut workspace, KeyCode::Char('i'));
+        key(&mut workspace, KeyCode::Char('c'));
+        let filtered = wait(&mut workspace, "Up next  1");
+        assert!(filtered.contains("Optics"), "{filtered}");
+        assert!(!filtered.contains("Gravity"), "{filtered}");
+
+        if apply {
+            key(&mut workspace, KeyCode::Enter);
+            wait(&mut workspace, "Ctrl+C  Clear");
+        }
+
+        assert!(workspace.handle_key(clear).is_continue());
+        let restored = wait(&mut workspace, "Up next  2");
+        assert!(!restored.contains("Apply"), "{restored}");
+        assert!(!restored.contains("Ctrl+C  Clear"), "{restored}");
+    }
+}
+
+#[test]
+fn queue_filter_cancel_and_empty_results_keep_hidden_papers_safe() {
+    let profile = Profile::new();
+    let started = profile.save_and_queue("2611.23001", "Started paper", 1, true);
+    profile.save_and_queue("2611.23002", "Next paper", 1, true);
+    let store = ResearchStore::new(profile.library());
+    store
+        .apply_queue(QueueCommand::Opened {
+            id: started.id.clone(),
+            at: OffsetDateTime::UNIX_EPOCH,
+        })
+        .unwrap();
+
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, "Continue reading");
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("started".into()));
+    let preview = wait(&mut workspace, "Apply");
+    assert!(!preview.contains("Next paper"), "{preview}");
+    key(&mut workspace, KeyCode::Esc);
+    let cancelled = wait(&mut workspace, "Next paper");
+    assert!(
+        cancelled
+            .lines()
+            .any(|row| row.contains('▌') && row.contains("Next paper")),
+        "{cancelled}"
+    );
+
+    key(&mut workspace, KeyCode::Char('/'));
+    for ch in "fxarunq".chars() {
+        assert!(workspace.handle_key(KeyCode::Char(ch).into()).is_continue());
+    }
+    key(&mut workspace, KeyCode::Enter);
+    for code in [
+        KeyCode::Char('x'),
+        KeyCode::Char('f'),
+        KeyCode::Char('a'),
+        KeyCode::Enter,
+    ] {
+        key(&mut workspace, code);
+    }
+    let empty = wait_at(&mut workspace, "No matching queued papers", 55, 13);
+    assert!(!empty.contains("Browse saved papers"), "{empty}");
+    assert!(empty.contains("fxarunq"), "{empty}");
+    key(&mut workspace, KeyCode::Char('c'));
+    wait(&mut workspace, "No matching queued papers");
+
+    let clear = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(workspace.handle_key(clear).is_continue());
+    let restored = wait(&mut workspace, "Next paper");
+    assert!(restored.contains("Started paper"), "{restored}");
+    assert!(
+        restored
+            .lines()
+            .any(|row| row.contains('▌') && row.contains("Next paper")),
+        "{restored}"
+    );
+    assert_eq!(store.load_queue().unwrap().reading()[0].id, started.id);
+}
+
+#[test]
 fn paper_identity_is_visible_only_for_matching_continue_reading_titles() {
     let profile = Profile::new();
     let first = profile.save("2611.10001", "Shared title", 2, true);

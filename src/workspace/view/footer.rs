@@ -863,6 +863,12 @@ fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     let queue = &dashboard.queue;
     let enter = StatusCommand::Key(KeyCode::Enter);
 
+    if queue.searching() {
+        footer.shortcut(enter, "Enter", "Apply");
+        footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Cancel");
+        return;
+    }
+
     let mut recovery = Vec::new();
     if queue.has_retry() {
         recovery.push((StatusCommand::Key(KeyCode::Char('r')), "r", "Retry"));
