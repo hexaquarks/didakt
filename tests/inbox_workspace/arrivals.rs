@@ -147,6 +147,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     click_label(&mut workspace, 141, 35, "Apply");
 
     let filtered = render(&workspace, 141, 35);
+    assert!(filtered.contains("2 new papers today"), "{filtered}");
     assert!(filtered.contains("2 subjects ▾"), "{filtered}");
     assert_eq!(filtered.matches("Shared paper").count(), 1, "{filtered}");
     assert!(filtered.contains("Clinical study"), "{filtered}");
@@ -174,6 +175,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
         render(app, 141, 35).contains("2 subjects ▾")
     });
     assert!(!render(&restarted, 141, 35).contains("Excluded paper"));
+    assert!(render(&restarted, 141, 35).contains("2 new papers today"));
     key(&mut restarted, KeyCode::Char('s'));
     click_label(&mut restarted, 141, 35, "☐ All subjects");
     key(&mut restarted, KeyCode::Enter);
@@ -187,6 +189,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     wait(&mut all, |app| {
         render(app, 141, 35).contains("Excluded paper")
     });
+    assert!(render(&all, 141, 35).contains("3 new papers today"));
     key(&mut all, KeyCode::Char('s'));
     let picker = render(&all, 141, 35);
     assert!(picker.contains("☑ All subjects"), "{picker}");
@@ -1692,7 +1695,7 @@ fn seed_unseen_editions(root: &Path) {
 }
 
 #[test]
-fn early_inbox_visit_does_not_clear_badges_for_a_provider_enabled_later() {
+fn today_count_tracks_provider_changes_across_early_visit_and_restart() {
     for hidden in ["arXiv", "OpenAlex"] {
         let profile = tempfile::tempdir().unwrap();
         let root = profile.path();
@@ -1708,18 +1711,23 @@ fn early_inbox_visit_does_not_clear_badges_for_a_provider_enabled_later() {
         toggle_source(&mut workspace, hidden);
 
         wait(&mut workspace, |app| {
-            render(app, 110, 28).contains("new edition")
+            render(app, 110, 28).contains("1 new paper today")
         });
         drop(workspace);
 
         let mut reopened = open();
         wait(&mut reopened, |app| {
-            render(app, 110, 28).contains("1 new edition")
+            render(app, 110, 28).contains("1 new paper today")
         });
 
         toggle_source(&mut reopened, hidden);
         let sidebar = render(&reopened, 110, 28);
-        assert!(!sidebar.contains("new edition"), "{hidden}: {sidebar}");
+        let expected = if hidden == "OpenAlex" {
+            "0 new papers today"
+        } else {
+            "1 new paper today"
+        };
+        assert!(sidebar.contains(expected), "{hidden}: {sidebar}");
     }
 }
 

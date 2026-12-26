@@ -142,7 +142,7 @@ struct ProjectEntry {
 pub(super) struct Counts {
     pub saved: usize,
     pub up_next: usize,
-    pub inbox_unseen_editions: usize,
+    pub inbox_papers_today: Option<usize>,
 }
 
 #[derive(Default)]
@@ -740,20 +740,17 @@ impl Entry {
                 )
             }
             Self::Leaf(Destination::Inbox) => {
-                let count = counts.inbox_unseen_editions;
-                let badge = match count {
-                    0 => None,
-                    1 => Some("1 new edition".into()),
-                    _ => Some(format!("{count} new editions")),
-                };
-
-                destination_lines(
+                let mut lines = destination_lines(
                     width,
                     sidebar.icons.destination(Destination::Inbox),
                     super::inbox::view::TITLE,
-                    badge.as_deref(),
-                    theme::attention(count > 0).remove_modifier(Modifier::BOLD),
-                )
+                    None,
+                    secondary,
+                );
+                if let Some(count) = counts.inbox_papers_today {
+                    lines[1] = papers_today_line(width, count);
+                }
+                lines
             }
             Self::Leaf(Destination::ManageProjects) => {
                 let count = sidebar.active_projects.len();
@@ -879,6 +876,30 @@ impl TreeBranch {
 pub(super) fn paper_count(count: usize) -> String {
     let unit = if count == 1 { "paper" } else { "papers" };
     format!("{count} {unit}")
+}
+
+fn papers_today_line(width: usize, count: usize) -> Line<'static> {
+    const MAX_EXACT_COUNT: usize = 100;
+    let number = if count > MAX_EXACT_COUNT {
+        format!("{MAX_EXACT_COUNT}+")
+    } else {
+        count.to_string()
+    };
+    let unit = if count == 1 { "paper" } else { "papers" };
+    let full = format!("{number} new {unit} today");
+
+    // Keep the first cell clear for the selection rail.
+    let label = if full.len() < width {
+        full
+    } else {
+        format!("{number} new today")
+    };
+    let indent = width
+        .saturating_sub(label.len())
+        .clamp(1, ROOT_TITLE_COLUMN);
+    let label = truncate(&label, width.saturating_sub(indent));
+    let style = theme::attention(count > 0).remove_modifier(Modifier::BOLD);
+    Line::styled(format!("{:indent$}{label}", ""), style)
 }
 
 fn destination_lines(

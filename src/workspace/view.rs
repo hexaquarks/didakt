@@ -299,7 +299,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         super::sidebar::Presentation {
             counts: super::sidebar::Counts {
                 saved: workspace.dashboard.saved_count(),
-                inbox_unseen_editions: workspace.inbox.state.unseen_edition_count(),
+                inbox_papers_today: workspace.inbox.papers_today(),
                 up_next: workspace.dashboard.queue.up_next_count(),
             },
             active: workspace.destination,
