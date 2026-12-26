@@ -65,6 +65,17 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
         result: Ok(FeedResults::Papers(vec![unavailable, unknown, readable])),
     });
 
+    // A notice shares the last title line, which can wrap above the byline.
+    let selected_title = |frame: &str| {
+        frame
+            .lines()
+            .filter_map(|line| line.split_once("▌ ").map(|(_, text)| text))
+            .take_while(|text| !text.starts_with("Fixture author"))
+            .map(|text| text.split(['▐', '▕', '│']).next().unwrap().trim())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+
     for (width, height) in [(72, 18), (66, 14)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut draw = |workspace: &Workspace| {
@@ -73,10 +84,9 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
         };
 
         let missing = draw(&workspace);
-        assert!(
-            missing
-                .lines()
-                .any(|line| line.contains("▌ Unavailable edition") && line.contains("No PDF")),
+        assert_eq!(
+            selected_title(&missing),
+            "Unavailable edition  No PDF",
             "{missing}"
         );
         assert_eq!(missing.matches("No PDF").count(), 1, "{missing}");
@@ -85,31 +95,24 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
         press(&mut workspace, KeyCode::Down);
         let unknown = draw(&workspace);
         assert!(
-            unknown.lines().any(|line| {
-                line.contains("▌ Unverified edition")
-                    && (line.contains("Check failed") || line.contains("PDF check failed"))
-            }),
+            matches!(
+                selected_title(&unknown).as_str(),
+                "Unverified edition  Check failed" | "Unverified edition  PDF check failed"
+            ),
             "{unknown}"
         );
         assert!(unknown.contains("Enter  Details"), "{unknown}");
 
         press(&mut workspace, KeyCode::Down);
         let readable = draw(&workspace);
-        assert!(
-            readable.lines().any(|line| {
-                line.contains("▌ Readable edition")
-                    && !line.contains("No PDF")
-                    && !line.contains("Check failed")
-                    && !line.contains("PDF check failed")
-            }),
-            "{readable}"
-        );
+        assert_eq!(selected_title(&readable), "Readable edition", "{readable}");
         assert!(readable.contains("Enter  Open"), "{readable}");
 
         let date_column = |frame: &str| {
             let metadata = frame
                 .lines()
-                .find(|line| line.contains("▌ Fixture author"))
+                .filter_map(|line| line.split_once("▌ ").map(|(_, text)| text))
+                .find(|text| text.starts_with("Fixture author"))
                 .unwrap_or_else(|| panic!("missing selected byline in {frame}"));
             metadata
                 .find("1970-01-01")
