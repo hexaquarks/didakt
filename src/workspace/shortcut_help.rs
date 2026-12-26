@@ -150,7 +150,12 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Paper", "←/→, PgUp/PgDn or h/l", "Turn page"),
     ("Paper", "↑/↓ or j/k", "Scroll page"),
     ("Paper", "+ or = / -", "PDF zoom in / out"),
-    ("Paper", "Enter", "Focus PDF toolbar or activate control"),
+    ("Paper", "v / V", "Next or previous visible PDF link"),
+    (
+        "Paper",
+        "Enter",
+        "Follow PDF link, focus toolbar or activate control",
+    ),
     ("Paper", "h", "Highlight selected text"),
     ("Paper", "c", "Choose highlight color"),
     ("Paper", "u", "Remove highlight at selection"),

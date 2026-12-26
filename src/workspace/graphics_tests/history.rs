@@ -221,8 +221,8 @@ fn leaving_pages_for_chat_splits_keyboard_browsing_without_moving_focus() {
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
 }
 
-fn present_compact(workspace: &mut Workspace) {
-    let mut terminal = Terminal::new(TestBackend::new(58, HEIGHT)).unwrap();
+fn present_at(workspace: &mut Workspace, width: u16, height: u16) {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     let deadline = Instant::now() + WAIT_FOR_WORKER;
     loop {
         workspace.poll();
@@ -249,10 +249,10 @@ fn compact_traversal_keeps_the_unrounded_source_anchor_across_reflow() {
 
     jump(&mut workspace, 2);
     present(&mut workspace);
-    present_compact(&mut workspace);
+    present_at(&mut workspace, 58, HEIGHT);
     for direction in ['b', 'f', 'b'] {
         press(&mut workspace, KeyCode::Char(direction));
-        present_compact(&mut workspace);
+        present_at(&mut workspace, 58, HEIGHT);
     }
 
     present(&mut workspace);
@@ -527,7 +527,7 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
     assert_eq!(target.pdf_scroll_row, 450_000);
     workspace.park_reader();
     assert!(workspace.resume_tab(&id));
-    present_compact(&mut workspace);
+    present_at(&mut workspace, 58, HEIGHT);
     assert!(wait_for_pdf(&mut workspace).contains("Findings"));
     assert_eq!(workspace.active_document().unwrap().2, target);
 
@@ -716,4 +716,383 @@ fn section_filter_yields_to_settings_and_sidebar_navigation() {
     assert!(workspace.focus.get() == Focus::Content);
     assert!(wait_for_pdf(&mut workspace).contains("FiNd"));
     assert!(workspace.graphics.borrow().at_anchor(anchor));
+}
+
+fn searchable_link_reader() -> (tempfile::TempDir, Workspace) {
+    let pdf = crate::pdf::link_fixture("tests/fixtures/searchable-link.js");
+    let (profile, mut workspace, _) = open_reader_fixture(&pdf);
+    assert_eq!(present(&mut workspace), 1);
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.poll();
+    render(&workspace);
+    workspace.record_pdf_presentation();
+    (profile, workspace)
+}
+
+#[derive(Clone, Copy)]
+enum FindDelivery {
+    EveryEvent,
+    HeldUntilFocus,
+}
+
+fn check_find_escape(delivery: FindDelivery, focus_link: bool) {
+    let (_profile, mut workspace) = searchable_link_reader();
+    let redraw = |workspace: &mut Workspace| {
+        if matches!(delivery, FindDelivery::EveryEvent) {
+            workspace.poll();
+        }
+        render(workspace);
+        workspace.record_pdf_presentation();
+    };
+
+    assert!(workspace.handle_paste("the".to_owned()));
+    redraw(&mut workspace);
+    press(&mut workspace, KeyCode::Enter);
+    redraw(&mut workspace);
+    press(&mut workspace, KeyCode::Char('n'));
+    redraw(&mut workspace);
+
+    if matches!(delivery, FindDelivery::HeldUntilFocus) {
+        let reader = workspace.reader.as_ref().unwrap();
+        assert_eq!(reader.position.page, 1);
+        assert!(reader.search.borrow().as_ref().unwrap().has_request());
+        assert!(
+            workspace
+                .graphics
+                .borrow()
+                .presented_request(reader.position)
+        );
+    }
+
+    if focus_link {
+        press(&mut workspace, KeyCode::Char('v'));
+        if matches!(delivery, FindDelivery::HeldUntilFocus) {
+            assert!(workspace.graphics.borrow().has_link_focus());
+        }
+        redraw(&mut workspace);
+    }
+
+    wait_for_frame(&mut workspace, |frame| frame.contains("2 / 2"));
+    workspace.record_pdf_presentation();
+    let reader = workspace.reader.as_ref().unwrap();
+    assert_eq!(reader.position.page, 3);
+    assert!(
+        workspace
+            .graphics
+            .borrow()
+            .presented_request(reader.position)
+    );
+    assert!(reader.search.borrow().is_some());
+    assert!(!workspace.graphics.borrow().has_link_focus());
+
+    assert_eq!(key(&mut workspace, KeyCode::Esc), 3);
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
+}
+
+#[test]
+fn internal_links_find_reveal_drops_offscreen_focus_on_event_redraw() {
+    check_find_escape(FindDelivery::EveryEvent, true);
+}
+
+#[test]
+fn internal_links_find_reveal_drops_focus_acquired_while_pending() {
+    check_find_escape(FindDelivery::HeldUntilFocus, true);
+}
+
+#[test]
+fn internal_links_find_escape_without_link_focus_clears_the_search() {
+    check_find_escape(FindDelivery::HeldUntilFocus, false);
+}
+
+#[test]
+fn internal_links_visible_focus_takes_escape_before_submitted_find() {
+    let (_profile, mut workspace) = searchable_link_reader();
+    assert!(workspace.handle_paste("missing phrase".to_owned()));
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |frame| frame.contains("No matches"));
+    workspace.record_pdf_presentation();
+
+    assert_eq!(key(&mut workspace, KeyCode::Char('v')), 1);
+    assert!(workspace.graphics.borrow().has_link_focus());
+    assert_eq!(key(&mut workspace, KeyCode::Esc), 1);
+    assert!(!workspace.graphics.borrow().has_link_focus());
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_some());
+
+    assert_eq!(key(&mut workspace, KeyCode::Esc), 1);
+    assert!(workspace.reader.as_ref().unwrap().search.borrow().is_none());
+}
+
+#[test]
+fn internal_links_handle_keys_before_the_focus_outline_is_ready() {
+    for next in [KeyCode::Esc, KeyCode::Enter, KeyCode::Char('v')] {
+        let (_profile, mut workspace, _) =
+            open_reader_fixture(&crate::pdf::internal_link_fixture());
+        present(&mut workspace);
+        let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+        let requested = workspace.active_document().unwrap().2;
+
+        press(&mut workspace, KeyCode::Char('v'));
+        render(&workspace);
+        assert!(!workspace.graphics.borrow().presented_request(requested));
+
+        press(&mut workspace, next);
+        if next == KeyCode::Esc {
+            assert_eq!(present(&mut workspace), 1);
+            assert!(!workspace.graphics.borrow().has_link_focus());
+            continue;
+        }
+
+        if next == KeyCode::Enter {
+            assert_eq!(present(&mut workspace), 2);
+        } else {
+            assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+            assert!(workspace.active_document().unwrap().2.pdf_scroll_row > 0);
+        }
+        assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+        assert!(workspace.graphics.borrow().at_anchor(origin));
+    }
+}
+
+const TALL_HEIGHT: u16 = 50;
+
+fn focus_before_shrink(page: usize) -> (tempfile::TempDir, Workspace) {
+    let (profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    workspace.zoom = Some(crate::workspace::Focus::Content);
+    present(&mut workspace);
+
+    // Page two's return link is near the bottom. Page one's citation stays at the top.
+    if page != 1 {
+        jump(&mut workspace, page);
+    }
+    present_at(&mut workspace, WIDTH, TALL_HEIGHT);
+    press(&mut workspace, KeyCode::Char('v'));
+    assert!(workspace.graphics.borrow().has_link_focus());
+    (profile, workspace)
+}
+
+fn assert_first_shrink_footer(workspace: &Workspace, expected_escape: &str) {
+    use crate::workspace::view::{StatusCommand, status_command};
+
+    // A second draw would rebuild the footer from the already reconciled focus.
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+
+    let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+    let mut escape = String::new();
+    let mut actions = String::new();
+    for point in layout.paper.positions() {
+        match status_command(&mut layout, workspace, point) {
+            Some(StatusCommand::Key(KeyCode::Esc)) => escape.push_str(buffer[point].symbol()),
+            Some(StatusCommand::Actions) => actions.push_str(buffer[point].symbol()),
+            _ => {}
+        }
+    }
+
+    assert_eq!(escape.trim(), expected_escape);
+    assert_eq!(actions.trim(), "a  Actions");
+}
+
+#[test]
+fn internal_links_shrink_clips_pending_focus_before_escape_or_enter() {
+    for next in [KeyCode::Esc, KeyCode::Enter] {
+        let (_profile, mut workspace) = focus_before_shrink(2);
+        let requested = workspace.active_document().unwrap().2;
+        assert_first_shrink_footer(&workspace, "Esc  Back");
+        assert!(!workspace.graphics.borrow().presented_request(requested));
+        workspace.record_pdf_presentation();
+        assert!(!workspace.graphics.borrow().has_link_focus());
+
+        press(&mut workspace, next);
+        if next == KeyCode::Esc {
+            assert!(workspace.reader.is_none());
+        } else {
+            assert_eq!(present(&mut workspace), 2);
+        }
+    }
+}
+
+#[test]
+fn internal_links_shrink_drops_a_painted_link_outside_the_new_view() {
+    let (_profile, mut workspace) = focus_before_shrink(2);
+    present_at(&mut workspace, WIDTH, TALL_HEIGHT);
+    assert!(workspace.graphics.borrow().has_link_focus());
+
+    assert_first_shrink_footer(&workspace, "Esc  Back");
+    let settled = wait_for_pdf(&mut workspace);
+    assert!(settled.contains("Esc  Back"));
+    assert!(!settled.contains("Esc  Clear"));
+    workspace.record_pdf_presentation();
+    assert_eq!(workspace.reader.as_ref().unwrap().position.page, 2);
+    assert!(!workspace.graphics.borrow().has_link_focus());
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.reader.is_none());
+}
+
+#[test]
+fn internal_links_shrink_keeps_a_visible_link_actionable_during_redraw() {
+    for next in [KeyCode::Esc, KeyCode::Enter] {
+        let (_profile, mut workspace) = focus_before_shrink(1);
+        assert_first_shrink_footer(&workspace, "Esc  Clear");
+        workspace.record_pdf_presentation();
+        assert!(workspace.graphics.borrow().has_link_focus());
+
+        let expected = if next == KeyCode::Esc { 1 } else { 2 };
+        assert_eq!(key(&mut workspace, next), expected);
+        assert!(!workspace.graphics.borrow().has_link_focus());
+    }
+}
+
+#[test]
+fn internal_links_footer_clears_focus_before_leaving_the_reader() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('v'));
+    click_pdf_footer_escape(&mut workspace, "Esc  Clear");
+    assert_eq!(present(&mut workspace), 1);
+    assert!(!workspace.graphics.borrow().has_link_focus());
+
+    click_pdf_footer_escape(&mut workspace, "Esc  Back");
+    assert!(workspace.reader.is_none());
+}
+
+#[test]
+fn internal_links_ignore_hidden_and_no_view_clicks_beside_a_visible_link() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let mut cells = buffer
+        .area
+        .positions()
+        .filter(|&point| buffer[point].symbol().contains(IMAGE_CELL));
+    let first = cells.next().unwrap();
+    let width = 1 + cells.take_while(|point| point.y == first.y).count() as u16;
+
+    let click = |workspace: &mut Workspace, x: u16| {
+        let point = Position::new(first.x + x * width / 240, first.y + 1);
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+        mouse(workspace, point, down, KeyModifiers::NONE);
+        mouse(workspace, point, up, KeyModifiers::NONE);
+        assert_eq!(present(workspace), 1);
+    };
+
+    for x in [170, 210] {
+        click(&mut workspace, x);
+        assert!(workspace.graphics.borrow().at_anchor(origin));
+    }
+
+    click(&mut workspace, 140);
+    assert!(workspace.active_document().unwrap().2.pdf_scroll_row > 0);
+    key(&mut workspace, KeyCode::Char('b'));
+    assert!(workspace.graphics.borrow().at_anchor(origin));
+}
+
+#[test]
+fn internal_links_keep_each_keyboard_stop_and_restore_the_view() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    let origin = raster_cells(&workspace);
+    key(&mut workspace, KeyCode::Char('v'));
+    assert_ne!(raster_cells(&workspace), origin);
+    key(&mut workspace, KeyCode::Esc);
+    assert_eq!(raster_cells(&workspace), origin);
+
+    key(&mut workspace, KeyCode::Char('v'));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+    let destination = workspace.active_document().unwrap().2;
+    assert!(destination.pdf_scroll_row > 0);
+    key(&mut workspace, KeyCode::Char('v'));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 2);
+    assert_eq!(workspace.active_document().unwrap().2, destination);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert_eq!(raster_cells(&workspace), origin);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 1);
+}
+
+#[test]
+fn internal_links_distinguish_clicks_from_drags_on_zoomed_scrolled_pages() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('+'));
+    key(&mut workspace, KeyCode::Down);
+    let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let first = buffer
+        .area
+        .positions()
+        .find(|&point| buffer[point].symbol().contains(IMAGE_CELL))
+        .unwrap();
+    let citation = Position::new(first.x + 6, first.y + 1);
+    let away = Position::new(citation.x + 12, citation.y + 3);
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    let up = MouseEventKind::Up(MouseButton::Left);
+
+    mouse(&mut workspace, citation, down, KeyModifiers::SHIFT);
+    mouse(&mut workspace, citation, up, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 1);
+
+    mouse(&mut workspace, citation, down, KeyModifiers::NONE);
+    mouse(&mut workspace, away, drag, KeyModifiers::NONE);
+    mouse(&mut workspace, citation, up, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 1);
+
+    mouse(&mut workspace, citation, down, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 1);
+    mouse(&mut workspace, citation, up, KeyModifiers::NONE);
+    assert_eq!(present(&mut workspace), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert!(workspace.graphics.borrow().at_anchor(origin));
+}
+
+#[test]
+fn internal_links_can_jump_within_one_page() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    let origin = workspace.graphics.borrow().displayed_anchor().unwrap();
+    key(&mut workspace, KeyCode::Char('V'));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+    let target = workspace.graphics.borrow().displayed_anchor().unwrap();
+    assert!(target.position.pdf_scroll_row > 0);
+
+    key(&mut workspace, KeyCode::Char('b'));
+    assert!(workspace.graphics.borrow().at_anchor(origin));
+    key(&mut workspace, KeyCode::Char('f'));
+    assert!(workspace.graphics.borrow().at_anchor(target));
+}
+
+#[test]
+fn internal_links_preserve_forward_on_failed_render_and_branch_after_retry() {
+    let (_profile, mut workspace, _) = open_reader_fixture(&crate::pdf::internal_link_fixture());
+    present(&mut workspace);
+    jump(&mut workspace, 3);
+    present(&mut workspace);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    key(&mut workspace, KeyCode::Char('v'));
+    workspace.graphics.get_mut().fail_page_for_test(2);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace).contains("Retry"));
+    workspace.record_pdf_presentation();
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 3);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+
+    key(&mut workspace, KeyCode::Char('v'));
+    workspace.graphics.get_mut().fail_page_for_test(2);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace).contains("Retry"));
+    workspace.record_pdf_presentation();
+    assert_eq!(key(&mut workspace, KeyCode::Char('r')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
 }

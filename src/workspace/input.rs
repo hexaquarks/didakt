@@ -217,6 +217,13 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
+        if !matches!(
+            key.code,
+            KeyCode::Char('v' | 'V') | KeyCode::Esc | KeyCode::Enter
+        ) {
+            self.graphics.get_mut().clear_link_focus();
+        }
+
         if self.tab_key(key.code) {
             return ControlFlow::Continue(());
         }
@@ -314,6 +321,10 @@ impl Workspace {
             && let Some(reader) = &mut self.reader
             && reader.document().is_some()
         {
+            if reader.link_key(key, self.graphics.get_mut()) {
+                return ControlFlow::Continue(());
+            }
+
             match reader.toolbar_input(key) {
                 ToolbarInput::Handled => return ControlFlow::Continue(()),
                 ToolbarInput::Activate(action) => {
@@ -791,10 +802,11 @@ impl Workspace {
             || (!menu_was_open && self.open_passage_picker(mouse, screen))
             || self.handle_mouse_action(mouse, screen);
 
+        let link_cleared = self.graphics.get_mut().clear_link_focus();
         self.prefix.cancel();
 
         let menu_dismissed = menu_was_open && !self.tabs.menu_open();
-        handled || dismissed || hover_changed || prefix_was_armed || menu_dismissed
+        handled || link_cleared || dismissed || hover_changed || prefix_was_armed || menu_dismissed
     }
 
     fn update_mouse_hover(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
@@ -1260,6 +1272,17 @@ impl Workspace {
         match mouse.kind {
             MouseEventKind::Drag(MouseButton::Left) => graphics.drag_to(point),
             MouseEventKind::Up(MouseButton::Left) => {
+                if mouse.modifiers.is_empty()
+                    && let Some(reader) = &mut self.reader
+                    && graphics.presented_request(reader.position)
+                    && !graphics.can_retry()
+                    && let Some(target) = graphics.clicked_link(point)
+                {
+                    graphics.end_drag();
+                    reader.follow_link(target, graphics);
+                    return true;
+                }
+
                 graphics.release_drag(point, self.editor_settings.auto_copy)
             }
             _ => {
@@ -1509,7 +1532,7 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && let Some((focus, area)) = pane
         {
-            self.handle_pane_click(focus, layout.content_pane(area), point);
+            self.handle_pane_click(focus, layout.content_pane(area), point, mouse.modifiers);
             return true;
         }
         if let Some((focus, _)) = pane {
@@ -1535,7 +1558,9 @@ impl Workspace {
                 }
 
                 if matches!(command, view::StatusCommand::Key(KeyCode::Esc)) {
-                    if self.handle_selection_key(KeyCode::Esc.into()) {
+                    if self.graphics.get_mut().clear_link_focus()
+                        || self.handle_selection_key(KeyCode::Esc.into())
+                    {
                         return;
                     }
 
@@ -1656,7 +1681,13 @@ impl Workspace {
         }
     }
 
-    fn handle_pane_click(&mut self, focus: Focus, area: Rect, point: Position) {
+    fn handle_pane_click(
+        &mut self,
+        focus: Focus,
+        area: Rect,
+        point: Position,
+        modifiers: KeyModifiers,
+    ) {
         if focus == Focus::Assistant
             && !self.notes.visible
             && self.assistant.click_back_to_bottom(point)
@@ -1686,10 +1717,19 @@ impl Workspace {
                 reader.toolbar_focus.set(None);
                 match reader.toolbar_key(point) {
                     Some(key) => self.activate_reader_control(key),
-                    None if self.editing_pdf_search() => {}
+                    None if reader.search_field.is_some() => {}
                     None => {
-                        self.graphics.get_mut().palette = None;
-                        self.graphics.get_mut().begin_drag(point);
+                        let graphics = self.graphics.get_mut();
+                        let document = if modifiers.is_empty()
+                            && graphics.presented_request(reader.position)
+                        {
+                            reader.document()
+                        } else {
+                            None
+                        };
+
+                        graphics.palette = None;
+                        graphics.begin_drag(point, document);
                     }
                 }
             }
