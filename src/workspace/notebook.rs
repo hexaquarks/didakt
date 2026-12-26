@@ -1517,6 +1517,18 @@ impl Sources {
         if key.code == KeyCode::Esc {
             return Navigation::CloseSources;
         }
+        if matches!(self.context, WritingContext::Paper) {
+            let state = self.state.get_mut();
+            let selected_visible = state
+                .hits
+                .iter()
+                .any(|(row, index)| *index == state.selection && row.width > 2);
+            if (key.code == KeyCode::Enter && !selected_visible)
+                || (key.code == KeyCode::Char(EXPORT_KEY) && state.export.is_empty())
+            {
+                return Navigation::Stay;
+            }
+        }
         if key.code == KeyCode::Char(EXPORT_KEY) && !self.citations.entries.is_empty() {
             return Navigation::Export;
         }
@@ -1582,6 +1594,12 @@ impl Sources {
         draw_page: impl FnOnce(&mut Frame, Rect),
     ) {
         if area.height < 2 {
+            let mut state = self.state.borrow_mut();
+            state.hits.clear();
+            state.scroll.clear_geometry();
+            state.open = Rect::default();
+            state.export = Rect::default();
+            state.back = Rect::default();
             return;
         }
 
@@ -1627,8 +1645,15 @@ impl Sources {
             ),
             ("Esc", "Back", Control::Key(KeyCode::Esc)),
         ];
-        let actions = if self.citations.entries.is_empty() {
+        let actions = if self.citations.entries.is_empty() || body.is_empty() {
             &buttons[2..]
+        } else if self
+            .citations
+            .entries
+            .get(state.selection)
+            .is_some_and(|link| self.unavailable(link))
+        {
+            &buttons[1..]
         } else {
             &buttons[..]
         };
@@ -1650,6 +1675,9 @@ impl Sources {
         };
         state.back = hit(KeyCode::Esc);
         state.open = hit(KeyCode::Enter);
+        if matches!(self.context, WritingContext::Paper) && !state.open.is_empty() {
+            frame.render_widget(theme::dialog_keys(&[("Enter", "Open")], true), state.open);
+        }
         state.export = hit(KeyCode::Char(EXPORT_KEY));
         state.hits.clear();
         state.scroll.clear_geometry();
@@ -1720,6 +1748,11 @@ impl Sources {
     pub(super) fn mouse(&mut self, mouse: MouseEvent) -> Navigation {
         let state = self.state.get_mut();
         if state.scroll.wheel(mouse) {
+            if matches!(self.context, WritingContext::Paper) {
+                let window =
+                    state.scroll.start()..state.scroll.visible_end(self.citations.entries.len());
+                state.selection = crate::scrollbar::clamp_selection(state.selection, &window);
+            }
             return Navigation::Stay;
         }
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {

@@ -11,7 +11,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Position, Rect},
     style::Style,
     text::Line,
-    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 use ratatui_textarea::TextArea;
 use uuid::Uuid;
@@ -31,7 +31,7 @@ const DIALOG_WIDTH: u16 = 76;
 const COMPACT_DIALOG_HEIGHT: u16 = 7;
 // Heading, space below it, one content row and the action buttons.
 const MIN_CONTENT_ROWS: u16 = 4;
-const DIALOG_CHROME_ROWS: u16 = 6; // Borders, heading, gap, buttons and divider.
+const DIALOG_CHROME_ROWS: u16 = 7; // Borders, two gaps, heading, buttons and divider.
 const EXCERPT_ROWS: u16 = 7;
 const PREVIEW_ROWS: u16 = 16;
 const MAX_CHOICE_ROWS: u16 = 12;
@@ -200,6 +200,23 @@ impl Capture {
         !text.is_empty() && excerpt.editor.insert_str(text)
     }
 
+    pub(super) fn primary_visible(&self, screen: Rect) -> bool {
+        let layout = self.dialog_layout(screen);
+        !layout.body.is_empty()
+            && self
+                .button_areas(layout.buttons)
+                .iter()
+                .any(|(button, rect)| {
+                    *button == Button::Primary
+                        && rect.height > 0
+                        && rect.width >= self.button_label(*button).len() as u16 + BUTTON_PADDING
+                })
+    }
+
+    pub(super) fn hidden_submit(&self, screen: Rect) -> bool {
+        self.button == Some(Button::Primary) && !self.primary_visible(screen)
+    }
+
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Command> {
         if self.pending || key.kind == KeyEventKind::Release {
             return None;
@@ -257,6 +274,10 @@ impl Capture {
         let layout = self.dialog_layout(screen);
         let point = Position::new(mouse.column, mouse.row);
         if self.choice_count() > 0 && self.view.get_mut().scroll.wheel(mouse) {
+            let count = self.choice_count();
+            let scroll = &self.view.get_mut().scroll;
+            let window = scroll.start()..scroll.visible_end(count);
+            self.select(clamp_selection(self.selection(), &window));
             return None;
         }
         let scroll = self.view.get_mut().scroll.mouse(mouse);
@@ -273,7 +294,9 @@ impl Capture {
 
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
             for (button, area) in self.button_areas(layout.buttons) {
-                if area.contains(point) {
+                if area.contains(point)
+                    && (button != Button::Primary || self.primary_visible(screen))
+                {
                     return self.activate(button);
                 }
             }
@@ -528,18 +551,8 @@ impl Capture {
 
     pub(super) fn draw(&self, frame: &mut Frame) {
         let layout = self.dialog_layout(frame.area());
-        frame.render_widget(Clear, layout.area);
-        frame.render_widget(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .title(Line::styled(
-                    format!(" {} ", self.title()),
-                    theme::title(true),
-                ))
-                .style(theme::dialog())
-                .border_style(theme::focus_rail(true)),
-            layout.area,
-        );
+        theme::draw_dialog(frame, layout.area, self.title());
+
         frame.render_widget(
             Paragraph::new(self.context()).style(theme::muted()),
             layout.context,
@@ -550,15 +563,27 @@ impl Capture {
             self.draw_button(frame, button, area);
         }
 
-        let hint = if let Some(error) = &self.error {
-            Paragraph::new(compact_line(error))
+        let mut rule = layout.rule;
+        let mut hint = layout.hint;
+        if let Some(error) = &self.error {
+            let message = Paragraph::new(compact_line(error))
                 .style(Style::default().fg(theme::ERROR))
-                .wrap(Wrap { trim: true })
-        } else {
-            Paragraph::new(self.hint())
-        };
-        draw_footer_rule(frame, layout.rule);
-        frame.render_widget(hint, layout.hint);
+                .wrap(Wrap { trim: true });
+            let rows = hint.height.saturating_sub(1).min(2);
+            frame.render_widget(
+                message,
+                Rect {
+                    height: rows,
+                    y: rule.y,
+                    ..hint
+                },
+            );
+            rule.y += rows;
+            hint.y += rows;
+            hint.height -= rows;
+        }
+        draw_footer_rule(frame, rule);
+        self.draw_hint(frame, hint);
     }
 
     fn dialog_layout(&self, screen: Rect) -> DialogLayout {
@@ -591,17 +616,26 @@ impl Capture {
         }
     }
 
-    fn hint(&self) -> Line<'static> {
+    fn draw_hint(&self, frame: &mut Frame, area: Rect) {
         if self.pending {
-            return Line::styled("Saving to notebook…", theme::muted());
+            frame.render_widget(Line::styled("Saving to notebook…", theme::muted()), area);
+            return;
         }
 
-        match self.step {
-            Step::Excerpt => theme::shortcuts(&[("Tab", "next")]),
-            Step::Preview => theme::shortcuts(&[("↑/↓", "scroll"), ("Tab", "buttons")]),
-            _ if self.choice_count() > 0 => theme::shortcuts(&[("Enter", "select")]),
-            _ => Line::default(),
-        }
+        let bindings: &[(&str, &str)] = match (self.button, self.step) {
+            (Some(_), _) => &[("Enter", "Activate"), ("Esc", "Cancel"), ("Tab", "Focus")],
+            (_, Step::Preview) => &[("↑/↓", "Scroll"), ("Esc", "Cancel"), ("Tab", "Buttons")],
+            _ if self.choice_count() > 0 => &[
+                ("Enter", "Select"),
+                ("Esc", "Cancel"),
+                ("↑/↓", "Move"),
+                ("Tab", "Buttons"),
+            ],
+            _ => &[("Tab", "Next"), ("Esc", "Cancel")],
+        };
+        let primary = self.button == Some(Button::Primary)
+            || (self.button.is_none() && self.choice_count() > 0);
+        theme::draw_keys(frame, area, bindings, primary);
     }
 
     fn draw_button(&self, frame: &mut Frame, button: Button, area: Rect) {
@@ -787,7 +821,7 @@ impl DialogLayout {
     fn new(screen: Rect, body_rows: u16, has_error: bool) -> Self {
         let width = DIALOG_WIDTH.min(screen.width);
         let hint_height = if has_error && screen.height > COMPACT_DIALOG_HEIGHT {
-            2
+            3
         } else {
             1
         };
@@ -1152,6 +1186,35 @@ mod tests {
         press(capture, KeyCode::Enter);
         press(capture, KeyCode::Tab);
         append(key(capture, KeyCode::Enter))
+    }
+
+    #[test]
+    fn dialog_capture_steps() {
+        let mut capture = Capture::page(
+            paper("2611.34934"),
+            page_number(12),
+            "Long excerpt",
+            vec![target("Study notes")],
+        );
+        let check = |capture: &Capture, key| {
+            crate::workspace::dialog_tests::assert_dialog(capture.title(), key, |frame| {
+                capture.draw(frame)
+            });
+        };
+        for code in [
+            KeyCode::Tab,
+            KeyCode::Enter,
+            KeyCode::Enter,
+            KeyCode::Enter,
+            KeyCode::Tab,
+        ] {
+            press(&mut capture, code);
+            check(&capture, "Esc");
+        }
+        append(key(&mut capture, KeyCode::Enter));
+        check(&capture, "Saving");
+        capture.failed("Notebook is locked".into());
+        check(&capture, "Cancel");
     }
 
     #[test]

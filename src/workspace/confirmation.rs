@@ -4,7 +4,7 @@ use ratatui::{
     layout::{Alignment, Margin, Position, Rect},
     style::{Modifier, Style},
     text::Line,
-    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 use super::research::{RemovalConsent, SavedMemberships};
@@ -14,7 +14,7 @@ use crate::paper::PaperId;
 use crate::theme;
 
 const FORM_WIDTH: u16 = 76;
-const FORM_MARGIN: Margin = Margin::new(theme::PANEL_PADDING, 1);
+const FORM_MARGIN: Margin = Margin::new(theme::PANEL_PADDING + 1, 1);
 const FOOTER_HEIGHT: u16 = 4;
 const BUTTON_RULE_AND_HELP_ROWS: u16 = 3;
 const BUTTON_GAP: u16 = 2;
@@ -69,7 +69,7 @@ impl FormLayout {
         // Give up the gap, then the shortcuts, before scrolling the message.
         let available = inner.height.saturating_sub(rows);
         let compact_footer = available < BUTTON_RULE_AND_HELP_ROWS
-            || usize::from(inner.width) < confirmation_shortcuts("select").width();
+            || usize::from(area.width.saturating_sub(2)) < confirmation_shortcuts("select").width();
         let footer = if compact_footer {
             1
         } else {
@@ -103,7 +103,10 @@ impl FormLayout {
 
         // Compact confirmations need the full message width for all three bindings.
         if usize::from(shortcuts.width) < confirmation_shortcuts("select").width() {
-            shortcuts = inner;
+            let full_width = area.inner(Margin::new(1, 1));
+            let required = confirmation_shortcuts("select").width() as u16;
+            let inset = (full_width.width.saturating_sub(required)) / 2;
+            shortcuts = full_width.inner(Margin::new(inset, 0));
         }
 
         let [_, rule, help] = super::view::shortcut_rows(shortcuts, help_rows, 1);
@@ -207,6 +210,9 @@ impl Confirmation {
         let (_, submit_label) = self.labels();
         let layout = FormLayout::new(screen, &self.message, submit_label);
 
+        let can_submit = !layout.body.is_empty()
+            && !layout.buttons[1].is_empty()
+            && layout.buttons[1].width >= submit_label.len() as u16 + 2;
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Esc => return Some(DialogAction::Cancel),
@@ -217,7 +223,7 @@ impl Confirmation {
                 KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(layout.body.height),
                 KeyCode::PageDown => self.scroll = self.scroll.saturating_add(layout.body.height),
                 KeyCode::Tab | KeyCode::BackTab => self.submit_focused = !self.submit_focused,
-                KeyCode::Enter => {
+                KeyCode::Enter if !self.submit_focused || can_submit => {
                     return Some(if self.submit_focused {
                         DialogAction::Submit
                     } else {
@@ -235,7 +241,7 @@ impl Confirmation {
                     if cancel.contains(point) {
                         return Some(DialogAction::Cancel);
                     }
-                    if submit.contains(point) {
+                    if can_submit && submit.contains(point) {
                         return Some(DialogAction::Submit);
                     }
                 }
@@ -257,15 +263,8 @@ impl Confirmation {
         let (title, submit_label) = self.labels();
         let layout = FormLayout::new(frame.area(), &self.message, submit_label);
 
-        frame.render_widget(Clear, layout.area);
-        frame.render_widget(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .title(Line::styled(title, theme::title(true)))
-                .style(theme::dialog())
-                .border_style(theme::focus_rail(true)),
-            layout.area,
-        );
+        theme::draw_dialog(frame, layout.area, title);
+
         frame.render_widget(
             Paragraph::new(self.message.as_str())
                 .wrap(Wrap { trim: false })

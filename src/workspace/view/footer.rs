@@ -46,20 +46,45 @@ pub(super) fn footer_content(area: Rect) -> Rect {
 
 pub(in crate::workspace) const CHECKLIST_WIDTH: u16 = 65;
 
-pub(in crate::workspace) fn draw_checklist_actions(frame: &mut Frame, area: Rect) -> [Rect; 3] {
+pub(in crate::workspace) fn draw_checklist_actions(
+    frame: &mut Frame,
+    area: Rect,
+    selectable: bool,
+) -> [Rect; 3] {
     let mut actions = [Rect::default(); 3];
     let mut x = area.x;
-    let bindings = [("↵", "Apply"), ("Esc", "Cancel"), ("Space", "Toggle")];
+    if area.is_empty() {
+        return actions;
+    }
+
+    let bindings = [("Enter", "Apply"), ("Esc", "Cancel"), ("Space", "Toggle")];
 
     let compact = theme::shortcuts(&bindings).width() > usize::from(area.width);
     for (target, (key, label)) in actions.iter_mut().zip(bindings) {
+        let primary = key == "Enter";
+        if !selectable && key != "Esc" {
+            continue;
+        }
+
         let line = if compact {
+            let space = if area.width < 35 && key == "Space" {
+                ""
+            } else {
+                " "
+            };
             Line::from(vec![
-                Span::styled(key, theme::keycap(key).style),
-                Span::styled(format!(" {label}"), theme::muted()),
+                Span::styled(
+                    key,
+                    if primary {
+                        theme::primary_action()
+                    } else {
+                        theme::keycap(key).style
+                    },
+                ),
+                Span::styled(format!("{space}{label}"), theme::muted()),
             ])
         } else {
-            theme::shortcuts(&[(key, label)])
+            theme::dialog_keys(&[(key, label)], primary)
         };
 
         let width = line.width() as u16;
@@ -69,46 +94,25 @@ pub(in crate::workspace) fn draw_checklist_actions(frame: &mut Frame, area: Rect
 
         *target = Rect::new(x, area.y, width, 1);
         frame.render_widget(line, *target);
-        x += width + CONTROL_GAP as u16;
+        x += width + if compact { 1 } else { CONTROL_GAP as u16 };
     }
 
+    if selectable {
+        let navigation = Rect::new(x, area.y, area.right().saturating_sub(x), area.height);
+        theme::draw_keys(frame, navigation, &[("↑/↓", "Move")], false);
+    }
     actions
 }
 
 pub(in crate::workspace) fn dialog_content(area: Rect) -> Rect {
-    footer_content(Block::bordered().inner(area))
+    let inner = footer_content(Block::bordered().inner(area));
+    // On short screens preserve a choice, its context and the action row.
+    let top_gap = u16::from(inner.height >= 6);
+    super::below_header(inner, top_gap)
 }
 
-// Callers choose how many key rows fit. Only spend another row if the body can spare it.
-pub(in crate::workspace) fn shortcut_rows(area: Rect, rows: u16, min_body: u16) -> [Rect; 3] {
-    let height = rows.min(area.height);
-    let body_rows = area.height - height;
-    let rule_height = u16::from(height > 0 && body_rows > min_body);
-
-    let keys = Rect::new(area.x, area.bottom() - height, area.width, height);
-    let rule = Rect::new(area.x, keys.y - rule_height, area.width, rule_height);
-    let body = Rect {
-        height: rule.y - area.y,
-        ..area
-    };
-
-    [body, rule, keys]
-}
-
-pub(in crate::workspace) fn draw_footer_rule(frame: &mut Frame, area: Rect) {
-    if area.is_empty() {
-        return;
-    }
-
-    frame.render_widget(footer_rule(area.width), area);
-}
-
-fn footer_rule(width: u16) -> Line<'static> {
-    Line::styled(
-        "─".repeat(usize::from(width)),
-        theme::muted().fg(theme::DIVIDER),
-    )
-}
+use theme::footer_rule;
+pub(in crate::workspace) use theme::{draw_footer_rule, shortcut_rows};
 
 #[derive(Clone, Copy)]
 pub(in crate::workspace) enum StatusCommand {

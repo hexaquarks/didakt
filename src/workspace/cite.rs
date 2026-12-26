@@ -5,7 +5,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Position, Rect},
     text::Line,
-    widgets::{Block, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
 use crate::{
@@ -190,7 +190,7 @@ impl Dialog {
                         self.select((self.selected + 1) % count);
                         return Action::Stay;
                     }
-                    KeyCode::Enter if !writing => {
+                    KeyCode::Enter if !writing && !self.controls.borrow().copy.is_empty() => {
                         return Action::Copy;
                     }
                     KeyCode::Up | KeyCode::Char('k') => start.saturating_sub(1),
@@ -255,14 +255,11 @@ impl Dialog {
             area,
             ..Controls::default()
         };
-        let block = Block::bordered()
-            .border_style(theme::focus_rail(true))
-            .style(theme::dialog())
-            .title(Line::styled(" Cite paper ", theme::dialog_title()));
-        frame.render_widget(Clear, area);
-        frame.render_widget(block, area);
+        theme::draw_dialog(frame, area, "Cite paper");
 
-        let [mut body, rule, footer] = view::shortcut_rows(view::dialog_content(area), 1, 1);
+        let content = view::dialog_content(area);
+        let [mut body, rule, footer] =
+            view::shortcut_rows(content, u16::from(content.height > 1), 1);
         self.draw_footer(frame, footer, &mut controls);
         view::draw_footer_rule(frame, rule);
 
@@ -360,12 +357,23 @@ impl Dialog {
         let mut x = footer.x;
         let compact = footer.width < 52;
         let label = if compact { "Copy" } else { "Copy citation" };
-        let copy = theme::keycap_action("Enter", label, theme::primary_action());
+        if matches!(self.copy, CopyState::Writing) {
+            controls.close = Rect {
+                width: footer.width.min(10),
+                ..footer
+            };
+            frame.render_widget(theme::shortcuts(&[("Esc", "Back")]), controls.close);
+            return;
+        }
+        let copy = theme::dialog_keys(&[("Enter", label)], true);
         let close = theme::keycap_action("Esc", "Back", theme::dialog());
         let format = theme::keycap_action("Tab", "Format", theme::dialog());
 
         for (line, target) in [(copy, &mut controls.copy), (close, &mut controls.close)] {
-            let width = (line.width() as u16).min(footer.right().saturating_sub(x));
+            let width = line.width() as u16;
+            if width > footer.right().saturating_sub(x) {
+                continue;
+            }
             *target = Rect::new(x, footer.y, width, footer.height);
             frame.render_widget(line, *target);
             x = target.right().saturating_add(2);
@@ -374,5 +382,19 @@ impl Dialog {
             controls.format = Rect::new(x, footer.y, format.width() as u16, footer.height);
             frame.render_widget(format, controls.format);
         }
+    }
+}
+
+#[test]
+fn dialog_copy_states() {
+    let mut dialog = Dialog::new(&super::dialog_tests::paper());
+    for state in [
+        CopyState::Writing,
+        CopyState::Busy,
+        CopyState::Copied,
+        CopyState::Failed,
+    ] {
+        dialog.copy = state;
+        super::dialog_tests::assert_dialog("Cite paper", "Esc", |frame| dialog.draw(frame));
     }
 }

@@ -178,6 +178,11 @@ impl ProjectUi {
             return None;
         }
         if let Some(dialog) = &mut self.dialog {
+            if matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
+                && dialog.action_hidden(self.screen.get(), self.error.is_some())
+            {
+                return None;
+            }
             let action = dialog.key(key, saved, &self.projects);
             return self.dialog_action(action);
         }

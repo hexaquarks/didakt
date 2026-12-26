@@ -5,7 +5,7 @@ use ratatui::{
     layout::{Margin, Rect},
     style::Style,
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
+    widgets::{Block, Clear, Paragraph, Wrap},
 };
 
 use crate::assistant::{ExplanationLevel, panel::draw_chat_status, usage::Usage};
@@ -34,10 +34,11 @@ impl ProviderDialog {
         Some(zeroize::Zeroizing::new(message))
     }
 
-    fn centered_layout(&self, screen: Rect) -> (Rect, Rect) {
+    fn centered_layout(&self, screen: Rect) -> (Rect, Rect, u16) {
         let width = screen.width.min(DIALOG_WIDTH);
         let inner_width = width.saturating_sub(2);
         let inset = self.method_inset(inner_width, screen.height.saturating_sub(2));
+        let inner_width = inner_width.saturating_sub(2 * inset);
         let rows = if self.step == Step::Message {
             let message = Paragraph::new(self.message.as_str()).wrap(Wrap { trim: false });
             let text_width = inner_width.max(1);
@@ -70,8 +71,8 @@ impl ProviderDialog {
         let account_rows = self.centered_account_rows(inner_width);
         let required = content_rows.saturating_add(2 + extra + account_rows);
         let spare = screen.height.saturating_sub(required);
-        let padding = u16::from(self.step == Step::ChooseMethod && spare >= 2);
-        let height = screen.height.min(required + 2 * padding);
+        let padding = spare.min(3);
+        let height = screen.height.min(required.saturating_add(padding));
 
         let area = Rect::new(
             screen.x + (screen.width - width) / 2,
@@ -79,16 +80,46 @@ impl ProviderDialog {
             width,
             height,
         );
-        let body = Block::bordered()
-            .inner(area)
-            .inner(Margin::new(inset, padding));
+        let inner = Block::bordered().inner(area).inner(Margin::new(inset, 0));
+        (area, inner, required - 2)
+    }
 
-        (area, body)
+    fn draw_controls(&self, frame: &mut Frame, mut inner: Rect, required: u16) -> Rect {
+        let spare = inner.height.saturating_sub(required);
+        if spare >= 3 {
+            inner.y += 1;
+            inner.height -= 1;
+        }
+
+        if self.step == Step::Saving {
+            return inner;
+        }
+
+        let [body, rule, keys] = theme::shortcut_rows(inner, u16::from(spare > 0), required);
+        theme::draw_footer_rule(frame, rule);
+        let actions: &[(&str, &str)] = match self.step {
+            Step::Message => &[("Enter", "Close"), ("Esc", "Close")],
+            Step::EnterKey if !self.key_rejected => &[("Enter", "Continue"), ("Esc", "Cancel")],
+            Step::ChooseModel if self.models.is_empty() => &[("Enter", "Retry"), ("Esc", "Cancel")],
+            Step::ChooseProvider | Step::ChooseMethod | Step::ChooseModel
+                if !self.choices().is_empty() =>
+            {
+                &[("Enter", "Select"), ("Esc", "Cancel"), ("↑/↓", "Move")]
+            }
+            _ => &[("Esc", "Cancel")],
+        };
+        theme::draw_keys(
+            frame,
+            keys,
+            actions,
+            actions.len() > 1 && self.step != Step::Message,
+        );
+        body
     }
 
     fn method_inset(&self, width: u16, height: u16) -> u16 {
         if self.step != Step::ChooseMethod {
-            return 0;
+            return if width >= 40 { theme::PANEL_PADDING } else { 0 };
         }
 
         let padded_width = width.saturating_sub(2 * theme::PANEL_PADDING);
@@ -186,6 +217,25 @@ impl ProviderDialog {
         let available = chat.height - status_height;
         let empty = self.step == Step::ChooseModel && self.models.is_empty();
 
+        let margin = if chat.width >= 42 {
+            1 + theme::PANEL_PADDING
+        } else {
+            1
+        };
+        let width = chat.width.saturating_sub(2 * margin);
+        let title = self.model_heading();
+        let min_rows = self
+            .error_rows(width)
+            .saturating_add(u16::from(!empty))
+            .max(1);
+        if available >= min_rows.saturating_add(5) && title.len() + 4 <= usize::from(chat.width) {
+            let rows = min_rows.saturating_add(self.models.len().saturating_sub(1) as u16);
+            let height = available.min(rows.saturating_add(5));
+            let area = Rect::new(chat.x, bottom - height, chat.width, height);
+            theme::draw_dialog(frame, area, &title);
+            return self.draw_controls(frame, area.inner(Margin::new(margin, 1)), min_rows);
+        }
+
         // Empty pickers have no selection marker. Align wrapped feedback with the labels.
         let mut inset = if empty {
             MODEL_LABEL_INSET.min(chat.width.saturating_sub(1) / 2)
@@ -282,7 +332,7 @@ impl ProviderDialog {
     }
 
     fn draw_centered_panel(&self, frame: &mut Frame) -> Rect {
-        let (area, body) = self.centered_layout(frame.area());
+        let (area, body, required) = self.centered_layout(frame.area());
         if area.is_empty() {
             return body;
         }
@@ -306,15 +356,8 @@ impl ProviderDialog {
             Step::ConnectingCodex => " ChatGPT / Codex ",
             Step::Saving | Step::Message => " Provider settings ",
         };
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(theme::focus_rail(true))
-                .title(Line::styled(title, theme::title(true)))
-                .style(theme::dialog()),
-            area,
-        );
+        theme::draw_dialog(frame, area, title);
+        let body = self.draw_controls(frame, body, required);
 
         let account_rows = self
             .centered_account_rows(body.width)
@@ -432,8 +475,11 @@ impl ProviderDialog {
     }
 
     pub(super) fn choice_area(&self, body: Rect) -> Rect {
-        let keep_choice = self.step != Step::ChooseModel || !self.models.is_empty();
-        let available = body.height.saturating_sub(u16::from(keep_choice));
+        if self.step == Step::ChooseModel && self.models.is_empty() {
+            return Rect { height: 0, ..body };
+        }
+
+        let available = body.height.saturating_sub(1);
         let message_rows = self.error_rows(body.width).min(available);
 
         let mut height = body.height - message_rows;
@@ -486,6 +532,49 @@ fn draw_text(frame: &mut Frame, area: Rect, text: &str, style: Style) {
             area,
         );
     }
+}
+
+#[test]
+fn dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+    let mut dialog = ProviderDialog::new();
+    for step in [
+        Step::ChooseProvider,
+        Step::ChooseMethod,
+        Step::EnterKey,
+        Step::ConnectingCodex,
+        Step::ConnectingCopilot,
+        Step::LoadingModels,
+        Step::ChooseModel,
+        Step::Message,
+    ] {
+        dialog.step = step;
+        dialog.models = vec!["sample-model".into()];
+        dialog.message = "Example".into();
+        let title = match step {
+            Step::ChooseProvider => "Choose a provider",
+            Step::ChooseMethod => "Choose a sign-in method",
+            Step::EnterKey => "Enter an API key",
+            Step::ConnectingCodex => "ChatGPT / Codex",
+            Step::ConnectingCopilot => "GitHub Copilot",
+            Step::LoadingModels | Step::ChooseModel => "Choose a model",
+            Step::Message | Step::Saving => "Provider settings",
+        };
+        assert_dialog(title, "Esc", |frame| {
+            dialog.draw(frame, Rect::default(), "", None, Usage::default())
+        });
+    }
+
+    dialog.step = Step::ChooseModel;
+    dialog.models.clear();
+    assert_dialog("Choose a model", "Retry", |frame| {
+        dialog.draw(frame, Rect::default(), "", None, Usage::default())
+    });
+
+    dialog.step = Step::Saving;
+    crate::workspace::dialog_tests::assert_busy("Provider settings", |frame| {
+        dialog.draw(frame, Rect::default(), "", None, Usage::default())
+    });
 }
 
 #[cfg(test)]

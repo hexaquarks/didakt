@@ -3,9 +3,9 @@ use std::{cell::RefCell, num::NonZeroUsize};
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
-    layout::{Margin, Position, Rect},
+    layout::{Position, Rect},
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
 use super::{notebook::ReaderAction, notebook_sources::SourceLink};
@@ -21,7 +21,7 @@ use super::{
 };
 
 const MENU_WIDTH: u16 = 68;
-const MENU_MARGIN: Margin = Margin::new(2, 1);
+
 const HEADER_ROWS: u16 = 3;
 
 #[derive(Clone, Copy)]
@@ -144,24 +144,26 @@ impl Menu {
         let width = screen.width.min(MENU_WIDTH);
         let height = screen
             .height
-            .min(2 + HEADER_ROWS + self.commands.len() as u16);
+            .min(5 + HEADER_ROWS + self.commands.len() as u16);
         let area = Rect::new(
             screen.x + (screen.width - width) / 2,
             screen.y + (screen.height - height) / 2,
             width,
             height,
         );
-        let inner = if area.width >= 8 && area.height >= 3 {
-            area.inner(MENU_MARGIN)
-        } else {
-            area
-        };
+        let [body, _, _] = Self::rows(area);
+        (area, body)
+    }
 
-        (area, inner)
+    fn rows(area: Rect) -> [Rect; 3] {
+        let inner = super::view::dialog_content(area);
+        let footer = u16::from(inner.height >= 3);
+        super::view::shortcut_rows(inner, footer, 1)
     }
 
     fn list_area(&self, inner: Rect) -> Rect {
-        let header = HEADER_ROWS.min(inner.height.saturating_sub(1));
+        let commands = if inner.height > 2 { 2 } else { 1 };
+        let header = HEADER_ROWS.min(inner.height.saturating_sub(commands));
         Rect {
             y: inner.y + header,
             height: inner.height - header,
@@ -266,21 +268,17 @@ impl Menu {
         let rows = geometry.body(list);
         let mut scroll = self.scroll.borrow_mut();
         let visible = scroll.visible(&geometry, Some(self.selected));
-        frame.render_widget(Clear, area);
-
-        let surface = Block::default().style(theme::dialog());
-        if area == inner {
-            frame.render_widget(surface, area);
-        } else {
-            frame.render_widget(
-                surface
-                    .borders(ratatui::widgets::Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(Line::styled(" Actions ", theme::title(true)))
-                    .border_style(theme::focus_rail(true)),
-                area,
+        theme::draw_dialog(frame, area, "Actions");
+        let [_, rule, keys] = Self::rows(area);
+        super::view::draw_footer_rule(frame, rule);
+        let enabled = self.commands[self.selected].enabled() && visible.contains(&self.selected);
+        let bindings = [("Enter", "Select"), ("Esc", "Cancel"), ("↑/↓", "Move")];
+        let primary = enabled
+            && !matches!(
+                self.commands[self.selected],
+                Command::RemoveFromQueue | Command::Project(ProjectOption::Archive(_))
             );
-        }
+        theme::draw_keys(frame, keys, &bindings[usize::from(!enabled)..], primary);
 
         let header_height = rows.y - inner.y;
         if header_height > 0 {
@@ -772,4 +770,16 @@ impl Workspace {
 
         true
     }
+}
+
+#[test]
+fn dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+    let menu = Menu {
+        target: MenuTarget::Note(crate::workspace::dialog_tests::paper()),
+        commands: vec![Command::Cite, Command::Sources, Command::ExportNote],
+        selected: 0,
+        scroll: RefCell::default(),
+    };
+    assert_dialog("Actions", "Enter", |frame| menu.draw(frame));
 }

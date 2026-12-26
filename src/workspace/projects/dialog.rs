@@ -3,14 +3,14 @@ use crossterm::event::{
 };
 use ratatui::{
     Frame,
-    layout::{Margin, Position, Rect},
+    layout::{Position, Rect},
     style::Style,
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Paragraph},
+    widgets::Paragraph,
 };
 use ratatui_textarea::{CursorMove, TextArea};
 
-use crate::workspace::terminal_icons;
+use crate::workspace::{terminal_icons, view};
 use crate::{
     library::{ReadingPosition, SavedPapers},
     paper::{Paper, PaperId},
@@ -214,6 +214,20 @@ impl Dialog {
         }
     }
 
+    pub(super) fn action_hidden(&self, screen: Rect, has_status: bool) -> bool {
+        let layout = self.layout(screen, has_status);
+        match self {
+            Self::Name(_) => layout.field.is_empty(),
+            Self::Add(_) => layout.body.is_empty() || layout.submit.is_empty(),
+            Self::Destinations(_) => layout.body.is_empty(),
+            Self::Confirm(confirm) => {
+                layout.submit.is_empty()
+                    || layout.submit.width < button_width(confirm.label)
+                    || usize::from(layout.body.height) < confirm.lines.len()
+            }
+        }
+    }
+
     pub(super) fn mouse(
         &mut self,
         mouse: MouseEvent,
@@ -227,6 +241,10 @@ impl Dialog {
             .then_some(Position::new(mouse.column, mouse.row));
         if click.is_some_and(|point| layout.cancel.contains(point)) {
             return DialogAction::Close;
+        }
+
+        if self.action_hidden(screen, has_status) {
+            return DialogAction::Stay;
         }
 
         match self {
@@ -243,7 +261,7 @@ impl Dialog {
             }
             Self::Destinations(picker) => {
                 let rows = picker.rows(projects);
-                if let Some(destination) = picker.cursor.mouse(mouse, &rows) {
+                if let Some(destination) = picker.cursor.dialog_mouse(mouse, &rows) {
                     return picker.select(destination);
                 }
                 if click.is_some_and(|point| layout.submit.contains(point))
@@ -313,19 +331,48 @@ impl Dialog {
         saved: &SavedPapers,
         projects: &Projects,
         status: Option<(&str, Style)>,
+        pending: bool,
     ) {
-        let layout = self.layout(frame.area(), status.is_some());
-        frame.render_widget(Clear, layout.panel);
-        frame.render_widget(
-            Block::bordered()
-                .title(Line::styled(
-                    format!(" {} ", self.title(projects)),
-                    theme::title(true),
-                ))
-                .border_type(BorderType::Rounded)
-                .style(theme::dialog())
-                .border_style(theme::focus_rail(true)),
-            layout.panel,
+        let mut layout = self.layout(frame.area(), status.is_some());
+        if pending {
+            layout.cancel = Rect::default();
+            layout.submit = Rect::default();
+            layout.keys = Rect::default();
+            layout.rule = Rect::default();
+        }
+        theme::draw_dialog(frame, layout.panel, &self.title(projects));
+        view::draw_footer_rule(frame, layout.rule);
+        let (action, movement) = match self {
+            Self::Name(form) if form.focused == NameFocus::Cancel => ("Cancel", "Tab"),
+            Self::Name(form) => (form.submit_label(), "Tab"),
+            Self::Destinations(_) => ("Select", "↑/↓"),
+            Self::Add(picker) if picker.search_focused => ("List", "Tab"),
+            Self::Add(picker) if picker.selected.is_empty() => ("", "Tab"),
+            Self::Add(_) => ("Add", "Tab"),
+            Self::Confirm(confirm) if confirm.submit => (confirm.label, "←/→"),
+            Self::Confirm(_) => ("Cancel", "←/→"),
+        };
+        let mut bindings = vec![("Enter", action), ("Esc", "Cancel")];
+        if let Self::Add(picker) = self
+            && !picker.search_focused
+        {
+            if picker
+                .cursor
+                .selected(&picker.rows(saved, projects))
+                .is_some()
+            {
+                bindings.push(("Space", "Toggle"));
+                bindings.push(("↑/↓", "Move"));
+            }
+            bindings.push(("/", "Search"));
+        }
+        bindings.push((movement, "Move"));
+        let primary = !matches!(self, Self::Confirm(_)) && action != "Cancel" && !action.is_empty();
+        theme::draw_keys(
+            frame,
+            layout.keys,
+            &bindings[usize::from(action.is_empty())..],
+            primary,
         );
 
         match self {
@@ -655,7 +702,7 @@ impl AddPicker {
             }
         }
         let rows = self.rows(saved, projects);
-        if let Some(id) = self.cursor.mouse(mouse, &rows) {
+        if let Some(id) = self.cursor.dialog_mouse(mouse, &rows) {
             self.search_focused = false;
             self.toggle(id, projects);
         }
@@ -828,6 +875,8 @@ impl Confirm {
 #[derive(Clone, Copy)]
 struct Layout {
     panel: Rect,
+    rule: Rect,
+    keys: Rect,
     label: Rect,
     field: Rect,
     body: Rect,
@@ -845,20 +894,23 @@ impl Layout {
         submit_width: u16,
     ) -> Self {
         let width = screen.width.min(DIALOG_WIDTH);
-        let height = screen.height.min(preferred_height);
+        let height = screen.height.min(preferred_height + 3);
         let panel = Rect::new(
             screen.x + (screen.width - width) / 2,
             screen.y + (screen.height - height) / 2,
             width,
             height,
         );
-        let inner = panel.inner(Margin::new(1, 1));
+        let inner = view::dialog_content(panel);
+        let min_rows = if field { 4 } else { 3 } + u16::from(status);
+        let [inner, rule, keys] =
+            view::shortcut_rows(inner, u16::from(inner.height > min_rows), min_rows);
         let footer_rows = u16::from(inner.height > 1);
         let status_rows = u16::from(status && inner.height > 2);
         let content_rows = inner.height.saturating_sub(footer_rows + status_rows);
         let label_rows = u16::from(field && content_rows > 2);
         let field_rows = u16::from(field && content_rows > 0);
-        let gap = u16::from(content_rows > 4);
+        let gap = u16::from(field && content_rows > 4);
         let body_offset = label_rows + field_rows + gap;
 
         let footer_y = inner
@@ -869,6 +921,8 @@ impl Layout {
         let submit_x = inner.right() - submit_width;
         Self {
             panel,
+            rule,
+            keys,
             label: Rect::new(inner.x, inner.y, inner.width, label_rows),
             field: Rect::new(inner.x, inner.y + label_rows, inner.width, field_rows),
             body: Rect::new(
@@ -983,4 +1037,35 @@ fn draw_button(frame: &mut Frame, area: Rect, label: &str, action: ActionStyle, 
 
     frame.buffer_mut().set_style(area, style);
     frame.render_widget(Line::styled(label, style).centered(), area);
+}
+
+#[test]
+fn dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+    let saved = SavedPapers::default();
+    let mut projects = Projects::default();
+    let id = projects.create("Language study").unwrap();
+    let paper = crate::workspace::dialog_tests::paper();
+    let destinations =
+        || Dialog::destinations(paper.clone(), true, ReadingPosition::default(), &projects);
+    let Dialog::Destinations(picker) = destinations() else {
+        unreachable!()
+    };
+    for dialog in [
+        destinations(),
+        Dialog::remove_paper(id, "Language study", &paper),
+        Dialog::create_for_paper(picker),
+        Dialog::create(),
+        Dialog::rename(id, "Language study"),
+        Dialog::archive(id, "Language study"),
+        Dialog::add_papers(id),
+    ] {
+        assert_dialog(&dialog.title(&projects), "Esc", |frame| {
+            dialog.draw(frame, &saved, &projects, None, false)
+        });
+        crate::workspace::dialog_tests::assert_busy(&dialog.title(&projects), |frame| {
+            let status = Some(("Saving…", theme::muted()));
+            dialog.draw(frame, &saved, &projects, status, true)
+        });
+    }
 }

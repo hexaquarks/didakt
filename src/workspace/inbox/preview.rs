@@ -4,7 +4,6 @@ use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEvent, Mo
 use ratatui::{
     Frame,
     layout::{Constraint, Position, Rect},
-    widgets::{Block, Clear},
 };
 
 use crate::workspace::view::{dialog_content, draw_footer_rule, shortcut_rows};
@@ -136,13 +135,7 @@ impl Dialog {
             return;
         }
 
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::bordered()
-                .border_style(theme::focus_rail(true))
-                .style(theme::dialog()),
-            area,
-        );
+        theme::draw_dialog(frame, area, "Paper preview");
 
         let mut body = dialog_content(area);
         if body.is_empty() {
@@ -186,6 +179,9 @@ impl Dialog {
                 let bounds = Rect::new(x, footer.y, cite.width() as u16, 1);
                 frame.render_widget(cite, bounds);
                 self.cite.set(bounds);
+                let x = bounds.right() + gap as u16;
+                let rest = Rect::new(x, footer.y, footer.right().saturating_sub(x), 1);
+                theme::draw_keys(frame, rest, &[("↑/↓", "Scroll")], false);
             }
         }
 
@@ -257,5 +253,27 @@ impl Dialog {
         }
 
         false
+    }
+}
+
+#[test]
+fn dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+    let dialog = Dialog::new(crate::workspace::dialog_tests::paper());
+    let saved = Default::default();
+    let preview = Default::default();
+    let loading = Default::default();
+    for queued in [true, false] {
+        assert_dialog("Paper preview", "Esc", |frame| {
+            dialog.draw(
+                frame,
+                Panel {
+                    saved: &saved,
+                    preview: &preview,
+                    loading: &loading,
+                },
+                queued,
+            )
+        });
     }
 }

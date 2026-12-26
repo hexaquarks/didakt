@@ -70,7 +70,7 @@ impl Selection {
     }
 
     pub(super) fn mouse(&mut self, mouse: MouseEvent, papers: &[Paper]) {
-        if let Some(id) = self.cursor.mouse(mouse, &self.rows(papers)) {
+        if let Some(id) = self.cursor.dialog_mouse(mouse, &self.rows(papers)) {
             self.toggle(id);
         }
     }

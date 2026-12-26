@@ -83,6 +83,18 @@ impl<K: Clone + Eq> Cursor<K> {
     }
 
     /// Return the identity only for a click on a visible record.
+    pub(super) fn dialog_mouse<T>(&mut self, mouse: MouseEvent, rows: &[(K, T)]) -> Option<K> {
+        let scroll = self.scroll.get_mut();
+        if scroll.wheel(mouse) {
+            let window = scroll.start()..scroll.visible_end(rows.len());
+            let next = clamp_selection(self.index_of(rows), &window);
+            self.select(rows, next);
+            return None;
+        }
+
+        self.mouse(mouse, rows)
+    }
+
     pub(super) fn mouse<T>(&mut self, mouse: MouseEvent, rows: &[(K, T)]) -> Option<K> {
         if self.scroll.get_mut().wheel(mouse) {
             return None;

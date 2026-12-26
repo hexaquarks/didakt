@@ -3,9 +3,9 @@ use std::cell::Cell;
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Position, Rect},
+    layout::{Constraint, Position, Rect},
     text::{Line, Span},
-    widgets::{Block, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
 use super::{Workspace, terminal_icons, view};
@@ -70,25 +70,32 @@ struct Dialog {
 }
 
 impl Dialog {
-    fn new(screen: Rect) -> Self {
+    fn new(screen: Rect, focus: Sources) -> Self {
         let area = screen.centered(
             Constraint::Length(view::CHECKLIST_WIDTH),
             Constraint::Length(HEIGHT),
         );
         let content = view::dialog_content(area);
-        let [list, rule, footer] = view::shortcut_rows(content, 1, OPTIONS.len() as u16);
-        let [_, first, second, third, fourth] = Layout::vertical([
-            Constraint::Fill(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .areas(list);
+        let footer = u16::from(content.height > OPTIONS.len() as u16);
+        let [list, rule, footer] = view::shortcut_rows(content, footer, OPTIONS.len() as u16);
+        let selected = OPTIONS
+            .iter()
+            .position(|&option| option == focus)
+            .unwrap_or_default();
+        let start = (selected + 1).saturating_sub(usize::from(list.height));
+        let options = std::array::from_fn(|index| {
+            let Some(row) = index.checked_sub(start) else {
+                return Rect::default();
+            };
+            if row >= usize::from(list.height) {
+                return Rect::default();
+            }
+            Rect::new(list.x, list.y + row as u16, list.width, 1)
+        });
 
         Self {
             area,
-            options: [first, second, third, fourth],
+            options,
             rule,
             footer,
         }
@@ -97,7 +104,7 @@ impl Dialog {
 
 impl Picker {
     fn target(&self, point: Position, screen: Rect) -> Option<Control> {
-        let dialog = Dialog::new(screen);
+        let dialog = Dialog::new(screen, self.focus);
         let [apply, cancel, toggle] = self.actions.get();
         if !dialog.area.contains(point) || cancel.contains(point) {
             return Some(Control::Cancel);
@@ -136,13 +143,19 @@ impl Picker {
     }
 
     fn handle(&mut self, event: Event, screen: Rect) -> Option<Control> {
+        let visible = Dialog::new(screen, self.focus)
+            .options
+            .iter()
+            .any(|row| row.width > 4 && row.height > 0);
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Control::Cancel),
                 KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => self.navigate(false),
                 KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => self.navigate(true),
-                KeyCode::Enter if key.kind == KeyEventKind::Press => return Some(Control::Apply),
-                KeyCode::Char(' ') if key.kind == KeyEventKind::Press => {
+                KeyCode::Enter if visible && key.kind == KeyEventKind::Press => {
+                    return Some(Control::Apply);
+                }
+                KeyCode::Char(' ') if visible && key.kind == KeyEventKind::Press => {
                     return Some(Control::Choice(self.focus));
                 }
                 _ => {}
@@ -156,7 +169,7 @@ impl Picker {
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
-        let dialog = Dialog::new(frame.area());
+        let dialog = Dialog::new(frame.area(), self.focus);
         for (area, choice) in dialog.options.into_iter().zip(OPTIONS) {
             if self.available(choice) {
                 hover.paint(frame, area);
@@ -167,18 +180,13 @@ impl Picker {
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
-        let dialog = Dialog::new(frame.area());
+        let dialog = Dialog::new(frame.area(), self.focus);
         let title = if self.save_failed {
             " Could not save settings "
         } else {
             " Providers "
         };
-        let block = Block::bordered()
-            .border_style(theme::focus_rail(true))
-            .style(theme::dialog())
-            .title(Line::styled(title, theme::dialog_title()));
-        frame.render_widget(Clear, dialog.area);
-        frame.render_widget(block, dialog.area);
+        theme::draw_dialog(frame, dialog.area, title);
 
         for (area, choice) in dialog.options.into_iter().zip(OPTIONS) {
             let style = if !self.available(choice) {
@@ -203,8 +211,11 @@ impl Picker {
         }
 
         view::draw_footer_rule(frame, dialog.rule);
-        self.actions
-            .set(view::draw_checklist_actions(frame, dialog.footer));
+        self.actions.set(view::draw_checklist_actions(
+            frame,
+            dialog.footer,
+            self.available(self.focus),
+        ));
     }
 }
 
@@ -265,4 +276,15 @@ impl Workspace {
         }
         true
     }
+}
+
+#[test]
+fn dialog_save_failure() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    picker.save_failed = true;
+    super::dialog_tests::assert_dialog("Could not save settings", "Esc", |frame| {
+        picker.draw(frame)
+    });
 }

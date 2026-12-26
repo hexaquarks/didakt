@@ -112,7 +112,9 @@ fn openai_sign_in_shows_only_chatgpt_and_api_key() {
         assert_eq!(last, first + 1);
 
         assert_eq!(first, row("Choose a sign-in method") + 2);
-        assert_eq!(row("╰"), last + 2);
+        assert_eq!(row("│  ───"), last + 1);
+        assert_eq!(row("Enter  Select"), last + 2);
+        assert_eq!(row("└"), last + 3);
         assert!(lines[first].contains("│   › Sign in"), "{image}");
 
         let padding = Position::new(width / 2, (last + 1) as u16);
@@ -618,6 +620,12 @@ fn empty_model_picker_aligns_wrapped_feedback_and_keeps_the_status_separate() {
         if height >= 6 {
             let title = row("Choose a model");
             assert_eq!(first, title + 2, "{screen}");
+            if screen.contains('┌') {
+                assert_eq!(row("Enter  Retry"), last + 2, "{screen}");
+                assert_eq!(status, last + 4, "{screen}");
+                assert_eq!(lines[first].find("No"), lines[last].find("for"), "{screen}");
+                continue;
+            }
             assert_eq!(status, last + 2, "{screen}");
             assert_eq!(
                 lines[title].find("Choose"),
@@ -1128,8 +1136,10 @@ fn api_key_entry_shows_only_the_prompt_until_input_is_invalid() {
 
         let idle = render_dialog(&assistant);
         assert!(idle.contains("Enter an API key"), "{provider}: {idle}");
+        assert!(idle.contains("Enter  Continue"), "{idle}");
         let visible_body: Vec<_> = idle
             .lines()
+            .take_while(|line| !line.contains("────") || line.contains('┌'))
             .filter_map(|line| {
                 let (_, after_left_border) = line.split_once('│')?;
                 let (body, _) = after_left_border.split_once('│')?;
@@ -1221,6 +1231,9 @@ fn local(path: &std::path::Path, base: &str, store: &Arc<MemoryStore>) -> Assist
 }
 
 fn press(assistant: &mut Assistant, code: KeyCode, paper: Option<PaperEvidence<'_>>) {
+    if code == KeyCode::Enter {
+        render_dialog(assistant);
+    }
     let key = KeyEvent::from(code);
     if !assistant.handle_provider_dialog(Event::Key(key)) {
         assert!(assistant.handle_key(key, paper));

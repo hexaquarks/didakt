@@ -6,7 +6,7 @@ use ratatui::{
     layout::{Constraint, Position, Rect},
     style::Style,
     text::Line,
-    widgets::{Block, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
 use super::{text::search_paste, view};
@@ -57,7 +57,6 @@ impl Dialog {
             page: Cell::default(),
             scrollbar: RefCell::default(),
         };
-        dialog.space();
 
         let title = search_paste(&paper.title);
         let heading = if title.is_empty() {
@@ -188,13 +187,7 @@ impl Dialog {
             Constraint::Length(max_height - unused as u16),
         );
         self.area.set(area);
-        let block = Block::bordered()
-            .border_style(theme::focus_rail(true))
-            .style(theme::dialog())
-            .title(Line::styled(" Paper information ", theme::dialog_title()));
-
-        frame.render_widget(Clear, area);
-        frame.render_widget(block, area);
+        theme::draw_dialog(frame, area, "Paper information");
 
         let [content, rule, footer] =
             view::shortcut_rows(view::dialog_content(area), footer_rows, 1);
@@ -234,6 +227,22 @@ impl Dialog {
         let cite_area = Rect::new(cite_x, footer.y, cite_width, close_area.height);
         self.cite.set(cite_area);
         frame.render_widget(cite, cite_area);
+
+        if self.limit.get() > 0 {
+            let reserved = if self.doi_link.is_some() && !stacked {
+                copy.width() as u16 + 1
+            } else {
+                0
+            };
+            let x = cite_area.right() + reserved + 2;
+            let rest = Rect::new(
+                x,
+                footer.y,
+                footer.right().saturating_sub(x),
+                close_area.height,
+            );
+            theme::draw_keys(frame, rest, &[("↑/↓", "Scroll")], false);
+        }
 
         self.copy.set(Rect::default());
         if self.doi_link.is_none() || footer.height < footer_rows {

@@ -1053,7 +1053,7 @@ fn settings_match_dialog_actions_and_space_the_focused_row() {
 
 #[test]
 fn settings_keep_the_same_frame_across_all_sections() {
-    let corners = |screen: &Buffer| (label_location(screen, "╭"), label_location(screen, "╯"));
+    let corners = |screen: &Buffer| (label_location(screen, "┌"), label_location(screen, "┘"));
 
     for (width, height) in [(COLUMNS, ROWS), (80, 24), (58, 18), (54, 11), (36, 7)] {
         let mut workspace = Workspace::default();
@@ -1811,7 +1811,7 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     prefix(&mut workspace, '?');
     let help = draw(&workspace, COLUMNS, ROWS);
     let title = label_location(&help, "Keybindings");
-    assert_eq!(help[title].fg, theme::TEXT);
+    assert_eq!(help[title].fg, theme::ACCENT);
     assert_eq!(help[status].symbol(), reader[status].symbol());
     assert_ne!(help[status].fg, reader[status].fg);
 
@@ -1819,14 +1819,14 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     assert_eq!(workspace.handle_key(quit), ControlFlow::Continue(()));
     let nested = draw(&workspace, COLUMNS, ROWS);
     let confirmation = label_location(&nested, "Quit Didakt?");
-    assert_eq!(nested[confirmation].fg, theme::TEXT);
+    assert_eq!(nested[confirmation].fg, theme::ACCENT);
     assert_eq!(nested[title].symbol(), help[title].symbol());
     assert_ne!(nested[title].fg, help[title].fg);
     assert_eq!(nested[status], help[status]);
 
     let compact = draw(&workspace, COMPACT_COLUMNS, ROWS);
     let compact_confirmation = label_location(&compact, "Quit Didakt?");
-    assert_eq!(compact[compact_confirmation].fg, theme::TEXT);
+    assert_eq!(compact[compact_confirmation].fg, theme::ACCENT);
 
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw(&workspace, COLUMNS, ROWS), help);
@@ -2258,7 +2258,8 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         let providers = draw(&workspace, width, height);
         let (_, first) = label_location(&providers, "General");
         let (_, last) = label_location(&providers, "Apply");
-        for row in first..=last {
+        assert_eq!(providers[(divider, last - 1)].symbol(), "─");
+        for row in first..last - 1 {
             assert_eq!(providers[(divider, row)].symbol(), "│");
         }
 
@@ -2292,6 +2293,6 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         press(&mut workspace, KeyCode::Enter);
         let guard = draw(&workspace, width, height);
         assert!(text(&guard).contains("Keep one provider enabled"));
-        assert_eq!(guard[(divider, last)].symbol(), "│");
+        assert_eq!(guard[(divider, last - 1)].symbol(), "─");
     }
 }

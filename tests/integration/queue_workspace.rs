@@ -662,7 +662,7 @@ fn queued_saved_paper_keeps_remove_and_actions_paired_with_their_keys() {
     key(&mut workspace, KeyCode::Esc);
 
     key(&mut workspace, KeyCode::Char('a'));
-    wait_at(&mut workspace, "╭ Actions", 37, 13);
+    wait_at(&mut workspace, "┌ Actions", 37, 13);
 }
 
 #[test]
@@ -739,7 +739,7 @@ fn compact_saved_queue_result_preserves_actions_and_the_queue_link() {
         "{saved}"
     );
     click(&mut workspace, &saved, "Actions", 55, 13);
-    let menu = wait_at(&mut workspace, "╭ Actions", 55, 13);
+    let menu = wait_at(&mut workspace, "┌ Actions", 55, 13);
     assert!(menu.contains("Open queue"), "{menu}");
     key(&mut workspace, KeyCode::Esc);
 

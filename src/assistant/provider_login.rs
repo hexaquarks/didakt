@@ -260,6 +260,10 @@ impl ProviderDialog {
             return true;
         }
         if key.code == KeyCode::Enter && key.kind == KeyEventKind::Press {
+            let body = self.body.get();
+            if self.step != Step::Message && (body.width <= 3 || body.is_empty()) {
+                return false;
+            }
             return self.activate(settings, runtime);
         }
 

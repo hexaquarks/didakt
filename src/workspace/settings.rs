@@ -12,7 +12,7 @@ use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+    widgets::{Block, Borders, Paragraph},
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,11 +29,11 @@ const DIALOG_WIDTH: u16 = 76;
 const DIALOG_HEIGHT: u16 = 20;
 const SIDEBAR_WIDTH: u16 = 17;
 const STACKED_WIDTH: u16 = 61;
-const PADDED_HEIGHT: u16 = 19;
+const PADDED_HEIGHT: u16 = 12;
 const LAST_PROVIDER: &str = "Keep one provider enabled";
 const SECTION_HEIGHT: u16 = 9;
-const FOOTER_RULE_HEIGHT: u16 = 16;
-const STACKED_MENU_GAP_HEIGHT: u16 = 6;
+const FOOTER_RULE_HEIGHT: u16 = 10;
+const STACKED_MENU_GAP_HEIGHT: u16 = 8;
 const PROVIDER_LABEL: &str = "Paper provider";
 const GENERAL_LABEL: &str = "General";
 const MENU_ROW_WIDTH: u16 =
@@ -186,14 +186,19 @@ impl SettingsLayout {
         let dialog = dialog_area(screen);
         let width = dialog.width;
         let stacked = width < STACKED_WIDTH;
-        let inset = if width < MENU_ROW_WIDTH + 4 { 1 } else { 2 };
+        let inset = if width < MENU_ROW_WIDTH + 6 {
+            1
+        } else {
+            1 + theme::PANEL_PADDING
+        };
         let inner = dialog.inner(Margin::new(inset, 1));
         let padded = dialog.height >= PADDED_HEIGHT;
+        let separate = inner.width < LAST_PROVIDER.len() as u16 + 22 && padded;
         let [_, body, _, actions] = Layout::vertical([
             Constraint::Length(u16::from(padded)),
             Constraint::Min(0),
             Constraint::Length(u16::from(dialog.height >= FOOTER_RULE_HEIGHT)),
-            Constraint::Length(1),
+            Constraint::Length(if separate { 2 } else { 1 }),
         ])
         .areas(inner);
 
@@ -202,14 +207,13 @@ impl SettingsLayout {
             (menu, Rect::default(), content)
         } else {
             let gap = if width >= DIALOG_WIDTH { 2 } else { 1 };
-            let [menu, mut divider, content] = Layout::horizontal([
+            let [menu, divider, content] = Layout::horizontal([
                 Constraint::Length(SIDEBAR_WIDTH),
                 Constraint::Length(1),
                 Constraint::Min(0),
             ])
             .spacing(gap)
             .areas(body);
-            divider.height = actions.bottom() - divider.y;
 
             let grouped = menu.height >= SECTION_HEIGHT;
             let [general, providers, _, keys, _] = Layout::vertical([
@@ -225,15 +229,9 @@ impl SettingsLayout {
 
         let options = providers::options(with_marker_space(content, dialog));
 
-        let footer = if stacked {
-            actions
-        } else {
-            Rect {
-                x: content.x,
-                width: content.width,
-                ..actions
-            }
-        };
+        let [hints, footer] =
+            Layout::vertical([Constraint::Length(u16::from(separate)), Constraint::Min(0)])
+                .areas(actions);
         let [mut error, cancel, apply] = Layout::horizontal([
             Constraint::Min(0),
             Constraint::Length(CANCEL_LABEL.len() as u16 + 4),
@@ -242,9 +240,8 @@ impl SettingsLayout {
         .spacing(1)
         .areas(footer);
 
-        // A very narrow footer needs its full width for the two actions.
-        if error.width < LAST_PROVIDER.len() as u16 {
-            error = Rect::new(inner.x, inner.bottom(), inner.width, 1);
+        if separate {
+            error = hints;
         }
 
         Self {
@@ -541,15 +538,10 @@ impl SettingsDialog {
 
     pub(super) fn draw(&self, frame: &mut Frame, quota: Option<OpenAlexQuota>) {
         let layout = SettingsLayout::new(frame.area());
-        frame.render_widget(Clear, layout.dialog);
-        frame.render_widget(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .title(Line::styled(" Settings ", theme::title(true)))
-                .border_style(theme::focus_rail(true))
-                .style(theme::dialog()),
-            layout.dialog,
-        );
+        let title_error = self
+            .error
+            .filter(|message| message.len() > usize::from(layout.error.width));
+        theme::draw_dialog(frame, layout.dialog, title_error.unwrap_or("Settings"));
 
         if !layout.usable() {
             frame.render_widget(
@@ -574,7 +566,11 @@ impl SettingsDialog {
         }
 
         if layout.dialog.height >= FOOTER_RULE_HEIGHT {
-            draw_rule(frame, layout.content, layout.cancel.y - 1);
+            draw_rule(
+                frame,
+                layout.sidebar[0].union(layout.content),
+                layout.error.y.saturating_sub(1),
+            );
         }
 
         draw_control(
@@ -589,9 +585,21 @@ impl SettingsDialog {
             APPLY_LABEL,
             self.focus == Control::Apply,
         );
-        if let Some(message) = self.error {
+        if let Some(message) = self.error.filter(|_| title_error.is_none()) {
             let style = theme::title(false).fg(theme::ERROR);
             frame.render_widget(Line::styled(message, style), layout.error);
+        } else {
+            let action = match self.focus {
+                Control::Apply | Control::Cancel => "Select",
+                Control::Row(_) | Control::ReadableOnly | Control::Source(_) => "Change",
+                _ => "Open",
+            };
+            theme::draw_keys(
+                frame,
+                layout.error,
+                &[("Enter", action), ("Esc", "Back"), ("Tab", "Focus")],
+                self.focus != Control::Cancel,
+            );
         }
 
         self.draw_focus_marker(frame, &layout);
@@ -797,6 +805,18 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dialog_source_settings() {
+        let mut dialog = SettingsDialog::new(Default::default());
+        dialog.show_sources = true;
+        for error in [None, Some(LAST_PROVIDER)] {
+            dialog.error = error;
+            crate::workspace::dialog_tests::assert_dialog("Settings", "Apply", |frame| {
+                dialog.draw(frame, None)
+            });
+        }
+    }
 
     #[test]
     fn readable_only_defaults_on_and_does_not_expand_provider_choices() {

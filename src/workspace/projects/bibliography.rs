@@ -17,7 +17,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Position, Rect},
     text::Line,
-    widgets::{Block, Clear, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 use crate::{
@@ -47,6 +47,7 @@ enum Step {
 
 #[derive(Clone, Copy, Default)]
 struct Targets {
+    list_hidden: bool,
     toggle: Rect,
     back: Rect,
     submit: Rect,
@@ -373,10 +374,14 @@ impl ExportDialog {
         if key.code == KeyCode::Esc {
             return self.back();
         }
+        if self.targets.get().list_hidden && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
+        {
+            return false;
+        }
         if key.kind == KeyEventKind::Press && key.modifiers.is_empty() {
             match (&self.step, key.code) {
-                (Step::Replace(_), KeyCode::Char('y')) if !self.targets.get().path_hidden => {
-                    return self.submit();
+                (Step::Replace(_), KeyCode::Char('y')) => {
+                    return !self.targets.get().submit.is_empty() && self.submit();
                 }
                 (Step::Replace(_), KeyCode::Enter | KeyCode::Char('n')) => return self.back(),
                 (_, KeyCode::Enter) => return self.submit(),
@@ -407,6 +412,10 @@ impl ExportDialog {
                 return self.submit();
             }
         }
+        if targets.list_hidden {
+            return false;
+        }
+
         if matches!(self.step, Step::Path) && !self.empty() {
             self.path_mouse(mouse);
         } else if matches!(self.step, Step::Papers) {
@@ -420,7 +429,7 @@ impl ExportDialog {
                 }
             }
         } else if matches!(self.step, Step::Format) {
-            self.formats.mouse(mouse, &formats());
+            self.formats.dialog_mouse(mouse, &formats());
         }
         false
     }
@@ -438,6 +447,10 @@ impl ExportDialog {
             ],
         );
         hover.paint_rows(frame, targets.menu.rows());
+        if targets.list_hidden {
+            return;
+        }
+
         if matches!(self.step, Step::Papers)
             && let Some(selection) = &self.selection
         {
@@ -484,12 +497,7 @@ impl ExportDialog {
             Step::Replace(_) => " Replace existing file? ",
             Step::Saved => " Bibliography saved ",
         };
-        let block = Block::bordered()
-            .border_style(theme::focus_rail(true))
-            .style(theme::dialog())
-            .title(Line::styled(title, theme::dialog_title()));
-        frame.render_widget(Clear, area);
-        frame.render_widget(block, area);
+        theme::draw_dialog(frame, area, title);
 
         let [body, rule, footer] = view::shortcut_rows(view::dialog_content(area), 1, 5);
         let mut targets = Targets::default();
@@ -506,27 +514,37 @@ impl ExportDialog {
         let (key, action) = self.draw_content(frame, content, &mut targets);
         view::draw_footer_rule(frame, rule);
 
+        // The three scope actions need 42 columns with padded keycaps, 36 without.
+        let compact_scope = matches!(self.step, Step::Papers) && footer.width < 42;
         let mut x = footer.x;
         let mut button = |key: &str, label: &str| {
-            let line = if key.is_empty() {
+            let mut line = if key.is_empty() {
                 Line::from(theme::keycap(&format!("  {label}  ")))
             } else {
-                theme::shortcuts(&[(key, label)])
+                theme::dialog_keys(&[(key, label)], key == "Enter" && label != "Close")
             };
-            let width = footer.right().saturating_sub(x).min(line.width() as u16);
+            if compact_scope {
+                line.spans[0].content = key.to_owned().into();
+            }
+            let width = line.width() as u16;
+            if width > footer.right().saturating_sub(x) {
+                return Rect::default();
+            }
             let area = Rect::new(x, footer.y, width, footer.height);
             frame.render_widget(line, area);
             x = area.right().saturating_add(2);
             area
         };
 
-        if editing {
+        if targets.list_hidden {
+            targets.back = button("Esc", "Back");
+        } else if editing {
             let browsing = !targets.menu.is_empty();
             let cancel_key = if browsing { "" } else { "Esc" };
             targets.back = button(cancel_key, "Cancel");
             // Keep Save reachable only when its full shortcut fits beside Cancel.
             let save_width = theme::shortcuts(&[(key, action)]).width() as u16;
-            targets.path_hidden |= footer.width < targets.back.width + 2 + save_width;
+            targets.path_hidden |= footer.is_empty() || footer.width < targets.back.width + 2 + save_width;
             if !targets.path_hidden {
                 let choosing = browsing && self.form.choosing();
                 let save_key = if choosing || self.form.focus == Focus::Cancel {
@@ -551,14 +569,25 @@ impl ExportDialog {
             if !targets.path_hidden {
                 targets.submit = button(key, action);
             }
-            targets.back = button("Esc", "Back");
+            let back = if footer.width >= 32 { "Esc/n/Enter" } else { "Esc" };
+            targets.back = button(back, "Back");
+        } else if self.empty() || matches!(self.step, Step::Saved) {
+            let close = if footer.width >= 17 {
+                "Enter/Esc"
+            } else {
+                "Esc"
+            };
+            targets.submit = button(close, "Close");
         } else {
-            targets.submit = button(key, action);
+            if !content.is_empty() {
+                targets.submit = button(key, action);
+            }
             if matches!(self.step, Step::Papers) && !self.empty() {
                 targets.toggle = button("Space", "Select");
             }
-            if !matches!(self.step, Step::Saved) && !self.empty() {
-                targets.back = button("Esc", "Back");
+            targets.back = button("Esc", "Back");
+            if matches!(self.step, Step::Papers | Step::Format) && !self.empty() {
+                button("↑/↓", "Move");
             }
         }
         self.targets.set(targets);
@@ -583,11 +612,13 @@ impl ExportDialog {
                 Step::Papers => {
                     if let Some(selection) = &self.selection {
                         selection.draw(frame, content, &self.papers);
+                        targets.list_hidden = !selection.labels_fit(content);
                     }
                     ("Enter", "Format")
                 }
                 Step::Format => {
                     self.formats.draw(frame, content, &formats(), true);
+                    targets.list_hidden = !self.formats.labels_fit(content, 0);
                     ("Enter", "Save as…")
                 }
                 Step::Path => {
@@ -607,10 +638,54 @@ impl ExportDialog {
     }
 }
 
+#[test]
+fn dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+    let mut export = ExportDialog::new(
+        vec![crate::workspace::dialog_tests::paper()],
+        0,
+        "Language study",
+    );
+    let empty = ExportDialog::new(Vec::new(), 0, "Empty");
+    assert_dialog("Bibliography format", "Close", |frame| empty.draw(frame));
+    let mut note = ExportDialog::note(NoteExport {
+        title: "Study".into(),
+        text: "Notes".into(),
+        source: "study.md".into(),
+    });
+    note.error = Some("Permission denied".into());
+    assert_dialog("Export note as Markdown", "Save", |frame| note.draw(frame));
+    let mut compact = ratatui::Terminal::new(ratatui::backend::TestBackend::new(54, 16)).unwrap();
+    compact.draw(|frame| note.draw(frame)).unwrap();
+    let screen = compact.backend().to_string();
+    assert!(screen.contains("study.md"), "{screen}");
+    assert!(screen.contains("Permission denied"), "{screen}");
+
+    note.error = None;
+    note.step = Step::Saved;
+    assert_dialog("Markdown saved", "Close", |frame| note.draw(frame));
+    export.select_project_papers();
+    assert_dialog("Export bibliography", "Esc", |frame| export.draw(frame));
+    crate::workspace::dialog_tests::assert_compact_footer(
+        42,
+        12,
+        "Enter Format  Space Select  Esc Back",
+        |frame| export.draw(frame),
+    );
+    assert!(!export.targets.get().back.is_empty());
+    assert!(!export.submit());
+    assert_dialog("Bibliography format", "Enter", |frame| export.draw(frame));
+    assert!(!export.submit());
+    assert!(!value(&export.form.filename).is_empty());
+    assert_dialog("Save bibliography as", "Enter", |frame| export.draw(frame));
+    export.step = Step::Saved;
+    assert_dialog("Bibliography saved", "Close", |frame| export.draw(frame));
+}
+
 #[cfg(test)]
 mod tests {
     mod interaction;
-    use super::super::tests::paper;
+    use super::super::tests::{click, paper};
     use super::*;
     use crossterm::event::KeyModifiers;
     use std::num::NonZeroU32;
@@ -619,12 +694,95 @@ mod tests {
         dialog.key(KeyEvent::from(code))
     }
 
+    fn save_visible(dialog: &mut ExportDialog) -> bool {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| dialog.draw(frame)).unwrap();
+        assert!(!dialog.targets.get().submit.is_empty());
+        press(dialog, KeyCode::Enter)
+    }
+
     fn focus_filename(dialog: &mut ExportDialog) {
         if dialog.form.menu_rows() > 0 {
             press(dialog, KeyCode::Esc);
         }
         press(dialog, KeyCode::Tab);
         assert_eq!(dialog.form.focus, Focus::Filename);
+    }
+
+    #[test]
+    fn dialog_export_needs_a_visible_save_action_after_resize() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bibliography = ExportDialog::new(vec![paper("Ice", NonZeroU32::MIN)], 0, "Study");
+        press(&mut bibliography, KeyCode::Enter);
+        let note = ExportDialog::note(NoteExport {
+            title: "Study".into(),
+            text: "Field notes".into(),
+            source: "study.md".into(),
+        });
+
+        for (mut dialog, name) in [(bibliography, "study.bib"), (note, "notes.md")] {
+            let path = root.path().join(name);
+            assert!(dialog.paste(path.to_str().unwrap()));
+            assert!(!press(&mut dialog, KeyCode::Enter));
+            assert!(!path.exists());
+
+            let mut tiny = Terminal::new(TestBackend::new(12, 5)).unwrap();
+            tiny.draw(|frame| dialog.draw(frame)).unwrap();
+            assert!(dialog.targets.get().path_hidden);
+            assert!(dialog.targets.get().submit.is_empty());
+            assert!(!dialog.key(KeyEvent::from(KeyCode::Enter)));
+            assert!(!path.exists());
+            assert!(matches!(dialog.step, Step::Path));
+
+            let mut compact = Terminal::new(TestBackend::new(54, 16)).unwrap();
+            compact.draw(|frame| dialog.draw(frame)).unwrap();
+            assert!(compact.backend().to_string().contains("Save"));
+            dialog.key(KeyEvent::from(KeyCode::Enter));
+            assert!(matches!(dialog.step, Step::Saved));
+            assert!(path.is_file());
+        }
+    }
+
+    #[test]
+    fn dialog_format_click_needs_a_visible_label() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut dialog = ExportDialog::new(vec![paper("Ice", NonZeroU32::MIN)], 0, "Study");
+        let original = dialog.format();
+        for width in [4, 54] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            terminal.draw(|frame| dialog.draw(frame)).unwrap();
+
+            let mut second = click(&terminal.backend().to_string(), crate::theme::LIST_POINTER);
+            second.row += 1;
+            dialog.mouse(second);
+            assert_eq!(dialog.format() == original, width == 4);
+        }
+    }
+
+    #[test]
+    fn dialog_export_requires_paper_labels_for_click_and_space() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let papers = (1..=16)
+            .map(|version| paper("Ice", NonZeroU32::new(version).unwrap()))
+            .collect();
+        let mut dialog = ExportDialog::new(papers, 0, "Study");
+        dialog.select_project_papers();
+
+        for width in [4, 6, 7, 54] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            terminal.draw(|frame| dialog.draw(frame)).unwrap();
+            let marker = click(&terminal.backend().to_string(), crate::theme::LIST_POINTER);
+
+            dialog.mouse(marker);
+            assert_eq!(dialog.summary().contains("Selection"), width == 54);
+            dialog.key(KeyCode::Char(' ').into());
+            assert!(dialog.summary().contains("Entire project"));
+        }
     }
 
     #[test]
@@ -653,7 +811,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("survey.bib");
         assert!(dialog.paste(path.to_str().unwrap()));
-        press(&mut dialog, KeyCode::Enter);
+        save_visible(&mut dialog);
 
         let output = std::fs::read_to_string(path).unwrap();
         assert!(output.contains("Ivanov, I. I. and de Silva, I. V. and Smith, III, J. A."));
@@ -690,7 +848,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("export.txt");
         dialog.paste(path.to_str().unwrap());
-        press(&mut dialog, KeyCode::Enter);
+        save_visible(&mut dialog);
         let expected = format_set(&[&first, &third], CitationStyle::Apa7);
         assert_eq!(
             std::fs::read_to_string(path).unwrap().trim_end(),
@@ -725,7 +883,7 @@ mod tests {
 
             let path = directory.path().join(style.label());
             assert!(dialog.paste(path.to_str().unwrap()));
-            assert!(!press(&mut dialog, KeyCode::Enter));
+            assert!(!save_visible(&mut dialog));
             assert!(matches!(dialog.step, Step::Saved), "{:?}", dialog.error);
 
             let expected = style.render(&[&second, &first]);
@@ -767,12 +925,17 @@ mod tests {
         let path = directory.path().join("survey.ris");
         std::fs::write(&path, "original").unwrap();
         assert!(dialog.paste(path.to_str().unwrap()));
-        press(&mut dialog, KeyCode::Enter);
+        save_visible(&mut dialog);
         assert!(matches!(dialog.step, Step::Replace(_)));
         press(&mut dialog, KeyCode::Esc);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
 
-        press(&mut dialog, KeyCode::Enter);
+        save_visible(&mut dialog);
+        crate::workspace::dialog_tests::assert_dialog(
+            "Replace existing file?",
+            "Replace",
+            |frame| dialog.draw(frame),
+        );
         press(&mut dialog, KeyCode::Char('y'));
         assert!(matches!(dialog.step, Step::Saved));
         let output = std::fs::read_to_string(path).unwrap();
@@ -796,6 +959,7 @@ mod tests {
         let backend = ratatui::backend::TestBackend::new(76, 22);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
+        terminal.draw(|frame| dialog.draw(frame)).unwrap();
         for key in [KeyCode::Enter, KeyCode::Char('y')] {
             press(&mut dialog, key);
             terminal.draw(|frame| dialog.draw(frame)).unwrap();
@@ -821,7 +985,7 @@ mod tests {
         focus_filename(&mut dialog);
         let invalid = directory.path().to_str().unwrap();
         dialog.paste(invalid);
-        press(&mut dialog, KeyCode::Enter);
+        save_visible(&mut dialog);
         assert!(dialog.error.is_some());
         assert_eq!(dialog.form.destination().unwrap(), directory.path());
 
@@ -829,7 +993,7 @@ mod tests {
         std::fs::write(&path, "original").unwrap();
         dialog.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
         dialog.paste(path.to_str().unwrap());
-        press(&mut dialog, KeyCode::Enter);
+        save_visible(&mut dialog);
         assert!(matches!(dialog.step, Step::Replace(_)));
         assert!(!dialog.paste("y"));
         dialog.key(KeyEvent::new_with_kind(
@@ -840,7 +1004,17 @@ mod tests {
         press(&mut dialog, KeyCode::Esc);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
 
-        press(&mut dialog, KeyCode::Enter);
+        save_visible(&mut dialog);
+        let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(18, 4)).unwrap();
+        tiny.draw(|frame| dialog.draw(frame)).unwrap();
+        press(&mut dialog, KeyCode::Char('y'));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+
+        crate::workspace::dialog_tests::assert_dialog(
+            "Replace existing file?",
+            "Replace",
+            |frame| dialog.draw(frame),
+        );
         press(&mut dialog, KeyCode::Char('y'));
         assert!(matches!(dialog.step, Step::Saved));
         assert_ne!(std::fs::read_to_string(path).unwrap(), "original");
@@ -871,7 +1045,7 @@ mod tests {
             library.join(".lock"),
         ] {
             assert!(dialog.paste(target.to_str().unwrap()));
-            press(dialog, KeyCode::Enter);
+            save_visible(dialog);
             assert!(matches!(dialog.step, Step::Path));
             assert!(dialog.error.as_ref().unwrap().contains("Didakt storage"));
             assert_eq!(dialog.form.destination().unwrap(), target);
@@ -881,7 +1055,7 @@ mod tests {
 
         let export = library.join("survey.bib");
         assert!(dialog.paste(export.to_str().unwrap()));
-        press(dialog, KeyCode::Enter);
+        save_visible(dialog);
         assert!(matches!(dialog.step, Step::Saved));
         assert!(std::fs::read_to_string(export).unwrap().contains("Study"));
     }

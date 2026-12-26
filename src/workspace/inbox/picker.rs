@@ -11,7 +11,7 @@ use ratatui::{
     layout::{Constraint, Position, Rect},
     style::Style,
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Padding, Paragraph},
+    widgets::{Block, Borders, Padding, Paragraph},
 };
 use ratatui_textarea::TextArea;
 use time::Date;
@@ -33,7 +33,7 @@ const COLUMN_GAP: usize = 2;
 const COMPACT_COLUMN_GAP: usize = 1;
 const DATE_WIDTH: u16 = 61;
 const MAX_ROWS: u16 = 15;
-const CHROME_ROWS: u16 = 8;
+const CHROME_ROWS: u16 = 9;
 const SEARCH_BOX_HEIGHT: u16 = 3;
 const MIN_ROWS_BELOW_SEARCH: u16 = 4;
 const MIN_QUERY_COLUMNS: u16 = 2; // One character and the caret.
@@ -173,6 +173,7 @@ pub(in crate::workspace) struct Picker {
     scroll: RefCell<ListScroll>,
     hit_area: Cell<(Rect, usize)>,
     search_area: Cell<Rect>,
+    list_hidden: Cell<bool>,
 }
 
 impl Picker {
@@ -323,6 +324,7 @@ impl Picker {
             scroll: RefCell::default(),
             hit_area: Cell::default(),
             search_area: Cell::default(),
+            list_hidden: Cell::default(),
         }
     }
 
@@ -346,6 +348,7 @@ impl Picker {
     fn key(&mut self, key: KeyEvent) -> Result {
         match key.code {
             KeyCode::Esc => return Result::Close,
+            KeyCode::Enter | KeyCode::Char(' ') if self.list_hidden.get() => return Result::Keep,
             KeyCode::Enter => return self.apply(),
             KeyCode::Char(' ') if self.is_checklist() && key.modifiers.is_empty() => {
                 self.toggle();
@@ -429,6 +432,8 @@ impl Picker {
     fn mouse(&mut self, mouse: MouseEvent) -> Result {
         let scroll = self.scroll.get_mut();
         if scroll.wheel(mouse) {
+            let window = scroll.start()..scroll.visible_end(self.matches.len());
+            self.selected = clamp_selection(self.selected, &window);
             return Result::Keep;
         }
         if let Some(scroll) = scroll.mouse(mouse) {
@@ -571,6 +576,7 @@ impl Picker {
         let area = frame
             .area()
             .centered(Constraint::Length(width), Constraint::Length(height));
+        self.list_hidden.set(true);
         self.actions.set([Rect::default(); 3]);
         self.search_area.set(Rect::default());
         self.hit_area.set((Rect::default(), 0));
@@ -579,17 +585,7 @@ impl Picker {
             return;
         }
 
-        frame.render_widget(Clear, area);
-        frame.render_widget(
-            Block::bordered()
-                .border_style(theme::focus_rail(true))
-                .style(theme::dialog())
-                .title(Line::styled(
-                    format!(" {} ", self.title),
-                    theme::dialog_title(),
-                )),
-            area,
-        );
+        theme::draw_dialog(frame, area, self.title);
 
         let mut body = dialog_content(area);
         if body.is_empty() {
@@ -597,7 +593,6 @@ impl Picker {
             return;
         }
 
-        let compact = area.height < height;
         let boxed = body.height >= SEARCH_BOX_HEIGHT + MIN_ROWS_BELOW_SEARCH;
         let search_height = if boxed { SEARCH_BOX_HEIGHT } else { 1 };
         let search = Rect {
@@ -619,17 +614,28 @@ impl Picker {
             let [list, rule, footer] = shortcut_rows(body, 1, min_rows);
             body = list;
             draw_footer_rule(frame, rule);
-            self.actions.set(draw_checklist_actions(frame, footer));
-        } else if !compact {
+            self.actions.set(draw_checklist_actions(
+                frame,
+                footer,
+                !self.matches.is_empty(),
+            ));
+        } else if !self.is_checklist() && body.height > 1 {
             let [list, rule, footer] = shortcut_rows(body, 1, 1);
             body = list;
             draw_footer_rule(frame, rule);
 
-            let instructions = theme::shortcuts(&[("↵", "Select"), ("Esc", "Close")]);
+            let instructions = if self.matches.is_empty() {
+                theme::shortcuts(&[("Esc", "Close")])
+            } else {
+                theme::dialog_keys(
+                    &[("Enter", "Select"), ("Esc", "Close"), ("↑/↓", "Move")],
+                    true,
+                )
+            };
             frame.render_widget(instructions, footer);
         }
 
-        if self.is_checklist() && area.width < width {
+        if self.is_checklist() && area.width < 40 {
             // Use the dialog inset for checkboxes before clipping long subject names.
             body.x = area.x + 1;
             body.width = area.width.saturating_sub(2);
@@ -681,6 +687,7 @@ impl Picker {
             height: window.len() as u16,
             ..body
         };
+        self.list_hidden.set(hit.width <= 2 || hit.is_empty());
         self.hit_area.set((hit, window.start));
 
         let saved_width = (self.origin == DraftOrigin::Saved).then_some(body.width);
@@ -709,6 +716,19 @@ impl Picker {
         scroll.clear_geometry();
         scroll.cancel_drag();
     }
+}
+
+#[test]
+fn dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+    let picker = Picker::subjects(vec!["cs.AI", "cs.LG"], None);
+    assert_dialog("Starred subjects", "Enter", |frame| picker.draw(frame));
+    let dates = Picker::dates([Date::MIN].into_iter());
+    assert_dialog(dates.title.trim(), "Enter", |frame| dates.draw(frame));
+    let mut empty = Picker::subjects(vec!["cs.AI"], None);
+    empty.edit_search(KeyCode::Char('z').into());
+    empty.edit_search(KeyCode::Char('z').into());
+    assert_dialog("Starred subjects", "Esc", |frame| empty.draw(frame));
 }
 
 #[cfg(test)]
@@ -985,6 +1005,32 @@ mod tests {
     }
 
     #[test]
+    fn apply_uses_a_green_enter_keycap_and_clickable_label() {
+        for width in [120, 54, 36] {
+            let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
+            let buffer = draw(&picker, width, 16);
+            let [apply, _, toggle] = picker.actions.get();
+            let text: String = (apply.x..apply.right())
+                .map(|x| buffer[(x, apply.y)].symbol())
+                .collect();
+            assert!(text.contains("Enter") && text.contains("Apply"), "{text}");
+            let key = apply.x + text.find("Enter").unwrap() as u16;
+            for x in key..key + 5 {
+                assert_eq!(buffer[(x, apply.y)].bg, theme::PRIMARY_ACTION);
+            }
+            let click = |area: Rect| {
+                mouse(
+                    MouseEventKind::Down(MouseButton::Left),
+                    area.right() - 1,
+                    area.y,
+                )
+            };
+            assert!(matches!(picker.handle(click(toggle)), Result::Keep));
+            assert!(matches!(picker.handle(click(apply)), Result::Apply(_)));
+        }
+    }
+
+    #[test]
     fn no_search_matches_prevent_applying_a_hidden_toggle() {
         let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
         press(&mut picker, KeyCode::Char('/'));
@@ -995,11 +1041,16 @@ mod tests {
         assert!(picker.matches.is_empty());
         assert!(matches!(press(&mut picker, KeyCode::Enter), Result::Keep));
 
-        draw(&picker, 58, 18);
-        let [apply, _, _] = picker.actions.get();
-        assert!(!apply.is_empty());
-        let click = mouse(MouseEventKind::Down(MouseButton::Left), apply.x, apply.y);
-        assert!(matches!(picker.handle(click), Result::Keep));
+        let empty = draw(&picker, 58, 18);
+        let [apply, cancel, toggle] = picker.actions.get();
+        assert!(apply.is_empty() && toggle.is_empty());
+        assert!(!cancel.is_empty());
+        assert!(
+            !empty
+                .content
+                .iter()
+                .any(|cell| cell.bg == theme::PRIMARY_ACTION)
+        );
 
         for _ in "energy".chars() {
             press(&mut picker, KeyCode::Backspace);
@@ -1075,7 +1126,7 @@ mod tests {
         let (list, start) = picker.hit_area.get();
         let track_x = list.right();
         assert_eq!(start, 0);
-        assert_eq!(list.height, 4);
+        assert_eq!(list.height, 3);
         assert_eq!(initial[(track_x, list.y)].symbol(), "▐");
 
         press(&mut picker, KeyCode::PageDown);
@@ -1089,7 +1140,7 @@ mod tests {
         assert!(matches!(picker.handle(wheel), Result::Keep));
         let wheeled = draw(&picker, 40, 8);
         assert_eq!(picker.hit_area.get().1, 1);
-        assert_eq!(picker.selected, 0);
+        assert_eq!(picker.selected, 1);
 
         let thumb_y = (list.y..list.bottom())
             .find(|&row| wheeled[(track_x, row)].symbol() == "▐")
@@ -1270,6 +1321,9 @@ mod tests {
         let (list, _) = picker.hit_area.get();
 
         draw(&picker, 4, 2);
+        assert!(matches!(press(&mut picker, KeyCode::Enter), Result::Keep));
+        press(&mut picker, KeyCode::Char(' '));
+        assert!(picker.origin == DraftOrigin::Untouched);
         let click = mouse(MouseEventKind::Down(MouseButton::Left), list.x, list.y);
         assert!(matches!(picker.handle(click), Result::Keep));
         assert_eq!(picker.hit_area.get(), (Rect::default(), 0));
