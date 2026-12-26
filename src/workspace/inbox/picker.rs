@@ -684,7 +684,7 @@ impl Picker {
                 .clone()
                 .map(|index| {
                     let entry = &self.entries[self.matches[index]];
-                    entry.line(self.widest_code, narrow).width()
+                    entry.line(self.widest_code, narrow, None).width()
                         + usize::from(terminal_icons::CHECKBOX_WIDTH)
                 })
                 .max()
@@ -745,6 +745,19 @@ fn dialog_frame_and_keys() {
     empty.edit_search(KeyCode::Char('z').into());
     empty.edit_search(KeyCode::Char('z').into());
     assert_dialog("Starred subjects", "Esc", |frame| empty.draw(frame));
+}
+
+#[test]
+fn saved_dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+
+    let subjects = ["cs.AI".into(), "math.KT".into()];
+    let mut picker = Picker::saved_subjects(&subjects, ["math.KT"].into_iter());
+    assert_dialog("Filter saved papers", "Enter", |frame| picker.draw(frame));
+
+    picker.edit_search(KeyCode::Char('z').into());
+    picker.edit_search(KeyCode::Char('z').into());
+    assert_dialog("Filter saved papers", "Esc", |frame| picker.draw(frame));
 }
 
 #[cfg(test)]
@@ -1023,26 +1036,32 @@ mod tests {
     #[test]
     fn apply_uses_a_green_enter_keycap_and_clickable_label() {
         for width in [120, 54, 36] {
-            let mut picker = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
-            let buffer = draw(&picker, width, 16);
-            let [apply, _, toggle] = picker.actions.get();
-            let text: String = (apply.x..apply.right())
-                .map(|x| buffer[(x, apply.y)].symbol())
-                .collect();
-            assert!(text.contains("Enter") && text.contains("Apply"), "{text}");
-            let key = apply.x + text.find("Enter").unwrap() as u16;
-            for x in key..key + 5 {
-                assert_eq!(buffer[(x, apply.y)].bg, theme::PRIMARY_ACTION);
+            let starred = Picker::subjects(vec!["cs.AI", "hep-ex"], None);
+            let saved =
+                Picker::saved_subjects(&["cs.AI".into(), "hep-ex".into()], std::iter::empty());
+
+            for mut picker in [starred, saved] {
+                let buffer = draw(&picker, width, 16);
+                let [apply, _, toggle] = picker.actions.get();
+                let text: String = (apply.x..apply.right())
+                    .map(|x| buffer[(x, apply.y)].symbol())
+                    .collect();
+                assert!(text.contains("Enter") && text.contains("Apply"), "{text}");
+                let key = apply.x + text.find("Enter").unwrap() as u16;
+                for x in key..key + 5 {
+                    assert_eq!(buffer[(x, apply.y)].bg, theme::PRIMARY_ACTION);
+                }
+
+                let click = |area: Rect| {
+                    mouse(
+                        MouseEventKind::Down(MouseButton::Left),
+                        area.right() - 1,
+                        area.y,
+                    )
+                };
+                assert!(matches!(picker.handle(click(toggle)), Result::Keep));
+                assert!(matches!(picker.handle(click(apply)), Result::Apply(_)));
             }
-            let click = |area: Rect| {
-                mouse(
-                    MouseEventKind::Down(MouseButton::Left),
-                    area.right() - 1,
-                    area.y,
-                )
-            };
-            assert!(matches!(picker.handle(click(toggle)), Result::Keep));
-            assert!(matches!(picker.handle(click(apply)), Result::Apply(_)));
         }
     }
 
