@@ -595,9 +595,10 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
     });
     let accepts_input = focused && !workspace.overlay_open();
     if workspace.showing_citations() {
+        let source = workspace.reader.as_ref().map(|reader| &reader.paper.id);
         workspace
             .citations
-            .draw(frame, notes_content(area, None), accepts_input);
+            .draw(frame, notes_content(area, None), accepts_input, source);
     } else if workspace.notes.visible {
         let notice = note_error_in_side_pane(layout, workspace);
         workspace.notes.draw(

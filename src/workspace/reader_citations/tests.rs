@@ -266,11 +266,40 @@ fn settings_are_initial_only_and_disabled_indexes_never_launch() {
 }
 
 fn render_panel(panel: &Panel, width: u16, height: u16) -> String {
+    render_for_source(panel, width, height, None)
+}
+
+fn render_for_source(panel: &Panel, width: u16, height: u16, source: Option<&PaperId>) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal
-        .draw(|frame| panel.draw(frame, frame.area(), true))
+        .draw(|frame| panel.draw(frame, frame.area(), true, source))
         .unwrap();
     terminal.backend().to_string()
+}
+
+#[test]
+fn only_versioned_openalex_sources_show_paper_level_counts_in_both_directions() {
+    let arxiv = PaperId::new("2401.12345", std::num::NonZeroU32::MIN);
+    let ordinary = paper("W11", "Wetland mapping", true);
+    let mut panel = Panel::default();
+
+    for incoming in [false, true] {
+        panel.incoming = incoming;
+        panel.current_mut().append(page(), false);
+        for width in [80, 32] {
+            let frame = render_for_source(&panel, width, 10, Some(&arxiv));
+            assert!(frame.contains("Paper-level"), "{frame}");
+            assert!(frame.contains("OpenAlex"), "{frame}");
+            assert!(frame.contains("18 indexed"), "{frame}");
+
+            let frame = render_for_source(&panel, width, 10, Some(&ordinary.id));
+            assert!(!frame.contains("Paper-level"), "{frame}");
+        }
+
+        panel.current_mut().provider = Some(Provider::EuropePmc);
+        let frame = render_for_source(&panel, 80, 10, Some(&arxiv));
+        assert!(!frame.contains("Paper-level"), "{frame}");
+    }
 }
 
 #[test]

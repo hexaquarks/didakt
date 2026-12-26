@@ -12,6 +12,7 @@ use super::{
     series::{self, SeriesTitle},
 };
 use crate::{
+    paper::PaperId,
     scrollbar::ListRows,
     theme,
     workspace::text::{search_paste, truncate, wrapped_excerpt},
@@ -36,12 +37,20 @@ fn take_line(area: &mut Rect) -> Rect {
 }
 
 impl Panel {
-    pub(in crate::workspace) fn draw(&self, frame: &mut Frame, mut area: Rect, focused: bool) {
+    pub(in crate::workspace) fn draw(
+        &self,
+        frame: &mut Frame,
+        mut area: Rect,
+        focused: bool,
+        source: Option<&PaperId>,
+    ) {
         let mut hits = self.hits.borrow_mut();
         hits.clear();
         let results = self.current();
 
-        self.controls(frame, &mut area, &mut hits);
+        let paper_level = results.provider == Some(super::Provider::OpenAlex)
+            && source.is_some_and(|id| id.version().is_some());
+        self.controls(frame, &mut area, &mut hits, paper_level);
 
         if results.provider.is_some() && area.height > 1 {
             let summary = results.summary(area.width);
@@ -87,7 +96,7 @@ impl Panel {
         }
     }
 
-    fn controls(&self, frame: &mut Frame, area: &mut Rect, hits: &mut Vec<Hit>) {
+    fn controls(&self, frame: &mut Frame, area: &mut Rect, hits: &mut Vec<Hit>, paper_level: bool) {
         let mut line = take_line(area);
         for (incoming, label, key) in [
             (false, "References", KeyCode::Left),
@@ -117,8 +126,26 @@ impl Panel {
             let mut bounds = take_line(area);
             if let Some(provider) = self.current().provider {
                 let name = provider_name(provider);
-                if usize::from(bounds.width) > name.len() + label.len() {
-                    frame.render_widget(Line::styled(name, theme::muted()).right_aligned(), bounds);
+                let available = usize::from(bounds.width).saturating_sub(label.len() + 1);
+                let caption = if !paper_level {
+                    name
+                } else if available >= "OpenAlex  Paper-level".len() {
+                    "OpenAlex  Paper-level"
+                } else {
+                    if usize::from(line.width) >= name.len() {
+                        frame.render_widget(
+                            Line::styled(name, theme::muted()).right_aligned(),
+                            line,
+                        );
+                    }
+                    "Paper-level"
+                };
+
+                if caption.len() <= available {
+                    frame.render_widget(
+                        Line::styled(caption, theme::muted()).right_aligned(),
+                        bounds,
+                    );
                 }
             }
             bounds.width = bounds.width.min(label.len() as u16);
