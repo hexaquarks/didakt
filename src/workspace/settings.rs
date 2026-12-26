@@ -593,9 +593,16 @@ impl SettingsDialog {
             Control::Row(_) | Control::ReadableOnly | Control::Source(_) => "Change",
             _ => "Open",
         };
+        let mut hints = layout.hints;
+        if self.show_sources {
+            let checkbox = providers::pdf_row(&layout);
+            if hints.intersects(checkbox) {
+                hints.width = checkbox.x.saturating_sub(hints.x);
+            }
+        }
         theme::draw_keys(
             frame,
-            layout.hints,
+            hints,
             &[("Enter", action), ("Esc", "Back"), ("Tab", "Focus")],
             self.focus != Control::Cancel,
         );
@@ -808,6 +815,12 @@ mod tests {
     fn dialog_source_settings() {
         let mut dialog = SettingsDialog::new(Default::default());
         dialog.show_sources = true;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(66, 4)).unwrap();
+        terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("Readable PDFs only"), "{screen}");
+
         for error in [None, Some(LAST_PROVIDER)] {
             dialog.error = error;
             crate::workspace::dialog_tests::assert_dialog("Settings", "Esc", |frame| {

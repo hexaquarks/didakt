@@ -89,10 +89,13 @@ impl<K: Clone + Eq> Cursor<K> {
             let window = scroll.start()..scroll.visible_end(rows.len());
             let next = clamp_selection(self.index_of(rows), &window);
             self.select(rows, next);
+            self.scroll.get_mut().reveal_selection();
             return None;
         }
 
-        self.mouse(mouse, rows)
+        let clicked = self.mouse(mouse, rows);
+        self.scroll.get_mut().reveal_selection();
+        clicked
     }
 
     pub(super) fn mouse<T>(&mut self, mouse: MouseEvent, rows: &[(K, T)]) -> Option<K> {
@@ -124,8 +127,12 @@ impl<K: Clone + Eq> Cursor<K> {
         self.selected.clone()
     }
 
-    pub(super) fn has_visible_rows(&self) -> bool {
-        !self.hits.borrow().is_empty()
+    pub(super) fn visible_selection(&self) -> Option<K> {
+        self.hits
+            .borrow()
+            .iter()
+            .find(|(_, id)| self.matches_selection(id))
+            .map(|(_, id)| id.clone())
     }
 
     pub(super) fn hover_rows(&self, frame: &mut Frame, hover: &theme::Hover) {
@@ -193,4 +200,35 @@ impl<K: Clone + Eq> Cursor<K> {
 
         scroll.draw(frame, area, heights, window.start, focused);
     }
+}
+
+#[test]
+fn dialog_wheel_keeps_selected_destination_visible_after_shrinking() {
+    let rows: Vec<_> = (0..20)
+        .map(|i| (i, Line::raw(format!("Project {i}"))))
+        .collect();
+    let mut cursor = Cursor::default();
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();
+    for _ in 0..4 {
+        cursor.select_key(KeyCode::Down, &rows);
+    }
+    terminal
+        .draw(|frame| cursor.draw(frame, frame.area(), &rows, true))
+        .unwrap();
+
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 3,
+        row: 1,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    };
+    cursor.dialog_mouse(wheel, &rows);
+    terminal
+        .draw(|frame| cursor.draw(frame, Rect::new(0, 0, 80, 1), &rows, true))
+        .unwrap();
+
+    let hits = cursor.hits.borrow();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(Some(&hits[0].1), cursor.selected(&rows));
+    assert_eq!(hits[0].1, 4);
 }

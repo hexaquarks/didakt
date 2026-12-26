@@ -214,17 +214,23 @@ impl Dialog {
         }
     }
 
-    pub(super) fn action_hidden(&self, screen: Rect, has_status: bool) -> bool {
+    pub(super) fn key_hidden(&self, screen: Rect, has_status: bool) -> bool {
         let layout = self.layout(screen, has_status);
         match self {
+            Self::Add(picker) if picker.search_focused => layout.field.is_empty(),
+            Self::Confirm(confirm) if !confirm.submit => layout.cancel.is_empty(),
+            _ => self.action_hidden(&layout),
+        }
+    }
+
+    fn action_hidden(&self, layout: &Layout) -> bool {
+        match self {
             Self::Name(_) => layout.field.is_empty(),
-            Self::Add(_) => layout.body.is_empty() || layout.submit.is_empty(),
-            Self::Destinations(_) => layout.body.is_empty(),
-            Self::Confirm(confirm) => {
-                layout.submit.is_empty()
-                    || layout.submit.width < button_width(confirm.label)
-                    || usize::from(layout.body.height) < confirm.lines.len()
+            Self::Add(_) => {
+                layout.body.is_empty() || layout.body.width <= 3 || layout.submit.is_empty()
             }
+            Self::Destinations(_) => layout.body.is_empty() || layout.body.width <= 3,
+            Self::Confirm(_) => layout.submit.is_empty(),
         }
     }
 
@@ -243,7 +249,9 @@ impl Dialog {
             return DialogAction::Close;
         }
 
-        if self.action_hidden(screen, has_status) {
+        let click_search =
+            matches!(self, Self::Add(_)) && click.is_some_and(|point| layout.field.contains(point));
+        if !click_search && self.action_hidden(&layout) {
             return DialogAction::Stay;
         }
 
@@ -317,7 +325,7 @@ impl Dialog {
             Self::Destinations(picker) => picker.cursor.hover_rows(frame, hover),
             Self::Add(picker) => {
                 picker.cursor.hover_rows(frame, hover);
-                if let Some((area, _)) = picker.toggle_control(&layout) {
+                if let Some((area, _)) = picker.toggle_control(&layout, projects) {
                     hover.paint(frame, area);
                 }
             }
@@ -349,6 +357,7 @@ impl Dialog {
             Self::Add(picker) if picker.search_focused => ("List", "Tab"),
             Self::Add(picker) if picker.selected.is_empty() => ("", "Tab"),
             Self::Add(_) => ("Add", "Tab"),
+            Self::Confirm(confirm) if confirm.submit && layout.submit.is_empty() => ("", "←/→"),
             Self::Confirm(confirm) if confirm.submit => (confirm.label, "←/→"),
             Self::Confirm(_) => ("Cancel", "←/→"),
         };
@@ -356,12 +365,10 @@ impl Dialog {
         if let Self::Add(picker) = self
             && !picker.search_focused
         {
-            if picker
-                .cursor
-                .selected(&picker.rows(saved, projects))
-                .is_some()
-            {
-                bindings.push(("Space", "Toggle"));
+            if let Some(paper) = picker.cursor.selected(&picker.rows(saved, projects)) {
+                if picker.can_toggle(paper, projects) {
+                    bindings.push(("Space", "Toggle"));
+                }
                 bindings.push(("↑/↓", "Move"));
             }
             bindings.push(("/", "Search"));
@@ -405,7 +412,30 @@ impl Dialog {
             Self::Add(picker) => (LIST_HEIGHT, true, picker.submit_label()),
             Self::Confirm(confirm) => (FORM_HEIGHT, false, confirm.label.into()),
         };
-        Layout::new(screen, height, field, status, button_width(&submit_label))
+        let min_rows = match self {
+            Self::Confirm(confirm) => confirm.lines.len() as u16 + 1,
+            _ if field => 4,
+            _ => 3,
+        };
+        let mut layout = Layout::new(
+            screen,
+            height,
+            field,
+            status,
+            button_width(&submit_label),
+            min_rows,
+        );
+        if let Self::Confirm(confirm) = self
+            && (layout.submit.width < button_width(confirm.label)
+                || usize::from(layout.body.height) < confirm.lines.len()
+                || confirm
+                    .lines
+                    .last()
+                    .is_some_and(|message| message.len() > usize::from(layout.body.width)))
+        {
+            layout.submit = Rect::default();
+        }
+        layout
     }
 }
 
@@ -684,7 +714,7 @@ impl AddPicker {
         projects: &Projects,
     ) -> DialogAction {
         if let Some(point) = click {
-            if let Some((area, _)) = self.toggle_control(&layout)
+            if let Some((area, _)) = self.toggle_control(&layout, projects)
                 && area.contains(point)
             {
                 return self.key(KeyCode::Char(' ').into(), saved, projects);
@@ -710,11 +740,14 @@ impl AddPicker {
         DialogAction::Stay
     }
 
-    fn toggle(&mut self, paper: PaperId, projects: &Projects) {
-        if projects
+    fn can_toggle(&self, paper: &PaperId, projects: &Projects) -> bool {
+        projects
             .get(self.project)
-            .is_some_and(|project| project.papers().contains(&paper))
-        {
+            .is_some_and(|project| !project.papers().contains(paper))
+    }
+
+    fn toggle(&mut self, paper: PaperId, projects: &Projects) {
+        if !self.can_toggle(&paper, projects) {
             return;
         }
         if let Some(index) = self.selected.iter().position(|id| id == &paper) {
@@ -738,8 +771,13 @@ impl AddPicker {
         })
     }
 
-    fn toggle_control(&self, layout: &Layout) -> Option<(Rect, Line<'static>)> {
-        if self.search_focused || !self.cursor.has_visible_rows() {
+    fn toggle_control(
+        &self,
+        layout: &Layout,
+        projects: &Projects,
+    ) -> Option<(Rect, Line<'static>)> {
+        let paper = self.cursor.visible_selection()?;
+        if self.search_focused || !self.can_toggle(&paper, projects) {
             return None;
         }
 
@@ -785,7 +823,7 @@ impl AddPicker {
             frame.render_widget(Line::styled(empty, theme::muted()), layout.body);
         }
 
-        if let Some((area, control)) = self.toggle_control(&layout) {
+        if let Some((area, control)) = self.toggle_control(&layout, projects) {
             frame.render_widget(control, area);
         }
 
@@ -892,6 +930,7 @@ impl Layout {
         field: bool,
         status: bool,
         submit_width: u16,
+        min_rows: u16,
     ) -> Self {
         let width = screen.width.min(DIALOG_WIDTH);
         let height = screen.height.min(preferred_height + 3);
@@ -902,7 +941,7 @@ impl Layout {
             height,
         );
         let inner = view::dialog_content(panel);
-        let min_rows = if field { 4 } else { 3 } + u16::from(status);
+        let min_rows = min_rows + u16::from(status);
         let [inner, rule, keys] =
             view::shortcut_rows(inner, u16::from(inner.height > min_rows), min_rows);
         let footer_rows = u16::from(inner.height > 1);
@@ -1068,4 +1107,44 @@ fn dialog_frame_and_keys() {
             dialog.draw(frame, &saved, &projects, status, true)
         });
     }
+}
+
+#[test]
+fn dialog_search_accepts_spaces_without_visible_rows() {
+    let mut projects = Projects::default();
+    let id = projects.create("Study").unwrap();
+    let saved = SavedPapers::default();
+    let mut ui = super::ProjectUi::default();
+    ui.replace(projects);
+    ui.show_add(id);
+    ui.screen.set(Rect::new(0, 0, 54, 4));
+
+    for character in "/a b".chars() {
+        ui.key(KeyCode::Char(character).into(), &saved);
+    }
+
+    let Some(Dialog::Add(picker)) = ui.dialog else {
+        panic!("search should stay open");
+    };
+    assert_eq!(value(&picker.search), "a b");
+}
+
+#[test]
+fn dialog_removal_needs_visible_consequences() {
+    let mut projects = Projects::default();
+    let id = projects.create("Study").unwrap();
+    let paper = crate::workspace::dialog_tests::paper();
+    let dialog = Dialog::remove_paper(id, "Study", &paper);
+
+    for height in [9, 10] {
+        let layout = dialog.layout(Rect::new(0, 0, 80, height), false);
+        assert!(!layout.cancel.is_empty());
+        assert!(!layout.submit.is_empty());
+    }
+    assert!(
+        dialog
+            .layout(Rect::new(0, 0, 26, 5), false)
+            .submit
+            .is_empty()
+    );
 }

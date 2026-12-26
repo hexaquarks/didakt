@@ -525,6 +525,9 @@ impl Picker {
             footer.height,
         )
         .intersection(footer);
+        if usize::from(rows.back.width) < back.width() {
+            rows.back.width = 0;
+        }
         frame.render_widget(enter, rows.enter);
         frame.render_widget(back, rows.back);
         if visible

@@ -179,7 +179,7 @@ impl ProjectUi {
         }
         if let Some(dialog) = &mut self.dialog {
             if matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
-                && dialog.action_hidden(self.screen.get(), self.error.is_some())
+                && dialog.key_hidden(self.screen.get(), self.error.is_some())
             {
                 return None;
             }

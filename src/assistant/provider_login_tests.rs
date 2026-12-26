@@ -280,7 +280,7 @@ fn scrolling_the_inline_picker_keeps_enter_on_a_visible_choice() {
         .unwrap();
 
     let wheel = mouse_at(
-        Position::new(chat.x + 1, chat.bottom() - 2),
+        Position::new(chat.x + 1, chat.y + 1),
         MouseEventKind::ScrollDown,
     );
     assert!(assistant.handle_provider_dialog(Event::Mouse(wheel)));
@@ -619,24 +619,12 @@ fn empty_model_picker_aligns_wrapped_feedback_and_keeps_the_status_separate() {
         assert!(last < status, "{screen}");
         if height >= 6 {
             let title = row("Choose a model");
-            assert_eq!(first, title + 2, "{screen}");
-            if screen.contains('┌') {
-                assert_eq!(row("Enter  Retry"), last + 2, "{screen}");
-                assert_eq!(status, last + 4, "{screen}");
-                assert_eq!(lines[first].find("No"), lines[last].find("for"), "{screen}");
-                continue;
-            }
-            assert_eq!(status, last + 2, "{screen}");
-            assert_eq!(
-                lines[title].find("Choose"),
-                lines[first].find("No"),
-                "{screen}"
-            );
-            assert_eq!(
-                lines[title].find("Choose"),
-                lines[last].find("available"),
-                "{screen}"
-            );
+            let gap = usize::from(height >= 7);
+            assert!(screen.contains('┌'), "{screen}");
+            assert_eq!(first, title + 1 + gap, "{screen}");
+            assert_eq!(row("Enter  Retry"), last + 1 + gap, "{screen}");
+            assert_eq!(status, last + 3 + gap, "{screen}");
+            assert_eq!(lines[first].find("No"), lines[last].find("for"), "{screen}");
         }
     }
 }

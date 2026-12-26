@@ -228,12 +228,29 @@ impl ProviderDialog {
             .error_rows(width)
             .saturating_add(u16::from(!empty))
             .max(1);
-        if available >= min_rows.saturating_add(5) && title.len() + 4 <= usize::from(chat.width) {
-            let rows = min_rows.saturating_add(self.models.len().saturating_sub(1) as u16);
+        let wrap_account = title.len() + 4 > usize::from(chat.width);
+        let mut required = min_rows;
+        if wrap_account {
+            required = required.saturating_add(self.centered_account_rows(width));
+        }
+        if available >= required.saturating_add(2) {
+            let rows = required.saturating_add(self.models.len().saturating_sub(1) as u16);
             let height = available.min(rows.saturating_add(5));
             let area = Rect::new(chat.x, bottom - height, chat.width, height);
-            theme::draw_dialog(frame, area, &title);
-            return self.draw_controls(frame, area.inner(Margin::new(margin, 1)), min_rows);
+            let heading = if wrap_account {
+                "Choose a model"
+            } else {
+                &title
+            };
+            theme::draw_dialog(frame, area, heading);
+
+            let inner = area.inner(Margin::new(margin, 1));
+            let body = self.draw_controls(frame, inner, required);
+            return if wrap_account {
+                self.draw_account(frame, body)
+            } else {
+                body
+            };
         }
 
         // Empty pickers have no selection marker. Align wrapped feedback with the labels.
@@ -359,6 +376,10 @@ impl ProviderDialog {
         theme::draw_dialog(frame, area, title);
         let body = self.draw_controls(frame, body, required);
 
+        self.draw_account(frame, body)
+    }
+
+    fn draw_account(&self, frame: &mut Frame, body: Rect) -> Rect {
         let account_rows = self
             .centered_account_rows(body.width)
             .min(body.height.saturating_sub(1));
@@ -718,6 +739,7 @@ mod tests {
                     .unwrap();
 
                 let screen = terminal.backend().to_string();
+                assert!(screen.contains("Enter") && screen.contains('┌'), "{screen}");
                 let (heading, _) = screen
                     .split_once("sample-model")
                     .unwrap_or_else(|| panic!("{screen}"));

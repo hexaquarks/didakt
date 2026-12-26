@@ -433,11 +433,13 @@ impl Picker {
         let scroll = self.scroll.get_mut();
         if scroll.wheel(mouse) {
             let window = scroll.start()..scroll.visible_end(self.matches.len());
+            scroll.reveal_selection();
             self.selected = clamp_selection(self.selected, &window);
             return Result::Keep;
         }
         if let Some(scroll) = scroll.mouse(mouse) {
             if let Scroll::To(window) = scroll {
+                self.scroll.get_mut().reveal_selection();
                 self.selected = clamp_selection(self.selected, &window);
             }
             return Result::Keep;
@@ -635,11 +637,6 @@ impl Picker {
             frame.render_widget(instructions, footer);
         }
 
-        if self.is_checklist() && area.width < width {
-            // Use the dialog inset for checkboxes before clipping long subject names.
-            body.x = area.x + 1;
-            body.width = area.width.saturating_sub(2);
-        }
         self.draw_matches(frame, body, area.width < width);
     }
 
@@ -681,14 +678,33 @@ impl Picker {
 
         let mut scroll = self.scroll.borrow_mut();
         let rows = ListRows::single_lines(self.matches.len(), area.height);
-        let body = rows.body(area);
         let window = scroll.visible(&rows, Some(self.selected));
+
+        // Borrow the right inset only when a visible subject would otherwise be cut off.
+        let mut area = area;
+        if self.is_checklist() && narrow {
+            let longest = window
+                .clone()
+                .map(|index| {
+                    let entry = &self.entries[self.matches[index]];
+                    entry.line(self.widest_code, narrow).width()
+                        + usize::from(terminal_icons::CHECKBOX_WIDTH)
+                })
+                .max()
+                .unwrap_or_default();
+            let extra = longest.saturating_sub(usize::from(rows.body(area).width));
+            let inset = area.x.saturating_sub(frame.area().x + 1);
+            area.width += inset.min(extra as u16);
+        }
+        let body = rows.body(area);
         let hit = Rect {
             height: window.len() as u16,
             ..body
         };
         self.list_hidden.set(hit.width <= 2 || hit.is_empty());
-        self.hit_area.set((hit, window.start));
+        if !self.list_hidden.get() {
+            self.hit_area.set((hit, window.start));
+        }
 
         let saved_width = (self.origin == DraftOrigin::Saved).then_some(body.width);
         for (row, index) in window.clone().enumerate() {
@@ -1329,6 +1345,25 @@ mod tests {
         assert!(matches!(picker.handle(click), Result::Keep));
         assert_eq!(picker.hit_area.get(), (Rect::default(), 0));
         assert!(picker.scroll.get_mut().page(0, true).is_none());
+    }
+
+    #[test]
+    fn dialog_marker_only_rows_have_no_pointer_or_keyboard_action() {
+        for mut picker in [
+            Picker::subjects(vec!["cs.AI"], None),
+            Picker::dates([Date::MIN].into_iter()),
+        ] {
+            draw(&picker, 4, 8);
+            assert!(picker.list_hidden.get());
+            assert!(matches!(press(&mut picker, KeyCode::Enter), Result::Keep));
+            for y in 1..7 {
+                let click = mouse(MouseEventKind::Down(MouseButton::Left), 1, y);
+                assert!(matches!(picker.handle(click), Result::Keep));
+            }
+            assert!(picker.origin == DraftOrigin::Untouched);
+            draw(&picker, 54, 16);
+            assert!(!picker.hit_area.get().0.is_empty());
+        }
     }
 
     fn draw(picker: &Picker, width: u16, height: u16) -> Buffer {

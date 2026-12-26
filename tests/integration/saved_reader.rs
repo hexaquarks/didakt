@@ -1051,7 +1051,16 @@ fn a_failed_removal_keeps_retry_clickable_alongside_the_error() {
         let original = fs::read(root.join(record)).unwrap();
 
         press(&mut workspace, KeyCode::Char('x'));
-        assert!(render_at(&workspace, width, height).contains("Remove from Library?"));
+        let prompt = render_at(&workspace, width, height);
+        assert!(prompt.contains("Remove from Library?"));
+        if height == 7 {
+            assert!(prompt.contains("More"));
+            press(&mut workspace, KeyCode::Right);
+            press(&mut workspace, KeyCode::Enter);
+            assert!(render_at(&workspace, width, height).contains("More"));
+            press(&mut workspace, KeyCode::PageDown);
+            assert!(render_at(&workspace, width, height).contains("kept."));
+        }
         fs::rename(&root, &backup).unwrap();
         fs::write(&root, "library path is unavailable").unwrap();
         press(&mut workspace, KeyCode::Right);

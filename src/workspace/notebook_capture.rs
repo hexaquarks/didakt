@@ -200,21 +200,26 @@ impl Capture {
         !text.is_empty() && excerpt.editor.insert_str(text)
     }
 
-    pub(super) fn primary_visible(&self, screen: Rect) -> bool {
+    fn button_visible(&self, button: Button, screen: Rect) -> bool {
         let layout = self.dialog_layout(screen);
-        !layout.body.is_empty()
-            && self
-                .button_areas(layout.buttons)
-                .iter()
-                .any(|(button, rect)| {
-                    *button == Button::Primary
-                        && rect.height > 0
-                        && rect.width >= self.button_label(*button).len() as u16 + BUTTON_PADDING
-                })
+        if button == Button::Primary && layout.body.is_empty() {
+            return false;
+        }
+
+        self.button_areas(layout.buttons)
+            .iter()
+            .any(|(candidate, area)| *candidate == button && !area.is_empty())
+    }
+
+    pub(super) fn primary_visible(&self, screen: Rect) -> bool {
+        self.button_visible(Button::Primary, screen)
     }
 
     pub(super) fn hidden_submit(&self, screen: Rect) -> bool {
-        self.button == Some(Button::Primary) && !self.primary_visible(screen)
+        match self.button {
+            Some(button) => !self.button_visible(button, screen),
+            None => self.choice_count() > 0 && !self.primary_visible(screen),
+        }
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Command> {
@@ -426,8 +431,11 @@ impl Capture {
             .into_iter()
             .map(|button| {
                 let label = self.button_label(button);
-                let width =
-                    (label.len() as u16 + BUTTON_PADDING).min(area.right().saturating_sub(x));
+                let width = label.len() as u16 + BUTTON_PADDING;
+                if width > area.right().saturating_sub(x) {
+                    x = area.right();
+                    return (button, Rect::default());
+                }
                 let button_area = Rect::new(x, area.y, width, area.height);
                 x = (x + width + BUTTON_GAP).min(area.right());
 
@@ -569,7 +577,7 @@ impl Capture {
             let message = Paragraph::new(compact_line(error))
                 .style(Style::default().fg(theme::ERROR))
                 .wrap(Wrap { trim: true });
-            let rows = hint.height.saturating_sub(1).min(2);
+            let rows = hint.height.min(2);
             frame.render_widget(
                 message,
                 Rect {
@@ -836,12 +844,18 @@ impl DialogLayout {
         );
 
         let inner = dialog_content(area);
-        let hint_height = hint_height.min(inner.height.saturating_sub(MIN_CONTENT_ROWS));
-        let [content, rule, hint] = shortcut_rows(inner, hint_height, MIN_CONTENT_ROWS);
+
+        let minimum = if has_error {
+            MIN_CONTENT_ROWS - 1
+        } else {
+            MIN_CONTENT_ROWS
+        };
+        let hint_height = hint_height.min(inner.height.saturating_sub(minimum));
+        let [content, rule, hint] = shortcut_rows(inner, hint_height, minimum);
 
         let [context, _, body, buttons] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(u16::from(content.height >= MIN_CONTENT_ROWS)),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
@@ -1189,6 +1203,24 @@ mod tests {
     }
 
     #[test]
+    fn dialog_hidden_cancel_cannot_discard_a_draft() {
+        let mut capture = Capture::page(
+            paper("2611.34934"),
+            page_number(12),
+            "Excerpt",
+            vec![target("Study notes")],
+        );
+        assert!(capture.paste(" draft"));
+        press(&mut capture, KeyCode::BackTab);
+        assert!(capture.hidden_submit(Rect::new(0, 0, 11, 16)));
+        assert!(!capture.hidden_submit(Rect::new(0, 0, 76, 16)));
+        assert!(matches!(
+            key(&mut capture, KeyCode::Enter),
+            Some(Command::Cancel)
+        ));
+    }
+
+    #[test]
     fn dialog_capture_steps() {
         let mut capture = Capture::page(
             paper("2611.34934"),
@@ -1215,6 +1247,14 @@ mod tests {
         check(&capture, "Saving");
         capture.failed("Notebook is locked".into());
         check(&capture, "Cancel");
+        for height in 7..=9 {
+            let backend = ratatui::backend::TestBackend::new(76, height);
+            let mut terminal = ratatui::Terminal::new(backend).unwrap();
+            terminal.draw(|frame| capture.draw(frame)).unwrap();
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("Notebook is locked"), "{screen}");
+        }
+        append(key(&mut capture, KeyCode::Enter));
     }
 
     #[test]

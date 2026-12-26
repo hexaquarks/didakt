@@ -1284,18 +1284,18 @@ fn an_actions_marker_without_a_label_cannot_run_a_command() {
     seed(&mut workspace);
     render(&workspace, 66, 13);
     press(&mut workspace, KeyCode::Char('a'));
-    let clipped = render(&workspace, 1, 4);
+    let clipped = render(&workspace, 4, 4);
     assert!(clipped.contains('❯'), "{clipped}");
 
     press(&mut workspace, KeyCode::Enter);
     assert!(workspace.actions.is_some());
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: 0,
-        row: 3,
+        column: 1,
+        row: 2,
         modifiers: KeyModifiers::NONE,
     };
-    workspace.handle_mouse(click, Rect::new(0, 0, 1, 4));
+    workspace.handle_mouse(click, Rect::new(0, 0, 4, 4));
     assert!(workspace.actions.is_some());
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.actions.is_none());

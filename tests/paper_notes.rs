@@ -942,6 +942,7 @@ fn notebook_citations_validate_pages_and_export_only_live_editions_after_restart
 
     press(&mut reopened, KeyCode::Char('e'));
     press(&mut reopened, KeyCode::Enter);
+    assert!(screen(&reopened).contains("Save bibliography as"));
     let file = profile.0.path().join("references.bib");
     assert!(reopened.handle_paste(file.display().to_string()));
     press(&mut reopened, KeyCode::Enter);
@@ -4732,6 +4733,7 @@ fn export_to_suggested_name(workspace: &mut Workspace, parent: &Path, expected: 
 }
 
 fn enter_export_path(workspace: &mut Workspace, path: &Path) {
+    assert!(screen(workspace).contains("Markdown"));
     press_control(workspace, 'a');
     assert!(workspace.handle_paste(path.display().to_string()));
     press(workspace, KeyCode::Enter);
@@ -4743,6 +4745,11 @@ fn export_paper_note_keeps_live_markdown_and_caret_through_replace_and_retry() {
     let mut workspace = profile.workspace();
     open(&mut workspace, profile.paper(1));
     toggle_notes(&mut workspace);
+
+    prefix(&mut workspace, 'e');
+    assert!(screen(&workspace).contains("No text to export"));
+    press(&mut workspace, KeyCode::Enter);
+    assert!(!screen(&workspace).contains("No text to export"));
 
     prefix(&mut workspace, 'e');
     assert!(screen(&workspace).contains("No text to export"));
@@ -4776,12 +4783,14 @@ fn export_paper_note_keeps_live_markdown_and_caret_through_replace_and_retry() {
 
     prefix(&mut workspace, 'e');
     enter_export_path(&mut workspace, &file);
+    assert!(screen(&workspace).contains("Replace existing file?"));
     fs::write(&file, "changed elsewhere").unwrap();
     press(&mut workspace, KeyCode::Char('y'));
     assert!(screen(&workspace).contains("File changed during export"));
     assert_eq!(fs::read_to_string(&file).unwrap(), "changed elsewhere");
 
     press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("Replace existing file?"));
     press(&mut workspace, KeyCode::Char('y'));
     assert!(screen(&workspace).contains("Markdown saved"));
     assert_eq!(fs::read_to_string(&file).unwrap(), text);

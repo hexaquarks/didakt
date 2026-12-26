@@ -206,13 +206,22 @@ impl Confirmation {
         }
     }
 
-    pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<DialogAction> {
-        let (_, submit_label) = self.labels();
-        let layout = FormLayout::new(screen, &self.message, submit_label);
+    fn layout(&self, screen: Rect) -> FormLayout {
+        let (_, label) = self.labels();
+        let mut layout = FormLayout::new(screen, &self.message, label);
+        if layout.body.is_empty()
+            || self.scroll < layout.max_scroll
+            || layout.buttons[1].width < label.len() as u16 + 2
+        {
+            layout.buttons[1] = Rect::default();
+        }
+        layout
+    }
 
-        let can_submit = !layout.body.is_empty()
-            && !layout.buttons[1].is_empty()
-            && layout.buttons[1].width >= submit_label.len() as u16 + 2;
+    pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<DialogAction> {
+        let layout = self.layout(screen);
+        let can_submit = !layout.buttons[1].is_empty();
+
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Esc => return Some(DialogAction::Cancel),
@@ -254,14 +263,13 @@ impl Confirmation {
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
-        let (_, submit_label) = self.labels();
-        let layout = FormLayout::new(frame.area(), &self.message, submit_label);
+        let layout = self.layout(frame.area());
         hover.paint_all(frame, layout.buttons);
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
         let (title, submit_label) = self.labels();
-        let layout = FormLayout::new(frame.area(), &self.message, submit_label);
+        let layout = self.layout(frame.area());
 
         theme::draw_dialog(frame, layout.area, title);
 
@@ -274,7 +282,17 @@ impl Confirmation {
 
         let [cancel, submit] = layout.buttons;
         draw_button(frame, cancel, CANCEL_LABEL, !self.submit_focused, false);
-        draw_button(frame, submit, submit_label, self.submit_focused, true);
+        if self.scroll < layout.max_scroll {
+            let more = Rect::new(
+                cancel.right(),
+                cancel.y,
+                layout.body.right().saturating_sub(cancel.right()),
+                cancel.height,
+            );
+            theme::draw_keys(frame, more, &[("↓", "More")], false);
+        } else {
+            draw_button(frame, submit, submit_label, self.submit_focused, true);
+        }
         if !layout.help.is_empty() {
             super::view::draw_footer_rule(frame, layout.rule);
 
@@ -315,4 +333,20 @@ fn draw_button(frame: &mut Frame, area: Rect, label: &str, focused: bool, destru
             .style(style),
         area,
     );
+}
+
+#[test]
+fn dialog_requires_visible_consequences_before_confirming() {
+    let mut confirmation = Confirmation::quit(true, true).unwrap();
+    let compact = Rect::new(0, 0, 26, 5);
+    let enter = Event::Key(KeyCode::Enter.into());
+    confirmation.handle(Event::Key(KeyCode::Right.into()), compact);
+    assert!(confirmation.handle(enter.clone(), compact).is_none());
+
+    let wide = Rect::new(0, 0, 120, 32);
+    assert!(!confirmation.layout(wide).buttons[1].is_empty());
+    assert!(matches!(
+        confirmation.handle(enter, wide),
+        Some(DialogAction::Submit)
+    ));
 }
