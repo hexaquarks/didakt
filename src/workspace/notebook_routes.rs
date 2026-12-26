@@ -39,7 +39,9 @@ impl Workspace {
         let Some(source) = source else {
             if self.citation.take().is_some() && self.reader.is_none() {
                 self.graphics.get_mut().clear();
-                if let Some(loads) = &mut self.pdf_loads {
+                if self.source_dialog.is_none()
+                    && let Some(loads) = &mut self.pdf_loads
+                {
                     loads.cancel_queued();
                 }
             }
@@ -67,6 +69,10 @@ impl Workspace {
                 .pdf_loads
                 .as_mut()
                 .and_then(|loads| loads.poll(Some(id)));
+            if let Some(Ok(document)) = &pdf.result {
+                self.notebook
+                    .record_page_count(id.clone(), document.page_count());
+            }
             return pdf.result.is_some();
         }
 
@@ -251,6 +257,8 @@ impl Workspace {
 
     fn apply_notebook_navigation(&mut self, outcome: Navigation) {
         match outcome {
+            Navigation::Insert => self.begin_insert_source(),
+            Navigation::Export => self.export_cited_papers(),
             Navigation::PaperNotes(project) => self.open_project_paper_notes(project),
             Navigation::Close => self.close_notebook_destination(),
             Navigation::OpenSource(source) => self.open_notebook_source(source),
@@ -274,6 +282,15 @@ impl Workspace {
 
         let origin = self.leave_notebook_for_source(project);
 
+        self.start_source_reader(paper, &source, origin);
+    }
+
+    pub(super) fn start_source_reader(
+        &mut self,
+        paper: Paper,
+        source: &SourceLink,
+        origin: super::navigation::ReaderOrigin,
+    ) {
         if let Some(page) = source.page() {
             let reader = Reader::for_source(PaperSource::new(paper, page));
             self.start_reader_instance(reader, origin);

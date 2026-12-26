@@ -24,6 +24,8 @@ use super::{Destination, Focus, LoadMode, Notes, ReaderOrigin, Workspace, reader
 pub(super) struct Tabs {
     order: Vec<Tab>,
     parked: HashMap<PaperId, Parked>,
+    // The active reader may be editing a draft suspended in another tab.
+    draft_owner: Option<PaperId>,
     menu: Option<Menu>,
     former_menu_bounds: Cell<Option<Rect>>,
     press: Cell<Option<TabPress>>,
@@ -49,7 +51,7 @@ pub(super) struct Parked {
     reader: Reader,
     viewport: Option<PdfViewport>,
     saved_position: ReadingPosition,
-    notes: Notes,
+    pub(super) notes: Notes,
     citations: super::reader_citations::Panel,
     reset_input_mode: bool,
     origin: Option<ReaderOrigin>,
@@ -58,7 +60,51 @@ pub(super) struct Parked {
     zoom: Option<Focus>,
 }
 
+impl Parked {
+    // A repeated visit to an edition can put the All Notes return address
+    // underneath another page of that same edition.
+    fn suspended_editor(&mut self) -> Option<&mut Notes> {
+        let ReaderOrigin::Note(origin) = self.origin.as_mut()? else {
+            return None;
+        };
+
+        if let Some(note) = &mut origin.detached {
+            return Some(&mut note.editor);
+        }
+
+        origin.original.as_mut()?.suspended_editor()
+    }
+}
+
 impl Tabs {
+    fn borrow_note(&mut self, id: &PaperId, notes: &mut Notes) {
+        for (owner, tab) in &mut self.parked {
+            if let Some(editor) = tab.suspended_editor()
+                && editor.link_paper().is_some_and(|paper| &paper.id == id)
+            {
+                editor.swap_draft(notes);
+                self.draft_owner = Some(owner.clone());
+                return;
+            }
+        }
+    }
+
+    pub(super) fn return_note(&mut self, notes: &mut Notes) -> bool {
+        let Some(owner) = self.draft_owner.take() else {
+            return false;
+        };
+        let Some(editor) = self
+            .parked
+            .get_mut(&owner)
+            .and_then(Parked::suspended_editor)
+        else {
+            return false;
+        };
+
+        editor.swap_draft(notes);
+        true
+    }
+
     pub(super) fn cancel_press(&self) -> bool {
         self.press.take().is_some()
     }
@@ -110,9 +156,7 @@ impl Tabs {
         consume
     }
 
-    pub(super) fn restore_original(&mut self, mut original: Parked) {
-        // The citation visit may have saved edits to this same paper.
-        original.notes.detach();
+    pub(super) fn restore_original(&mut self, original: Parked) {
         self.parked
             .insert(original.reader.paper.id.clone(), original);
     }
@@ -154,6 +198,9 @@ impl Workspace {
         self.cancel_reader_citations();
         reader.leave_pages();
         let id = reader.paper.id.clone();
+
+        // Switching or closing a tab can bypass the normal citation return.
+        self.tabs.return_note(&mut self.notes);
         let notes = self.notes.suspend();
         self.notes.visible = notes.visible;
 
@@ -203,6 +250,7 @@ impl Workspace {
         self.reader_origin = tab.origin;
         self.notes = tab.notes;
         self.citations = tab.citations;
+        self.tabs.borrow_note(id, &mut self.notes);
         if tab.reset_input_mode {
             self.notes.reset_input_mode();
         }
@@ -230,7 +278,7 @@ impl Workspace {
             reader.tracks_reading_position()
                 && tab.reader.tracks_reading_position()
                 && !tab.reader.can_retry()
-                && !matches!(origin, ReaderOrigin::AllNotes)
+                && !matches!(origin, ReaderOrigin::AllNotes | ReaderOrigin::Note(_))
                 && tab.saved_position == self.dashboard.position(id)
                 && !tab.reader.document().is_some_and(PdfDocument::was_replaced)
         });
@@ -240,16 +288,41 @@ impl Workspace {
             self.load_reader_chat(true);
             self.focus_pane(Focus::Content);
         } else {
-            let previous = self.tabs.parked.remove(id);
-            // Following a notebook citation temporarily visits an exact page,
-            // even when that edition is already open at a different position.
-            if let ReaderOrigin::ProjectNotebook(source) = &mut origin {
-                source.original = previous.filter(|tab| tab.reader.tracks_reading_position());
-            }
+            self.prepare_citation_visit(id, &mut origin);
         }
 
         self.reader_origin = Some(origin);
         reuse
+    }
+
+    fn prepare_citation_visit(&mut self, id: &PaperId, origin: &mut ReaderOrigin) {
+        // A page-specific reader can itself hold a suspended notebook.
+        // Keep the entire return path when a citation revisits an edition.
+        let mut previous = self.tabs.parked.remove(id);
+        let original = match origin {
+            ReaderOrigin::ProjectNotebook(source) => &mut source.original,
+            ReaderOrigin::Note(source) => {
+                // All Notes A → B → A must edit the suspended A draft, too.
+                if source.detached.is_none() {
+                    self.tabs.borrow_note(id, &mut self.notes);
+                }
+
+                if source.detached.is_none()
+                    && self.tabs.draft_owner.is_none()
+                    && let Some(tab) = &mut previous
+                {
+                    tab.notes.swap_draft(&mut self.notes);
+                }
+                &mut source.original
+            }
+            _ => return,
+        };
+
+        // The visit owns the only live editor for this edition.
+        if let Some(tab) = &mut previous {
+            tab.notes.detach();
+        }
+        *original = previous;
     }
 
     fn active_tab(&self) -> Option<usize> {

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -25,11 +26,11 @@ use super::{
     EditorInputMode,
     input::{is_list_navigation, move_list_selection},
     keybindings::{
-        ACTIONS_KEY, EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, NOTEBOOK_SOURCES_HINT,
-        NOTEBOOK_SOURCES_KEY,
+        ACTIONS_KEY, EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, EXPORT_HINT, EXPORT_KEY,
+        INSERT_SOURCE_HINT, NOTEBOOK_SOURCES_HINT, NOTEBOOK_SOURCES_KEY,
     },
     notebook_capture::{Capture, Target},
-    notebook_sources::{self, SourceLink},
+    notebook_sources::{Citations, SourceLink},
     notebook_store as store,
     notes::{AUTOSAVE_DELAY, MarkdownEditor, Paste, Preview, feedback_rows},
     research::ResearchStore,
@@ -54,6 +55,7 @@ pub(super) struct Notebook {
     pub(super) activity: super::activity::Recorder,
     library: Option<PathBuf>,
     document: Option<Document>,
+    page_counts: HashMap<PaperId, usize>,
     job: Option<Job>,
     visible: bool,
     pub(super) capture: Option<Capture>,
@@ -80,15 +82,17 @@ pub(super) struct Document {
     open_after_save: Option<SourceLink>,
 }
 
-struct Sources {
-    entries: Vec<SourceLink>,
+pub(super) struct Sources {
+    pub(super) citations: Citations,
     state: RefCell<SourceRows>,
     context: WritingContext,
+    page_counts: HashMap<PaperId, usize>,
 }
 
 // Rendering at split width changes the widget's viewport. Keep the original
 // editor and reading scroll untouched until the user leaves Sources.
 enum WritingContext {
+    Paper,
     Draft(Box<MarkdownEditor>),
     Reading(Box<RefCell<Preview>>),
 }
@@ -99,6 +103,7 @@ struct SourceRows {
     hits: Vec<(Rect, usize)>,
     scroll: ListScroll,
     open: Rect,
+    export: Rect,
     back: Rect,
 }
 
@@ -108,6 +113,7 @@ enum Control {
     Retry,
     Recover,
     Sources,
+    Insert,
 }
 
 struct Job {
@@ -166,6 +172,8 @@ pub(super) enum Navigation {
     OpenSource(SourceLink),
     PaperNotes(ProjectId),
     CloseSources,
+    Insert,
+    Export,
 }
 
 impl Notebook {
@@ -304,7 +312,7 @@ impl Notebook {
         }
 
         match command {
-            NOTEBOOK_SOURCES_KEY => doc.open_sources(),
+            NOTEBOOK_SOURCES_KEY => doc.open_sources(&self.page_counts),
             EDITOR_RECOVERY_KEY => self.recover(),
             _ => {}
         }
@@ -320,7 +328,11 @@ impl Notebook {
             .as_mut()
             .filter(|doc| doc.loaded && doc.sources.is_some())
         {
-            return doc.source_key(key);
+            let outcome = doc.sources.as_mut().unwrap().key(key);
+            if matches!(outcome, Navigation::CloseSources) {
+                doc.sources = None;
+            }
+            return outcome;
         }
 
         let Some(doc) = &mut self.document else {
@@ -399,7 +411,7 @@ impl Notebook {
             KeyCode::Char('e') if doc.loaded => doc.begin_edit(),
             KeyCode::Enter if doc.loaded && doc.is_empty() => doc.begin_edit(),
             KeyCode::Char('p') if doc.loaded => return Navigation::PaperNotes(doc.target.id),
-            KeyCode::Char('g') if doc.loaded => doc.open_sources(),
+            KeyCode::Char('g') if doc.loaded => doc.open_sources(&self.page_counts),
             KeyCode::Char('r') if !doc.loaded && self.job.is_none() => {
                 self.load();
             }
@@ -463,13 +475,56 @@ impl Notebook {
             })
     }
 
+    pub(super) fn can_insert_source(&self) -> bool {
+        self.visible
+            && !self.editor_blocked()
+            && !self.sources_open()
+            && self
+                .document
+                .as_ref()
+                .and_then(|doc| doc.edit.as_ref())
+                .is_some_and(MarkdownEditor::can_insert_source)
+    }
+
+    pub(super) fn insert_source(&mut self, link: String) {
+        if let Some(doc) = &mut self.document
+            && let Some(editor) = &mut doc.edit
+            && editor.insert_source(link, doc.input_mode)
+        {
+            doc.typing = true;
+            doc.record_edit();
+        }
+    }
+
+    pub(super) fn sources(&self) -> Option<&Sources> {
+        self.document.as_ref()?.sources.as_ref()
+    }
+
+    pub(super) fn paper_sources(&self, citations: Citations) -> Sources {
+        Sources::new(citations, WritingContext::Paper, &self.page_counts)
+    }
+
+    // A rejected page visit still tells us the length of that exact edition.
+    pub(super) fn record_page_count(&mut self, id: PaperId, pages: usize) {
+        self.page_counts.insert(id.clone(), pages);
+
+        if let Some(doc) = &mut self.document
+            && let Some(sources) = &mut doc.sources
+        {
+            sources.page_counts.insert(id, pages);
+        }
+    }
+
     pub(super) fn selected_source(&self) -> Option<&SourceLink> {
         let doc = self
             .document
             .as_ref()
             .filter(|doc| doc.loaded && self.visible)?;
         let sources = doc.sources.as_ref()?;
-        sources.entries.get(sources.state.borrow().selection)
+        sources
+            .citations
+            .entries
+            .get(sources.state.borrow().selection)
     }
 
     pub(super) fn sources_open(&self) -> bool {
@@ -745,6 +800,9 @@ impl Notebook {
             outcome => {
                 if let Some(doc) = &mut self.document {
                     doc.apply(outcome);
+                    if let Some(sources) = &mut doc.sources {
+                        sources.update_page_counts(&self.page_counts);
+                    }
                 }
             }
         }
@@ -837,6 +895,7 @@ impl Notebook {
             && let Some(sources) = &doc.sources
         {
             match &sources.context {
+                WritingContext::Paper => unreachable!("paper sources use a dialog"),
                 WritingContext::Draft(editor) => {
                     editor.draw(frame, body, false, EditorInputMode::Standard, false)
                 }
@@ -958,6 +1017,11 @@ impl Notebook {
             return Navigation::Stay;
         };
         if let Some(editor) = &mut doc.edit {
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some(link) = editor.source_at(point)
+            {
+                return Navigation::OpenSource(link);
+            }
             if matches!(
                 mouse.kind,
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
@@ -981,9 +1045,7 @@ impl Notebook {
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
         if let Some(sources) = self.document.as_ref().and_then(|doc| doc.sources.as_ref()) {
-            let state = sources.state.borrow();
-            hover.paint_all(frame, [state.back, state.open]);
-            hover.paint_rows(frame, state.hits.iter().map(|&(area, _)| area));
+            sources.hover(frame, hover);
             return;
         }
 
@@ -1021,9 +1083,10 @@ impl Notebook {
                 self.save(SaveIntent::Save);
             }
             Control::Recover => self.recover(),
+            Control::Insert => return Navigation::Insert,
             Control::Sources => {
                 if let Some(doc) = &mut self.document {
-                    doc.open_sources();
+                    doc.open_sources(&self.page_counts);
                 }
             }
         }
@@ -1111,13 +1174,13 @@ impl Document {
         WritingContext::Reading(Box::new(RefCell::new(preview)))
     }
 
-    fn open_sources(&mut self) {
+    fn open_sources(&mut self, page_counts: &HashMap<PaperId, usize>) {
         self.typing = self.edit.is_some();
-        self.sources = Some(Sources {
-            entries: notebook_sources::extract(&self.text()),
-            state: RefCell::default(),
-            context: self.writing_context(),
-        });
+        self.sources = Some(Sources::new(
+            Citations::collect(&self.text()),
+            self.writing_context(),
+            page_counts,
+        ));
     }
 
     fn refresh_sources(&mut self) {
@@ -1125,50 +1188,22 @@ impl Document {
             return;
         };
 
-        let entries = notebook_sources::extract(self.baseline.as_deref().unwrap_or_default());
+        let citations = Citations::collect(self.baseline.as_deref().unwrap_or_default());
         sources.context = self.writing_context();
         let state = sources.state.get_mut();
-        let selected = sources.entries.get(state.selection);
-        let retained =
-            selected.and_then(|selected| entries.iter().position(|entry| entry == selected));
+        let selected = sources.citations.entries.get(state.selection);
+        let retained = selected
+            .and_then(|selected| citations.entries.iter().position(|entry| entry == selected));
         if retained.is_none() {
             state.scroll.reveal_selection();
         }
-        state.selection =
-            retained.unwrap_or_else(|| state.selection.min(entries.len().saturating_sub(1)));
-        sources.entries = entries;
+        state.selection = retained.unwrap_or_else(|| {
+            state
+                .selection
+                .min(citations.entries.len().saturating_sub(1))
+        });
+        sources.citations = citations;
         self.sources = Some(sources);
-    }
-
-    fn source_key(&mut self, key: KeyEvent) -> Navigation {
-        if key.modifiers != KeyModifiers::NONE {
-            return Navigation::Stay;
-        }
-        if key.code == KeyCode::Esc {
-            self.sources = None;
-            return Navigation::Stay;
-        }
-
-        let sources = self.sources.as_mut().expect("the source picker owns input");
-        let state = sources.state.get_mut();
-        if key.code == KeyCode::Enter {
-            return sources
-                .entries
-                .get(state.selection)
-                .cloned()
-                .map_or(Navigation::Stay, Navigation::OpenSource);
-        }
-
-        if is_list_navigation(key.code) {
-            state.scroll.reveal_selection();
-        }
-        state.selection = move_list_selection(
-            key.code,
-            state.selection,
-            sources.entries.len(),
-            state.hits.len(),
-        );
-        Navigation::Stay
     }
 
     fn buttons(&self, pending: bool) -> Vec<(&'static str, &'static str, Control)> {
@@ -1213,6 +1248,11 @@ impl Document {
             return vec![
                 ("Esc", escape, Control::Key(KeyCode::Esc)),
                 (sources, "Sources", Control::Sources),
+                (
+                    if self.typing { INSERT_SOURCE_HINT } else { "i" },
+                    "Insert source",
+                    Control::Insert,
+                ),
             ];
         }
 
@@ -1306,6 +1346,95 @@ impl Document {
 }
 
 impl Sources {
+    pub(super) fn hover(&self, frame: &mut Frame, hover: &theme::Hover) {
+        let state = self.state.borrow();
+        hover.paint_all(frame, [state.back, state.open, state.export]);
+        hover.paint_rows(frame, state.hits.iter().map(|&(area, _)| area));
+    }
+
+    fn new(
+        citations: Citations,
+        context: WritingContext,
+        known_pages: &HashMap<PaperId, usize>,
+    ) -> Self {
+        let mut sources = Self {
+            citations,
+            state: RefCell::default(),
+            context,
+            page_counts: HashMap::new(),
+        };
+        sources.update_page_counts(known_pages);
+        sources
+    }
+
+    fn update_page_counts(&mut self, known_pages: &HashMap<PaperId, usize>) {
+        self.page_counts = self
+            .citations
+            .ids()
+            .filter_map(|id| known_pages.get(id).map(|&pages| (id.clone(), pages)))
+            .collect();
+    }
+
+    fn unavailable(&self, link: &SourceLink) -> bool {
+        let Some(page) = link.page() else {
+            return false;
+        };
+
+        self.page_counts
+            .get(link.paper_id())
+            .is_some_and(|pages| page.get() > *pages)
+    }
+
+    pub(super) fn broken_count(&self, resolved: impl Fn(&PaperId) -> bool) -> usize {
+        let missing = self.citations.ids().filter(|id| !resolved(id)).count();
+        let unavailable = self
+            .citations
+            .entries
+            .iter()
+            .filter(|link| self.unavailable(link) && resolved(link.paper_id()))
+            .count();
+
+        self.citations.malformed + missing + unavailable
+    }
+
+    fn open(&self, selection: usize) -> Navigation {
+        self.citations
+            .entries
+            .get(selection)
+            .filter(|link| !self.unavailable(link))
+            .cloned()
+            .map_or(Navigation::Stay, Navigation::OpenSource)
+    }
+
+    pub(super) fn key(&mut self, key: KeyEvent) -> Navigation {
+        if key.modifiers != KeyModifiers::NONE {
+            return Navigation::Stay;
+        }
+        if key.code == KeyCode::Esc {
+            return Navigation::CloseSources;
+        }
+        if key.code == KeyCode::Char(EXPORT_KEY) && !self.citations.entries.is_empty() {
+            return Navigation::Export;
+        }
+
+        let state = self.state.get_mut();
+        if key.code == KeyCode::Enter {
+            let selection = state.selection;
+            return self.open(selection);
+        }
+
+        if is_list_navigation(key.code) {
+            state.scroll.reveal_selection();
+        }
+        state.selection = move_list_selection(
+            key.code,
+            state.selection,
+            self.citations.entries.len(),
+            state.hits.len(),
+        );
+        Navigation::Stay
+    }
+
     fn draw_preview(
         &self,
         frame: &mut Frame,
@@ -1314,7 +1443,10 @@ impl Sources {
     ) -> Rect {
         // In a short pane, put the list beside the page to keep the PDF legible.
         let beside = COMPACT_REFERENCE_COLUMNS + SOURCE_GUTTER + MIN_PAGE_COLUMNS;
-        if !self.entries.is_empty() && body.width >= beside && body.height < MIN_STACKED_ROWS {
+        if !self.citations.entries.is_empty()
+            && body.width >= beside
+            && body.height < MIN_STACKED_ROWS
+        {
             let [references, _, page] = Layout::horizontal([
                 Constraint::Length(COMPACT_REFERENCE_COLUMNS),
                 Constraint::Length(SOURCE_GUTTER),
@@ -1326,7 +1458,8 @@ impl Sources {
         }
 
         let available = body.height.saturating_sub(MIN_PAGE_ROWS + 1);
-        let list_height = usize::from(available.min(MAX_SOURCE_ROWS)).min(self.entries.len());
+        let list_height =
+            usize::from(available.min(MAX_SOURCE_ROWS)).min(self.citations.entries.len());
         if list_height == 0 {
             return body;
         }
@@ -1336,7 +1469,7 @@ impl Sources {
         Rect { height, ..body }
     }
 
-    fn draw(
+    pub(super) fn draw(
         &self,
         frame: &mut Frame,
         area: Rect,
@@ -1348,8 +1481,20 @@ impl Sources {
             return;
         }
 
+        let broken = self.broken_count(|id| title(id).is_some());
+        let count = self.citations.entries.len();
+        let editions = self.citations.editions;
+        let links = if count == 1 { "link" } else { "links" };
+        let papers = if editions == 1 { "paper" } else { "papers" };
+        let mut heading = "Sources".to_owned();
+        if broken > 0 {
+            heading.push_str(&format!("  {broken} broken"));
+        }
+        if count > 0 {
+            heading.push_str(&format!("  {count} {links} / {editions} {papers}"));
+        }
         frame.render_widget(
-            Line::styled("Sources", theme::title(focused)),
+            Line::styled(heading, theme::title(focused)),
             Rect { height: 1, ..area },
         );
         let gap = u16::from(area.height > 4);
@@ -1357,43 +1502,86 @@ impl Sources {
         let [body, rule, footer] = shortcut_rows(list, 1, 1);
         draw_footer_rule(frame, rule);
 
-        let body = self.draw_preview(frame, body, draw_page);
+        let body = if matches!(self.context, WritingContext::Paper) {
+            body
+        } else {
+            self.draw_preview(frame, body, draw_page)
+        };
         let mut state = self.state.borrow_mut();
         let mut controls = Vec::new();
         let buttons = [
             ("Enter", "Open", Control::Key(KeyCode::Enter)),
+            (
+                EXPORT_HINT,
+                if footer.width >= 48 {
+                    "Export cited papers"
+                } else {
+                    "Export"
+                },
+                Control::Key(KeyCode::Char(EXPORT_KEY)),
+            ),
             ("Esc", "Back", Control::Key(KeyCode::Esc)),
         ];
-        let actions = if self.entries.is_empty() {
-            &buttons[1..]
+        let actions = if self.citations.entries.is_empty() {
+            &buttons[2..]
         } else {
             &buttons[..]
         };
-        draw_controls(frame, footer, actions, &mut controls, None, CONTROL_GAP);
-        state.back = controls.pop().map_or(Rect::default(), |(area, _)| area);
-        state.open = controls.pop().map_or(Rect::default(), |(area, _)| area);
+        draw_controls(
+            frame,
+            footer,
+            actions,
+            &mut controls,
+            None,
+            COMPACT_CONTROL_GAP,
+        );
+        let hit = |key| {
+            controls
+                .iter()
+                .find_map(|(rect, control)| {
+                    matches!(control, Control::Key(code) if *code == key).then_some(*rect)
+                })
+                .unwrap_or_default()
+        };
+        state.back = hit(KeyCode::Esc);
+        state.open = hit(KeyCode::Enter);
+        state.export = hit(KeyCode::Char(EXPORT_KEY));
         state.hits.clear();
         state.scroll.clear_geometry();
-        if self.entries.is_empty() {
-            frame.render_widget(Line::styled("No notebook citations", theme::muted()), body);
+        if self.citations.entries.is_empty() {
+            let empty = match self.context {
+                WritingContext::Paper => "No citations in this note",
+                _ => "No notebook citations",
+            };
+            frame.render_widget(Line::styled(empty, theme::muted()), body);
             return;
         }
 
-        let rows = ListRows::single_lines(self.entries.len(), body.height);
+        let rows = ListRows::single_lines(self.citations.entries.len(), body.height);
         let list_body = rows.body(body);
         let selection = state.selection;
         let window = state.scroll.visible(&rows, Some(selection));
         state.scroll.draw(frame, body, rows, window.start, focused);
 
         for (row, index) in window.enumerate() {
-            let source = &self.entries[index];
+            let source = &self.citations.entries[index];
             let id = source.paper_id();
-            let location = source
-                .page()
-                .map_or_else(|| "Paper only".into(), |page| format!("p. {page}"));
+            let location = match source.page() {
+                Some(page) if self.unavailable(source) => {
+                    let warning = format!("Page {page} unavailable");
+                    let width = Line::raw(format!("{id}  {warning}")).width();
+                    if width + 2 <= usize::from(list_body.width) {
+                        warning
+                    } else {
+                        format!("p. {page}!")
+                    }
+                }
+                Some(page) => format!("p. {page}"),
+                None => "Paper only".into(),
+            };
             let row = Rect::new(list_body.x, list_body.y + row as u16, list_body.width, 1);
             let name = if row.width > COMPACT_REFERENCE_COLUMNS {
-                title(id)
+                Some(title(id).unwrap_or_else(|| "Missing paper".to_owned()))
             } else {
                 None
             };
@@ -1410,7 +1598,7 @@ impl Sources {
         }
     }
 
-    fn scrollbar_mouse(&mut self, mouse: MouseEvent) -> bool {
+    pub(super) fn scrollbar_mouse(&mut self, mouse: MouseEvent) -> bool {
         let state = self.state.get_mut();
         if let Some(scroll) = state.scroll.mouse(mouse) {
             if let Scroll::To(window) = scroll {
@@ -1424,7 +1612,7 @@ impl Sources {
         false
     }
 
-    fn mouse(&mut self, mouse: MouseEvent) -> Navigation {
+    pub(super) fn mouse(&mut self, mouse: MouseEvent) -> Navigation {
         let state = self.state.get_mut();
         if state.scroll.wheel(mouse) {
             return Navigation::Stay;
@@ -1437,12 +1625,12 @@ impl Sources {
         if state.back.contains(point) {
             return Navigation::CloseSources;
         }
+        if state.export.contains(point) {
+            return Navigation::Export;
+        }
         if state.open.contains(point) {
-            return self
-                .entries
-                .get(state.selection)
-                .cloned()
-                .map_or(Navigation::Stay, Navigation::OpenSource);
+            let selection = state.selection;
+            return self.open(selection);
         }
         if let Some(&(_, index)) = state.hits.iter().find(|(area, _)| area.contains(point)) {
             state.selection = index;

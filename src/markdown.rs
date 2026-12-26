@@ -192,21 +192,25 @@ impl Markdown {
     }
 
     pub(crate) fn parse(source: &str, width: usize) -> Self {
-        Self::parse_with_options(source, width, Presentation::Document, None, |_| None)
+        Self::parse_with_options(source, width, Presentation::Document, None, |_, _| None)
     }
 
     pub(crate) fn parse_partial(source: &str, width: usize) -> Self {
-        Self::parse_with_options(source, width, Presentation::Partial, None, |_| None)
+        Self::parse_with_options(source, width, Presentation::Partial, None, |_, _| None)
     }
 
     pub(crate) fn parse_chat(source: &str, width: usize) -> Self {
-        Self::parse_with_options(source, width, Presentation::Chat, None, |_| None)
+        Self::parse_with_options(source, width, Presentation::Chat, None, |_, _| None)
     }
 
     pub(crate) fn parse_linked(source: &str, width: usize, follow: fn(&str) -> bool) -> Self {
-        Self::parse_with_options(source, width, Presentation::Document, Some(follow), |_| {
-            None
-        })
+        Self::parse_with_options(
+            source,
+            width,
+            Presentation::Document,
+            Some(follow),
+            |_, _| None,
+        )
     }
 
     #[cfg(test)]
@@ -215,7 +219,7 @@ impl Markdown {
         width: usize,
         lines: Range<usize>,
     ) -> Vec<Vec<Line<'static>>> {
-        Self::linked_source_rows(source, width, lines, |_| None)
+        Self::linked_source_rows(source, width, lines, |_, _| None)
             .into_iter()
             .map(|line| line.rows.into_iter().map(|(row, _)| row).collect())
             .collect()
@@ -225,7 +229,7 @@ impl Markdown {
         source: &str,
         width: usize,
         lines: Range<usize>,
-        label: impl Fn(&str) -> Option<String>,
+        label: impl Fn(&str, &str) -> Option<String>,
     ) -> Vec<SourceLine> {
         let mut source_lines = SourceLines::new(source);
         let start = source_lines.starts[lines.start];
@@ -277,8 +281,9 @@ impl Markdown {
 
             if let Event::Start(Tag::Link { dest_url, .. }) = &event
                 && renderer.destinations.is_empty()
+                && !renderer.struck_out()
                 && !source[range.clone()].contains('\n')
-                && let Some(label) = label(dest_url)
+                && let Some(label) = label(dest_url, &source[range.clone()])
             {
                 source_lines.move_to(range.start, renderer.text.len());
                 let line = source_lines.current;
@@ -341,7 +346,7 @@ impl Markdown {
     pub(crate) fn labeled_rows(
         source: &str,
         width: usize,
-        label: impl Fn(&str) -> Option<String>,
+        label: impl Fn(&str, &str) -> Option<String>,
     ) -> Vec<(Line<'static>, Vec<RowLink>)> {
         let markdown = Self::parse_with_options(source, width, Presentation::Document, None, label);
         markdown.linked_rows_with_labels(width, !markdown.links.is_empty())
@@ -352,7 +357,7 @@ impl Markdown {
         width: usize,
         presentation: Presentation,
         follow: Option<fn(&str) -> bool>,
-        label: impl Fn(&str) -> Option<String>,
+        label: impl Fn(&str, &str) -> Option<String>,
     ) -> Self {
         let options = parser_options();
         let parser_source = normalize_tex_delimiters(source, options);
@@ -368,7 +373,8 @@ impl Markdown {
         while let Some((event, range)) = events.next() {
             if let Event::Start(Tag::Link { dest_url, .. }) = &event
                 && renderer.destinations.is_empty()
-                && let Some(label) = label(dest_url)
+                && !renderer.struck_out()
+                && let Some(label) = label(dest_url, &source[range.clone()])
             {
                 renderer.write_link(&label, dest_url.to_string());
                 events.find(|(event, _)| matches!(event, Event::End(TagEnd::Link)));
@@ -877,6 +883,12 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    fn struck_out(&self) -> bool {
+        self.style_stack
+            .last()
+            .is_some_and(|style| style.add_modifier.contains(Modifier::CROSSED_OUT))
+    }
+
     fn write_link(&mut self, label: &str, destination: String) {
         self.flush_breaks();
         self.write_prefix();
@@ -901,6 +913,7 @@ impl<'a> Renderer<'a> {
         };
 
         let followed = clickable
+            && !self.struck_out()
             && self.follow.is_some_and(|follow| follow(&text))
             && !self.destinations.iter().any(|parent| parent.image);
         self.push_style(style);

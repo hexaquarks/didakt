@@ -63,6 +63,8 @@ pub(super) enum Command {
     AddToProject { saved: bool },
     Project(ProjectOption),
     CaptureNotebook(ReaderAction),
+    InsertSource,
+    Sources,
     InsertPageLink(NonZeroUsize),
     FollowPageLink(NonZeroUsize),
 }
@@ -71,6 +73,8 @@ impl Command {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Cite => "Cite…",
+            Self::InsertSource => "Insert source",
+            Self::Sources => "Sources",
             Self::InsertPageLink(_) => "Insert link to PDF page",
             Self::FollowPageLink(_) => "Go to PDF page",
             Self::CaptureNotebook(action) => action.label(),
@@ -519,6 +523,8 @@ impl Workspace {
     pub(super) fn execute_action(&mut self, command: Command, target: Target) {
         match (command, target.source) {
             (Command::Cite, _) => self.open_citation(&target.paper),
+            (Command::InsertSource, Source::ReaderNotes) => self.begin_insert_source(),
+            (Command::Sources, Source::ReaderNotes) => self.open_note_sources(),
             (Command::InsertPageLink(page), Source::ReaderNotes) => {
                 if let Some(link) = SourceLink::new(target.paper.id, Some(page)) {
                     self.notes.insert_page_link(&link, self.editor_input_mode());
@@ -634,6 +640,7 @@ impl Workspace {
         let mut commands = self.available_actions(paper, source);
         if matches!(source, Source::ReaderNotes) && self.notes.can_link_page(&paper.id) {
             self.add_page_link_actions(&mut commands);
+            commands.extend([Command::InsertSource, Command::Sources]);
         }
 
         if matches!(
@@ -670,12 +677,15 @@ impl Workspace {
         paper: Paper,
         links: impl IntoIterator<Item = SourceLink>,
     ) {
-        let commands: Vec<_> = links
+        let mut commands: Vec<_> = links
             .into_iter()
             .filter(|link| link.paper_id() == &paper.id)
             .filter_map(|link| link.page())
             .map(Command::FollowPageLink)
             .collect();
+        if self.all_notes.editing() {
+            commands.extend([Command::InsertSource, Command::Sources]);
+        }
         if commands.is_empty() {
             return;
         }
@@ -724,6 +734,8 @@ impl Workspace {
                         let action = self.project_ui.choose_option(option);
                         self.apply_project_action(action);
                     }
+                    (Command::InsertSource, MenuTarget::Note(_)) => self.begin_insert_source(),
+                    (Command::Sources, MenuTarget::Note(_)) => self.open_note_sources(),
                     (Command::FollowPageLink(page), MenuTarget::Note(paper)) => {
                         if let Some(link) = SourceLink::new(paper.id, Some(page)) {
                             self.follow_note_link(link);
