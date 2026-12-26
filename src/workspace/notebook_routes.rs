@@ -71,7 +71,7 @@ impl Workspace {
                 .and_then(|loads| loads.poll(Some(id)));
             if let Some(result) = &pdf.result {
                 let pages = result.as_ref().ok().map(PdfDocument::page_count);
-                self.notebook.record_page_count(id, pages);
+                self.notebook.record_page_count(&pdf.id, pages);
             }
             return pdf.result.is_some();
         }
