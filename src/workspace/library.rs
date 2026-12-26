@@ -1758,6 +1758,31 @@ mod tests {
     }
 
     #[test]
+    fn retry_preserves_another_windows_progress_on_the_same_bookmark() {
+        let feed = include_str!("../../tests/fixtures/arxiv/papers.xml");
+        let paper = parse_feed(feed).unwrap().remove(0);
+        let profile = tempfile::tempdir().unwrap();
+        let library = Library::new(profile.path().to_owned());
+        let other_window = Library::new(profile.path().to_owned());
+
+        let initial = ReadingPosition::default();
+        let original = library.save(paper, initial).unwrap();
+        let competing = ReadingPosition { page: 9, ..initial };
+        other_window
+            .update_position(&original.paper.id, competing)
+            .unwrap();
+
+        let retry = ReadingPosition { page: 3, ..initial };
+        let current = library
+            .advance_position_from(&original, retry)
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(current.position, competing);
+        assert_eq!(library.load().unwrap().entries(), &[current]);
+    }
+
+    #[test]
     fn first_save_movement_keeps_a_record_changed_before_the_position_write() {
         let feed = include_str!("../../tests/fixtures/arxiv/papers.xml");
         let paper = parse_feed(feed).unwrap().remove(0);
