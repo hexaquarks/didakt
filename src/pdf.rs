@@ -94,8 +94,8 @@ impl PdfCache {
         Ok(self.directory.join(filename))
     }
 
-    pub(crate) fn thumbnail_path(&self, id: &PaperId, pdf_bytes: u64) -> io::Result<PathBuf> {
-        let filename = format!("{}-{pdf_bytes}.png", paper_files::file_stem(id)?);
+    pub(crate) fn thumbnail_path(&self, id: &PaperId, revision: &str) -> io::Result<PathBuf> {
+        let filename = format!("{}-{revision}.png", paper_files::file_stem(id)?);
         Ok(self.directory.join("thumbnails").join(filename))
     }
 
