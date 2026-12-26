@@ -21,6 +21,74 @@ const PHYSICAL_PAGES: &[u8] = include_bytes!("../fixtures/physical-pages.pdf");
 const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 
 #[test]
+fn paste_during_explanation_extends_the_existing_draft_once() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, requests) = workspace(&profile);
+    workspace.open(cached_paper(&profile, 1));
+    wait_for_document(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+    assert!(workspace.handle_paste("Seed".into()));
+
+    explain(&mut workspace);
+    let explanation = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert_eq!(explanation.input["task"], "explain_current_page");
+    assert!(workspace.handle_paste("Zebra42".into()));
+
+    for (width, height) in [(130, 28), (60, 20)] {
+        let screen = render_at(&workspace, width, height);
+        assert_eq!(screen.matches("SeedZebra42").count(), 1, "{screen}");
+    }
+
+    explanation
+        .reply
+        .send(Ok(cited("Probe complete.", 1)))
+        .unwrap();
+    wait_for(&mut workspace, |workspace| {
+        render_at(workspace, 130, 28).contains("Probe complete.")
+    });
+
+    assert!(workspace.handle_paste("?".into()));
+    press(&mut workspace, KeyCode::Enter);
+    let question = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert_eq!(question.input["question"], "SeedZebra42?");
+    question.reply.send(Ok(cited("Done.", 1))).unwrap();
+}
+
+#[test]
+fn paste_during_a_question_survives_completion_cancellation_and_failure() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, requests) = workspace(&profile);
+    workspace.open(cached_paper(&profile, 1));
+    wait_for_document(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+
+    assert!(workspace.handle_paste("First?".into()));
+    press(&mut workspace, KeyCode::Enter);
+    let first = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert!(workspace.handle_paste("Next".into()));
+    assert!(workspace.handle_paste("?".into()));
+    first.reply.send(Ok(cited("Answered.", 1))).unwrap();
+    wait_for(&mut workspace, |workspace| {
+        render(workspace, 120).contains("Answered.")
+    });
+
+    press(&mut workspace, KeyCode::Enter);
+    let second = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert_eq!(second.input["question"], "Next?");
+    assert!(workspace.handle_paste(" More".into()));
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Enter);
+    let retry = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert_eq!(retry.input["question"], "Next? More");
+    assert!(workspace.handle_paste(" detail".into()));
+    retry.reply.send(Err(AssistantError::TimedOut)).unwrap();
+    wait_for(&mut workspace, |workspace| {
+        render(workspace, 120).contains("Next? More detail")
+    });
+}
+
+#[test]
 fn login_opens_from_the_open_papers_chat_composer() {
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path();
