@@ -169,36 +169,33 @@ impl Completion {
     }
 
     pub(super) fn parent(&mut self, typed: &str) -> Action {
-        if typed.trim_matches('/').is_empty() {
+        let path = typed.trim_end_matches('/');
+        if path.is_empty() {
             return Action::Handled;
         }
-        let path = typed.trim_end_matches('/');
-        let (parent, child) = split(path);
-        let (folder, child) = if !parent.is_empty() {
-            (parent.to_owned(), child.to_owned())
-        } else {
-            let Some(current) = resolve(path) else {
-                return Action::Pass;
-            };
-            let Some(parent) = current.parent().and_then(|p| p.to_str()) else {
-                return Action::Handled;
-            };
-            let child = current
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            (
-                format!("{}/", parent.trim_end_matches('/')),
-                child.to_owned(),
-            )
-        };
 
-        self.refresh(&folder);
+        // Keep ordinary aliases intact, but resolve trailing dots first.
+        // Removing a literal ".." would descend instead of moving up.
+        let (parent, child) = split(path);
+        let directory = match child {
+            "." | ".." => resolve(path).and_then(|dir| dir.canonicalize().ok()),
+            _ if parent.is_empty() => resolve(path),
+            _ => Some(PathBuf::from(path)),
+        };
+        let Some(directory) = directory.as_deref().and_then(|dir| dir.to_str()) else {
+            return Action::Handled;
+        };
+        let (parent, child) = split(directory.trim_end_matches('/'));
+        if parent.is_empty() {
+            return Action::Handled;
+        }
+
+        self.refresh(parent);
         self.selected = self
             .choices
             .iter()
-            .position(|name| name.strip_suffix('/') == Some(child.as_str()));
-        Action::Choose(folder)
+            .position(|name| name.strip_suffix('/') == Some(child));
+        Action::Choose(parent.to_owned())
     }
 
     pub(super) fn key(&mut self, typed: &str, code: KeyCode, visible: bool) -> Action {
@@ -222,7 +219,9 @@ impl Completion {
                 };
                 self.selected = Some(next);
                 self.scroll.get_mut().reveal_selection();
-                self.tab = Tab::Browse;
+                if self.tab == Tab::Complete {
+                    self.tab = Tab::Browse;
+                }
             }
             KeyCode::Enter | KeyCode::Right if let Some(index) = self.selected => {
                 return self.choose(typed, index);

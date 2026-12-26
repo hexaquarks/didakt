@@ -297,3 +297,43 @@ fn arrows_traverse_and_retrace_a_directory_without_changing_the_filename() {
         assert!(!folder.join("May/test.bib").exists());
     }
 }
+
+#[test]
+fn parent_follows_the_resolved_folder_for_trailing_dots() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("A");
+    fs::create_dir_all(folder.join("B")).unwrap();
+
+    for suffix in ["A/./", "A/B/../"] {
+        let mut dialog = form();
+        press(&mut dialog, KeyCode::Up);
+        assert!(dialog.paste(root.path().join(suffix).to_str().unwrap()));
+        press(&mut dialog, KeyCode::Left);
+        let parent = root.path().canonicalize().unwrap();
+        assert_eq!(dialog.form.destination().unwrap(), parent.join("test.bib"));
+        assert!(dialog.form.choosing());
+        press(&mut dialog, KeyCode::Right);
+        assert_eq!(
+            dialog.form.destination().unwrap(),
+            parent.join("A/test.bib")
+        );
+    }
+}
+
+#[test]
+fn tab_leaves_a_complete_directory_even_with_a_highlighted_child() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("Alpha")).unwrap();
+    fs::create_dir(root.path().join("Beta")).unwrap();
+    let mut dialog = form();
+    press(&mut dialog, KeyCode::Up);
+    assert!(dialog.paste(&format!("{}/", root.path().display())));
+    press(&mut dialog, KeyCode::Down);
+    assert!(dialog.form.choosing());
+    press(&mut dialog, KeyCode::Tab);
+    assert_eq!(dialog.form.focus, Focus::Filename);
+    assert_eq!(
+        dialog.form.destination().unwrap(),
+        root.path().join("test.bib")
+    );
+}
