@@ -18,8 +18,9 @@ use super::{
     all_notes::NOTE_KEY,
     confirmation::{Confirmation, ConfirmedAction, DialogAction},
     keybindings::{
-        ACTIONS_KEY, CLEAR_SAVED_FILTERS_KEY, KEYBINDINGS_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY,
-        PrefixInput, REMOVE_PAPER_KEY, SETTINGS_KEY,
+        ACTIONS_KEY, CLEAR_SAVED_FILTERS_KEY, INSERT_SOURCE_KEY, KEYBINDINGS_KEY,
+        NOTEBOOK_SOURCES_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY,
+        SETTINGS_KEY,
     },
     paper_side,
     reader::ToolbarInput,
@@ -76,6 +77,7 @@ impl Workspace {
 
         // Bracket pastes outside text fields too, so clipboard text cannot trigger local shortcuts.
         self.bibliography.is_some()
+            || self.source_dialog.is_some()
             || self.shortcuts.is_some()
             || self.cite.is_some()
             || self.paper_information.is_some()
@@ -113,6 +115,9 @@ impl Workspace {
         }
 
         if let Some(dialog) = &mut self.bibliography {
+            return dialog.paste(&text);
+        }
+        if let Some(dialog) = &mut self.source_dialog {
             return dialog.paste(&text);
         }
 
@@ -241,7 +246,7 @@ impl Workspace {
             self.graphics.get_mut().clear_link_focus();
         }
 
-        if self.tab_key(key.code) {
+        if self.source_key(key) || self.tab_key(key.code) {
             return ControlFlow::Continue(());
         }
 
@@ -621,6 +626,19 @@ impl Workspace {
             {
                 self.open_appended_notebook()
             }
+            INSERT_SOURCE_KEY if self.focus.get() == Focus::Content && self.notebook_screen() => {
+                self.begin_insert_source()
+            }
+            INSERT_SOURCE_KEY | NOTEBOOK_SOURCES_KEY
+                if (self.notes_focused() && self.all_notes.editing())
+                    || (self.paper_side_has_focus() && self.notes.visible) =>
+            {
+                if command == INSERT_SOURCE_KEY {
+                    self.begin_insert_source();
+                } else {
+                    self.open_note_sources();
+                }
+            }
             _ if self.notes_focused() && self.all_notes.editing() => {
                 self.note_editor_command(command)
             }
@@ -825,6 +843,13 @@ impl Workspace {
         if self.cite.is_some() {
             self.handle_cite(Event::Mouse(mouse));
             return true;
+        }
+
+        if self.source_dialog.is_some() {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
+            return self.source_mouse(mouse);
         }
 
         if mouse.kind == MouseEventKind::Moved {
@@ -1797,10 +1822,8 @@ impl Workspace {
                 } else if self.showing_citations() {
                     self.click_reader_citation(point);
                 } else if self.notes.visible {
-                    if let Some(link) = self.notes.page_link_at(point)
-                        && let Some(page) = link.page()
-                    {
-                        self.follow_page_link(link.paper_id(), page);
+                    if let Some(link) = self.notes.page_link_at(point) {
+                        self.visit_note_source(link);
                     }
                 } else if self.active_document().is_some() {
                     let inner = view::chat_pane_content(self, area);

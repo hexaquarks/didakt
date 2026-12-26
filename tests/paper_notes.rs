@@ -746,6 +746,466 @@ fn notebook_vim_returns_to_insert_after_footer_sources_and_cited_page() {
     );
 }
 
+fn save_citation_paper(profile: &Profile, version: u32) -> Paper {
+    let mut paper = profile.paper(version);
+    paper.title = format!("Study edition {version}");
+    paper.authors = vec!["Olivia Chen".into(), "Aditi Rao".into()];
+    Library::new(profile.library_dir())
+        .save(paper.clone(), ReadingPosition::default())
+        .unwrap();
+    paper
+}
+
+fn select_citation_paper(workspace: &mut Workspace, paper: &Paper) {
+    prefix(workspace, 'i');
+    let compact = Rect::new(0, 0, 58, 18);
+    click_label_at(workspace, &paper.title, compact);
+    press(workspace, KeyCode::Enter);
+    let location = screen_at(workspace, compact.width, compact.height);
+    assert!(location.contains("Whole paper"), "{location}");
+}
+
+fn choose_page(workspace: &mut Workspace, digit: char) {
+    press(workspace, KeyCode::Char(digit));
+    press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn notebook_picker_skips_metadata_records_and_keeps_readable_editions() {
+    let profile = Profile::new();
+    profile.create_notebook_project();
+    let mut record = profile.paper(2);
+    record.id = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    record.title = "Abstract only".into();
+    record.pdf_url.clear();
+    Library::new(profile.library_dir())
+        .ensure_saved(record)
+        .unwrap();
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Write first note");
+    press(&mut workspace, KeyCode::Enter);
+    prefix(&mut workspace, 'i');
+    assert!(screen(&workspace).contains("No readable PDFs"));
+    press(&mut workspace, KeyCode::Enter);
+    assert!(!workspace.pdf_graphics_pending());
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste("Draft".into()));
+    workspace.finish_notes().unwrap();
+    drop(workspace);
+
+    let readable = save_citation_paper(&profile, 1);
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Draft");
+    press(&mut workspace, KeyCode::Char('e'));
+    prefix(&mut workspace, 'i');
+    let picker = screen(&workspace);
+    assert!(picker.contains(&readable.title), "{picker}");
+    assert!(!picker.contains("Abstract only"), "{picker}");
+
+    press(&mut workspace, KeyCode::Enter);
+    let location = screen(&workspace);
+    assert!(location.contains(&readable.title), "{location}");
+    assert!(location.contains("Whole paper"), "{location}");
+}
+
+#[test]
+fn notebook_citations_validate_pages_and_export_only_live_editions_after_restart() {
+    let profile = Profile::new();
+    let first = save_citation_paper(&profile, 2);
+    let second = save_citation_paper(&profile, 1);
+    let uncited = save_citation_paper(&profile, 3);
+    let project = ResearchStore::new(profile.library_dir())
+        .apply_project(ProjectCommand::Create {
+            name: NOTEBOOK_PROJECT.into(),
+            papers: vec![uncited.id, first.id.clone()],
+        })
+        .unwrap()
+        .id;
+    let path = profile.notebook_path(project);
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Write first note");
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste("See  draft".into()));
+    press(&mut workspace, KeyCode::Home);
+    for _ in 0..4 {
+        press(&mut workspace, KeyCode::Right);
+    }
+
+    select_citation_paper(&mut workspace, &first);
+    choose_page(&mut workspace, '0');
+    assert!(screen(&workspace).contains("starting at 1"));
+    press(&mut workspace, KeyCode::Backspace);
+    choose_page(&mut workspace, '4');
+    wait_for_text(&mut workspace, "Page 4 unavailable");
+    press(&mut workspace, KeyCode::Backspace);
+    choose_page(&mut workspace, '2');
+    wait_for(&mut workspace, |app| !screen(app).contains("Whole paper"));
+    assert!(workspace.handle_paste(" and ".into()));
+
+    select_citation_paper(&mut workspace, &second);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste(" then ".into()));
+    select_citation_paper(&mut workspace, &first);
+    choose_page(&mut workspace, '1');
+    wait_for(&mut workspace, |app| !screen(app).contains("Whole paper"));
+    press(&mut workspace, KeyCode::End);
+    let ignored = concat!(
+        "\n\n[Broken](didakt://arxiv/bad/v0)\n\n",
+        "~~[Deleted](didakt://arxiv/astro-ph%2F0601001/v3)~~\n\n",
+        "`[Code](didakt://arxiv/astro-ph%2F0601001/v3)`\n",
+        "didakt://arxiv/astro-ph%2F0601001/v3",
+    );
+    assert!(workspace.handle_paste(ignored.into()));
+    workspace.finish_notes().unwrap();
+    let expected = concat!(
+        "See [Chen & Rao, 1970, p. 2](didakt://arxiv/astro-ph%2F0601001/v2?p=2)",
+        " and [Chen & Rao, 1970](didakt://arxiv/astro-ph%2F0601001/v1)",
+        " then [Chen & Rao, 1970, p. 1](didakt://arxiv/astro-ph%2F0601001/v2?p=1) draft",
+    );
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("{expected}{ignored}")
+    );
+
+    let mut reopened = profile.workspace();
+    open_notebook(&mut reopened);
+    wait_for_text(&mut reopened, "Edit");
+    press(&mut reopened, KeyCode::Char('g'));
+    let sources = screen_at(&reopened, 164, 32);
+    assert!(sources.contains("1 broken"), "{sources}");
+    assert!(sources.contains("3 links / 2 papers"), "{sources}");
+    let locations = ["v2  p. 2", "v2  p. 1", "v1  Paper only"];
+    let offsets = locations.map(|text| sources.find(text).unwrap());
+    assert!(offsets.is_sorted(), "{sources}");
+    press(&mut reopened, KeyCode::Char('e'));
+    let export = screen(&reopened);
+    assert!(export.contains("2 papers   1 unresolved"), "{export}");
+    press(&mut reopened, KeyCode::Esc);
+    assert!(screen(&reopened).contains("1 broken"));
+
+    press(&mut reopened, KeyCode::Char('e'));
+    press(&mut reopened, KeyCode::Enter);
+    let file = profile.0.path().join("references.bib");
+    assert!(reopened.handle_paste(file.display().to_string()));
+    press(&mut reopened, KeyCode::Enter);
+    let bibliography = fs::read_to_string(file).unwrap();
+    assert_eq!(
+        bibliography,
+        format!(
+            "{}\n",
+            didakt::citation::format_set(
+                &[&first, &second],
+                didakt::citation::CitationStyle::Bibtex
+            )
+        )
+    );
+    press(&mut reopened, KeyCode::Enter);
+    assert!(screen(&reopened).contains("1 broken"));
+}
+
+#[test]
+fn paper_note_citations_visit_another_edition_and_resume_the_same_caret() {
+    let profile = Profile::new();
+    let other = save_citation_paper(&profile, 2);
+    let paper = profile.paper(1);
+    let mut workspace = profile.workspace();
+    open(&mut workspace, paper.clone());
+    toggle_notes(&mut workspace);
+    assert!(workspace.handle_paste("A suffix".into()));
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Right);
+    select_citation_paper(&mut workspace, &other);
+    press(&mut workspace, KeyCode::Down);
+    assert!(workspace.handle_paste("3".into()));
+    press(&mut workspace, KeyCode::Enter);
+    wait_for(&mut workspace, |app| !screen(app).contains("Whole paper"));
+    prefix(&mut workspace, 'g');
+    assert!(screen(&workspace).contains("v2  p. 3"));
+    press(&mut workspace, KeyCode::Char('e'));
+    assert!(screen(&workspace).contains("Bibliography format"));
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &other.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 3);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_document(&mut workspace, &paper.id);
+    assert!(workspace.handle_paste("!".into()));
+    workspace.finish_notes().unwrap();
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(1)).unwrap(),
+        "A[Chen & Rao, 1970, p. 3](didakt://arxiv/astro-ph%2F0601001/v2?p=3)! suffix"
+    );
+}
+
+#[test]
+fn keyboard_citation_can_be_followed_from_the_active_line_and_undone() {
+    let profile = Profile::new();
+    let other = save_citation_paper(&profile, 2);
+    let paper = profile.paper(1);
+    fs::write(profile.notes_path(1), "tail").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, paper.clone());
+    toggle_notes(&mut workspace);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+    type_text(&mut workspace, "i");
+    prefix(&mut workspace, 'i');
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Enter);
+    click_label(&mut workspace, "Chen & Rao");
+    wait_for_document(&mut workspace, &other.id);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_document(&mut workspace, &paper.id);
+    assert!(screen(&workspace).contains("VIM INSERT"));
+    press(&mut workspace, KeyCode::Esc);
+    type_text(&mut workspace, "u");
+    workspace.finish_notes().unwrap();
+    assert_eq!(fs::read_to_string(profile.notes_path(1)).unwrap(), "tail");
+}
+
+#[test]
+fn revisiting_an_edition_restores_each_cited_page_and_the_notebook_editor() {
+    let profile = Profile::new();
+    let first = save_citation_paper(&profile, 1);
+    let second = save_citation_paper(&profile, 2);
+    let (mut workspace, path) = edit_original_notebook(&profile);
+    let first_link = "[First](didakt://arxiv/astro-ph%2F0601001/v1?p=2)";
+    let second_link = "[Second](didakt://arxiv/astro-ph%2F0601001/v2?p=3)";
+    let revisit = "[Again](didakt://arxiv/astro-ph%2F0601001/v1?p=1)";
+
+    let follow = |workspace: &mut Workspace, text: &str, paper: &Paper, page: usize| {
+        assert!(workspace.handle_paste(text.into()));
+        prefix(workspace, 'g');
+        press(workspace, KeyCode::Enter);
+        wait_for_document(workspace, &paper.id);
+        assert_eq!(workspace.active_document().unwrap().2.page, page);
+    };
+
+    follow(&mut workspace, first_link, &first, 2);
+    toggle_notes(&mut workspace);
+    follow(&mut workspace, second_link, &second, 3);
+    press_control(&mut workspace, 'j');
+    follow(&mut workspace, revisit, &first, 1);
+
+    press_control(&mut workspace, 'j');
+    type_text(&mut workspace, "!");
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_document(&mut workspace, &second.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 3);
+
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_document(&mut workspace, &first.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    assert!(workspace.handle_paste("?".into()));
+
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "astro-ph/0601001v1  p. 2");
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste("tail ".into()));
+    workspace.finish_notes().unwrap();
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(1)).unwrap(),
+        format!("{second_link}!?")
+    );
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("{first_link}tail Original")
+    );
+}
+
+#[test]
+fn nested_citation_edits_use_the_suspended_all_notes_draft() {
+    check_nested_draft(return_from_citation, "abc");
+}
+
+#[test]
+fn switching_or_closing_a_citation_tab_returns_the_all_notes_draft() {
+    check_nested_draft(|workspace| prefix(workspace, '['), "abc");
+    check_nested_draft(|workspace| prefix(workspace, 'w'), "abc");
+}
+
+#[test]
+fn switching_back_to_a_citation_resumes_the_same_all_notes_draft() {
+    check_nested_draft(
+        |workspace| {
+            prefix(workspace, '[');
+            prefix(workspace, ']');
+            assert!(workspace.handle_paste("d".into()));
+            return_from_citation(workspace);
+        },
+        "abdc",
+    );
+}
+
+fn return_from_citation(workspace: &mut Workspace) {
+    prefix(workspace, 'p');
+    press(workspace, KeyCode::Esc);
+}
+
+fn check_nested_draft(leave: impl FnOnce(&mut Workspace), expected: &str) {
+    let profile = Profile::new();
+    let first = save_citation_paper(&profile, 1);
+    let second = save_citation_paper(&profile, 2);
+    let path = profile.notes_path(1);
+    let text = "tail\n[Second](didakt://arxiv/astro-ph%2F0601001/v2?p=3)";
+    fs::write(&path, text).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "tail");
+    press(&mut workspace, KeyCode::Enter);
+    type_text(&mut workspace, "a");
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &second.id);
+
+    toggle_notes(&mut workspace);
+    let link = "[First](didakt://arxiv/astro-ph%2F0601001/v1?p=1)";
+    assert!(workspace.handle_paste(link.into()));
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &first.id);
+    press_control(&mut workspace, 'j');
+    type_text(&mut workspace, "b");
+
+    leave(&mut workspace);
+    wait_for_document(&mut workspace, &second.id);
+    return_from_citation(&mut workspace);
+    assert!(workspace.handle_paste("c".into()));
+
+    workspace.finish_notes().unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("{expected}{text}")
+    );
+    assert_eq!(fs::read_to_string(profile.notes_path(2)).unwrap(), link);
+}
+
+#[test]
+fn visiting_the_same_edition_returns_the_live_editor_to_all_notes() {
+    let profile = Profile::new();
+    let paper = save_citation_paper(&profile, 1);
+    let text = "tail\n[Study](didakt://arxiv/astro-ph%2F0601001/v1)";
+    let path = profile.notes_path(1);
+    fs::write(&path, text).unwrap();
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "tail");
+    press(&mut workspace, KeyCode::Enter);
+    type_text(&mut workspace, "a");
+
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &paper.id);
+    press_control(&mut workspace, 'j');
+    type_text(&mut workspace, "b");
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste("c".into()));
+
+    workspace.finish_notes().unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), format!("abc{text}"));
+}
+
+#[test]
+fn detached_sources_remember_a_rejected_page_after_returning_to_all_notes() {
+    let profile = Profile::new();
+    let paper = save_citation_paper(&profile, 1);
+    let text = concat!(
+        "tail\n[Outside](didakt://arxiv/astro-ph%2F0601001/v1?p=88)\n",
+        "[Inside](didakt://arxiv/astro-ph%2F0601001/v1?p=2)",
+    );
+    fs::write(profile.notes_path(1), text).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "tail");
+    press(&mut workspace, KeyCode::Enter);
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "physical pages");
+    press(&mut workspace, KeyCode::Esc);
+
+    prefix(&mut workspace, 'g');
+    let reopened = screen(&workspace);
+    assert!(reopened.contains("Page 88 unavailable"), "{reopened}");
+    assert!(reopened.contains("1 broken"), "{reopened}");
+    press(&mut workspace, KeyCode::Char('e'));
+    let export = screen(&workspace);
+    assert!(export.contains("1 paper   1 unresolved"), "{export}");
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &paper.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+}
+
+#[test]
+fn paper_sources_warn_about_an_unavailable_page_and_keep_valid_targets_openable() {
+    let profile = Profile::new();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+    let text = concat!(
+        "[Outside](didakt://arxiv/astro-ph%2F0601001/v1?p=88)\n",
+        "[Inside](didakt://arxiv/astro-ph%2F0601001/v1?p=2)",
+    );
+    assert!(workspace.handle_paste(text.into()));
+    prefix(&mut workspace, 'g');
+    let sources = screen_at(&workspace, 58, 18);
+    assert!(sources.contains("Page 88 unavailable"), "{sources}");
+    assert!(sources.contains("1 broken"), "{sources}");
+
+    press(&mut workspace, KeyCode::Char('e'));
+    let export = screen(&workspace);
+    assert!(export.contains("1 paper   1 unresolved"), "{export}");
+    press(&mut workspace, KeyCode::Esc);
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("Page 88 unavailable"));
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+}
+
+#[test]
+fn detached_citations_keep_the_draft_through_cancel_and_whole_paper_return() {
+    let profile = Profile::new();
+    let other = save_citation_paper(&profile, 2);
+    fs::write(profile.notes_path(1), "tail").unwrap();
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "tail");
+    press(&mut workspace, KeyCode::Enter);
+    select_citation_paper(&mut workspace, &other);
+    assert!(!workspace.handle_paste("leaked".into()));
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste("start ".into()));
+    select_citation_paper(&mut workspace, &other);
+    press(&mut workspace, KeyCode::Enter);
+    prefix(&mut workspace, 'g');
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &other.id);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste(" end ".into()));
+    workspace.finish_notes().unwrap();
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(1)).unwrap(),
+        "start [Chen & Rao, 1970](didakt://arxiv/astro-ph%2F0601001/v2) end tail"
+    );
+}
+
 #[test]
 fn notebook_record_links_leave_the_editor_intact_without_pdf_work() {
     let profile = Profile::new();
@@ -801,7 +1261,7 @@ fn notebook_editor_autosaves_before_following_a_source() {
 fn notebook_sources_keep_the_draft_and_cursor_through_resize_and_reader_return() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();
-    let paper = profile.paper(1);
+    let paper = save_citation_paper(&profile, 1);
     let path = profile.notebook_path(project);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let markdown = concat!(
@@ -829,6 +1289,11 @@ fn notebook_sources_keep_the_draft_and_cursor_through_resize_and_reader_return()
 
     let compact = screen_at(&workspace, 58, 18);
     assert!(compact.contains("Page 88 unavailable"), "{compact}");
+    assert!(compact.contains("1 broken"), "{compact}");
+    press(&mut workspace, KeyCode::Char('e'));
+    let export = screen(&workspace);
+    assert!(export.contains("1 paper   1 unresolved"), "{export}");
+    press(&mut workspace, KeyCode::Esc);
     assert!(screen(&workspace).contains("My Draft"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
@@ -876,6 +1341,46 @@ fn notebook_sources_preserve_the_scrolled_reading_view() {
 }
 
 #[test]
+fn cached_notebook_source_opens_without_bibliography_metadata() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let cached = profile.paper(1);
+    save_citation_paper(&profile, 2);
+    fs::write(
+        &path,
+        concat!(
+            "[Cached](didakt://arxiv/astro-ph%2F0601001/v1?p=2) ",
+            "[Saved](didakt://arxiv/astro-ph%2F0601001/v2)",
+        ),
+    )
+    .unwrap();
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Cached");
+    press(&mut workspace, KeyCode::Char('g'));
+    wait_for(&mut workspace, |workspace| {
+        let sources = screen(workspace);
+        sources.contains("2 links / 2 papers") && !sources.contains("broken")
+    });
+    assert!(!screen(&workspace).contains("Missing paper"));
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &cached.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "2 links / 2 papers");
+    let compact = screen_at(&workspace, 58, 18);
+    assert!(!compact.contains("broken"), "{compact}");
+
+    press(&mut workspace, KeyCode::Char('e'));
+    let export = screen(&workspace);
+    assert!(export.contains("1 paper   1 unresolved"), "{export}");
+}
+
+#[test]
 fn compact_notebook_source_links_open_on_click_and_return_to_the_preview() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();
@@ -918,14 +1423,14 @@ fn compact_notebook_source_links_open_on_click_and_return_to_the_preview() {
     assert!(screen_at(&workspace, 36, 7).contains("astro-ph/0601001v1  p. 2"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
-    wait_for(&mut workspace, |workspace| {
-        screen(workspace).contains("PDF has 3 physical pages")
-    });
+    // The first visit established the page limit. Enter stays in Sources.
+    wait_for_text(&mut workspace, "Page 88 unavailable. PDF has 3 physical");
     assert!(workspace.active_document().is_none());
-    press(&mut workspace, KeyCode::Esc);
-    wait_for(&mut workspace, |workspace| {
-        screen_at(workspace, 36, 7).contains("astro-ph/0601001v1  p. 88")
-    });
+    let returned = screen_at(&workspace, 36, 7);
+    assert!(
+        returned.contains("astro-ph/0601001v1  p. 88!"),
+        "{returned}"
+    );
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
     wait_for_document(&mut workspace, &revised.id);
@@ -2330,7 +2835,12 @@ fn all_notes_edits_unbookmarked_writing_without_a_pdf_or_new_membership() {
     press(&mut workspace, KeyCode::Enter);
     assert!(screen(&workspace).contains("Orphaned evidence"));
     prefix(&mut workspace, 'a');
-    assert!(!screen(&workspace).contains("Insert link to PDF page"));
+    let menu = screen(&workspace);
+    assert!(!menu.contains("Insert link to PDF page"));
+    assert!(menu.contains("Insert source"));
+    assert!(menu.contains("Sources"));
+    press(&mut workspace, KeyCode::Esc);
+
     type_text(&mut workspace, "query? ");
     press(&mut workspace, KeyCode::Esc);
 

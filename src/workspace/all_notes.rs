@@ -57,6 +57,12 @@ struct NotebookVisit {
     previous: Box<AllNotes>,
 }
 
+pub(super) struct SuspendedNote {
+    shared: bool,
+    mode: Mode,
+    pub(super) editor: Notes,
+}
+
 #[derive(Default)]
 enum Mode {
     #[default]
@@ -75,6 +81,37 @@ impl AllNotes {
             editor: Notes::with_profile(library, pdf),
             ..Self::default()
         }
+    }
+
+    pub(super) fn suspend_note(
+        &mut self,
+        reader: &mut Notes,
+        shared: bool,
+    ) -> Option<SuspendedNote> {
+        self.editor.flush().ok()?;
+        self.editor.take_nonempty_write();
+        let mut editor = self.editor.suspend();
+
+        // The same edition must keep one live editor, including its undo history.
+        if shared {
+            std::mem::swap(&mut editor, reader);
+        }
+
+        Some(SuspendedNote {
+            mode: std::mem::take(&mut self.mode),
+            editor,
+            shared,
+        })
+    }
+
+    pub(super) fn resume_note(&mut self, mut note: SuspendedNote, reader: &mut Notes) {
+        if note.shared {
+            std::mem::swap(&mut note.editor, reader);
+            note.editor.visible = true;
+        }
+
+        self.mode = note.mode;
+        self.editor = note.editor;
     }
 
     pub(super) fn editing(&self) -> bool {
@@ -397,11 +434,21 @@ impl Workspace {
             notes.editor.link_paper().cloned()
         } else {
             match notes.selected().map(|entry| &entry.source) {
-                Some(Source::Paper(paper)) => Some(paper.as_ref().clone()),
-                Some(Source::Notebook(_)) => Some(self.paper_for_source(&link)),
+                Some(Source::Paper(paper)) if &paper.id == link.paper_id() => {
+                    Some(paper.as_ref().clone())
+                }
+                Some(_) => Some(self.paper_for_source(&link)),
                 None => None,
             }
         };
+        if editing
+            && paper
+                .as_ref()
+                .is_some_and(|paper| &paper.id != link.paper_id() || link.page().is_none())
+        {
+            self.visit_note_source(link);
+            return;
+        }
         let Some(paper) = paper.filter(|paper| &paper.id == link.paper_id()) else {
             return;
         };

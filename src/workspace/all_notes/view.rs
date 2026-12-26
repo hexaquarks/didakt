@@ -47,6 +47,16 @@ impl Workspace {
                     "Esc",
                     notes.editor.vim_escape_label().unwrap_or("Back"),
                 );
+                if notes.editor.link_paper().is_some() {
+                    footer.push(
+                        theme::shortcuts(&[("Ctrl-x i", "Insert source")]),
+                        Some(StatusCommand::Prefix('i')),
+                    );
+                    footer.push(
+                        theme::shortcuts(&[("Ctrl-x g", "Sources")]),
+                        Some(StatusCommand::Prefix('g')),
+                    );
+                }
                 return;
             }
             Mode::Search(_) => {

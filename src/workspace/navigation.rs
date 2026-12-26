@@ -19,6 +19,14 @@ pub(super) enum ReaderOrigin {
     Browse(Box<BrowseOrigin>),
     ProjectPapers(ProjectId),
     ProjectNotebook(Box<NotebookSourceOrigin>),
+    Note(Box<NoteOrigin>),
+}
+
+pub(super) struct NoteOrigin {
+    panes: PaneOrigin,
+    reader: Option<PaperId>,
+    pub(super) detached: Option<super::all_notes::SuspendedNote>,
+    pub(super) original: Option<super::paper_tabs::Parked>,
 }
 
 pub(super) struct NotebookOrigin {
@@ -82,7 +90,7 @@ impl ReaderOrigin {
             Self::ReadingQueue(id) => Some(Self::ReadingQueue(id.clone())),
             Self::Inbox => Some(Self::Inbox),
             Self::ProjectPapers(id) => Some(Self::ProjectPapers(*id)),
-            Self::Browse(_) | Self::ProjectNotebook(_) => None,
+            Self::Browse(_) | Self::ProjectNotebook(_) | Self::Note(_) => None,
         }
     }
 
@@ -403,7 +411,16 @@ impl Workspace {
     }
 
     pub(super) fn leave_reader(&mut self, keep_reader: bool) {
-        let origin = self.reader_origin.take();
+        let mut origin = self.reader_origin.take();
+        let returned = self.tabs.return_note(&mut self.notes);
+        if let Some(ReaderOrigin::Note(note)) = &mut origin {
+            if let Some(detached) = note.detached.take() {
+                self.all_notes.resume_note(detached, &mut self.notes);
+            } else if !returned && let Some(original) = &mut note.original {
+                original.notes.swap_draft(&mut self.notes);
+            }
+        }
+
         if !keep_reader {
             self.reader_origin = origin.as_ref().and_then(ReaderOrigin::list_return);
             self.notes.detach();
@@ -411,6 +428,17 @@ impl Workspace {
         }
 
         match origin {
+            Some(ReaderOrigin::Note(origin)) => {
+                if let Some(original) = origin.original {
+                    self.tabs.restore_original(original);
+                }
+                if let Some(id) = origin.reader
+                    && self.resume_tab(&id)
+                {
+                    self.load_reader_chat(false);
+                }
+                self.restore_panes(origin.panes);
+            }
             Some(ReaderOrigin::Saved(origin)) => {
                 self.dashboard.restore(origin);
                 self.restore_panes(PaneOrigin::saved_list());
@@ -502,6 +530,50 @@ impl Workspace {
         } else if let Destination::ProjectNotebook(id) = self.destination {
             self.show_project_destination(Destination::ProjectPapers(id));
         }
+    }
+
+    pub(super) fn visit_note_source(&mut self, link: super::notebook_sources::SourceLink) {
+        let panes = self.pane_origin();
+        let (paper, detached) = if self.notes_screen() {
+            let Some(current) = self.all_notes.editor.link_paper() else {
+                return;
+            };
+            let shared = &current.id == link.paper_id();
+            let paper = if shared {
+                current.clone()
+            } else {
+                self.paper_for_source(&link)
+            };
+            let Some(editor) = self.all_notes.suspend_note(&mut self.notes, shared) else {
+                return;
+            };
+            (paper, Some(editor))
+        } else {
+            if self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| &reader.paper.id == link.paper_id())
+            {
+                if let Some(page) = link.page() {
+                    self.follow_page_link(link.paper_id(), page);
+                } else {
+                    self.focus_pane(Focus::Content);
+                }
+                return;
+            }
+            if !self.flush_notes_before_leaving() {
+                return;
+            }
+            (self.paper_for_source(&link), None)
+        };
+
+        let origin = ReaderOrigin::Note(Box::new(NoteOrigin {
+            panes,
+            reader: self.reader.as_ref().map(|reader| reader.paper.id.clone()),
+            detached,
+            original: None,
+        }));
+        self.start_source_reader(paper, &link, origin);
     }
 
     pub(super) fn leave_notebook_for_source(&mut self, project: ProjectId) -> ReaderOrigin {

@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     num::{NonZeroU32, NonZeroUsize},
     ops::Range,
 };
@@ -52,6 +52,30 @@ impl SourceLink {
         }
 
         format!("[{label}]({})", self.destination())
+    }
+
+    pub(super) fn citation(&self, paper: &crate::paper::Paper) -> String {
+        let label = crate::citation::short_label(paper);
+        let mut escaped = String::new();
+        for character in label
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+        {
+            if matches!(
+                character,
+                '\\' | '[' | ']' | '`' | '*' | '_' | '~' | '<' | '>' | '|'
+            ) {
+                escaped.push('\\');
+            }
+            escaped.push(character);
+        }
+
+        if let Some(page) = self.page {
+            escaped.push_str(&format!(", p. {page}"));
+        }
+        format!("[{escaped}]({})", self.destination())
     }
 
     fn destination(&self) -> String {
@@ -123,19 +147,72 @@ pub(super) fn extract(markdown: &str) -> Vec<SourceLink> {
         .collect()
 }
 
-pub(super) fn links(markdown: &str) -> impl Iterator<Item = (Range<usize>, SourceLink)> + '_ {
-    let mut image_depth = 0;
+pub(super) struct Citations {
+    pub(super) entries: Vec<SourceLink>,
+    pub(super) malformed: usize,
+    pub(super) editions: usize,
+}
 
-    // Markdown can emit link events inside an image's alternate text.
+impl Citations {
+    pub(super) fn collect(markdown: &str) -> Self {
+        let mut seen = HashSet::new();
+        let mut groups = HashMap::new();
+        let mut editions = Vec::<Vec<SourceLink>>::new();
+        let mut malformed = 0;
+
+        for (_, destination) in destinations(markdown) {
+            let Some(link) = SourceLink::parse_destination(&destination) else {
+                malformed += 1;
+                continue;
+            };
+            if !seen.insert(link.clone()) {
+                continue;
+            }
+
+            // Each page remains independently selectable, adjacent to its edition's other pages.
+            let index = groups.entry(link.paper_id.clone()).or_insert_with(|| {
+                editions.push(Vec::new());
+                editions.len() - 1
+            });
+            editions[*index].push(link);
+        }
+
+        Self {
+            editions: editions.len(),
+            entries: editions.into_iter().flatten().collect(),
+            malformed,
+        }
+    }
+
+    pub(super) fn ids(&self) -> impl Iterator<Item = &PaperId> {
+        self.entries
+            .chunk_by(|left, right| left.paper_id == right.paper_id)
+            .map(|group| group[0].paper_id())
+    }
+}
+
+pub(super) fn links(markdown: &str) -> impl Iterator<Item = (Range<usize>, SourceLink)> + '_ {
+    destinations(markdown).filter_map(|(range, destination)| {
+        Some((range, SourceLink::parse_destination(&destination)?))
+    })
+}
+
+fn destinations(
+    markdown: &str,
+) -> impl Iterator<Item = (Range<usize>, pulldown_cmark::CowStr<'_>)> {
+    let mut excluded_depth = 0;
+
+    // Images and struck-out passages still emit link events for their contents.
     Parser::new_ext(markdown, markdown::parser_options())
         .into_offset_iter()
         .filter_map(move |(event, range)| {
             match event {
-                Event::Start(Tag::Image { .. }) => image_depth += 1,
-                Event::End(TagEnd::Image) => image_depth -= 1,
-                Event::Start(Tag::Link { dest_url, .. }) if image_depth == 0 => {
-                    let source = SourceLink::parse_destination(&dest_url)?;
-                    return Some((range, source));
+                Event::Start(Tag::Image { .. } | Tag::Strikethrough) => excluded_depth += 1,
+                Event::End(TagEnd::Image | TagEnd::Strikethrough) => excluded_depth -= 1,
+                Event::Start(Tag::Link { dest_url, .. })
+                    if excluded_depth == 0 && dest_url.starts_with("didakt://") =>
+                {
+                    return Some((range, dest_url));
                 }
                 _ => {}
             }
@@ -172,6 +249,43 @@ mod tests {
             assert!(SourceLink::new(record.clone(), None).is_none());
             assert!(SourceLink::new(record, Some(NonZeroUsize::MIN)).is_none());
         }
+    }
+
+    #[test]
+    fn groups_live_targets_by_first_edition_and_counts_only_broken_internal_links() {
+        let text = r#"
+~~[deleted](didakt://arxiv/2610.90001/v2)~~
+[page](didakt://arxiv/2610.90001/v1?p=7)
+[second](didakt://arxiv/2610.90002/v1)
+[page](didakt://arxiv/2610.90001/v1?p=8)
+[repeat](didakt://arxiv/2610.90001/v1?p=7)
+[edition](didakt://arxiv/2610.90001/v2)
+[invalid](didakt://arxiv/2610.90002/v1?p=0)
+[external](https://example.org)
+didakt://missing
+`[code](didakt://bad)`
+~~![nested [link](didakt://bad)](image.png)~~
+"#;
+        let citations = Citations::collect(text);
+        assert_eq!(citations.malformed, 1);
+        assert_eq!(citations.editions, 3);
+        assert_eq!(
+            citations.ids().cloned().collect::<Vec<_>>(),
+            [
+                paper("2610.90001", 1),
+                paper("2610.90002", 1),
+                paper("2610.90001", 2)
+            ]
+        );
+        assert_eq!(
+            citations.entries,
+            [
+                source("2610.90001", 1, Some(7)),
+                source("2610.90001", 1, Some(8)),
+                source("2610.90002", 1, None),
+                source("2610.90001", 2, None),
+            ]
+        );
     }
 
     #[test]

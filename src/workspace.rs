@@ -33,6 +33,7 @@ pub mod research;
 mod settings;
 mod shortcut_help;
 mod sidebar;
+mod source_picker;
 mod terminal_icons;
 mod text;
 mod view;
@@ -81,6 +82,7 @@ pub struct Workspace {
     prefix: Prefix,
     cite: Option<cite::Dialog>,
     cite_write_pending: bool,
+    source_dialog: Option<Box<source_picker::Dialog>>,
     bibliography: Option<Box<projects::Bibliography>>,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
@@ -143,6 +145,7 @@ impl Default for Workspace {
             prefix: Prefix::default(),
             cite: None,
             cite_write_pending: false,
+            source_dialog: None,
             bibliography: None,
             paper_information: None,
             provider_picker: None,
@@ -586,7 +589,8 @@ impl Workspace {
             .as_mut()
             .and_then(|reader| reader.search.get_mut().as_mut())
             .is_some_and(|search| search.poll());
-        let reader_changed = self.citation.is_none() && self.poll_reader();
+        let page_check = self.poll_source_page();
+        let reader_changed = page_check.is_none() && self.citation.is_none() && self.poll_reader();
 
         if dashboard_changed || reader_changed {
             self.load_reader_chat(reader_changed);
@@ -616,6 +620,7 @@ impl Workspace {
             || preview_changed
             || thumbnails_changed
             || cite_changed
+            || page_check == Some(true)
             || citation_changed
             || sections_changed
             || index_changed
@@ -790,6 +795,9 @@ impl Workspace {
 
         if let Some(outcome) = outcome {
             let resume = self.dashboard.position(&reader.paper.id);
+            let pages = outcome.as_ref().ok().map(PdfDocument::page_count);
+            self.notebook.record_page_count(&reader.paper.id, pages);
+
             reader.finish_open(outcome, resume);
             let focus_notes = reader.focus_notes_on_open;
             self.record_reader_open();
