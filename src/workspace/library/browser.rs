@@ -572,7 +572,18 @@ fn draw_paper_card(
 
     let reserved = lines.len() + 1 + usize::from(note.is_some());
     let remaining = usize::from(slice.height - top) - reserved;
-    let metadata = paper_metadata(paper, progress, dashboard, width, remaining, edition);
+    let preview_center_visible = image
+        .as_ref()
+        .is_some_and(|(_, rows)| rows.contains(&(THUMBNAIL_HEIGHT / 2)));
+    let metadata = paper_metadata(
+        paper,
+        progress,
+        dashboard,
+        width,
+        remaining,
+        edition,
+        preview_center_visible,
+    );
 
     if metadata.len() <= remaining {
         lines.push(byline);
@@ -642,6 +653,7 @@ fn paper_metadata(
     width: usize,
     remaining: usize,
     edition: Option<String>,
+    preview_center_visible: bool,
 ) -> Vec<Line<'static>> {
     let id = &paper.id;
 
@@ -668,10 +680,11 @@ fn paper_metadata(
     let mut lines = Vec::new();
     let mut status = if !id.has_pdf() {
         let preview = super::PaperPreview::new(paper, dashboard.saved());
-        Line::styled(
-            preview.notice(width as u16).unwrap_or("No PDF"),
-            theme::muted(),
-        )
+        match preview.notice(width as u16) {
+            Some(notice) => Line::styled(notice, theme::muted()),
+            None if preview_center_visible => Line::default(),
+            None => Line::styled("No PDF", theme::muted()),
+        }
     } else if let Some(progress) = progress {
         let finished = dashboard.queue.is_finished(id);
         // A compact edition already separates the percentage from the edge.

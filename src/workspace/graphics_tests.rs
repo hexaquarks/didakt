@@ -147,7 +147,7 @@ fn saved_record_draws_a_file_icon_without_starting_pdf_work() {
     let mut workspace = Workspace::with_profile(library_dir, pdf_dir).unwrap();
     press(&mut workspace, KeyCode::Tab);
     let fallback = wait_for_frame(&mut workspace, |frame| frame.contains("No PDF"));
-    assert_eq!(fallback.matches("No PDF").count(), 2, "{fallback}");
+    assert_eq!(fallback.matches("No PDF").count(), 1, "{fallback}");
     assert!(saved_cover_cells(&workspace).is_empty());
 
     let renderer = PageGraphics::for_test().thumbnail_renderer();
@@ -159,6 +159,8 @@ fn saved_record_draws_a_file_icon_without_starting_pdf_work() {
 
     let icon = saved_cover_cells(&workspace);
     assert!(!icon.is_empty());
+    let wide = render(&workspace);
+    assert!(!wide.contains("No PDF"), "{wide}");
     assert!(!workspace.dashboard.thumbnails.borrow().is_pending());
 
     press(&mut workspace, KeyCode::Char('a'));
@@ -169,6 +171,12 @@ fn saved_record_draws_a_file_icon_without_starting_pdf_work() {
     press(&mut workspace, KeyCode::Esc);
     let restored = saved_cover_cells(&workspace);
     assert_eq!(restored[0].fg, icon[0].fg);
+
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 12)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let compact = terminal.backend().to_string();
+    assert_eq!(compact.matches("No PDF").count(), 1, "{compact}");
+    assert!(!compact.contains(IMAGE_CELL), "{compact}");
 }
 
 #[test]
