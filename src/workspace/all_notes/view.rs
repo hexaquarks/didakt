@@ -759,28 +759,13 @@ impl Entry {
             Source::Paper(_) => ("Paper", "Paper", "Paper"),
             Source::Notebook(_) => ("Project notebook", "Notebook", "Proj"),
         };
-        let count = words(self.words);
-        let noun = if self.linked_papers == 1 {
-            "paper"
-        } else {
-            "papers"
-        };
-        let full = format!("  {count}  {} linked {noun}", self.linked_papers);
-        let compact = format!("  {count}  {} {noun}", self.linked_papers);
-        let brief = format!(" {}w {} {noun}", self.words, self.linked_papers);
-        let unit = if self.linked_papers == 1 {
-            "ref"
-        } else {
-            "refs"
-        };
-        let minimal = format!(" {}w {} {unit}", self.words, self.linked_papers);
+        let full = format!("  {}", words(self.words));
+        let brief = format!(" {}w", self.words);
         let options = [
-            (label, full.as_str()),
-            (short, full.as_str()),
-            (short, compact.as_str()),
-            (short, brief.as_str()),
-            (tiny, brief.as_str()),
-            (tiny, minimal.as_str()),
+            (label, &full),
+            (short, &full),
+            (short, &brief),
+            (tiny, &brief),
         ];
 
         for (name, stats) in options {
@@ -792,11 +777,7 @@ impl Entry {
             }
         }
 
-        let mut line = Line::styled(truncate(short, width), color);
-        if line.width() + count.len() + 2 <= width {
-            line.push_span(Span::styled(format!("  {count}"), theme::METADATA));
-        }
-        line
+        Line::styled(truncate(short, width), color)
     }
 }
 

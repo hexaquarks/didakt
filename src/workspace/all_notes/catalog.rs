@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     fs, io,
     path::Path,
 };
@@ -14,7 +14,7 @@ use crate::{
     paper_notes::PaperNotes,
     projects::{Project, ProjectId, Projects},
     taxonomy::BrowseTree,
-    workspace::{activity, notebook_sources, notebook_store, research::ResearchStore},
+    workspace::{activity, notebook_store, research::ResearchStore},
 };
 
 #[derive(Default)]
@@ -28,7 +28,6 @@ pub(super) struct Entry {
     pub title: String,
     pub source: Source,
     pub words: usize,
-    pub linked_papers: usize,
     pub added: Option<OffsetDateTime>,
     pub modified: OffsetDateTime,
     pub text: String,
@@ -173,14 +172,10 @@ impl Entry {
     fn new(title: String, source: Source, modified: OffsetDateTime, text: String) -> Self {
         let searchable = format!("{title}\n{text}").to_lowercase();
 
-        let links = notebook_sources::extract(&text);
-        let papers: HashSet<_> = links.iter().map(|link| link.paper_id().work_id()).collect();
-
         Self {
             title,
             source,
             words: word_count(&text),
-            linked_papers: papers.len(),
             added: None,
             modified: local(modified),
             references: super::excerpt::ReferenceExcerpt::parse(&text),
@@ -429,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn all_notes_counts_visible_words_and_distinct_papers() {
+    fn all_notes_counts_visible_words_in_formatted_notes() {
         let entry = notebook(
             concat!(
                 "# **Survey**\n\n",
@@ -444,7 +439,6 @@ mod tests {
         );
 
         assert_eq!(entry.words, 7);
-        assert_eq!(entry.linked_papers, 2);
     }
 
     #[test]

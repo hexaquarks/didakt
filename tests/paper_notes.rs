@@ -3174,7 +3174,7 @@ fn all_notes_compact_search_preserves_stats_and_preview_focus_when_sorting() {
     for sort in ["Edited", "Added"] {
         let view = screen_at(&workspace, compact.width, compact.height);
         assert!(view.contains("1 note  1205w"), "{view}");
-        assert!(view.contains("1205w 1 paper"), "{view}");
+        assert!(view.contains("Notebook 1205w  "), "{view}");
         assert!(view.contains(sort), "{view}");
         click_label_at(&mut workspace, sort, compact);
 
@@ -3228,7 +3228,8 @@ fn all_notes_shows_paper_label_and_date_without_an_edition() {
         };
         let (date_x, date_y) = locate(date);
         assert_eq!(date_y, title_y);
-        assert_eq!(locate("Paper  2 words  0 linked papers"), (x, title_y + 2));
+        assert_eq!(locate("Paper  2 words"), (x, title_y + 2));
+        assert!(!screen_at(&workspace, 144, 28).contains("linked paper"));
         let excerpt = (x..x + 17)
             .map(|column| buffer[(column, title_y + 1)].symbol())
             .collect::<String>();
