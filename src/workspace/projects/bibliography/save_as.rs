@@ -1,0 +1,331 @@
+use std::path::{Path, PathBuf};
+
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::{
+    Frame,
+    layout::{Position, Rect},
+    text::Line,
+    widgets::{Paragraph, Wrap},
+};
+use ratatui_textarea::{CursorMove, TextArea};
+
+use super::{
+    ExportDialog, Targets,
+    completion::{self, Action, Completion},
+    edit_field, field, value,
+};
+use crate::{theme, workspace::text::project_label};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Focus {
+    Folder,
+    Filename,
+    Cancel,
+    Save,
+}
+
+pub(super) struct SaveAs {
+    pub(super) folder: TextArea<'static>,
+    pub(super) filename: TextArea<'static>,
+    pub(super) focus: Focus,
+    completion: Completion,
+}
+
+impl SaveAs {
+    pub(super) fn new(name: &str) -> Self {
+        let folder = std::env::current_dir()
+            .ok()
+            .and_then(|dir| dir.into_os_string().into_string().ok());
+        Self {
+            folder: field(folder.as_deref().unwrap_or(".")),
+            filename: field(name),
+            focus: Focus::Filename,
+            completion: Completion::default(),
+        }
+    }
+
+    pub(super) fn destination(&self) -> Result<PathBuf, &'static str> {
+        let name = value(&self.filename);
+        if name.trim().is_empty() {
+            return Err("Enter a file name");
+        }
+        if !Path::new(name).file_name().is_some_and(|part| part == name) {
+            return Err("Filename must not contain a folder path");
+        }
+
+        let folder = value(&self.folder);
+        if folder.trim().is_empty() {
+            return Err("Enter a destination folder");
+        }
+        let directory = completion::resolve(folder).ok_or("Could not locate folder")?;
+        Ok(directory.join(name))
+    }
+
+    fn focus(&mut self, focus: Focus) {
+        if focus == self.focus {
+            return;
+        }
+        self.focus = focus;
+        self.completion = Completion::default();
+        match focus {
+            Focus::Folder => {
+                self.folder.move_cursor(CursorMove::End);
+                self.completion.refresh(value(&self.folder));
+            }
+            Focus::Filename => self.filename.move_cursor(CursorMove::End),
+            _ => {}
+        }
+    }
+
+    fn cycle(&mut self, backwards: bool) {
+        let controls = [Focus::Folder, Focus::Filename, Focus::Cancel, Focus::Save];
+        let current = controls
+            .iter()
+            .position(|focus| *focus == self.focus)
+            .unwrap();
+        let offset = if backwards { controls.len() - 1 } else { 1 };
+        self.focus(controls[(current + offset) % controls.len()]);
+    }
+
+    fn active(&mut self) -> Option<&mut TextArea<'static>> {
+        match self.focus {
+            Focus::Folder => Some(&mut self.folder),
+            Focus::Filename => Some(&mut self.filename),
+            _ => None,
+        }
+    }
+
+    pub(super) fn menu_rows(&self) -> u16 {
+        self.completion.rows()
+    }
+}
+
+impl ExportDialog {
+    pub(super) fn paste_field(&mut self, text: &str) -> bool {
+        let form = &mut self.form;
+        // Keep Didakt's full destination paste, without allowing a typed filename to redirect the save.
+        if form.focus == Focus::Filename
+            && (Path::new(text).is_absolute() || text.starts_with("~/"))
+            && let Some(slash) = text.rfind('/')
+        {
+            let (directory, name) = text.split_at(slash + 1);
+            form.folder = field(directory);
+            form.filename = field(name);
+            return true;
+        }
+
+        let Some(input) = form.active() else {
+            return false;
+        };
+        let changed = input.insert_str(text);
+        if changed && form.focus == Focus::Folder {
+            form.completion.refresh(value(&form.folder));
+            self.targets.get_mut().menu = Rect::default();
+        }
+        changed
+    }
+
+    fn apply_completion(&mut self, action: Action) -> bool {
+        match action {
+            Action::Pass => return false,
+            Action::Handled => {}
+            Action::Choose(folder) => {
+                self.form.folder = field(&folder);
+                self.error = None;
+                self.targets.get_mut().menu = Rect::default();
+            }
+        }
+        true
+    }
+
+    pub(super) fn path_key(&mut self, key: KeyEvent) -> bool {
+        let plain = key.modifiers.is_empty();
+        if key.kind != KeyEventKind::Press
+            && matches!(
+                key.code,
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Tab | KeyCode::BackTab
+            )
+        {
+            return false;
+        }
+        if self.form.focus == Focus::Folder && plain {
+            let visible = !self.targets.get().menu_hidden;
+            let action = self
+                .form
+                .completion
+                .key(value(&self.form.folder), key.code, visible);
+            if self.apply_completion(action) {
+                return false;
+            }
+        }
+
+        let on_button = matches!(self.form.focus, Focus::Cancel | Focus::Save);
+        let activate = key.code == KeyCode::Enter || (on_button && key.code == KeyCode::Char(' '));
+        if plain && activate && key.kind == KeyEventKind::Press {
+            if self.form.focus == Focus::Cancel {
+                return self.back();
+            }
+            if !self.targets.get().path_hidden {
+                return self.submit();
+            }
+            return false;
+        }
+
+        match key.code {
+            KeyCode::Esc => return self.back(),
+            KeyCode::Tab | KeyCode::BackTab => self.form.cycle(key.code == KeyCode::BackTab),
+            KeyCode::Left | KeyCode::Char('h') if on_button => self.form.focus(Focus::Cancel),
+            KeyCode::Right | KeyCode::Char('l') if on_button => self.form.focus(Focus::Save),
+            KeyCode::Up | KeyCode::Char('k') if on_button => self.form.focus(Focus::Filename),
+            _ => self.edit_path(key),
+        }
+        false
+    }
+
+    fn edit_path(&mut self, key: KeyEvent) {
+        let Some(input) = self.form.active() else {
+            return;
+        };
+        if key.code == KeyCode::Char('a') && key.modifiers == KeyModifiers::CONTROL {
+            input.select_all();
+            return;
+        }
+
+        let before = value(input).to_owned();
+        edit_field(input, key);
+        if before != value(input) {
+            self.error = None;
+            if self.form.focus == Focus::Folder {
+                self.form.completion.refresh(value(&self.form.folder));
+                self.targets.get_mut().menu = Rect::default();
+            }
+        }
+    }
+
+    pub(super) fn path_mouse(&mut self, mouse: MouseEvent) {
+        let targets = self.targets.get();
+        if self.form.focus == Focus::Folder {
+            let action = self
+                .form
+                .completion
+                .mouse(value(&self.form.folder), mouse, targets.menu);
+            if self.apply_completion(action) {
+                return;
+            }
+        }
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+            return;
+        }
+
+        let point = Position::new(mouse.column, mouse.row);
+        if targets.folder.contains(point) {
+            self.form.focus(Focus::Folder);
+            self.form.completion.clear_selection();
+        } else if targets.filename.contains(point) {
+            self.form.focus(Focus::Filename);
+        }
+    }
+
+    pub(super) fn draw_path(&self, frame: &mut Frame, content: Rect, targets: &mut Targets) {
+        const MIN_FIELD_WIDTH: u16 = 10;
+        const FIELD_ROWS: u16 = 4;
+        let preview_rows = if self.error.is_some() { 3 } else { 1 };
+
+        targets.path_hidden = content.width < MIN_FIELD_WIDTH || content.height < FIELD_ROWS + 1;
+        let capacity = content.height.saturating_sub(FIELD_ROWS + preview_rows);
+        targets.menu_hidden = targets.path_hidden || capacity == 0;
+        let choices = if targets.menu_hidden {
+            0
+        } else {
+            self.form.menu_rows().min(capacity)
+        };
+        let mut rows = content.rows();
+
+        targets.folder = draw_input(
+            frame,
+            &mut rows,
+            "Folder",
+            &self.form.folder,
+            self.form.focus == Focus::Folder,
+        );
+        if choices > 0 {
+            targets.menu = Rect {
+                height: choices,
+                y: content.y + 2,
+                ..content
+            };
+        }
+        self.form.completion.draw(frame, targets.menu);
+        let mut rows = content.rows().skip(usize::from(2 + choices));
+        targets.filename = draw_input(
+            frame,
+            &mut rows,
+            "Filename",
+            &self.form.filename,
+            self.form.focus == Focus::Filename,
+        );
+
+        let Some(start) = rows.next() else {
+            return;
+        };
+        let mut preview = Rect {
+            height: content.bottom() - start.y,
+            ..start
+        };
+        if let Some(error) = &self.error {
+            let message = Paragraph::new(error.as_str())
+                .style(theme::attention(true))
+                .wrap(Wrap { trim: false });
+            let height = (message.line_count(content.width) as u16).min(preview.height);
+            preview.height -= height;
+            frame.render_widget(
+                message,
+                Rect {
+                    y: preview.bottom(),
+                    height,
+                    ..start
+                },
+            );
+        }
+        if preview.height >= 2 {
+            if preview.height >= 3 {
+                preview.y += 1;
+                preview.height -= 1;
+            }
+            frame.render_widget(
+                Line::styled("Destination", theme::focus_rail(false)),
+                preview,
+            );
+            preview.y += 1;
+            preview.height -= 1;
+        }
+        if !preview.is_empty() {
+            self.draw_destination(frame, preview);
+        }
+    }
+}
+
+fn draw_input(
+    frame: &mut Frame,
+    rows: &mut impl Iterator<Item = Rect>,
+    label: &str,
+    input: &TextArea<'_>,
+    focused: bool,
+) -> Rect {
+    let Some(title) = rows.next() else {
+        return Rect::default();
+    };
+    frame.render_widget(Line::styled(label, theme::focus_rail(focused)), title);
+    let Some(area) = rows.next() else {
+        return Rect::default();
+    };
+    if focused {
+        frame.render_widget(input, area);
+    } else {
+        let text = project_label(value(input), usize::from(area.width));
+        frame.render_widget(Paragraph::new(text).style(theme::text()), area);
+    }
+    title.union(area)
+}
