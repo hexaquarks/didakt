@@ -3467,7 +3467,12 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
     let mut workspace = profile.workspace();
     open(&mut workspace, profile.paper(1));
     press(&mut workspace, KeyCode::Tab);
-    type_text(&mut workspace, "private draft");
+    type_text(&mut workspace, "private");
+    prefix(&mut workspace, 'n');
+    assert!(screen(&workspace).contains("Subjects"));
+    press(&mut workspace, KeyCode::Esc);
+    type_text(&mut workspace, " draft");
+
     prefix(&mut workspace, 'P');
     prefix(&mut workspace, 'w');
     prefix(&mut workspace, 'P');
@@ -3485,7 +3490,7 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
 
     fs::write(&path, "External").unwrap();
     workspace.handle_paste("Local ".into());
-    for action in ['{', '}', '[', 'w'] {
+    for action in ['n', '{', '}', '[', 'w'] {
         prefix(&mut workspace, action);
         assert_eq!(
             workspace.active_document().unwrap().0.id,
