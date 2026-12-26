@@ -900,6 +900,105 @@ fn saved_confirmation_counts_active_archived_and_queue_refs_and_clears_them_toge
 }
 
 #[test]
+fn saved_removal_preserves_a_replacement_outside_the_current_filter() {
+    let mut app = Fixture::new();
+    let profile = app._profile.path();
+    let directory = profile.join("library");
+    let other = app.cached_unsaved_paper("Sibling edition");
+    let sibling = app.library.ensure_saved(other).unwrap();
+    app.workspace = Workspace::with_profile(directory.clone(), profile.join("pdf")).unwrap();
+
+    app.wait("Sibling edition");
+    app.click("Budget Study", 32);
+    app.press(KeyCode::Char('/'));
+    assert!(app.workspace.handle_paste("budget".into()));
+    app.press(KeyCode::Enter);
+    app.wait("1 of 2");
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from Library?");
+
+    let library = Library::new(directory.clone());
+    let mut paper = library.load().unwrap().entries()[0].paper.clone();
+    assert_eq!(paper.id, app.paper);
+    ResearchStore::new(directory)
+        .unlink_saved(&app.paper)
+        .unwrap();
+
+    paper.title = "Revised Study".into();
+    let position = ReadingPosition {
+        page: 4,
+        ..ReadingPosition::default()
+    };
+    let replacement = library.save(paper, position).unwrap();
+    let updated_notes = "# New session note\n";
+    fs::write(&app.notes_path, updated_notes).unwrap();
+
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("Saved paper changed");
+    app.wait("No matching saved papers");
+
+    let saved = app.library.load().unwrap();
+    assert_eq!(saved.entries(), &[replacement, sibling]);
+    assert_eq!(fs::read_to_string(&app.notes_path).unwrap(), updated_notes);
+    assert_eq!(
+        fs::read(app.notes_path.with_file_name(format!("{}.pdf", app.paper))).unwrap(),
+        PDF
+    );
+}
+
+#[test]
+fn saved_removal_requires_fresh_consent_even_for_an_identical_replacement() {
+    check_identical_replacement(Fixture::new());
+}
+
+#[test]
+fn saved_removal_requires_fresh_consent_for_a_replacement_without_a_pdf() {
+    let mut app = Fixture::new();
+    let mut paper = app.library.load().unwrap().entries()[0].paper.clone();
+    app.store.unlink_saved(&paper.id).unwrap();
+
+    paper.id = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    paper.pdf_url.clear();
+    app.paper = paper.id.clone();
+    let saved = app.library.ensure_saved(paper).unwrap();
+    assert_eq!(app.library.load().unwrap().entries(), &[saved]);
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    check_identical_replacement(app);
+}
+
+fn check_identical_replacement(mut app: Fixture) {
+    app.wait("Budget Study");
+    app.click("Budget Study", 32);
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from Library?");
+
+    let directory = app._profile.path().join("library");
+    let library = Library::new(directory.clone());
+    let original = library.load().unwrap().entries()[0].clone();
+    ResearchStore::new(directory)
+        .unlink_saved(&app.paper)
+        .unwrap();
+    let replacement = library.save(original.paper, original.position).unwrap();
+
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("Saved paper changed");
+    assert_eq!(app.library.load().unwrap().entries(), &[replacement]);
+
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from Library?");
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("No saved papers");
+    assert!(app.library.load().unwrap().entries().is_empty());
+}
+
+#[test]
 fn saved_removal_rechecks_membership_counts_before_deleting() {
     let mut app = Fixture::new();
     app.wait("Budget Study");

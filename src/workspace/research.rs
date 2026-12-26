@@ -45,6 +45,21 @@ pub struct SavedMemberships {
     pub finished: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct RemovalConsent {
+    save_id: uuid::Uuid,
+    memberships: SavedMemberships,
+}
+
+impl RemovalConsent {
+    pub fn new(record: &SavedPaper, memberships: SavedMemberships) -> Self {
+        Self {
+            save_id: record.save_id,
+            memberships,
+        }
+    }
+}
+
 impl SavedMemberships {
     pub(super) fn count(id: &PaperId, projects: &Projects, queue: &ReadingQueue) -> Self {
         let queued = queue.reading().iter().any(|entry| entry.id == *id)
@@ -306,26 +321,26 @@ impl ResearchStore {
     }
 
     pub fn unlink_saved(&self, id: &PaperId) -> io::Result<ReadingQueue> {
-        self.unlink_saved_with_counts(id, None)
+        self.unlink_saved_with_consent(id, None)
     }
 
     pub fn unlink_saved_if_current(
         &self,
         id: &PaperId,
-        expected: SavedMemberships,
+        expected: RemovalConsent,
     ) -> io::Result<ReadingQueue> {
-        self.unlink_saved_with_counts(id, Some(expected))
+        self.unlink_saved_with_consent(id, Some(expected))
     }
 
-    fn unlink_saved_with_counts(
+    fn unlink_saved_with_consent(
         &self,
         id: &PaperId,
-        expected: Option<SavedMemberships>,
+        expected: Option<RemovalConsent>,
     ) -> io::Result<ReadingQueue> {
         let _lock = self.library.lock_writes()?;
         let mut state = self.read_and_recover()?;
         if let Some(expected) = expected
-            && expected != SavedMemberships::count(id, &state.projects, &state.queue)
+            && expected.memberships != SavedMemberships::count(id, &state.projects, &state.queue)
         {
             return Err(io::Error::other(
                 "Memberships changed. Review removal again.",
@@ -335,7 +350,8 @@ impl ResearchStore {
         fs::create_dir_all(&self.directory)?;
         let journal = self.directory.join(UNLINK_JOURNAL);
         let label = self.paper_label(id);
-        let removed = self.library.stage_unlink(id, &journal)?;
+        let expected_save = expected.map(|consent| consent.save_id);
+        let removed = self.library.stage_unlink(id, &journal, expected_save)?;
         self.finish_unlink(&mut state, id, removed)?;
         if removed {
             self.activity.record(Event::new(

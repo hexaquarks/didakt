@@ -7,9 +7,10 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
 
-use super::research::SavedMemberships;
+use super::research::{RemovalConsent, SavedMemberships};
+use crate::library::SavedPaper;
 use crate::math::render_prose;
-use crate::paper::{Paper, PaperId};
+use crate::paper::PaperId;
 use crate::theme;
 
 const FORM_WIDTH: u16 = 76;
@@ -25,7 +26,7 @@ const CANCEL_LABEL: &str = "Cancel";
 pub(super) enum ConfirmedAction {
     Quit,
     ClearHighlights(PaperId, usize),
-    Remove(PaperId, SavedMemberships),
+    Remove(PaperId, RemovalConsent),
 }
 
 pub(super) struct Confirmation {
@@ -151,7 +152,10 @@ impl Confirmation {
         }
     }
 
-    pub(super) fn remove(paper: &Paper, memberships: SavedMemberships) -> Self {
+    pub(super) fn remove(record: &SavedPaper, memberships: SavedMemberships) -> Self {
+        let paper = &record.paper;
+        let consent = RemovalConsent::new(record, memberships);
+
         let mut affected = Vec::new();
         for (count, kind) in [
             (memberships.projects.active, "active"),
@@ -180,7 +184,7 @@ impl Confirmation {
         lines.push("The PDF, notes, and chat are kept.".into());
 
         Self {
-            action: ConfirmedAction::Remove(paper.id.clone(), memberships),
+            action: ConfirmedAction::Remove(paper.id.clone(), consent),
             message: lines.join("\n"),
             submit_focused: false,
             scroll: 0,
