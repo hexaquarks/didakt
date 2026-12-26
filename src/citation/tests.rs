@@ -53,6 +53,107 @@ fn article_matches_plain_text_examples_without_a_pdf() {
     assert!(bib.contains("doi = {10.1234/snow}"));
 }
 
+fn six_author_article_without_issue() -> Paper {
+    let mut paper = article();
+    paper.authors = vec![
+        "Lin Chen".into(),
+        "Maya Rao".into(),
+        "Ari Bell".into(),
+        "Eva Park".into(),
+        "Luis Diaz".into(),
+        "Noor Ali".into(),
+    ];
+    paper.publication.as_mut().unwrap().issue = None;
+    paper
+}
+
+#[test]
+fn ieee_lists_six_authors_then_only_the_first_on_a_single_page_article() {
+    let mut paper = six_author_article_without_issue();
+    paper.publication.as_mut().unwrap().last_page = None;
+
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Ieee),
+        concat!(
+            "[1] L. Chen, M. Rao, A. Bell, E. Park, L. Diaz, and N. Ali, ",
+            "“Snowmelt timing in high basins,” Alpine Studies, vol. 12, p. 41, 2022, doi: 10.1234/snow."
+        )
+    );
+
+    paper.authors.push("Tom Reed".into());
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Ieee),
+        concat!(
+            "[1] L. Chen et al., “Snowmelt timing in high basins,” ",
+            "Alpine Studies, vol. 12, p. 41, 2022, doi: 10.1234/snow."
+        )
+    );
+}
+
+#[test]
+fn chicago_lists_six_authors_then_only_the_first_three_without_an_issue() {
+    let mut paper = six_author_article_without_issue();
+
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Chicago),
+        concat!(
+            "Chen, Lin, Maya Rao, Ari Bell, Eva Park, Luis Diaz, and Noor Ali. 2022. ",
+            "“Snowmelt Timing in High Basins.” Alpine Studies 12: 41–55. https://doi.org/10.1234/snow"
+        )
+    );
+
+    paper.authors.push("Tom Reed".into());
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Chicago),
+        concat!(
+            "Chen, Lin, Maya Rao, Ari Bell, et al. 2022. ",
+            "“Snowmelt Timing in High Basins.” Alpine Studies 12: 41–55. https://doi.org/10.1234/snow"
+        )
+    );
+}
+
+#[test]
+fn apa_lists_twenty_authors_then_keeps_the_first_nineteen_and_last() {
+    let mut paper = six_author_article_without_issue();
+    paper.authors.extend([
+        "Tom Reed".to_owned(),
+        "Zoe Tran".to_owned(),
+        "Sam Hill".to_owned(),
+        "Iris Ray".to_owned(),
+        "Omar Khan".to_owned(),
+        "Sara Yang".to_owned(),
+        "Lea King".to_owned(),
+        "Ian Fox".to_owned(),
+        "Yuki Ito".to_owned(),
+        "Ana Silva".to_owned(),
+        "Ben Wu".to_owned(),
+        "Ada Moss".to_owned(),
+        "Nina Das".to_owned(),
+        "Theo Lane".to_owned(),
+    ]);
+
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Apa7),
+        concat!(
+            "Chen, L., Rao, M., Bell, A., Park, E., Diaz, L., Ali, N., Reed, T., Tran, Z., Hill, S., ",
+            "Ray, I., Khan, O., Yang, S., King, L., Fox, I., Ito, Y., Silva, A., Wu, B., Moss, A., ",
+            "Das, N., & Lane, T. (2022). Snowmelt timing in high basins. ",
+            "Alpine Studies, 12, 41–55. https://doi.org/10.1234/snow"
+        )
+    );
+
+    paper.authors.push("Mary Scott".into());
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Apa7),
+        concat!(
+            "Chen, L., Rao, M., Bell, A., Park, E., Diaz, L., Ali, N., Reed, T., Tran, Z., Hill, S., ",
+            "Ray, I., Khan, O., Yang, S., King, L., Fox, I., Ito, Y., Silva, A., Wu, B., Moss, A., ",
+            "Das, N., … Scott, M. (2022). Snowmelt timing in high basins. ",
+            "Alpine Studies, 12, 41–55. https://doi.org/10.1234/snow"
+        )
+    );
+}
+
 #[test]
 fn distinguish_editions_without_substituting_journal_metadata() {
     let mut first = article();
