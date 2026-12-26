@@ -147,12 +147,19 @@ impl Dialog {
             body = details;
             draw_footer_rule(frame, rule);
 
-            let queue = theme::shortcuts(&[(OPEN_QUEUE_HINT, Command::OpenQueue.label())]);
+            let cite = theme::shortcuts(&[(cite::HINT, "Cite")]);
+            let mut queue = theme::shortcuts(&[(OPEN_QUEUE_HINT, Command::OpenQueue.label())]);
             let mut line = theme::shortcuts(&[("Esc", "Close preview")]);
             let gap = 2;
-            if queued && line.width() + gap + queue.width() > usize::from(footer.width) {
+            let available = usize::from(footer.width);
+            let queue_width = if queued { queue.width() + gap } else { 0 };
+            if line.width() + queue_width + gap + cite.width() > available {
                 line = theme::shortcuts(&[("Esc", "Close")]);
             }
+            if queued && line.width() + queue_width + gap + cite.width() > available {
+                queue = theme::shortcuts(&[(OPEN_QUEUE_HINT, "Queue")]);
+            }
+
             let width = body.width.min(line.width() as u16);
             let close = Rect { width, ..footer };
             frame.render_widget(line, close);
@@ -173,7 +180,6 @@ impl Dialog {
                 }
             }
 
-            let cite = theme::shortcuts(&[(cite::HINT, "Cite")]);
             let x = close.right().max(self.queue.get().right()) + gap as u16;
             if cite.width() <= usize::from(footer.right().saturating_sub(x)) {
                 let bounds = Rect::new(x, footer.y, cite.width() as u16, 1);
@@ -201,6 +207,10 @@ impl Dialog {
     }
 
     pub fn opens_queue(&self, event: &Event) -> bool {
+        if self.queue.get().is_empty() {
+            return false;
+        }
+
         match event {
             Event::Key(key) => {
                 key.code == KeyCode::Char(OPEN_QUEUE_KEY) && key.modifiers == KeyModifiers::NONE

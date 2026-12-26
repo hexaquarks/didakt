@@ -220,11 +220,12 @@ impl Dialog {
         frame.render_widget(close, close_area);
 
         let cite_x = close_area.right().saturating_add(gap as u16);
-        let cite_width = footer
-            .right()
-            .saturating_sub(cite_x)
-            .min(cite.width() as u16);
-        let cite_area = Rect::new(cite_x, footer.y, cite_width, close_area.height);
+        let cite_width = cite.width() as u16;
+        let cite_area = if footer.right().saturating_sub(cite_x) >= cite_width {
+            Rect::new(cite_x, footer.y, cite_width, close_area.height)
+        } else {
+            Rect::new(cite_x, footer.y, 0, 0)
+        };
         self.cite.set(cite_area);
         frame.render_widget(cite, cite_area);
 
@@ -463,10 +464,12 @@ mod tests {
             doi: Some("doi:10.1234/Study".into()),
             ..Default::default()
         });
+        let cite = Event::Key(KeyEvent::from(KeyCode::Char('y')));
         for (width, height) in [(26, 5), (10, 6)] {
             terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
             assert!(dialog.copy.get().is_empty());
+            assert!(!crate::workspace::cite::requested(&cite, dialog.cite.get()));
             assert!(!dialog.handle(key.clone(), &mut graphics));
             assert!(!dialog.copy_requested);
             assert!(!graphics.is_pending());
@@ -477,6 +480,7 @@ mod tests {
         assert!(!dialog.handle(key, &mut graphics));
         let compact = terminal.backend().to_string();
         assert!(compact.contains("Copy DOI link"));
+        assert!(crate::workspace::cite::requested(&cite, dialog.cite.get()));
         assert!(compact.contains("Close"));
         wait_for_feedback(&mut graphics, "Copy failed");
 

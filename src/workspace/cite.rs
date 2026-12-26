@@ -127,6 +127,10 @@ impl Workspace {
 }
 
 pub(super) fn requested(event: &Event, button: Rect) -> bool {
+    if button.is_empty() {
+        return false;
+    }
+
     match event {
         Event::Key(key) => key.code == KeyCode::Char(KEY) && key.modifiers.is_empty(),
         Event::Mouse(mouse) => {
