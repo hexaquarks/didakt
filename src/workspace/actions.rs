@@ -181,10 +181,16 @@ impl Menu {
     }
 
     fn handle(&mut self, event: Event, screen: Rect) -> Option<Outcome> {
+        let (_, inner) = self.layout(screen);
+        let area = self.list_area(inner);
+        let body = ListRows::single_lines(self.commands.len(), area.height).body(area);
+        // The focus marker and its space occupy the first two columns.
+        let label_visible = body.width > 2 && body.height > 0;
+
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Outcome::Cancel),
-                KeyCode::Enter => {
+                KeyCode::Enter if label_visible => {
                     let command = self.commands[self.selected];
                     return command.enabled().then_some(Outcome::Run(command));
                 }
@@ -210,8 +216,6 @@ impl Menu {
                 _ => {}
             },
             Event::Mouse(mouse) => {
-                let (_, inner) = self.layout(screen);
-                let area = self.list_area(inner);
                 let scroll = self.scroll.get_mut();
                 if scroll.wheel(mouse) {
                     self.focus_visible_command();
@@ -223,9 +227,8 @@ impl Menu {
                     }
                     return None;
                 }
-                let geometry = ListRows::single_lines(self.commands.len(), area.height);
-                let body = geometry.body(area);
-                if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                if label_visible
+                    && mouse.kind == MouseEventKind::Down(MouseButton::Left)
                     && body.contains(Position::new(mouse.column, mouse.row))
                     && let Some(&command) = self
                         .commands

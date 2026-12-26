@@ -1101,6 +1101,14 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     paper_keys.place(layout.paper, pdf, MIN_PANE_ROWS);
     side_keys.place(layout.chat, side, MIN_SIDE_ROWS);
     layout.pdf_footer = paper_keys;
+    // Borderless Citations uses the last pane row for results or pagination.
+    // A footer positioned inside the original border would cover that row.
+    if workspace.showing_citations()
+        && let Some(body) = side_keys.body_for(layout.chat)
+        && super::paper_side_inner(body) == body
+    {
+        return;
+    }
     layout.side_footer = side_keys;
 }
 

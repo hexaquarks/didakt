@@ -1054,3 +1054,44 @@ fn scrolled_actions_activate_the_visible_citation_command() {
     assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
     assert_eq!(workspace.citations.selected().unwrap().id.work_id(), "W22");
 }
+
+#[test]
+fn compact_citations_keep_the_result_clear_of_the_footer() {
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Home);
+    for height in [13, 9, 8, 10] {
+        let frame = render(&workspace, 66, height);
+        assert!(
+            frame.contains("❯ A field atlas of wetland soils"),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn an_actions_marker_without_a_label_cannot_run_a_command() {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::layout::Rect;
+
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    render(&workspace, 66, 13);
+    press(&mut workspace, KeyCode::Char('a'));
+    let clipped = render(&workspace, 1, 4);
+    assert!(clipped.contains('❯'), "{clipped}");
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.actions.is_some());
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 0,
+        row: 3,
+        modifiers: KeyModifiers::NONE,
+    };
+    workspace.handle_mouse(click, Rect::new(0, 0, 1, 4));
+    assert!(workspace.actions.is_some());
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.actions.is_none());
+}
