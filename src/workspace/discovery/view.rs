@@ -1883,6 +1883,15 @@ fn draw_papers(
         .map(|term| unicase::UniCase::new(term).to_folded_case())
         .collect::<Vec<_>>();
 
+    let item_area = |mut area: Rect, index: usize| {
+        if reserve_tail && index + 1 == papers.len() {
+            area.height -= LOADING_ROWS;
+            (area, LOADING_ROWS)
+        } else {
+            (area, gap)
+        }
+    };
+
     let items = |area: Rect, indices: Range<usize>| {
         let notice_width = usize::from(area.width).saturating_sub(
             PAPER_CURSOR_WIDTH + PDF_NOTICE_GAP.len() + MIN_PAPER_TEXT_COLUMNS_WITH_NOTICE,
@@ -1891,14 +1900,7 @@ fn draw_papers(
         let terms = &terms;
         indices.map(move |index| {
             let paper = &papers[index];
-            let mut area = area;
-            let gap = if reserve_tail && index + 1 == papers.len() {
-                area.height -= LOADING_ROWS;
-                LOADING_ROWS
-            } else {
-                gap
-            };
-
+            let (area, gap) = item_area(area, index);
             let selected = index == discovery.result_cursor;
             let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
                 let preview = PaperPreview::new(paper, saved);
@@ -1945,8 +1947,14 @@ fn draw_papers(
             list,
             title_limit,
             reserve_tail,
-            heights: items(body, 0..papers.len())
-                .map(|choice| choice.height())
+            // Only visible papers need highlighted spans and a formatted byline.
+            heights: papers
+                .iter()
+                .enumerate()
+                .map(|(index, paper)| {
+                    let (area, gap) = item_area(body, index);
+                    paper_height_without_notice(paper, area, title_limit) + usize::from(gap)
+                })
                 .collect(),
         });
         let rows =
@@ -2335,6 +2343,21 @@ fn choice_rows(choices: &[Choice<'_>], height: u16) -> ListRows {
     ListRows::new(choices.iter().map(Choice::height), height).with_clipped_records()
 }
 
+fn paper_dimensions(area: Rect, title_limit: usize) -> (usize, usize, usize) {
+    let width = usize::from(area.width).saturating_sub(PAPER_CURSOR_WIDTH);
+    let available_rows = usize::from(area.height);
+    let metadata_rows = usize::from(available_rows >= 2);
+    let title_rows = available_rows
+        .saturating_sub(metadata_rows)
+        .min(title_limit);
+    (width, title_rows, metadata_rows)
+}
+
+fn paper_height_without_notice(paper: &Paper, area: Rect, title_limit: usize) -> usize {
+    let (width, title_rows, metadata_rows) = paper_dimensions(area, title_limit);
+    paper_title_lines(paper, width, title_rows).len() + metadata_rows
+}
+
 fn paper_item(
     paper: &Paper,
     area: Rect,
@@ -2344,12 +2367,7 @@ fn paper_item(
     terms: &[String],
     pdf_notice: Option<&'static str>,
 ) -> Vec<Line<'static>> {
-    let width = usize::from(area.width).saturating_sub(PAPER_CURSOR_WIDTH);
-    let available_rows = usize::from(area.height);
-    let metadata_rows = usize::from(available_rows >= 2);
-    let title_rows = available_rows
-        .saturating_sub(metadata_rows)
-        .min(title_limit);
+    let (width, title_rows, metadata_rows) = paper_dimensions(area, title_limit);
     let title_style = theme::title(selected && focused);
 
     // Give every content row the same prefix so clipped records keep the selection bar.
@@ -2612,6 +2630,34 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measured_paper_height_matches_highlighted_rows_without_a_notice() {
+        let mut paper =
+            crate::arxiv::parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml"))
+                .unwrap()
+                .remove(0);
+        let terms = ["galaxy".to_owned()];
+
+        for title in [
+            "",
+            "Galaxy",
+            "Galaxy 銀河 Cafe\u{301} formation and evolution",
+        ] {
+            paper.title = title.to_owned();
+
+            for (width, height) in [(2, 1), (9, 2), (12, 3), (18, 6), (80, 8)] {
+                let area = Rect::new(0, 0, width, height);
+                let lines = paper_item(&paper, area, 3, true, true, &terms, None);
+
+                assert_eq!(
+                    paper_height_without_notice(&paper, area, 3),
+                    lines.len(),
+                    "{title:?} in {area:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn subject_paths_fit_whole_levels_and_clip_at_grapheme_boundaries() {
