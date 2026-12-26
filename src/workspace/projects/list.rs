@@ -127,6 +127,16 @@ impl<K: Clone + Eq> Cursor<K> {
         self.selected.clone()
     }
 
+    pub(super) fn labels_fit(&self, area: Rect, marker_width: u16) -> bool {
+        // The row hit area already excludes the scrollbar. choice_line adds a pointer and gap.
+        let width = self
+            .hits
+            .borrow()
+            .first()
+            .map_or(area.width, |(row, _)| row.width);
+        !area.is_empty() && width > 2 + marker_width
+    }
+
     pub(super) fn visible_selection(&self) -> Option<K> {
         self.hits
             .borrow()

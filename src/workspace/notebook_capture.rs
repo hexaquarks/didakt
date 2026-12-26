@@ -631,6 +631,7 @@ impl Capture {
         }
 
         let bindings: &[(&str, &str)] = match (self.button, self.step) {
+            _ if self.hidden_submit(frame.area()) => &[("Esc", "Cancel"), ("Tab", "Focus")],
             (Some(_), _) => &[("Enter", "Activate"), ("Esc", "Cancel"), ("Tab", "Focus")],
             (_, Step::Preview) => &[("↑/↓", "Scroll"), ("Esc", "Cancel"), ("Tab", "Buttons")],
             _ if self.choice_count() > 0 => &[
@@ -1212,6 +1213,14 @@ mod tests {
         );
         assert!(capture.paste(" draft"));
         press(&mut capture, KeyCode::BackTab);
+        for width in [20, 76] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            terminal.draw(|frame| capture.draw(frame)).unwrap();
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains("Esc"), "{screen}");
+            assert_eq!(screen.contains("Enter"), width == 76, "{screen}");
+        }
+
         assert!(capture.hidden_submit(Rect::new(0, 0, 11, 16)));
         assert!(!capture.hidden_submit(Rect::new(0, 0, 76, 16)));
         assert!(matches!(

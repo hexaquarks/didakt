@@ -237,10 +237,13 @@ impl Dialog {
     fn action_hidden(&self, layout: &Layout) -> bool {
         match self {
             Self::Name(_) => layout.field.is_empty(),
-            Self::Add(_) => {
-                layout.body.is_empty() || layout.body.width <= 3 || layout.submit.is_empty()
+            Self::Add(picker) => {
+                layout.submit.is_empty()
+                    || !picker
+                        .cursor
+                        .labels_fit(layout.body, terminal_icons::CHECKBOX_WIDTH)
             }
-            Self::Destinations(_) => layout.body.is_empty() || layout.body.width <= 3,
+            Self::Destinations(picker) => !picker.cursor.labels_fit(layout.body, 0),
             Self::Confirm(_) => layout.submit.is_empty(),
         }
     }
@@ -319,6 +322,10 @@ impl Dialog {
     ) {
         let layout = self.layout(frame.area(), has_status);
         hover.paint(frame, layout.cancel);
+        if self.action_hidden(&layout) {
+            return;
+        }
+
         let can_submit = match self {
             Self::Add(picker) => !picker.selected.is_empty(),
             Self::Destinations(picker) => {

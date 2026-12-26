@@ -64,11 +64,21 @@ fn picker_can_filter_multiple_editions_without_losing_a_checked_row() {
     ui.replace(projects);
 
     ui.show_add(project);
+    let mut narrow = Terminal::new(TestBackend::new(6, 16)).unwrap();
+    draw_dialog(&ui, &saved, &mut narrow);
+    let marker = click(&narrow.backend().to_string(), crate::theme::LIST_POINTER);
+
+    assert!(ui.key(key(KeyCode::Char(' ')), &saved).is_none());
+    assert!(ui.key(key(KeyCode::Enter), &saved).is_none());
+    assert!(ui.mouse(marker, &saved).is_none());
+    assert!(ui.key(key(KeyCode::Enter), &saved).is_none());
+
     for (width, height, label) in [(58, 18, "Space  Toggle"), (40, 12, "Space")] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         draw_dialog(&ui, &saved, &mut terminal);
         let picker = terminal.backend().to_string();
         assert!(picker.contains(label), "{picker}");
+        assert!(picker.contains("Add selected (0)"), "{picker}");
     }
 
     ui.key(key(KeyCode::Char(' ')), &saved);
@@ -172,7 +182,7 @@ fn draw_dialog(ui: &ProjectUi, saved: &SavedPapers, terminal: &mut Terminal<Test
     terminal.draw(|frame| ui.draw_dialog(frame, saved)).unwrap();
 }
 
-fn click(screen: &str, label: &str) -> MouseEvent {
+pub(super) fn click(screen: &str, label: &str) -> MouseEvent {
     let (row, line) = screen
         .lines()
         .enumerate()

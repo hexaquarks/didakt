@@ -358,11 +358,14 @@ impl Dialog {
         let compact = footer.width < 52;
         let label = if compact { "Copy" } else { "Copy citation" };
         if matches!(self.copy, CopyState::Writing) {
-            controls.close = Rect {
-                width: footer.width.min(10),
-                ..footer
-            };
-            frame.render_widget(theme::shortcuts(&[("Esc", "Back")]), controls.close);
+            let close = theme::shortcuts(&[("Esc", "Back")]);
+            if close.width() <= usize::from(footer.width) {
+                controls.close = Rect {
+                    width: close.width() as u16,
+                    ..footer
+                };
+                frame.render_widget(close, controls.close);
+            }
             return;
         }
         let copy = theme::dialog_keys(&[("Enter", label)], true);

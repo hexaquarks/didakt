@@ -497,31 +497,24 @@ impl ShortcutHelp {
         self.scrollbar
             .borrow_mut()
             .draw(frame, content, rows, scroll, true);
-        let (controls, compact): (&[(&str, &str)], _) = if self.searching {
-            (
-                &[("Enter", "Apply"), ("Esc", "Clear")],
-                "Enter Apply   Esc Clear",
-            )
+        let controls: &[(&str, &str)] = if self.searching {
+            &[("Enter", "Apply"), ("Esc", "Clear")]
         } else {
-            (
-                &[("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")],
-                "/ Search   ↑/↓ Scroll   Esc Close",
-            )
+            &[("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")]
         };
-        let mut hint = theme::dialog_keys(controls, self.searching);
-        if hint.width() > usize::from(footer.width) {
-            hint = Line::styled(compact, theme::muted());
-        }
 
         draw_footer_rule(frame, rule);
-        frame.render_widget(hint, footer);
+        theme::draw_keys(frame, footer, controls, self.searching);
     }
 }
 
 #[test]
 fn dialog_search_modes() {
     let mut help = ShortcutHelp::new(false);
+    super::dialog_tests::assert_compact_footer(20, 10, "/  Search", |frame| help.draw(frame));
     help.searching = true;
+    super::dialog_tests::assert_compact_footer(26, 12, "Enter  Apply", |frame| help.draw(frame));
+
     for query in ["", "note", "unmatched query"] {
         help.query = query.into();
         super::dialog_tests::assert_dialog("Keybindings", "Enter", |frame| help.draw(frame));

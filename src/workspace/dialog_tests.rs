@@ -26,6 +26,21 @@ pub(crate) fn assert_dialog(title: &str, key: &str, draw: impl Fn(&mut Frame)) {
     check_frames(title, Some(key), draw);
 }
 
+pub(super) fn assert_compact_footer(
+    width: u16,
+    height: u16,
+    expected: &str,
+    draw: impl Fn(&mut Frame),
+) {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(draw).unwrap();
+
+    let screen = terminal.backend().to_string();
+    let line = screen.lines().find(|line| line.contains(expected)).unwrap();
+    let footer = line.split('│').nth(1).unwrap();
+    assert_eq!(footer.trim(), expected, "{screen}");
+}
+
 pub(crate) fn assert_busy(title: &str, draw: impl Fn(&mut Frame)) {
     check_frames(title, None, draw);
 }

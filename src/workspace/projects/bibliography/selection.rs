@@ -79,6 +79,10 @@ impl Selection {
         self.cursor.draw(frame, area, &self.rows(papers), true);
     }
 
+    pub(super) fn labels_fit(&self, area: Rect) -> bool {
+        self.cursor.labels_fit(area, terminal_icons::CHECKBOX_WIDTH)
+    }
+
     pub(super) fn hover(&self, frame: &mut Frame, hover: &theme::Hover) {
         self.cursor.hover_rows(frame, hover);
     }

@@ -626,15 +626,12 @@ impl Picker {
             body = list;
             draw_footer_rule(frame, rule);
 
-            let instructions = if self.matches.is_empty() {
-                theme::shortcuts(&[("Esc", "Close")])
+            let controls: &[(&str, &str)] = if self.matches.is_empty() {
+                &[("Esc", "Close")]
             } else {
-                theme::dialog_keys(
-                    &[("Enter", "Select"), ("Esc", "Close"), ("↑/↓", "Move")],
-                    true,
-                )
+                &[("Enter", "Select"), ("Esc", "Close"), ("↑/↓", "Move")]
             };
-            frame.render_widget(instructions, footer);
+            theme::draw_keys(frame, footer, controls, !self.matches.is_empty());
         }
 
         self.draw_matches(frame, body, area.width < width);
@@ -741,6 +738,9 @@ fn dialog_frame_and_keys() {
     assert_dialog("Starred subjects", "Enter", |frame| picker.draw(frame));
     let dates = Picker::dates([Date::MIN].into_iter());
     assert_dialog(dates.title.trim(), "Enter", |frame| dates.draw(frame));
+    crate::workspace::dialog_tests::assert_compact_footer(26, 8, "Enter  Select", |frame| {
+        dates.draw(frame)
+    });
     let mut empty = Picker::subjects(vec!["cs.AI"], None);
     empty.edit_search(KeyCode::Char('z').into());
     empty.edit_search(KeyCode::Char('z').into());
