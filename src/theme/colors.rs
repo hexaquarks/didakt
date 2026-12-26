@@ -46,14 +46,20 @@ impl Theme {
         for cell in &mut buffer.content {
             // The first placeholder can have a Kitty upload prefix.
             let kitty = cell.symbol().contains(KITTY_PLACEHOLDER);
+            let document = matches!(cell.symbol(), "▀" | "▄");
+
             // Half blocks contain document pixels. Kitty stores an image ID in the foreground.
             if kitty {
                 cell.bg = self.background;
-            } else if !matches!(cell.symbol(), "▀" | "▄") {
+            } else if !document {
                 self.paint_control(cell);
             }
 
-            if modal && cell.modifier.contains(Modifier::DIM) && self.background != Color::Reset {
+            // Terminal dim only affects foreground ink, leaving half of a PDF bright.
+            if modal
+                && cell.modifier.contains(Modifier::DIM)
+                && (document || self.background != Color::Reset)
+            {
                 cell.modifier.remove(Modifier::DIM);
                 if !kitty {
                     cell.fg = dim(cell.fg);
@@ -109,6 +115,13 @@ impl Theme {
         filled: bool,
         hovered: bool,
     ) {
+        if surface == FOCUS_TINT && self.hover == self.elevated {
+            // Solarized uses the same color for hover, selection and dialog backgrounds.
+            (cell.fg, cell.bg) = self.filled(self.primary);
+            cell.modifier.insert(Modifier::UNDERLINED);
+            return;
+        }
+
         if hovered
             && (ink == HOVER_TEXT
                 || self.hover == self.selection
@@ -207,6 +220,36 @@ fn luminance(color: Color) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solarized_focus_stands_out_on_a_dialog() {
+        for name in [ThemeName::SolarizedDark, ThemeName::SolarizedLight] {
+            let palette = name.palette();
+            let mut cancel = Cell::new("C");
+            cancel.set_style(selected_control(TEXT));
+            palette.paint_control(&mut cancel);
+
+            assert_ne!(cancel.bg, palette.elevated);
+            assert!(cancel.modifier.contains(Modifier::UNDERLINED));
+            assert!(contrast(cancel.fg, cancel.bg) >= TEXT_CONTRAST);
+        }
+    }
+
+    #[test]
+    fn terminal_dims_both_halves_of_a_document_behind_a_dialog() {
+        let mut frame = Buffer::empty(ratatui::layout::Rect::new(0, 0, 1, 1));
+        let cell = &mut frame[(0, 0)];
+        cell.set_symbol("▀")
+            .set_fg(Color::Rgb(220, 0, 0))
+            .set_bg(Color::Rgb(0, 200, 0));
+        cell.modifier.insert(Modifier::DIM);
+
+        ThemeName::Terminal.palette().paint(&mut frame, true);
+        let cell = &frame[(0, 0)];
+        assert_eq!(cell.fg, Color::Rgb(110, 0, 0));
+        assert_eq!(cell.bg, Color::Rgb(0, 100, 0));
+        assert!(!cell.modifier.contains(Modifier::DIM));
+    }
 
     #[test]
     fn palette_text_and_filled_controls_have_readable_contrast() {
