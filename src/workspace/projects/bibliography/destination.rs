@@ -194,9 +194,9 @@ mod tests {
         let output = sibling.join("research.json");
         save(&storage, &output, "first", None).unwrap();
         let approval = save(&storage, &output, "second", None).unwrap().unwrap();
-        assert_eq!(fs::read_to_string(&output).unwrap(), "first\n");
+        assert_eq!(fs::read_to_string(&output).unwrap(), "first");
         save(&storage, &output, "second", Some(&approval)).unwrap();
-        assert_eq!(fs::read_to_string(output).unwrap(), "second\n");
+        assert_eq!(fs::read_to_string(output).unwrap(), "second");
     }
 
     #[cfg(unix)]
@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(fs::read_dir(managed).unwrap().count(), 0);
         assert_eq!(
             fs::read_to_string(root.path().join("survey.bib")).unwrap(),
-            "original\n"
+            "original"
         );
     }
 
@@ -268,7 +268,7 @@ mod tests {
         fs::create_dir(&sibling).unwrap();
         let output = sibling.join("paper.bib");
         save(&storage, &output, "export", None).unwrap();
-        assert_eq!(fs::read_to_string(output).unwrap(), "export\n");
+        assert_eq!(fs::read_to_string(output).unwrap(), "export");
     }
 
     #[cfg(unix)]
@@ -323,7 +323,7 @@ mod tests {
             fs::create_dir(&sibling).unwrap();
             let output = sibling.join("notebook.md");
             save(&storage, &output, "export", None).unwrap();
-            assert_eq!(fs::read_to_string(output).unwrap(), "export\n");
+            assert_eq!(fs::read_to_string(output).unwrap(), "export");
         }
     }
 }
