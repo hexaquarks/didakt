@@ -15,12 +15,15 @@ use uuid::Uuid;
 
 use crate::{
     arxiv::{CoverageCompletion, CoverageRequest, CoverageResult},
+    discovery::{Provider, Sources},
     paper::Paper,
 };
 
 #[derive(Default, Deserialize, Serialize)]
 pub struct InboxState {
     // Only the UI projects the store. The worker always edits the complete profile.
+    #[serde(skip)]
+    include_without_pdf: bool,
     #[serde(skip)]
     sources: crate::discovery::Sources,
     #[serde(skip)]
@@ -51,6 +54,8 @@ pub enum EventId {
 
 #[derive(Deserialize, Serialize)]
 struct Follow {
+    #[serde(default)]
+    include_without_pdf: bool,
     id: Uuid,
     followed_at: OffsetDateTime,
     checkpoint: Option<OffsetDateTime>,
@@ -72,6 +77,9 @@ pub struct InboxEvent {
     announcement_subjects: BTreeSet<String>,
     pub observed_at: OffsetDateTime,
     pub read_state: ReadState,
+    // A PDF-only visit can skip older metadata records in the same edition.
+    #[serde(default)]
+    seen_in_pdf_view: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -102,7 +110,29 @@ impl InboxEvent {
         }
     }
 
+    fn provider(&self) -> Provider {
+        use crate::paper::PaperId;
+
+        match &self.paper.id {
+            PaperId::Record { record_id } if record_id.starts_with('W') => Provider::OpenAlex,
+            PaperId::Record { .. } | PaperId::EuropePmc { .. } => Provider::EuropePmc,
+            PaperId::OpenAlex { .. } => Provider::OpenAlex,
+            PaperId::ArxivRecord { .. } | PaperId::Arxiv { .. } => Provider::Arxiv,
+        }
+    }
+
     fn merge_metadata(&mut self, paper: Paper, complete: bool) {
+        // An announcement has no publication date and synthesizes its PDF URL.
+        // Only indexed metadata can correct that guess or supply a missing link.
+        let announcement_only = self.paper.published_at.is_none() && self.subjects.is_empty();
+        if complete
+            && self.paper.id.version() == paper.id.version()
+            && self.paper.id.has_pdf() != paper.id.has_pdf()
+            && (announcement_only || paper.id.has_pdf())
+        {
+            self.paper = paper;
+            return;
+        }
         if self.paper.id != paper.id {
             return;
         }
@@ -138,11 +168,26 @@ pub enum RefreshStatus {
     Stale,
 }
 
+// A refresh can assign a PMCID while edits for the MED record are still queued.
+fn event_key<'a>(events: &'a BTreeMap<String, InboxEvent>, work: &str) -> Option<&'a String> {
+    if let Some((key, _)) = events.get_key_value(work) {
+        return Some(key);
+    }
+    if !work.starts_with("MED") {
+        return None;
+    }
+
+    events
+        .iter()
+        .find_map(|(key, event)| (event.paper.medline_id() == Some(work)).then_some(key))
+}
+
 impl InboxState {
     pub fn follow(&mut self, subject: &str, followed_at: OffsetDateTime) {
         self.follows
             .entry(subject.to_owned())
             .or_insert_with(|| Follow {
+                include_without_pdf: false,
                 id: Uuid::new_v4(),
                 followed_at,
                 checkpoint: None,
@@ -166,8 +211,14 @@ impl InboxState {
     }
 
     pub fn event(&self, id: &EventId) -> Option<&InboxEvent> {
-        match id {
-            EventId::NewPaper(base) => self.events.get(base),
+        let EventId::NewPaper(work) = id;
+        let key = event_key(&self.events, work)?;
+        self.events.get(key)
+    }
+
+    fn remember(&mut self, work: &str) {
+        if let Some(key) = event_key(&self.events, work) {
+            self.selected_work = Some(key.clone());
         }
     }
 
@@ -191,7 +242,8 @@ impl InboxState {
 
     pub fn set_read(&mut self, id: &EventId, read: bool) -> bool {
         let EventId::NewPaper(base) = id;
-        let Some(event) = self.events.get_mut(base) else {
+        let key = event_key(&self.events, base).cloned();
+        let Some(event) = key.and_then(|key| self.events.get_mut(&key)) else {
             return false;
         };
 
@@ -225,13 +277,13 @@ impl InboxState {
     }
 
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
-        use crate::paper::PaperId;
-        let viewed = match event.paper.id {
-            PaperId::EuropePmc { .. } => self.viewed_europe_pmc,
-            PaperId::OpenAlex { .. } => self.viewed_openalex,
-            PaperId::Arxiv { .. } => self.viewed_arxiv,
+        let viewed = match event.provider() {
+            Provider::Arxiv => self.viewed_arxiv,
+            Provider::OpenAlex => self.viewed_openalex,
+            Provider::EuropePmc => self.viewed_europe_pmc,
         };
-        self.visible_at(event, today)
+        !event.seen_in_pdf_view
+            && self.visible_at(event, today)
             && viewed
                 .max(self.last_viewed_arrival)
                 .is_none_or(|checkpoint| event.observed_at > checkpoint)
@@ -246,13 +298,22 @@ impl InboxState {
             .max()
     }
 
+    fn acknowledge_readable(&mut self, through: OffsetDateTime, sources: Sources) {
+        for event in self.events.values_mut() {
+            if event.observed_at <= through
+                && event.paper.id.has_pdf()
+                && sources.allows(event.provider())
+            {
+                event.seen_in_pdf_view = true;
+            }
+        }
+    }
+
     fn acknowledge_arrivals(
         &mut self,
         through: OffsetDateTime,
         sources: crate::discovery::Sources,
     ) {
-        use crate::discovery::Provider;
-        use crate::discovery::Sources;
         if sources == Sources::All {
             self.last_viewed_arrival = self.last_viewed_arrival.max(Some(through));
             return;
@@ -338,6 +399,7 @@ impl InboxState {
                     subjects: BTreeSet::new(),
                     announcement_subjects: BTreeSet::new(),
                     observed_at,
+                    seen_in_pdf_view: false,
                     read_state: ReadState::Baseline,
                 }),
                 Entry::Occupied(entry) => {

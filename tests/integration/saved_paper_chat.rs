@@ -503,6 +503,130 @@ fn failed_chat_write_can_be_retried_without_duplicating_a_turn() {
 }
 
 #[test]
+fn saving_a_note_after_removal_checkpoints_the_unsaved_answer() {
+    let profile = TestProfile::new();
+    let paper = profile.paper(1);
+    let other = profile.paper(2);
+    profile.save_record(&other);
+    let (mut workspace, original, local) = answer_after_removal(&profile, &paper);
+
+    save_paper_note(&mut workspace);
+    let storage = profile.storage();
+    wait_for(&mut workspace, |_| {
+        storage.load(&paper.id).unwrap().len() == 2
+    });
+    drop(workspace);
+
+    assert_eq!(storage.load(&paper.id).unwrap(), [original, local]);
+    assert!(storage.load(&other.id).unwrap().is_empty());
+}
+
+#[test]
+fn saving_a_note_after_removal_warns_about_conflicting_history() {
+    let profile = TestProfile::new();
+    let paper = profile.paper(1);
+    let (mut workspace, original, local) = answer_after_removal(&profile, &paper);
+    let concurrent = completed_turn("Another question?", "Another window.", 1);
+    let archive = [original, concurrent];
+    let storage = profile.storage();
+    storage.checkpoint(&paper.id, &archive).unwrap();
+
+    save_paper_note(&mut workspace);
+    prefix(&mut workspace, 'm');
+    wait_for_screen(&mut workspace, "Could not save chat");
+    assert_eq!(storage.load(&paper.id).unwrap(), archive);
+
+    save(&mut workspace);
+    wait_for(&mut workspace, |_| {
+        storage.load(&paper.id).unwrap().len() == 3
+    });
+    let [original, concurrent] = archive;
+    assert_eq!(
+        storage.load(&paper.id).unwrap(),
+        [original, concurrent, local]
+    );
+}
+
+#[test]
+fn queue_retry_after_failed_note_membership_checkpoints_chat() {
+    let profile = TestProfile::new();
+    let paper = profile.paper(1);
+    let (mut workspace, original, local) = answer_after_removal(&profile, &paper);
+
+    let lock = profile.library_dir().join(".lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    save_paper_note(&mut workspace);
+    wait_for_screen(&mut workspace, "Note saved locally");
+    let storage = profile.storage();
+    assert_eq!(
+        storage.load(&paper.id).unwrap(),
+        std::slice::from_ref(&original)
+    );
+
+    fs::remove_dir(&lock).unwrap();
+    let queue_lock = fs::File::create(&lock).unwrap();
+    queue_lock.lock().unwrap();
+    prefix(&mut workspace, 'a');
+    assert!(render(&workspace).contains("Retry adding paper to library"));
+    press(&mut workspace, KeyCode::Down, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+
+    assert!(workspace.handle_paste(" while queueing".into()));
+    assert!(workspace.flush_notes_before_leaving());
+    drop(queue_lock);
+    wait_for(&mut workspace, |workspace| {
+        !render(workspace).contains("Note saved locally")
+    });
+    drop(workspace);
+
+    let library = Library::new(profile.library_dir());
+    assert!(library.load().unwrap().position(&paper.id).is_some());
+    assert_eq!(storage.load(&paper.id).unwrap(), [original, local]);
+}
+
+fn answer_after_removal(
+    profile: &TestProfile,
+    paper: &Paper,
+) -> (Workspace, CompletedTurn, CompletedTurn) {
+    profile.save_record(paper);
+    let original = completed_turn(QUESTION, ANSWER, 1);
+    let storage = profile.storage();
+    storage
+        .checkpoint(&paper.id, std::slice::from_ref(&original))
+        .unwrap();
+
+    let (mut workspace, requests) = profile.workspace();
+    open(&mut workspace, paper);
+    wait_for_screen(&mut workspace, "measured signal");
+    save(&mut workspace);
+    assert!(render(&workspace).contains("Remove from Library?"));
+    press(&mut workspace, KeyCode::Right, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    wait_for(&mut workspace, |workspace| {
+        let frame = render(workspace);
+        frame.contains("s  ") || frame.contains(" s  Save ")
+    });
+
+    let local = completed_turn("What changed?", "New observation.", 1);
+    ask(&mut workspace, &local.question);
+    answer(&requests, "New observation.", 1);
+    wait_for_screen(&mut workspace, "New observation.");
+    assert_eq!(
+        storage.load(&paper.id).unwrap(),
+        std::slice::from_ref(&original)
+    );
+
+    (workspace, original, local)
+}
+
+fn save_paper_note(workspace: &mut Workspace) {
+    prefix(workspace, 'm');
+    assert!(workspace.handle_paste("Record the observation".into()));
+    assert!(workspace.flush_notes_before_leaving());
+}
+
+#[test]
 fn retry_reloads_concurrent_history_and_preserves_both_windows_turns() {
     let profile = TestProfile::new();
     let paper = profile.paper(1);
@@ -594,12 +718,78 @@ fn a_busy_chat_checkpoint_reports_a_retriable_error() {
     ask(&mut workspace, "Does the result generalize?");
     answer(&requests, "The sample is limited.", 1);
     wait_for_screen(&mut workspace, "Could not save chat");
+    lock.unlock().unwrap();
     drop(lock);
 
     save(&mut workspace);
     wait_for(&mut workspace, |_| {
         profile.storage().load(&paper.id).unwrap().len() == 2
     });
+}
+
+#[test]
+fn paper_tabs_hidden_menu_does_not_send_or_cancel_chat_after_resize() {
+    let profile = TestProfile::new();
+    let (mut workspace, requests) = profile.workspace();
+    let paper = profile.paper(1);
+    open(&mut workspace, &paper);
+    focus_chat(&mut workspace);
+    assert!(workspace.handle_paste(QUESTION.into()));
+
+    let dismiss_after_resize = |workspace: &mut Workspace, navigation: &[KeyCode], key| {
+        let _ = render(workspace);
+        prefix(workspace, 'W');
+        press(workspace, KeyCode::Up, KeyModifiers::NONE);
+        let menu = render(workspace);
+        assert!(menu.contains("Close all but pinned"), "{menu}");
+
+        let mut narrow = Terminal::new(TestBackend::new(16, SCREEN_HEIGHT)).unwrap();
+        narrow.draw(|frame| workspace.draw(frame)).unwrap();
+        for &arrow in navigation {
+            press(workspace, arrow, KeyModifiers::NONE);
+        }
+
+        press(workspace, key, KeyModifiers::NONE);
+        assert_eq!(workspace.active_document().unwrap().0.id, paper.id);
+    };
+
+    dismiss_after_resize(&mut workspace, &[], KeyCode::Enter);
+    dismiss_after_resize(&mut workspace, &[KeyCode::Up], KeyCode::Enter);
+    assert!(render(&workspace).contains("› What does the PDF show?"));
+    assert!(requests.try_recv().is_err());
+
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    let pending = requests.recv_timeout(TIMEOUT).unwrap();
+    dismiss_after_resize(&mut workspace, &[], KeyCode::Esc);
+    dismiss_after_resize(&mut workspace, &[KeyCode::Down], KeyCode::Esc);
+    pending.reply.send(Ok(cited("Still here.", 1))).unwrap();
+    wait_for_screen(&mut workspace, "Still here.");
+}
+
+#[test]
+fn paper_tabs_bulk_close_cancels_only_closed_chats_and_keeps_the_active_pin() {
+    let profile = TestProfile::new();
+    let (mut workspace, requests) = profile.workspace();
+    let pin = profile.paper(1);
+    open(&mut workspace, &pin);
+    prefix(&mut workspace, 'P');
+    ask(&mut workspace, QUESTION);
+    let retained = requests.recv_timeout(TIMEOUT).unwrap();
+
+    open(&mut workspace, &profile.paper(2));
+    ask(&mut workspace, QUESTION);
+    let closed = requests.recv_timeout(TIMEOUT).unwrap();
+    prefix(&mut workspace, '[');
+    assert_eq!(workspace.active_document().unwrap().0.id, pin.id);
+    assert!(render(&workspace).contains('📌'));
+
+    prefix(&mut workspace, 'W');
+    press(&mut workspace, KeyCode::Up, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    wait_for(&mut workspace, |_| closed.reply.is_closed());
+    assert!(!retained.reply.is_closed());
+    retained.reply.send(Ok(cited("Still here.", 1))).unwrap();
+    wait_for_screen(&mut workspace, "Still here.");
 }
 
 #[test]
@@ -711,6 +901,7 @@ impl TestProfile {
             summary: String::new(),
             categories: vec!["astro-ph.GA".into()],
             pdf_url: "offline".into(),
+            pdf_check_failed: false,
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
             publication: None,
         }

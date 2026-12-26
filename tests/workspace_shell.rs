@@ -1862,6 +1862,7 @@ fn offline_workspace_with_title(profile: &Path, title: &str) -> Workspace {
         summary: String::new(),
         categories: vec!["astro-ph.GA".to_owned()],
         pdf_url: "offline".to_owned(),
+        pdf_check_failed: false,
         published_at: Some(OffsetDateTime::UNIX_EPOCH),
         publication: None,
     };
@@ -2210,6 +2211,8 @@ fn tab_navigation_keeps_provider_changes_in_the_dialog_until_apply() {
 
         press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Tab);
+        assert!(text(&draw(&workspace, COMPACT_COLUMNS, 18)).contains("readable PDF"));
         press(&mut workspace, KeyCode::Tab);
         if apply {
             press(&mut workspace, KeyCode::Tab);

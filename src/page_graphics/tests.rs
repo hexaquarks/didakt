@@ -720,6 +720,7 @@ fn pdf_quote_herdr_restores_the_page_after_dismissing_the_picker() {
         graphics.displayed_area,
         Position::new(5, 2),
         super::selection::PASSAGE_ACTIONS,
+        Some(0),
     );
     graphics.selection.picker_label = super::selection::PASSAGE_ACTIONS;
     graphics.selection.picker = picker;

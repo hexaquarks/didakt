@@ -1030,7 +1030,12 @@ impl PageGraphics {
         if let Some(focused) = self.palette {
             self.draw_palette(frame, focused);
         } else if !picker.is_empty() {
-            self.draw_picker(frame, picker, self.selection.picker_label);
+            self.draw_picker(
+                frame,
+                picker,
+                self.selection.picker_label,
+                self.selection.active_row,
+            );
         }
 
         if !self.occluded {

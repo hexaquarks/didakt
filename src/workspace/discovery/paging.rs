@@ -36,6 +36,7 @@ impl Paging {
             fetched: Some(Instant::now()),
             next: next_offset(0, count, last),
             confirmed: count,
+            batches: 1,
             ..Self::default()
         }
     }
@@ -60,8 +61,10 @@ impl Discovery {
     }
 
     pub(super) fn load_first_page(&mut self, mut papers: Vec<Paper>, last: bool) {
+        let raw_count = papers.len();
+        papers.retain(|paper| self.include_without_pdf || paper.id.has_pdf());
         if self.active_query.as_ref().is_some_and(Query::is_regular) {
-            self.paging = Paging::first(papers.len(), last);
+            self.paging = Paging::first(raw_count, last);
             remove_duplicates(&[], &mut papers);
             self.paging.confirmed = papers.len();
         }
@@ -85,7 +88,13 @@ impl Discovery {
             return;
         }
 
-        if self.selected_paper().is_none() {
+        if self.include_without_pdf {
+            if self.selected_paper().is_none() {
+                self.results = Results::Failed("No papers in this group of results.".into());
+            } else if self.has_more() {
+                self.paging.failure = Some("No new papers in this group of results.".into());
+            }
+        } else if self.selected_paper().is_none() {
             self.results = Results::Failed("No readable PDF in this group of results.".into());
         } else if self.has_more() {
             self.paging.failure = Some("No new readable PDF in this group of results.".into());
@@ -96,7 +105,7 @@ impl Discovery {
         self.paging.failure = None;
         self.paging.batches = 0;
 
-        if self.selected_paper().is_none() {
+        if self.paging.verified && self.selected_paper().is_none() {
             self.results = Results::Loading;
         }
 
@@ -108,6 +117,10 @@ impl Discovery {
     }
 
     pub(super) fn add_readable(&mut self, rank: usize, paper: Paper) -> bool {
+        if !self.include_without_pdf && !paper.id.has_pdf() {
+            return false;
+        }
+
         // More verified papers can arrive before the final raw page offset.
         self.pending = Some(Fetch::Next);
         let mut papers = match &self.results {
@@ -201,6 +214,9 @@ impl Discovery {
         if self.pending.is_some() || self.paging.buffered.is_some() {
             return;
         }
+        if self.paging.failure.is_some() {
+            return;
+        }
 
         if let (Some(start), Some(query)) = (self.paging.next, &self.active_query) {
             self.request(Some((Fetch::Next, query.page(start))));
@@ -259,10 +275,15 @@ impl Discovery {
         let (mut incoming, last) = match result {
             Ok(FeedResults::Papers(page)) => (page, false),
             Ok(FeedResults::LastPage(page)) => (page, true),
+            Err(reason) if self.paging.confirmed == 0 => {
+                self.paging.failure = Some(reason);
+                return true;
+            }
             _ => return false,
         };
 
         self.paging.next = next_offset(start, incoming.len(), last);
+        incoming.retain(|paper| self.include_without_pdf || paper.id.has_pdf());
         remove_duplicates(&papers[..self.paging.confirmed], &mut incoming);
         if incoming.is_empty() {
             if self.paging.next.is_none() && self.paging.confirmed < papers.len() {
@@ -271,12 +292,24 @@ impl Discovery {
                 return true;
             }
 
+            // With no confirmed rows there is no navigation event to request another page.
+            if self.paging.confirmed == 0 && self.has_more() {
+                self.paging.batches += 1;
+                if self.paging.batches >= MAX_FILL_BATCHES {
+                    self.paging.failure = Some("No readable PDF in this group of results.".into());
+                } else {
+                    self.prefetch();
+                }
+
+                return true;
+            }
+
             // A full overlap advances the offset, but wait for input before trying again.
             return false;
         }
 
         self.paging.buffered = Some(incoming);
-        self.paging.approaching && self.append_buffer()
+        (self.paging.confirmed == 0 || self.paging.approaching) && self.append_buffer()
     }
 
     fn append_buffer(&mut self) -> bool {
@@ -295,6 +328,7 @@ impl Discovery {
         let approaching = self.paging.approaching;
         self.paging = Paging::first(count, last);
         self.paging.approaching = approaching;
+        fresh.retain(|paper| self.include_without_pdf || paper.id.has_pdf());
         remove_duplicates(&[], &mut fresh);
         self.insert_page(0, fresh);
         self.save_favorite();
@@ -359,6 +393,86 @@ mod tests {
     use crate::discovery::{Completion, OpenAlexFilter, Route};
     use crate::paper::PaperId;
     use crate::workspace::discovery::mouse::ChoiceHit;
+
+    fn filtered_page() -> FeedResults {
+        let mut record = parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml"))
+            .unwrap()
+            .remove(0);
+        record.id = PaperId::ArxivRecord {
+            submission: record.id.work_id().to_owned(),
+            version: record.id.version().unwrap(),
+        };
+        record.pdf_url.clear();
+        FeedResults::Papers(vec![record; MAX_RESULTS])
+    }
+
+    #[test]
+    fn filtered_arxiv_pages_reach_the_first_readable_result_without_navigation() {
+        for skipped in [1, 2] {
+            let mut browse = Discovery::default();
+            browse.open_recent_subject("cs.AI");
+            for page in 0..skipped {
+                let request = browse.take_update().unwrap();
+                assert_eq!(request.query.unwrap().start, page * MAX_RESULTS);
+                browse.finish(Completion {
+                    generation: request.generation,
+                    result: Ok(filtered_page()),
+                });
+                assert!(browse.selected_paper().is_none());
+            }
+
+            let request = browse.take_update().unwrap();
+            assert_eq!(request.query.unwrap().start, skipped * MAX_RESULTS);
+            let papers =
+                parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml")).unwrap();
+            let first = papers[0].clone();
+            assert!(browse.finish(Completion {
+                generation: request.generation,
+                result: Ok(FeedResults::LastPage(papers)),
+            }));
+            assert_eq!(browse.selected_paper(), Some(&first));
+            assert!(!browse.has_more());
+            assert!(browse.take_update().is_none());
+        }
+    }
+
+    #[test]
+    fn empty_arxiv_scan_is_bounded_and_retries_the_same_offset_after_failure() {
+        let mut browse = Discovery::default();
+        browse.open_recent_subject("cs.AI");
+        for _ in 0..MAX_FILL_BATCHES {
+            let request = browse.take_update().unwrap();
+            browse.finish(Completion {
+                generation: request.generation,
+                result: Ok(filtered_page()),
+            });
+        }
+        assert!(browse.can_retry());
+        assert!(browse.take_update().is_none());
+
+        browse.retry_page();
+        let request = browse.take_update().unwrap();
+        assert_eq!(
+            request.query.as_ref().unwrap().start,
+            MAX_FILL_BATCHES * MAX_RESULTS
+        );
+        browse.finish(Completion {
+            generation: request.generation,
+            result: Err("Offline".into()),
+        });
+        assert_eq!(browse.page_error(), Some("Offline"));
+
+        browse.retry_page();
+        let retry = browse.take_update().unwrap();
+        assert_eq!(retry.query, request.query);
+        browse.finish(Completion {
+            generation: retry.generation,
+            result: Ok(FeedResults::LastPage(Vec::new())),
+        });
+        assert!(!browse.can_retry());
+        assert!(!browse.has_more());
+        assert!(browse.take_update().is_none());
+    }
 
     #[test]
     fn verified_results_stream_in_place_and_ignore_stale_completions() {

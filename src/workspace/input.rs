@@ -547,7 +547,8 @@ impl Workspace {
             'h' | 'j' | 'k' | 'l' => self.select_directional_pane(command, screen),
             'H' | 'J' | 'K' | 'L' => self.resize_directional_pane(command, screen),
             '=' => self.reset_pane_sizes(),
-            '[' | ']' | '{' | '}' | 'w' => self.tab_command(command),
+            '[' | ']' | '{' | '}' | 'P' | 'w' => self.tab_command(command),
+            'W' => self.open_active_tab_menu(screen),
             'c' => self.cycle_pane(false),
             'm' => self.select_paper_side(self.paper_side_mode().opposite()),
             'p' => self.focus_pane(Focus::Content),
@@ -745,7 +746,8 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Moved {
             // A button-free move can be the first event after a release outside the terminal.
             let cancelled = self.tabs.cancel_press();
-            return self.update_mouse_hover(mouse, screen) || cancelled;
+            let menu_changed = self.hover_tab_menu(Position::new(mouse.column, mouse.row));
+            return self.update_mouse_hover(mouse, screen) || cancelled || menu_changed;
         }
 
         // A click or scroll can arrive without hover support, such as from a terminal
@@ -1590,10 +1592,11 @@ impl Workspace {
 
         match key {
             KeyCode::Char('i') => {
-                self.paper_information = self
-                    .reader
-                    .as_ref()
-                    .map(|reader| super::paper_information::Dialog::new(&reader.paper));
+                self.paper_information = self.reader.as_ref().map(|reader| {
+                    let preview =
+                        super::library::PaperPreview::new(&reader.paper, self.dashboard.saved());
+                    super::paper_information::Dialog::new(preview)
+                });
             }
             KeyCode::Char('p') => self.toggle_pages(),
             KeyCode::Char('t') => self.toggle_sections(),

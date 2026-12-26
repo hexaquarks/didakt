@@ -48,6 +48,8 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         "prefix+{ / prefix+}",
         "Move paper tab left or right",
     ),
+    ("Panes", "prefix+P", "Pin or unpin paper tab"),
+    ("Panes", "prefix+W", "Paper tab menu"),
     ("Panes", "prefix+w", "Close paper tab"),
     ("Panes", "prefix+c", "Cycle pane"),
     ("Panes", "prefix+z / prefix+u", "Zoom or restore pane"),

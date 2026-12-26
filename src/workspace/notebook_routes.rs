@@ -307,6 +307,7 @@ fn source_snapshot(id: &PaperId) -> Paper {
         summary: String::new(),
         categories: Vec::new(),
         pdf_url: id.fallback_url(),
+        pdf_check_failed: false,
         published_at: None,
         publication: None,
     }

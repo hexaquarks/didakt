@@ -406,6 +406,7 @@ fn closing_the_zoomed_reader_behind_browse_restores_a_usable_list() {
                 MouseButton::Right,
             );
             wait(&mut workspace, "Close");
+            key(&mut workspace, KeyCode::Down);
             key(&mut workspace, KeyCode::Enter);
             key(&mut workspace, KeyCode::Esc);
         }
@@ -441,18 +442,18 @@ fn browse_reuses_an_unrelated_tab_and_returns_to_the_interrupted_reader() {
     pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
 
     prefix(&mut workspace, 'z');
-    let expanded = wait(&mut workspace, "2 / 9");
+    let expanded = pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2 / 9");
     assert!(!expanded.contains("AI Chat"));
 
     open_browse_result(&mut workspace, &first);
     pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
     assert_eq!(workspace.active_document().unwrap().0.id, first.id);
-    wait(&mut workspace, "AI Chat");
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "AI Chat");
 
     key(&mut workspace, KeyCode::Esc);
     wait(&mut workspace, &first.title);
     key(&mut workspace, KeyCode::Esc);
-    let restored = wait(&mut workspace, "2 / 9");
+    let restored = pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2 / 9");
     assert!(!restored.contains("AI Chat"));
 
     prefix(&mut workspace, 'z');
@@ -601,6 +602,7 @@ fn paper() -> Paper {
         summary: "A deterministic reading fixture.".into(),
         categories: vec!["cs.AI".into()],
         pdf_url: "http://127.0.0.1:1/offline.pdf".into(),
+        pdf_check_failed: false,
         published_at: None,
         publication: None,
     }

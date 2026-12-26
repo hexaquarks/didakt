@@ -137,6 +137,7 @@ impl PageGraphics {
         area: Rect,
         anchor: Position,
         label: &'static str,
+        active: Option<usize>,
     ) -> Rect {
         let native = !matches!(self.backend, GraphicsBackend::Halfblocks(_));
         let bounds = action_picker::position(area, anchor, label, native);
@@ -146,13 +147,13 @@ impl PageGraphics {
 
         if let Some(image) = &self.picker_image
             && image.label == label
-            && image.active == Some(0)
+            && image.active == active
         {
             return bounds;
         }
 
         self.retire_picker();
-        let Some(page) = self.prepare_picker(label, bounds.as_size(), Some(0)) else {
+        let Some(page) = self.prepare_picker(label, bounds.as_size(), active) else {
             return action_picker::position(area, anchor, label, false);
         };
 
@@ -160,7 +161,7 @@ impl PageGraphics {
             page,
             area: Rect::ZERO,
             label,
-            active: Some(0),
+            active,
         });
         bounds
     }
@@ -229,7 +230,13 @@ impl PageGraphics {
             .ok()
     }
 
-    pub(crate) fn draw_picker(&mut self, frame: &mut Frame, area: Rect, label: &'static str) {
+    pub(crate) fn draw_picker(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        label: &'static str,
+        active: Option<usize>,
+    ) {
         if area.is_empty() {
             return;
         }
@@ -240,12 +247,12 @@ impl PageGraphics {
             image.area = area;
             image.page.draw(frame, area, 0, 0);
         } else {
-            let active = if label.contains('\n') {
-                self.selection.active_row
+            let selected = if label.contains('\n') {
+                active
             } else {
                 Some(0)
             };
-            action_picker::draw_text(frame, area, label, active);
+            action_picker::draw_text(frame, area, label, selected);
         }
     }
 

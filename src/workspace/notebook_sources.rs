@@ -39,6 +39,10 @@ pub(super) struct SourceLink {
 
 impl SourceLink {
     pub(super) fn new(paper_id: PaperId, page: Option<NonZeroUsize>) -> Option<Self> {
+        if !paper_id.has_pdf() {
+            return None;
+        }
+
         if paper_id.version().is_some() && !valid_arxiv_id(paper_id.work_id()) {
             return None;
         }
@@ -65,6 +69,9 @@ impl SourceLink {
 
     fn destination(&self) -> String {
         let mut destination = match &self.paper_id {
+            PaperId::ArxivRecord { .. } | PaperId::Record { .. } => {
+                unreachable!("notebook sources require a PDF edition")
+            }
             PaperId::Arxiv { arxiv_id, version } => {
                 let encoded_id = utf8_percent_encode(arxiv_id, ID_PATH_ENCODING);
                 format!("{SOURCE_PREFIX}{encoded_id}/v{version}")
@@ -230,6 +237,19 @@ mod tests {
         SourceLink {
             paper_id: paper(id, version),
             page: page.map(|page| NonZeroUsize::new(page).unwrap()),
+        }
+    }
+
+    #[test]
+    fn metadata_records_cannot_create_notebook_pdf_sources() {
+        let preprint = PaperId::ArxivRecord {
+            submission: "2501.12345".into(),
+            version: NonZeroU32::MIN,
+        };
+
+        for record in [PaperId::record("W42").unwrap(), preprint] {
+            assert!(SourceLink::new(record.clone(), None).is_none());
+            assert!(SourceLink::new(record, Some(NonZeroUsize::MIN)).is_none());
         }
     }
 

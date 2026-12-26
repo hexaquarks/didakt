@@ -931,6 +931,143 @@ fn compact_pane_shows_the_question_draft_and_physical_page_citation() {
 }
 
 #[test]
+fn transcript_starts_one_empty_row_below_the_switcher() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend, layout::Position, style::Color};
+
+    use super::{CitationKey, SelectionAction};
+    use crate::{conversation_storage::CompletedTurn, theme};
+
+    let first_reply = "Reply row 1 wraps cleanly here";
+    let rest = (2..=24)
+        .map(|line| format!("Reply row {line}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let answer = format!("{first_reply}\n\n[PDF p. 1]\n\n{rest}");
+
+    for (width, height, separator, shaded_padding) in [(22, 12, 1, false), (68, 24, 3, true)] {
+        let (mut assistant, _) = fake_assistant();
+        let id = version(1);
+        assistant.restore_chat(
+            &id,
+            vec![CompletedTurn {
+                question: "testing".to_owned(),
+                answer: answer.clone(),
+                cited_pages: vec![1],
+            }],
+        );
+        assistant.select_paper(Some(&id));
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut hover = theme::Hover::default();
+        let draw = |terminal: &mut Terminal<TestBackend>,
+                    assistant: &Assistant,
+                    hover: &mut theme::Hover| {
+            hover.begin_frame(false);
+            terminal
+                .draw(|frame| {
+                    assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+                    assistant.hover_citations(frame, hover);
+                })
+                .unwrap();
+        };
+
+        let check_first_row = |terminal: &Terminal<TestBackend>, expected: &str, padded: bool| {
+            let buffer = terminal.backend().buffer();
+            let inner = theme::paper_side_content(*buffer.area());
+            let gap = inner.top() + 1;
+            let first = gap + 1;
+            for x in inner.left()..inner.right() {
+                let cell = &buffer[(x, gap)];
+                assert_eq!(cell.symbol(), " ");
+                assert_eq!(cell.bg, theme::BACKGROUND);
+
+                if padded {
+                    let cell = &buffer[(x, first)];
+                    assert_eq!(cell.symbol(), " ");
+                    assert_eq!(cell.bg, theme::ELEVATED);
+                }
+            }
+
+            let text_row = first + u16::from(padded);
+            let first_message: String = (inner.left()..inner.right())
+                .map(|x| buffer[(x, text_row)].symbol())
+                .collect();
+            assert!(
+                first_message.contains(expected),
+                "{width}x{height}: {first_message}"
+            );
+        };
+
+        draw(&mut terminal, &assistant, &mut hover);
+        check_first_row(&terminal, "testing", shaded_padding);
+
+        assistant.set_chat_scroll(separator);
+        draw(&mut terminal, &assistant, &mut hover);
+        check_first_row(&terminal, "Reply row 1", false);
+        assert_eq!(
+            assistant.conversation().unwrap().transcript.borrow().offset,
+            separator
+        );
+
+        let buffer = terminal.backend().buffer();
+        let inner = theme::paper_side_content(*buffer.area());
+        let find_text = |needle: &str| {
+            (inner.top()..inner.bottom())
+                .find_map(|y| {
+                    let row: String = (inner.left()..inner.right())
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect();
+                    let byte = row.find(needle)?;
+                    let column = row[..byte].chars().count() as u16;
+                    Some(Position::new(inner.left() + column, y))
+                })
+                .unwrap_or_else(|| panic!("{width}x{height}: missing {needle:?}"))
+        };
+        let citation = find_text("[p. 1]");
+        let start = find_text("Reply");
+        let mut end = find_text("here");
+        end.x += 3;
+        if !shaded_padding {
+            assert_eq!(end.y, start.y + 1);
+        }
+
+        let stale_citation = Position::new(citation.x, citation.y + 1);
+        assert!(!hover.move_to(Some(stale_citation)));
+        assert!(hover.move_to(Some(citation)));
+        hover.clear();
+
+        assistant.press_citation(stale_citation);
+        assert_eq!(assistant.release_citation(stale_citation), None);
+        assistant.press_citation(citation);
+        assert_eq!(assistant.release_citation(citation).unwrap().get(), 1);
+
+        assistant.begin_chat_click(start);
+        assistant.press_chat_text(start);
+        assert_eq!(
+            assistant.drag_chat_text(MouseEventKind::Drag(MouseButton::Left), end, true),
+            SelectionAction::Handled
+        );
+        assert_eq!(
+            assistant.drag_chat_text(MouseEventKind::Up(MouseButton::Left), end, true),
+            SelectionAction::Copy(first_reply.to_owned())
+        );
+        assistant.clear_chat_selection();
+
+        assistant.move_citation_focus(true);
+        draw(&mut terminal, &assistant, &mut hover);
+        assert_eq!(
+            Some(terminal.backend().buffer()[citation].bg),
+            theme::selected_control(theme::ACCENT).bg
+        );
+        assert!(matches!(
+            assistant.citation_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            CitationKey::Open(page) if page.get() == 1
+        ));
+    }
+}
+
+#[test]
 fn transcript_leaves_one_unshaded_row_above_the_composer() {
     use ratatui::{Terminal, backend::TestBackend, layout::Position, style::Color};
 

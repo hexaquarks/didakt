@@ -24,6 +24,47 @@ const EXPANDED_TREE_AREA: Rect = Rect::new(0, 0, 120, 32);
 const NOTEBOOK_PROJECT: &str = "Agent audit";
 
 #[test]
+fn saved_record_reopens_details_and_rejects_queue_addition() {
+    use didakt::workspace::research::QueueCommand;
+
+    let profile = Profile::new();
+    let mut paper = profile.paper(1);
+    paper.id = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    paper.pdf_url.clear();
+    paper.summary = "An abstract without a download".into();
+
+    let library = Library::new(profile.library_dir());
+    library.ensure_saved(paper.clone()).unwrap();
+    library.ensure_saved(paper.clone()).unwrap();
+    let saved = library.load().unwrap();
+    assert_eq!(saved.entries().len(), 1);
+    assert_eq!(saved.entries()[0].paper.id, paper.id);
+
+    let result = ResearchStore::new(profile.library_dir()).apply_queue(QueueCommand::Add {
+        id: paper.id.clone(),
+        queued_at: OffsetDateTime::UNIX_EPOCH,
+        opened_at: None,
+    });
+    assert!(result.is_err());
+
+    let mut workspace = profile.workspace();
+    press(&mut workspace, KeyCode::Tab);
+    wait_for_text(&mut workspace, "Cached reading paper");
+    click_label(&mut workspace, "Cached reading paper");
+    press(&mut workspace, KeyCode::Char('n'));
+    type_text(&mut workspace, "Observation");
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Notes  1 word");
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "No readable PDF");
+    assert!(screen(&workspace).contains("An abstract without a download"));
+    assert!(!workspace.pdf_graphics_pending());
+}
+
+#[test]
 fn queue_shortcut_does_not_capture_text_in_chat_notes_or_notebook() {
     use didakt::workspace::research::QueueCommand;
 
@@ -703,6 +744,27 @@ fn notebook_vim_returns_to_insert_after_footer_sources_and_cited_page() {
         fs::read_to_string(path).unwrap(),
         format!("q?opg more text {markdown}")
     );
+}
+
+#[test]
+fn notebook_record_links_leave_the_editor_intact_without_pdf_work() {
+    let profile = Profile::new();
+    profile.create_notebook_project();
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Write first note");
+    press(&mut workspace, KeyCode::Enter);
+
+    let markdown = "[Paper](didakt://record/W42) [Preprint](didakt://record/arxiv/2501.12345/v1)";
+    assert!(workspace.handle_paste(markdown.into()));
+    prefix(&mut workspace, 'g');
+    assert!(screen(&workspace).contains("No notebook citations"));
+    assert!(!workspace.pdf_graphics_pending());
+
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste(" continued".into()));
+    assert!(screen(&workspace).contains("continued"));
 }
 
 #[test]
@@ -2682,11 +2744,13 @@ fn note_icon_and_label_open_the_unselected_edition_with_editor_focus() {
             let profile = Profile::new();
             let mut workspace = paper_lists_with_notes(&profile, queue);
 
+            let expected = PaperId::new("astro-ph/0601001", 2.try_into().unwrap());
+
             // Exercise both a cold open and a return to an already loaded tab.
             if click_icon {
                 click_label(&mut workspace, "Edition 2");
                 press(&mut workspace, KeyCode::Enter);
-                wait_for_document(&mut workspace, &profile.paper(2).id);
+                wait_for_document(&mut workspace, &expected);
                 press(&mut workspace, KeyCode::Esc);
                 wait_for(&mut workspace, |app| !screen(app).contains("Refreshing"));
                 click_label(&mut workspace, "Edition 1");
@@ -2734,7 +2798,6 @@ fn note_icon_and_label_open_the_unselected_edition_with_editor_focus() {
 
             mouse.kind = MouseEventKind::Down(MouseButton::Left);
             workspace.handle_mouse(mouse, area);
-            let expected = PaperId::new("astro-ph/0601001", 2.try_into().unwrap());
             wait_for_document(&mut workspace, &expected);
 
             type_text(&mut workspace, "My ");
@@ -2954,6 +3017,7 @@ impl Profile {
             summary: String::new(),
             categories: vec!["astro-ph.GA".into()],
             pdf_url: "offline".into(),
+            pdf_check_failed: false,
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
             publication: None,
         }
@@ -3399,6 +3463,9 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
     open(&mut workspace, profile.paper(1));
     press(&mut workspace, KeyCode::Tab);
     type_text(&mut workspace, "private draft");
+    prefix(&mut workspace, 'P');
+    prefix(&mut workspace, 'w');
+    prefix(&mut workspace, 'P');
     let draft = screen(&workspace);
     assert!(draft.contains("private draft"), "{draft}");
 
@@ -3422,6 +3489,53 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
         assert!(screen(&workspace).contains("Local Original"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "External");
     }
+}
+
+#[test]
+fn paper_tabs_bulk_close_stops_before_removing_any_tab_on_note_conflict() {
+    let profile = Profile::new();
+    let path = profile.notes_path(3);
+    fs::write(&path, "Original").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    prefix(&mut workspace, 'P');
+    open(&mut workspace, profile.paper(2));
+    open(&mut workspace, profile.paper(3));
+    toggle_notes(&mut workspace);
+    fs::write(&path, "External").unwrap();
+    workspace.handle_paste("Local ".into());
+
+    assert!(screen(&workspace).contains("Local Original"));
+    for steps in [1, 2] {
+        prefix(&mut workspace, 'W');
+        assert!(screen(&workspace).contains("Close all but pinned"));
+        for _ in 0..steps {
+            press(&mut workspace, KeyCode::Up);
+        }
+        press(&mut workspace, KeyCode::Enter);
+
+        let view = screen(&workspace);
+        assert!(view.contains("Local Original"), "{view}");
+        assert!(view.contains("notes changed on"), "{view}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "External");
+    }
+
+    prefix(&mut workspace, 'y');
+    assert!(screen(&workspace).contains("Draft kept"));
+    prefix(&mut workspace, '[');
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        profile.paper(2).id
+    );
+
+    prefix(&mut workspace, 'W');
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        profile.paper(1).id
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), "External");
 }
 
 #[test]

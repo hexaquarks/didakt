@@ -55,6 +55,7 @@ impl PublicationWindow {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Query {
+    pub(crate) include_without_pdf: bool,
     pub(crate) start: usize,
     // Only the outgoing request carries the viewport hint. It never enters a provider URL.
     pub(crate) verification_target: Option<usize>,
@@ -126,6 +127,7 @@ impl Query {
         }
 
         Some(Self {
+            include_without_pdf: false,
             start: 0,
             verification_target: None,
             primary: route,
@@ -153,7 +155,8 @@ impl Query {
     // Reselecting the current subject keeps its recovered pages. Cache keys,
     // in contrast, must still distinguish the two native routes.
     pub(crate) fn matches_selection(&self, selection: &Self) -> bool {
-        self.primary == selection.primary
+        self.include_without_pdf == selection.include_without_pdf
+            && self.primary == selection.primary
             && self.terms == selection.terms
             && self.feed == selection.feed
             && self.today == selection.today

@@ -43,6 +43,7 @@ const DEFAULT_BROWSE_SUBJECT: &str = "cs.AI";
 
 #[derive(Default)]
 pub(super) struct Discovery {
+    pub(super) include_without_pdf: bool,
     scope: Option<&'static str>,
     hidden_scopes: VecDeque<Origin>,
     tree: SubjectTree,
@@ -242,7 +243,12 @@ impl Discovery {
         *self.hits.get_mut() = hits;
 
         let restored_route = self.active_query.as_ref().map(Query::route);
-        if self.tree.sources != origin.sources && self.eligible_route() != restored_route {
+        if self
+            .active_query
+            .as_ref()
+            .is_some_and(|q| q.include_without_pdf != self.include_without_pdf)
+            || (self.tree.sources != origin.sources && self.eligible_route() != restored_route)
+        {
             self.queue_query(false);
         } else if !matches!(self.results, Results::Loading) {
             self.resume_query();
@@ -1070,6 +1076,13 @@ impl Discovery {
             .map(|index| self.tree.node(index).scope_code(self.tree.native_route))
     }
 
+    pub(super) fn filter_pdfs(&mut self, include_without_pdf: bool) {
+        if self.include_without_pdf != include_without_pdf {
+            self.include_without_pdf = include_without_pdf;
+            self.queue_query(false);
+        }
+    }
+
     fn queue_query(&mut self, retry: bool) {
         let route = self.eligible_route();
         if !matches!(route, Some(Route::Arxiv(Some(_)))) {
@@ -1081,7 +1094,7 @@ impl Discovery {
             self.feed = Feed::Recent;
         }
 
-        let query = route.and_then(|route| {
+        let mut query = route.and_then(|route| {
             Query::for_feed(
                 route,
                 &self.text,
@@ -1090,6 +1103,10 @@ impl Discovery {
                 OffsetDateTime::now_utc().date(),
             )
         });
+
+        if let Some(query) = &mut query {
+            query.include_without_pdf = self.include_without_pdf;
+        }
 
         let same_selection = match (&self.active_query, &query) {
             (Some(active), Some(selection)) => {
@@ -1198,10 +1215,13 @@ impl Discovery {
                 self.load_first_page(papers, true);
                 return true;
             }
-            Ok(FeedResults::Announcements(papers)) => Results::Loaded {
-                papers: papers.into(),
-                announcements: true,
-            },
+            Ok(FeedResults::Announcements(mut papers)) => {
+                papers.retain(|paper| self.include_without_pdf || paper.id.has_pdf());
+                Results::Loaded {
+                    papers: papers.into(),
+                    announcements: true,
+                }
+            }
             Ok(FeedResults::ScoresUnavailable) => Results::ScoresUnavailable,
             Ok(FeedResults::NoRankedMatches) => Results::NoRankedMatches,
             Err(error) => Results::Failed(error.into_message()),

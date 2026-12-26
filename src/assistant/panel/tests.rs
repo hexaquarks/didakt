@@ -680,13 +680,29 @@ fn draft_height_leaves_history_visible_at_compact_and_large_sizes() {
 
 #[test]
 fn short_panes_keep_the_last_history_row_and_usable_input() {
-    let conversation = Conversation::default();
+    let mut conversation = Conversation::default();
+    for (height, heading_visible, history_top, history_rows, status_rows) in
+        [(4, false, 0, 2, 0), (5, true, 2, 1, 0), (6, true, 2, 1, 1)]
+    {
+        let inner = Rect::new(0, 0, 40, height);
+        let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+
+        assert_eq!(heading_fits(inner, 0, true), heading_visible);
+        assert_eq!(layout.history.top(), history_top);
+        assert_eq!(layout.history.height, history_rows);
+        assert_eq!(layout.input.y, layout.history.bottom() + 1);
+        assert_eq!(layout.input.height, MIN_COMPOSER_ROWS);
+        assert_eq!(layout.status.height, status_rows);
+    }
+
+    conversation.draft = "word ".repeat(10);
+    conversation.caret = conversation.draft.len();
     let inner = Rect::new(0, 0, 40, 4);
     let layout = ChatLayout::new(inner, 0, &conversation, false, true);
 
     assert_eq!(layout.history.height, MIN_HISTORY_ROWS);
     assert_eq!(layout.input.y, layout.history.bottom() + 1);
-    assert_eq!(layout.input.height, MIN_COMPOSER_ROWS);
+    assert_eq!(layout.input.height, 2);
     assert!(layout.status.is_empty());
 
     let inner = Rect::new(0, 0, 40, 2);

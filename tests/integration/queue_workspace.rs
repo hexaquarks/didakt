@@ -948,6 +948,7 @@ impl Profile {
             summary: String::new(),
             categories: Vec::new(),
             pdf_url: "http://127.0.0.1:1/offline.pdf".into(),
+            pdf_check_failed: false,
             published_at: Some(OffsetDateTime::UNIX_EPOCH),
             publication: None,
         };
