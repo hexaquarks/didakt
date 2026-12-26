@@ -417,7 +417,18 @@ mod tests {
         let directory = Path::new(&directory);
         assert_eq!(env::var_os("PATH").unwrap(), directory);
         let mut graphics = PageGraphics::default();
-        let mut dialog = Dialog::default();
+        let paper = Paper {
+            id: PaperId::record("W22").unwrap(),
+            title: "DOI copy test".into(),
+            authors: Vec::new(),
+            summary: String::new(),
+            categories: Vec::new(),
+            pdf_url: String::new(),
+            pdf_check_failed: false,
+            published_at: None,
+            publication: None,
+        };
+        let mut dialog = Dialog::with_availability(&paper, "No readable PDF");
         let key = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
         let mut terminal = Terminal::new(TestBackend::new(26, 12)).unwrap();
 
