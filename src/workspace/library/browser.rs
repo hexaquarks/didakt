@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    cmp::Reverse,
     collections::{BTreeSet, HashMap, HashSet},
     ops::Range,
     sync::Arc,
@@ -61,6 +62,45 @@ pub(in crate::workspace) struct CardPresentation<'a> {
     pub workspace_visible: bool,
     pub hover: &'a theme::Hover,
     pub loading: &'a PdfLoading,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::workspace) enum ProjectSort {
+    #[default]
+    Original,
+    Title,
+    FirstAuthor,
+    Newest,
+}
+
+impl ProjectSort {
+    fn apply(self, rows: &mut [SearchRow], saved: &SavedPapers) {
+        let paper = |row: &SearchRow| &saved.entries()[row.index].paper;
+
+        // Stable ties retain the original Saved order, including distinct editions.
+        match self {
+            Self::Original => {}
+            Self::Title => rows.sort_by_cached_key(|row| {
+                let paper = paper(row);
+                // OpenAlex uses the record label when the source has no title.
+                if paper.id.work_id().starts_with('W') && paper.title == paper.id.label() {
+                    return text_key("");
+                }
+
+                text_key(&paper.title)
+            }),
+            Self::FirstAuthor => rows.sort_by_cached_key(|row| {
+                let first = paper(row).authors.first().map_or("", String::as_str);
+                text_key(first)
+            }),
+            Self::Newest => rows.sort_by_key(|row| Reverse(paper(row).published_at)),
+        }
+    }
+}
+
+fn text_key(value: &str) -> (bool, String) {
+    let value = value.trim();
+    (value.is_empty(), value.to_lowercase())
 }
 
 #[derive(Default)]
@@ -192,7 +232,7 @@ impl Browser {
         &self.filters
     }
 
-    pub(super) fn counts(&self) -> (usize, usize) {
+    pub(in crate::workspace) fn counts(&self) -> (usize, usize) {
         (self.indices.len(), self.rows.len())
     }
 
@@ -231,21 +271,31 @@ impl Browser {
         &mut self,
         saved: &SavedPapers,
         members: &[PaperId],
+        sort: ProjectSort,
     ) {
-        self.refresh_scoped(saved, Some(members));
+        self.refresh_scoped(saved, Some((members, sort)));
     }
 
-    fn refresh_scoped(&mut self, saved: &SavedPapers, members: Option<&[PaperId]>) {
+    pub(in crate::workspace) fn reveal_selection(&mut self) {
+        self.scroll.get_mut().reveal_selection();
+    }
+
+    fn refresh_scoped(&mut self, saved: &SavedPapers, project: Option<(&[PaperId], ProjectSort)>) {
         let mut seen = HashSet::new();
         let mut subjects = BTreeSet::new();
         self.rows.clear();
 
         for (index, entry) in saved.entries().iter().enumerate() {
             let paper = &entry.paper;
-            if members.is_none_or(|scope| scope.contains(&paper.id)) && seen.insert(&paper.id) {
+            let in_scope = project.is_none_or(|(members, _)| members.contains(&paper.id));
+            if in_scope && seen.insert(&paper.id) {
                 subjects.extend(categories(paper));
                 self.rows.push(SearchRow::new(index, paper));
             }
+        }
+
+        if let Some((_, sort)) = project {
+            sort.apply(&mut self.rows, saved);
         }
 
         self.subjects = subjects.into_iter().map(str::to_owned).collect();

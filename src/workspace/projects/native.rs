@@ -1,4 +1,4 @@
-use std::io::ErrorKind;
+use std::{cell::Cell, io::ErrorKind};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -7,6 +7,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use crate::workspace::library::browser::ProjectSort;
 use crate::{
     paper::Paper,
     projects::ProjectId,
@@ -28,6 +29,8 @@ use super::ProjectAction;
 pub(in crate::workspace) struct ProjectPapers {
     project: Option<ProjectId>,
     browser: Browser,
+    sort: ProjectSort,
+    sort_area: Cell<Rect>,
 }
 
 impl Workspace {
@@ -111,9 +114,24 @@ impl Workspace {
             .filter(|project| !project.is_archived())
             .map(|project| project.papers())
             .unwrap_or_default();
-        self.project_papers
-            .browser
-            .refresh_project(self.dashboard.saved(), members);
+        let view = &mut self.project_papers;
+        view.browser
+            .refresh_project(self.dashboard.saved(), members, view.sort);
+    }
+
+    fn cycle_project_sort(&mut self) {
+        if self.project_papers.browser.counts().0 < 2 {
+            return;
+        }
+
+        self.project_papers.sort = match self.project_papers.sort {
+            ProjectSort::Original => ProjectSort::Title,
+            ProjectSort::Title => ProjectSort::FirstAuthor,
+            ProjectSort::FirstAuthor => ProjectSort::Newest,
+            ProjectSort::Newest => ProjectSort::Original,
+        };
+        self.reindex_project_papers();
+        self.project_papers.browser.reveal_selection();
     }
 
     pub(in crate::workspace) fn selected_project_paper(&self) -> Option<&Paper> {
@@ -154,6 +172,7 @@ impl Workspace {
         };
         match key.code {
             KeyCode::Char(ADD_PAPERS_KEY) => self.project_ui.show_add(id),
+            KeyCode::Char('s') if key.modifiers.is_empty() => self.cycle_project_sort(),
             KeyCode::Char(REMOVE_PAPER_KEY) => {
                 if let Some(paper) = self.selected_project_paper().cloned() {
                     self.project_ui.show_remove(id, &paper);
@@ -203,6 +222,13 @@ impl Workspace {
             return true;
         }
 
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.project_papers.sort_area.get().contains(point)
+        {
+            self.cycle_project_sort();
+            return true;
+        }
+
         if self.project_papers.browser.scroll_mouse(mouse) {
             return true;
         }
@@ -213,6 +239,47 @@ impl Workspace {
         true
     }
 
+    fn draw_project_sort(&self, frame: &mut Frame, mut heading: Rect) -> Rect {
+        let view = &self.project_papers;
+        let gap = 2;
+        let available = heading.width.saturating_sub(gap + "Papers".len() as u16);
+        let padding = theme::keycap_action("s", "", theme::muted()).width() as u16;
+        let author = if available >= padding + "First author".len() as u16 {
+            "First author"
+        } else {
+            "Author"
+        };
+
+        // Keep the key and click target stationary across the entire cycle.
+        let width = padding + author.len() as u16;
+        if width > available {
+            return heading;
+        }
+
+        let label = match view.sort {
+            ProjectSort::Original => "Sort",
+            ProjectSort::Title => "Title",
+            ProjectSort::FirstAuthor => author,
+            ProjectSort::Newest => "Newest",
+        };
+        let style = theme::active_tab(view.sort != ProjectSort::Original);
+        let control = theme::keycap_action("s", label, style);
+
+        let area = Rect {
+            x: heading.right() - width,
+            width,
+            ..heading
+        };
+        view.sort_area.set(area);
+        frame.render_widget(control, area);
+        if !self.overlay_open() {
+            self.hover.borrow().paint(frame, area);
+        }
+
+        heading.width -= width + gap;
+        heading
+    }
+
     pub(in crate::workspace) fn draw_project_screen(&self, frame: &mut Frame, area: Rect) {
         let focused = self.focus.get() == Focus::Content;
         if self.destination == Destination::ManageProjects {
@@ -220,6 +287,7 @@ impl Workspace {
             return;
         }
 
+        self.project_papers.sort_area.set(Rect::default());
         let title_style = theme::page_title(focused);
         let heading = paper_list_heading(area);
         let body = below_header(area, if area.height >= 6 { 2 } else { 1 });
@@ -244,6 +312,11 @@ impl Workspace {
             return;
         };
 
+        let heading = if self.project_papers.browser.counts().0 > 1 {
+            self.draw_project_sort(frame, heading)
+        } else {
+            heading
+        };
         let mut title =
             project_heading(project.name(), " / ", "Papers", heading.width, title_style);
 

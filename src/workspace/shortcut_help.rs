@@ -99,6 +99,11 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "Project papers",
+        "s",
+        "Cycle title, first author, newest and original order",
+    ),
+    (
+        "Project papers",
         ADD_PAPERS_HINT,
         "Browse saved papers to add",
     ),
