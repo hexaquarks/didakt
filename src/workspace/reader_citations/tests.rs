@@ -244,6 +244,11 @@ fn settings_are_initial_only_and_disabled_indexes_never_launch() {
         workspace.citations.current().state,
         State::Unsupported(_)
     ));
+    let disabled = render_panel(&workspace.citations, 40, 10);
+    assert!(
+        disabled.contains("OpenAlex is disabled in Settings."),
+        "{disabled}"
+    );
     assert!(!workspace.citations.only());
 
     press(&mut workspace, KeyCode::Char(' '));
@@ -266,6 +271,135 @@ fn render_panel(panel: &Panel, width: u16, height: u16) -> String {
         .draw(|frame| panel.draw(frame, frame.area(), true))
         .unwrap();
     terminal.backend().to_string()
+}
+
+#[test]
+fn unsupported_paper_is_distinct_from_an_empty_result() {
+    let (_profile, mut workspace) = fixture();
+    workspace.reader.as_mut().unwrap().paper.id = PaperId::Record {
+        record_id: "unknown".into(),
+    };
+    workspace.request_citations();
+    let frame = render_panel(&workspace.citations, 48, 10);
+    assert!(
+        frame.contains("Citations unavailable for this paper."),
+        "{frame}"
+    );
+}
+
+#[test]
+fn series_heading_and_gaps_are_not_targets_and_cite_keeps_the_original_title() {
+    use ratatui::layout::Position;
+
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::Char(' '));
+    let first = "Wetland atlas v2.40 — Peat depth";
+    let second = "Wetland atlas v2.49 — Spring runoff";
+    let rows = &mut workspace.citations.references.rows;
+    for (row, title) in rows.iter_mut().zip([first, second]) {
+        row.paper.title = title.into();
+        row.paper.published_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+    }
+
+    for (width, height) in [(80, 20), (32, 13)] {
+        let frame = render_panel(&workspace.citations, width, height);
+        assert_eq!(frame.matches("Wetland atlas").count(), 1, "{frame}");
+        assert_eq!(frame.matches("Arun Singh, 1970").count(), 1, "{frame}");
+        assert!(frame.contains("Peat depth"), "{frame}");
+        assert!(frame.contains("v2.40   External"), "{frame}");
+        assert!(frame.contains("Spring runoff"), "{frame}");
+        assert!(frame.contains("v2.49   Readable"), "{frame}");
+    }
+
+    workspace.click_reader_citation(Position::new(2, 4));
+    workspace.click_reader_citation(Position::new(2, 9));
+    assert_eq!(workspace.citations.selected().unwrap().title, second);
+    workspace.click_reader_citation(Position::new(2, 7));
+    assert_eq!(workspace.citations.selected().unwrap().title, first);
+
+    press(&mut workspace, KeyCode::Char(cite::KEY));
+    let dialog = render(&workspace, 120, 28);
+    assert!(
+        workspace.cite.is_some() && dialog.contains("Wetland atlas v2.40"),
+        "{dialog}"
+    );
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Char(' '));
+    let filtered = render_panel(&workspace.citations, 80, 20);
+    assert!(filtered.contains(second), "{filtered}");
+    assert!(!filtered.contains("Peat depth"), "{filtered}");
+}
+
+#[test]
+fn series_heading_follows_scrolled_papers_and_leaves_load_more_reachable() {
+    let mut panel = Panel {
+        incoming: true,
+        readable_only: Some(false),
+        ..Panel::default()
+    };
+    let mut batch = page();
+    batch.rows.clear();
+    for n in 40..44 {
+        let title = format!("Wetland atlas v2.{n} — Site {n}");
+        batch.rows.push(CitationRow {
+            paper: paper(&format!("W{n}"), &title, true),
+            availability: CitationAvailability::Readable,
+        });
+    }
+    panel.cited_by.append(batch, false);
+    panel.cited_by.selected = 3;
+    let scrolled = render_panel(&panel, 32, 13);
+    assert_eq!(scrolled.matches("Wetland atlas").count(), 1, "{scrolled}");
+    assert!(!scrolled.contains("Site 40"), "{scrolled}");
+    assert!(scrolled.contains("Site 43"), "{scrolled}");
+    assert!(scrolled.contains("v2.43   Readable"), "{scrolled}");
+
+    panel.cited_by.selected = 4;
+    let tail = render_panel(&panel, 32, 13);
+    assert!(tail.contains("Load more"), "{tail}");
+    assert!(tail.contains("Wetland atlas"), "{tail}");
+
+    panel.cited_by.selected = 0;
+    let short = render_panel(&panel, 60, 9);
+    assert!(short.contains("Wetland atlas v2.40 — Site 40"), "{short}");
+
+    panel.cited_by.rows[0].paper.title =
+        "Wetland atlas v2.40 — Seasonal changes in the alpine water table across five valleys during spring".into();
+    let long = render_panel(&panel, 32, 18);
+    let lines: Vec<_> = long.lines().collect();
+    assert!(lines[7].contains("Seasonal changes"), "{long}");
+    assert!(lines[8].contains('…'), "{long}");
+    assert!(lines[9].contains("v2.40   Readable"), "{long}");
+}
+
+#[test]
+fn similar_titles_need_matching_authors_year_and_distinct_series_numbers() {
+    let first = paper("W22", "Atlas v2.40 — Peat", false);
+    let mut second = paper("W33", "Atlas v2.49 — Runoff", true);
+    let separate = |other: &Paper| {
+        assert!(
+            series::shared_titles(&[&first, other], 7)
+                .iter()
+                .all(Option::is_none)
+        );
+    };
+    second.authors.push("Kim Lee".into());
+    separate(&second);
+    second.authors.clone_from(&first.authors);
+    second.published_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+    separate(&second);
+
+    second.published_at = None;
+    for title in [
+        "Atlas v2.40 — Runoff",
+        "Atlas — Runoff",
+        "Atlas v2.49",
+        "Other v2.49 — Runoff",
+    ] {
+        second.title = title.into();
+        separate(&second);
+    }
 }
 
 #[test]

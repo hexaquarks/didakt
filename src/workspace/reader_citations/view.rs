@@ -7,7 +7,10 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
-use super::{CitationAvailability, CitationRow, Panel, Provider, Results, State, readable};
+use super::{
+    CitationAvailability, CitationRow, Panel, Paper, Results, State, provider_name, readable,
+    series::{self, SeriesTitle},
+};
 use crate::{
     scrollbar::ListRows,
     theme,
@@ -113,11 +116,7 @@ impl Panel {
             };
             let mut bounds = take_line(area);
             if let Some(provider) = self.current().provider {
-                let name = match provider {
-                    Provider::Arxiv => "arXiv",
-                    Provider::OpenAlex => "OpenAlex",
-                    Provider::EuropePmc => "Europe PMC",
-                };
+                let name = provider_name(provider);
                 if usize::from(bounds.width) > name.len() + label.len() {
                     frame.render_widget(Line::styled(name, theme::muted()).right_aligned(), bounds);
                 }
@@ -184,49 +183,68 @@ impl Results {
         }
     }
 
-    fn layout(&self, area: Rect) -> (ListRows, Vec<Vec<String>>) {
-        let width = usize::from(area.width.saturating_sub(2));
-        let options =
-            textwrap::Options::new(width).wrap_algorithm(textwrap::WrapAlgorithm::FirstFit);
-        let height = usize::from(area.height);
-        let titles: Vec<_> = self
-            .filtered
-            .iter()
-            .map(|&index| {
-                let title = search_paste(&self.rows[index].paper.title);
-                wrapped_excerpt(&title, options.clone(), height.min(2))
-            })
-            .collect();
-
-        let heights = titles
-            .iter()
-            .map(|lines| (lines.len().max(1) + 1).min(height));
-        let tail = self.tail_action().map(|_| 1);
-        let geometry = ListRows::new(heights.chain(tail), area.height);
-        (geometry, titles)
-    }
-
     fn draw_rows(&self, frame: &mut Frame, area: Rect, focused: bool, hits: &mut Vec<Hit>) {
-        let (mut geometry, mut titles) = self.layout(area);
+        let papers: Vec<_> = self.filtered.iter().map(|&i| &self.rows[i].paper).collect();
+
+        // Reserve the longest status, its spacing and a scrollbar beside each version.
+        let status_width = "     Unchecked".len() + 1;
+        let series = if area.height >= 9 && area.width >= 22 {
+            series::shared_titles(&papers, usize::from(area.width) - status_width)
+        } else {
+            vec![None; papers.len()]
+        };
+
+        let gap = usize::from(area.height >= 7);
+        let tail = self.tail_action();
+        let mut titles = wrap_titles(&papers, &series, area);
+        let mut geometry = measure(&titles, &series, area.height, gap, tail.is_some());
         let mut body = geometry.body(area);
         if body.width != area.width {
-            // The scrollbar can push an exact-fit title onto a second line.
-            (geometry, titles) = self.layout(body);
+            titles = wrap_titles(&papers, &series, body);
+            geometry = measure(&titles, &series, body.height, gap, tail.is_some());
         }
 
         let mut scroll = self.scroll.borrow_mut();
-        let visible = scroll.visible(&geometry, Some(self.selected));
+        let mut visible = scroll.visible(&geometry, Some(self.selected));
+        if series
+            .get(visible.start)
+            .copied()
+            .flatten()
+            .is_some_and(|entry| !entry.starts_group)
+        {
+            // Repeat the heading when the beginning of a series scrolls out of view.
+            geometry = measure(
+                &titles,
+                &series,
+                area.height - HEADER_ROWS,
+                gap,
+                tail.is_some(),
+            );
+            visible = scroll.visible(&geometry, Some(self.selected));
+        }
         let start = visible.start;
 
         for index in visible {
             let selected = self.selected == index;
+            let group = series.get(index).copied().flatten();
+            if let Some(entry) = group
+                && (entry.starts_group || index == start)
+            {
+                draw_heading(frame, &mut body, entry, papers[index]);
+            }
             let mut bounds = body;
             if let Some(&row) = self.filtered.get(index) {
                 draw_title(frame, &mut body, &titles[index], selected, focused);
                 if body.height > 0 {
-                    draw_metadata(frame, take_line(&mut body), &self.rows[row], selected);
+                    draw_metadata(
+                        frame,
+                        take_line(&mut body),
+                        &self.rows[row],
+                        group,
+                        selected,
+                    );
                 }
-            } else if let Some(action) = self.tail_action() {
+            } else if let Some(action) = tail {
                 let line = theme::choice_line(Line::from(action), selected, focused);
                 frame.render_widget(line, take_line(&mut body));
             }
@@ -236,9 +254,69 @@ impl Results {
                 area: bounds,
                 target: Target::Row(index),
             });
+            if gap > 0 {
+                take_line(&mut body);
+            }
         }
         scroll.draw(frame, area, geometry, start, focused);
     }
+}
+
+const HEADER_ROWS: u16 = 3;
+
+fn wrap_titles(
+    papers: &[&Paper],
+    series: &[Option<SeriesTitle<'_>>],
+    area: Rect,
+) -> Vec<Vec<String>> {
+    let width = usize::from(area.width.saturating_sub(2));
+    let options = textwrap::Options::new(width).wrap_algorithm(textwrap::WrapAlgorithm::FirstFit);
+    let limit = usize::from(area.height.min(2));
+
+    papers
+        .iter()
+        .zip(series)
+        .map(|(paper, group)| {
+            let title = group.map_or(paper.title.as_str(), |entry| entry.subtitle);
+            wrapped_excerpt(&search_paste(title), options.clone(), limit)
+        })
+        .collect()
+}
+
+fn measure(
+    titles: &[Vec<String>],
+    series: &[Option<SeriesTitle<'_>>],
+    height: u16,
+    gap: usize,
+    has_tail: bool,
+) -> ListRows {
+    let heights = titles.iter().zip(series).map(|(lines, group)| {
+        let header = if group.is_some_and(|entry| entry.starts_group) {
+            HEADER_ROWS
+        } else {
+            0
+        };
+        let content = (lines.len().max(1) + 1).min(usize::from(height));
+        usize::from(header) + content + gap
+    });
+    let tail = has_tail.then_some(1 + gap);
+    ListRows::with_trailing_gap(heights.chain(tail), height, gap)
+}
+
+fn draw_heading(frame: &mut Frame, body: &mut Rect, entry: SeriesTitle<'_>, paper: &Paper) {
+    let width = usize::from(body.width);
+    let name = truncate(&search_paste(entry.name), width);
+    frame.render_widget(Line::styled(name, theme::title(true)), take_line(body));
+
+    let mut byline = search_paste(&paper.authors[0]);
+    if let Some(date) = paper.published_at {
+        byline.push_str(&format!(", {}", date.year()));
+    }
+    frame.render_widget(
+        Line::styled(truncate(&byline, width), theme::muted()),
+        take_line(body),
+    );
+    take_line(body);
 }
 
 fn draw_title(frame: &mut Frame, body: &mut Rect, lines: &[String], selected: bool, focused: bool) {
@@ -253,7 +331,13 @@ fn draw_title(frame: &mut Frame, body: &mut Rect, lines: &[String], selected: bo
     }
 }
 
-fn draw_metadata(frame: &mut Frame, area: Rect, row: &CitationRow, selected: bool) {
+fn draw_metadata(
+    frame: &mut Frame,
+    area: Rect,
+    row: &CitationRow,
+    group: Option<SeriesTitle<'_>>,
+    selected: bool,
+) {
     let status = match row.availability {
         CitationAvailability::Readable if readable(row) => "Readable",
         CitationAvailability::Unchecked => "Unchecked",
@@ -264,21 +348,31 @@ fn draw_metadata(frame: &mut Frame, area: Rect, row: &CitationRow, selected: boo
     } else {
         theme::attention(true)
     };
-    let mut line = Line::from(Span::styled(format!("  {status}"), style));
-    let author = row
-        .paper
-        .authors
-        .first()
-        .map(String::as_str)
-        .unwrap_or_default();
-    let year = row
-        .paper
-        .published_at
-        .map(|date| date.date().year().to_string())
-        .unwrap_or_default();
-    let details = format!("  {year}  {}", search_paste(author));
-    let width = usize::from(area.width).saturating_sub(line.width());
-    line.push_span(Span::styled(truncate(&details, width), theme::muted()));
+    let mut line = Line::from("  ");
+    if let Some(entry) = group {
+        line.push_span(Span::styled(
+            format!("{}   ", entry.version),
+            theme::muted(),
+        ));
+    }
+    line.push_span(Span::styled(status, style));
+
+    if group.is_none() {
+        let author = row
+            .paper
+            .authors
+            .first()
+            .map(String::as_str)
+            .unwrap_or_default();
+        let year = row
+            .paper
+            .published_at
+            .map(|date| date.year().to_string())
+            .unwrap_or_default();
+        let details = format!("  {year}  {}", search_paste(author));
+        let width = usize::from(area.width).saturating_sub(line.width());
+        line.push_span(Span::styled(truncate(&details, width), theme::muted()));
+    }
     if selected {
         line = line.bg(theme::SELECTION);
     }

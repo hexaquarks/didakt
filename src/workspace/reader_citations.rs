@@ -1,4 +1,5 @@
 mod controls;
+mod series;
 mod view;
 
 use std::{cell::RefCell, collections::HashMap, time::Duration};
@@ -47,6 +48,14 @@ enum State {
     Loaded,
     Unsupported(String),
     Failed(String),
+}
+
+fn provider_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Arxiv => "arXiv",
+        Provider::OpenAlex => "OpenAlex",
+        Provider::EuropePmc => "Europe PMC",
+    }
 }
 
 fn readable(row: &CitationRow) -> bool {
@@ -239,14 +248,16 @@ impl Workspace {
 
         let provider = match request.provider() {
             Ok(provider) => provider,
-            Err(error) => {
-                self.citations.current_mut().state = State::Unsupported(error.into_message());
+            Err(_) => {
+                self.citations.current_mut().state =
+                    State::Unsupported("Citations unavailable for this paper.".into());
                 return;
             }
         };
         if !self.editor_settings.sources.allows(provider) {
+            let name = provider_name(provider);
             self.citations.current_mut().state =
-                State::Unsupported("Citation index disabled in Settings".into());
+                State::Unsupported(format!("{name} is disabled in Settings."));
             return;
         }
 
