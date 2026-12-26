@@ -76,18 +76,57 @@ pub(super) fn local(at: OffsetDateTime) -> OffsetDateTime {
 
 fn before_url(token: &str) -> &str {
     // Bare URLs can share a whitespace-delimited token with prose, as in See(https://…).
-    if let Some((prefix, _)) = token.split_once("://") {
-        return prefix
-            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    }
+    let prefix = match token.split_once("://") {
+        Some((scheme, _)) => scheme
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')),
+        None => token,
+    };
 
-    if let Some((prefix, _)) = token.split_once("www.")
-        && !prefix.ends_with(char::is_alphanumeric)
+    if let Some((before, _)) = prefix.split_once("www.")
+        && !before.ends_with(char::is_alphanumeric)
     {
-        return prefix;
+        return before;
     }
 
-    token
+    prefix
+}
+
+fn token_words(mut token: &str) -> usize {
+    let mut count = 0;
+    while !token.is_empty() {
+        let prose = before_url(token);
+        count += prose.unicode_words().count();
+        if prose.len() == token.len() {
+            break;
+        }
+
+        // Resume after an enclosing delimiter, ignoring balanced pairs in the URL itself.
+        let (open, close) = match prose.chars().next_back() {
+            Some('(') => ('(', ')'),
+            Some('[') => ('[', ']'),
+            Some('{') => ('{', '}'),
+            Some('‘') => ('‘', '’'),
+            Some('“') => ('“', '”'),
+            Some('"') => ('"', '"'),
+            _ => break,
+        };
+        let url = &token[prose.len()..];
+        let mut depth = 1;
+        let end = url.find(|c| {
+            if c == close {
+                depth -= 1;
+            } else if c == open {
+                depth += 1;
+            }
+            depth == 0
+        });
+        let Some(end) = end else {
+            break;
+        };
+        token = &url[end + close.len_utf8()..];
+    }
+
+    count
 }
 
 fn word_count(markdown: &str) -> usize {
@@ -127,10 +166,7 @@ fn word_count(markdown: &str) -> usize {
         }
     }
 
-    visible
-        .split_whitespace()
-        .map(|part| before_url(part).unicode_words().count())
-        .sum()
+    visible.split_whitespace().map(token_words).sum()
 }
 
 impl Entry {
@@ -367,6 +403,16 @@ mod tests {
             OffsetDateTime::UNIX_EPOCH,
             text,
         )
+    }
+
+    #[test]
+    fn all_notes_preserves_prose_around_enclosed_urls() {
+        assert_eq!(word_count("See(https://example.org)today"), 2);
+        assert_eq!(word_count("See(www.example.org)today"), 2);
+        assert_eq!(word_count("See(https://example.org/a_(b)/c)today"), 2);
+        assert_eq!(word_count("See“https://example.org”today"), 2);
+        assert_eq!(word_count("(www.a.org)and(https://b.org)then"), 2);
+        assert_eq!(word_count("(https://a.org)and(https://b.org)then"), 2);
     }
 
     #[test]
