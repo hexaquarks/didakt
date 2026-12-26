@@ -1,16 +1,11 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect, text::Line};
 
-use super::{Geometry, QueueView};
+use super::{FilterControl, Geometry, QueueView};
 use crate::{
     paper::{Paper, PaperId},
     theme,
-    workspace::{
-        keybindings::{CLEAR_SAVED_FILTERS_HINT, CLEAR_SAVED_FILTERS_KEY},
-        library::search::Search,
-        text::truncate,
-        view::below_header,
-    },
+    workspace::{library::search::Search, text::truncate, view::below_header},
 };
 
 pub(super) struct Origin {
@@ -97,9 +92,12 @@ impl QueueView {
         let mut right = area.right();
 
         if !self.searching() && (active || !self.paper_ids.is_empty()) {
-            let clear = (CLEAR_SAVED_FILTERS_KEY, CLEAR_SAVED_FILTERS_HINT, "Clear");
-            for (key, binding, label) in [clear, ('/', "/", "Search")] {
-                if key == CLEAR_SAVED_FILTERS_KEY && !active {
+            let controls = [
+                (FilterControl::Clear, "Ctrl+C", "Clear"),
+                (FilterControl::Search, "/", "Search"),
+            ];
+            for (control, binding, label) in controls {
+                if matches!(control, FilterControl::Clear) && !active {
                     continue;
                 }
 
@@ -111,7 +109,7 @@ impl QueueView {
 
                 let bounds = Rect::new(right - width, area.y, width, 1);
                 frame.render_widget(line, bounds);
-                geometry.controls.push((bounds, KeyCode::Char(key)));
+                geometry.controls.push((bounds, control));
                 right = bounds.x.saturating_sub(gap);
             }
         }

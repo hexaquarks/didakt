@@ -22,7 +22,7 @@ use super::{
     Focus, Workspace,
     actions::Source,
     input::{is_list_navigation, move_list_selection},
-    keybindings::{CLEAR_SAVED_FILTERS_KEY, REMOVE_PAPER_KEY},
+    keybindings::REMOVE_PAPER_KEY,
     library::search::Search,
     navigation::ReaderOrigin,
     queue_worker::{QueueDetails, QueueJob, QueueReply},
@@ -63,16 +63,21 @@ pub(super) struct QueueView {
 
 #[derive(Default)]
 struct Geometry {
-    controls: Vec<(Rect, KeyCode)>,
+    controls: Vec<(Rect, FilterControl)>,
     hits: Vec<super::library::row::Hit>,
     pinned_count: usize,
     scroll: ListScroll,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FilterControl {
+    Search,
+    Clear,
+}
+
 pub(super) enum Action {
     Open(PaperId),
     Saved,
-    Refilter,
     Work(QueueJob),
 }
 
@@ -401,9 +406,6 @@ impl QueueView {
             self.start_search();
             return None;
         }
-        if key == KeyCode::Char(CLEAR_SAVED_FILTERS_KEY) {
-            return self.clear_filter();
-        }
         if key == KeyCode::Char('r') {
             return self.retry().or(Some(QueueJob::Refresh)).map(Action::Work);
         }
@@ -438,23 +440,17 @@ impl QueueView {
         Some(Action::Work(command))
     }
 
-    fn clear_filter(&mut self) -> Option<Action> {
-        self.search = None;
-        if self.query.is_empty() {
-            return None;
-        }
-
-        self.query.clear();
-        Some(Action::Refilter)
+    pub(super) fn has_search(&self) -> bool {
+        self.searching() || !self.query.is_empty()
     }
 
-    pub(super) fn filter_control(&self, point: Position) -> Option<KeyCode> {
+    pub(super) fn filter_control(&self, point: Position) -> Option<FilterControl> {
         self.geometry
             .borrow()
             .controls
             .iter()
             .find(|(area, _)| area.contains(point))
-            .map(|(_, key)| *key)
+            .map(|(_, control)| *control)
     }
 
     pub(super) fn cancel_drag(&mut self) {
@@ -663,10 +659,17 @@ impl Workspace {
         }
     }
 
+    pub(super) fn clear_queue_search(&mut self) {
+        self.dashboard.queue.search = None;
+        if !self.dashboard.queue.query.is_empty() {
+            self.dashboard.queue.query.clear();
+            self.dashboard.reconcile_queue();
+        }
+    }
+
     pub(super) fn open_queue_entry(&mut self, id: PaperId) {
         if self.show_reading_queue() {
-            let action = self.dashboard.queue.clear_filter();
-            self.apply_queue_action(action);
+            self.clear_queue_search();
             self.dashboard.queue.select(id);
         }
     }
@@ -702,7 +705,6 @@ impl Workspace {
                     self.start_reader(paper, super::navigation::ReaderOrigin::ReadingQueue(id));
                 }
             }
-            Some(Action::Refilter) => self.dashboard.reconcile_queue(),
             Some(Action::Saved) => {
                 self.show_saved_papers();
             }

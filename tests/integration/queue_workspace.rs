@@ -66,7 +66,7 @@ fn queue_filter_keeps_actions_on_visible_editions_and_clear_restores_order() {
 
     key(&mut workspace, KeyCode::Char('u'));
     let restored = wait(&mut workspace, "Up next  2");
-    click(&mut workspace, &restored, "c  Clear", WIDTH, HEIGHT);
+    click(&mut workspace, &restored, "Ctrl+C  Clear", WIDTH, HEIGHT);
     let cleared = wait(&mut workspace, "Up next  4");
     assert!(
         cleared
@@ -110,6 +110,36 @@ fn queue_filter_opens_the_matching_author_and_keeps_the_query_on_return() {
     assert!(returned.contains("LoVeLaCe"), "{returned}");
     assert!(returned.contains("Selected paper"), "{returned}");
     assert!(!returned.contains("Hidden paper"), "{returned}");
+}
+
+#[test]
+fn queue_filter_ctrl_c_clears_while_typing_and_after_apply() {
+    let profile = Profile::new();
+    profile.save_and_queue("2611.23001", "Optics", 1, true);
+    profile.save_and_queue("2611.23002", "Gravity", 1, true);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, "Up next  2");
+
+    let clear = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    for apply in [false, true] {
+        key(&mut workspace, KeyCode::Char('/'));
+        key(&mut workspace, KeyCode::Char('i'));
+        key(&mut workspace, KeyCode::Char('c'));
+        let filtered = wait(&mut workspace, "Up next  1");
+        assert!(filtered.contains("Optics"), "{filtered}");
+        assert!(!filtered.contains("Gravity"), "{filtered}");
+
+        if apply {
+            key(&mut workspace, KeyCode::Enter);
+            wait(&mut workspace, "Ctrl+C  Clear");
+        }
+
+        assert!(workspace.handle_key(clear).is_continue());
+        let restored = wait(&mut workspace, "Up next  2");
+        assert!(!restored.contains("Apply"), "{restored}");
+        assert!(!restored.contains("Ctrl+C  Clear"), "{restored}");
+    }
 }
 
 #[test]
@@ -159,6 +189,10 @@ fn queue_filter_cancel_and_empty_results_keep_hidden_papers_safe() {
     assert!(!empty.contains("Browse saved papers"), "{empty}");
     assert!(empty.contains("fxarunq"), "{empty}");
     key(&mut workspace, KeyCode::Char('c'));
+    wait(&mut workspace, "No matching queued papers");
+
+    let clear = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(workspace.handle_key(clear).is_continue());
     let restored = wait(&mut workspace, "Next paper");
     assert!(restored.contains("Started paper"), "{restored}");
     assert!(

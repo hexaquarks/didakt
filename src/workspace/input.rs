@@ -22,6 +22,7 @@ use super::{
         PrefixInput, REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
     paper_side,
+    queue::FilterControl,
     reader::ToolbarInput,
     research::SavedMemberships,
     settings::SettingsDialog,
@@ -242,6 +243,15 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
         if self.handle_selection_key(key) {
+            return ControlFlow::Continue(());
+        }
+        if (key.code, key.modifiers) == (KeyCode::Char('c'), KeyModifiers::CONTROL)
+            && self.queue_has_focus()
+            && self.dashboard.queue.has_search()
+            && !self.overlay_open()
+            && !self.prefix.armed
+        {
+            self.clear_queue_search();
             return ControlFlow::Continue(());
         }
         if self.is_quit_shortcut(key) {
@@ -1615,10 +1625,15 @@ impl Workspace {
             Focus::Content => {
                 let Some(reader) = &mut self.reader else {
                     if self.on_reading_queue() {
-                        if let Some(key) = self.dashboard.queue.filter_control(point) {
-                            self.handle_content_key(key);
-                        } else if self.dashboard.queue.click(point) {
-                            self.open_selected_paper_notes();
+                        match self.dashboard.queue.filter_control(point) {
+                            Some(FilterControl::Search) => {
+                                self.handle_content_key(KeyCode::Char('/'))
+                            }
+                            Some(FilterControl::Clear) => self.clear_queue_search(),
+                            None if self.dashboard.queue.click(point) => {
+                                self.open_selected_paper_notes()
+                            }
+                            None => {}
                         }
                     } else {
                         let action = self.dashboard.click(point);
