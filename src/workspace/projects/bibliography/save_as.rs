@@ -195,7 +195,7 @@ impl ExportDialog {
             if self.form.focus == Focus::Cancel {
                 return self.back();
             }
-            if !self.targets.get().path_hidden {
+            if !self.targets.get().submit.is_empty() {
                 return self.submit();
             }
             return false;

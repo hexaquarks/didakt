@@ -4861,6 +4861,7 @@ fn export_all_notes_uses_selected_entry_then_its_live_editor() {
     wait_for_text(&mut workspace, "Second edition");
 
     prefix(&mut workspace, 'e');
+    assert!(screen(&workspace).contains("Export note as Markdown"));
     export_to_suggested_name(&mut workspace, profile.0.path(), "Second edition");
     prefix(&mut workspace, 'e');
     let preview = profile.0.path().join("preview.md");

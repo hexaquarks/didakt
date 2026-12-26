@@ -501,7 +501,8 @@ impl ExportDialog {
 
         let [body, rule, footer] = view::shortcut_rows(view::dialog_content(area), 1, 5);
         let mut targets = Targets::default();
-        let compact = editing && body.height < 10;
+        // Reserve four rows for folder choices before spending space on the summary.
+        let compact = editing && body.height < 12;
         if !compact && let Some(row) = body.rows().next() {
             frame.render_widget(Line::styled(self.summary(), theme::title(true)), row);
         }
@@ -544,7 +545,8 @@ impl ExportDialog {
             targets.back = button(cancel_key, "Cancel");
             // Keep Save reachable only when its full shortcut fits beside Cancel.
             let save_width = theme::shortcuts(&[(key, action)]).width() as u16;
-            targets.path_hidden |= footer.is_empty() || footer.width < targets.back.width + 2 + save_width;
+            targets.path_hidden |=
+                footer.is_empty() || footer.width < targets.back.width + 2 + save_width;
             if !targets.path_hidden {
                 let choosing = browsing && self.form.choosing();
                 let save_key = if choosing || self.form.focus == Focus::Cancel {
@@ -569,7 +571,11 @@ impl ExportDialog {
             if !targets.path_hidden {
                 targets.submit = button(key, action);
             }
-            let back = if footer.width >= 32 { "Esc/n/Enter" } else { "Esc" };
+            let back = if footer.width >= 32 {
+                "Esc/n/Enter"
+            } else {
+                "Esc"
+            };
             targets.back = button(back, "Back");
         } else if self.empty() || matches!(self.step, Step::Saved) {
             let close = if footer.width >= 17 {

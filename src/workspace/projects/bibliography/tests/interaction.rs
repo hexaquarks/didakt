@@ -8,6 +8,7 @@ fn form() -> ExportDialog {
     let mut dialog = ExportDialog::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
     press(&mut dialog, KeyCode::Enter);
     assert_eq!(dialog.form.focus, Focus::Folder);
+    render(&dialog, 80, 24);
     dialog
 }
 
@@ -171,7 +172,7 @@ fn compact_replacement_resets_horizontal_scroll_and_shows_the_active_bindings() 
     assert!(
         render(&dialog, 42, 12)
             .lines()
-            .nth(4)
+            .nth(5)
             .unwrap()
             .contains("ok.md")
     );
@@ -183,7 +184,7 @@ fn compact_replacement_resets_horizontal_scroll_and_shows_the_active_bindings() 
     assert!(
         render(&dialog, 42, 12)
             .lines()
-            .nth(2)
+            .nth(3)
             .unwrap()
             .contains("Reports/")
     );
@@ -202,8 +203,8 @@ fn compact_replacement_resets_horizontal_scroll_and_shows_the_active_bindings() 
         assert!(!screen.contains("Enter  Save") && !screen.contains("Esc  Cancel"));
         let preview: String = screen
             .lines()
-            .skip(6)
-            .take(3)
+            .skip(7)
+            .take(2)
             .flat_map(|line| line.trim_matches(['"', '│', ' ']).chars())
             .collect();
         assert!(preview.contains(&format!("{folder}/ok.md")), "{screen}");
