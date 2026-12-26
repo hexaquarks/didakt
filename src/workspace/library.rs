@@ -735,7 +735,17 @@ impl Dashboard {
     }
 
     pub(super) fn save(&mut self, paper: Paper, position: ReadingPosition) {
-        self.submit_save(paper, Some(position), SaveKind::Position);
+        // A missing bookmark may have been recreated by another reader.
+        // Use the displayed position only when we create the record.
+        let recovering_chat = self
+            .chat_checkpoints
+            .get(&paper.id)
+            .is_some_and(|chat| chat.error.is_some());
+        if recovering_chat || self.saved.position(&paper.id).is_none() {
+            self.ensure_saved(paper, Some(position));
+        } else {
+            self.submit_save(paper, Some(position), SaveKind::Position);
+        }
     }
 
     pub(super) fn ensure_saved(&mut self, paper: Paper, initial_position: Option<ReadingPosition>) {

@@ -503,6 +503,42 @@ fn failed_chat_write_can_be_retried_without_duplicating_a_turn() {
 }
 
 #[test]
+fn explicit_save_after_removal_preserves_the_other_windows_replacement() {
+    recover_chat_with_replacement(save);
+}
+
+#[test]
+fn note_save_after_removal_preserves_the_other_windows_replacement() {
+    recover_chat_with_replacement(save_paper_note);
+}
+
+fn recover_chat_with_replacement(recover: fn(&mut Workspace)) {
+    let profile = TestProfile::new();
+    let paper = profile.paper(1);
+    let (mut workspace, original, local) = answer_after_removal(&profile, &paper);
+
+    let writer = Library::new(profile.library_dir());
+    let mut replacement = paper.clone();
+    replacement.title = "Independent metadata".into();
+    let position = ReadingPosition {
+        page: 2,
+        pdf_scroll_row: 7,
+        pdf_scroll_page_rows: 40,
+    };
+    let saved = writer.save(replacement, position).unwrap();
+
+    recover(&mut workspace);
+    let storage = profile.storage();
+    wait_for(&mut workspace, |_| {
+        storage.load(&paper.id).unwrap().len() == 2
+    });
+    drop(workspace);
+
+    assert_eq!(writer.load().unwrap().entries(), &[saved]);
+    assert_eq!(storage.load(&paper.id).unwrap(), [original, local]);
+}
+
+#[test]
 fn saving_a_note_after_removal_checkpoints_the_unsaved_answer() {
     let profile = TestProfile::new();
     let paper = profile.paper(1);
