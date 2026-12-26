@@ -362,7 +362,7 @@ fn terminal_shutdown_protects_a_failed_append_until_retry_succeeds() {
     wait_for_text(&mut workspace, "Notes on a replication.");
 
     lock.unlock().unwrap();
-    click(&mut workspace, "Append");
+    click(&mut workspace, "Retry append");
     wait_for_text(&mut workspace, "Open notebook");
     assert!(workspace.flush_notes_before_quitting());
     let saved = fs::read_to_string(path).unwrap();
