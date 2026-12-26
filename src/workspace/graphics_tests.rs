@@ -2212,6 +2212,17 @@ fn paper_information_uses_current_reader_and_restores_position_pixels_and_focus(
     }
     assert_ne!(raster_cells(&workspace), before);
     assert!(!first.contains("Endpoint"));
+    assert!(first.contains("Cite"));
+
+    press(&mut workspace, KeyCode::Char('y'));
+    assert!(render(&workspace).contains("Cite paper"));
+    assert!(workspace.accepts_paste());
+    assert!(!workspace.handle_paste("q".into()));
+    press(&mut workspace, KeyCode::Tab);
+    assert!(render(&workspace).contains("Current reader"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(first, render(&workspace));
+
     assert!(workspace.accepts_paste());
     assert!(!workspace.handle_paste("q".into()));
 

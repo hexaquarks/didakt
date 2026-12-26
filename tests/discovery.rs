@@ -1958,6 +1958,58 @@ fn compact_search_keeps_both_followed_cross_lists_selectable() {
 }
 
 #[test]
+fn cite_browse_result_and_expanded_abstract_without_a_pdf() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+    let id = workspace.selected_paper().unwrap().id.clone();
+
+    for expanded in [false, true] {
+        if expanded {
+            press(&mut workspace, KeyCode::Char('b'));
+        }
+        let before = render(&workspace, 120, 28);
+        assert!(before.contains("Cite"), "{before}");
+        press(&mut workspace, KeyCode::Char('y'));
+        let preview = render(&workspace, 60, 16);
+        assert!(preview.contains("Cite paper"), "{preview}");
+        assert!(preview.contains(&id.to_string()), "{preview}");
+
+        press(&mut workspace, KeyCode::Left);
+        press(&mut workspace, KeyCode::End);
+        let chicago = render(&workspace, 40, 12);
+        assert!(chicago.contains("Chicago"), "{chicago}");
+        press(&mut workspace, KeyCode::Esc);
+        assert_eq!(workspace.selected_paper().unwrap().id, id);
+        assert_eq!(render(&workspace, 120, 28), before);
+    }
+}
+
+#[test]
+fn cite_browse_mouse_focus_and_compact_format_switch() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+    let mut wide = Terminal::new(TestBackend::new(135, 32)).unwrap();
+    let mut compact = Terminal::new(TestBackend::new(40, 13)).unwrap();
+
+    for expanded in [false, true] {
+        if expanded {
+            press(&mut workspace, KeyCode::Char('b'));
+        }
+        wide.draw(|frame| workspace.draw(frame)).unwrap();
+        prefix(&mut workspace, 'r');
+        press(&mut workspace, KeyCode::Char('y'));
+        assert!(!render(&workspace, 135, 32).contains("Cite paper"));
+        assert!(mouse_at(&mut workspace, &mut wide, "Cite", LEFT_CLICK));
+        assert!(render(&workspace, 40, 13).contains("Cite paper"));
+        assert!(mouse_at(&mut workspace, &mut compact, "Format", LEFT_CLICK));
+        assert!(render(&workspace, 40, 13).contains("@misc"));
+        press(&mut workspace, KeyCode::Esc);
+    }
+}
+
+#[test]
 fn abstract_and_reader_shortcuts_fit_at_55_by_13() {
     assert_short_paper_hints(55, 13);
 }

@@ -2309,6 +2309,7 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
     let escape = StatusCommand::Key(KeyCode::Esc);
     if discovery.abstract_scroll.get().is_some() {
         footer.shortcut(escape, "Esc", "Papers");
+        footer.cite_shortcut();
         if workspace.queue_shortcut_target().is_some() {
             footer.queue_shortcut();
         }
@@ -2380,6 +2381,9 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
         footer.shortcut(escape, "Esc", "Back");
     }
 
+    if paper_selected {
+        footer.cite_shortcut();
+    }
     if paper_selected && let Some(column) = preview_column {
         footer.preview_findings(column);
     }

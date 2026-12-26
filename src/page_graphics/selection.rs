@@ -88,6 +88,7 @@ pub(super) struct Selection {
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     chat_copied_until: Option<Instant>,
+    citation_result: Option<bool>,
     copy: Option<CopyJob>,
     queued_copies: VecDeque<ClipboardWrite>,
     visible_pages: VecDeque<(usize, Region)>,
@@ -99,6 +100,7 @@ pub(super) struct Selection {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CopySource {
+    Citation,
     Chat,
     Pdf,
 }
@@ -415,9 +417,9 @@ impl Selection {
         }
 
         // Repeated PDF shortcuts replace the pending reader write. Keep
-        // every completed chat selection in order, even with a slow helper.
+        // every chat selection and citation in order, even with a slow helper.
         self.queued_copies
-            .retain(|write| write.source == CopySource::Chat);
+            .retain(|write| write.source != CopySource::Pdf);
         self.message = Some(COPYING);
         self.queue_copy(CopySource::Pdf, text);
     }
@@ -435,6 +437,7 @@ impl Selection {
 
         let confirmation = copied.then(|| Instant::now() + COPY_FEEDBACK_DURATION);
         match source {
+            CopySource::Citation => self.citation_result = Some(copied),
             CopySource::Chat => self.chat_copied_until = confirmation,
             CopySource::Pdf if self.message == Some(COPYING) => {
                 self.message = (!copied).then_some("Copy failed");
@@ -822,6 +825,14 @@ impl PageGraphics {
             queued_copies: std::mem::take(&mut self.selection.queued_copies),
             ..Selection::default()
         };
+    }
+
+    pub(crate) fn copy_citation(&mut self, text: String) {
+        self.selection.queue_copy(CopySource::Citation, text);
+    }
+
+    pub(crate) fn take_citation_result(&mut self) -> Option<bool> {
+        self.selection.citation_result.take()
     }
 
     pub(crate) fn copy_chat_text(&mut self, text: String) {
@@ -1271,6 +1282,7 @@ mod tests {
         assert_eq!(reader.selection.queued_copies.len(), 1);
 
         reader.copy_chat_text("first".into());
+        reader.copy_citation("citation".into());
         reader.copy_chat_text("second".into());
         reader.selection.pages.insert(2, page("β"));
         reader.extend_selection(KeyCode::Right, position);
@@ -1282,7 +1294,7 @@ mod tests {
             .iter()
             .map(|write| write.text.as_str())
             .collect();
-        assert_eq!(pending, ["first", "second", "α\nβ"]);
+        assert_eq!(pending, ["first", "citation", "second", "α\nβ"]);
 
         release.send(()).unwrap();
         assert!(reader.selection.copy.take().unwrap().worker.join().unwrap());
@@ -1981,8 +1993,10 @@ mod tests {
             reader.extend_selection(KeyCode::Right, ReadingPosition::default());
             reader.copy_selection();
             reader.copy_chat_text("chat".into());
+            reader.copy_citation("citation".into());
             wait_for_clipboard(&mut reader);
 
+            assert_eq!(reader.take_citation_result(), Some(false));
             assert_eq!(reader.show_copy_confirmation(), pdf_success);
             assert_eq!(reader.show_chat_copy_confirmation(), !pdf_success);
             assert_eq!(
@@ -2001,8 +2015,10 @@ mod tests {
         for selection in ["one", "two", "three"] {
             chat.copy_chat_text(selection.to_owned());
         }
+        chat.copy_citation("cite".into());
+        chat.copy_chat_text("last".into());
         chat.shutdown(&mut std::io::sink()).unwrap();
-        assert_eq!(fs::read_to_string(paste).unwrap(), "αonetwothree");
+        assert_eq!(fs::read_to_string(paste).unwrap(), "αonetwothreecitelast");
     }
 
     #[cfg(unix)]

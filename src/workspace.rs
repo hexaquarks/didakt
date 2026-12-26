@@ -1,6 +1,7 @@
 mod actions;
 mod activity;
 mod all_notes;
+mod cite;
 mod confirmation;
 mod discovery;
 pub mod inbox;
@@ -77,6 +78,8 @@ pub struct Workspace {
     pane_drag: Option<PaneDrag>,
     zoom: Option<Focus>,
     prefix: Prefix,
+    cite: Option<cite::Dialog>,
+    cite_write_pending: bool,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
     settings: Option<SettingsDialog>,
@@ -133,6 +136,8 @@ impl Default for Workspace {
             pane_drag: None,
             zoom: None,
             prefix: Prefix::default(),
+            cite: None,
+            cite_write_pending: false,
             paper_information: None,
             provider_picker: None,
             settings: None,
@@ -539,6 +544,7 @@ impl Workspace {
         let preview_changed = preview.poll(now);
         let thumbnails_changed = self.dashboard.thumbnails.get_mut().poll();
         let graphics_changed = self.graphics.get_mut().poll();
+        let cite_changed = self.poll_cite_write();
         let mut selection_moved = false;
         if let Some(reader) = &mut self.reader
             && let Some(position) = self.graphics.get_mut().selection_scroll(reader.position)
@@ -584,6 +590,7 @@ impl Workspace {
             || dashboard_changed
             || preview_changed
             || thumbnails_changed
+            || cite_changed
             || citation_changed
             || search_changed
             || reader_changed
