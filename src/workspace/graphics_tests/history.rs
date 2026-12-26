@@ -1149,6 +1149,7 @@ fn compact_annotation_jumps_uncover_the_passage_for_enter_and_click() {
 
     for click in [false, true] {
         let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+        present(&mut workspace);
         workspace.wide_tree_visible = false;
         workspace.pane_sizes.pages_visible = false;
         present_at(&mut workspace, WIDTH, HEIGHT);
@@ -1156,10 +1157,10 @@ fn compact_annotation_jumps_uncover_the_passage_for_enter_and_click() {
         press(&mut workspace, KeyCode::Char('A'));
         present_at(&mut workspace, WIDTH, HEIGHT);
 
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let frame = terminal.backend().to_string();
         if click {
-            let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
-            terminal.draw(|frame| workspace.draw(frame)).unwrap();
-            let frame = terminal.backend().to_string();
             let header = frame
                 .lines()
                 .position(|row| row.contains("EXCERPT"))
@@ -1176,7 +1177,7 @@ fn compact_annotation_jumps_uncover_the_passage_for_enter_and_click() {
         }
 
         present_at(&mut workspace, WIDTH, HEIGHT);
-        assert_eq!(focused_mark(&workspace), Some(0));
+        assert_eq!(focused_mark(&workspace), Some(0), "click={click}\n{frame}");
         assert!(workspace.graphics.borrow().focused_mark_visible_for_test());
 
         press(&mut workspace, KeyCode::Char('b'));
@@ -1187,7 +1188,7 @@ fn compact_annotation_jumps_uncover_the_passage_for_enter_and_click() {
         press(&mut workspace, KeyCode::Char('f'));
         present_at(&mut workspace, WIDTH, HEIGHT);
         assert_eq!(workspace.reader.as_ref().unwrap().position.page, 2);
-        assert_eq!(focused_mark(&workspace), Some(0));
+        assert_eq!(focused_mark(&workspace), Some(0), "click={click}\n{frame}");
         assert!(workspace.graphics.borrow().focused_mark_visible_for_test());
     }
 }
