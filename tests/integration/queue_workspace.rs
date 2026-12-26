@@ -98,7 +98,7 @@ fn queue_filter_opens_the_matching_author_and_keeps_the_query_on_return() {
     enter_queue(&mut workspace);
     wait(&mut workspace, "Up next  2");
     key(&mut workspace, KeyCode::Char('/'));
-    assert!(workspace.handle_paste("LoVeLaCe".into()));
+    assert!(workspace.handle_paste("paper LoVeLaCe Ada".into()));
     key(&mut workspace, KeyCode::Enter);
     let filtered = wait(&mut workspace, "Up next  1");
     assert!(!filtered.contains("Hidden paper"), "{filtered}");

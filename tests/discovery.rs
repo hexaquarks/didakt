@@ -3098,6 +3098,26 @@ fn subjects_background_fills_the_list_through_its_last_visible_row() {
 }
 
 #[test]
+fn filtered_subjects_rewrap_after_resize_and_query_changes() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    press(&mut workspace, KeyCode::Left);
+
+    for (width, query) in [(136, "a"), (64, "a"), (64, "bio"), (136, "bio")] {
+        draft_subject_filter(&mut workspace, query);
+        let first = render(&workspace, width, 24);
+        assert!(first.contains("Agriculture"), "{first}");
+        assert_eq!(render(&workspace, width, 24), first);
+
+        let mut fresh = Workspace::default();
+        open_shortcut(&mut fresh);
+        press(&mut fresh, KeyCode::Left);
+        draft_subject_filter(&mut fresh, query);
+        assert_eq!(first, render(&fresh, width, 24));
+    }
+}
+
+#[test]
 fn subject_labels_keep_their_wrap_when_the_scrollbar_appears() {
     for (width, height, label_edge) in [(132, 52, 49), (46, 45, 42)] {
         let mut workspace = Workspace::default();

@@ -298,6 +298,20 @@ fn visible_filter(discovery: &Discovery) -> &str {
     }
 }
 
+pub(super) struct SubjectHeights {
+    area: Rect,
+    list: CategoryList,
+    labels: Vec<SubjectLabel>,
+    heights: Vec<usize>,
+}
+
+#[derive(PartialEq)]
+struct SubjectLabel {
+    row: SubjectRow,
+    code: Cow<'static, str>,
+    name: &'static str,
+}
+
 fn draw_tree(
     frame: &mut Frame,
     area: Rect,
@@ -396,35 +410,85 @@ fn draw_tree(
         tree.cursor.or(discovery.subject.map(SubjectRow::catalog))
     };
     let cursor = anchor.and_then(|index| visible.iter().position(|&node| node == index));
-    let siblings = sibling_columns(tree, &visible, filter);
+    let labels: Vec<_> = visible
+        .iter()
+        .map(|&row| {
+            let (code, name) = subject_label(tree, row, filter);
+            SubjectLabel { row, code, name }
+        })
+        .collect();
+    let siblings = sibling_columns(tree, &labels);
     let normalized = filter.to_lowercase();
     let words = normalized.split_whitespace().collect::<Vec<_>>();
     let guides = SubjectGuides::new(tree, &visible, words);
 
-    let items = |area: Rect| {
-        visible
-            .iter()
-            .enumerate()
-            .map(|(position, &row)| {
-                let index = row.index;
-                let selected = active && tree.cursor == Some(row);
-                let disclosure = guides.disclosure(tree, index);
-                let columns = siblings.get(&column_group(tree, index));
-                let lines = tree_item(discovery, row, disclosure, area, selected, columns, &guides);
-                Choice::new(position, lines, 0)
-            })
-            .collect()
+    let items = |content: Rect, range: Range<usize>| {
+        let labels = &labels;
+        let guides = &guides;
+        let siblings = &siblings;
+        range.map(move |position| {
+            let label = &labels[position];
+            let index = label.row.index;
+            let selected = active && tree.cursor == Some(label.row);
+            let disclosure = guides.disclosure(tree, index);
+            let columns = siblings.get(&column_group(tree, index));
+            let lines = tree_item(
+                discovery, label, disclosure, content, selected, columns, guides,
+            );
+            Choice::new(position, lines, 0)
+        })
     };
 
-    draw_choices(
-        frame,
-        body,
-        items,
-        cursor,
-        Pane::Categories,
-        &mut hits.categories,
-        active,
-    );
+    // Provider aliases can change wrapping even when the catalog indices agree.
+    // Reuse geometry only. Repaint stars, guides and focus from current state.
+    if labels.len() > usize::from(body.height)
+        && body.width > SUBJECT_SCROLLBAR_COLUMNS
+        && !body.is_empty()
+    {
+        let mut content = body;
+        content.width -= SUBJECT_SCROLLBAR_COLUMNS;
+
+        let cached = hits.subject_heights.take().filter(|cached| {
+            cached.area == content && cached.list == tree.list && cached.labels == labels
+        });
+        let heights = cached.map(|cached| cached.heights).unwrap_or_else(|| {
+            items(content, 0..labels.len())
+                .map(|choice| choice.height())
+                .collect()
+        });
+        let rows = ListRows::new(heights.iter().copied(), body.height).with_clipped_records();
+        render_choices(
+            frame,
+            body,
+            ChoiceLayout {
+                body: content,
+                rows,
+                count: labels.len(),
+                visible_items: |range| items(content, range),
+            },
+            cursor,
+            Pane::Categories,
+            &mut hits.categories,
+            active,
+        );
+        hits.subject_heights = Some(SubjectHeights {
+            area: content,
+            list: tree.list,
+            labels,
+            heights,
+        });
+    } else {
+        hits.subject_heights = None;
+        draw_choices(
+            frame,
+            body,
+            |area| items(area, 0..labels.len()).collect(),
+            cursor,
+            Pane::Categories,
+            &mut hits.categories,
+            active,
+        );
+    }
 
     // Mouse and scroll targets are positions in the rendered list. Several
     // Favorites can share a catalog index.
@@ -606,15 +670,13 @@ fn subject_label(
 // when their saved routes come from different branches or providers.
 fn sibling_columns(
     tree: &SubjectTree,
-    visible: &[SubjectRow],
-    filter: &str,
+    labels: &[SubjectLabel],
 ) -> HashMap<Option<usize>, SubjectColumns> {
     let mut groups = HashMap::<_, SubjectColumns>::new();
     let mut longest_field_word = 0;
 
-    for &row in visible {
+    for SubjectLabel { row, code, name } in labels {
         let index = row.index;
-        let (code, name) = subject_label(tree, row, filter);
         if code.is_empty() {
             if tree.list == CategoryList::Favorites {
                 let width = SubjectColumns::longest_word_width(name);
@@ -623,7 +685,7 @@ fn sibling_columns(
             continue;
         }
 
-        let columns = SubjectColumns::measure(Span::raw(code).width(), name);
+        let columns = SubjectColumns::measure(Span::raw(code.as_ref()).width(), name);
         groups
             .entry(column_group(tree, index))
             .and_modify(|group| group.include(columns))
@@ -734,7 +796,7 @@ fn is_current_subject(discovery: &Discovery, row: SubjectRow) -> bool {
 
 fn tree_item(
     discovery: &Discovery,
-    row: SubjectRow,
+    label: &SubjectLabel,
     disclosure: Option<&'static str>,
     area: Rect,
     active: bool,
@@ -742,6 +804,7 @@ fn tree_item(
     guides: &SubjectGuides<'_>,
 ) -> Vec<Line<'static>> {
     let tree = &discovery.tree;
+    let row = label.row;
     let index = row.index;
     let node = tree.node(index);
     let current = is_current_subject(discovery, row);
@@ -786,7 +849,8 @@ fn tree_item(
     prefix.spans.push(subject_star(favorite));
     prefix.push_span(" ");
 
-    let (code, name) = subject_label(tree, row, filter);
+    let code = label.code.clone();
+    let name = label.name;
     let has_code = !code.is_empty();
     let mut max_rows = usize::from(area.height).min(MAX_TREE_ITEM_ROWS);
     let mut lines = Vec::new();

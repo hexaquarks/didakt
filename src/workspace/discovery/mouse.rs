@@ -36,6 +36,7 @@ pub(super) struct HitAreas {
     pub(super) subject_split: Option<SubjectSplit>,
     subject_drag: Option<(SubjectSplit, u16)>,
     pub(super) categories: Panel,
+    pub(super) subject_heights: Option<super::view::SubjectHeights>,
     pub(super) subject_rows: Vec<SubjectRow>,
     pub(super) category_tabs: [(Rect, CategoryList); 2],
     pub(super) preview_bounds: Rect,

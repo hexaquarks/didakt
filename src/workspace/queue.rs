@@ -81,13 +81,13 @@ pub(super) enum Action {
     Work(QueueJob),
 }
 
-fn repeated_reading_titles(saved: &SavedPapers, reading: &[PaperId]) -> HashSet<String> {
+fn repeated_reading_titles(saved: &SavedPapers, reading: &[&PaperId]) -> HashSet<String> {
     let mut repeated = HashSet::new();
     if reading.len() < 2 {
         return repeated;
     }
 
-    let ids: HashSet<_> = reading.iter().collect();
+    let ids: HashSet<_> = reading.iter().copied().collect();
     let mut seen = HashSet::new();
     for entry in saved.entries() {
         let paper = &entry.paper;
@@ -146,11 +146,16 @@ impl QueueView {
 
         let query = self.query.to_lowercase();
         let terms: Vec<_> = query.split_whitespace().collect();
-        let papers: HashMap<_, _> = saved
-            .entries()
-            .iter()
-            .map(|entry| (&entry.paper.id, &entry.paper))
-            .collect();
+        let mut papers = HashMap::new();
+        if !self.queue.reading().is_empty() || !self.queue.up_next().is_empty() {
+            papers.extend(
+                saved
+                    .entries()
+                    .iter()
+                    .map(|entry| (&entry.paper.id, &entry.paper)),
+            );
+        }
+
         let visible = |id: &&PaperId| {
             papers
                 .get(*id)
@@ -163,7 +168,6 @@ impl QueueView {
             .iter()
             .map(|paper| &paper.id)
             .filter(visible)
-            .cloned()
             .collect();
         self.reading_count = ids.len();
         self.repeated_titles = repeated_reading_titles(saved, &ids);
@@ -173,12 +177,11 @@ impl QueueView {
                 .up_next()
                 .iter()
                 .map(|paper| &paper.id)
-                .filter(visible)
-                .cloned(),
+                .filter(visible),
         );
 
-        if self.paper_ids != ids {
-            self.paper_ids = ids;
+        if !self.paper_ids.iter().eq(ids.iter().copied()) {
+            self.paper_ids = ids.into_iter().cloned().collect();
             let geometry = self.geometry.get_mut();
             geometry.clear();
             geometry.scroll.reveal_selection();

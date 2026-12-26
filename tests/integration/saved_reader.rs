@@ -641,7 +641,10 @@ fn saved_search_previews_and_cancels_without_losing_the_selected_edition() {
         for _ in "Fixture Author ".chars() {
             press(&mut workspace, KeyCode::Backspace);
         }
-        assert!(workspace.handle_paste("2501.01234v3".into()));
+        assert!(workspace.handle_paste("2501.01234v".into()));
+        assert_selected(&workspace, screen, "2501.01234v2");
+
+        press(&mut workspace, KeyCode::Char('3'));
         let preview = render_at(&workspace, width, height);
         assert!(preview.contains("1 of 3"), "{preview}");
         assert_selected(&workspace, screen, "Comet");

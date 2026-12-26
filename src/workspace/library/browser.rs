@@ -324,20 +324,26 @@ impl Browser {
     fn reindex(&mut self, saved: &SavedPapers, cursor: &Cursor) {
         let query = self.filters.query.to_lowercase();
         let terms = query::parse(&query);
-        let mut ids = Vec::new();
         self.indices.clear();
 
         for row in &self.rows {
             let paper = &saved.entries()[row.index].paper;
             if self.filters.matches_subject(paper) && row.matches(&terms) {
                 self.indices.push(row.index);
-                ids.push(paper.id.clone());
             }
         }
 
-        let (selected, viewport) = cursor.resolve(&ids);
+        // Successive edits often match the same editions in the same order.
+        let ids = self
+            .indices
+            .iter()
+            .map(|&index| &saved.entries()[index].paper.id);
+        if !ids.clone().eq(self.ids.iter()) {
+            self.ids = ids.cloned().collect();
+        }
+
+        let (selected, viewport) = cursor.resolve(&self.ids);
         self.selected = selected;
-        self.ids = ids.into();
         *self.scroll.get_mut() = ListScroll::at(viewport);
         self.clear_hits();
     }
@@ -470,21 +476,12 @@ impl Browser {
 
 impl Cursor {
     fn resolve(&self, ids: &[PaperId]) -> (usize, ListPosition) {
-        let positions: HashMap<_, _> = ids.iter().zip(0..).collect();
-        let position_of = |old| positions.get(self.ids.get(old)?).copied();
-
-        // Prefer neighbors from the old result set when an edition disappeared.
-        // A newly saved revision may occupy the old index without being that row.
+        let position_of = |old| {
+            let target = self.ids.get(old)?;
+            ids.iter().position(|id| id == target)
+        };
         let selected = position_of(self.selected)
-            .or_else(|| {
-                let distance = self
-                    .selected
-                    .max(self.ids.len().saturating_sub(self.selected));
-                (1..=distance).find_map(|offset| {
-                    position_of(self.selected + offset)
-                        .or_else(|| self.selected.checked_sub(offset).and_then(position_of))
-                })
-            })
+            .or_else(|| self.nearest_survivor(ids))
             .unwrap_or_else(|| self.selected.min(ids.len().saturating_sub(1)));
 
         let mut viewport = self.viewport;
@@ -492,6 +489,25 @@ impl Cursor {
         viewport.record =
             position_of(viewport.record).unwrap_or_else(|| selected.saturating_sub(old_offset));
         (selected, viewport)
+    }
+
+    fn nearest_survivor(&self, ids: &[PaperId]) -> Option<usize> {
+        if self.ids.is_empty() || ids.is_empty() {
+            return None;
+        }
+
+        // Index only when the selection disappeared and we may need many lookups.
+        // Prefer the next old neighbor over a newly saved edition at the same index.
+        let positions: HashMap<_, _> = ids.iter().zip(0..).collect();
+        let position_of = |old| positions.get(self.ids.get(old)?).copied();
+        let distance = self
+            .selected
+            .max(self.ids.len().saturating_sub(self.selected));
+
+        (1..=distance).find_map(|offset| {
+            position_of(self.selected + offset)
+                .or_else(|| self.selected.checked_sub(offset).and_then(position_of))
+        })
     }
 }
 
