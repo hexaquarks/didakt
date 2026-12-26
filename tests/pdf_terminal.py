@@ -1408,9 +1408,9 @@ def test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles(bina
             return wire.read_bytes()[start_offset:]
 
         def incoming_uploads():
-            data = scroll_wire()
-            data = data.replace(b"\x1bPtmux;\x1b\x1b_G", b"\x1b_G")
-            data = data.replace(b"\x1b\x1b\\\x1b\\", b"\x1b\\")
+            # tmux doubles every escape inside a passthrough, including
+            # the boundaries between Kitty chunks sent in one envelope.
+            data = scroll_wire().replace(b"\x1b\x1b", b"\x1b")
             return reader_uploads(data)
 
         terminal.send(b"j" * scroll_steps)
