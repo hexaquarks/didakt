@@ -458,3 +458,88 @@ fn pasted_markdown_path_wins_over_a_partial_directory_match_even_after_clear() {
     press(&mut retry, KeyCode::Enter);
     assert!(matches!(retry.step, Step::Replace(_)));
 }
+
+#[test]
+fn typing_an_absolute_path_replaces_home_and_stops_at_root() {
+    let mut dialog = form();
+    press(&mut dialog, KeyCode::Char('/'));
+    assert_eq!(value(&dialog.form.folder), "/");
+
+    press(&mut dialog, KeyCode::Left);
+    assert_eq!(value(&dialog.form.folder), "/");
+    assert_eq!(dialog.form.folder.cursor(), (0, 1));
+}
+
+#[test]
+fn completion_preserves_folder_case_and_ignores_repeated_tab() {
+    let root = tempfile::tempdir().unwrap();
+    let reports = root.path().join("Reports");
+    fs::create_dir(&reports).unwrap();
+
+    let mut dialog = form();
+    let prefix = format!("{}/rep", root.path().display());
+    replace_text(&mut dialog, &prefix);
+    let screen = render(&dialog, 110, 28);
+    assert!(screen.contains("Complete"), "{screen}");
+
+    dialog.key(KeyEvent::new_with_kind(
+        KeyCode::Tab,
+        KeyModifiers::NONE,
+        KeyEventKind::Repeat,
+    ));
+    assert_eq!(value(&dialog.form.folder), prefix);
+
+    press(&mut dialog, KeyCode::Tab);
+    assert_eq!(dialog.form.destination().unwrap(), reports.join("test.bib"));
+}
+
+#[test]
+fn clicking_filename_and_returning_with_up_keeps_the_chosen_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let mut dialog = form();
+    replace_text(&mut dialog, &format!("{}/", root.path().display()));
+
+    for (width, height) in [(110, 28), (42, 12)] {
+        render(&dialog, width, height);
+        let filename = dialog.targets.get().filename;
+        click(&mut dialog, filename);
+        assert_eq!(dialog.form.focus, Focus::Filename);
+
+        replace_text(&mut dialog, "reading.bib");
+        press(&mut dialog, KeyCode::Up);
+        assert_eq!(dialog.form.focus, Focus::Folder);
+        assert_eq!(
+            dialog.form.destination().unwrap(),
+            root.path().join("reading.bib")
+        );
+    }
+}
+
+#[test]
+fn scrolling_suggestions_clears_the_previous_keyboard_choice() {
+    let root = tempfile::tempdir().unwrap();
+    for index in 0..8 {
+        fs::create_dir(root.path().join(format!("Folder{index}"))).unwrap();
+    }
+
+    let mut dialog = form();
+    replace_text(&mut dialog, &format!("{}/", root.path().display()));
+    press(&mut dialog, KeyCode::Right);
+    assert!(dialog.form.choosing());
+    render(&dialog, 110, 28);
+
+    let menu = dialog.targets.get().menu;
+    dialog.mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: menu.x,
+        row: menu.y,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert!(!dialog.form.choosing());
+    let screen = render(&dialog, 110, 28);
+    assert!(!screen.contains("Folder0/"), "{screen}");
+    assert_eq!(
+        dialog.form.destination().unwrap(),
+        root.path().join("test.bib")
+    );
+}
