@@ -94,6 +94,9 @@ fn press(workspace: &mut Workspace, code: KeyCode) {
 fn prefix(workspace: &mut Workspace, command: char) {
     let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     press(workspace, KeyCode::Char(command));
+    if command == 'g' {
+        render(workspace, 120, 28);
+    }
 }
 
 fn seed(workspace: &mut Workspace) {

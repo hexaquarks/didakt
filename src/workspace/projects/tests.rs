@@ -24,6 +24,8 @@ fn project_creation_cancels_without_a_command_and_keeps_draft_after_failure() {
 
     ui.key(key(KeyCode::Char('n')), &saved);
     ui.paste("Agent evaluations");
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    draw_dialog(&ui, &saved, &mut terminal);
     assert!(matches!(
         ui.key(key(KeyCode::Enter), &saved),
         Some(ProjectAction::Submit(write))
@@ -100,6 +102,8 @@ fn from_unsaved_source_new_project_remains_staged_until_submit() {
     let mut ui = ProjectUi::default();
     ui.replace(Projects::default());
     ui.show_destinations(paper.clone(), false, ReadingPosition::default());
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    draw_dialog(&ui, &saved, &mut terminal);
 
     assert!(ui.key(key(KeyCode::Enter), &saved).is_none());
     assert!(ui.paste("Derivation"));
@@ -279,6 +283,8 @@ fn name_editing_keeps_option_characters_and_ignores_a_line_break_command() {
     let saved = SavedPapers::default();
     ui.key(key(KeyCode::Char('n')), &saved);
     ui.paste("Study ");
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    draw_dialog(&ui, &saved, &mut terminal);
     ui.key(
         KeyEvent::new(KeyCode::Char('m'), KeyModifiers::CONTROL),
         &saved,

@@ -4306,6 +4306,9 @@ fn toggle_notes(workspace: &mut Workspace) {
 fn prefix(workspace: &mut Workspace, action: char) {
     press_control(workspace, 'x');
     press(workspace, KeyCode::Char(action));
+    if action == 'g' {
+        screen(workspace);
+    }
 }
 
 fn control(character: char) -> KeyEvent {

@@ -635,7 +635,7 @@ impl Picker {
             frame.render_widget(instructions, footer);
         }
 
-        if self.is_checklist() && area.width < 40 {
+        if self.is_checklist() && area.width < width {
             // Use the dialog inset for checkboxes before clipping long subject names.
             body.x = area.x + 1;
             body.width = area.width.saturating_sub(2);
@@ -1056,6 +1056,7 @@ mod tests {
             press(&mut picker, KeyCode::Backspace);
         }
         assert_eq!(picker.search.lines()[0], "high");
+        draw(&picker, 58, 18);
         assert!(matches!(
             press(&mut picker, KeyCode::Enter),
             Result::Apply(Some(keys)) if keys == BTreeSet::from(["hep-ex".into()])

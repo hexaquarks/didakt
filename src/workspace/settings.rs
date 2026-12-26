@@ -161,7 +161,7 @@ struct SettingsLayout {
     divider: Rect,
     content: Rect,
     options: [Rect; 3],
-    error: Rect,
+    hints: Rect,
     cancel: Rect,
     apply: Rect,
 }
@@ -232,7 +232,7 @@ impl SettingsLayout {
         let [hints, footer] =
             Layout::vertical([Constraint::Length(u16::from(separate)), Constraint::Min(0)])
                 .areas(actions);
-        let [mut error, cancel, apply] = Layout::horizontal([
+        let [mut shortcuts, cancel, apply] = Layout::horizontal([
             Constraint::Min(0),
             Constraint::Length(CANCEL_LABEL.len() as u16 + 4),
             Constraint::Length(APPLY_LABEL.len() as u16 + 4),
@@ -241,7 +241,7 @@ impl SettingsLayout {
         .areas(footer);
 
         if separate {
-            error = hints;
+            shortcuts = hints;
         }
 
         Self {
@@ -250,7 +250,7 @@ impl SettingsLayout {
             divider,
             content,
             options,
-            error,
+            hints: shortcuts,
             cancel,
             apply,
         }
@@ -538,11 +538,14 @@ impl SettingsDialog {
 
     pub(super) fn draw(&self, frame: &mut Frame, quota: Option<OpenAlexQuota>) {
         let layout = SettingsLayout::new(frame.area());
-        let title_error = self
-            .error
-            .filter(|message| message.len() > usize::from(layout.error.width));
-        theme::draw_dialog(frame, layout.dialog, title_error.unwrap_or("Settings"));
-
+        let title = match self.error {
+            Some(message) if layout.dialog.width as usize >= message.len() + 15 => {
+                format!("Settings — {message}")
+            }
+            Some(message) => message.to_owned(),
+            None => "Settings".to_owned(),
+        };
+        theme::draw_dialog(frame, layout.dialog, &title);
         if !layout.usable() {
             frame.render_widget(
                 Line::raw("Resize terminal"),
@@ -569,7 +572,7 @@ impl SettingsDialog {
             draw_rule(
                 frame,
                 layout.sidebar[0].union(layout.content),
-                layout.error.y.saturating_sub(1),
+                layout.hints.y.saturating_sub(1),
             );
         }
 
@@ -585,22 +588,17 @@ impl SettingsDialog {
             APPLY_LABEL,
             self.focus == Control::Apply,
         );
-        if let Some(message) = self.error.filter(|_| title_error.is_none()) {
-            let style = theme::title(false).fg(theme::ERROR);
-            frame.render_widget(Line::styled(message, style), layout.error);
-        } else {
-            let action = match self.focus {
-                Control::Apply | Control::Cancel => "Select",
-                Control::Row(_) | Control::ReadableOnly | Control::Source(_) => "Change",
-                _ => "Open",
-            };
-            theme::draw_keys(
-                frame,
-                layout.error,
-                &[("Enter", action), ("Esc", "Back"), ("Tab", "Focus")],
-                self.focus != Control::Cancel,
-            );
-        }
+        let action = match self.focus {
+            Control::Apply | Control::Cancel => "Select",
+            Control::Row(_) | Control::ReadableOnly | Control::Source(_) => "Change",
+            _ => "Open",
+        };
+        theme::draw_keys(
+            frame,
+            layout.hints,
+            &[("Enter", action), ("Esc", "Back"), ("Tab", "Focus")],
+            self.focus != Control::Cancel,
+        );
 
         self.draw_focus_marker(frame, &layout);
     }
@@ -812,7 +810,7 @@ mod tests {
         dialog.show_sources = true;
         for error in [None, Some(LAST_PROVIDER)] {
             dialog.error = error;
-            crate::workspace::dialog_tests::assert_dialog("Settings", "Apply", |frame| {
+            crate::workspace::dialog_tests::assert_dialog("Settings", "Esc", |frame| {
                 dialog.draw(frame, None)
             });
         }
