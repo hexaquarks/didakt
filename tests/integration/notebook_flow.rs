@@ -186,7 +186,7 @@ fn same_edition_browse_detour_keeps_the_notebook_source_picker() {
     open_notebook(&mut workspace);
     wait_for_text(&mut workspace, "Budget result");
     key(&mut workspace, KeyCode::Char('g'));
-    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    wait_for_text(&mut workspace, "p. 2  Inference budget");
     key(&mut workspace, KeyCode::Enter);
     wait_for_page(&mut workspace, 2);
 
@@ -198,7 +198,7 @@ fn same_edition_browse_detour_keeps_the_notebook_source_picker() {
     wait_for_page(&mut workspace, 2);
 
     key(&mut workspace, KeyCode::Esc);
-    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    wait_for_text(&mut workspace, "p. 2  Inference budget");
     key(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "Budget result");
 }
@@ -272,7 +272,7 @@ fn opening_the_same_notebook_after_appending_returns_to_its_existing_view() {
     let fixture = Fixture::new();
     let mut workspace = append_from_notebook_source(&fixture);
     key(&mut workspace, KeyCode::Char('o'));
-    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    wait_for_text(&mut workspace, "p. 2  Inference budget");
 
     key(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "Notes on a replication.");
@@ -289,7 +289,7 @@ fn opening_the_appended_source_notebook_closes_the_shortcut_browse_visit() {
     wait_for_text(&mut workspace, "Subjects");
 
     prefix(&mut workspace, 'o');
-    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    wait_for_text(&mut workspace, "p. 2  Inference budget");
     key(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "Notes on a replication.");
 }
@@ -300,7 +300,7 @@ fn append_from_notebook_source(fixture: &Fixture) -> Workspace {
     open_notebook(&mut workspace);
     wait_for_text(&mut workspace, "Budget result");
     key(&mut workspace, KeyCode::Char('g'));
-    wait_for_text(&mut workspace, "2610.90001v1  p. 2");
+    wait_for_text(&mut workspace, "p. 2  Inference budget");
     key(&mut workspace, KeyCode::Enter);
     wait_for_page(&mut workspace, 2);
 

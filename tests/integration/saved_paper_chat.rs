@@ -106,7 +106,7 @@ fn notebook_copies_the_chosen_answer_and_opens_its_exact_physical_pages() {
     wait_for_screen(&mut workspace, "Agent evaluations / Notebook");
     wait_for_screen(&mut workspace, "same token ceiling");
     press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
-    wait_for_screen(&mut workspace, "2610.90002v1  p. 2");
+    wait_for_screen(&mut workspace, "p. 2  Measuring inference");
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     wait_for(&mut workspace, |workspace| {
         workspace
@@ -114,7 +114,7 @@ fn notebook_copies_the_chosen_answer_and_opens_its_exact_physical_pages() {
             .is_some_and(|(_, _, position)| position.page == 2)
     });
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
-    wait_for_screen(&mut workspace, "2610.90002v1  p. 2");
+    wait_for_screen(&mut workspace, "p. 2  Measuring inference");
     press(&mut workspace, KeyCode::Down, KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     wait_for(&mut workspace, |workspace| {
@@ -123,7 +123,7 @@ fn notebook_copies_the_chosen_answer_and_opens_its_exact_physical_pages() {
             .is_some_and(|(_, _, position)| position.page == 7)
     });
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
-    wait_for_screen(&mut workspace, "2610.90002v1  p. 7");
+    wait_for_screen(&mut workspace, "p. 7  Measuring inference");
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     wait_for_screen(&mut workspace, "same token ceiling");
     press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);

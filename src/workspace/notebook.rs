@@ -1661,31 +1661,31 @@ impl Sources {
         for (row, index) in window.enumerate() {
             let source = &self.citations.entries[index];
             let id = source.paper_id();
-            let location = match source.page() {
-                Some(page) if self.unavailable(source) => {
-                    let warning = format!("Page {page} unavailable");
-                    let width = Line::raw(format!("{id}  {warning}")).width();
-                    if width + 2 <= usize::from(list_body.width) {
-                        warning
-                    } else {
-                        format!("p. {page}!")
-                    }
-                }
-                Some(page) => format!("p. {page}"),
-                None => "Paper only".into(),
-            };
             let row = Rect::new(list_body.x, list_body.y + row as u16, list_body.width, 1);
-            let name = if row.width > COMPACT_REFERENCE_COLUMNS {
-                title(id).or_else(|| self.missing(id).then(|| "Missing paper".to_owned()))
-            } else {
-                None
+            let location = source.page().map(|page| {
+                if !self.unavailable(source) {
+                    return format!("p. {page}");
+                }
+
+                let warning = format!("Page {page} unavailable");
+                if warning.len() + 2 <= usize::from(row.width) {
+                    warning
+                } else {
+                    format!("p. {page}!")
+                }
+            });
+
+            let name = title(id);
+            let label = match name.as_deref().map(str::trim) {
+                None if self.missing(id) => "Missing paper",
+                None | Some("") => "Untitled paper",
+                Some(title) => title,
             };
-            let selected = index == selection;
             let line = notebook_source_line(
-                &format!("{id}  {location}"),
-                name.as_deref(),
+                location.as_deref(),
+                label,
                 row.width,
-                selected,
+                index == selection,
                 focused,
             );
             frame.render_widget(line, row);
@@ -1737,8 +1737,8 @@ impl Sources {
 }
 
 fn notebook_source_line(
-    reference: &str,
-    name: Option<&str>,
+    location: Option<&str>,
+    title: &str,
     width: u16,
     selected: bool,
     focused: bool,
@@ -1750,19 +1750,25 @@ fn notebook_source_line(
     }
 
     let marker = if selected { theme::LIST_POINTER } else { " " };
-    let available = usize::from(width.saturating_sub(2));
-    let reference = truncate(reference, available);
-    let remaining = available.saturating_sub(Line::raw(&reference).width() + 2);
-    let mut spans = vec![
+    let mut line = Line::from(vec![
         Span::styled(marker, theme::focus_rail(row_focused)),
         Span::raw(" "),
-        Span::styled(reference, Style::new().fg(theme::REFERENCE_TEXT)),
-    ];
-    if let Some(name) = name.filter(|_| remaining > 0) {
-        spans.push(Span::raw(format!("  {}", truncate(name, remaining))));
+    ])
+    .style(style);
+
+    let width = usize::from(width);
+    if let Some(location) = location {
+        let reference = truncate(location, width.saturating_sub(line.width()));
+        line.push_span(Span::styled(
+            reference,
+            Style::new().fg(theme::REFERENCE_TEXT),
+        ));
+        line.push_span("  ");
     }
 
-    Line::from(spans).style(style)
+    let remaining = width.saturating_sub(line.width());
+    line.push_span(truncate(title, remaining));
+    line
 }
 
 // Tighten the gaps before taking a row away from the notebook text.

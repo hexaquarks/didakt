@@ -284,7 +284,7 @@ fn project_notebooks_share_one_paper_note_without_sharing_synthesis() {
     wait_for_text(&mut workspace, "Audit only");
 
     press(&mut workspace, KeyCode::Char('g'));
-    assert!(screen(&workspace).contains("astro-ph/0601001v1  p. 2"));
+    assert!(screen(&workspace).contains("p. 2  Cached reading"));
     press(&mut workspace, KeyCode::Enter);
     wait_for_document(&mut workspace, &paper.id);
     assert_eq!(workspace.active_document().unwrap().2.page, 2);
@@ -721,7 +721,7 @@ fn notebook_vim_returns_to_insert_after_footer_sources_and_cited_page() {
     press(&mut workspace, KeyCode::Right);
     press(&mut workspace, KeyCode::Enter);
     assert!(!workspace.vim_insert_cursor());
-    assert!(screen(&workspace).contains("astro-ph/0601001v1  p. 2"));
+    assert!(screen(&workspace).contains("❯ p. 2  "));
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.vim_insert_cursor());
 
@@ -927,7 +927,11 @@ fn notebook_citations_validate_pages_and_export_only_live_editions_after_restart
     let sources = screen_at(&reopened, 164, 32);
     assert!(sources.contains("1 broken"), "{sources}");
     assert!(sources.contains("3 links / 2 papers"), "{sources}");
-    let locations = ["v2  p. 2", "v2  p. 1", "v1  Paper only"];
+    let locations = [
+        "p. 2  Study edition 2",
+        "p. 1  Study edition 2",
+        "Study edition 1",
+    ];
     let offsets = locations.map(|text| sources.find(text).unwrap());
     assert!(offsets.is_sorted(), "{sources}");
     press(&mut reopened, KeyCode::Char('e'));
@@ -957,6 +961,59 @@ fn notebook_citations_validate_pages_and_export_only_live_editions_after_restart
 }
 
 #[test]
+fn notebook_sources_keep_identically_titled_editions_separate_at_both_widths() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let library = Library::new(profile.library_dir());
+    let first = profile.paper(1);
+    let second = profile.paper(2);
+    for paper in [&first, &second] {
+        library
+            .save(paper.clone(), ReadingPosition::default())
+            .unwrap();
+    }
+
+    let path = profile.notebook_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let links = concat!(
+        "[Page](didakt://arxiv/astro-ph%2F0601001/v1?p=2) ",
+        "[Whole](didakt://arxiv/astro-ph%2F0601001/v2)",
+    );
+    fs::write(&path, links).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Page Whole");
+    press(&mut workspace, KeyCode::Char('g'));
+
+    for (width, height) in [(164, 32), (58, 12)] {
+        let sources = screen_at(&workspace, width, height);
+        assert!(
+            sources.contains("❯ p. 2  Cached reading paper"),
+            "{sources}"
+        );
+        assert!(!sources.contains("0601001"), "{sources}");
+        assert!(!sources.contains("Paper only"), "{sources}");
+    }
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &first.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "2 links / 2 papers");
+    press(&mut workspace, KeyCode::Down);
+
+    for (width, height) in [(164, 32), (58, 12)] {
+        let sources = screen_at(&workspace, width, height);
+        assert!(sources.contains("❯ Cached reading paper"), "{sources}");
+    }
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &second.id);
+    assert_eq!(fs::read_to_string(path).unwrap(), links);
+}
+
+#[test]
 fn paper_note_sources_distinguish_unsaved_cached_and_missing_editions() {
     let profile = Profile::new();
     let paper = profile.paper(1);
@@ -975,11 +1032,9 @@ fn paper_note_sources_distinguish_unsaved_cached_and_missing_editions() {
 
     let wide = screen_at(&workspace, 164, 32);
     let compact = screen_at(&workspace, 58, 18);
-    assert!(
-        wide.lines()
-            .any(|line| line.contains("0601001v3") && line.contains("Missing paper")),
-        "{wide}"
-    );
+    let cached_row = wide.find("❯ p. 3  Untitled paper").unwrap();
+    let missing_row = wide.find("p. 3  Missing paper").unwrap();
+    assert!(cached_row < missing_row, "{wide}");
     assert!(wide.contains("1 broken"), "{wide}");
     assert!(compact.contains("1 broken"), "{compact}");
     assert_eq!(wide.matches("Missing paper").count(), 1);
@@ -1012,7 +1067,7 @@ fn paper_note_citations_visit_another_edition_and_resume_the_same_caret() {
     press(&mut workspace, KeyCode::Enter);
     wait_for(&mut workspace, |app| !screen(app).contains("Whole paper"));
     prefix(&mut workspace, 'g');
-    assert!(screen(&workspace).contains("v2  p. 3"));
+    assert!(screen(&workspace).contains("p. 3  Study edition 2"));
     press(&mut workspace, KeyCode::Char('e'));
     assert!(screen(&workspace).contains("Bibliography format"));
     press(&mut workspace, KeyCode::Esc);
@@ -1094,7 +1149,7 @@ fn revisiting_an_edition_restores_each_cited_page_and_the_notebook_editor() {
 
     prefix(&mut workspace, 'p');
     press(&mut workspace, KeyCode::Esc);
-    wait_for_text(&mut workspace, "astro-ph/0601001v1  p. 2");
+    wait_for_text(&mut workspace, "p. 2  Study edition 1");
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.handle_paste("tail ".into()));
     workspace.finish_notes().unwrap();
@@ -1458,7 +1513,7 @@ fn notebook_editor_autosaves_before_following_a_source() {
     assert_eq!(fs::read_to_string(path).unwrap(), markdown);
 
     press(&mut workspace, KeyCode::Esc);
-    wait_for_text(&mut workspace, "astro-ph/0601001v1  p. 2");
+    wait_for_text(&mut workspace, "p. 2  Untitled paper");
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.handle_paste(" continued".into()));
     assert!(screen(&workspace).contains("continued"));
@@ -1488,7 +1543,7 @@ fn notebook_sources_keep_the_draft_and_cursor_through_resize_and_reader_return()
 
     let split = screen(&workspace);
     assert!(split.contains("My Draft"), "{split}");
-    assert!(split.contains("astro-ph/0601001v1  p. 1"), "{split}");
+    assert!(split.contains("p. 1  Study edition 1"), "{split}");
     assert!(!workspace.handle_paste("Unintended".into()));
     press(&mut workspace, KeyCode::Down);
     wait_for_text(&mut workspace, "Page 88 unavailable");
@@ -1541,7 +1596,7 @@ fn notebook_sources_preserve_the_scrolled_reading_view() {
     press(&mut workspace, KeyCode::Char('g'));
     let split = screen(&workspace);
     assert!(split.contains("Last citation"), "{split}");
-    assert!(split.contains("astro-ph/0601001v1  p. 2"), "{split}");
+    assert!(split.contains("❯ p. 2  "), "{split}");
 
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(screen(&workspace), scrolled);
@@ -1573,11 +1628,7 @@ fn notebook_checks_unselected_editions_without_opening_them() {
     press(&mut workspace, KeyCode::Char('g'));
     wait_for_text(&mut workspace, "2 broken");
     let wide = screen_at(&workspace, 164, 32);
-    assert!(
-        wide.lines()
-            .any(|line| line.contains("0601001v2") && !line.contains("Missing paper")),
-        "{wide}"
-    );
+    assert!(wide.contains("p. 2  Untitled paper"), "{wide}");
     assert!(screen_at(&workspace, 58, 18).contains("2 broken"));
     assert!(workspace.active_document().is_none());
 }
@@ -1662,17 +1713,14 @@ fn compact_notebook_source_links_open_on_click_and_return_to_the_preview() {
         screen_at(workspace, compact.width, compact.height).contains("Read one")
     });
     press(&mut workspace, KeyCode::Char('g'));
-    assert!(screen_at(&workspace, 36, 7).contains("astro-ph/0601001v1  p. 2"));
+    assert!(screen_at(&workspace, 36, 7).contains("p. 2  Untitled paper"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
     // The first visit established the page limit. Enter stays in Sources.
     wait_for_text(&mut workspace, "Page 88 unavailable. PDF has 3 physical");
     assert!(workspace.active_document().is_none());
     let returned = screen_at(&workspace, 36, 7);
-    assert!(
-        returned.contains("astro-ph/0601001v1  p. 88!"),
-        "{returned}"
-    );
+    assert!(returned.contains("❯ Page 88 unavailable"), "{returned}");
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
     wait_for_document(&mut workspace, &revised.id);
