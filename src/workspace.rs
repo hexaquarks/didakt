@@ -600,8 +600,8 @@ impl Workspace {
             !self.dashboard.is_loading() && self.all_notes.poll(self.dashboard.saved());
         let notes_changed = self.notes.poll(now);
         let notebook_changed = self.notebook.poll(now);
-        if notebook_changed && let Some(source) = self.notebook.take_saved_source() {
-            self.open_notebook_source(source);
+        if notebook_changed && let Some(navigation) = self.notebook.take_saved_navigation() {
+            self.apply_notebook_navigation(navigation);
         }
 
         self.ensure_noted_paper();

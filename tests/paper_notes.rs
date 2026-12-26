@@ -3369,7 +3369,12 @@ fn all_notes_keeps_filters_and_scroll_targets_aligned_below_the_heading() {
     let scrolled = render(&workspace);
     assert!(scrolled.contains("Survey 01"), "{scrolled}");
     click_label_at(&mut workspace, "Survey 01", compact);
-    assert!(render(&workspace).contains("Detail 01"));
+    let selected = render(&workspace);
+    assert!(selected.contains("Detail 01"));
+
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for(&mut workspace, |app| render(app) == selected);
 
     press(&mut workspace, KeyCode::Home);
     let short = screen_at(&workspace, 50, 8);
@@ -3684,9 +3689,7 @@ fn saved_note_shortcut_switches_drafts_safely_after_sidebar_filter_navigation() 
     );
 }
 
-#[test]
-fn all_notes_opens_notebook_in_edit_mode_and_searches_its_updated_contents() {
-    let profile = Profile::new();
+fn notebook_in_all_notes(profile: &Profile) -> (Workspace, PathBuf) {
     let project = profile.create_notebook_project();
     let path = profile.notebook_path(project);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -3694,6 +3697,103 @@ fn all_notes_opens_notebook_in_edit_mode_and_searches_its_updated_contents() {
 
     let mut workspace = profile.workspace();
     open_all_notes(&mut workspace);
+    (workspace, path)
+}
+
+#[test]
+fn notebook_back_returns_to_the_list_or_reader_that_started_the_edit() {
+    let profile = Profile::new();
+    let (mut workspace, _) = notebook_in_all_notes(&profile);
+    type_text(&mut workspace, "ftt/audit");
+    press(&mut workspace, KeyCode::Enter);
+    let list = screen_at(&workspace, 67, 18);
+    assert!(list.contains("Initial finding"), "{list}");
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("1 Initial finding"));
+    press(&mut workspace, KeyCode::Esc);
+    wait_for(&mut workspace, |app| screen_at(app, 67, 18) == list);
+
+    press(&mut workspace, KeyCode::Char('o'));
+    wait_for(&mut workspace, |app| screen(app).contains("e  Edit"));
+    press(&mut workspace, KeyCode::Char('e'));
+    assert!(workspace.handle_paste("Reader ".into()));
+    press(&mut workspace, KeyCode::Esc);
+    wait_for(&mut workspace, |app| screen(app).contains("e  Edit"));
+    assert!(screen(&workspace).contains("Reader Initial finding"));
+
+    press(&mut workspace, KeyCode::Esc);
+    wait_for(&mut workspace, |app| screen(app).contains("“audit”"));
+}
+
+#[test]
+fn notebook_back_waits_for_a_successful_retry_after_a_locked_save() {
+    let profile = Profile::new();
+    let (mut workspace, path) = notebook_in_all_notes(&profile);
+    let lock = fs::File::create(path.with_file_name(".notebook.lock")).unwrap();
+    lock.try_lock().unwrap();
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste("Updated ".into()));
+    press(&mut workspace, KeyCode::Esc);
+    wait_for(&mut workspace, |app| {
+        screen(app).contains("notebook is locked")
+    });
+    assert!(screen(&workspace).contains("Updated Initial finding"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Initial finding");
+
+    lock.unlock().unwrap();
+    click_label(&mut workspace, "Retry");
+    wait_for_text(&mut workspace, "Esc  Back");
+    assert!(screen(&workspace).contains("1 Updated Initial finding"));
+
+    click_label(&mut workspace, "Back");
+    wait_for(&mut workspace, |app| screen(app).contains("All types"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "Updated Initial finding");
+}
+
+#[test]
+fn notebook_back_preserves_vim_layers_and_conflicting_drafts() {
+    let profile = Profile::new();
+    let (mut workspace, path) = notebook_in_all_notes(&profile);
+    press(&mut workspace, KeyCode::Enter);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+    type_text(&mut workspace, "v");
+    assert!(screen(&workspace).contains("VIM VISUAL"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(screen(&workspace).contains("VIM NORMAL"));
+
+    prefix(&mut workspace, 'g');
+    assert!(!screen(&workspace).contains("VIM NORMAL"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(screen(&workspace).contains("VIM NORMAL"));
+
+    type_text(&mut workspace, "iLocal ");
+    press(&mut workspace, KeyCode::Esc);
+    assert!(screen(&workspace).contains("VIM NORMAL"));
+
+    fs::write(&path, "External").unwrap();
+    press(&mut workspace, KeyCode::Esc);
+    wait_for(&mut workspace, |app| {
+        screen(app).contains("notebook changed on disk")
+    });
+    assert!(screen(&workspace).contains("Local Initial finding"));
+
+    prefix(&mut workspace, 'y');
+    wait_for(&mut workspace, |app| screen(app).contains("Draft kept"));
+    let copy = notebook_recovery_copy(&path);
+    assert_eq!(fs::read_to_string(copy).unwrap(), "Local Initial finding");
+
+    press(&mut workspace, KeyCode::Esc);
+    wait_for(&mut workspace, |app| screen(app).contains("External"));
+    assert!(screen(&workspace).contains("All types"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "External");
+}
+
+#[test]
+fn all_notes_opens_notebook_in_edit_mode_and_searches_its_updated_contents() {
+    let profile = Profile::new();
+    let (mut workspace, path) = notebook_in_all_notes(&profile);
     type_text(&mut workspace, "/audit");
     press(&mut workspace, KeyCode::Enter);
     let preview = screen_at(&workspace, 67, 18);
@@ -3711,9 +3811,10 @@ fn all_notes_opens_notebook_in_edit_mode_and_searches_its_updated_contents() {
     press(&mut workspace, KeyCode::Char('?'));
     assert!(workspace.handle_paste("New ".into()));
     press(&mut workspace, KeyCode::Esc);
-    wait_for(&mut workspace, |app| screen(app).contains("e  Edit"));
-    press(&mut workspace, KeyCode::Esc);
-    wait_for(&mut workspace, |app| screen(app).contains("“audit”"));
+    wait_for(&mut workspace, |app| {
+        let list = screen(app);
+        list.contains("?New Initial finding") && list.contains("“audit”")
+    });
 
     let text = fs::read_to_string(path).unwrap();
     assert_eq!(text, "?New Initial finding");

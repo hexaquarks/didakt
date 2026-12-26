@@ -255,8 +255,8 @@ impl Workspace {
         self.apply_notebook_navigation(outcome);
     }
 
-    fn apply_notebook_navigation(&mut self, outcome: Navigation) {
-        match outcome {
+    pub(super) fn apply_notebook_navigation(&mut self, outcome: Navigation) {
+        match self.notebook.save_before_leaving(outcome) {
             Navigation::Insert => self.begin_insert_source(),
             Navigation::ExportNote => self.export_note(),
             Navigation::Export => self.export_cited_papers(),
@@ -267,13 +267,10 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_notebook_source(&mut self, source: SourceLink) {
+    fn open_notebook_source(&mut self, source: SourceLink) {
         let Destination::ProjectNotebook(project) = self.destination else {
             return;
         };
-        if self.notebook.save_before_opening_source(&source) {
-            return;
-        }
 
         let paper = self.paper_for_source(&source);
 

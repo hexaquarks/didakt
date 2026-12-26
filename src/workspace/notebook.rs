@@ -79,7 +79,7 @@ pub(super) struct Document {
     autosave_at: Option<Instant>,
     preview: RefCell<Preview>,
     sources: Option<Sources>,
-    open_after_save: Option<SourceLink>,
+    navigation_after_save: Option<Navigation>,
 }
 
 pub(super) struct Sources {
@@ -229,7 +229,7 @@ impl Notebook {
                 SourceLink::parse_destination(link).is_some()
             })),
             sources: None,
-            open_after_save: None,
+            navigation_after_save: None,
         });
         self.visible = true;
         self.load();
@@ -275,7 +275,7 @@ impl Notebook {
                 || self
                     .document
                     .as_ref()
-                    .is_some_and(|doc| doc.open_after_save.is_some())
+                    .is_some_and(|doc| doc.navigation_after_save.is_some())
         })
     }
 
@@ -374,6 +374,8 @@ impl Notebook {
                     if changed {
                         doc.record_edit();
                     }
+                } else if doc.edit_from_list {
+                    return Navigation::Close;
                 } else {
                     self.save(SaveIntent::Exit);
                 }
@@ -572,25 +574,32 @@ impl Notebook {
         });
     }
 
-    pub(super) fn save_before_opening_source(&mut self, source: &SourceLink) -> bool {
-        let Some(doc) = self.document.as_mut().filter(|doc| doc.edit.is_some()) else {
-            return false;
-        };
-        if self.job.is_none() && !doc.dirty() {
-            return false;
+    pub(super) fn save_before_leaving(&mut self, navigation: Navigation) -> Navigation {
+        if !matches!(navigation, Navigation::Close | Navigation::OpenSource(_)) {
+            return navigation;
         }
 
-        // A citation can open before the autosave deadline.
-        doc.open_after_save = Some(source.clone());
+        if self.is_editing() && self.editor_blocked() {
+            return Navigation::Stay;
+        }
+
+        let Some(doc) = self.document.as_mut().filter(|doc| doc.edit.is_some()) else {
+            return navigation;
+        };
+        if self.job.is_none() && !doc.dirty() {
+            return navigation;
+        }
+
+        doc.navigation_after_save = Some(navigation);
         self.save(SaveIntent::Save);
-        true
+        Navigation::Stay
     }
 
-    pub(super) fn take_saved_source(&mut self) -> Option<SourceLink> {
+    pub(super) fn take_saved_navigation(&mut self) -> Option<Navigation> {
         if self.job.is_some() {
             return None;
         }
-        self.document.as_mut()?.open_after_save.take()
+        self.document.as_mut()?.navigation_after_save.take()
     }
 
     pub(super) fn ready_to_leave(&mut self) -> bool {
@@ -676,7 +685,7 @@ impl Notebook {
         let baseline = doc.baseline.clone();
         let text = doc.text();
         let path = doc.path.clone();
-        let kind = if !exit && doc.open_after_save.is_none() {
+        let kind = if !exit && doc.navigation_after_save.is_none() {
             JobKind::BackgroundSave { next: None }
         } else {
             JobKind::Blocking
@@ -1180,7 +1189,7 @@ impl Document {
 
     fn finish_edit(&mut self) {
         self.edit = None;
-        self.open_after_save = None;
+        self.navigation_after_save = None;
         self.edit_from_list = false;
         self.typing = false;
         self.autosave_at = None;
@@ -1307,7 +1316,7 @@ impl Document {
 
     fn fail(&mut self, message: String) {
         self.sources = None;
-        self.open_after_save = None;
+        self.navigation_after_save = None;
         self.feedback = Some(message);
         self.failed = true;
         self.autosave_at = None;
@@ -1809,6 +1818,11 @@ mod tests {
 
     #[test]
     fn typing_and_escape_during_autosave_commit_the_newest_draft() {
+        check_back_during_autosave(false);
+        check_back_during_autosave(true);
+    }
+
+    fn check_back_during_autosave(from_list: bool) {
         let library = TempDir::new().unwrap();
         let project = Projects::default()
             .apply(ProjectCommand::Create {
@@ -1823,17 +1837,35 @@ mod tests {
             name: "Notebook fixture".into()
         }));
         finish_job(&mut notebook);
-        notebook.keyboard(KeyCode::Char('e').into());
+        if from_list {
+            notebook.edit_from_list();
+        } else {
+            notebook.keyboard(KeyCode::Char('e').into());
+        }
         assert!(notebook.paste("First draft."));
 
         let deadline = notebook.document.as_ref().unwrap().autosave_at.unwrap();
         assert!(!notebook.poll(deadline - Duration::from_nanos(1)));
         assert!(notebook.poll(deadline));
         assert!(notebook.paste(" New text during autosave."));
-        notebook.keyboard(KeyCode::Esc.into());
+
+        let back = notebook.keyboard(KeyCode::Esc.into());
+        assert!(matches!(
+            notebook.save_before_leaving(back),
+            Navigation::Stay
+        ));
+        assert!(notebook.take_saved_navigation().is_none());
         finish_job(&mut notebook);
 
-        assert!(!notebook.is_editing());
+        if from_list {
+            assert!(matches!(
+                notebook.take_saved_navigation(),
+                Some(Navigation::Close)
+            ));
+        } else {
+            assert!(notebook.take_saved_navigation().is_none());
+            assert!(!notebook.is_editing());
+        }
         assert_eq!(
             fs::read_to_string(path).unwrap(),
             "First draft. New text during autosave."
