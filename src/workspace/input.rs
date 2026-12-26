@@ -107,6 +107,11 @@ impl Workspace {
     }
 
     pub fn handle_paste(&mut self, mut text: String) -> bool {
+        if self.confirmation.is_some() {
+            text.zeroize();
+            return false;
+        }
+
         if let Some(dialog) = &mut self.bibliography {
             return dialog.paste(&text);
         }
@@ -1846,23 +1851,33 @@ impl Workspace {
         ) && !self.prefix.armed
     }
 
-    fn request_quit(&mut self) -> ControlFlow<()> {
+    pub(super) fn request_quit(&mut self) -> ControlFlow<()> {
+        if self.confirmation.is_some() {
+            return ControlFlow::Continue(());
+        }
+
+        let capture = self.notebook.capture.as_ref();
+        if capture.is_some_and(|capture| capture.append_pending()) {
+            return ControlFlow::Continue(());
+        }
+
+        let has_edited_excerpt = capture.is_some_and(|capture| capture.has_edited_excerpt());
         let has_unsaved_chat = self
             .assistant
             .has_unsaved_conversations(|id| self.dashboard.persisted_chat_turns(id));
 
-        if !has_unsaved_chat {
-            self.quit_confirmed = self.flush_notes_before_quitting();
+        let Some(dialog) = Confirmation::quit(has_unsaved_chat, has_edited_excerpt) else {
+            self.quit_confirmed = self.flush_notes_for_exit();
             return if self.quit_confirmed {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
             };
-        }
+        };
 
         self.prefix.cancel();
         self.graphics.get_mut().set_occluded(true);
-        self.confirmation = Some(Confirmation::quit());
+        self.confirmation = Some(dialog);
         ControlFlow::Continue(())
     }
 
@@ -1889,7 +1904,7 @@ impl Workspace {
                         }
                     }
                     ConfirmedAction::Quit => {
-                        self.quit_confirmed = self.flush_notes_before_quitting();
+                        self.quit_confirmed = self.flush_notes_for_exit();
                     }
                     ConfirmedAction::Remove(id, expected) => {
                         // A pending note autosave would otherwise add the paper back.

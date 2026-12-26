@@ -63,7 +63,7 @@ pub(super) struct Capture {
     view: RefCell<BodyView>,
     preview: String,
     preview_offset: usize,
-    attempt: Option<Attempt>,
+    attempts: Vec<Attempt>,
     pending: bool,
     error: Option<String>,
 }
@@ -80,6 +80,7 @@ enum Content {
 struct Excerpt {
     paper: Paper,
     page: NonZeroUsize,
+    initial_text: String,
     editor: Box<TextArea<'static>>,
 }
 
@@ -161,13 +162,24 @@ impl Capture {
             view: RefCell::default(),
             preview: String::new(),
             preview_offset: 0,
-            attempt: None,
+            attempts: Vec::new(),
             pending: false,
             error: None,
         };
         capture.focus(None);
 
         capture
+    }
+
+    pub(super) fn append_pending(&self) -> bool {
+        self.pending
+    }
+
+    pub(super) fn has_edited_excerpt(&self) -> bool {
+        self.content.excerpt().is_some_and(|excerpt| {
+            let current = excerpt.editor.lines().iter().map(String::as_str);
+            current.ne(excerpt.initial_text.split('\n'))
+        })
     }
 
     pub(super) fn failed(&mut self, message: String) {
@@ -461,21 +473,28 @@ impl Capture {
         self.focus(None);
     }
 
-    fn append(&mut self) -> Option<Command> {
-        let target = self.targets.get(self.target_index)?.clone();
-        // Keep the same transfer ID if a write's outcome was uncertain and the reader retries it.
-        let transfer = match &self.attempt {
-            Some(attempt) if attempt.target == target.id && attempt.markdown == self.preview => {
-                attempt.id
+    // A failed write may have reached disk. Editing and reverting within this capture
+    // must reuse the original marker, even if the intervening edit also failed.
+    fn transfer_id(&mut self, target: ProjectId) -> Uuid {
+        for attempt in &self.attempts {
+            if attempt.target == target && attempt.markdown == self.preview {
+                return attempt.id;
             }
-            _ => Uuid::new_v4(),
-        };
+        }
 
-        self.attempt = Some(Attempt {
-            target: target.id,
-            id: transfer,
+        let id = Uuid::new_v4();
+        self.attempts.push(Attempt {
+            target,
+            id,
             markdown: self.preview.clone(),
         });
+        id
+    }
+
+    fn append(&mut self) -> Option<Command> {
+        let target = self.targets.get(self.target_index)?.clone();
+        let transfer = self.transfer_id(target.id);
+
         self.error = None;
         self.pending = true;
 
@@ -743,6 +762,7 @@ impl Excerpt {
         Self {
             paper,
             page,
+            initial_text: text.to_owned(),
             editor: Box::new(editor_widget(text)),
         }
     }
@@ -1163,10 +1183,81 @@ mod tests {
         assert!(!capture.paste("Ignored while writing"));
 
         capture.failed("Notebook is locked".into());
+        assert!(capture.has_edited_excerpt());
         assert_eq!(
             append(key(&mut capture, KeyCode::Enter)),
             (destination, transfer, markdown)
         );
+    }
+
+    #[test]
+    fn reverting_after_another_failed_append_reuses_the_original_marker() {
+        use super::super::notebook_store::append_to_text;
+
+        let project = target("Study notes");
+        let start = || {
+            Capture::page(
+                paper("2611.34934"),
+                page_number(12),
+                "",
+                vec![project.clone()],
+            )
+        };
+        let submit = |capture: &mut Capture| {
+            press(capture, KeyCode::Tab);
+            press(capture, KeyCode::Enter);
+            approve_preview(capture)
+        };
+
+        let edit_last_letter = |capture: &mut Capture, letter| {
+            assert!(capture.activate(Button::Back).is_none());
+            assert!(capture.activate(Button::Back).is_none());
+            press(capture, KeyCode::End);
+            press(capture, KeyCode::Backspace);
+            press(capture, KeyCode::Char(letter));
+        };
+
+        let mut capture = start();
+        assert!(capture.paste("Finding A"));
+        let (_, first, markdown) = submit(&mut capture);
+        let saved = append_to_text("", first, &markdown).unwrap();
+
+        capture.failed("Write outcome unknown".into());
+        edit_last_letter(&mut capture, 'B');
+        let (_, edited, changed) = submit(&mut capture);
+        assert_ne!(edited, first);
+        assert!(changed.contains("Finding B"));
+
+        capture.failed("Notebook is locked".into());
+        edit_last_letter(&mut capture, 'A');
+        let (_, retry, reverted) = submit(&mut capture);
+        assert_eq!(reverted, markdown);
+        assert_eq!(retry, first);
+        assert_eq!(append_to_text(&saved, retry, &reverted).unwrap(), saved);
+
+        let mut fresh = start();
+        assert!(fresh.paste("Finding A"));
+        let (_, repeat, repeated) = submit(&mut fresh);
+        assert_ne!(repeat, first);
+        let twice = append_to_text(&saved, repeat, &repeated).unwrap();
+        assert_eq!(twice.matches("Finding A").count(), 2);
+    }
+
+    #[test]
+    fn note_excerpt_compares_edits_with_the_original_selection_including_line_breaks() {
+        let mut capture = Capture::note(
+            paper("2611.34934"),
+            page_number(12),
+            "Selected text\n",
+            vec![target("Agent evaluations")],
+        );
+        assert!(!capture.has_edited_excerpt());
+
+        press(&mut capture, KeyCode::Delete);
+        assert!(capture.has_edited_excerpt());
+
+        press(&mut capture, KeyCode::Char('S'));
+        assert!(!capture.has_edited_excerpt());
     }
 
     #[test]
