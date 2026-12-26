@@ -20,6 +20,20 @@ impl Panel {
             .scroll_list(mouse, &mut results.selected)
     }
 
+    fn selection_visible(&self) -> bool {
+        let selected = self.current().selected;
+        self.hits.borrow().iter().any(|hit| {
+            matches!(hit.target, Target::Row(index) if index == selected) && !hit.area.is_empty()
+        })
+    }
+
+    pub(in crate::workspace) fn visible_paper(&self) -> Option<&Paper> {
+        if !self.selection_visible() {
+            return None;
+        }
+        self.selected()
+    }
+
     fn toggle_filter(&mut self, initial: bool) {
         let only = !self.readable_only.unwrap_or(initial);
         self.readable_only = Some(only);
@@ -70,7 +84,7 @@ impl Workspace {
             KeyCode::Enter => self.activate_citation_result(),
             KeyCode::Char('a') => self.open_actions(),
             KeyCode::Char('e' | crate::workspace::cite::KEY | 'n') => {
-                let Some(paper) = self.citations.selected().cloned() else {
+                let Some(paper) = self.citations.visible_paper().cloned() else {
                     return true;
                 };
                 match key.code {
@@ -104,6 +118,10 @@ impl Workspace {
     }
 
     fn activate_citation_result(&mut self) {
+        if !self.citations.selection_visible() {
+            return;
+        }
+
         let results = self.citations.current();
         let Some(row) = results.selected_row() else {
             if results.tail_action().is_some() {

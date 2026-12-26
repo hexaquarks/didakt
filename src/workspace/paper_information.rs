@@ -246,13 +246,18 @@ impl Dialog {
             cite_area.right() + gap as u16
         };
         let width = (footer.right() - x).min(copy.width() as u16);
+        let compact = theme::keycap_action("d", "Copy DOI", theme::dialog());
+        if usize::from(width) < compact.width() {
+            return;
+        }
+
         let copy_area = Rect::new(x, footer.bottom() - 1, width, 1);
         let label = if self.copy_requested
             && let Some(message) = feedback
         {
             theme::keycap_action("d", message, theme::dialog())
         } else if width < copy.width() as u16 {
-            theme::keycap_action("d", "Copy DOI", theme::dialog())
+            compact
         } else {
             copy
         };
@@ -262,7 +267,9 @@ impl Dialog {
     }
 
     fn copy_link(&mut self, graphics: &mut PageGraphics) {
-        if let Some(link) = &self.doi_link {
+        if !self.copy.get().is_empty()
+            && let Some(link) = &self.doi_link
+        {
             graphics.copy_doi_link(link.clone());
             self.copy_requested = true;
         }
@@ -447,6 +454,16 @@ mod tests {
             doi: Some("doi:10.1234/Study".into()),
             ..Default::default()
         });
+        for (width, height) in [(26, 5), (10, 6)] {
+            terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
+            assert!(dialog.copy.get().is_empty());
+            assert!(!dialog.handle(key.clone(), &mut graphics));
+            assert!(!dialog.copy_requested);
+            assert!(!graphics.is_pending());
+        }
+
+        terminal = Terminal::new(TestBackend::new(26, 6)).unwrap();
         terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
         assert!(!dialog.handle(key, &mut graphics));
         let compact = terminal.backend().to_string();
@@ -480,6 +497,11 @@ mod tests {
         });
         assert!(!dialog.handle(click, &mut graphics));
         wait_for_feedback(&mut graphics, "Copied");
+        terminal
+            .draw(|frame| dialog.draw(frame, graphics.doi_feedback()))
+            .unwrap();
+        assert!(terminal.backend().to_string().contains("Copied"));
+        assert!(dialog.handle(Event::Key(KeyCode::Esc.into()), &mut graphics));
         assert_eq!(
             fs::read_to_string(directory.join("link")).unwrap(),
             "https://doi.org/10.1234/Study"

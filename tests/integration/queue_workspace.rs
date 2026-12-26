@@ -1016,3 +1016,90 @@ fn wait_for_screen(
         thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn scrolling_actions_moves_focus_without_finishing_the_paper() {
+    let profile = Profile::new();
+    let paper = profile.save("2611.10001", "Disposable queue fixture", 1, true);
+    let store = ResearchStore::new(profile.library());
+    store
+        .apply_queue(QueueCommand::Add {
+            id: paper.id.clone(),
+            queued_at: OffsetDateTime::UNIX_EPOCH,
+            opened_at: Some(OffsetDateTime::UNIX_EPOCH),
+        })
+        .unwrap();
+
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, &paper.title);
+    let area = ratatui::layout::Rect::new(0, 0, 66, 4);
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 6,
+        row: 2,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    for activation in [Some(KeyCode::Esc), Some(KeyCode::Enter), None] {
+        key(&mut workspace, KeyCode::Char('a'));
+        wait_at(&mut workspace, "❯ Finish", 66, 4);
+        assert!(workspace.handle_mouse(wheel, area));
+        assert!(workspace.handle_mouse(wheel, area));
+        let menu = wait_at(&mut workspace, "Add to project…", 66, 4);
+        assert!(menu.contains("❯ Add to project…"), "{menu}");
+        assert!(!menu.contains("Finish"));
+
+        if let Some(code) = activation {
+            key(&mut workspace, code);
+        } else {
+            click(&mut workspace, &menu, "Add to project…", 66, 4);
+        }
+        if activation != Some(KeyCode::Esc) {
+            wait(&mut workspace, "New project");
+            key(&mut workspace, KeyCode::Esc);
+        }
+        wait(&mut workspace, "Continue reading");
+
+        let queue = store.load_queue().unwrap();
+        assert_eq!(queue.reading()[0].id, paper.id);
+        assert!(!queue.is_finished(&paper.id));
+    }
+
+    key(&mut workspace, KeyCode::Char('a'));
+    wait_at(&mut workspace, "❯ Finish", 66, 4);
+    key(&mut workspace, KeyCode::Enter);
+    wait(&mut workspace, "Browse saved papers");
+    assert!(store.load_queue().unwrap().is_finished(&paper.id));
+}
+
+#[test]
+fn disabled_queue_actions_cannot_run_a_hidden_command() {
+    let profile = Profile::new();
+    let paper = profile.save_and_queue("2611.10001", "Only paper", 1, true);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, &paper.title);
+    key(&mut workspace, KeyCode::Char('a'));
+    wait_at(&mut workspace, "❯ Finish", 66, 4);
+
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: 6,
+        row: 2,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(wheel, ratatui::layout::Rect::new(0, 0, 66, 4)));
+    let menu = wait_at(&mut workspace, "Move later", 66, 4);
+    assert!(!menu.contains("Finish"));
+    click(&mut workspace, &menu, "Move later", 66, 4);
+    key(&mut workspace, KeyCode::Enter);
+    wait_at(&mut workspace, "Move later", 66, 4);
+
+    key(&mut workspace, KeyCode::Down);
+    wait_at(&mut workspace, "❯ Finish", 66, 4);
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, &paper.title);
+    let queue = ResearchStore::new(profile.library()).load_queue().unwrap();
+    assert_eq!(queue.up_next()[0].id, paper.id);
+}
