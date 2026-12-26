@@ -65,6 +65,7 @@ pub(super) struct QueueView {
 struct Geometry {
     controls: Vec<(Rect, FilterControl)>,
     hits: Vec<super::library::row::Hit>,
+    obscured_selection: Option<usize>,
     pinned_count: usize,
     scroll: ListScroll,
 }
@@ -419,10 +420,10 @@ impl QueueView {
         let Some(id) = self.selected_id() else {
             return (key == KeyCode::Enter && self.can_browse_saved()).then_some(Action::Saved);
         };
-        let command = match key {
-            KeyCode::Enter => return Some(Action::Open(id.clone())),
-            KeyCode::Char('f') => QueueJob::Finish(id.clone()),
-            KeyCode::Char(REMOVE_PAPER_KEY) => QueueJob::Remove(id.clone()),
+        let action = match key {
+            KeyCode::Enter => Action::Open(id.clone()),
+            KeyCode::Char('f') => Action::Work(QueueJob::Finish(id.clone())),
+            KeyCode::Char(REMOVE_PAPER_KEY) => Action::Work(QueueJob::Remove(id.clone())),
             _ => {
                 let geometry = self.geometry.get_mut();
                 if key == KeyCode::End {
@@ -437,7 +438,15 @@ impl QueueView {
                 return None;
             }
         };
-        Some(Action::Work(command))
+
+        // Wheel scrolling can leave just the byline, or no part of the target, on screen.
+        let geometry = self.geometry.get_mut();
+        if geometry.obscured_selection == Some(self.selected) {
+            geometry.scroll.reveal_selection();
+            return None;
+        }
+
+        Some(action)
     }
 
     pub(super) fn has_search(&self) -> bool {
@@ -506,6 +515,7 @@ impl QueueView {
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect, workspace: &Workspace, focused: bool) {
         let mut geometry = self.geometry.borrow_mut();
         geometry.hits.clear();
+        geometry.obscured_selection = Some(self.selected);
         if area.is_empty() {
             geometry.clear();
             return;
