@@ -1,5 +1,5 @@
 mod bibliography;
-mod dialog;
+pub(super) mod dialog;
 mod list;
 mod native;
 

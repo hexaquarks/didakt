@@ -900,7 +900,7 @@ fn separated_heading(area: Rect) -> [Rect; 2] {
     ]
 }
 
-pub(super) fn field(text: &str) -> TextArea<'static> {
+pub(in crate::workspace) fn field(text: &str) -> TextArea<'static> {
     let mut editor = TextArea::new(vec![text.to_owned()]);
     editor.set_style(theme::text());
     editor.set_cursor_line_style(Style::default());
@@ -909,7 +909,7 @@ pub(super) fn field(text: &str) -> TextArea<'static> {
     editor
 }
 
-pub(super) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
+pub(in crate::workspace) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
     if let KeyCode::Char(character) = key.code
         && !key
             .modifiers
@@ -933,7 +933,7 @@ pub(super) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
     }
 }
 
-pub(super) fn place_caret(field: &mut TextArea<'_>, area: Rect, point: Position) {
+pub(in crate::workspace) fn place_caret(field: &mut TextArea<'_>, area: Rect, point: Position) {
     let (row_offset, column_offset) = field.scroll_offset();
     let row = usize::from(row_offset + point.y.saturating_sub(area.y));
     let column = usize::from(column_offset + point.x.saturating_sub(area.x));
@@ -941,7 +941,7 @@ pub(super) fn place_caret(field: &mut TextArea<'_>, area: Rect, point: Position)
     field.move_cursor(CursorMove::Jump(cursor.0 as u16, cursor.1 as u16));
 }
 
-pub(super) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
+pub(in crate::workspace) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
     field
         .lines()
         .first()

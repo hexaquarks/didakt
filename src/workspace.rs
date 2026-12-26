@@ -38,6 +38,7 @@ mod terminal_icons;
 mod text;
 mod view;
 mod workspace_state;
+mod zotero;
 
 #[cfg(test)]
 mod graphics_tests;
@@ -83,6 +84,7 @@ pub struct Workspace {
     cite: Option<cite::Dialog>,
     cite_write_pending: bool,
     source_dialog: Option<Box<source_picker::Dialog>>,
+    zotero: Option<Box<zotero::Dialog>>,
     export_dialog: Option<Box<projects::ExportDialog>>,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
@@ -145,6 +147,7 @@ impl Default for Workspace {
             cite: None,
             cite_write_pending: false,
             source_dialog: None,
+            zotero: None,
             export_dialog: None,
             paper_information: None,
             provider_picker: None,
@@ -543,12 +546,14 @@ impl Workspace {
         let now = Instant::now();
         self.poll_reading_progress(now);
 
+        let import_changed = self.poll_zotero();
         let dashboard_changed = self.poll_library();
         if dashboard_changed {
             self.poll_projects();
         }
         self.finish_pending_quit();
         let browse_started = self.dashboard.take_initial_empty()
+            && self.zotero.is_none()
             && self.reader.is_none()
             && self.browse.is_none()
             && self.destination == Destination::Saved;
@@ -616,6 +621,7 @@ impl Workspace {
         let inbox_changed = self.inbox.poll();
 
         self.poll_activity()
+            || import_changed
             || browse_started
             || dashboard_changed
             || preview_changed
@@ -1058,6 +1064,10 @@ impl Workspace {
         match action {
             Some(library::Action::OpenPaper(paper)) => self.open(paper),
             Some(library::Action::OpenNotes) => self.open_selected_paper_notes(),
+            Some(library::Action::Import) => {
+                self.cancel_pending_input();
+                self.zotero = Some(Box::new(zotero::Dialog::new()));
+            }
             Some(library::Action::Browse) => self.show_discovery(),
             None => {}
         }

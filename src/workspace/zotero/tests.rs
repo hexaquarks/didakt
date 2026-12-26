@@ -1,0 +1,419 @@
+use std::fs;
+
+use super::*;
+use crate::paper_files::{external_edition, file_stem};
+use crate::projects::ProjectCommand;
+
+const PDF: &[u8] = include_bytes!("../../../tests/fixtures/continuous-pages.pdf");
+const SECOND_PDF: &[u8] = include_bytes!("../../../tests/fixtures/physical-pages.pdf");
+
+fn rdf(body: &str) -> String {
+    format!(
+        r##"<rdf:RDF
+        xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns:z="http://www.zotero.org/namespaces/export#"
+        xmlns:dc="http://purl.org/dc/elements/1.1/"
+        xmlns:dcterms="http://purl.org/dc/terms/"
+        xmlns:bib="http://purl.org/net/biblio#"
+        xmlns:foaf="http://xmlns.com/foaf/0.1/"
+        xmlns:prism="http://prismstandard.org/namespaces/1.2/basic/"
+        xmlns:link="http://purl.org/rss/1.0/modules/link/">
+        {body}
+    </rdf:RDF>"##
+    )
+}
+
+const ARTICLE: &str = r##"
+    <bib:Article rdf:about="#item_1">
+        <z:itemType>journalArticle</z:itemType>
+        <dc:title>Σ and 光</dc:title>
+        <dc:date>July 2024</dc:date>
+        <bib:authors><rdf:Seq>
+            <rdf:li><foaf:Person>
+                <foaf:givenName>Ana</foaf:givenName>
+                <foaf:surname>Şen</foaf:surname>
+            </foaf:Person></rdf:li>
+        </rdf:Seq></bib:authors>
+        <dcterms:abstract>Light &amp; matter</dcterms:abstract>
+        <dcterms:isPartOf rdf:resource="urn:issn:1234"/>
+        <bib:pages>1–10</bib:pages>
+        <link:link rdf:resource="#file"/>
+        <dcterms:isReferencedBy rdf:resource="#note"/>
+        <dc:subject>light</dc:subject>
+        <dc:subject><z:AutomaticTag><rdf:value>微</rdf:value></z:AutomaticTag></dc:subject>
+    </bib:Article>
+    <bib:Journal rdf:about="urn:issn:1234">
+        <dc:title>Optics</dc:title>
+        <dc:identifier>DOI 10.1234/light</dc:identifier>
+        <prism:volume>19</prism:volume>
+    </bib:Journal>
+    <z:Attachment rdf:about="#file">
+        <z:path rdf:resource="files/42/one%20copy.pdf"/>
+    </z:Attachment>
+    <bib:Memo rdf:about="#note">
+        <rdf:value>&lt;p&gt;Read &lt;b&gt;again&lt;/b&gt;&lt;/p&gt;</rdf:value>
+    </bib:Memo>
+    <z:Collection rdf:about="#parent">
+        <dc:title>Physics</dc:title>
+        <dcterms:hasPart rdf:resource="#child"/>
+    </z:Collection>
+    <z:Collection rdf:about="#child">
+        <dc:title>Photons</dc:title>
+        <dcterms:hasPart rdf:resource="#item_1"/>
+    </z:Collection>"##;
+
+const BOOK: &str = r##"<bib:Book rdf:about="#book">
+    <z:itemType>book</z:itemType>
+    <dc:title>Reference</dc:title>
+</bib:Book>"##;
+
+struct Profile {
+    root: tempfile::TempDir,
+    library: Library,
+    cache: PdfCache,
+    notes: PaperNotes,
+    research: ResearchStore,
+}
+
+impl Profile {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("library");
+        let pdf = root.path().join("pdf");
+        fs::create_dir_all(root.path().join("files/42")).unwrap();
+
+        Self {
+            root,
+            notes: PaperNotes::with_profile(&library, &pdf),
+            cache: PdfCache::new(pdf),
+            library: Library::new(library.clone()),
+            research: ResearchStore::new(library),
+        }
+    }
+
+    fn stores(&self) -> Stores<'_> {
+        Stores {
+            library: &self.library,
+            cache: &self.cache,
+            notes: &self.notes,
+            research: &self.research,
+        }
+    }
+
+    fn source(&self) -> PathBuf {
+        self.root.path().join("files/42/one copy.pdf")
+    }
+
+    fn review(&self, body: &str) -> Plan {
+        let path = self.root.path().join("Library.rdf");
+        fs::write(&path, rdf(body)).unwrap();
+        self.stores().review(&path, &Progress::default()).unwrap()
+    }
+
+    fn import(&self, body: &str) -> Report {
+        self.stores()
+            .import(self.review(body), &Progress::default())
+    }
+}
+
+#[test]
+fn review_reads_the_export_graph_without_writing_the_profile() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    let plan = profile.review(&format!("{ARTICLE}{BOOK}"));
+    assert!(plan.notices.lines.is_empty(), "{:?}", plan.notices.lines);
+    assert_eq!(plan.editions.len(), 2);
+    assert_eq!(plan.collections[1].name, "Physics / Photons");
+    assert_eq!(plan.collections[1].members, [0]);
+
+    let edition = &plan.editions[0];
+    let paper = &edition.paper;
+    assert_eq!(paper.title, "Σ and 光");
+    assert_eq!(paper.authors, ["Ana Şen"]);
+    assert_eq!(paper.published_at.unwrap().year(), 2024);
+    assert_eq!(paper.summary, "Light & matter");
+    assert_eq!(&*edition.notes, "Read again\n\nTags: light, 微");
+
+    let details = paper.publication.as_ref().unwrap();
+    assert_eq!(details.venue.as_deref(), Some("Optics"));
+    assert_eq!(details.doi.as_deref(), Some("10.1234/light"));
+    assert_eq!(details.volume.as_deref(), Some("19"));
+    assert_eq!(details.last_page.as_deref(), Some("10"));
+    assert!(edition.id.has_pdf());
+    assert!(!plan.editions[1].id.has_pdf());
+
+    for copy in &plan.editions {
+        let stem = file_stem(&copy.id).unwrap();
+        assert_eq!(external_edition(&stem).as_ref(), Some(&copy.id));
+    }
+    assert!(external_edition("zotero-../oops").is_none());
+    assert!(external_edition("zotero-1234").is_none());
+    assert!(!profile.library.directory().exists());
+    assert!(!profile.cache.directory().exists());
+}
+
+#[test]
+fn repeat_preserves_progress_saved_metadata_notes_and_cached_copy() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    let report = profile.import(ARTICLE);
+    assert_eq!(
+        (report.saved, report.notes, report.projects, report.failed),
+        (1, 1, 2, 0)
+    );
+
+    let saved = profile.library.load().unwrap();
+    let id = &saved.entries()[0].paper.id;
+    let position = ReadingPosition {
+        page: 2,
+        ..ReadingPosition::default()
+    };
+    profile.library.update_position(id, position).unwrap();
+    let note = profile.notes.path(id).unwrap();
+    fs::write(&note, "My edits").unwrap();
+    let before = profile.library.load().unwrap();
+
+    let changed = ARTICLE
+        .replace("#item_1", "#item_77")
+        .replace("Light &amp; matter", "Revision");
+    let again = profile.import(&changed);
+    assert_eq!(
+        (
+            again.saved,
+            again.existing,
+            again.kept_projects,
+            again.failed
+        ),
+        (0, 1, 2, 0)
+    );
+    assert!(
+        again
+            .notices
+            .lines
+            .iter()
+            .any(|s| s.contains("Kept existing notes"))
+    );
+    assert_eq!(profile.library.load().unwrap().entries(), before.entries());
+    assert_eq!(fs::read_to_string(note).unwrap(), "My edits");
+    assert_eq!(fs::read(profile.source()).unwrap(), PDF);
+
+    let cache = profile.cache.cached_path(id).unwrap();
+    assert_eq!(profile.cache.open(id, "").unwrap().path(), cache);
+    fs::remove_file(&cache).unwrap();
+    assert!(profile.cache.open(id, "").is_err());
+    assert_eq!(profile.import(ARTICLE).failed, 0);
+    assert_eq!(fs::read(cache).unwrap(), PDF);
+}
+
+#[test]
+fn failed_copy_defers_its_project_and_retry_completes_the_membership() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    let export = format!("{ARTICLE}{BOOK}");
+    let plan = profile.review(&export);
+    let id = plan.editions[0].id.clone();
+    fs::write(profile.source(), SECOND_PDF).unwrap();
+
+    let result = profile.stores().import(plan, &Progress::default());
+    assert_eq!((result.saved, result.projects, result.failed), (1, 1, 2));
+    assert!(!profile.cache.cached_path(&id).unwrap().exists());
+    assert_eq!(profile.research.load_projects().unwrap().records().len(), 1);
+
+    fs::write(profile.source(), PDF).unwrap();
+    let retry = profile.import(&export);
+    assert_eq!(
+        (retry.saved, retry.existing, retry.projects, retry.failed),
+        (1, 1, 1, 0)
+    );
+    let projects = profile.research.load_projects().unwrap();
+    let child = projects
+        .records()
+        .iter()
+        .find(|p| p.name() == "Physics / Photons")
+        .unwrap();
+    assert_eq!(child.papers(), &[id]);
+
+    profile
+        .research
+        .apply_project(ProjectCommand::Archive(child.id()))
+        .unwrap();
+    assert_eq!(profile.import(&export).failed, 1);
+    assert!(
+        profile
+            .research
+            .load_projects()
+            .unwrap()
+            .get(child.id())
+            .unwrap()
+            .is_archived()
+    );
+}
+
+#[test]
+fn distinct_pdf_editions_share_a_work_and_duplicates_do_not_multiply() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    fs::write(profile.root.path().join("files/second.pdf"), SECOND_PDF).unwrap();
+    let links = r##"<link:link rdf:resource="#second"/>"##;
+    let second = r##"<z:Attachment rdf:about="#second"><z:path rdf:resource="files/second.pdf"/></z:Attachment>"##;
+    let body = ARTICLE.replace("</bib:Article>", &format!("{links}</bib:Article>{second}"));
+    let duplicate = BOOK.replace("#book", "#other");
+    let export = format!("{body}{BOOK}{duplicate}");
+    let plan = profile.review(&export);
+    assert_eq!(plan.editions.len(), 3);
+    assert_eq!(plan.collections[1].members, [0, 1]);
+    assert_ne!(plan.editions[0].id, plan.editions[1].id);
+    assert_eq!(plan.editions[0].id.work_id(), plan.editions[1].id.work_id());
+    assert!(plan.notices.lines.iter().any(|s| s.contains("Duplicate")));
+    assert_eq!(profile.import(&export).saved, 3);
+    assert_eq!(profile.import(&export).existing, 3);
+}
+
+#[test]
+fn missing_unsafe_or_invalid_attachments_never_escape_or_create_cache_files() {
+    let profile = Profile::new();
+    fs::write(profile.root.path().join("private.pdf"), PDF).unwrap();
+    fs::write(profile.source(), b"%PDF-broken").unwrap();
+    for path in [
+        "files/no.pdf",
+        "files/42/one%20copy.pdf",
+        "files/../private.pdf",
+        "files/%2E%2E/private.pdf",
+        "files/%2fprivate.pdf",
+        "files/C:%5Cfoo.pdf",
+        "https://example.com/a.pdf",
+        "/private.pdf",
+    ] {
+        let plan = profile.review(&ARTICLE.replace("files/42/one%20copy.pdf", path));
+        assert!(!plan.editions[0].id.has_pdf(), "{path}");
+        assert!(plan.notices.lines.iter().any(|s| s.contains("Skipped PDF")));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let target = profile.root.path().join("private.pdf");
+        fs::remove_file(profile.source()).unwrap();
+        symlink(&target, profile.source()).unwrap();
+        assert!(!profile.review(ARTICLE).editions[0].id.has_pdf());
+        fs::remove_file(profile.source()).unwrap();
+        fs::hard_link(&target, profile.source()).unwrap();
+        assert!(!profile.review(ARTICLE).editions[0].id.has_pdf());
+    }
+    assert_eq!(profile.import(ARTICLE).saved, 1);
+    assert!(!profile.cache.directory().exists());
+}
+
+#[test]
+fn malformed_or_ambiguous_input_and_cancelled_review_do_not_write() {
+    let profile = Profile::new();
+    let path = profile.root.path().join("bad.rdf");
+    for input in [
+        b"\xff\xfe".to_vec(),
+        b"<rdf>".to_vec(),
+        b"<html/>".to_vec(),
+        rdf("").into_bytes(),
+        rdf(&format!("{BOOK}{BOOK}")).into_bytes(),
+        format!("<!DOCTYPE rdf:RDF [<!ENTITY test 'value'>]>{}", rdf(BOOK)).into_bytes(),
+    ] {
+        fs::write(&path, input).unwrap();
+        assert!(
+            profile
+                .stores()
+                .review(&path, &Progress::default())
+                .is_err()
+        );
+    }
+
+    let plan = profile.review(BOOK);
+    let progress = Progress::default();
+    progress.stopped.store(true, Ordering::Relaxed);
+    assert!(profile.stores().review(&path, &progress).is_err());
+    let report = profile.stores().import(plan, &progress);
+    assert!(report.stopped);
+    assert!(!profile.library.directory().exists());
+}
+
+#[test]
+fn incomplete_collections_and_cycles_cannot_create_misleading_projects() {
+    let profile = Profile::new();
+    let missing = ARTICLE.replace("rdf:resource=\"#item_1\"", "rdf:resource=\"#missing\"");
+    assert_eq!(profile.review(&missing).collections.len(), 1);
+    let cycle = ARTICLE.replace("rdf:resource=\"#item_1\"", "rdf:resource=\"#parent\"");
+    assert!(profile.review(&cycle).collections.is_empty());
+}
+
+#[test]
+fn cached_conflict_preserves_highlights_and_both_pdf_files() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    assert_eq!(profile.import(ARTICLE).saved, 1);
+
+    let saved = profile.library.load().unwrap();
+    let id = &saved.entries()[0].paper.id;
+    let cache = profile.cache.cached_path(id).unwrap();
+    let highlights = profile.library.directory().join("highlights");
+    fs::create_dir_all(&highlights).unwrap();
+    let path = highlights.join(format!("{}.json", file_stem(id).unwrap()));
+    fs::write(&path, "Local highlights").unwrap();
+    fs::write(&cache, SECOND_PDF).unwrap();
+
+    let result = profile.import(ARTICLE);
+    assert!(result.failed > 0);
+    assert!(result.notices.lines[0].contains("Saved PDF differs"));
+    assert_eq!(fs::read(&cache).unwrap(), SECOND_PDF);
+    assert_eq!(fs::read(profile.source()).unwrap(), PDF);
+    assert_eq!(fs::read_to_string(path).unwrap(), "Local highlights");
+    assert_eq!(profile.library.load().unwrap().entries(), saved.entries());
+}
+
+#[test]
+fn notes_failure_can_be_retried_after_the_paper_has_been_saved() {
+    let profile = Profile::new();
+    fs::create_dir_all(profile.library.directory()).unwrap();
+    fs::write(profile.notes.directory(), "Not a directory").unwrap();
+    let first = profile.import(ARTICLE);
+    assert_eq!((first.saved, first.notes, first.failed), (1, 0, 1));
+    assert_eq!(
+        fs::read_to_string(profile.notes.directory()).unwrap(),
+        "Not a directory"
+    );
+
+    fs::remove_file(profile.notes.directory()).unwrap();
+    let retry = profile.import(ARTICLE);
+    assert_eq!((retry.existing, retry.notes, retry.failed), (1, 1, 0));
+    assert_eq!(profile.notes.list().unwrap().len(), 1);
+}
+
+#[test]
+fn zotero_notebook_sources_require_the_exact_pdf_edition() {
+    use crate::workspace::notebook_sources::{SourceLink, extract};
+
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    let plan = profile.review(&format!("{ARTICLE}{BOOK}"));
+    let source = SourceLink::new(plan.editions[0].id.clone(), None).unwrap();
+    assert_eq!(extract(&source.markdown_link()), [source]);
+    assert!(SourceLink::new(plan.editions[1].id.clone(), None).is_none());
+}
+
+#[test]
+fn large_review_keeps_useful_unicode_records_and_bounds_warnings() {
+    let profile = Profile::new();
+    let mut export = String::new();
+    for n in 0..2_500 {
+        export.push_str(
+            &BOOK
+                .replace("#book", &format!("#item_{n}"))
+                .replace("Reference", &format!("📚 本 {n}")),
+        );
+        export.push_str("<bib:Article><z:itemType>article</z:itemType></bib:Article>");
+    }
+
+    let plan = profile.review(&export);
+    assert_eq!(plan.editions.len(), 2_500);
+    assert_eq!(plan.editions[2499].paper.title, "📚 本 2499");
+    assert_eq!(plan.notices.lines.len(), 500);
+    assert_eq!(plan.notices.omitted, 2_000);
+    assert!(!profile.library.directory().exists());
+}

@@ -1272,7 +1272,7 @@ pub(super) fn draw_editor(frame: &mut Frame, area: Rect, widget: &mut TextArea<'
     frame.render_widget(&*widget, area);
 }
 
-fn write_note(
+pub(super) fn write_note(
     store: &PaperNotes,
     paper: &Paper,
     text: &str,

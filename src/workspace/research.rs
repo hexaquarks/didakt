@@ -261,6 +261,45 @@ impl ResearchStore {
         operation(active)
     }
 
+    pub(super) fn project_names(&self) -> io::Result<Vec<String>> {
+        let state: ResearchState =
+            read_optional_json(&self.directory.join(STATE_FILE))?.unwrap_or_default();
+        Ok(state
+            .projects
+            .records()
+            .iter()
+            .map(|project| project.name().to_lowercase())
+            .collect())
+    }
+
+    pub(super) fn import_collection(&self, name: &str, papers: Vec<PaperId>) -> io::Result<bool> {
+        let _lock = self.library.lock_writes()?;
+        let state = self.read_and_recover()?;
+        let key = name.to_lowercase();
+
+        // Never extend a namesake, even an archived project. An exact repeat is harmless.
+        if let Some(existing) = state
+            .projects
+            .records()
+            .iter()
+            .find(|p| p.name().to_lowercase() == key)
+        {
+            if !existing.is_archived() && existing.papers() == papers {
+                return Ok(false);
+            }
+            return Err(io::Error::other(
+                "Project name already in use. Rename the collection and retry",
+            ));
+        }
+
+        let command = ProjectCommand::Create {
+            name: name.to_owned(),
+            papers,
+        };
+        self.update_project(state, command, None, |_| {})?;
+        Ok(true)
+    }
+
     pub fn apply_project(&self, command: ProjectCommand) -> io::Result<ProjectUpdate> {
         let _lock = self.library.lock_writes()?;
 
@@ -285,7 +324,17 @@ impl ResearchStore {
         source: Option<(Paper, ReadingPosition)>,
         on_saved: impl FnOnce(SaveOutcome),
     ) -> io::Result<ProjectUpdate> {
-        let mut state = self.read_and_recover()?;
+        let state = self.read_and_recover()?;
+        self.update_project(state, command, source, on_saved)
+    }
+
+    fn update_project(
+        &self,
+        mut state: ResearchState,
+        command: ProjectCommand,
+        source: Option<(Paper, ReadingPosition)>,
+        on_saved: impl FnOnce(SaveOutcome),
+    ) -> io::Result<ProjectUpdate> {
         let source_id = source.as_ref().map(|(paper, _)| &paper.id);
         if source_id.is_some_and(|id| !command.saved_editions().contains(id)) {
             return Err(io::Error::new(

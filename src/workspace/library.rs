@@ -114,6 +114,7 @@ struct CachedPdfCheck {
 pub(super) enum Action {
     OpenPaper(Paper),
     OpenNotes,
+    Import,
     Browse,
 }
 
@@ -322,6 +323,7 @@ impl Dashboard {
             KeyCode::Char(CLEAR_SAVED_FILTERS_KEY) => {
                 self.browser.filter(Filters::default(), &self.saved)
             }
+            KeyCode::Char('i') => return Some(Action::Import),
             KeyCode::Char('r') => self.retry_load(),
             KeyCode::Enter if self.empty() => return Some(Action::Browse),
             KeyCode::Enter => return self.openable_paper().cloned().map(Action::OpenPaper),

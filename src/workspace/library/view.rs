@@ -188,6 +188,7 @@ impl Dashboard {
     }
 
     fn heading_controls(&self, width: u16) -> Vec<(KeyCode, &'static str, &str)> {
+        let import = (KeyCode::Char('i'), "i", "Import");
         match self.search {
             Some(_) => vec![
                 (KeyCode::Enter, "Enter", "Apply"),
@@ -222,9 +223,17 @@ impl Dashboard {
                     keys.push(clear);
                 }
 
+                if controls_width(&keys, CONTROL_GAP)
+                    + CONTROL_GAP
+                    + control_line(import).width()
+                    + ALL.len()
+                    <= width
+                {
+                    keys.insert(0, import);
+                }
                 keys
             }
-            None => Vec::new(),
+            None => vec![import],
         }
     }
 
