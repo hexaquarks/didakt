@@ -21,6 +21,9 @@ pub struct Subject {
     pub related: Vec<&'static str>,
     pub arxiv: Vec<&'static str>,
     pub europe_pmc: Option<&'static str>,
+    pub doaj: Option<&'static str>,
+    pub doaj_codes: Vec<&'static str>,
+    pub doaj_terms: Vec<&'static str>,
     pub europe_terms: Vec<&'static str>,
     pub openalex_key: Option<&'static str>,
     pub openalex: Option<OpenAlexFilter>,
@@ -79,6 +82,9 @@ impl Catalog {
         self.subjects.iter().find(|subject| {
             subject.code.eq_ignore_ascii_case(code)
                 || subject
+                    .doaj
+                    .is_some_and(|key| key.eq_ignore_ascii_case(code))
+                || subject
                     .europe_pmc
                     .is_some_and(|key| key.eq_ignore_ascii_case(code))
                 || subject
@@ -111,7 +117,14 @@ impl Catalog {
                 .subjects
                 .iter()
                 .find(|subject| subject.europe_pmc == Some(key)),
-            Route::Arxiv(None) | Route::OpenAlex(None) | Route::EuropePmc(None) => None,
+            Route::Doaj(Some(key)) => self
+                .subjects
+                .iter()
+                .find(|subject| subject.doaj == Some(key)),
+            Route::Doaj(None)
+            | Route::Arxiv(None)
+            | Route::OpenAlex(None)
+            | Route::EuropePmc(None) => None,
         }
     }
 
@@ -119,7 +132,7 @@ impl Catalog {
     pub fn alternate(&self, route: Route, feed: Feed) -> Option<Route> {
         if matches!(
             route,
-            Route::EuropePmc(_) | Route::OpenAlex(Some(OpenAlexFilter::Topic(_)))
+            Route::Doaj(_) | Route::EuropePmc(_) | Route::OpenAlex(Some(OpenAlexFilter::Topic(_)))
         ) || !route.provider().supports(feed)
         {
             return None;
@@ -132,7 +145,7 @@ impl Catalog {
 
         // A keyword scope is selectable independently, never an automatic equivalent.
         subject.route_with(feed, |provider| {
-            provider != route.provider() && provider != Provider::EuropePmc
+            provider != route.provider() && matches!(provider, Provider::Arxiv | Provider::OpenAlex)
         })
     }
 }
@@ -170,6 +183,13 @@ impl Subject {
             && available(Provider::EuropePmc)
         {
             return Some(Route::EuropePmc(Some(key)));
+        }
+
+        if let Some(key) = self.doaj
+            && Provider::Doaj.supports(feed)
+            && available(Provider::Doaj)
+        {
+            return Some(Route::Doaj(Some(key)));
         }
 
         None

@@ -1119,14 +1119,19 @@ fn narrow_settings_keep_section_labels_and_borders_intact() {
 }
 
 #[test]
-fn compact_settings_show_all_three_provider_labels_with_focus() {
+fn compact_settings_show_all_four_provider_labels_with_focus() {
     let mut workspace = Workspace::default();
     prefix(&mut workspace, 's');
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
 
+    let smallest = text(&draw(&workspace, 28, 6));
+    for label in ["General", "OA", "arXiv", "PMC", "DOAJ"] {
+        assert!(smallest.contains(label), "{smallest}");
+    }
+
     let providers = text(&draw(&workspace, 32, 9));
-    for label in ["OpenAlex", "arXiv", "EPMC"] {
+    for label in ["OpenAlex", "arXiv", "Europe PMC", "DOAJ"] {
         assert!(providers.contains(label), "{providers}");
     }
 }
@@ -2171,9 +2176,12 @@ fn paper_sources_distinguish_unknown_and_zero_and_require_one_provider() {
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Enter);
         let blocked = text(&draw(&workspace, width, height));
         assert!(blocked.contains("Keep one provider enabled"), "{blocked}");
-        assert!(blocked.contains("☑ Europe PMC"));
+        assert!(blocked.contains("☐ Europe PMC"));
+        assert!(blocked.contains("☑ DOAJ"));
         assert!(blocked.contains("☐ arXiv"));
         assert!(blocked.contains("☐ OpenAlex"));
 
@@ -2218,6 +2226,8 @@ fn tab_navigation_keeps_provider_changes_in_the_dialog_until_apply() {
 
         press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Tab);
+        assert!(text(&draw(&workspace, COMPACT_COLUMNS, 18)).contains("☑ DOAJ"));
         press(&mut workspace, KeyCode::Tab);
         assert!(text(&draw(&workspace, COMPACT_COLUMNS, 18)).contains("readable PDF"));
         press(&mut workspace, KeyCode::Tab);
@@ -2282,6 +2292,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
+        click_label(&mut workspace, &providers, "☑ DOAJ");
         click_label(&mut workspace, &providers, "☑ Europe PMC");
         click_label(&mut workspace, &providers, "☑ arXiv");
         let paused = draw(&workspace, width, height);

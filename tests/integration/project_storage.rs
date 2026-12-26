@@ -238,3 +238,62 @@ fn renaming_a_project_keeps_unrecognized_data_in_the_shared_file() {
     assert_eq!(project["name"], "Final");
     assert_eq!(project["metadata"], metadata);
 }
+
+#[test]
+fn rediscovering_a_revised_doaj_pdf_keeps_resume_queue_and_project_on_the_saved_copy() {
+    let profile = tempfile::tempdir().unwrap();
+    let path = profile.path().join("library");
+    let edition = |bytes: &[u8]| {
+        let mut article = paper(NonZeroU32::MIN);
+        article.id = PaperId::Doaj {
+            doaj_id: "fedcba9876543210fedcba9876543210".into(),
+            pdf_digest: blake3::hash(bytes).to_hex().to_string(),
+        };
+        article
+    };
+    let mut bytes = include_bytes!("../fixtures/pixel-smoke.pdf").to_vec();
+    let original = edition(&bytes);
+    bytes.push(b' ');
+    let revised = edition(&bytes);
+    let position = ReadingPosition {
+        page: 2,
+        pdf_scroll_row: 6,
+        pdf_scroll_page_rows: 42,
+    };
+    let library = Library::new(path.clone());
+    library.save(original.clone(), position).unwrap();
+
+    let store = ResearchStore::new(path.clone());
+    let project = store
+        .apply_project(ProjectCommand::Create {
+            name: "Readings".into(),
+            papers: vec![original.id.clone()],
+        })
+        .unwrap()
+        .id;
+    store
+        .apply_queue(QueueCommand::Add {
+            id: original.id.clone(),
+            opened_at: None,
+            queued_at: time::OffsetDateTime::UNIX_EPOCH,
+        })
+        .unwrap();
+    library.ensure_saved(revised.clone()).unwrap();
+
+    let reopened = Library::new(path.clone());
+    assert_eq!(reopened.load().unwrap().entries().len(), 2);
+    let saved = reopened.ensure_saved(original).unwrap();
+    assert_eq!(saved.position, position);
+    let other = reopened.ensure_saved(revised).unwrap();
+    assert_eq!(other.position, ReadingPosition::default());
+
+    let research = ResearchStore::new(path);
+    let projects = research.load_projects().unwrap();
+    let papers = projects.get(project).unwrap().papers();
+    assert!(papers.contains(&saved.paper.id));
+    assert!(!papers.contains(&other.paper.id));
+    assert_eq!(
+        research.load_queue().unwrap().up_next()[0].id,
+        saved.paper.id
+    );
+}

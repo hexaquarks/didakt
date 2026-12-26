@@ -1908,7 +1908,12 @@ fn clearing_favorites_keeps_the_activated_subscription_for_unstar() {
             press(&mut workspace, KeyCode::Tab);
             press(&mut workspace, KeyCode::Esc);
             let favorites = render(&workspace, width, height);
-            assert!(favorites.contains(&format!("★ {code}")), "{favorites}");
+            let label = if code == "cs" {
+                "Computer Science"
+            } else {
+                code
+            };
+            assert!(favorites.contains(&format!("★ {label}")), "{favorites}");
             assert!(favorites.contains(&format!("★ {sibling}")), "{favorites}");
             press(&mut workspace, KeyCode::Char('s'));
             drop(workspace);
@@ -6739,28 +6744,38 @@ fn mixed_favorites_keep_their_columns_when_scrolling() {
 
 #[test]
 fn shared_field_favorites_distinguish_saved_routes_only_while_both_are_visible() {
-    let mut workspace = Workspace::default();
-    open_shortcut(&mut workspace);
-    for key in ["field:11", "epmc:agriculture"] {
-        filter_subjects(&mut workspace, key);
+    for (native, provider) in [
+        ("doaj:agriculture-biology", "DOAJ"),
+        ("epmc:agriculture", "Europe PMC"),
+    ] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        for key in ["field:11", native] {
+            filter_subjects(&mut workspace, key);
+            press(&mut workspace, KeyCode::Char('s'));
+        }
+
+        filter_subjects(&mut workspace, "");
+        press(&mut workspace, KeyCode::Char('v'));
+
+        for (width, height) in [(58, 18), (120, 28)] {
+            let both = render(&workspace, width, height);
+            assert_eq!(both.matches("Agriculture &").count(), 2, "{both}");
+            assert_eq!(both.matches("Biology").count(), 2, "{both}");
+            assert_eq!(both.matches("★ bio").count(), 2, "{both}");
+            assert_eq!(
+                both.matches(&format!("★ bio {provider}")).count(),
+                1,
+                "{both}"
+            );
+        }
+
+        press(&mut workspace, KeyCode::End);
         press(&mut workspace, KeyCode::Char('s'));
+        let single = render(&workspace, 58, 18);
+        assert!(single.contains("★ Agriculture & Biology"), "{single}");
+        assert!(!single.contains("★ bio"), "{single}");
     }
-
-    filter_subjects(&mut workspace, "");
-    press(&mut workspace, KeyCode::Char('v'));
-
-    for (width, height) in [(58, 18), (120, 28)] {
-        let both = render(&workspace, width, height);
-        assert_eq!(both.matches("Agriculture & Biology").count(), 2, "{both}");
-        assert_eq!(both.matches("★ bio").count(), 2, "{both}");
-        assert_eq!(both.matches("★ bio Europe PMC").count(), 1, "{both}");
-    }
-
-    press(&mut workspace, KeyCode::End);
-    press(&mut workspace, KeyCode::Char('s'));
-    let single = render(&workspace, 58, 18);
-    assert!(single.contains("★ Agriculture & Biology"), "{single}");
-    assert!(!single.contains("★ bio"), "{single}");
 }
 
 #[test]
@@ -7031,21 +7046,51 @@ fn imported_stars_start_on_the_first_actual_subscription_in_sidebar_order() {
 }
 
 #[test]
-fn returning_to_all_providers_keeps_the_displayed_europe_favorite_and_opens_its_route() {
-    for (width, height, code, key) in [
-        (58, 18, "mol.CR", "epmc:cancer-research"),
-        (120, 28, "med.ONC", "epmc:oncology"),
+fn returning_to_all_providers_keeps_the_displayed_favorite_and_opens_its_route() {
+    for (width, height, code, steps, provider, route) in [
+        (
+            58,
+            18,
+            "mol.CR",
+            3,
+            "Europe PMC",
+            Route::EuropePmc(Some("epmc:cancer-research")),
+        ),
+        (
+            120,
+            28,
+            "med.ONC",
+            3,
+            "Europe PMC",
+            Route::EuropePmc(Some("epmc:oncology")),
+        ),
+        (
+            58,
+            18,
+            "cs.SP",
+            4,
+            "DOAJ",
+            Route::Doaj(Some("doaj:signal-processing")),
+        ),
+        (
+            120,
+            28,
+            "cs",
+            4,
+            "DOAJ",
+            Route::Doaj(Some("doaj:computer-science")),
+        ),
     ] {
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
         press(&mut workspace, KeyCode::Char('u'));
-        for _ in 0..3 {
+        for _ in 0..steps {
             press(&mut workspace, KeyCode::Down);
         }
         press(&mut workspace, KeyCode::Char(' '));
         press(&mut workspace, KeyCode::Enter);
         let selected = render(&workspace, width, height);
-        assert!(selected.contains("Europe PMC"), "{selected}");
+        assert!(selected.contains(provider), "{selected}");
 
         filter_subjects(&mut workspace, code);
         press(&mut workspace, KeyCode::Char('s'));
@@ -7057,11 +7102,16 @@ fn returning_to_all_providers_keeps_the_displayed_europe_favorite_and_opens_its_
 
         let favorites = render(&workspace, width, height);
         assert!(favorites.contains("All providers"), "{favorites}");
-        assert!(favorites.contains(&format!("★ {code}")), "{favorites}");
+        let label = if code == "cs" {
+            "Computer Science"
+        } else {
+            code
+        };
+        assert!(favorites.contains(&format!("★ {label}")), "{favorites}");
 
         press(&mut workspace, KeyCode::Enter);
         let request = workspace.take_discovery_update().unwrap();
-        assert_eq!(request.query.unwrap().route(), Route::EuropePmc(Some(key)));
+        assert_eq!(request.query.unwrap().route(), route);
     }
 }
 

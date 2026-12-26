@@ -55,6 +55,7 @@ fn provider_name(provider: Provider) -> &'static str {
         Provider::Arxiv => "arXiv",
         Provider::OpenAlex => "OpenAlex",
         Provider::EuropePmc => "Europe PMC",
+        Provider::Doaj => "DOAJ",
     }
 }
 

@@ -11,12 +11,13 @@ use ratatui::{
 use super::{Workspace, terminal_icons, view};
 use crate::{discovery::Sources, theme};
 
-const HEIGHT: u16 = 9;
-const OPTIONS: [Sources; 4] = [
+const HEIGHT: u16 = 10;
+const OPTIONS: [Sources; 5] = [
     Sources::All,
     Sources::Arxiv,
     Sources::OpenAlex,
     Sources::EuropePmc,
+    Sources::Doaj,
 ];
 
 fn label(choice: Sources) -> &'static str {
@@ -25,6 +26,7 @@ fn label(choice: Sources) -> &'static str {
         Sources::Arxiv => "arXiv",
         Sources::OpenAlex => "OpenAlex",
         Sources::EuropePmc => "Europe PMC",
+        Sources::Doaj => "DOAJ",
         _ => "Unavailable",
     }
 }
@@ -64,7 +66,7 @@ pub(super) struct Picker {
 
 struct Dialog {
     area: Rect,
-    options: [Rect; 4],
+    options: [Rect; 5],
     rule: Rect,
     footer: Rect,
 }
@@ -77,8 +79,9 @@ impl Dialog {
         );
         let content = view::dialog_content(area);
         let [list, rule, footer] = view::shortcut_rows(content, 1, OPTIONS.len() as u16);
-        let [_, first, second, third, fourth] = Layout::vertical([
+        let [_, first, second, third, fourth, fifth] = Layout::vertical([
             Constraint::Fill(1),
+            Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
@@ -88,7 +91,7 @@ impl Dialog {
 
         Self {
             area,
-            options: [first, second, third, fourth],
+            options: [first, second, third, fourth, fifth],
             rule,
             footer,
         }

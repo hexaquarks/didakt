@@ -16,9 +16,9 @@ use crate::{
 // Keep all toggles on screen even when only one provider's details fit.
 const OPENALEX_ROWS: u16 = 3;
 const ARXIV_ROWS: u16 = 2;
-const EXPANDED_HEIGHT: u16 = OPENALEX_ROWS + ARXIV_ROWS + 6;
-const HEADING_HEIGHT: u16 = EXPANDED_HEIGHT + 2;
-const SPACIOUS_HEIGHT: u16 = HEADING_HEIGHT + 3;
+const EXPANDED_HEIGHT: u16 = OPENALEX_ROWS + ARXIV_ROWS + 8;
+const HEADING_HEIGHT: u16 = EXPANDED_HEIGHT + 3;
+const SPACIOUS_HEIGHT: u16 = HEADING_HEIGHT + 5;
 const MIN_DETAIL_WIDTH: u16 = 30;
 const MIN_STATUS_WIDTH: u16 = 22;
 const MAX_METER_WIDTH: usize = 24;
@@ -42,13 +42,24 @@ fn provider_area(mut content: Rect) -> Rect {
     content
 }
 
-pub(super) fn options(content: Rect) -> [Rect; 3] {
+pub(super) fn options(content: Rect) -> [Rect; 4] {
     let content = provider_area(content);
-    if content.height <= 3 {
-        // OpenAlex needs more space than arXiv and the compact EPMC label.
-        let openalex_width = terminal_icons::CHECKBOX_WIDTH + "OpenAlex".len() as u16;
+    if content.height == 1 && content.width < 32 {
+        // The section menu wraps at this width, leaving one row for all four.
         return Layout::horizontal([
-            Constraint::Length(openalex_width),
+            Constraint::Length(4),
+            Constraint::Length(7),
+            Constraint::Length(5),
+            Constraint::Fill(1),
+        ])
+        .spacing(1)
+        .areas(content);
+    }
+    if content.height <= 3 && content.width >= 32 {
+        // Keep a scrollable detail line even on six-line screens.
+        return Layout::horizontal([
+            Constraint::Length(10),
+            Constraint::Length(7),
             Constraint::Fill(1),
             Constraint::Fill(1),
         ])
@@ -57,6 +68,14 @@ pub(super) fn options(content: Rect) -> [Rect; 3] {
             height: 1,
             ..content
         });
+    }
+
+    if content.height <= 3 || (content.height <= 6 && content.width >= 46) {
+        let mut rows = content.rows();
+        let halves = Layout::horizontal([Constraint::Fill(1); 2]).spacing(2);
+        let [openalex, arxiv] = halves.areas(rows.next().unwrap_or_default());
+        let [europe, doaj] = halves.areas(rows.next().unwrap_or_default());
+        return [openalex, arxiv, europe, doaj];
     }
 
     let mut first = Rect {
@@ -70,7 +89,7 @@ pub(super) fn options(content: Rect) -> [Rect; 3] {
     let mut second = first;
     second.y += 1;
     if content.height >= EXPANDED_HEIGHT {
-        second.y += OPENALEX_ROWS + 1;
+        second.y += OPENALEX_ROWS;
         if content.height >= SPACIOUS_HEIGHT {
             second.y += 2;
         }
@@ -83,7 +102,13 @@ pub(super) fn options(content: Rect) -> [Rect; 3] {
             third.y += 1;
         }
     }
-    [first, second, third]
+    let mut fourth = third;
+    fourth.y += 1;
+    if content.height >= EXPANDED_HEIGHT {
+        fourth.y += 2 + u16::from(content.height >= SPACIOUS_HEIGHT);
+    }
+
+    [first, second, third, fourth]
 }
 
 impl SettingsDialog {
@@ -113,7 +138,7 @@ impl SettingsDialog {
         };
         frame.render_widget(Paragraph::new(label).style(style), row);
         let content = provider_area(layout.content);
-        let [openalex, arxiv, europe] = layout.options;
+        let [openalex, arxiv, europe, doaj] = layout.options;
         let expanded = content.height >= EXPANDED_HEIGHT;
         let spacious = content.height >= SPACIOUS_HEIGHT;
 
@@ -125,6 +150,7 @@ impl SettingsDialog {
         self.draw_provider(frame, arxiv, Provider::Arxiv, "arXiv", expanded);
 
         self.draw_provider(frame, europe, Provider::EuropePmc, "Europe PMC", expanded);
+        self.draw_provider(frame, doaj, Provider::Doaj, "DOAJ", expanded);
 
         let indent =
             terminal_icons::CHECKBOX_WIDTH.min(content.width.saturating_sub(MIN_DETAIL_WIDTH));
@@ -138,9 +164,12 @@ impl SettingsDialog {
         };
 
         if expanded {
-            let alex_area = details(openalex.bottom(), arxiv.y - 1);
+            let alex_area = details(openalex.bottom(), arxiv.y);
             let arxiv_area = details(arxiv.bottom(), europe.y);
-            let europe_area = details(europe.bottom(), content.bottom());
+            let europe_area = details(europe.bottom(), doaj.y);
+            let doaj_area = details(doaj.bottom(), content.bottom());
+            let doaj_lines = provider_details(Provider::Doaj, quota, doaj_area.width, spacious);
+            frame.render_widget(Paragraph::new(doaj_lines), doaj_area);
             let europe_lines =
                 provider_details(Provider::EuropePmc, quota, europe_area.width, spacious);
             frame.render_widget(Paragraph::new(europe_lines), europe_area);
@@ -153,9 +182,9 @@ impl SettingsDialog {
             return;
         }
 
-        let remaining = content.bottom().saturating_sub(europe.bottom());
+        let remaining = content.bottom().saturating_sub(doaj.bottom());
         let gap = u16::from(remaining > OPENALEX_ROWS);
-        let area = details(europe.bottom() + gap, content.bottom());
+        let area = details(doaj.bottom() + gap, content.bottom());
         let mut lines = provider_details(self.detail, quota, area.width, spacious);
         let rows = ListRows::single_lines(lines.len(), area.height);
         let body = rows.body(area);
@@ -188,10 +217,11 @@ impl SettingsDialog {
             theme::title(true)
         };
 
-        let name = if provider == Provider::EuropePmc && area.width < 12 {
-            "EPMC"
-        } else {
-            name
+        let name = match provider {
+            Provider::OpenAlex if area.width < 10 => "OA",
+            Provider::EuropePmc if area.width < 6 => "PMC",
+            Provider::EuropePmc if area.width < 12 => "EPMC",
+            _ => name,
         };
         let label = Line::from(vec![terminal_icons::checkbox(enabled), Span::raw(name)]);
         frame.render_widget(Paragraph::new(label).style(style), area);
@@ -216,6 +246,7 @@ fn provider_details(
     let coverage = match provider {
         Provider::OpenAlex => "Papers across all fields",
         Provider::EuropePmc => "Biomedical research",
+        Provider::Doaj => "Open access journals",
         Provider::Arxiv => "Science and math preprints",
     };
     let mut lines = vec![Line::styled(coverage, theme::muted())];
@@ -236,6 +267,7 @@ fn provider_details(
                 lines.push(metric("Daily credits", "Unavailable"));
             }
         }
+        Provider::Doaj => lines.push(metric("Requests/second", "2")),
         Provider::EuropePmc => lines.push(metric("Quota", "Unknown")),
         Provider::Arxiv => lines.push(metric("Request interval", "3 seconds")),
     }

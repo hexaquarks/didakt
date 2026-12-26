@@ -12,6 +12,7 @@ use crate::markdown;
 use crate::paper::PaperId;
 
 const EUROPE_PMC_PREFIX: &str = "didakt://europe-pmc/";
+const DOAJ_PREFIX: &str = "didakt://doaj/";
 const OPENALEX_PREFIX: &str = "didakt://openalex/";
 const SOURCE_PREFIX: &str = "didakt://arxiv/";
 const PAGE_QUERY_PREFIX: &str = "?p=";
@@ -94,6 +95,12 @@ impl SourceLink {
             } => {
                 format!("{EUROPE_PMC_PREFIX}{pmcid}.{version}/{pdf_digest}")
             }
+            PaperId::Doaj {
+                doaj_id,
+                pdf_digest,
+            } => {
+                format!("{DOAJ_PREFIX}{doaj_id}/{pdf_digest}")
+            }
             PaperId::OpenAlex {
                 openalex_id,
                 pdf_digest,
@@ -119,6 +126,9 @@ impl SourceLink {
             let (work, digest) = path.split_once('/')?;
             let (pmcid, version) = work.split_once('.')?;
             PaperId::europe_pmc(pmcid, version.parse().ok()?, digest)?
+        } else if let Some(path) = edition.strip_prefix(DOAJ_PREFIX) {
+            let (work, digest) = path.split_once('/')?;
+            PaperId::doaj(work, digest)?
         } else if let Some(path) = edition.strip_prefix(OPENALEX_PREFIX) {
             let (work, digest) = path.split_once('/')?;
             PaperId::openalex(work, digest)?

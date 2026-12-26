@@ -49,6 +49,31 @@ class CatalogTests(unittest.TestCase):
 
                 ancestor = self.nodes[ancestor["parent"]]
 
+    def test_doaj_scopes_are_reviewed_visible_subjects(self):
+        routes = self.routes["doaj"]
+        self.assertEqual(routes["doaj:linguistics"], "d226")
+        self.assertEqual(routes["doaj:signal-processing"], "d145")
+        self.assertTrue(set(self.data["fields"]).issubset(routes.values()))
+        for node in self.nodes.values():
+            if not node["code"] or not node["parent"] or node["name"].startswith("Other "):
+                self.assertNotIn("doaj", node["native"])
+
+    def test_doaj_rejects_unknown_classes_and_ambiguous_scopes(self):
+        for row in (
+            "d307\tdoaj:invalid\tUNKNOWN\t-",
+            "d307\tdoaj:invalid\t-\t-",
+            "d307\tdoaj:invalid\t-\tart OR *",
+            "d307\tdoaj:linguistics\t-\tcomputing",
+            "d001\tdoaj:invalid\t-\tphysics",
+        ):
+            with self.subTest(row=row), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder) / "catalog"
+                shutil.copytree(catalog.REGISTRY, root)
+                with (root / "doaj.tsv").open("a") as source:
+                    source.write(row + "\n")
+                with self.assertRaises(ValueError):
+                    catalog.build(root)
+
     def test_vertical_slice(self):
         ai = self.subject("cs.AI")
         self.assertEqual(ai["name"], "Artificial Intelligence")
@@ -128,7 +153,7 @@ class CatalogTests(unittest.TestCase):
                     catalog.build(registry)
 
     def test_complete_bidirectional_lookup(self):
-        self.assertEqual(set(self.routes), {"arxiv", "openalex", "europe_pmc"})
+        self.assertEqual(set(self.routes), {"arxiv", "openalex", "europe_pmc", "doaj"})
         self.assertEqual(len(self.routes["arxiv"]), 155)
         topics = [key for key in self.routes["openalex"] if key.startswith("topic:")]
         self.assertEqual(len(topics), 4516)

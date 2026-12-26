@@ -540,13 +540,48 @@ impl Picker {
     fn refilter(&mut self) {
         let query = self.search.lines()[0].to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
+        let exact = query.trim();
+        let native =
+            exact.starts_with("doaj:") && crate::taxonomy::subscription_route(exact).is_some();
         self.matches = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| words.iter().all(|word| entry.searchable.contains(word)))
+            .filter(|(_, entry)| {
+                if native {
+                    return matches!(&entry.choice, Choice::Subject(Some(key)) if key == exact);
+                }
+                words.iter().all(|word| entry.searchable.contains(word))
+            })
             .map(|(index, _)| index)
             .collect();
+
+        // Keep column widths stable, but qualify a route only while its
+        // other saved scope is also in the filtered list.
+        if self.origin != DraftOrigin::Saved {
+            let shown: Vec<_> = self
+                .matches
+                .iter()
+                .filter_map(|&index| match &self.entries[index].choice {
+                    Choice::Subject(Some(key)) => Some(key.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let codes: Vec<_> = self
+                .matches
+                .iter()
+                .filter_map(|&index| {
+                    let Choice::Subject(Some(key)) = &self.entries[index].choice else {
+                        return None;
+                    };
+                    (key.starts_with("doaj:") || key.starts_with("epmc:"))
+                        .then(|| (index, subscription_details(key, &shown).0))
+                })
+                .collect();
+            for (index, code) in codes {
+                self.entries[index].code = code;
+            }
+        }
 
         self.selected = 0;
         *self.scroll.get_mut() = ListScroll::default();
@@ -904,6 +939,25 @@ mod tests {
         assert!(matches!(
             picker.apply(),
             Result::Apply(Some(keys)) if keys == BTreeSet::from(["field:17".into()])
+        ));
+    }
+
+    #[test]
+    fn doaj_exact_key_does_not_match_a_longer_native_key_or_keep_a_duplicate_label() {
+        let subscriptions = vec![
+            "doaj:linguistics",
+            "doaj:linguistics-and-language-social-sciences",
+            "subfield:1203",
+        ];
+        let mut picker = Picker::subjects(subscriptions, None);
+        picker.handle(Event::Paste("doaj:linguistics".into()));
+        assert_eq!(picker.matches.len(), 1);
+        let entry = &picker.entries[picker.matches[0]];
+        assert!(!entry.code.contains("DOAJ"));
+        picker.toggle();
+        assert!(matches!(
+            picker.apply(),
+            Result::Apply(Some(keys)) if keys == BTreeSet::from(["doaj:linguistics".into()])
         ));
     }
 

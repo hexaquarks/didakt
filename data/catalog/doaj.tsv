@@ -1,0 +1,399 @@
+id	key	codes	terms
+d002	doaj:computer-science	QA75.5-76.95,QA76.75-76.765,TK7885-7895	computer science|computer engineering|computer programming|machine learning
+d003	doaj:artificial-intelligence	-	artificial intelligence|machine learning|deep learning
+d004	doaj:machine-learning	-	machine learning|deep learning|supervised learning
+d006	doaj:biochemistry-genetics-molecular-biology	QH426-470,QD415-436,QP501-801	biochemistry|genetics|molecular biology|gene expression
+d007	doaj:cancer-research	RC254-282	cancer research|tumor biology|tumour biology|carcinogenesis
+d009	doaj:medicine	R,R5-920,RC31-1245,RD1-811,RJ1-570,RA1-1270	clinical medicine|clinical trial|patient care|clinical practice
+d010	doaj:oncology	RC254-282	oncology|cancer treatment|chemotherapy|radiotherapy
+d011	doaj:physics-astronomy	QC1-999,QC1-75,QB1-991,QB460-466	astrophysics|quantum physics|particle physics
+d012	doaj:astronomy-and-astrophysics	QB1-991,QB460-466	astronomy|astrophysics
+d013	doaj:astrophysics-of-galaxies	-	galaxy formation|galactic evolution|galaxy evolution|galaxy clusters
+d014	doaj:dentistry	RK1-715	dentistry|dental|oral health
+d015	doaj:general-dentistry	-	general dentistry|dental care|oral hygiene|dental caries
+d016	doaj:oral-surgery	-	oral surgery|maxillofacial surgery|tooth extraction
+d017	doaj:orthodontics	-	orthodontics|orthodontic|malocclusion
+d018	doaj:periodontics	-	periodontics|periodontitis|periodontal
+d019	doaj:health-professions	-	health professions|allied health|health professionals
+d020	doaj:complementary-and-manual-therapy	-	manual therapy|chiropractic|osteopathic manipulation
+d021	doaj:emergency-medical-services	-	emergency medical services|prehospital|paramedic
+d022	doaj:general-health-professions	-	allied health professions|allied health professionals|health professions education
+d023	doaj:health-information-management	-	health information management|electronic health records|medical records
+d024	doaj:medical-laboratory-technology	-	medical laboratory technology|clinical laboratory|laboratory diagnostics
+d025	doaj:medical-terminology	-	medical terminology|clinical terminology|medical nomenclature
+d026	doaj:occupational-therapy	-	occupational therapy|occupational therapists
+d027	doaj:pharmacy	RS1-441	pharmacy|pharmacists|pharmaceutical care
+d028	doaj:physical-therapy-sports-therapy-and-rehabilitation	-	physical therapy|physiotherapy|sports rehabilitation
+d029	doaj:speech-and-hearing	-	speech therapy|audiology|hearing loss|speech disorders
+d030	doaj:anatomy	QM1-695	anatomy|anatomical|human morphology
+d031	doaj:anesthesiology-and-pain-medicine	RD78.3-87.3	anesthesiology|anaesthesiology|anesthesia|anaesthesia|pain management
+d032	doaj:biochemistry-medical	-	medical biochemistry|biochemical markers|biochemical diagnosis
+d033	doaj:cardiology-and-cardiovascular-medicine	RC666-701	cardiology|cardiovascular|cardiac|heart failure|coronary artery
+d034	doaj:clinical-neurology	RC346-429	clinical neurology|neurological disorders|neurological disease|ischemic stroke
+d035	doaj:complementary-and-alternative-medicine	RX1-681,RZ201-999	complementary medicine|alternative medicine|acupuncture|herbal medicine
+d036	doaj:critical-care-and-intensive-care-medicine	-	critical care|intensive care|critically ill
+d037	doaj:dermatology	RL1-803	dermatology|skin disease|dermatitis|psoriasis
+d038	doaj:emergency-medicine	RC86-88.9	emergency medicine|emergency department|emergency care
+d039	doaj:endocrinology-diabetes-and-metabolism	RC648-665	clinical endocrinology|diabetes|metabolic syndrome|thyroid disease
+d040	doaj:epidemiology	-	epidemiology|epidemiological|disease incidence
+d041	doaj:family-practice	-	family medicine|general practice|family practice|primary care
+d042	doaj:gastroenterology	-	gastroenterology|gastrointestinal|inflammatory bowel disease
+d043	doaj:genetics-clinical	-	clinical genetics|genetic testing|genetic counseling|genetic counselling
+d044	doaj:geriatrics-and-gerontology	RC952-954.6	geriatrics|gerontology|geriatric|older adults
+d045	doaj:health-informatics	R858-859.7	health informatics|medical informatics|clinical informatics|digital health
+d046	doaj:hematology	RC633-647.5	hematology|haematology|blood disorders|anemia|anaemia
+d047	doaj:hepatology	-	hepatology|liver disease|hepatitis|cirrhosis
+d048	doaj:immunology-and-allergy	RC581-607	clinical immunology|allergy|allergic|hypersensitivity
+d049	doaj:infectious-diseases	RC109-216	infectious diseases|infectious disease|bacterial infection|viral infection
+d050	doaj:internal-medicine	RC31-1245	internal medicine|general medicine|internists
+d051	doaj:microbiology-medical	-	medical microbiology|clinical microbiology|microbial diagnosis
+d052	doaj:nephrology	-	nephrology|kidney disease|renal failure|dialysis
+d053	doaj:obstetrics-and-gynecology	RG1-991	obstetrics|gynecology|gynaecology|pregnancy
+d054	doaj:ophthalmology	RE1-994	ophthalmology|retinal|glaucoma|cataract
+d055	doaj:orthopedics-and-sports-medicine	RD701-811,RC1200-1245	orthopedics|orthopaedics|sports medicine|musculoskeletal injury
+d056	doaj:otorhinolaryngology	RF1-547	otorhinolaryngology|otolaryngology|sinusitis|otitis
+d057	doaj:pathology-and-forensic-medicine	RB1-214	pathology|histopathology|forensic medicine|autopsy
+d058	doaj:pediatrics-perinatology-and-child-health	RJ1-570	pediatrics|paediatrics|pediatric|paediatric|perinatal|child health
+d059	doaj:pharmacology-medical	-	clinical pharmacology|drug interactions|adverse drug reactions
+d060	doaj:physiology-medical	-	clinical physiology|human physiology|pathophysiology
+d061	doaj:psychiatry-and-mental-health	RC435-571	psychiatry|mental health|psychiatric|mental disorders
+d062	doaj:public-health-environmental-and-occupational-health	RA1-1270,RC963-969	public health|occupational health|environmental health
+d063	doaj:pulmonary-and-respiratory-medicine	RC705-779	respiratory medicine|pulmonology|lung disease|asthma
+d064	doaj:radiology-nuclear-medicine-and-imaging	-	radiology|nuclear medicine|medical imaging|magnetic resonance imaging
+d065	doaj:rehabilitation	-	rehabilitation|rehabilitative|functional recovery
+d066	doaj:reproductive-medicine	-	reproductive medicine|infertility|assisted reproduction
+d067	doaj:rheumatology	-	rheumatology|rheumatoid arthritis|rheumatic diseases
+d068	doaj:surgery	RD1-811	surgery|surgical|postoperative
+d069	doaj:transplantation	-	transplantation|organ transplant|graft rejection
+d070	doaj:urology	-	urology|urological|urinary tract|prostate
+d071	doaj:nursing	RT1-120	nursing|nurses|nurse
+d072	doaj:issues-ethics-and-legal-aspects	-	nursing ethics|nursing law|ethical issues in nursing
+d073	doaj:leadership-and-management	-	nursing leadership|nursing management|nurse managers
+d074	doaj:nutrition-and-dietetics	TX341-641	nutrition|dietetics|dietary intake
+d075	doaj:research-and-theory	-	nursing research|nursing theory|nursing practice
+d076	doaj:veterinary-medicine	SF600-1100	veterinary medicine|veterinary|animal health
+d077	doaj:equine	-	equine|horses
+d078	doaj:small-animals	-	small animal practice|canine|feline|companion animals
+d079	doaj:agriculture-biology	S,S1-972,SB1-1110,QH301-705.5,QK1-989,QL1-991	agriculture|biology|agricultural|biological sciences
+d080	doaj:agronomy-and-crop-science	-	agronomy|crop science|crop yield|crop production
+d081	doaj:animal-science-and-zoology	QL1-991,SF1-1100	animal science|zoology|animal behavior|animal behaviour
+d082	doaj:aquatic-science	-	aquatic science|aquatic ecosystems|marine biology|freshwater ecology
+d083	doaj:ecology-evolution-behavior-and-systematics	QH359-425,QH540-549.5	animal ecology|evolutionary biology|biodiversity|phylogenetics
+d084	doaj:food-science	TP368-456	food science|food safety|food processing
+d085	doaj:forestry	SD1-669.5	forestry|forest ecology|forest management
+d086	doaj:general-agricultural-and-biological-sciences	-	agricultural sciences|agricultural biology|biological sciences
+d087	doaj:horticulture	-	horticulture|horticultural|fruit production
+d088	doaj:insect-science	-	entomology|insects|insect
+d089	doaj:plant-science	QK1-989,SB1-1110	plant science|plant biology|plant growth|plant physiology
+d090	doaj:soil-science	-	soil science|soil microbiome|soil fertility|soil health
+d091	doaj:aging	-	biological aging|biological ageing|cellular senescence|healthy aging|healthy ageing|aging process
+d092	doaj:biochemistry	QD415-436,QP501-801	biochemistry|biochemical|enzyme kinetics
+d093	doaj:biophysics	-	biophysics|biophysical|molecular dynamics
+d094	doaj:biotechnology	TP248.13-248.65	biotechnology|bioengineering|genetic engineering
+d095	doaj:cell-biology	QH573-671	cell biology|cellular signaling|cell signalling|cell division|cell cycle
+d096	doaj:clinical-biochemistry	-	clinical biochemistry|clinical chemistry|serum biomarkers
+d097	doaj:developmental-biology	-	developmental biology|embryogenesis|embryonic development
+d098	doaj:endocrinology	-	endocrinology|endocrine|hormones
+d099	doaj:genetics	QH426-470	genetics|genetic variation|genetic variants|heredity
+d100	doaj:molecular-biology	-	molecular biology|gene expression|protein synthesis
+d101	doaj:molecular-medicine	-	molecular medicine|molecular diagnostics|molecular therapy
+d102	doaj:physiology	QP1-981	physiology|physiological|homeostasis
+d103	doaj:structural-biology	-	structural biology|protein structure|cryo electron microscopy
+d104	doaj:immunology-microbiology	QR1-502,RC581-607	immunology|microbiology|immune response|microbial
+d105	doaj:applied-microbiology-and-biotechnology	-	applied microbiology|microbial biotechnology|industrial microbiology
+d106	doaj:immunology	-	immunology|immunity|immune response|immune system
+d107	doaj:microbiology	QR1-502,QR100-130	microbiology|microbial|bacterial|microbiome
+d108	doaj:parasitology	-	parasitology|parasites|parasitic|malaria
+d109	doaj:virology	-	virology|viral infection|viral replication|viral genome|virus infection|virus replication|viral load
+d110	doaj:neuroscience	QP351-495,RC321-571	neuroscience|neuron|neuronal|synaptic
+d111	doaj:behavioral-neuroscience	-	behavioral neuroscience|behavioural neuroscience|neural correlates of behavior
+d112	doaj:biological-psychiatry	-	biological psychiatry|neuropsychiatry|psychiatric genetics
+d113	doaj:cellular-and-molecular-neuroscience	-	cellular neuroscience|molecular neuroscience|synaptic transmission|neuronal signaling
+d114	doaj:cognitive-neuroscience	-	cognitive neuroscience|brain activity|neural correlates of cognition
+d115	doaj:developmental-neuroscience	-	developmental neuroscience|neurodevelopment|brain development
+d116	doaj:endocrine-and-autonomic-systems	-	neuroendocrinology|autonomic nervous system|neuroendocrine
+d117	doaj:neurology	RC346-429	neurology|neurological|neurodegenerative
+d118	doaj:sensory-systems	-	sensory systems|sensory processing|visual cortex|auditory cortex
+d119	doaj:pharmacology-toxicology-pharmaceutics	RA1190-1270,RS1-441	pharmacology|toxicology|pharmaceutics|drug development
+d120	doaj:drug-discovery	-	drug discovery|drug design|drug screening
+d121	doaj:pharmaceutical-science	-	pharmaceutical science|pharmaceutics|drug delivery|drug formulation
+d122	doaj:pharmacology	-	pharmacology|pharmacokinetics|pharmacodynamics
+d123	doaj:toxicology	RA1190-1270	toxicology|toxicity|toxicological
+d124	doaj:chemical-engineering	TP155-156	chemical engineering|chemical process engineering
+d125	doaj:catalysis	-	catalysis
+d126	doaj:chemical-health-and-safety	-	chemical safety|chemical hazards
+d127	doaj:filtration-and-separation	-	membrane filtration|separation processes|membrane separation
+d128	doaj:fluid-flow-and-transfer-processes	-	fluid flow|heat transfer|mass transfer
+d129	doaj:process-chemistry-and-technology	-	process chemistry|chemical process technology
+d130	doaj:chemistry	QD1-999,QD1-65,QD71-142,QD146-197,QD241-441,QD450-801	chemistry
+d131	doaj:analytical-chemistry	QD71-142	analytical chemistry
+d132	doaj:electrochemistry	-	electrochemistry
+d133	doaj:inorganic-chemistry	QD146-197	inorganic chemistry
+d134	doaj:organic-chemistry	QD241-441	organic chemistry
+d135	doaj:physical-and-theoretical-chemistry	QD450-801	physical chemistry|theoretical chemistry
+d136	doaj:spectroscopy	-	spectroscopy
+d137	doaj:computational-theory-and-mathematics	-	computational theory|theory of computation|computational mathematics
+d138	doaj:computer-graphics-and-computer-aided-design	-	computer graphics|computer aided design
+d139	doaj:computer-networks-and-communications	-	computer networks|wireless networks|network protocols
+d140	doaj:computer-science-applications	-	computer applications|computer aided analysis|applied computer science
+d141	doaj:computer-vision-and-pattern-recognition	-	computer vision|pattern recognition|object detection
+d142	doaj:hardware-architecture	-	hardware architecture|computer architecture|processor architecture
+d143	doaj:human-computer-interaction	-	human computer interaction|human machine interaction
+d144	doaj:information-systems	-	information systems
+d145	doaj:signal-processing	-	signal processing
+d146	doaj:software	QA76.75-76.765	software development|software engineering|software design
+d147	doaj:earth-planetary-sciences	QE1-996.5,QC801-809,GC1-1581,QC851-999	earth science|planetary science|earth sciences
+d148	doaj:atmospheric-science	QC851-999	atmospheric science
+d149	doaj:earth-surface-processes	-	geomorphology|earth surface processes|fluvial erosion
+d150	doaj:geochemistry-and-petrology	QE420-499	geochemistry|petrology
+d151	doaj:geology	QE1-996.5,QE500-639.5	geology
+d152	doaj:geophysics	QC801-809,QC811-849	geophysics
+d153	doaj:oceanography	GC1-1581	oceanography
+d154	doaj:paleontology	QE701-760	paleontology
+d155	doaj:space-and-planetary-science	-	planetary science|space science|planetary geology
+d156	doaj:energy	TJ807-830,TJ163.26-163.5,TK9001-9401,TK1001-1841	energy systems|energy efficiency|renewable energy|power generation
+d157	doaj:energy-engineering-and-power-technology	TK1001-1841,TK3001-3521	energy engineering|power generation|power engineering
+d158	doaj:fuel-technology	TP315-360	fuel technology|biofuels|fuel combustion
+d160	doaj:nuclear-energy-and-engineering	TK9001-9401	nuclear energy|nuclear engineering
+d161	doaj:renewable-energy-sustainability-and-the-environment	TJ807-830	renewable energy|solar energy|wind energy|sustainable energy
+d162	doaj:engineering	TA1-2040,TK1-9971,TJ1-1570,TC1-978	mechanical engineering|civil engineering|electrical engineering|systems engineering
+d163	doaj:aerospace-engineering	-	aerospace engineering
+d164	doaj:architecture	NA1-9428	architectural design|architectural history|built architecture
+d165	doaj:automotive-engineering	-	automotive engineering
+d166	doaj:biomedical-engineering	-	biomedical engineering|medical devices|biomedical technology
+d167	doaj:building-and-construction	TH1-9745	building construction|building materials|construction technology
+d168	doaj:civil-and-structural-engineering	TA630-695,TG1-470	civil engineering|structural engineering
+d169	doaj:computational-mechanics	-	computational mechanics
+d170	doaj:systems-and-control	TJ212-225,TA168	control systems|control engineering|systems engineering
+d171	doaj:electrical-and-electronic-engineering	TK7800-8360	electrical engineering|electronic engineering|electronic circuits
+d173	doaj:industrial-and-manufacturing-engineering	T55.4-60.8	industrial engineering|manufacturing engineering|manufacturing systems
+d174	doaj:mechanical-engineering	TJ1-1570	mechanical engineering
+d175	doaj:mechanics-of-materials	TA401-492	mechanics of materials|material mechanics
+d176	doaj:media-technology	-	media technology|digital media technologies
+d177	doaj:ocean-engineering	TC1501-1800	ocean engineering
+d178	doaj:safety-risk-reliability-and-quality	-	reliability engineering|safety engineering|quality engineering
+d179	doaj:environmental-science	GE1-350,TD1-1066,QH540-549.5	environmental science|environmental management|environmental protection
+d180	doaj:ecological-modeling	-	ecological modeling|ecological modelling
+d181	doaj:ecology	QH540-549.5,QK900-989,QR100-130	ecology|ecological communities|ecosystem dynamics
+d182	doaj:environmental-chemistry	-	environmental chemistry|chemical pollutants|environmental contaminants
+d183	doaj:environmental-engineering	TD1-1066,TA170-171	environmental engineering|wastewater treatment|bioremediation
+d184	doaj:global-and-planetary-change	-	global change|climate change|planetary change
+d185	doaj:health-toxicology-and-mutagenesis	-	environmental health|environmental toxicology|mutagenesis
+d186	doaj:management-monitoring-policy-and-law	K3581-3598	environmental policy|environmental law|environmental monitoring|environmental management
+d187	doaj:nature-and-landscape-conservation	-	nature conservation|landscape conservation|biodiversity conservation
+d188	doaj:pollution	TD172-193.5	pollution|air pollutants|water pollutants
+d189	doaj:waste-management-and-disposal	TD783-812.5	waste management|waste disposal|waste treatment
+d190	doaj:water-science-and-technology	TD201-500	water treatment|water resources|water quality|water supply
+d191	doaj:materials-science	TA401-492,TP1080-1185	materials science|materials engineering
+d192	doaj:biomaterials	-	biomaterials|biomaterial|biocompatibility
+d193	doaj:ceramics-and-composites	-	ceramic materials|composite materials|ceramics
+d194	doaj:electronic-optical-and-magnetic-materials	-	electronic materials|optical materials|magnetic materials
+d196	doaj:materials-chemistry	-	materials chemistry
+d197	doaj:metals-and-alloys	-	metal alloys|metallic alloys|metallurgy
+d198	doaj:polymers-and-plastics	TP1080-1185	polymer science|polymer materials|plastics
+d199	doaj:surfaces-coatings-and-films	-	surface coatings|thin films|surface engineering
+d200	doaj:mathematics	QA1-939,QA273-280,QA299.6-433	mathematics|mathematical analysis|number theory
+d201	doaj:algebra-and-number-theory	-	algebra|number theory
+d202	doaj:applied-mathematics	-	applied mathematics
+d203	doaj:computational-mathematics	-	computational mathematics
+d204	doaj:discrete-mathematics-and-combinatorics	-	discrete mathematics|combinatorics
+d205	doaj:geometry-and-topology	-	algebraic geometry|differential geometry|algebraic topology|geometric topology
+d206	doaj:mathematical-physics	-	mathematical physics
+d207	doaj:modeling-and-simulation	-	mathematical modeling|mathematical modelling|mathematical simulation
+d208	doaj:numerical-analysis	-	numerical analysis
+d209	doaj:statistics-and-probability	QA273-280,HA1-4737	probability theory|mathematical statistics
+d210	doaj:theoretical-computer-science	-	theoretical computer science
+d211	doaj:acoustics-and-ultrasonics	QC221-246	acoustics|ultrasonics
+d212	doaj:atomic-and-molecular-physics-and-optics	QC170-197,QC350-467	atomic physics|molecular physics|quantum optics
+d213	doaj:condensed-matter-physics	-	condensed matter physics
+d214	doaj:instrumentation	-	scientific instrumentation|physics instrumentation
+d215	doaj:nuclear-and-high-energy-physics	QC770-798,QC793-793.5	nuclear physics|high energy physics|particle physics
+d216	doaj:radiation	-	ionizing radiation|radiation physics
+d217	doaj:statistical-and-nonlinear-physics	-	statistical physics|nonlinear physics
+d219	doaj:arts-humanities	N,NX1-820,D1-2009,B1-5802,P1-1091,PN1-6790,M1-5000	humanities|fine arts|art history
+d220	doaj:archeology-arts-and-humanities	CC1-960	classical archaeology|archaeological heritage|archaeology of art
+d221	doaj:classics	-	classical studies|classical antiquity|ancient greek literature|latin literature
+d222	doaj:conservation	-	art conservation|heritage conservation|cultural heritage preservation
+d224	doaj:history	D,D1-2009,E-F,D51-90,D111-203,D204-475	historical analysis|ancient history|modern history|medieval history
+d225	doaj:history-and-philosophy-of-science	-	history of science|philosophy of science
+d226	doaj:linguistics	P1-1091,P101-410,P98-98.5,P201-299,P118-118.7,P302-302.87,P325-325.5,P327-327.5,P306-310,PE1-3729	linguistics|phonology|morphosyntax|language acquisition|syntactic|phonetics|grammatical|sociolinguistics|phonological|morphemes|linguistic theory|syntactic structure|finiteness|phonological theory
+d227	doaj:literature-and-literary-theory	PN1-6790,PS1-3576,PR1-9680,PQ1-3999,PT1-4897	literary theory|literary criticism|comparative literature
+d228	doaj:museology	AM1-501	museology
+d229	doaj:music	M,M1-5000	music
+d230	doaj:philosophy	B1-5802,BH1-301,BJ1-1725	philosophy
+d231	doaj:religious-studies	BL1-2790,BL1-50,BR1-1725,BP1-610,BM1-990,BQ1-9800	religious studies|theology|religion
+d232	doaj:visual-arts-and-performing-arts	N,NC1-1940,PN2000-3307,GV1580-1799.4	visual arts|performing arts|fine arts
+d233	doaj:business-management-accounting	HF5001-6182,HD28-70,HF5601-5689,HF5410-5417.5	business management|accounting|business strategy
+d234	doaj:accounting	HF5601-5689	accounting
+d235	doaj:business-and-international-management	-	international management|international business
+d236	doaj:industrial-relations	-	industrial relations
+d237	doaj:management-information-systems	T58.6-58.62	management information systems
+d238	doaj:management-of-technology-and-innovation	-	technology management|innovation management
+d239	doaj:marketing	HF5410-5417.5,HF5801-6182	marketing
+d240	doaj:organizational-behavior-and-human-resource-management	HF5549-5549.5	organizational behavior|organisational behaviour|human resource management
+d241	doaj:strategy-and-management	-	strategic management|business strategy
+d242	doaj:tourism-leisure-and-hospitality-management	-	tourism management|hospitality management|leisure management
+d243	doaj:decision-sciences	-	decision science|decision analysis|operations research|decision sciences
+d245	doaj:information-systems-and-management	T58.6-58.62	information systems management|management information systems
+d246	doaj:management-science-and-operations-research	-	management science|operations research
+d247	doaj:statistics-probability-and-uncertainty	-	decision under uncertainty|decision making under uncertainty|probabilistic decision making
+d248	doaj:economics-econometrics-finance	HB1-3840,HB71-74,HG1-9999,HJ9-9940	economics|econometrics|financial markets
+d249	doaj:economics-and-econometrics	HB71-74	economics|econometrics
+d250	doaj:finance	HG1-9999,HJ9-9940,HG1501-3550	finance|financial markets|corporate finance
+d252	doaj:psychology	BF1-990	psychology|psychological|psychologists
+d253	doaj:applied-psychology	-	applied psychology|occupational psychology|health psychology
+d254	doaj:clinical-psychology	-	clinical psychology|psychotherapy|cognitive behavioral therapy
+d255	doaj:developmental-and-educational-psychology	-	developmental psychology|educational psychology|child development
+d256	doaj:experimental-and-cognitive-psychology	-	experimental psychology|cognitive psychology|cognitive processing
+d257	doaj:general-psychology	-	general psychology|psychological science|psychological research
+d258	doaj:neuropsychology-and-physiological-psychology	-	neuropsychology|neuropsychological|psychophysiology
+d259	doaj:social-psychology	-	social psychology|social cognition|social behavior|social behaviour
+d260	doaj:social-science-disciplines	H,H1-99,HM401-1281,GN1-890,J	social sciences|social science|sociology
+d261	doaj:anthropology	GN1-890,GN301-674,GN49-298	anthropology
+d262	doaj:archeology	CC1-960,GN700-890	archaeology|archeology
+d263	doaj:communication	P87-96,PN4699-5650	communication studies|mass communication|political communication
+d264	doaj:cultural-studies	-	cultural studies
+d265	doaj:demography	HB848-3697	demography|population ageing|population aging|demographic transition
+d266	doaj:development	HD72-88	international development|development studies|economic development
+d267	doaj:education	L,L7-991,LB5-3640,LA5-2396,LC8-6691	education
+d268	doaj:gender-studies	-	gender studies
+d270	doaj:geography-planning-and-development	G1-922,GB3-5030,HT390-395	human geography|urban planning|regional development
+d271	doaj:health	-	social determinants of health|medical sociology|health inequalities
+d272	doaj:human-factors-and-ergonomics	-	human factors|ergonomics|ergonomic
+d273	doaj:law	K,K1-7720,KJ-KKZ,KZ2-6785,K5000-5582	law and society|legal studies|criminal law|civil law
+d274	doaj:library-and-information-sciences	-	library science|information science|library studies
+d275	doaj:life-span-and-life-course-studies	-	life course|lifespan development|life span development
+d276	doaj:linguistics-and-language-social-sciences	-	sociolinguistics|language policy|linguistic anthropology
+d277	doaj:political-science-and-international-relations	J,JZ2-6530,JA1-92,JC11-607	political science|international relations
+d278	doaj:public-administration	-	public administration
+d279	doaj:safety-research	-	safety research|injury prevention|occupational safety|patient safety
+d280	doaj:sociology-and-political-science	HM401-1281,JA1-92	sociology|political science
+d281	doaj:transportation	TA1001-1280,TE1-450,TF1-1620	transportation systems|public transport|transport planning
+d282	doaj:urban-studies	HT101-395,HT170-178,HT361-384	urban studies|urban planning|urbanization|urbanisation
+d283	doaj:computational-complexity	-	computational complexity
+d284	doaj:computational-engineering-finance-and-science	-	computational engineering|scientific computing|computational science
+d285	doaj:computational-geometry	-	computational geometry
+d286	doaj:computation-and-language	P98-98.5	natural language processing|computational linguistics
+d287	doaj:cryptography-and-security	-	cryptography|computer security|cybersecurity
+d288	doaj:computers-and-society	-	computers and society|digital ethics|social computing
+d289	doaj:databases	-	database systems|relational databases|database management
+d290	doaj:distributed-parallel-and-cluster-computing	-	distributed computing|parallel computing|cluster computing
+d291	doaj:digital-libraries	-	digital libraries
+d292	doaj:discrete-mathematics	-	discrete mathematics
+d293	doaj:data-structures-and-algorithms	-	data structures|algorithm design|graph algorithms
+d295	doaj:formal-languages-and-automata-theory	-	formal languages|automata theory
+d297	doaj:graphics	-	computer graphics|graphics rendering
+d298	doaj:computer-science-and-game-theory	-	algorithmic game theory|computational game theory
+d299	doaj:information-retrieval	-	information retrieval
+d300	doaj:information-theory	Q350-390	information theory
+d301	doaj:logic-in-computer-science	-	logic in computer science
+d302	doaj:multiagent-systems	-	multiagent systems|multi agent systems
+d303	doaj:multimedia	-	multimedia systems|multimedia processing
+d304	doaj:mathematical-software	-	mathematical software
+d305	doaj:neural-and-evolutionary-computing	-	neural networks|evolutionary computing
+d306	doaj:networking-and-internet-architecture	-	internet architecture|network protocols|computer networking
+d308	doaj:operating-systems	-	operating systems
+d309	doaj:performance	-	computer performance|system performance evaluation
+d310	doaj:programming-languages	-	programming languages
+d311	doaj:robotics	-	robotics
+d312	doaj:symbolic-computation	-	symbolic computation
+d313	doaj:sound	-	computer music|sound synthesis|computational acoustics
+d314	doaj:software-engineering	-	software engineering
+d315	doaj:social-and-information-networks	-	social network analysis|information networks
+d317	doaj:econometrics	-	econometrics
+d319	doaj:theoretical-economics	-	theoretical economics
+d320	doaj:audio-and-speech-processing	-	audio processing|speech processing|speech recognition
+d321	doaj:image-and-video-processing	-	image processing|video processing
+d322	doaj:commutative-algebra	-	commutative algebra
+d323	doaj:algebraic-geometry	-	algebraic geometry
+d324	doaj:analysis-of-pdes	-	partial differential equations
+d325	doaj:algebraic-topology	-	algebraic topology
+d326	doaj:classical-analysis-and-odes	-	ordinary differential equations|classical analysis
+d327	doaj:combinatorics	-	combinatorics
+d328	doaj:category-theory	-	category theory
+d329	doaj:complex-variables	-	complex analysis|complex variables
+d330	doaj:differential-geometry	-	differential geometry
+d331	doaj:dynamical-systems	-	dynamical systems
+d332	doaj:functional-analysis	-	functional analysis
+d334	doaj:general-topology	-	general topology
+d335	doaj:group-theory	-	group theory
+d336	doaj:geometric-topology	-	geometric topology
+d337	doaj:history-and-overview	-	history of mathematics|mathematical history
+d338	doaj:k-theory-and-homology	-	algebraic k theory|homology theory
+d339	doaj:logic	-	mathematical logic|model theory|set theory
+d340	doaj:metric-geometry	-	metric geometry
+d341	doaj:number-theory	-	number theory
+d342	doaj:operator-algebras	-	operator algebras
+d343	doaj:optimization-and-control	-	optimal control|mathematical optimization|mathematical optimisation
+d344	doaj:probability	-	probability theory|stochastic processes
+d345	doaj:quantum-algebra	-	quantum algebra
+d346	doaj:rings-and-algebras	-	ring theory|associative algebras
+d347	doaj:representation-theory	-	representation theory
+d348	doaj:symplectic-geometry	-	symplectic geometry
+d349	doaj:spectral-theory	-	spectral theory
+d350	doaj:statistics-theory	-	statistical theory|theoretical statistics
+d351	doaj:cosmology-and-nongalactic-astrophysics	-	cosmology|cosmic microwave background
+d352	doaj:earth-and-planetary-astrophysics	-	planetary astrophysics|exoplanets|planetary atmospheres
+d353	doaj:high-energy-astrophysical-phenomena	-	high energy astrophysics|gamma ray bursts
+d354	doaj:instrumentation-and-methods-for-astrophysics	-	astronomical instrumentation|astronomical observations
+d355	doaj:solar-and-stellar-astrophysics	-	solar physics|stellar evolution|stellar astrophysics
+d356	doaj:disordered-systems-and-neural-networks	-	disordered systems|spin glasses
+d357	doaj:mesoscale-and-nanoscale-physics	-	mesoscopic physics|nanoscale physics
+d358	doaj:condensed-matter-materials-science	-	condensed matter physics|electronic structure of materials
+d360	doaj:quantum-gases	-	quantum gases|bose einstein condensate
+d361	doaj:soft-condensed-matter	-	soft condensed matter
+d362	doaj:statistical-mechanics	-	statistical mechanics
+d363	doaj:strongly-correlated-electrons	-	strongly correlated electrons
+d364	doaj:superconductivity	-	superconductivity
+d365	doaj:general-relativity-and-quantum-cosmology	-	general relativity|quantum cosmology
+d366	doaj:high-energy-physics-experiment	-	experimental particle physics|collider experiments
+d367	doaj:high-energy-physics-lattice	-	lattice qcd|lattice gauge theory
+d368	doaj:high-energy-physics-phenomenology	-	particle phenomenology|high energy phenomenology
+d369	doaj:high-energy-physics-theory	-	theoretical particle physics|quantum field theory
+d370	doaj:adaptation-and-self-organizing-systems	-	self organizing systems|adaptive dynamics
+d371	doaj:chaotic-dynamics	-	chaotic dynamics
+d372	doaj:cellular-automata-and-lattice-gases	-	cellular automata|lattice gases
+d373	doaj:pattern-formation-and-solitons	-	pattern formation|solitons
+d374	doaj:exactly-solvable-and-integrable-systems	-	integrable systems|exactly solvable models
+d375	doaj:nuclear-experiment	-	experimental nuclear physics|nuclear experiments
+d376	doaj:nuclear-theory	-	nuclear theory|theoretical nuclear physics
+d377	doaj:accelerator-physics	-	accelerator physics
+d378	doaj:atmospheric-and-oceanic-physics	-	atmospheric physics|ocean physics
+d379	doaj:applied-physics	-	applied physics
+d380	doaj:atomic-and-molecular-clusters	-	atomic clusters|molecular clusters
+d381	doaj:atomic-physics	QC170-197	atomic physics
+d383	doaj:chemical-physics	-	chemical physics
+d384	doaj:classical-physics	-	classical physics
+d385	doaj:computational-physics	-	computational physics
+d386	doaj:data-analysis-statistics-and-probability	-	statistical physics data analysis|statistical methods in physics
+d387	doaj:physics-education	-	physics education
+d388	doaj:fluid-dynamics	-	fluid dynamics
+d390	doaj:history-and-philosophy-of-physics	-	history of physics|philosophy of physics
+d391	doaj:instrumentation-and-detectors	-	particle detectors|radiation detectors
+d392	doaj:medical-physics	R895-920	medical physics|radiation dosimetry|radiation physics
+d393	doaj:optics	QC350-467	optics
+d394	doaj:plasma-physics	QC717.6-718.8	plasma physics
+d395	doaj:popular-physics	-	popular physics
+d396	doaj:physics-and-society	-	physics and society|sociophysics
+d397	doaj:space-physics	-	space physics
+d398	doaj:quantum-physics	-	quantum physics
+d399	doaj:biomolecules	-	biomolecules|biomolecular|biological macromolecules
+d400	doaj:cell-behavior	-	cell behavior|cell behaviour|cell migration|cell motility
+d401	doaj:genomics	-	genomics|genomic|genome sequencing
+d402	doaj:molecular-networks	-	molecular networks|gene regulatory networks|protein interaction networks
+d403	doaj:neurons-and-cognition	-	neurons and cognition|neural coding|neuronal activity|computational neuroscience
+d405	doaj:populations-and-evolution	-	population genetics|population dynamics|evolutionary dynamics
+d406	doaj:quantitative-methods	-	biostatistics|statistical genetics|mathematical biology|biological modeling
+d407	doaj:subcellular-processes	-	subcellular processes|intracellular transport|organelle dynamics
+d408	doaj:tissues-and-organs	-	tissue biology|tissue engineering|organ development|organogenesis
+d409	doaj:computational-finance	-	computational finance
+d410	doaj:economics-in-quantitative-finance	-	financial economics
+d412	doaj:mathematical-finance	-	mathematical finance
+d413	doaj:portfolio-management	-	portfolio management
+d414	doaj:pricing-of-securities	-	securities pricing|asset pricing|option pricing
+d415	doaj:risk-management	-	financial risk management|portfolio risk|credit risk
+d416	doaj:statistical-finance	-	statistical finance
+d417	doaj:trading-and-market-microstructure	-	market microstructure|algorithmic trading
+d418	doaj:applied-statistics	-	applied statistics
+d419	doaj:statistical-computation	-	statistical computation
+d420	doaj:statistical-methodology	-	statistical methodology

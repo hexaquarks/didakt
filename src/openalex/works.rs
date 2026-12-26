@@ -112,6 +112,8 @@ pub(super) struct Meta {
 #[derive(Default, Deserialize)]
 pub(super) struct Work {
     #[serde(skip)]
+    pub(super) doaj: Option<super::doaj::Article>,
+    #[serde(skip)]
     pub(super) article: Option<super::europe::Article>,
     id: String,
     title: Option<String>,
@@ -166,6 +168,14 @@ struct Location {
 }
 
 impl Work {
+    pub(super) fn from_doaj(article: super::doaj::Article) -> Self {
+        Self {
+            publication_date: Some(article.indexed.date().to_string()),
+            doaj: Some(article),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn from_article(article: super::europe::Article) -> Self {
         Self {
             publication_date: Some(article.date().to_owned()),
@@ -185,6 +195,9 @@ impl Work {
         if let Some(article) = &self.article {
             return self.publication_date().map(|_| article.key());
         }
+        if let Some(article) = &self.doaj {
+            return Some(&article.key);
+        }
         let key = self.id.strip_prefix("https://openalex.org/")?;
         let number = key.strip_prefix('W')?;
         if number.starts_with('0') || !number.as_bytes().first()?.is_ascii_digit() {
@@ -200,6 +213,9 @@ impl Work {
     }
 
     pub(super) fn copies(&self) -> Vec<Url> {
+        if let Some(article) = &self.doaj {
+            return article.copies.clone();
+        }
         let mut urls = Vec::new();
         if self.language.as_deref() != Some(ENGLISH)
             || self.has_content.as_ref().and_then(|content| content.pdf) != Some(true)
@@ -249,6 +265,9 @@ impl Work {
     }
 
     pub(super) fn metadata(&self) -> Option<Paper> {
+        if self.doaj.is_some() {
+            return None;
+        }
         if self.article.is_none()
             && (self.language.as_deref() != Some(ENGLISH) || self.title.as_ref()?.trim().is_empty())
         {
@@ -264,6 +283,9 @@ impl Work {
     fn details(&self, id: PaperId, url: String) -> Paper {
         if let Some(article) = &self.article {
             return article.paper(id, url, self.publication_date());
+        }
+        if let Some(article) = &self.doaj {
+            return article.paper(id, url);
         }
 
         let title = self

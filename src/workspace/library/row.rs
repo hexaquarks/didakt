@@ -242,6 +242,7 @@ fn publication_date(paper: &Paper) -> Option<String> {
     paper
         .published_at
         .map(|published| published.date().to_string())
+        .or_else(|| paper.publication_year().map(|year| year.to_string()))
 }
 
 /// Keep short bylines readable and move the entire edition to the status row if needed.

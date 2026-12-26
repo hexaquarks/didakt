@@ -14,12 +14,14 @@ use crate::discovery::{OpenAlexFilter, Provider};
 pub enum ArrivalFilter {
     OpenAlex(OpenAlexFilter),
     EuropePmc(&'static str),
+    Doaj(&'static str),
 }
 
 impl ArrivalFilter {
     pub(crate) fn provider(self) -> Provider {
         match self {
             Self::OpenAlex(_) => Provider::OpenAlex,
+            Self::Doaj(_) => Provider::Doaj,
             Self::EuropePmc(_) => Provider::EuropePmc,
         }
     }
@@ -89,6 +91,7 @@ impl ArrivalRequest {
     fn window_url(&self, from: Date, through: Date, start: usize) -> reqwest::Url {
         let filter = match self.filter {
             ArrivalFilter::OpenAlex(filter) => filter,
+            ArrivalFilter::Doaj(key) => return super::doaj::arrival_url(key, from, through, start),
             ArrivalFilter::EuropePmc(key) => {
                 return super::europe::arrival_url(
                     key,
@@ -151,7 +154,7 @@ impl Worker {
     fn invalidate_subject(&mut self, filter: ArrivalFilter) {
         let subject = match filter {
             ArrivalFilter::OpenAlex(filter) => works::subject_filter(filter),
-            ArrivalFilter::EuropePmc(key) => key.to_owned(),
+            ArrivalFilter::EuropePmc(key) | ArrivalFilter::Doaj(key) => key.to_owned(),
         };
         let stale: Vec<_> = self
             .pages
@@ -169,11 +172,18 @@ impl Worker {
         }
     }
 
-    async fn arrivals(
+    pub(super) async fn arrivals(
         &mut self,
         request: ArrivalRequest,
         outgoing: &mpsc::Sender<ArrivalCompletion>,
     ) -> Result<ArrivalBatch, DiscoveryError> {
+        if let ArrivalFilter::Doaj(key) = request.filter
+            && crate::taxonomy::subscription_route(key)
+                != Some(crate::discovery::Route::Doaj(Some(key)))
+        {
+            return Err("Unknown DOAJ subject.".into());
+        }
+
         if let ArrivalFilter::EuropePmc(key) = request.filter
             && crate::taxonomy::subscription_route(key)
                 != Some(crate::discovery::Route::EuropePmc(Some(key)))
