@@ -144,9 +144,16 @@ impl Panel {
         }
 
         if area.height > 1 {
-            if area.height >= 3 {
+            let full_scope = "OpenAlex  Paper-level";
+            let separate_scope = paper_level
+                && usize::from(line.width) < "OpenAlex".len()
+                && usize::from(area.width) >= full_scope.len();
+            // On narrow panels, keep the scope, counts and one result before adding space.
+            let gap_height = if separate_scope { 5 } else { 3 };
+            if area.height >= gap_height {
                 take_line(area);
             }
+
             let label = Line::from(vec![
                 terminal_icons::checkbox(self.only()),
                 Span::raw("Available PDF"),
@@ -154,25 +161,30 @@ impl Panel {
             let mut bounds = take_line(area);
             if let Some(provider) = self.current().provider {
                 let name = provider_name(provider);
-                let available = usize::from(bounds.width).saturating_sub(label.width() + 1);
+                let inset = bounds.width.min(label.width() as u16 + 1);
+                let mut caption_area = Rect {
+                    x: bounds.x + inset,
+                    width: bounds.width - inset,
+                    ..bounds
+                };
                 let caption = if !paper_level {
                     name
-                } else if available >= "OpenAlex  Paper-level".len() {
-                    "OpenAlex  Paper-level"
+                } else if usize::from(caption_area.width) >= full_scope.len() {
+                    full_scope
+                } else if usize::from(line.width) >= name.len() {
+                    frame.render_widget(Line::styled(name, theme::muted()).right_aligned(), line);
+                    "Paper-level"
+                } else if separate_scope && area.height > 1 {
+                    caption_area = take_line(area);
+                    full_scope
                 } else {
-                    if usize::from(line.width) >= name.len() {
-                        frame.render_widget(
-                            Line::styled(name, theme::muted()).right_aligned(),
-                            line,
-                        );
-                    }
                     "Paper-level"
                 };
 
-                if caption.len() <= available {
+                if caption.len() <= usize::from(caption_area.width) {
                     frame.render_widget(
                         Line::styled(caption, theme::muted()).right_aligned(),
-                        bounds,
+                        caption_area,
                     );
                 }
             }

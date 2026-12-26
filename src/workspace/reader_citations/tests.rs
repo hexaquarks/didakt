@@ -482,17 +482,27 @@ fn compact_paper_level_counts_keep_the_provider_and_filter_in_both_directions() 
             };
             panel.current_mut().append(page(), only);
 
-            for width in [28, 32] {
-                let frame = render_for_source(&panel, width, 10, Some(&arxiv));
-                let checkbox = terminal_icons::checkbox(only);
-                let filter = format!("{}Available PDF", checkbox.content);
-
-                assert!(frame.contains("References"), "{frame}");
-                assert!(frame.contains("Cited by"), "{frame}");
-                assert!(frame.contains("OpenAlex"), "{frame}");
-                assert!(frame.contains(&filter), "{frame}");
-                assert!(frame.contains("Paper-level"), "{frame}");
-                assert!(frame.contains("18 indexed"), "{frame}");
+            let checkbox = terminal_icons::checkbox(only);
+            let filter = format!("{}Available PDF", checkbox.content);
+            for (height, state) in [
+                (10, State::Loaded),
+                (5, State::Loaded),
+                (6, State::Pending(4)),
+            ] {
+                panel.current_mut().state = state;
+                for width in 21..=38 {
+                    let frame = render_for_source(&panel, width, height, Some(&arxiv));
+                    assert!(frame.contains("References"), "{frame}");
+                    assert!(frame.contains("Cited by"), "{frame}");
+                    assert!(frame.contains("OpenAlex"), "{frame}");
+                    assert!(frame.contains(&filter), "{frame}");
+                    assert!(frame.contains("Paper-level"), "{frame}");
+                    assert!(frame.contains("18 indexed"), "{frame}");
+                    assert!(frame.contains('▌'), "{frame}");
+                    if matches!(panel.current().state, State::Pending(_)) {
+                        assert!(frame.contains("Loading papers…"), "{frame}");
+                    }
+                }
             }
         }
     }
