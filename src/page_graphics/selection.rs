@@ -1370,7 +1370,13 @@ mod tests {
             .collect();
         assert_eq!(
             pending,
-            ["first", "https://doi.org/10.1234/Study", "citation", "second", "α\nβ"]
+            [
+                "first",
+                "https://doi.org/10.1234/Study",
+                "citation",
+                "second",
+                "α\nβ"
+            ]
         );
 
         release.send(()).unwrap();
