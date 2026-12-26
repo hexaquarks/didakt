@@ -12,7 +12,7 @@ use ratatui::{
 use super::{text::search_paste, view};
 use crate::{
     page_graphics::PageGraphics,
-    paper::{PaperId, Publication},
+    paper::{Paper, PaperId, Publication},
     scrollbar::{ListRows, ListScroll, Scroll},
     theme,
 };
@@ -21,8 +21,8 @@ const WIDTH: u16 = 76;
 const HEIGHT: u16 = 26;
 const WHEEL_ROWS: usize = 3;
 
-#[derive(Default)]
 pub(super) struct Dialog {
+    pub(super) paper: Paper,
     paragraphs: Vec<(String, Style)>,
     area: Cell<Rect>,
     pub(super) cite: Cell<Rect>,
@@ -38,8 +38,25 @@ pub(super) struct Dialog {
 
 impl Dialog {
     pub(super) fn new(preview: super::library::PaperPreview<'_>) -> Self {
-        let paper = preview.paper;
-        let mut dialog = Self::default();
+        let notice = preview.notice(WIDTH).unwrap_or("No readable PDF");
+        Self::with_availability(preview.paper, notice)
+    }
+
+    pub(super) fn with_availability(paper: &Paper, availability: &str) -> Self {
+        let mut dialog = Self {
+            paper: paper.clone(),
+            paragraphs: Vec::new(),
+            area: Cell::default(),
+            cite: Cell::default(),
+            close: Cell::default(),
+            copy: Cell::default(),
+            doi_link: None,
+            copy_requested: false,
+            scroll: Cell::default(),
+            limit: Cell::default(),
+            page: Cell::default(),
+            scrollbar: RefCell::default(),
+        };
         dialog.space();
 
         let title = search_paste(&paper.title);
@@ -57,10 +74,7 @@ impl Dialog {
         }
 
         if !paper.id.has_pdf() {
-            dialog.push(
-                preview.notice(WIDTH).unwrap_or("No readable PDF"),
-                theme::muted(),
-            );
+            dialog.push(availability, theme::muted());
         }
 
         let (source, date_label) = match &paper.id {
@@ -403,7 +417,18 @@ mod tests {
         let directory = Path::new(&directory);
         assert_eq!(env::var_os("PATH").unwrap(), directory);
         let mut graphics = PageGraphics::default();
-        let mut dialog = Dialog::default();
+        let paper = Paper {
+            id: PaperId::record("W22").unwrap(),
+            title: "DOI copy test".into(),
+            authors: Vec::new(),
+            summary: String::new(),
+            categories: Vec::new(),
+            pdf_url: String::new(),
+            pdf_check_failed: false,
+            published_at: None,
+            publication: None,
+        };
+        let mut dialog = Dialog::with_availability(&paper, "No readable PDF");
         let key = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
         let mut terminal = Terminal::new(TestBackend::new(26, 12)).unwrap();
 

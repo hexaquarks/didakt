@@ -328,6 +328,7 @@ impl Workspace {
             return false;
         }
 
+        self.citation_note_origin = None;
         self.all_notes.editor.detach();
         self.all_notes.mode = Mode::List;
         self.destination = origin;
@@ -478,7 +479,12 @@ impl Workspace {
         match &mut notes.mode {
             Mode::Edit { .. } => {
                 if !notes.editor.handle_key(key, mode) && key.code == KeyCode::Esc {
-                    self.finish_note_edit();
+                    let origin = self.citation_note_origin.clone();
+                    if self.finish_note_edit()
+                        && let Some(id) = origin
+                    {
+                        self.activate_edition(&id);
+                    }
                 }
                 return;
             }

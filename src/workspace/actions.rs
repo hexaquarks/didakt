@@ -34,6 +34,7 @@ pub(super) enum Source {
     ReaderPdf,
     ReaderNotes,
     ReaderChat,
+    ReaderCitation { readable: bool },
 }
 
 pub(super) struct Target {
@@ -46,6 +47,8 @@ pub(super) enum Command {
     Cite,
     SaveToLibrary,
     PaperDetails,
+    ExternalCitation,
+    CitationNote,
     OpenSavedCopy,
     RetryLibraryMembership,
     SaveAndQueue,
@@ -72,6 +75,8 @@ impl Command {
             Self::FollowPageLink(_) => "Go to PDF page",
             Self::CaptureNotebook(action) => action.label(),
             Self::SaveToLibrary => "Bookmark",
+            Self::CitationNote => "Paper notes",
+            Self::ExternalCitation => "Open externally",
             Self::PaperDetails => "Paper details",
             Self::OpenSavedCopy => "Open saved PDF",
             Self::RetryLibraryMembership => "Retry adding paper to library",
@@ -328,6 +333,11 @@ impl Workspace {
         }
         if let Some(reader) = &self.reader {
             reader.document()?;
+            if focus == Focus::Assistant && self.showing_citations() {
+                let paper = self.citations.selected()?;
+                let readable = self.citations.can_read();
+                return Some((paper, Source::ReaderCitation { readable }));
+            }
             let source = match focus {
                 Focus::Content => Source::ReaderPdf,
                 _ if self.notes.visible => Source::ReaderNotes,
@@ -370,6 +380,9 @@ impl Workspace {
 
     pub(super) fn available_actions(&self, paper: &Paper, source: Source) -> Vec<Command> {
         let mut commands = self.library_and_queue_actions(paper, source);
+        if matches!(source, Source::ReaderCitation { .. }) {
+            commands.extend([Command::ExternalCitation, Command::CitationNote]);
+        }
         if matches!(source, Source::Inbox) {
             return commands;
         }
@@ -416,6 +429,10 @@ impl Workspace {
         } else if !saved && !matches!(source, Source::Saved) {
             commands.push(Command::SaveToLibrary);
         }
+        if matches!(source, Source::ReaderCitation { readable: false }) {
+            commands.push(Command::PaperDetails);
+            return commands;
+        }
         if !paper.id.has_pdf() {
             if self.dashboard.saved().readable_copy(&paper.id).is_some() {
                 commands.push(Command::OpenSavedCopy);
@@ -431,7 +448,12 @@ impl Workspace {
             Command::RetryQueue
         } else if queue.contains(&paper.id) {
             Command::OpenQueue
-        } else if !saved && matches!(source, Source::Browse | Source::Inbox) {
+        } else if !saved
+            && matches!(
+                source,
+                Source::Browse | Source::Inbox | Source::ReaderCitation { .. }
+            )
+        {
             Command::SaveAndQueue
         } else {
             Command::AddToQueue
@@ -523,6 +545,11 @@ impl Workspace {
                     .unwrap_or_default();
                 self.project_ui
                     .show_destinations(target.paper, saved, position);
+            }
+            (Command::CitationNote, _) => self.edit_citation_note(target.paper),
+            (Command::ExternalCitation, _) => self.external_citation(&target.paper),
+            (Command::PaperDetails, Source::ReaderCitation { .. }) => {
+                self.citation_details(&target.paper);
             }
             (Command::PaperDetails, _) => {
                 self.show_record(&target.paper);
@@ -616,6 +643,7 @@ impl Workspace {
                 | Source::ReadingQueue
                 | Source::Inbox
                 | Source::ProjectPapers
+                | Source::ReaderCitation { .. }
         ) {
             commands.push(Command::Cite);
         }

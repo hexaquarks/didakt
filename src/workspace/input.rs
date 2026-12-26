@@ -179,7 +179,7 @@ impl Workspace {
             return true;
         }
 
-        if self.paper_side_has_focus() {
+        if self.paper_side_has_focus() && !self.showing_citations() {
             self.cancel_pending_input();
             if self.notes.visible {
                 let mode = self.editor_input_mode();
@@ -463,7 +463,7 @@ impl Workspace {
             {
                 self.confirmation = self
                     .selected_library_paper()
-                    .map(|paper| self.library_removal_confirmation(paper));
+                    .and_then(|paper| self.library_removal_confirmation(paper));
             }
             (KeyCode::Tab, KeyModifiers::NONE) => self.cycle_pane(false),
             (KeyCode::BackTab, _) | (KeyCode::Tab, KeyModifiers::SHIFT) => self.cycle_pane(true),
@@ -526,14 +526,21 @@ impl Workspace {
         .filter(|paper| self.dashboard.can_remove(&paper.id))
     }
 
-    pub(super) fn library_removal_confirmation(&self, paper: &Paper) -> Confirmation {
+    pub(super) fn library_removal_confirmation(&self, paper: &Paper) -> Option<Confirmation> {
+        let record = self
+            .dashboard
+            .saved()
+            .entries()
+            .iter()
+            .find(|entry| entry.paper.id == paper.id)?;
+
         let memberships = SavedMemberships {
             projects: self.project_ui.projects().memberships(&paper.id),
             queued: self.dashboard.queue.contains(&paper.id),
             finished: self.dashboard.queue.is_finished(&paper.id),
         };
 
-        Confirmation::remove(paper, memberships)
+        Some(Confirmation::remove(record, memberships))
     }
 
     fn apply_chat_selection(&mut self, action: SelectionAction) -> bool {
@@ -562,6 +569,9 @@ impl Workspace {
     }
 
     fn handle_right_pane_key(&mut self, key: KeyEvent) -> bool {
+        if self.showing_citations() {
+            return self.reader_citation_key(key);
+        }
         if self.notes.visible {
             let mode = self.editor_input_mode();
             let handled = self.notes.handle_key(key, mode);
@@ -593,7 +603,11 @@ impl Workspace {
             '[' | ']' | '{' | '}' | 'P' | 'w' => self.tab_command(command),
             'W' => self.open_active_tab_menu(screen),
             'c' => self.cycle_pane(false),
-            'm' => self.select_paper_side(self.paper_side_mode().opposite()),
+            '1' => self.select_paper_side(paper_side::PaperSideMode::Chat),
+            '2' => self.select_paper_side(paper_side::PaperSideMode::Notes),
+            '3' => self.select_paper_side(paper_side::PaperSideMode::Citations),
+            'm' if self.notes.visible => self.select_paper_side(paper_side::PaperSideMode::Chat),
+            'm' => self.select_paper_side(paper_side::PaperSideMode::Notes),
             'p' => self.focus_pane(Focus::Content),
             'n' => self.show_discovery(),
             't' => self.toggle_treeview(screen),
@@ -633,6 +647,9 @@ impl Workspace {
             return;
         }
 
+        if self.showing_citations() {
+            return;
+        }
         if self.notes.visible {
             self.notes.editor_command(command);
             self.ensure_noted_paper();
@@ -671,6 +688,8 @@ impl Workspace {
         if mode != self.paper_side_mode() {
             self.assistant.clear_citation_focus();
             self.assistant.clear_chat_selection();
+            self.cancel_reader_citations();
+            self.citations.visible = mode == paper_side::PaperSideMode::Citations;
             self.notes.visible = mode == paper_side::PaperSideMode::Notes;
             self.attach_notes();
         }
@@ -727,6 +746,7 @@ impl Workspace {
     }
 
     fn cancel_list_drags(&mut self) {
+        self.citations.cancel_drag();
         self.all_notes.cancel_drag();
         self.sidebar.cancel_scroll_drag();
         self.dashboard.cancel_scroll_drag();
@@ -1029,7 +1049,10 @@ impl Workspace {
         }
 
         let mut released_chat_press = false;
-        if self.paper_side_has_focus() && !self.notes.visible && self.screen.get() == screen {
+        if self.paper_side_has_focus()
+            && self.paper_side_mode() == paper_side::PaperSideMode::Chat
+            && self.screen.get() == screen
+        {
             if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
                 released_chat_press = self.finish_chat_press();
             }
@@ -1046,7 +1069,7 @@ impl Workspace {
             && let Some(page) = self.assistant.release_citation(point)
             && self.screen.get() == screen
             && layout.chat.contains(point)
-            && !self.notes.visible
+            && self.paper_side_mode() == paper_side::PaperSideMode::Chat
         {
             self.follow_chat_citation(page);
             return true;
@@ -1130,6 +1153,12 @@ impl Workspace {
         }
 
         let wheel = is_wheel(mouse);
+        if !layout.chat.is_empty() && self.showing_citations() && self.citations.scroll(mouse) {
+            if !wheel {
+                self.focus_pane(Focus::Assistant);
+            }
+            return true;
+        }
         if !layout.tree.is_empty()
             && self
                 .sidebar
@@ -1166,7 +1195,7 @@ impl Workspace {
             }
             return true;
         }
-        if !layout.chat.is_empty() && !self.notes.visible {
+        if !layout.chat.is_empty() && self.paper_side_mode() == paper_side::PaperSideMode::Chat {
             if self.assistant.handle_draft_scroll(mouse) {
                 return true;
             }
@@ -1603,7 +1632,9 @@ impl Workspace {
         }
 
         match command {
-            view::StatusCommand::Key(KeyCode::Char(super::cite::KEY)) => {
+            view::StatusCommand::Key(KeyCode::Char(super::cite::KEY))
+                if self.reader.is_none() || self.browse.is_some() =>
+            {
                 self.focus_pane(Focus::Content);
                 self.cite_selected();
             }
@@ -1659,9 +1690,8 @@ impl Workspace {
             return;
         };
         if super::cite::requested(&event, dialog.cite.get()) {
-            if let Some(reader) = &self.reader {
-                self.open_citation(&reader.paper.clone());
-            }
+            let paper = dialog.paper.clone();
+            self.open_citation(&paper);
         } else if dialog.handle(event, self.graphics.get_mut()) {
             self.paper_information = None;
         }
@@ -1716,7 +1746,7 @@ impl Workspace {
         modifiers: KeyModifiers,
     ) {
         if focus == Focus::Assistant
-            && !self.notes.visible
+            && self.paper_side_mode() == paper_side::PaperSideMode::Chat
             && self.assistant.click_back_to_bottom(point)
         {
             return;
@@ -1764,6 +1794,8 @@ impl Workspace {
                 let heading = view::paper_side_heading(self, area);
                 if let Some(mode) = paper_side::mode_at(heading, point) {
                     self.select_paper_side(mode);
+                } else if self.showing_citations() {
+                    self.click_reader_citation(point);
                 } else if self.notes.visible {
                     if let Some(link) = self.notes.page_link_at(point)
                         && let Some(page) = link.page()
@@ -1816,6 +1848,7 @@ impl Workspace {
                 self.handle_content_key(code);
             }
             Focus::Content => return false,
+            Focus::Assistant if self.showing_citations() => return false,
             Focus::Assistant if self.notes.visible => {
                 return self.notes.scroll(mouse, self.editor_input_mode());
             }

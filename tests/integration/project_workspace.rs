@@ -368,6 +368,121 @@ fn project_papers_show_reading_status_and_resume_from_the_card_list() {
 }
 
 #[test]
+fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
+    let mut app = Fixture::new();
+    let mut revision = app.cached_unsaved_paper("Budget Study");
+    revision.authors = vec!["Ada Chen".into(), "Zoe Reed".into()];
+    revision.published_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+
+    let sparse = Paper {
+        id: PaperId::new("2611.34935", NonZeroU32::MIN),
+        title: "adaptive models".into(),
+        authors: Vec::new(),
+        published_at: Some(time::OffsetDateTime::UNIX_EPOCH + time::Duration::DAY),
+        ..revision.clone()
+    };
+    let untitled = Paper {
+        id: PaperId::Record {
+            record_id: "W42".into(),
+        },
+        title: "OpenAlex W42".into(),
+        authors: Vec::new(),
+        pdf_url: String::new(),
+        published_at: None,
+        ..revision.clone()
+    };
+    let members = vec![
+        sparse.id.clone(),
+        app.paper.clone(),
+        revision.id.clone(),
+        untitled.id.clone(),
+    ];
+    app.library.ensure_saved(untitled).unwrap();
+    for paper in [sparse, revision.clone()] {
+        app.library.save(paper, ReadingPosition::default()).unwrap();
+    }
+    app.store
+        .apply_project(ProjectCommand::Create {
+            name: "Comparisons".into(),
+            papers: members.clone(),
+        })
+        .unwrap();
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.terminal.backend_mut().resize(WIDTH, 50);
+    app.wait("Comparisons");
+    app.click("Comparisons", 0);
+    app.wait("Sort");
+    app.wait("adaptive models");
+    app.press(KeyCode::Down);
+
+    let assert_order = |screen: String, labels: [&str; 4]| {
+        let rows =
+            labels.map(|label| click_position(&screen, label, PROJECT_SIDEBAR_WIDTH as u16).0);
+        assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{screen}");
+    };
+    let original = [
+        "Fixture Author",
+        "Ada Chen",
+        "OpenAlex W42",
+        "adaptive models",
+    ];
+    assert_order(app.screen(), original);
+
+    app.press(KeyCode::Char('s'));
+    app.wait("Title");
+    assert_order(
+        app.screen(),
+        [
+            "adaptive models",
+            "Fixture Author",
+            "Ada Chen",
+            "OpenAlex W42",
+        ],
+    );
+
+    app.click("Title", PROJECT_SIDEBAR_WIDTH as u16);
+    app.wait("First author");
+    assert_order(
+        app.screen(),
+        [
+            "Ada Chen",
+            "Fixture Author",
+            "OpenAlex W42",
+            "adaptive models",
+        ],
+    );
+    app.press(KeyCode::Enter);
+    app.wait("1/9");
+    assert_eq!(app.workspace.active_document().unwrap().0.id, revision.id);
+    app.press(KeyCode::Esc);
+    app.wait("First author");
+
+    app.press(KeyCode::Char('s'));
+    app.wait("Newest");
+    assert_order(
+        app.screen(),
+        [
+            "adaptive models",
+            "Ada Chen",
+            "Fixture Author",
+            "OpenAlex W42",
+        ],
+    );
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from project?");
+    assert!(app.screen().contains(&revision.id.to_string()));
+    app.press(KeyCode::Esc);
+
+    app.press(KeyCode::Char('s'));
+    app.wait("Sort");
+    assert_order(app.screen(), original);
+    let projects = app.store.load_projects().unwrap();
+    assert_eq!(projects.records()[0].papers(), members);
+}
+
+#[test]
 fn tab_return_to_project_restores_its_papers_before_the_next_poll() {
     let mut app = Fixture::new();
     let second = app.cached_unsaved_paper("Second study");
@@ -820,6 +935,105 @@ fn saved_confirmation_counts_active_archived_and_queue_refs_and_clears_them_toge
         fs::read(app.notes_path.with_file_name(format!("{}.pdf", app.paper))).unwrap(),
         PDF
     );
+}
+
+#[test]
+fn saved_removal_preserves_a_replacement_outside_the_current_filter() {
+    let mut app = Fixture::new();
+    let profile = app._profile.path();
+    let directory = profile.join("library");
+    let other = app.cached_unsaved_paper("Sibling edition");
+    let sibling = app.library.ensure_saved(other).unwrap();
+    app.workspace = Workspace::with_profile(directory.clone(), profile.join("pdf")).unwrap();
+
+    app.wait("Sibling edition");
+    app.click("Budget Study", 32);
+    app.press(KeyCode::Char('/'));
+    assert!(app.workspace.handle_paste("budget".into()));
+    app.press(KeyCode::Enter);
+    app.wait("1 of 2");
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from Library?");
+
+    let library = Library::new(directory.clone());
+    let mut paper = library.load().unwrap().entries()[0].paper.clone();
+    assert_eq!(paper.id, app.paper);
+    ResearchStore::new(directory)
+        .unlink_saved(&app.paper)
+        .unwrap();
+
+    paper.title = "Revised Study".into();
+    let position = ReadingPosition {
+        page: 4,
+        ..ReadingPosition::default()
+    };
+    let replacement = library.save(paper, position).unwrap();
+    let updated_notes = "# New session note\n";
+    fs::write(&app.notes_path, updated_notes).unwrap();
+
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("Saved paper changed");
+    app.wait("No matching saved papers");
+
+    let saved = app.library.load().unwrap();
+    assert_eq!(saved.entries(), &[replacement, sibling]);
+    assert_eq!(fs::read_to_string(&app.notes_path).unwrap(), updated_notes);
+    assert_eq!(
+        fs::read(app.notes_path.with_file_name(format!("{}.pdf", app.paper))).unwrap(),
+        PDF
+    );
+}
+
+#[test]
+fn saved_removal_requires_fresh_consent_even_for_an_identical_replacement() {
+    check_identical_replacement(Fixture::new());
+}
+
+#[test]
+fn saved_removal_requires_fresh_consent_for_a_replacement_without_a_pdf() {
+    let mut app = Fixture::new();
+    let mut paper = app.library.load().unwrap().entries()[0].paper.clone();
+    app.store.unlink_saved(&paper.id).unwrap();
+
+    paper.id = PaperId::Record {
+        record_id: "W42".into(),
+    };
+    paper.pdf_url.clear();
+    app.paper = paper.id.clone();
+    let saved = app.library.ensure_saved(paper).unwrap();
+    assert_eq!(app.library.load().unwrap().entries(), &[saved]);
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    check_identical_replacement(app);
+}
+
+fn check_identical_replacement(mut app: Fixture) {
+    app.wait("Budget Study");
+    app.click("Budget Study", 32);
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from Library?");
+
+    let directory = app._profile.path().join("library");
+    let library = Library::new(directory.clone());
+    let original = library.load().unwrap().entries()[0].clone();
+    ResearchStore::new(directory)
+        .unlink_saved(&app.paper)
+        .unwrap();
+    let replacement = library.save(original.paper, original.position).unwrap();
+
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("Saved paper changed");
+    assert_eq!(app.library.load().unwrap().entries(), &[replacement]);
+
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from Library?");
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("No saved papers");
+    assert!(app.library.load().unwrap().entries().is_empty());
 }
 
 #[test]
