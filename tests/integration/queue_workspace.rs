@@ -825,6 +825,7 @@ fn full_page_coverage_stays_active_after_undoing_finish() {
     let active = wait(&mut workspace, "100%");
     assert!(active.contains("Continue reading"), "{active}");
     assert!(!active.contains("Finished"), "{active}");
+    assert!(!active.contains("100% ✓"), "{active}");
 
     key(&mut workspace, KeyCode::Char('f'));
     wait(&mut workspace, "Browse saved papers");
@@ -833,6 +834,7 @@ fn full_page_coverage_stays_active_after_undoing_finish() {
     let restored = wait_at(&mut workspace, "100%", 58, 18);
     assert!(restored.contains("Continue reading"), "{restored}");
     assert!(!restored.contains("Finished"), "{restored}");
+    assert!(!restored.contains("100% ✓"), "{restored}");
 }
 
 #[test]
@@ -898,7 +900,7 @@ fn queue_reopens_at_saved_position_and_restores_finish_through_undo() {
     key(&mut workspace, KeyCode::Char('f'));
     wait(&mut workspace, "Browse saved papers");
     key(&mut workspace, KeyCode::Enter);
-    wait(&mut workspace, "Finished");
+    wait(&mut workspace, "100% ✓");
 
     let saved = Library::new(profile.library()).load().unwrap();
     assert_eq!(saved.position(&edition.id).unwrap().page, 9);

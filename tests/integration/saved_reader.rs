@@ -2214,14 +2214,16 @@ fn saved_cards_show_note_word_count_above_completion() {
     let mut workspace = profile.workspace();
     press(&mut workspace, KeyCode::Tab);
     wait_until_screen(&mut workspace, |screen| {
-        screen.contains(" Notes") && screen.contains("Finished")
+        screen.contains(" Notes") && screen.contains("100% ✓")
     });
 
     let area = Rect::new(0, 0, 120, 28);
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
-    let finished = dashboard_label(&workspace, area, "✓ Finished");
+    let finished = dashboard_label(&workspace, area, "━━");
+    let checkmark = dashboard_label(&workspace, area, "✓");
+    assert_eq!(buffer[checkmark].fg, theme::READING_FILL);
     assert_eq!(buffer[finished].fg, theme::READING_FILL);
     assert!(!render(&workspace).contains("Last read"));
 
