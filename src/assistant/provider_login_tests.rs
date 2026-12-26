@@ -613,11 +613,11 @@ fn empty_model_picker_aligns_wrapped_feedback_and_keeps_the_status_separate() {
         };
         let first = row("No supported");
         let last = row("account.");
-        let status = row(OPENAI_LABEL);
-
         assert_eq!(last, first + 1, "{screen}");
-        assert!(last < status, "{screen}");
+        assert!(screen.contains("Choose a model"), "{screen}");
         if height >= 6 {
+            let status = row(OPENAI_LABEL);
+            assert!(last < status, "{screen}");
             let title = row("Choose a model");
             let gap = usize::from(height >= 7);
             assert!(screen.contains('┌'), "{screen}");
@@ -2308,4 +2308,24 @@ fn copilot_device_login_retries_an_empty_catalog_and_routes_auto_after_restart()
     wait_screen(&mut reopened, "› Auto");
     press(&mut reopened, KeyCode::Esc, None);
     ask_about_paper(&mut reopened);
+}
+
+#[test]
+fn dialog_provider_requires_a_visible_label_for_click_and_enter() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
+    submit(&mut assistant, "/login", None);
+    let mut terminal = Terminal::new(TestBackend::new(5, 16)).unwrap();
+    terminal
+        .draw(|frame| assistant.draw_provider_dialog(frame, frame.area()))
+        .unwrap();
+    let marker = scrollbar_point(&terminal, "›");
+    let click = mouse_at(marker, MouseEventKind::Down(MouseButton::Left));
+
+    assistant.handle_provider_dialog(Event::Mouse(click));
+    assistant.handle_provider_dialog(Event::Key(KeyCode::Enter.into()));
+    assert!(render_dialog(&assistant).contains("Choose a provider"));
+
+    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("Choose a sign-in method"));
 }

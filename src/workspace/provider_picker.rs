@@ -70,6 +70,12 @@ struct Dialog {
 }
 
 impl Dialog {
+    fn labels_visible(&self) -> bool {
+        self.options
+            .iter()
+            .any(|row| row.width > 4 && row.height > 0)
+    }
+
     fn new(screen: Rect, focus: Sources) -> Self {
         let area = screen.centered(
             Constraint::Length(view::CHECKLIST_WIDTH),
@@ -109,6 +115,9 @@ impl Picker {
         if !dialog.area.contains(point) || cancel.contains(point) {
             return Some(Control::Cancel);
         }
+        if !dialog.labels_visible() {
+            return None;
+        }
         if apply.contains(point) {
             return Some(Control::Apply);
         }
@@ -143,10 +152,7 @@ impl Picker {
     }
 
     fn handle(&mut self, event: Event, screen: Rect) -> Option<Control> {
-        let visible = Dialog::new(screen, self.focus)
-            .options
-            .iter()
-            .any(|row| row.width > 4 && row.height > 0);
+        let visible = Dialog::new(screen, self.focus).labels_visible();
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Control::Cancel),
@@ -170,6 +176,9 @@ impl Picker {
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
         let dialog = Dialog::new(frame.area(), self.focus);
+        if !dialog.labels_visible() {
+            return;
+        }
         for (area, choice) in dialog.options.into_iter().zip(OPTIONS) {
             if self.available(choice) {
                 hover.paint(frame, area);
@@ -208,6 +217,11 @@ impl Picker {
                     area,
                 );
             }
+        }
+
+        if !dialog.labels_visible() {
+            self.actions.set([Rect::default(); 3]);
+            return;
         }
 
         view::draw_footer_rule(frame, dialog.rule);
@@ -287,4 +301,34 @@ fn dialog_save_failure() {
     super::dialog_tests::assert_dialog("Could not save settings", "Esc", |frame| {
         picker.draw(frame)
     });
+}
+
+#[test]
+fn dialog_ignores_unlabelled_provider_clicks_and_keys() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    let click = |screen| {
+        let row = Dialog::new(screen, Sources::All).options[1];
+        Event::Mouse(crossterm::event::MouseEvent {
+            column: row.x,
+            row: row.y,
+            kind: MouseEventKind::Down(MouseButton::Left),
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        })
+    };
+
+    let tiny = Rect::new(0, 0, 4, 8);
+    for event in [
+        click(tiny),
+        Event::Key(KeyCode::Char(' ').into()),
+        Event::Key(KeyCode::Enter.into()),
+    ] {
+        assert!(picker.handle(event, tiny).is_none());
+    }
+    let wide = Rect::new(0, 0, 120, 32);
+    assert!(matches!(
+        picker.handle(click(wide), wide),
+        Some(Control::Choice(Sources::Arxiv))
+    ));
 }

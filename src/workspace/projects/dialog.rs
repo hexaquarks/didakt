@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -78,7 +80,7 @@ pub(super) struct Confirm {
     label: &'static str,
     lines: Vec<String>,
     command: Confirmation,
-    submit: bool,
+    submit_focused: Cell<bool>,
 }
 
 enum Confirmation {
@@ -167,7 +169,7 @@ impl Dialog {
             label: "Archive",
             lines: vec![name.to_owned(), "Papers and project work are kept.".into()],
             command: Confirmation::Archive(id),
-            submit: false,
+            submit_focused: Cell::default(),
         })
     }
 
@@ -182,7 +184,7 @@ impl Dialog {
                 "The saved paper is kept.".into(),
             ],
             command: Confirmation::Remove(id, paper.id.clone()),
-            submit: false,
+            submit_focused: Cell::default(),
         })
     }
 
@@ -214,11 +216,20 @@ impl Dialog {
         }
     }
 
-    pub(super) fn key_hidden(&self, screen: Rect, has_status: bool) -> bool {
+    pub(super) fn key_hidden(&self, screen: Rect, has_status: bool, key: KeyCode) -> bool {
         let layout = self.layout(screen, has_status);
         match self {
+            Self::Name(form) => match form.focused {
+                NameFocus::Cancel => layout.cancel.is_empty(),
+                NameFocus::Submit => layout.submit.is_empty(),
+                NameFocus::Field if key == KeyCode::Enter => {
+                    layout.submit.is_empty() || layout.field.is_empty()
+                }
+                NameFocus::Field => layout.field.is_empty(),
+            },
             Self::Add(picker) if picker.search_focused => layout.field.is_empty(),
-            Self::Confirm(confirm) if !confirm.submit => layout.cancel.is_empty(),
+            Self::Confirm(_) if key != KeyCode::Enter => layout.submit.is_empty(),
+            Self::Confirm(confirm) if !confirm.submit_focused.get() => layout.cancel.is_empty(),
             _ => self.action_hidden(&layout),
         }
     }
@@ -357,8 +368,8 @@ impl Dialog {
             Self::Add(picker) if picker.search_focused => ("List", "Tab"),
             Self::Add(picker) if picker.selected.is_empty() => ("", "Tab"),
             Self::Add(_) => ("Add", "Tab"),
-            Self::Confirm(confirm) if confirm.submit && layout.submit.is_empty() => ("", "←/→"),
-            Self::Confirm(confirm) if confirm.submit => (confirm.label, "←/→"),
+            Self::Confirm(_) if layout.submit.is_empty() => ("Cancel", ""),
+            Self::Confirm(confirm) if confirm.submit_focused.get() => (confirm.label, "←/→"),
             Self::Confirm(_) => ("Cancel", "←/→"),
         };
         let mut bindings = vec![("Enter", action), ("Esc", "Cancel")];
@@ -373,7 +384,9 @@ impl Dialog {
             }
             bindings.push(("/", "Search"));
         }
-        bindings.push((movement, "Move"));
+        if !movement.is_empty() {
+            bindings.push((movement, "Move"));
+        }
         let primary = !matches!(self, Self::Confirm(_)) && action != "Cancel" && !action.is_empty();
         theme::draw_keys(
             frame,
@@ -434,6 +447,7 @@ impl Dialog {
                     .is_some_and(|message| message.len() > usize::from(layout.body.width)))
         {
             layout.submit = Rect::default();
+            confirm.submit_focused.set(false);
         }
         layout
     }
@@ -852,10 +866,10 @@ impl AddPicker {
 impl Confirm {
     fn key(&mut self, key: KeyCode) -> DialogAction {
         match key {
-            KeyCode::Left => self.submit = false,
-            KeyCode::Right => self.submit = true,
-            KeyCode::Tab | KeyCode::BackTab => self.submit = !self.submit,
-            KeyCode::Enter if self.submit => return self.submit(),
+            KeyCode::Left => self.submit_focused.set(false),
+            KeyCode::Right => self.submit_focused.set(true),
+            KeyCode::Tab | KeyCode::BackTab => self.submit_focused.set(!self.submit_focused.get()),
+            KeyCode::Enter if self.submit_focused.get() => return self.submit(),
             KeyCode::Enter => return DialogAction::Close,
             _ => {}
         }
@@ -898,14 +912,14 @@ impl Confirm {
             layout.cancel,
             CANCEL_LABEL,
             ActionStyle::Secondary,
-            !self.submit,
+            !self.submit_focused.get(),
         );
         draw_button(
             frame,
             layout.submit,
             self.label,
             ActionStyle::Destructive,
-            self.submit,
+            self.submit_focused.get(),
         );
     }
 }
@@ -1147,4 +1161,45 @@ fn dialog_removal_needs_visible_consequences() {
             .submit
             .is_empty()
     );
+}
+
+#[test]
+fn dialog_does_not_activate_hidden_name_buttons() {
+    let saved = SavedPapers::default();
+    for key in [KeyCode::Tab, KeyCode::BackTab] {
+        let mut ui = super::ProjectUi::default();
+        ui.show_dialog(Dialog::create());
+        ui.screen.set(Rect::new(0, 0, 54, 3));
+        for character in "Study notes".chars() {
+            ui.key(KeyCode::Char(character).into(), &saved);
+        }
+        ui.key(key.into(), &saved);
+        assert!(ui.key(KeyCode::Enter.into(), &saved).is_none());
+        let Some(Dialog::Name(form)) = &ui.dialog else {
+            panic!("lost draft")
+        };
+        assert_eq!(value(&form.name), "Study notes");
+
+        ui.key(KeyCode::Esc.into(), &saved);
+        assert!(ui.dialog.is_none());
+    }
+}
+
+#[test]
+fn dialog_shrinking_project_confirmation_disarms_submit() {
+    let mut projects = Projects::default();
+    let id = projects.create("Study").unwrap();
+    let saved = SavedPapers::default();
+    let mut ui = super::ProjectUi::default();
+    ui.replace(projects);
+    ui.show_dialog(Dialog::archive(id, "Study"));
+
+    let wide = Rect::new(0, 0, 120, 32);
+    ui.screen.set(wide);
+    ui.key(KeyCode::Right.into(), &saved);
+    ui.screen.set(Rect::new(0, 0, 26, 5));
+    ui.key(KeyCode::Tab.into(), &saved);
+    ui.screen.set(wide);
+    assert!(ui.key(KeyCode::Enter.into(), &saved).is_none());
+    assert!(ui.dialog.is_none());
 }

@@ -1056,8 +1056,7 @@ fn a_failed_removal_keeps_retry_clickable_alongside_the_error() {
         if height == 7 {
             assert!(prompt.contains("More"));
             press(&mut workspace, KeyCode::Right);
-            press(&mut workspace, KeyCode::Enter);
-            assert!(render_at(&workspace, width, height).contains("More"));
+            assert!(render_at(&workspace, width, height).contains("› Cancel"));
             press(&mut workspace, KeyCode::PageDown);
             assert!(render_at(&workspace, width, height).contains("kept."));
         }

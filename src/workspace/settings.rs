@@ -336,7 +336,13 @@ impl SettingsDialog {
             Event::Key(key) if key.modifiers.is_empty() || key.code == KeyCode::BackTab => {
                 match key.code {
                     KeyCode::Esc => return Some(SettingsAction::Cancel),
-                    KeyCode::Enter | KeyCode::Char(' ') => return self.activate(),
+                    KeyCode::Enter | KeyCode::Char(' ') => {
+                        if screen.is_empty()
+                            || !self.focus_area(&SettingsLayout::new(screen)).is_empty()
+                        {
+                            return self.activate();
+                        }
+                    }
                     code => self.move_focus(code, screen),
                 }
             }
@@ -498,6 +504,21 @@ impl SettingsDialog {
         None
     }
 
+    fn focus_area(&self, layout: &SettingsLayout) -> Rect {
+        match self.focus {
+            Control::General => layout.sidebar[0],
+            Control::Sources => layout.sidebar[1],
+            Control::Keybindings => layout.sidebar[2],
+            Control::ReadableOnly => providers::pdf_row(layout),
+            Control::Source(Provider::OpenAlex) => layout.options[0],
+            Control::Source(Provider::Arxiv) => layout.options[1],
+            Control::Source(Provider::EuropePmc) => layout.options[2],
+            Control::Cancel => layout.cancel,
+            Control::Apply => layout.apply,
+            Control::Row(_) => layout.content,
+        }
+    }
+
     fn activate(&mut self) -> Option<SettingsAction> {
         match self.focus {
             Control::General => self.select(Control::Row(Preference::InputMode)),
@@ -600,11 +621,13 @@ impl SettingsDialog {
                 hints.width = checkbox.x.saturating_sub(hints.x);
             }
         }
+        let keys = [("Enter", action), ("Esc", "Back"), ("Tab", "Focus")];
+        let visible = !self.focus_area(&layout).is_empty();
         theme::draw_keys(
             frame,
             hints,
-            &[("Enter", action), ("Esc", "Back"), ("Tab", "Focus")],
-            self.focus != Control::Cancel,
+            &keys[usize::from(!visible)..],
+            visible && self.focus != Control::Cancel,
         );
 
         self.draw_focus_marker(frame, &layout);
@@ -651,19 +674,18 @@ impl SettingsDialog {
 
     // Without colors a terminal can reset reverse video before drawing the label.
     fn draw_focus_marker(&self, frame: &mut Frame, layout: &SettingsLayout) {
-        let area = match self.focus {
-            Control::Cancel | Control::Apply => return,
-            Control::ReadableOnly => providers::pdf_row(layout),
-            Control::Source(Provider::OpenAlex) => layout.options[0],
-            Control::Source(Provider::Arxiv) => layout.options[1],
-            Control::Source(Provider::EuropePmc) => layout.options[2],
+        match self.focus {
+            Control::Cancel | Control::Apply | Control::Row(_) => return,
             // The vertical menu already marks the focused item.
-            _ if !layout.divider.is_empty() => return,
-            Control::Row(_) => return,
-            Control::General => layout.sidebar[0],
-            Control::Sources => layout.sidebar[1],
-            Control::Keybindings => layout.sidebar[2],
-        };
+            Control::General | Control::Sources | Control::Keybindings
+                if !layout.divider.is_empty() =>
+            {
+                return;
+            }
+            _ => {}
+        }
+
+        let area = self.focus_area(layout);
         if area.is_empty() {
             return;
         }
@@ -810,6 +832,21 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dialog_hidden_settings_menu_cannot_open_keybindings() {
+        let mut dialog = SettingsDialog::new(Default::default());
+        dialog.select(Control::Keybindings);
+        let enter = Event::Key(KeyCode::Enter.into());
+        let short = Rect::new(0, 0, 100, 4);
+        assert!(dialog.handle(enter.clone(), short).is_none());
+
+        let wide = Rect::new(0, 0, 100, 24);
+        assert!(matches!(
+            dialog.handle(enter, wide),
+            Some(SettingsAction::Keybindings)
+        ));
+    }
 
     #[test]
     fn dialog_source_settings() {

@@ -178,8 +178,11 @@ impl ProjectUi {
             return None;
         }
         if let Some(dialog) = &mut self.dialog {
-            if matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
-                && dialog.key_hidden(self.screen.get(), self.error.is_some())
+            let activation = matches!(key.code, KeyCode::Enter | KeyCode::Char(' '));
+            let selection = matches!(dialog, Dialog::Confirm(_))
+                && matches!(key.code, KeyCode::Right | KeyCode::Tab | KeyCode::BackTab);
+            if (activation || selection)
+                && dialog.key_hidden(self.screen.get(), self.error.is_some(), key.code)
             {
                 return None;
             }

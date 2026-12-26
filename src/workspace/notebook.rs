@@ -1645,7 +1645,13 @@ impl Sources {
             ),
             ("Esc", "Back", Control::Key(KeyCode::Esc)),
         ];
-        let actions = if self.citations.entries.is_empty() || body.is_empty() {
+        let rows = ListRows::single_lines(count, body.height);
+        let list_body = rows.body(body);
+        let paper = matches!(self.context, WritingContext::Paper);
+        let actions = if self.citations.entries.is_empty()
+            || body.is_empty()
+            || (paper && list_body.width <= 2)
+        {
             &buttons[2..]
         } else if self
             .citations
@@ -1690,8 +1696,6 @@ impl Sources {
             return;
         }
 
-        let rows = ListRows::single_lines(self.citations.entries.len(), body.height);
-        let list_body = rows.body(body);
         let selection = state.selection;
         let window = state.scroll.visible(&rows, Some(selection));
         state.scroll.draw(frame, body, rows, window.start, focused);
@@ -1727,7 +1731,9 @@ impl Sources {
                 focused,
             );
             frame.render_widget(line, row);
-            state.hits.push((row, index));
+            if !paper || row.width > 2 {
+                state.hits.push((row, index));
+            }
         }
     }
 
@@ -1735,9 +1741,10 @@ impl Sources {
         let state = self.state.get_mut();
         if let Some(scroll) = state.scroll.mouse(mouse) {
             if let Scroll::To(window) = scroll {
-                state.selection = state
-                    .selection
-                    .clamp(window.start, window.end.saturating_sub(1).max(window.start));
+                state.selection = crate::scrollbar::clamp_selection(state.selection, &window);
+                if matches!(self.context, WritingContext::Paper) {
+                    state.scroll.reveal_selection();
+                }
             }
             return true;
         }
@@ -1752,6 +1759,7 @@ impl Sources {
                 let window =
                     state.scroll.start()..state.scroll.visible_end(self.citations.entries.len());
                 state.selection = crate::scrollbar::clamp_selection(state.selection, &window);
+                state.scroll.reveal_selection();
             }
             return Navigation::Stay;
         }
@@ -1767,8 +1775,7 @@ impl Sources {
             return Navigation::Export;
         }
         if state.open.contains(point) {
-            let selection = state.selection;
-            return self.open(selection);
+            return self.key(KeyCode::Enter.into());
         }
         if let Some(&(_, index)) = state.hits.iter().find(|(area, _)| area.contains(point)) {
             state.selection = index;
@@ -1864,8 +1871,8 @@ fn draw_controls(
             theme::shortcuts(&[(key, label)])
         };
 
-        let width = area.right().saturating_sub(column).min(line.width() as u16);
-        if width == 0 {
+        let width = line.width() as u16;
+        if width == 0 || width > area.right().saturating_sub(column) {
             break;
         }
 
@@ -2040,4 +2047,58 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+#[test]
+fn dialog_paper_sources_follow_the_selected_link_after_scrolling_and_resize() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let text = (1..=20)
+        .map(|page| format!("[Source](didakt://arxiv/2611.34934/v1?p={page})\n"))
+        .collect::<String>();
+    let mut sources = Sources::new(
+        Citations::collect(&text),
+        WritingContext::Paper,
+        &HashMap::new(),
+    );
+    let draw = |sources: &Sources, width, height| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = super::view::dialog_content(frame.area());
+                sources.draw(frame, area, true, |_| None, |_, _| {});
+            })
+            .unwrap();
+    };
+    let mouse = |kind, area: Rect| MouseEvent {
+        kind,
+        column: area.x,
+        row: area.y,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    draw(&sources, 80, 16);
+    for _ in 0..4 {
+        sources.key(KeyCode::Down.into());
+    }
+    let row = sources.state.borrow().hits[4].0;
+    sources.mouse(mouse(MouseEventKind::ScrollDown, row));
+    draw(&sources, 80, 5);
+    assert_eq!(sources.state.borrow().hits[0].1, 4);
+    let button = sources.state.borrow().open;
+    assert!(!button.is_empty());
+    let click = mouse(MouseEventKind::Down(MouseButton::Left), button);
+    for action in [sources.mouse(click), sources.key(KeyCode::Enter.into())] {
+        let Navigation::OpenSource(link) = action else {
+            panic!("expected visible link")
+        };
+        assert_eq!(link.page().unwrap().get(), 5);
+    }
+
+    draw(&sources, 4, 8);
+    assert!(sources.state.borrow().open.is_empty());
+    assert!(matches!(
+        sources.key(KeyCode::Enter.into()),
+        Navigation::Stay
+    ));
 }

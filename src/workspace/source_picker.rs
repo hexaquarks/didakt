@@ -411,6 +411,7 @@ impl Picker {
         if self.location.is_none() && rows.scroll.scroll_list(mouse, &mut self.selected) {
             let window = rows.scroll.start()..rows.scroll.visible_end(self.papers.len());
             self.selected = crate::scrollbar::clamp_selection(self.selected, &window);
+            rows.scroll.reveal_selection();
             return Navigation::Stay;
         }
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
@@ -423,7 +424,11 @@ impl Picker {
         if rows.enter.contains(point) {
             return self.key(KeyCode::Enter.into());
         }
-        if let Some(&(_, index)) = rows.hits.iter().find(|(rect, _)| rect.contains(point)) {
+        if let Some(&(_, index)) = rows
+            .hits
+            .iter()
+            .find(|(rect, _)| rect.width > 2 && rect.contains(point))
+        {
             if let Some(location) = &mut self.location {
                 if location.pending.is_none() {
                     location.page = index == 1;
@@ -504,7 +509,8 @@ impl Picker {
             .hits
             .iter()
             .any(|(area, index)| *index == selected && area.width > 2);
-        let width = if !visible
+        let width = if enter.width() > usize::from(footer.width)
+            || !visible
             || self
                 .location
                 .as_ref()

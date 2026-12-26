@@ -233,7 +233,7 @@ impl ProviderDialog {
         }
 
         let area = self.choice_area(body);
-        if !area.contains(position) {
+        if !self.can_activate(body) || !area.contains(position) {
             return false;
         }
 
@@ -261,7 +261,7 @@ impl ProviderDialog {
         }
         if key.code == KeyCode::Enter && key.kind == KeyEventKind::Press {
             let body = self.body.get();
-            if self.step != Step::Message && (body.width <= 3 || body.is_empty()) {
+            if !self.can_activate(body) {
                 return false;
             }
             return self.activate(settings, runtime);

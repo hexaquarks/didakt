@@ -16,8 +16,6 @@ use super::{Command, LoginPrompt, ProviderDialog, Step};
 const DIALOG_WIDTH: u16 = 62;
 const MESSAGE_ROWS: u16 = 3;
 const ERROR_ROWS: u16 = 2;
-const MODEL_LABEL_INSET: u16 = 3;
-const MODEL_HEADING_ROWS: u16 = 2;
 const CURRENT_MODEL_SUFFIX: &str = " (current)";
 const CLOSE_BUTTON_LABEL: &str = " Close ";
 
@@ -98,6 +96,7 @@ impl ProviderDialog {
         let [body, rule, keys] = theme::shortcut_rows(inner, u16::from(spare > 0), required);
         theme::draw_footer_rule(frame, rule);
         let actions: &[(&str, &str)] = match self.step {
+            _ if !self.can_activate(body) => &[("Esc", "Cancel")],
             Step::Message => &[("Enter", "Close"), ("Esc", "Close")],
             Step::EnterKey if !self.key_rejected => &[("Enter", "Continue"), ("Esc", "Cancel")],
             Step::ChooseModel if self.models.is_empty() => &[("Enter", "Retry"), ("Esc", "Cancel")],
@@ -148,6 +147,9 @@ impl ProviderDialog {
         }
 
         let area = self.choice_area(body);
+        if !self.can_activate(body) {
+            return;
+        }
         let count = self.choices().len();
         let window = self.choice_window(area, count);
         let body = ListRows::single_lines(count, area.height).body(area);
@@ -233,7 +235,7 @@ impl ProviderDialog {
         if wrap_account {
             required = required.saturating_add(self.centered_account_rows(width));
         }
-        if available >= required.saturating_add(2) {
+        if available >= required.saturating_add(2) && width > 3 {
             let rows = required.saturating_add(self.models.len().saturating_sub(1) as u16);
             let height = available.min(rows.saturating_add(5));
             let area = Rect::new(chat.x, bottom - height, chat.width, height);
@@ -253,82 +255,8 @@ impl ProviderDialog {
             };
         }
 
-        // Empty pickers have no selection marker. Align wrapped feedback with the labels.
-        let mut inset = if empty {
-            MODEL_LABEL_INSET.min(chat.width.saturating_sub(1) / 2)
-        } else {
-            0
-        };
-        let mut error_rows = self.error_rows(chat.width - 2 * inset);
-        if inset > 0 && error_rows > available {
-            inset = 0;
-            error_rows = self.error_rows(chat.width);
-        }
-
-        let choice_rows = if empty {
-            0
-        } else {
-            (self.models.len() as u16).max(MESSAGE_ROWS)
-        };
-        let required = error_rows.saturating_add(u16::from(!empty));
-        let body_width = chat.width - 2 * inset;
-        let offset = if empty {
-            0
-        } else {
-            MODEL_LABEL_INSET.min(body_width)
-        };
-        let title_width = body_width - offset;
-        let (title, heading) = self.panel_heading(title_width, available.saturating_sub(required));
-
-        let rows = choice_rows
-            .saturating_add(error_rows)
-            .saturating_add(heading);
-        let padding = if empty {
-            available.saturating_sub(rows).min(2)
-        } else {
-            0
-        };
-
-        // With just one spare row, separate the message from the committed model.
-        let height = available.min(rows + padding);
-        let area = Rect::new(chat.x, bottom - height, chat.width, height);
-        let body = Rect::new(chat.x, area.y + padding / 2, chat.width, height - padding)
-            .inner(Margin::new(inset, 0));
-
-        frame.render_widget(Clear, area);
-        frame.render_widget(Block::default().style(theme::dialog()), area);
-        if heading > 0 {
-            let area = Rect::new(body.x + offset, body.y, title_width, heading);
-            draw_text(frame, area, &title, theme::title(true));
-        }
-
-        Rect::new(body.x, body.y + heading, body.width, body.height - heading)
-    }
-
-    fn panel_heading(&self, width: u16, available: u16) -> (String, u16) {
-        let title = self.model_heading();
-        let Some(account) = &self.copilot_account else {
-            let rows = if available >= MODEL_HEADING_ROWS {
-                MODEL_HEADING_ROWS
-            } else {
-                0
-            };
-            return (title, rows);
-        };
-
-        // Keep the first choice visible and prioritize the account over the title in short panels.
-        let handle = format!("@{account}");
-        let handle_rows = wrapped_rows(&handle, width);
-        if available <= handle_rows {
-            return (handle, available);
-        }
-
-        if title.len() <= usize::from(width) {
-            return (title, MODEL_HEADING_ROWS);
-        }
-
-        let rows = available.min(handle_rows + MODEL_HEADING_ROWS);
-        (format!("Choose a model\n{handle}"), rows)
+        // A short Chat pane cannot hold the frame. Use the whole screen for the picker.
+        self.draw_centered_panel(frame)
     }
 
     fn centered_account_rows(&self, width: u16) -> u16 {
@@ -495,6 +423,19 @@ impl ProviderDialog {
         u16::try_from(message.line_count(width.max(1))).unwrap_or(u16::MAX)
     }
 
+    pub(super) fn can_activate(&self, body: Rect) -> bool {
+        if self.step == Step::Message {
+            return true;
+        }
+        if self.choices().is_empty() {
+            return body.width > 3 && !body.is_empty();
+        }
+
+        let area = self.choice_area(body);
+        let rows = ListRows::single_lines(self.choices().len(), area.height);
+        !area.is_empty() && rows.body(area).width > 3
+    }
+
     pub(super) fn choice_area(&self, body: Rect) -> Rect {
         if self.step == Step::ChooseModel && self.models.is_empty() {
             return Rect { height: 0, ..body };
@@ -552,6 +493,31 @@ fn draw_text(frame: &mut Frame, area: Rect, text: &str, style: Style) {
             Paragraph::new(text).style(style).wrap(Wrap { trim: false }),
             area,
         );
+    }
+}
+
+#[test]
+fn dialog_short_chat_uses_a_framed_model_picker() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut dialog = ProviderDialog::new();
+    dialog.step = Step::ChooseModel;
+    dialog.models = vec!["sample-model".into(), "another-model".into()];
+
+    for height in [6, 5, 4] {
+        let mut terminal = Terminal::new(TestBackend::new(120, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                let chat = Rect::new(75, 1, 45, height - 2);
+                dialog.draw(frame, chat, "", None, Usage::default());
+            })
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(
+            screen.contains("Choose a model") && screen.contains('┌'),
+            "{screen}"
+        );
+        assert!(screen.contains("sample-model"), "{screen}");
     }
 }
 
