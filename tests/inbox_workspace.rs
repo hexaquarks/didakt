@@ -28,9 +28,9 @@ fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
 
     let empty = render(&workspace, width, height);
     assert!(empty.contains("What's new"), "{empty}");
-    assert!(!empty.contains("new papers today"), "{empty}");
+    assert!(!empty.contains("new papers"), "{empty}");
     wait(&mut workspace, |app| {
-        render(app, width, height).contains("0 new papers today")
+        render(app, width, height).contains("0 new papers")
     });
     drop(workspace);
 
@@ -40,14 +40,14 @@ fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
     workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
     wait(&mut workspace, |workspace| {
         let sidebar = render(workspace, width, height);
-        sidebar.contains("0 new papers today")
+        sidebar.contains("0 new papers")
     });
     drop(workspace);
 
     save_edition_arrival(&store, arrival + Span::days(1), "2501.00003");
     workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("1 new paper today")
+        render(workspace, width, height).contains("1 new paper")
     });
     drop(workspace);
 
@@ -55,7 +55,7 @@ fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("2 unread") && feed.contains("1 new paper today")
+        feed.contains("2 unread") && feed.contains("1 new paper")
     });
     drop(workspace);
 
@@ -69,7 +69,7 @@ fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
     );
     let mut reopened = Workspace::with_profile(library, pdf).unwrap();
     wait(&mut reopened, |workspace| {
-        render(workspace, width, height).contains("2 new papers today")
+        render(workspace, width, height).contains("2 new papers")
     });
 }
 
@@ -86,7 +86,7 @@ fn sidebar_includes_arrivals_from_opening_and_refresh_snapshots() {
 
     let mut workspace = Workspace::with_profile(library, pdf).unwrap();
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("1 new paper today")
+        render(workspace, width, height).contains("1 new paper")
     });
 
     // Another workspace saves a same-day arrival before this view reloads the store.
@@ -94,22 +94,23 @@ fn sidebar_includes_arrivals_from_opening_and_refresh_snapshots() {
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("2 unread") && feed.contains("2 new papers today")
+        feed.contains("2 unread") && feed.contains("2 new papers")
     });
 
     save_edition_arrival(&store, arrival + Span::hours(2), "2501.00003");
     press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("3 unread") && feed.contains("3 new papers today")
+        feed.contains("3 unread") && feed.contains("3 new papers")
     });
 }
 
 #[test]
 fn sidebar_counts_beyond_the_first_page_and_caps_only_above_one_hundred() {
     for (count, label) in [
-        (100, "100 new papers today"),
-        (101, "100+ new papers today"),
+        (1, "1 new paper"),
+        (100, "100 new papers"),
+        (101, "100+ new papers"),
     ] {
         let profile = tempfile::tempdir().unwrap();
         let library = profile.path().join("library");
@@ -118,6 +119,10 @@ fn sidebar_counts_beyond_the_first_page_and_caps_only_above_one_hundred() {
 
         let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
         wait(&mut workspace, |app| render(app, 125, 32).contains(label));
+
+        let sidebar = render(&workspace, 125, 32);
+        assert!(sidebar.contains(&format!("{label} ")), "{sidebar}");
+        assert!(!sidebar.contains(&format!("{label} today")), "{sidebar}");
     }
 }
 
@@ -414,7 +419,7 @@ fn first_visit_uses_papers_that_arrived_while_the_inbox_was_closed() {
         result: CoverageResult::Complete(vec![paper]),
     }));
     wait(&mut workspace, |workspace| {
-        render(workspace, 125, 32).contains("1 new paper today")
+        render(workspace, 125, 32).contains("1 new paper")
     });
 
     open_inbox(&mut workspace);
@@ -928,7 +933,7 @@ fn inbox_keeps_a_selected_paper_through_refresh_and_toggles_read_independently()
     });
     let state = InboxStore::new(&library).load().unwrap();
     assert!(state.events()["2501.01234"].is_read());
-    assert!(render(&workspace, 110, 28).contains("2 new papers today"));
+    assert!(render(&workspace, 110, 28).contains("2 new papers"));
 
     let short = render(&workspace, 36, 7);
     assert!(short.contains("Galaxies"), "{short}");

@@ -886,13 +886,13 @@ fn papers_today_line(width: usize, count: usize) -> Line<'static> {
         count.to_string()
     };
     let unit = if count == 1 { "paper" } else { "papers" };
-    let full = format!("{number} new {unit} today");
+    let full = format!("{number} new {unit}");
 
     // Keep the first cell clear for the selection rail.
     let label = if full.len() < width {
         full
     } else {
-        format!("{number} new today")
+        format!("{number} new")
     };
     let indent = width
         .saturating_sub(label.len())
