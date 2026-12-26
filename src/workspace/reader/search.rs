@@ -119,7 +119,7 @@ impl Reader {
         }
 
         let search = self.search.get_mut();
-        match (key.code, key.modifiers) {
+        let forward = match (key.code, key.modifiers) {
             (KeyCode::Char('/'), KeyModifiers::NONE) => {
                 return self.open_search_field(graphics);
             }
@@ -127,18 +127,28 @@ impl Reader {
                 self.history.clear_find();
                 *search = None;
                 self.toolbar_focus.set(None);
+                return true;
             }
             (KeyCode::Char(c @ ('n' | 'N')), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
-                let Some(search) = search else {
-                    return false;
-                };
-                search.navigate(c == 'n' && key.modifiers.is_empty());
-                if search.has_request() {
-                    graphics.stop_following_selection();
-                    self.history.begin(Jump::Find, graphics);
-                }
+                c == 'n' && key.modifiers.is_empty()
             }
+            (KeyCode::Char(c @ ('n' | 'p')), KeyModifiers::CONTROL) => c == 'n',
             _ => return false,
+        };
+
+        let Some(search) = search else {
+            return false;
+        };
+        search.navigate(forward);
+        let pending = search.has_request();
+
+        // Modified keys bypass Pages, so return focus as plain n and N do.
+        if key.modifiers == KeyModifiers::CONTROL {
+            self.leave_pages();
+        }
+        if pending {
+            graphics.stop_following_selection();
+            self.history.begin(Jump::Find, graphics);
         }
         true
     }
