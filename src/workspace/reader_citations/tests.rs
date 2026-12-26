@@ -303,6 +303,34 @@ fn only_versioned_openalex_sources_show_paper_level_counts_in_both_directions() 
 }
 
 #[test]
+fn compact_paper_level_counts_keep_the_provider_and_filter_in_both_directions() {
+    let arxiv = PaperId::new("2401.12345", std::num::NonZeroU32::MIN);
+
+    for incoming in [false, true] {
+        for (only, checkbox) in [(true, "[x]"), (false, "[ ]")] {
+            let mut panel = Panel {
+                incoming,
+                readable_only: Some(only),
+                ..Panel::default()
+            };
+            panel.current_mut().append(page(), only);
+
+            for (width, label) in [(28, "Readable"), (32, "Readable only")] {
+                let frame = render_for_source(&panel, width, 10, Some(&arxiv));
+                let filter = format!("{checkbox} {label}");
+
+                assert!(frame.contains("References"), "{frame}");
+                assert!(frame.contains("Cited by"), "{frame}");
+                assert!(frame.contains("OpenAlex"), "{frame}");
+                assert!(frame.contains(&filter), "{frame}");
+                assert!(frame.contains("Paper-level"), "{frame}");
+                assert!(frame.contains("18 indexed"), "{frame}");
+            }
+        }
+    }
+}
+
+#[test]
 fn unsupported_paper_is_distinct_from_an_empty_result() {
     let (_profile, mut workspace) = fixture();
     workspace.reader.as_mut().unwrap().paper.id = PaperId::Record {

@@ -98,6 +98,10 @@ impl Panel {
 
     fn controls(&self, frame: &mut Frame, area: &mut Rect, hits: &mut Vec<Hit>, paper_level: bool) {
         let mut line = take_line(area);
+        let full_tab_width = "References   Cited by   OpenAlex".len();
+        let compact = paper_level && usize::from(line.width) < full_tab_width;
+        let tab_gap = if compact { 1 } else { 3 };
+
         for (incoming, label, key) in [
             (false, "References", KeyCode::Left),
             (true, "Cited by", KeyCode::Right),
@@ -112,17 +116,21 @@ impl Panel {
                 area: bounds,
                 target: Target::Key(key),
             });
-            let gap = (bounds.width + 3).min(line.width);
-            line.x += gap;
-            line.width -= gap;
+            let advance = (bounds.width + tab_gap).min(line.width);
+            line.x += advance;
+            line.width -= advance;
         }
 
         if area.height > 1 {
-            let label = if self.only() {
+            let mut label = if self.only() {
                 "[x] Readable only"
             } else {
                 "[ ] Readable only"
             };
+            if compact {
+                label = label.trim_end_matches(" only");
+            }
+
             let mut bounds = take_line(area);
             if let Some(provider) = self.current().provider {
                 let name = provider_name(provider);
