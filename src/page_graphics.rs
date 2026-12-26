@@ -1029,9 +1029,9 @@ impl PageGraphics {
             (current.key.page + 1, remaining)
         };
 
-        // A burst can cross the seam before the next draw. Use the worker's
-        // completion redraw to prepare a nearby page even while stationary.
-        if distance > SEAM_UPLOAD_LEAD_ROWS.max(desired.size.height / 2) {
+        // A swipe can cross a full viewport before tmux reports discarded
+        // output. Give the idle upload time to settle before that swipe.
+        if distance > SEAM_UPLOAD_LEAD_ROWS.max(desired.size.height) {
             return;
         }
 

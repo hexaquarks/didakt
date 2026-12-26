@@ -1331,7 +1331,14 @@ def test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded(binary, 
 
 
 def test_ghostty_tmux_stages_the_next_page_before_the_first_scroll(binary, profile):
-    steps = 4
+    check_staged_seam(binary, profile, steps=4)
+
+
+def test_ghostty_tmux_stages_a_page_beyond_half_a_viewport(binary, profile):
+    check_staged_seam(binary, profile, steps=15)
+
+
+def check_staged_seam(binary, profile, steps):
     start = SEAM_ROW - steps
     record = create_profile(profile, source="continuous-pages.pdf", scroll_row=start)
     _, shim = tmux_discard_counter(profile)
@@ -1599,6 +1606,7 @@ if __name__ == "__main__":
             test_ghostty_tmux_forwards_the_direct_page_raster,
             test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded,
             test_ghostty_tmux_stages_the_next_page_before_the_first_scroll,
+            test_ghostty_tmux_stages_a_page_beyond_half_a_viewport,
             test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles,
             test_ghostty_tmux_replays_a_retained_page_after_a_failed_turn,
             test_ghostty_tmux_interrupt_restores_pane_inheritance,
