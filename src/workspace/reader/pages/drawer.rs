@@ -23,6 +23,7 @@ pub(in crate::workspace::reader) struct Drawer {
     pub(super) sections: Sections,
     pub(super) annotations: Annotations,
     pub(super) showing_annotations: bool,
+    pub(super) overlays_document: bool,
     sections_tab: Rect,
     annotations_tab: Rect,
     parked: bool,
@@ -121,6 +122,8 @@ impl Drawer {
         } else {
             document_x.max(30).min(inner.right())
         };
+        self.overlays_document = right > document_x;
+
         let mut start = page_top;
         self.filter = if pane.x >= 12 {
             Rect::new(1, top.saturating_sub(1), pane.x, 1)

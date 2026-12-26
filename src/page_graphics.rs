@@ -244,6 +244,27 @@ impl PageGraphics {
     }
 
     #[cfg(test)]
+    pub(crate) fn focused_mark_visible_for_test(&self) -> bool {
+        let Some(view) = &self.displayed else {
+            return false;
+        };
+        let Some(mark) = &view.focused_mark else {
+            return false;
+        };
+
+        view.slices.iter().any(|slice| {
+            let (slice, area) = slice.beside_drawer(self.displayed_area, self.drawer_right);
+            if area.is_empty() {
+                return false;
+            }
+
+            let visible = slice.visible_region(area.width);
+            mark.get(&slice.key.page)
+                .is_some_and(|lines| lines.iter().any(|line| line.intersects(visible)))
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn fail_page_for_test(&mut self, page: usize) {
         let mut key = self.layout.as_ref().unwrap().key(page).unwrap();
         key.annotations = self.annotations.revision(page);

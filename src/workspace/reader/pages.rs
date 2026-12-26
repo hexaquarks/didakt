@@ -363,6 +363,10 @@ impl Workspace {
         reader.release_search();
         reader.position = position;
         reader.toolbar_focus.set(None);
+
+        if reader.pages.get_mut().drawer.overlays_document {
+            self.close_drawer();
+        }
     }
 
     fn jump_section(&mut self, target: Destination) {
