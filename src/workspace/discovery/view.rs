@@ -3,6 +3,7 @@ mod title;
 use std::{
     borrow::Cow,
     collections::HashMap,
+    ops::Range,
     sync::{Arc, Weak},
 };
 
@@ -1818,13 +1819,14 @@ fn draw_papers(
         .map(|term| unicase::UniCase::new(term).to_folded_case())
         .collect::<Vec<_>>();
 
-    let items = |area: Rect| {
+    let items = |area: Rect, indices: Range<usize>| {
         let notice_width = usize::from(area.width).saturating_sub(
             PAPER_CURSOR_WIDTH + PDF_NOTICE_GAP.len() + MIN_PAPER_TEXT_COLUMNS_WITH_NOTICE,
         );
 
         let terms = &terms;
-        papers.iter().enumerate().map(move |(index, paper)| {
+        indices.map(move |index| {
+            let paper = &papers[index];
             let mut area = area;
             let gap = if reserve_tail && index + 1 == papers.len() {
                 area.height -= LOADING_ROWS;
@@ -1879,7 +1881,9 @@ fn draw_papers(
             list,
             title_limit,
             reserve_tail,
-            heights: items(body).map(|choice| choice.height()).collect(),
+            heights: items(body, 0..papers.len())
+                .map(|choice| choice.height())
+                .collect(),
         });
         let rows =
             ListRows::new(layout.heights.iter().copied(), list.height).with_clipped_records();
@@ -1891,7 +1895,8 @@ fn draw_papers(
             ChoiceLayout {
                 body,
                 rows,
-                items: items(body),
+                count: papers.len(),
+                visible_items: |range| items(body, range),
             },
             cursor,
             Pane::Papers,
@@ -1903,7 +1908,7 @@ fn draw_papers(
         draw_choices(
             frame,
             list,
-            |body| items(body).collect(),
+            |body| items(body, 0..papers.len()).collect(),
             cursor,
             Pane::Papers,
             &mut hits.papers,
@@ -2163,27 +2168,39 @@ fn draw_choices<'a>(
     let layout = ChoiceLayout {
         body,
         rows,
-        items: choices_at_width.into_iter(),
+        count: choices_at_width.len(),
+        visible_items: |range: Range<usize>| {
+            choices_at_width
+                .into_iter()
+                .skip(range.start)
+                .take(range.len())
+        },
     };
     render_choices(frame, area, layout, cursor, pane, panel, focused);
 }
 
-struct ChoiceLayout<I> {
+struct ChoiceLayout<F> {
     body: Rect,
     rows: ListRows,
-    items: I,
+    count: usize,
+    visible_items: F,
 }
 
-fn render_choices<'a>(
+fn render_choices<'a, I: Iterator<Item = Choice<'a>>>(
     frame: &mut Frame,
     area: Rect,
-    layout: ChoiceLayout<impl ExactSizeIterator<Item = Choice<'a>>>,
+    layout: ChoiceLayout<impl FnOnce(Range<usize>) -> I>,
     cursor: Option<usize>,
     pane: Pane,
     panel: &mut Panel,
     focused: bool,
 ) {
-    let ChoiceLayout { body, rows, items } = layout;
+    let ChoiceLayout {
+        body,
+        rows,
+        count,
+        visible_items,
+    } = layout;
     let highlight = if pane == Pane::Papers {
         Style::new().bg(theme::SELECTION)
     } else {
@@ -2202,15 +2219,14 @@ fn render_choices<'a>(
         .filter(|index| visible.contains(index))
         .map(|index| index - visible.start);
     let mut state = ListState::default().with_selected(selection);
-    panel.item_count = items.len();
+    panel.item_count = count;
 
     // Slice the lines before handing them to Ratatui so its record-based list
     // and the mouse targets agree when the viewport cuts through a record.
     let mut gaps = Vec::new();
-    let items = items
-        .enumerate()
-        .skip(visible.start)
-        .take(visible.len())
+    let items = visible
+        .clone()
+        .zip(visible_items(visible.clone()))
         .map(|(index, choice)| {
             let (area, lines) = panel.scroll.clip_record(&rows, body, visible.start, index);
             let gap_start = choice.height().saturating_sub(usize::from(choice.gap));
