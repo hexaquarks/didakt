@@ -735,16 +735,11 @@ impl Dashboard {
     }
 
     pub(super) fn save(&mut self, paper: Paper, position: ReadingPosition) {
-        // A missing bookmark may have been recreated by another reader.
-        // Use the displayed position only when we create the record.
-        let recovering_chat = self
-            .chat_checkpoints
-            .get(&paper.id)
-            .is_some_and(|chat| chat.error.is_some());
-        if recovering_chat || self.saved.position(&paper.id).is_none() {
-            self.ensure_saved(paper, Some(position));
-        } else {
+        // Chat recovery alone must not move an existing bookmark.
+        if self.write_errors.contains_key(&paper.id) && self.saved.position(&paper.id).is_some() {
             self.submit_save(paper, Some(position), SaveKind::Position);
+        } else {
+            self.ensure_saved(paper, Some(position));
         }
     }
 
@@ -795,6 +790,10 @@ impl Dashboard {
         }
 
         let request = match (kind, position) {
+            (SaveKind::Position, Some(position)) => match self.saved.record(&id) {
+                Some(record) => Request::RetryPosition(record.clone(), position),
+                None => Request::SaveMetadataAt(paper, position),
+            },
             (SaveKind::Note, position) => {
                 Request::EnsureSavedAt(paper, position.unwrap_or_default())
             }
@@ -830,9 +829,7 @@ impl Dashboard {
             }
         };
 
-        if matches!(kind, Some(SaveKind::Metadata | SaveKind::Note))
-            && !self.position_update_pending(&id)
-        {
+        if !self.position_update_pending(&id) {
             self.positions.remove(&id);
         }
         self.write_errors.remove(&id);
@@ -1181,7 +1178,7 @@ impl Dashboard {
     }
 
     fn finish_position_advance(&mut self, id: PaperId, record: SavedPaper) {
-        self.finish_position_update(id.clone(), Ok(()));
+        self.finish_position_update(id.clone(), Ok(record.position));
         if !self.pending.contains_key(&id) && !self.position_update_pending(&id) {
             self.positions.remove(&id);
         }
@@ -1190,13 +1187,19 @@ impl Dashboard {
         self.refresh_browser();
     }
 
-    fn finish_position_update(&mut self, id: PaperId, result: io::Result<()>) {
+    fn finish_position_update(&mut self, id: PaperId, result: io::Result<ReadingPosition>) {
         self.acknowledge_position_update(&id);
-        if let Err(error) = result {
-            let message = format!("Could not save reading position: {error}");
-            self.write_errors.insert(id, WriteError::Position(message));
-        } else if matches!(self.write_errors.get(&id), Some(WriteError::Position(_))) {
-            self.write_errors.remove(&id);
+        match result {
+            Ok(position) => {
+                self.saved.confirm_position(&id, position);
+                if matches!(self.write_errors.get(&id), Some(WriteError::Position(_))) {
+                    self.write_errors.remove(&id);
+                }
+            }
+            Err(error) => {
+                let message = format!("Could not save reading position: {error}");
+                self.write_errors.insert(id, WriteError::Position(message));
+            }
         }
     }
 
@@ -1374,6 +1377,14 @@ mod tests {
         assert_eq!(before_updates.as_ref().unwrap().position(&id), Some(old));
         dashboard.finish_load(before_updates);
         assert_eq!(dashboard.position(&id), latest);
+
+        let deadline = Instant::now() + worker_deadline;
+        while dashboard.position_update_pending(&id) {
+            dashboard.poll(false, |_, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(dashboard.saved.position(&id), Some(latest));
     }
 
     #[test]

@@ -29,6 +29,7 @@ pub(super) struct LibraryWorker {
 pub(super) enum Request {
     RecordActivity(super::activity::Recorder),
     SaveMetadataAt(Paper, ReadingPosition),
+    RetryPosition(SavedPaper, ReadingPosition),
     Load,
     NoteSummaries,
     Notes(Sender<super::all_notes::Catalog>),
@@ -70,7 +71,7 @@ pub(super) enum Reply {
     RemovalFailed(PaperId, io::Error, io::Result<SavedPapers>),
     Missing(PaperId),
     ProgressUpdated(PaperId, io::Result<Option<ReadingProgress>>),
-    PositionUpdated(PaperId, io::Result<()>),
+    PositionUpdated(PaperId, io::Result<ReadingPosition>),
     PositionAdvanced(PaperId, SavedPaper),
     ChatLoaded(PaperId, io::Result<Vec<CompletedTurn>>),
     ChatCheckpointed(PaperId, io::Result<usize>),
@@ -170,6 +171,19 @@ fn run(
                 research.activity = recorder;
                 continue;
             }
+            Request::RetryPosition(expected, position) => {
+                let id = expected.paper.id.clone();
+                let result = match library.advance_position_from(&expected, position) {
+                    Ok(Some(record)) => Ok(SaveOutcome {
+                        record,
+                        created: false,
+                    }),
+                    Ok(None) => library.ensure_saved_at(expected.paper, position),
+                    Err(error) => Err(error),
+                };
+                research.record_save(&result);
+                Reply::Saved(id, result)
+            }
             Request::SaveMetadataAt(paper, initial) => {
                 let id = paper.id.clone();
                 let result = library.ensure_saved_at(paper, initial);
@@ -233,7 +247,7 @@ fn run(
             Request::UpdatePosition(id, position) => {
                 match library.update_position_if_saved(&id, position) {
                     Ok(false) => Reply::Missing(id),
-                    result => Reply::PositionUpdated(id, result.map(|_| ())),
+                    result => Reply::PositionUpdated(id, result.map(|_| position)),
                 }
             }
             Request::AdvancePosition(expected, position) => {
