@@ -146,7 +146,10 @@ impl Tree {
                         .find(|next| next.parent.is_none())
                         .is_some_and(|next| split_title(&next.title).0 == "B"))
         });
-        let numbered = appendix.is_some()
+        // Generated labels must not change which branches open by default.
+        let numbered_appendix =
+            appendix.is_some_and(|index| !section_identifier(&entries[index].title).is_empty());
+        let numbered = numbered_appendix
             || entries.iter().any(|entry| {
                 let (label, _) = split_title(&entry.title);
                 label.starts_with(|ch: char| ch.is_ascii_digit())
