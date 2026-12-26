@@ -108,7 +108,12 @@ impl Workspace {
         }
 
         let header = paper_list_heading(area);
-        let mut title_width = notes.draw_search(frame, header, focused);
+        let total_words: usize = notes
+            .results
+            .iter()
+            .map(|&i| notes.catalog.notes[i].words)
+            .sum();
+        let mut title_width = notes.draw_search(frame, header, focused, total_words);
         if header.width < FULL_FILTER_COLUMNS {
             title_width = notes.draw_sort(
                 frame,
@@ -126,6 +131,7 @@ impl Workspace {
                 ..header
             },
             focused,
+            total_words,
         );
 
         let mut body = paper_list_body(area, 1);
@@ -245,7 +251,9 @@ impl Workspace {
             .find(|(area, _)| area.contains(point))
             .map(|(_, key)| *key);
         if let Some(key) = action {
-            notes.mode = Mode::List;
+            if key != KeyCode::Char('r') {
+                notes.mode = Mode::List;
+            }
             self.notes_key(key.into());
             return true;
         }
@@ -293,7 +301,7 @@ impl AllNotes {
         self.preview.get_mut().cancel_drag();
     }
 
-    fn draw_title(&self, frame: &mut Frame, header: Rect, focused: bool) {
+    fn draw_title(&self, frame: &mut Frame, header: Rect, focused: bool, sum: usize) {
         let mut title = Destination::AllNotes.heading(
             Line::styled(TITLE, theme::page_title(focused)),
             header.width,
@@ -304,11 +312,6 @@ impl AllNotes {
             let total = format!("  {count} {noun}");
             if title.width() + total.len() <= usize::from(header.width) {
                 title.push_span(Span::styled(total, theme::muted()));
-                let sum = self
-                    .results
-                    .iter()
-                    .map(|&i| self.catalog.notes[i].words)
-                    .sum();
                 let available = usize::from(header.width) - title.width();
                 let totals = [format!("  {}", words(sum)), format!("  {sum}w")];
                 if let Some(total) = totals.into_iter().find(|text| text.len() <= available) {
@@ -326,7 +329,7 @@ impl AllNotes {
         );
     }
 
-    fn draw_search(&self, frame: &mut Frame, header: Rect, focused: bool) -> u16 {
+    fn draw_search(&self, frame: &mut Frame, header: Rect, focused: bool, sum: usize) -> u16 {
         let space = header.width.saturating_sub(MIN_TITLE_COLUMNS + HEADER_GAP);
         let row = Rect {
             height: header.height.min(1),
@@ -357,8 +360,17 @@ impl AllNotes {
         if usize::from(space) < key_width {
             return header.width;
         }
-        let label_width = usize::from(space.min(header.width / 2)).saturating_sub(key_width + 1);
-        let control = if label_width == 0 {
+        // Keep the sort hit target and compact totals ahead of the applied query.
+        let mut search_width = space.min(header.width / 2);
+        if header.width < FULL_FILTER_COLUMNS {
+            let totals = format!("  {} notes  {sum}w", self.results.len());
+            let sort = theme::shortcuts(&[("r", "Edited ↓")]);
+            let reserved =
+                MIN_TITLE_COLUMNS + (totals.len() + sort.width()) as u16 + 2 * HEADER_GAP;
+            search_width = search_width.min(header.width.saturating_sub(reserved));
+        }
+        let label_width = usize::from(search_width).saturating_sub(key_width + 1);
+        let control = if label_width == 0 || (self.query.is_empty() && label_width < label.len()) {
             Line::from(theme::keycap("/"))
         } else {
             theme::shortcuts(&[("/", &truncate(&label, label_width))])
@@ -563,7 +575,7 @@ impl AllNotes {
             (area.height >= ENTRY_ROWS * 2 && first).then_some(label)
         };
 
-        let gap = u16::from(area.height >= ENTRY_ROWS * 2 + 1);
+        let gap = u16::from(area.height > ENTRY_ROWS * 2);
         let row_height = MIN_LIST_ROWS.min(area.height);
         let heights = (0..self.results.len())
             .map(|index| usize::from(row_height + gap) + usize::from(heading(index).is_some()));
@@ -743,9 +755,9 @@ impl Entry {
     }
 
     fn metadata_line(&self, width: usize, color: ratatui::style::Color) -> Line<'static> {
-        let (label, short) = match self.source {
-            Source::Paper(_) => ("Paper", "Paper"),
-            Source::Notebook(_) => ("Project notebook", "Notebook"),
+        let (label, short, tiny) = match self.source {
+            Source::Paper(_) => ("Paper", "Paper", "Paper"),
+            Source::Notebook(_) => ("Project notebook", "Notebook", "Proj"),
         };
         let count = words(self.words);
         let noun = if self.linked_papers == 1 {
@@ -756,11 +768,19 @@ impl Entry {
         let full = format!("  {count}  {} linked {noun}", self.linked_papers);
         let compact = format!("  {count}  {} {noun}", self.linked_papers);
         let brief = format!(" {}w {} {noun}", self.words, self.linked_papers);
+        let unit = if self.linked_papers == 1 {
+            "ref"
+        } else {
+            "refs"
+        };
+        let minimal = format!(" {}w {} {unit}", self.words, self.linked_papers);
         let options = [
             (label, full.as_str()),
             (short, full.as_str()),
             (short, compact.as_str()),
             (short, brief.as_str()),
+            (tiny, brief.as_str()),
+            (tiny, minimal.as_str()),
         ];
 
         for (name, stats) in options {

@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use pulldown_cmark::{Event, Parser, TagEnd};
+use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 use time::{OffsetDateTime, UtcOffset};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -85,7 +85,13 @@ fn word_count(markdown: &str) -> usize {
             | Event::DisplayMath(text) => {
                 visible.push_str(&text);
             }
-            Event::SoftBreak
+            // Separate autolink text from adjacent prose before removing URL tokens.
+            Event::Start(Tag::Link {
+                link_type: LinkType::Autolink,
+                ..
+            })
+            | Event::End(TagEnd::Link)
+            | Event::SoftBreak
             | Event::HardBreak
             | Event::Rule
             | Event::End(
@@ -103,7 +109,10 @@ fn word_count(markdown: &str) -> usize {
 
     visible
         .split_whitespace()
-        .filter(|part| !part.contains("://") && !part.starts_with("www."))
+        .filter(|part| {
+            let token = part.trim_start_matches(|c: char| !c.is_alphanumeric());
+            !token.contains("://") && !token.starts_with("www.")
+        })
         .map(|part| part.unicode_words().count())
         .sum()
 }
@@ -342,6 +351,13 @@ mod tests {
             OffsetDateTime::UNIX_EPOCH,
             text,
         )
+    }
+
+    #[test]
+    fn all_notes_excludes_urls_beside_punctuation_without_losing_prose() {
+        assert_eq!(word_count("Read (www.example.com) now"), 2);
+        assert_eq!(word_count("See:<https://example.org> today"), 2);
+        assert_eq!(word_count("Review [this](https://example.org) now"), 3);
     }
 
     #[test]

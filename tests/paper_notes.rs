@@ -3153,6 +3153,37 @@ fn all_notes_sorts_by_creation_and_keeps_selection_when_dates_are_missing() {
 }
 
 #[test]
+fn all_notes_compact_search_preserves_stats_and_preview_focus_when_sorting() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = format!(
+        "Measure radial velocity shifts [here](didakt://arxiv/2610.90001/v1?p=7) {}",
+        "sample ".repeat(1200)
+    );
+    fs::write(path, text).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    type_text(&mut workspace, "/radial velocity shifts");
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Right);
+
+    let compact = Rect::new(0, 0, 58, 18);
+    for sort in ["Edited", "Added"] {
+        let view = screen_at(&workspace, compact.width, compact.height);
+        assert!(view.contains("1 note  1205w"), "{view}");
+        assert!(view.contains("1205w 1 paper"), "{view}");
+        assert!(view.contains(sort), "{view}");
+        click_label_at(&mut workspace, sort, compact);
+
+        let wide = screen_at(&workspace, 144, 30);
+        assert!(wide.contains("Back"), "{wide}");
+    }
+}
+
+#[test]
 fn all_notes_shows_paper_label_and_date_without_an_edition() {
     use didakt::theme;
 
