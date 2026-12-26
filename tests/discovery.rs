@@ -3853,6 +3853,22 @@ fn browse_groups_paper_actions_on_one_row_with_a_single_primary_button() {
 }
 
 #[test]
+fn compact_footer_keeps_browse_keys_when_the_results_gain_height() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    for height in [15, 16, 17, 18, 20, 24] {
+        let screen = render(&workspace, 48, height);
+        let controls = screen_text(&screen);
+        assert!(
+            controls.contains("Enter Open i Findings b Abstract a Actions"),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
 fn compact_browse_keeps_search_and_paper_controls_interactive() {
     let mut workspace = Workspace::default();
     let request = browse_galaxies(&mut workspace);

@@ -597,6 +597,33 @@ fn compact_pdf_opened_from_saved_keeps_actions_for_a_queued_paper() {
 }
 
 #[test]
+fn compact_queue_names_finish_and_remove_and_keeps_undo_clickable() {
+    let profile = Profile::new();
+    profile.save_and_queue("2611.34934", "First paper", 1, false);
+    profile.save_and_queue("2611.34935", "Second paper", 1, false);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+
+    for (width, height, action) in [(48, 18, "Finish"), (48, 15, "Remove")] {
+        let queue = wait_at(&mut workspace, "Up next  2", width, height);
+        let controls = queue.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            controls.contains("Enter Open f Finish x Remove a Actions"),
+            "{queue}"
+        );
+
+        click(&mut workspace, &queue, action, width, height);
+        let changed = wait_at(&mut workspace, "Up next  1", width, height);
+        assert!(changed.contains("Undo"), "{changed}");
+        click(&mut workspace, &changed, "Undo", width, height);
+    }
+
+    let restored = wait_at(&mut workspace, "Up next  2", 48, 18);
+    assert!(restored.contains("First paper"), "{restored}");
+    assert!(restored.contains("Second paper"), "{restored}");
+}
+
+#[test]
 fn queue_without_a_current_paper_keeps_numbered_rows_and_open_at_compact_sizes() {
     let profile = Profile::new();
     profile.save_and_queue("2611.34934", "First paper to read", 1, false);
