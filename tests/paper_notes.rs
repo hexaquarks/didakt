@@ -814,6 +814,53 @@ fn notebook_picker_skips_metadata_records_and_keeps_readable_editions() {
 }
 
 #[test]
+fn notebook_opens_the_exact_edition_from_a_bracketed_citation() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    save_citation_paper(&profile, 2);
+
+    let mut paper = profile.paper(1);
+    paper.title = "Atlas [x]".into();
+    Library::new(profile.library_dir())
+        .save(paper.clone(), ReadingPosition::default())
+        .unwrap();
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Write first note");
+    press(&mut workspace, KeyCode::Enter);
+    select_citation_paper(&mut workspace, &paper);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for(&mut workspace, |app| !screen(app).contains("Whole paper"));
+    workspace.finish_notes().unwrap();
+
+    let markdown = r"[Atlas \[x\], 1970](didakt://arxiv/astro-ph%2F0601001/v1)";
+    assert_eq!(fs::read_to_string(&path).unwrap(), markdown);
+
+    let mut reopened = profile.workspace();
+    open_notebook(&mut reopened);
+    wait_for_text(&mut reopened, "Atlas [x], 1970");
+    click_label_at(&mut reopened, "[x]", Rect::new(0, 0, 58, 18));
+    wait_for_document(&mut reopened, &paper.id);
+    assert_eq!(fs::read_to_string(path).unwrap(), markdown);
+
+    let mut export = profile.workspace();
+    open_notebook(&mut export);
+    wait_for_text(&mut export, "Atlas [x], 1970");
+    press(&mut export, KeyCode::Char('g'));
+    assert!(screen(&export).contains("Atlas [x]"));
+    press(&mut export, KeyCode::Char('e'));
+    press(&mut export, KeyCode::Enter);
+
+    let file = profile.0.path().join("atlas.bib");
+    assert!(export.handle_paste(file.display().to_string()));
+    press(&mut export, KeyCode::Enter);
+    let expected = didakt::citation::format_set(&[&paper], didakt::citation::CitationStyle::Bibtex);
+    assert_eq!(fs::read_to_string(file).unwrap(), format!("{expected}\n"));
+}
+
+#[test]
 fn notebook_citations_validate_pages_and_export_only_live_editions_after_restart() {
     let profile = Profile::new();
     let first = save_citation_paper(&profile, 2);

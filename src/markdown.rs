@@ -506,9 +506,21 @@ fn normalize_tex_delimiters(source: &str, options: Options) -> Cow<'_, str> {
 
     let mut normalized = Cow::Borrowed(source);
     let mut opening = None;
+    let mut in_source_label = false;
+
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
             Event::Text(_) => {}
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                in_source_label = dest_url.starts_with("didakt://");
+                opening = None;
+                continue;
+            }
+            Event::End(TagEnd::Link) => {
+                in_source_label = false;
+                opening = None;
+                continue;
+            }
             // Operators such as a*b*c can resemble emphasis inside a formula.
             Event::SoftBreak
             | Event::HardBreak
@@ -526,6 +538,8 @@ fn normalize_tex_delimiters(source: &str, options: Options) -> Cow<'_, str> {
 
         match delimiter {
             r"\(" => opening = Some((start, r"\)")),
+            // Generated source labels escape literal title brackets.
+            r"\[" | r"\]" if in_source_label => continue,
             r"\[" => opening = Some((start, r"\]")),
             closing => {
                 let Some((open, expected)) = opening.take() else {
@@ -1394,6 +1408,28 @@ mod source_line_tests {
     fn heading_markers_alone_do_not_start_a_streamed_reply() {
         for source in ["# ", "## ", "###### "] {
             assert!(Markdown::parse_partial(source, 40).text.is_empty());
+        }
+    }
+
+    #[test]
+    fn notebook_citation_brackets_are_literal_between_real_formulas() {
+        let destination = "didakt://arxiv/astro-ph%2F0601001/v1";
+        let source = format!(r"\(a+b\) [Atlas \[x\], 1970]({destination}) \[c+d\]");
+
+        for width in [28, 96] {
+            let markdown = Markdown::parse_linked(&source, width, |_| true);
+            let rows = markdown.linked_rows(width);
+            let (line, links) = &rows[0];
+
+            assert_eq!(line.to_string().trim_end(), "a+b Atlas [x], 1970");
+            assert_eq!(links.len(), 1);
+            assert_eq!(links[0].destination, destination);
+            assert_eq!(links[0].columns, 4..19);
+
+            let (formula, links) = rows.last().unwrap();
+            assert_eq!(formula.to_string().trim(), "c+d");
+            assert!(formula.to_string().starts_with(' '));
+            assert!(links.is_empty());
         }
     }
 

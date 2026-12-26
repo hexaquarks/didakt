@@ -28,6 +28,7 @@ pub(super) struct Entry {
     pub source: Source,
     pub modified: OffsetDateTime,
     pub text: String,
+    pub(super) excerpt_text: Option<String>,
     searchable: String,
     subjects: BTreeSet<&'static str>,
 }
@@ -72,6 +73,7 @@ impl Entry {
             title,
             source,
             modified,
+            excerpt_text: super::excerpt::reference_excerpt(&text),
             text,
             searchable,
             subjects: BTreeSet::new(),
@@ -270,6 +272,54 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_notes_searches_hidden_destinations_but_only_highlights_visible_matches() {
+        use crate::{projects::ProjectCommand, theme};
+
+        let project = Projects::default()
+            .apply(ProjectCommand::Create {
+                name: "Survey".into(),
+                papers: vec![],
+            })
+            .unwrap();
+        let destination = "didakt://arxiv/2610.90001/v1?p=7";
+        let query = "?p=7";
+
+        for (body, expected) in [
+            (format!("[Orbit]({destination})"), "Overview"),
+            ("Orbit ?p=7".to_owned(), "Orbit ?p=7"),
+            (format!("[Orbit][ref]\n\n[ref]: {destination}"), "Overview"),
+            (
+                format!("[ref]:\n  {destination}\n\n[Orbit][ref]"),
+                "Overview",
+            ),
+        ] {
+            let entry = Entry::new(
+                "Survey".into(),
+                Source::Notebook(project),
+                OffsetDateTime::UNIX_EPOCH,
+                format!("Overview\n\n{body}"),
+            );
+
+            assert!(entry.matches(query, Kind::All, None, None));
+            let excerpt = entry.excerpt(query, 40);
+            assert_eq!(excerpt.to_string(), expected);
+            if expected == "Overview" {
+                assert_eq!(excerpt.style, theme::muted());
+            } else {
+                assert!(excerpt.spans.iter().any(|span| {
+                    span.content == query && span.style.fg == Some(theme::ATTENTION)
+                }));
+            }
+
+            let label = entry.excerpt("orbit", 8);
+            assert!(label.width() <= 8);
+            assert!(label.spans.iter().any(|span| {
+                span.content == "Orbit" && span.style.fg == Some(theme::ATTENTION)
+            }));
+        }
+    }
 
     #[test]
     fn all_notes_inherits_fields_without_merging_provider_subscriptions() {

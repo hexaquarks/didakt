@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 use ratatui::{
     style::Style,
     text::{Line, Span},
@@ -19,13 +19,60 @@ use super::{Entry, Source};
 
 const MARKUP: [char; 3] = ['#', '>', ' '];
 
+// Reference definitions can span lines and resolve labels elsewhere in the note.
+// Parse once for display, keeping the original Markdown for search and preview.
+pub(super) fn reference_excerpt(text: &str) -> Option<String> {
+    if !text.contains("]:") {
+        return None;
+    }
+
+    let parser = Parser::new_ext(text, crate::markdown::parser_options());
+    parser.reference_definitions().iter().next()?;
+
+    let mut visible = String::new();
+    let mut events = parser.into_offset_iter();
+    while let Some((event, range)) = events.next() {
+        match event {
+            // Keep inline sources intact for width-dependent shortening.
+            Event::Start(Tag::Link {
+                link_type: LinkType::Inline,
+                ..
+            }) => {
+                visible.push_str(&text[range]);
+                events.find(|(event, _)| matches!(event, Event::End(TagEnd::Link)));
+            }
+            Event::Text(value)
+            | Event::Code(value)
+            | Event::InlineMath(value)
+            | Event::DisplayMath(value)
+            | Event::Html(value)
+            | Event::InlineHtml(value) => {
+                visible.push_str(&value);
+            }
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::Item
+                | TagEnd::CodeBlock
+                | TagEnd::TableCell,
+            ) => visible.push('\n'),
+            _ => {}
+        }
+    }
+
+    Some(visible)
+}
+
 impl Entry {
     pub(super) fn excerpt(&self, query: &str, width: usize) -> Line<'static> {
         let paper = match &self.source {
             Source::Paper(paper) => Some(paper.as_ref()),
             Source::Notebook(_) => None,
         };
-        let lines = self.text.lines().map(str::trim);
+        let text = self.excerpt_text.as_deref().unwrap_or(&self.text);
+        let lines = text.lines().map(str::trim);
 
         if !query.is_empty() {
             for line in lines.clone() {
@@ -151,6 +198,23 @@ mod tests {
     use ratatui::{buffer::Buffer, layout::Rect, style::Modifier, widgets::Widget};
 
     use super::*;
+
+    #[test]
+    fn all_notes_resolves_reference_labels_before_clipping() {
+        let source = concat!(
+            "[ref]: didakt://arxiv/2610.90001/v1?p=7\n\n",
+            "See [**銀河e\u{301}**][ref] and [Orbit](didakt://arxiv/2610.90001/v1)."
+        );
+        let visible = reference_excerpt(source).unwrap();
+        assert_eq!(
+            visible.trim(),
+            "See 銀河e\u{301} and [Orbit](didakt://arxiv/2610.90001/v1)."
+        );
+        let range = match_range(&visible, "銀河e").unwrap();
+        let excerpt = passage(&visible, range, 5);
+        assert_eq!(excerpt.width(), 5);
+        assert_eq!(excerpt.to_string(), "銀河e\u{301}");
+    }
 
     #[test]
     fn all_notes_keeps_the_full_hit_after_a_one_cell_prefix() {
