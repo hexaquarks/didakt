@@ -178,11 +178,7 @@ pub struct PdfDocument {
 }
 
 impl PdfDocument {
-    fn published(
-        path: PathBuf,
-        dimensions: PageGeometry,
-        file: fs::File,
-    ) -> io::Result<Self> {
+    fn published(path: PathBuf, dimensions: PageGeometry, file: fs::File) -> io::Result<Self> {
         let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
         revision.check_path(&path)?;
 
@@ -819,7 +815,9 @@ fn internal_links_resolve_named_and_direct_destinations_only() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("links.pdf");
     fs::write(&path, internal_link_fixture()).unwrap();
-    let document = read_cached_pdf(path).unwrap().into_result().unwrap();
+
+    let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    let document = read_cached_pdf(path, &id).unwrap().into_result().unwrap();
 
     let links = document.links(1);
     assert_eq!(links.len(), 2, "{links:?}");
