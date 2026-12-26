@@ -587,7 +587,7 @@ impl Entry {
         let date_columns = DATE_GAP + date.len();
 
         let mut line = match &self.source {
-            Source::Paper(paper) => paper_label(paper.id.to_string(), width, date_columns),
+            Source::Paper(_) => Line::styled(truncate("Paper", width), theme::LAVENDER),
             Source::Notebook(_) => {
                 let label = if NOTEBOOK_LABEL.len() + date_columns <= width {
                     NOTEBOOK_LABEL
@@ -605,31 +605,4 @@ impl Entry {
 
         line
     }
-}
-
-fn paper_label(id: String, width: usize, date_columns: usize) -> Line<'static> {
-    const LABEL: &str = "Paper";
-    const SEPARATOR: &str = "  |  ";
-    const COMPACT_GAP: &str = "  ";
-
-    // Preserve the edition and date first. If the date is hidden, reuse its space for the type.
-    let available = if id.len() + date_columns <= width {
-        width - date_columns
-    } else {
-        width
-    };
-    let gap = if LABEL.len() + SEPARATOR.len() + id.len() <= available {
-        SEPARATOR
-    } else {
-        COMPACT_GAP
-    };
-
-    let mut line = Line::default();
-    if LABEL.len() + gap.len() + id.len() <= available {
-        line.push_span(Span::styled(LABEL, theme::LAVENDER));
-        line.push_span(Span::styled(gap, theme::muted()));
-    }
-    line.push_span(Span::styled(truncate(&id, width), theme::REFERENCE_TEXT));
-
-    line
 }

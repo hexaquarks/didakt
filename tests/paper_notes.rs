@@ -2973,7 +2973,7 @@ fn all_notes_edits_unbookmarked_writing_without_a_pdf_or_new_membership() {
 }
 
 #[test]
-fn all_notes_distinguishes_source_labels_from_editions_and_excerpts() {
+fn all_notes_shows_paper_label_and_date_without_an_edition() {
     use didakt::theme;
 
     let profile = Profile::new();
@@ -2981,7 +2981,11 @@ fn all_notes_distinguishes_source_labels_from_editions_and_excerpts() {
     let path = profile.notebook_path(project);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, "Survey plan").unwrap();
-    fs::write(profile.notes_path(1), "Compare estimates").unwrap();
+
+    let note = profile.notes_path(1);
+    fs::write(&note, "Compare estimates").unwrap();
+    let file = fs::File::options().write(true).open(note).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH).unwrap();
 
     let mut workspace = profile.workspace();
     open_all_notes(&mut workspace);
@@ -3003,11 +3007,19 @@ fn all_notes_distinguishes_source_labels_from_editions_and_excerpts() {
             buffer.pos_of(index)
         };
 
-        let (x, y) = locate("Paper  |  astro-ph/0601001v1");
-        let edition = x + "Paper  |  ".len() as u16;
+        let (x, title_y) = locate("astro-ph/0601001v1");
+        let y = title_y + 1;
+        let (date_x, date_y) = locate("1970-01-01");
+        assert_eq!(date_y, y);
+
+        let label = (x..date_x)
+            .map(|column| buffer[(column, y)].symbol())
+            .collect::<String>();
+        assert_eq!(label.trim_end(), "Paper");
+
         assert_eq!(buffer[(x, y - 1)].fg, theme::TEXT);
         assert_eq!(buffer[(x, y)].fg, theme::LAVENDER);
-        assert_eq!(buffer[(edition, y)].fg, theme::REFERENCE_TEXT);
+        assert_eq!(buffer[(date_x, y)].fg, theme::METADATA);
         assert_eq!(buffer[(x, y + 1)].fg, theme::MUTED);
         assert_eq!(buffer[locate("Project notebook")].fg, theme::TEAL);
     }
