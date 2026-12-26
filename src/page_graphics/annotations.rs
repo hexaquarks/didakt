@@ -44,10 +44,18 @@ impl Ink {
 // the uncropped page, independent of the terminal and current zoom.
 pub(super) type Passage = BTreeMap<usize, Vec<Region>>;
 
-#[derive(Deserialize, PartialEq, Serialize)]
-struct Highlight {
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+pub(super) struct Highlight {
     color: Ink,
     pages: Passage,
+}
+
+pub(super) enum HighlightEdit {
+    Paint(Passage, Ink),
+    Remove {
+        selected: Passage,
+        target: Option<Highlight>,
+    },
 }
 
 #[derive(Default)]
@@ -183,28 +191,54 @@ impl Annotations {
     }
 
     pub(super) fn update(&mut self, pages: Passage, color: Option<Ink>) -> io::Result<bool> {
-        validate(&pages)?;
+        let edit = self.prepare(pages, color);
+        self.apply(&edit)
+    }
 
-        self.edit(|marks, visible| {
-            if let Some(color) = color {
-                marks.retain(|mark| mark.pages != pages);
-                marks.push(Highlight { pages, color });
-            } else {
-                // Only remove a mark the reader saw. A newer overlapping mark
-                // may have been written by another session since we opened.
-                let Some(target) = Self::removal_target(visible, &pages) else {
-                    return false;
-                };
-
-                let Some(index) = marks.iter().position(|mark| mark == target) else {
-                    return false;
-                };
-
-                marks.remove(index);
+    pub(super) fn prepare(&self, pages: Passage, color: Option<Ink>) -> HighlightEdit {
+        match color {
+            Some(ink) => HighlightEdit::Paint(pages, ink),
+            None => {
+                // A retry must still refer to the mark the reader saw, even
+                // if a different edit refreshed our copy in the meantime.
+                let target = Self::removal_target(&self.marks, &pages);
+                HighlightEdit::Remove {
+                    selected: pages,
+                    target: target.cloned(),
+                }
             }
+        }
+    }
 
-            true
-        })
+    pub(super) fn apply(&mut self, edit: &HighlightEdit) -> io::Result<bool> {
+        match edit {
+            HighlightEdit::Paint(pages, color) => {
+                validate(pages)?;
+                self.edit(|marks, _| {
+                    marks.retain(|mark| mark.pages != *pages);
+                    marks.push(Highlight {
+                        pages: pages.clone(),
+                        color: *color,
+                    });
+                    true
+                })
+            }
+            HighlightEdit::Remove { selected, target } => {
+                validate(selected)?;
+                let Some(target) = target else {
+                    return Ok(false);
+                };
+
+                self.edit(|marks, _| {
+                    let Some(index) = marks.iter().position(|mark| mark == target) else {
+                        return false;
+                    };
+
+                    marks.remove(index);
+                    true
+                })
+            }
+        }
     }
 
     fn edit(
@@ -220,22 +254,22 @@ impl Annotations {
         let _lock = library.try_lock_writes()?;
         let mut marks = read(library, id)?;
 
-        if !apply(&mut marks, &self.marks) {
-            return Ok(false);
+        let changed = apply(&mut marks, &self.marks);
+        if changed {
+            let directory = library.directory().join("highlights");
+            fs::create_dir_all(&directory)?;
+
+            let mut file = NamedTempFile::new_in(&directory)?;
+            serde_json::to_writer(&mut file, &marks)?;
+            file.persist(directory.join(filename(id)?))?;
         }
 
-        let directory = library.directory().join("highlights");
-        fs::create_dir_all(&directory)?;
-
-        let mut file = NamedTempFile::new_in(&directory)?;
-        serde_json::to_writer(&mut file, &marks)?;
-        file.persist(directory.join(filename(id)?))?;
-
+        // Even a skipped removal can reveal another reader's recolor.
         self.marks = marks;
         self.reindex();
         self.unreadable = false;
         self.revision += 1;
-        Ok(true)
+        Ok(changed)
     }
 }
 

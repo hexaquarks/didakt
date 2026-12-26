@@ -7,7 +7,7 @@ use std::{
 use crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 
-use super::{PageGraphics, PageHit, PageKey};
+use super::{PageGraphics, PageHit, PageKey, annotations::HighlightEdit};
 use crate::{
     action_picker,
     library::ReadingPosition,
@@ -111,7 +111,8 @@ pub(super) struct Selection {
     queued_copies: VecDeque<ClipboardWrite>,
     visible_pages: VecDeque<(usize, Region)>,
     actions: VecDeque<SelectionAction>,
-    unsaved_drags: VecDeque<(super::annotations::Passage, Option<super::Ink>)>,
+    unsaved_drags: VecDeque<HighlightEdit>,
+    failed_removal: Option<HighlightEdit>,
     follow_keyboard: bool,
     reveal: Option<(usize, Region)>,
 }
@@ -989,9 +990,8 @@ impl PageGraphics {
             if !selection.has_selected_text() {
                 self.selection.message = selection.message;
             } else {
-                self.selection
-                    .unsaved_drags
-                    .push_back((selection.passage(), *ink));
+                let edit = self.annotations.prepare(selection.passage(), *ink);
+                self.selection.unsaved_drags.push_back(edit);
                 if let Err(error) = self.flush_released_drags() {
                     self.report_highlight_error(error.kind());
                 }
@@ -1006,8 +1006,8 @@ impl PageGraphics {
     // Keep failed writes with the current selection so retrying it saves
     // earlier releases in order. Cancelling the selection discards retries.
     fn flush_released_drags(&mut self) -> std::io::Result<()> {
-        while let Some((passage, ink)) = self.selection.unsaved_drags.front() {
-            self.annotations.update(passage.clone(), *ink)?;
+        while let Some(edit) = self.selection.unsaved_drags.front() {
+            self.annotations.apply(edit)?;
             self.selection.unsaved_drags.pop_front();
         }
         Ok(())
@@ -1036,7 +1036,19 @@ impl PageGraphics {
             return;
         }
 
-        let result = self.annotations.update(self.selection.passage(), color);
+        let passage = self.selection.passage();
+        let edit = match self.selection.failed_removal.take() {
+            Some(HighlightEdit::Remove { selected, target })
+                if color.is_none() && selected == passage =>
+            {
+                HighlightEdit::Remove { selected, target }
+            }
+            _ => self.annotations.prepare(passage, color),
+        };
+        let result = self.annotations.apply(&edit);
+        if result.is_err() && color.is_none() {
+            self.selection.failed_removal = Some(edit);
+        }
 
         // Edits to selected text consume it. Menu removal can target unrelated text.
         if matches!(result, Ok(true)) {
@@ -1561,6 +1573,93 @@ mod tests {
     }
 
     #[test]
+    fn retrying_a_deletion_refreshes_the_recolored_passage() {
+        check_deletion_retry(DeletionRetry::Immediate);
+    }
+
+    #[test]
+    fn deleting_another_mark_does_not_retarget_a_failed_deletion() {
+        check_deletion_retry(DeletionRetry::AfterOtherRemoval);
+    }
+
+    #[test]
+    fn retrying_a_selected_deletion_keeps_the_original_target() {
+        check_deletion_retry(DeletionRetry::Selected);
+    }
+
+    #[derive(PartialEq)]
+    enum DeletionRetry {
+        Immediate,
+        AfterOtherRemoval,
+        Selected,
+    }
+
+    fn check_deletion_retry(retry: DeletionRetry) {
+        use super::super::{Ink, annotations::Annotations};
+        use crate::{library::Library, paper::PaperId};
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let mut graphics = picker_reader(2);
+        graphics.open_highlights(Some(directory.path()), &id);
+
+        let cursor = Cursor { page: 1, index: 0 };
+        let mut selection = Selection::default();
+        selection.pages.insert(1, page("A"));
+        selection.range = Some((cursor, cursor));
+        let target = selection.passage();
+        let line = target[&1][0];
+        let other = BTreeMap::from([(2, vec![line])]);
+
+        graphics
+            .annotations
+            .update(target.clone(), Some(Ink::Green))
+            .unwrap();
+        graphics
+            .annotations
+            .update(other.clone(), Some(Ink::Purple))
+            .unwrap();
+
+        let library = Library::new(directory.path().to_owned());
+        let lock = library.try_lock_writes().unwrap();
+        if retry == DeletionRetry::Selected {
+            graphics.selection = selection;
+            graphics.change_highlight(None);
+        } else {
+            graphics.pending_drags.push_back((selection, None));
+            assert!(graphics.poll_pending_drags());
+            assert!(graphics.has_unsaved_highlights());
+        }
+        let selected = retry == DeletionRetry::Selected;
+        assert_eq!(
+            graphics.selection_status(),
+            Some(("Library busy", selected))
+        );
+        drop(lock);
+
+        let mut writer = Annotations::open(directory.path(), &id);
+        writer.update(target, Some(Ink::Pink)).unwrap();
+        let remove_other = retry != DeletionRetry::Immediate;
+        if remove_other {
+            assert!(graphics.annotations.update(other, None).unwrap());
+            assert_eq!(graphics.annotations.lines(1), [(line, Ink::Pink)]);
+        }
+
+        if retry == DeletionRetry::Selected {
+            graphics.change_highlight(None);
+        } else {
+            graphics.change_highlight(Some(Ink::Yellow));
+        }
+
+        assert!(!graphics.has_unsaved_highlights());
+        let reopened = Annotations::open(directory.path(), &id);
+        assert_eq!(reopened.lines(1), [(line, Ink::Pink)]);
+        assert_eq!(graphics.annotations.lines(1), reopened.lines(1));
+        assert_eq!(reopened.lines(2).is_empty(), remove_other);
+    }
+
+    #[test]
     fn retry_after_a_click_saves_the_original_highlight_without_a_selection() {
         use crate::{page_graphics::Ink, paper::PaperId};
         use std::num::NonZeroU32;
@@ -1591,7 +1690,10 @@ mod tests {
 
         assert_eq!(graphics.selection_status(), Some(("Library busy", false)));
         assert!(graphics.has_unsaved_highlights());
-        let original = graphics.selection.unsaved_drags[0].0[&1][0];
+        let HighlightEdit::Paint(pages, _) = &graphics.selection.unsaved_drags[0] else {
+            panic!("expected a queued highlight");
+        };
+        let original = pages[&1][0];
 
         drop(lock);
         graphics.change_highlight(Some(Ink::Yellow));
