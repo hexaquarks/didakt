@@ -1,3 +1,4 @@
+mod destination;
 mod file;
 mod selection;
 
@@ -59,6 +60,7 @@ pub(in crate::workspace) struct Bibliography {
     step: Step,
     selection: Option<Selection>,
     formats: Cursor<CitationStyle>,
+    storage: destination::Storage,
     path: TextArea<'static>,
     error: Option<String>,
     targets: Cell<Targets>,
@@ -106,7 +108,13 @@ impl Workspace {
         unresolved: usize,
         name: &str,
     ) {
-        self.bibliography = Some(Box::new(Bibliography::new(papers, unresolved, name)));
+        let mut dialog = Bibliography::new(papers, unresolved, name);
+        dialog.storage.library = self.library_directory.clone();
+        dialog.storage.pdf_cache = self
+            .pdf_loads
+            .as_ref()
+            .map(|loads| loads.cache().directory().to_owned());
+        self.bibliography = Some(Box::new(dialog));
     }
 }
 
@@ -155,6 +163,7 @@ impl Bibliography {
             step: Step::Format,
             selection: None,
             formats: Cursor::default(),
+            storage: destination::Storage::default(),
             path: field(""),
             error: None,
             targets: Cell::default(),
@@ -227,7 +236,7 @@ impl Bibliography {
         let contents = format_set(&papers, self.style());
 
         self.error = None;
-        self.step = match file::save(&path, &contents, confirmed) {
+        self.step = match file::save(&self.storage, &path, &contents, confirmed) {
             Ok(Some(existing)) => Step::Replace(existing),
             Ok(None) => Step::Saved,
             Err(error) => {
@@ -638,6 +647,45 @@ mod tests {
         press(&mut dialog, KeyCode::Char('y'));
         assert!(matches!(dialog.step, Step::Saved));
         assert_ne!(std::fs::read_to_string(path).unwrap(), "original");
+    }
+
+    #[test]
+    fn managed_files_are_rejected_before_replace_and_the_path_can_be_corrected() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("library");
+        let workspace = library.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let state = workspace.join("research.json");
+        std::fs::write(&state, "project data").unwrap();
+
+        let mut app = Workspace {
+            library_directory: Some(library.clone()),
+            ..Workspace::default()
+        };
+        app.open_bibliography(vec![paper("Study", NonZeroU32::MIN)], 0, "Survey");
+        let dialog = app.bibliography.as_mut().unwrap();
+        press(dialog, KeyCode::Enter);
+
+        for target in [
+            state.clone(),
+            workspace.join("new.bib"),
+            library.join("paper.json"),
+            library.join(".lock"),
+        ] {
+            dialog.path = field(target.to_str().unwrap());
+            press(dialog, KeyCode::Enter);
+            assert!(matches!(dialog.step, Step::Path));
+            assert!(dialog.error.as_ref().unwrap().contains("Didakt storage"));
+            assert_eq!(value(&dialog.path), target.to_str().unwrap());
+        }
+        assert_eq!(std::fs::read_to_string(state).unwrap(), "project data");
+        assert_eq!(std::fs::read_dir(workspace).unwrap().count(), 1);
+
+        let export = library.join("survey.bib");
+        dialog.path = field(export.to_str().unwrap());
+        press(dialog, KeyCode::Enter);
+        assert!(matches!(dialog.step, Step::Saved));
+        assert!(std::fs::read_to_string(export).unwrap().contains("Study"));
     }
 
     #[test]

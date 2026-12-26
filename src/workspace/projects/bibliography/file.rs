@@ -7,11 +7,14 @@ use std::{
 
 use tempfile::NamedTempFile;
 
+use super::destination::Storage;
+
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
 #[derive(Debug, PartialEq)]
 pub(super) struct ExistingFile {
+    destination: std::path::PathBuf,
     modified: SystemTime,
     size: u64,
     #[cfg(unix)]
@@ -34,6 +37,7 @@ fn existing(path: &Path) -> io::Result<Option<ExistingFile>> {
     }
 
     Ok(Some(ExistingFile {
+        destination: path.to_owned(),
         modified: metadata.modified()?,
         size: metadata.len(),
         #[cfg(unix)]
@@ -46,14 +50,17 @@ fn existing(path: &Path) -> io::Result<Option<ExistingFile>> {
 }
 
 pub(super) fn save(
-    path: &Path,
+    storage: &Storage,
+    requested: &Path,
     contents: &str,
     confirmed: Option<&ExistingFile>,
 ) -> io::Result<Option<ExistingFile>> {
-    if path.file_name().is_none() || contents.trim().is_empty() {
+    if requested.file_name().is_none() || contents.trim().is_empty() {
         return Err(io::Error::other("Missing file name or bibliography"));
     }
 
+    let destination = storage.destination(requested)?;
+    let path = destination.as_path();
     let current = existing(path)?;
     if confirmed.is_some() && current.as_ref() != confirmed {
         return Err(io::Error::other("File changed during export"));
@@ -66,6 +73,10 @@ pub(super) fn save(
     let mut staged = NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
     writeln!(staged, "{}", contents.trim_end())?;
     staged.as_file().sync_all()?;
+
+    if storage.destination(requested)? != destination {
+        return Err(io::Error::other("Folder changed during export"));
+    }
 
     if current.is_none() {
         staged.persist_noclobber(path)?;
@@ -82,6 +93,14 @@ pub(super) fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn save(
+        path: &Path,
+        contents: &str,
+        confirmed: Option<&ExistingFile>,
+    ) -> io::Result<Option<ExistingFile>> {
+        super::save(&Storage::default(), path, contents, confirmed)
+    }
 
     #[test]
     fn requires_fresh_confirmation_and_never_truncates_the_destination() {
