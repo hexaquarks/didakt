@@ -3458,6 +3458,44 @@ fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
 }
 
 #[test]
+fn compact_all_notes_keeps_project_and_subject_filters_identifiable() {
+    let profile = Profile::new();
+    fs::write(profile.notes_path(1), "Field survey").unwrap();
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+
+    for width in [38, 48, 58] {
+        let notes = screen_at(&workspace, width, 15);
+        assert!(notes.contains("Projects"), "{notes}");
+        assert!(notes.contains("Subjects"), "{notes}");
+    }
+
+    ResearchStore::new(profile.library_dir())
+        .apply_project(ProjectCommand::Create {
+            name: "Study".into(),
+            papers: Vec::new(),
+        })
+        .unwrap();
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+
+    for width in [38, 48, 58] {
+        let area = Rect::new(0, 0, width, 15);
+        click_label_at(&mut workspace, "Projects", area);
+        let filtered = screen_at(&workspace, width, 15);
+        assert!(filtered.contains("Study"), "{filtered}");
+        assert!(!filtered.contains("Field survey"), "{filtered}");
+
+        press(&mut workspace, KeyCode::Char('f'));
+        assert!(screen_at(&workspace, width, 15).contains("Field survey"));
+        click_label_at(&mut workspace, "Subjects", area);
+        let picker = screen_at(&workspace, width, 15);
+        assert!(picker.contains("Starred subjects"), "{picker}");
+        press(&mut workspace, KeyCode::Esc);
+    }
+}
+
+#[test]
 fn all_notes_matches_the_footer_rule_below_the_filters() {
     let profile = Profile::new();
     fs::write(profile.notes_path(1), "Field survey").unwrap();

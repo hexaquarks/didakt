@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-use super::{AllNotes, Entry, Mode, Picker, Sort, Source, TITLE, catalog::local};
+use super::{AllNotes, Entry, Kind, Mode, Picker, Sort, Source, TITLE, catalog::local};
 
 const FULL_FILTER_COLUMNS: u16 = 82;
 const ENTRY_ROWS: u16 = 4;
@@ -437,7 +437,25 @@ impl AllNotes {
             row.width = self.draw_sort(frame, row, false);
         }
 
-        let type_control = theme::subject_picker("t", kind);
+        // Keep space for both filter values, especially when one hides every note.
+        let narrow = row.width < 52;
+        let gap = if narrow { 1 } else { HEADER_GAP };
+        let filter = |key: &'static str, label: &str| {
+            if narrow {
+                Line::from(vec![
+                    Span::styled(key, theme::text().bg(theme::KEYCAP)),
+                    Span::styled(format!(" {label}▾"), theme::active_tab(true)),
+                ])
+            } else {
+                theme::subject_picker(key, label)
+            }
+        };
+        let kind = match self.kind {
+            Kind::All if row.width < 36 => "Types",
+            Kind::Paper if row.width < 38 => "Papers",
+            _ => kind,
+        };
+        let type_control = filter("t", kind);
         let type_width = row.width.min(type_control.width() as u16);
         let type_area = Rect {
             width: type_width,
@@ -448,7 +466,7 @@ impl AllNotes {
             .borrow_mut()
             .push((type_area, KeyCode::Char('t')));
 
-        let remaining = row.width.saturating_sub(type_width + 2 * HEADER_GAP);
+        let remaining = row.width.saturating_sub(type_width + 2 * gap);
         let compact = remaining < 38;
         let subject = Picker::subject_label(self.subjects.as_ref(), compact);
         let project = if compact && self.project.is_none() {
@@ -456,12 +474,12 @@ impl AllNotes {
         } else {
             project
         };
-        let desired = theme::subject_picker("s", &subject).width() as u16;
-        let project_control = theme::subject_picker("f", project);
+        let desired = filter("s", &subject).width() as u16;
+        let project_control = filter("f", project);
         let project_reserve = (project_control.width() as u16).min(remaining / 2);
         let subject_width = desired.min(remaining - project_reserve);
         let project_width = (remaining - subject_width).min(project_control.width() as u16);
-        let project_x = type_area.right() + HEADER_GAP;
+        let project_x = type_area.right() + gap;
         let project_area = Rect::new(project_x, row.y, project_width, row.height);
 
         if self.catalog.projects.records().is_empty() {
@@ -470,9 +488,8 @@ impl AllNotes {
                 project_area,
             );
         } else {
-            let label_width =
-                usize::from(project_width).saturating_sub(theme::subject_picker("f", "").width());
-            let control = theme::subject_picker("f", &project_label(project, label_width));
+            let label_width = usize::from(project_width).saturating_sub(filter("f", "").width());
+            let control = filter("f", &project_label(project, label_width));
             let hit = Rect {
                 width: project_width.min(control.width() as u16),
                 ..project_area
@@ -483,15 +500,9 @@ impl AllNotes {
                 .push((hit, KeyCode::Char('f')));
         }
 
-        let subject_area = Rect::new(
-            project_area.right() + HEADER_GAP,
-            row.y,
-            subject_width,
-            row.height,
-        );
-        let label_width =
-            usize::from(subject_width).saturating_sub(theme::subject_picker("s", "").width());
-        let control = theme::subject_picker("s", &truncate(&subject, label_width));
+        let subject_area = Rect::new(project_area.right() + gap, row.y, subject_width, row.height);
+        let label_width = usize::from(subject_width).saturating_sub(filter("s", "").width());
+        let control = filter("s", &truncate(&subject, label_width));
         frame.render_widget(control, subject_area);
         self.header_hits
             .borrow_mut()
