@@ -105,7 +105,35 @@ pub(super) fn append_to_text(text: &str, transfer: Uuid, markdown: &str) -> io::
     Ok(combined)
 }
 
-pub(super) fn is_transfer_marker(line: &str) -> bool {
+pub(super) fn visible_markdown(text: &str) -> String {
+    if !text.contains(TRANSFER_MARKER_PREFIX) {
+        return text.to_owned();
+    }
+
+    // Match the standalone block written by append_to_text. Examples in code are literal text.
+    let mut visible = String::with_capacity(text.len());
+    let mut start = 0;
+    for (event, range) in Parser::new_ext(text, markdown::parser_options()).into_offset_iter() {
+        if !matches!(event, Event::Start(Tag::HtmlBlock)) {
+            continue;
+        }
+        if range.start != 0 && !text[..range.start].ends_with('\n') {
+            continue;
+        }
+
+        let block = &text[range.clone()];
+        let line = block.strip_suffix('\n').unwrap_or(block);
+        if is_transfer_marker(line.strip_suffix('\r').unwrap_or(line)) {
+            visible.push_str(&text[start..range.start]);
+            start = range.end;
+        }
+    }
+
+    visible.push_str(&text[start..]);
+    visible
+}
+
+fn is_transfer_marker(line: &str) -> bool {
     let Some(transfer) = line
         .strip_prefix(TRANSFER_MARKER_PREFIX)
         .and_then(|marker| marker.strip_suffix(TRANSFER_MARKER_SUFFIX))
@@ -337,6 +365,23 @@ mod tests {
             append_to_text(&combined, transfer, excerpt).unwrap(),
             combined
         );
+    }
+
+    #[test]
+    fn hides_only_standalone_markers_and_preserves_markdown_examples() {
+        let marker = format!("<!-- didakt-transfer:{} -->", Uuid::new_v4());
+        let examples = [
+            format!("```html\n{marker}\n```"),
+            format!("  ~~~\r\n{marker}\r\n  ~~~"),
+            format!("    {marker}\n\n>     {marker}"),
+            format!("```\n{marker}"),
+        ];
+
+        for example in examples {
+            let visible = format!("\r\nΔ  \n\n{example}");
+            let stored = format!("{marker}\r\n{visible}");
+            assert_eq!(visible_markdown(&stored), visible);
+        }
     }
 
     #[test]

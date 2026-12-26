@@ -18,7 +18,7 @@ use super::{
     all_notes::NOTE_KEY,
     confirmation::{Confirmation, ConfirmedAction, DialogAction},
     keybindings::{
-        ACTIONS_KEY, CLEAR_SAVED_FILTERS_KEY, INSERT_SOURCE_KEY, KEYBINDINGS_KEY,
+        ACTIONS_KEY, CLEAR_SAVED_FILTERS_KEY, EXPORT_KEY, INSERT_SOURCE_KEY, KEYBINDINGS_KEY,
         NOTEBOOK_SOURCES_KEY, OPEN_NOTEBOOK_KEY, OPEN_QUEUE_KEY, PrefixInput, REMOVE_PAPER_KEY,
         SETTINGS_KEY,
     },
@@ -76,7 +76,7 @@ impl Workspace {
         }
 
         // Bracket pastes outside text fields too, so clipboard text cannot trigger local shortcuts.
-        self.bibliography.is_some()
+        self.export_dialog.is_some()
             || self.source_dialog.is_some()
             || self.shortcuts.is_some()
             || self.cite.is_some()
@@ -114,7 +114,7 @@ impl Workspace {
             return false;
         }
 
-        if let Some(dialog) = &mut self.bibliography {
+        if let Some(dialog) = &mut self.export_dialog {
             return dialog.paste(&text);
         }
         if let Some(dialog) = &mut self.source_dialog {
@@ -227,9 +227,9 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
-        if let Some(dialog) = &mut self.bibliography {
+        if let Some(dialog) = &mut self.export_dialog {
             if dialog.key(key) {
-                self.bibliography = None;
+                self.export_dialog = None;
             }
             return ControlFlow::Continue(());
         }
@@ -626,6 +626,13 @@ impl Workspace {
             {
                 self.open_appended_notebook()
             }
+            EXPORT_KEY
+                if self.notes_focused()
+                    || (self.focus.get() == Focus::Content && self.notebook_screen())
+                    || (self.paper_side_has_focus() && self.notes.visible) =>
+            {
+                self.export_note()
+            }
             INSERT_SOURCE_KEY if self.focus.get() == Focus::Content && self.notebook_screen() => {
                 self.begin_insert_source()
             }
@@ -830,12 +837,12 @@ impl Workspace {
             return true;
         }
 
-        if let Some(dialog) = &mut self.bibliography {
+        if let Some(dialog) = &mut self.export_dialog {
             if mouse.kind == MouseEventKind::Moved {
                 return self.update_mouse_hover(mouse, screen);
             }
             if dialog.mouse(mouse) {
-                self.bibliography = None;
+                self.export_dialog = None;
             }
             return true;
         }

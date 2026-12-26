@@ -65,6 +65,7 @@ pub(super) enum Command {
     CaptureNotebook(ReaderAction),
     InsertSource,
     Sources,
+    ExportNote,
     InsertPageLink(NonZeroUsize),
     FollowPageLink(NonZeroUsize),
 }
@@ -75,6 +76,7 @@ impl Command {
             Self::Cite => "Cite…",
             Self::InsertSource => "Insert source",
             Self::Sources => "Sources",
+            Self::ExportNote => "Export note as Markdown…",
             Self::InsertPageLink(_) => "Insert link to PDF page",
             Self::FollowPageLink(_) => "Go to PDF page",
             Self::CaptureNotebook(action) => action.label(),
@@ -640,7 +642,7 @@ impl Workspace {
         let mut commands = self.available_actions(paper, source);
         if matches!(source, Source::ReaderNotes) && self.notes.can_link_page(&paper.id) {
             self.add_page_link_actions(&mut commands);
-            commands.extend([Command::InsertSource, Command::Sources]);
+            commands.extend([Command::InsertSource, Command::Sources, Command::ExportNote]);
         }
 
         if matches!(
@@ -684,7 +686,7 @@ impl Workspace {
             .map(Command::FollowPageLink)
             .collect();
         if self.all_notes.editing() {
-            commands.extend([Command::InsertSource, Command::Sources]);
+            commands.extend([Command::InsertSource, Command::Sources, Command::ExportNote]);
         }
         if commands.is_empty() {
             return;
@@ -734,6 +736,7 @@ impl Workspace {
                         let action = self.project_ui.choose_option(option);
                         self.apply_project_action(action);
                     }
+                    (Command::ExportNote, _) => self.export_note(),
                     (Command::InsertSource, MenuTarget::Note(_)) => self.begin_insert_source(),
                     (Command::Sources, MenuTarget::Note(_)) => self.open_note_sources(),
                     (Command::FollowPageLink(page), MenuTarget::Note(paper)) => {
