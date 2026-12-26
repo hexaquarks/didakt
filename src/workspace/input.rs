@@ -451,7 +451,7 @@ impl Workspace {
             {
                 self.confirmation = self
                     .selected_library_paper()
-                    .map(|paper| self.library_removal_confirmation(paper));
+                    .and_then(|paper| self.library_removal_confirmation(paper));
             }
             (KeyCode::Tab, KeyModifiers::NONE) => self.cycle_pane(false),
             (KeyCode::BackTab, _) | (KeyCode::Tab, KeyModifiers::SHIFT) => self.cycle_pane(true),
@@ -514,14 +514,21 @@ impl Workspace {
         .filter(|paper| self.dashboard.can_remove(&paper.id))
     }
 
-    pub(super) fn library_removal_confirmation(&self, paper: &Paper) -> Confirmation {
+    pub(super) fn library_removal_confirmation(&self, paper: &Paper) -> Option<Confirmation> {
+        let record = self
+            .dashboard
+            .saved()
+            .entries()
+            .iter()
+            .find(|entry| entry.paper.id == paper.id)?;
+
         let memberships = SavedMemberships {
             projects: self.project_ui.projects().memberships(&paper.id),
             queued: self.dashboard.queue.contains(&paper.id),
             finished: self.dashboard.queue.is_finished(&paper.id),
         };
 
-        Confirmation::remove(paper, memberships)
+        Some(Confirmation::remove(record, memberships))
     }
 
     fn apply_chat_selection(&mut self, action: SelectionAction) -> bool {

@@ -35,6 +35,9 @@ impl Default for ReadingPosition {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SavedPaper {
+    // A removed edition can be saved again with identical metadata and position.
+    #[serde(default)]
+    pub(crate) save_id: uuid::Uuid,
     pub paper: Paper,
     #[serde(default)]
     pub position: ReadingPosition,
@@ -287,6 +290,7 @@ impl Library {
         }
 
         let record = SavedPaper {
+            save_id: uuid::Uuid::new_v4(),
             paper,
             position,
             progress,
@@ -309,10 +313,21 @@ impl Library {
     }
 
     /// Move the saved record into the unlink journal while holding the library write lock.
-    pub(crate) fn stage_unlink(&self, id: &PaperId, journal: &Path) -> io::Result<bool> {
+    pub(crate) fn stage_unlink(
+        &self,
+        id: &PaperId,
+        journal: &Path,
+        expected_save: Option<uuid::Uuid>,
+    ) -> io::Result<bool> {
         let path = self.path(id)?;
-        if read_optional_record(&path)?.is_none() {
+        let Some(record) = read_optional_record(&path)? else {
             return Ok(false);
+        };
+
+        if expected_save.is_some_and(|expected| record.save_id != expected) {
+            return Err(io::Error::other(
+                "Saved paper changed. Review removal again.",
+            ));
         }
 
         fs::rename(path, journal)?;

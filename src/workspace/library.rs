@@ -32,7 +32,7 @@ pub(super) use view::{paper_list_body, paper_list_heading};
 use super::keybindings::CLEAR_SAVED_FILTERS_KEY;
 use super::library_worker::{LibraryWorker, ProjectReply, Reply, Request};
 use super::projects::ProjectWrite;
-use super::research::SavedMemberships;
+use super::research::RemovalConsent;
 use super::workspace_state::PaneSizes;
 use super::{
     queue::QueueView,
@@ -868,7 +868,7 @@ impl Dashboard {
         !self.loading && self.load_error.is_none()
     }
 
-    pub(super) fn remove(&mut self, id: PaperId, expected: SavedMemberships) {
+    pub(super) fn remove(&mut self, id: PaperId, expected: RemovalConsent) {
         if self.send(Request::Remove(id.clone(), expected)) {
             self.removing.insert(id);
             self.removal_error = None;
@@ -1489,7 +1489,8 @@ mod tests {
             cited_pages: vec![1],
         };
 
-        dashboard.remove(id.clone(), SavedMemberships::default());
+        let consent = RemovalConsent::new(&dashboard.saved.entries()[0], Default::default());
+        dashboard.remove(id.clone(), consent);
         dashboard.checkpoint_chat(&id, std::slice::from_ref(&turn));
         drop(dashboard);
 

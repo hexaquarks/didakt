@@ -964,7 +964,7 @@ impl Workspace {
             }
 
             if self.dashboard.write_error(id).is_none() {
-                self.confirmation = Some(self.library_removal_confirmation(paper));
+                self.confirmation = self.library_removal_confirmation(paper);
                 return;
             }
         }

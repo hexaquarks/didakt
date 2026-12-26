@@ -15,7 +15,7 @@ use crate::projects::{ProjectCommand, Projects};
 use super::library::browser::Bookmark;
 use super::projects::ProjectWrite;
 use super::queue_worker::{QueueJob, QueuePdfChecks, QueueReply};
-use super::research::{ResearchStore, SavedMemberships};
+use super::research::{RemovalConsent, ResearchStore};
 use super::workspace_state::{self, PaneSizes, WorkspaceSave};
 
 pub(super) struct LibraryWorker {
@@ -40,7 +40,7 @@ pub(super) enum Request {
         position: Option<ReadingPosition>,
     },
     EnsureSavedAt(Paper, ReadingPosition),
-    Remove(PaperId, SavedMemberships),
+    Remove(PaperId, RemovalConsent),
     CheckCachedPdf(PaperId, PathBuf),
     RecordPage {
         id: PaperId,
