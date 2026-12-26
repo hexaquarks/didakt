@@ -1095,3 +1095,27 @@ fn an_actions_marker_without_a_label_cannot_run_a_command() {
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.actions.is_none());
 }
+
+#[test]
+fn a_citation_needs_text_beyond_the_marker_and_ellipsis() {
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    render(&workspace, 66, 13);
+
+    for width in 1..=4 {
+        let clipped = render(&workspace, width, 5);
+        assert!(clipped.contains('❯'), "{clipped}");
+        press(&mut workspace, KeyCode::Char('y'));
+        assert!(workspace.cite.is_none());
+
+        workspace.click_reader_citation(ratatui::layout::Position::new(0, 3));
+        press(&mut workspace, KeyCode::Enter);
+        assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
+        assert!(workspace.focus.get() == Focus::Assistant);
+    }
+
+    assert!(render(&workspace, 66, 5).contains("Snowmelt timing"));
+    workspace.click_reader_citation(ratatui::layout::Position::new(0, 3));
+    wait_for_reader(&mut workspace);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
+}

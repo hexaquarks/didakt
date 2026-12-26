@@ -22,8 +22,11 @@ impl Panel {
 
     fn selection_visible(&self) -> bool {
         let selected = self.current().selected;
+        // The marker, space and truncation ellipsis alone cannot identify a result.
         self.hits.borrow().iter().any(|hit| {
-            matches!(hit.target, Target::Row(index) if index == selected) && !hit.area.is_empty()
+            matches!(hit.target, Target::Row(index) if index == selected)
+                && hit.area.height > 0
+                && hit.area.width > 3
         })
     }
 
