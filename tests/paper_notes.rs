@@ -3198,7 +3198,10 @@ fn all_notes_shows_paper_label_and_date_without_an_edition() {
         let (date_x, date_y) = locate(date);
         assert_eq!(date_y, title_y);
         assert_eq!(locate("Paper  2 words  0 linked papers"), (x, title_y + 2));
-        assert_eq!(locate("Compare estimates"), (x, title_y + 1));
+        let excerpt = (x..x + 17)
+            .map(|column| buffer[(column, title_y + 1)].symbol())
+            .collect::<String>();
+        assert_eq!(excerpt, "Compare estimates");
         assert_eq!(buffer[(x, title_y)].fg, theme::TEXT);
         assert_eq!(buffer[(x, title_y + 2)].fg, theme::LAVENDER);
         assert_eq!(buffer[(date_x, date_y)].fg, theme::METADATA);
