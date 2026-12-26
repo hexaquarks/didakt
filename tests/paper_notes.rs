@@ -1341,6 +1341,46 @@ fn notebook_sources_preserve_the_scrolled_reading_view() {
 }
 
 #[test]
+fn cached_notebook_source_opens_without_bibliography_metadata() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let cached = profile.paper(1);
+    save_citation_paper(&profile, 2);
+    fs::write(
+        &path,
+        concat!(
+            "[Cached](didakt://arxiv/astro-ph%2F0601001/v1?p=2) ",
+            "[Saved](didakt://arxiv/astro-ph%2F0601001/v2)",
+        ),
+    )
+    .unwrap();
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Cached");
+    press(&mut workspace, KeyCode::Char('g'));
+    wait_for(&mut workspace, |workspace| {
+        let sources = screen(workspace);
+        sources.contains("2 links / 2 papers") && !sources.contains("broken")
+    });
+    assert!(!screen(&workspace).contains("Missing paper"));
+
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_document(&mut workspace, &cached.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "2 links / 2 papers");
+    let compact = screen_at(&workspace, 58, 18);
+    assert!(!compact.contains("broken"), "{compact}");
+
+    press(&mut workspace, KeyCode::Char('e'));
+    let export = screen(&workspace);
+    assert!(export.contains("1 paper   1 unresolved"), "{export}");
+}
+
+#[test]
 fn compact_notebook_source_links_open_on_click_and_return_to_the_preview() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();

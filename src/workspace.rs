@@ -795,10 +795,8 @@ impl Workspace {
 
         if let Some(outcome) = outcome {
             let resume = self.dashboard.position(&reader.paper.id);
-            if let Ok(document) = &outcome {
-                self.notebook
-                    .record_page_count(reader.paper.id.clone(), document.page_count());
-            }
+            let pages = outcome.as_ref().ok().map(PdfDocument::page_count);
+            self.notebook.record_page_count(&reader.paper.id, pages);
 
             reader.finish_open(outcome, resume);
             let focus_notes = reader.focus_notes_on_open;

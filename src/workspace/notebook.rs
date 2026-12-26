@@ -505,13 +505,17 @@ impl Notebook {
     }
 
     // A rejected page visit still tells us the length of that exact edition.
-    pub(super) fn record_page_count(&mut self, id: PaperId, pages: usize) {
-        self.page_counts.insert(id.clone(), pages);
+    pub(super) fn record_page_count(&mut self, id: &PaperId, pages: Option<usize>) {
+        if let Some(count) = pages {
+            self.page_counts.insert(id.clone(), count);
+        } else {
+            self.page_counts.remove(id);
+        }
 
         if let Some(doc) = &mut self.document
             && let Some(sources) = &mut doc.sources
         {
-            sources.page_counts.insert(id, pages);
+            sources.update_page_counts(&self.page_counts);
         }
     }
 
@@ -1481,7 +1485,9 @@ impl Sources {
             return;
         }
 
-        let broken = self.broken_count(|id| title(id).is_some());
+        // A successful PDF load resolves the link, but cannot supply export metadata.
+        let broken =
+            self.broken_count(|id| self.page_counts.contains_key(id) || title(id).is_some());
         let count = self.citations.entries.len();
         let editions = self.citations.editions;
         let links = if count == 1 { "link" } else { "links" };
@@ -1581,7 +1587,9 @@ impl Sources {
             };
             let row = Rect::new(list_body.x, list_body.y + row as u16, list_body.width, 1);
             let name = if row.width > COMPACT_REFERENCE_COLUMNS {
-                Some(title(id).unwrap_or_else(|| "Missing paper".to_owned()))
+                title(id).or_else(|| {
+                    (!self.page_counts.contains_key(id)).then(|| "Missing paper".to_owned())
+                })
             } else {
                 None
             };

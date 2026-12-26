@@ -229,9 +229,7 @@ impl Workspace {
             return Some(false);
         };
         let count = result.ok().map(|pdf| pdf.page_count());
-        if let Some(pages) = count {
-            self.notebook.record_page_count(id.clone(), pages);
-        }
+        self.notebook.record_page_count(id, count);
 
         self.validate_page(count);
         Some(true)

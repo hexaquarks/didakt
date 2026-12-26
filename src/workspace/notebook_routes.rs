@@ -69,9 +69,9 @@ impl Workspace {
                 .pdf_loads
                 .as_mut()
                 .and_then(|loads| loads.poll(Some(id)));
-            if let Some(Ok(document)) = &pdf.result {
-                self.notebook
-                    .record_page_count(id.clone(), document.page_count());
+            if let Some(result) = &pdf.result {
+                let pages = result.as_ref().ok().map(PdfDocument::page_count);
+                self.notebook.record_page_count(id, pages);
             }
             return pdf.result.is_some();
         }
