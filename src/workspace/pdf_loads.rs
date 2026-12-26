@@ -29,6 +29,7 @@ struct LoadRequest {
     url: String,
     mode: LoadMode,
     cache_checked: bool,
+    prior_error: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,16 +60,12 @@ impl PdfLoads {
     }
 
     pub(super) fn request(&mut self, paper: &Paper, mode: LoadMode) {
-        self.queued = None;
-        if self.active.iter().any(|job| job.request.id == paper.id) {
-            return;
-        }
-
         self.queued = Some(LoadRequest {
             id: paper.id.clone(),
             url: paper.pdf_url.clone(),
             mode,
             cache_checked: false,
+            prior_error: None,
         });
         self.start_queued();
     }
@@ -89,6 +86,20 @@ impl PdfLoads {
                     "PDF reader stopped before opening the paper.",
                 )),
             };
+
+            // A newer open of the same edition must read the current file. The old
+            // worker may already have queued dimensions for a replaced PDF.
+            if let Some(next) = self
+                .queued
+                .as_mut()
+                .filter(|next| next.id == job.request.id)
+            {
+                // Recheck local replacements without retrying a failed transfer.
+                if let Err(error) = outcome {
+                    next.prior_error = Some(error.to_string());
+                }
+                return false;
+            }
 
             if selected == Some(&job.request.id) {
                 match outcome {
@@ -122,6 +133,11 @@ impl PdfLoads {
         let Some(request) = &self.queued else {
             return;
         };
+        // Let any in-flight download finish before checking the cache again.
+        if self.active.iter().any(|job| job.request.id == request.id) {
+            return;
+        }
+
         let download_jobs = self
             .active
             .iter()
@@ -158,9 +174,13 @@ impl PdfLoads {
             .name("paper-pdf".into())
             .spawn(move || {
                 let repair = matches!(request.mode, LoadMode::Retry);
-                let outcome = match scope {
-                    LoadScope::CacheOnly => cache.open_cached(&request.id, repair),
-                    LoadScope::DownloadAllowed => {
+                let outcome = match (scope, request.prior_error) {
+                    (_, Some(error)) => match cache.open_cached(&request.id, repair) {
+                        Ok(None) => Err(io::Error::other(error)),
+                        result => result,
+                    },
+                    (LoadScope::CacheOnly, None) => cache.open_cached(&request.id, repair),
+                    (LoadScope::DownloadAllowed, None) => {
                         let download_started = || worker_downloading.store(true, Ordering::Relaxed);
                         cache
                             .open_for_reader(&request.id, &request.url, repair, download_started)

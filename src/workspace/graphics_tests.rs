@@ -3090,3 +3090,4 @@ fn replaced_pdf_text_is_refreshed_by_reopening_from_saved() {
 }
 
 mod history;
+mod saved_range;
