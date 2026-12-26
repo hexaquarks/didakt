@@ -99,6 +99,7 @@ fn run_events(
             redraw = true;
         }
 
+        let frame_start = Instant::now();
         let discovery_changed = update_discovery(workspace, &discovery);
         let inbox_changed = update_inbox(workspace, &discovery);
         redraw |= workspace.poll() || discovery_changed || inbox_changed;
@@ -135,7 +136,10 @@ fn run_events(
                 continue;
             }
 
-            let poll_interval = if workspace.pdf_graphics_pending() {
+            let poll_interval = if workspace.tmux_scroll_pending() {
+                // Placement and redraw time already count toward this wheel frame.
+                GRAPHICS_POLL_INTERVAL.saturating_sub(frame_start.elapsed())
+            } else if workspace.pdf_graphics_pending() {
                 GRAPHICS_POLL_INTERVAL
             } else if workspace.assistant_reply_pending() {
                 // Reply deltas arrive independently of terminal input.

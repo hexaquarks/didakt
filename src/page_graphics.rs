@@ -104,6 +104,12 @@ pub(crate) struct PdfViewport {
 const WHEEL_ROW_MS: u64 = 8;
 const MAX_WHEEL_DURATION: Duration = Duration::from_millis(128);
 
+struct TmuxLookahead {
+    first: PageKey,
+    distance: u16,
+    second: Option<PageKey>,
+}
+
 struct WheelScroll {
     from: ReadingPosition,
     target: ReadingPosition,
@@ -587,6 +593,10 @@ impl PageGraphics {
         }
     }
 
+    pub(crate) fn tmux_scroll_pending(&self) -> bool {
+        self.wheel_scroll.is_some() && self.uses_ghostty_tmux()
+    }
+
     pub fn is_pending(&self) -> bool {
         !self.pending_drags.is_empty()
             || self.selection.pending()
@@ -1001,15 +1011,50 @@ impl PageGraphics {
         Some(preview)
     }
 
-    fn stage_approaching_page(&mut self, desired: &Viewport) {
+    fn tmux_lookahead(&self, desired: &Viewport) -> Option<TmuxLookahead> {
         if !self.uses_ghostty_tmux() {
-            return;
+            return None;
         }
 
-        let [current] = desired.slices.as_slice() else {
-            return;
+        let (neighbor, distance) = if self.prefetch_previous {
+            let top = desired.slices.first()?;
+            (top.key.page - 1, top.skip)
+        } else {
+            let bottom = desired.slices.last()?;
+            let remaining = bottom.key.cells.height - bottom.skip - bottom.rows;
+            (bottom.key.page + 1, remaining)
         };
 
+        let screen = desired.size.height;
+        let crossing = desired.slices.len() > 1;
+        let lead = if crossing {
+            screen.saturating_mul(2)
+        } else {
+            screen
+        };
+        if distance > SEAM_UPLOAD_LEAD_ROWS.max(lead) {
+            return None;
+        }
+
+        // A fast swipe can expose two seams before tmux verifies even one
+        // transfer. Only look past the neighbor when it fits in two screens.
+        let first = self.neighbor_key(neighbor)?;
+        let second = if crossing || first.cells.height > screen.saturating_mul(2) {
+            None
+        } else if self.prefetch_previous {
+            self.neighbor_key(neighbor - 1)
+        } else {
+            self.neighbor_key(neighbor + 1)
+        };
+
+        Some(TmuxLookahead {
+            first,
+            distance,
+            second,
+        })
+    }
+
+    fn stage_approaching_page(&mut self, desired: &Viewport) {
         // Replan only unsent transfers. Once sent, even an off-screen page
         // must finish its discard check before we can reuse it.
         if let Some(upload) = &self.staged_upload
@@ -1022,20 +1067,18 @@ impl PageGraphics {
         }
 
         let pending = self.staged_upload.take();
-        let (neighbor, distance) = if self.prefetch_previous {
-            (current.key.page - 1, current.skip)
-        } else {
-            let remaining = current.key.cells.height - current.skip - current.rows;
-            (current.key.page + 1, remaining)
+        let Some(plan) = self.tmux_lookahead(desired) else {
+            return;
         };
 
-        // A swipe can cross a full viewport before tmux reports discarded
-        // output. Give the idle upload time to settle before that swipe.
-        if distance > SEAM_UPLOAD_LEAD_ROWS.max(desired.size.height) {
+        let Some(page) = self.prepared.peek(&plan.first) else {
             return;
-        }
-
-        let Some(key) = self.neighbor_key(neighbor) else {
+        };
+        let key = if page.needs_staged_upload() {
+            plan.first
+        } else if let Some(second) = plan.second {
+            second
+        } else {
             return;
         };
 
@@ -1050,7 +1093,10 @@ impl PageGraphics {
 
         let now = Instant::now();
         let mut start_at = now + IDLE_UPLOAD_DELAY;
-        if distance <= SEAM_UPLOAD_LEAD_ROWS {
+        if self.wheel_scroll.is_some() {
+            // Continuous swipes can cross the next seam before the first idle frame.
+            start_at = now;
+        } else if key == plan.first && plan.distance <= SEAM_UPLOAD_LEAD_ROWS {
             // Key repeats must not keep postponing a transfer at the seam.
             start_at = now + SEAM_PREFETCH_DELAY;
             if let Some(upload) = pending
@@ -1089,11 +1135,6 @@ impl PageGraphics {
             if visible {
                 // A full-page turn uses normal visible-page recovery, even mid-upload.
                 self.staged_upload = None;
-            } else if desired.slices.len() > 1 {
-                // A reversal needs the staging slot for the opposite seam. Never
-                // reuse a transfer that did not finish its discard check.
-                self.staged_upload = None;
-                self.retire_page(key);
             } else {
                 upload.required = false;
             }
@@ -1121,6 +1162,12 @@ impl PageGraphics {
                         .is_some_and(PreparedPage::needs_staged_upload)
             })
         {
+            // Keep an off-screen transfer across a warm seam. Only a cold
+            // seam needs its slot, and an unchecked upload cannot be reused.
+            if let Some(upload) = self.staged_upload.take() {
+                self.retire_page(upload.key);
+            }
+
             self.staged_upload = Some(StagedUpload {
                 key: incoming.key,
                 required: true,
@@ -1267,6 +1314,9 @@ impl PageGraphics {
         };
 
         keys.extend(neighbors.into_iter().flatten());
+        if let Some(second) = self.tmux_lookahead(desired).and_then(|plan| plan.second) {
+            keys.push(second);
+        }
 
         keys
     }

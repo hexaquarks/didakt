@@ -349,10 +349,12 @@ fn fit_bitmap(
 }
 
 fn fit_reader_pixels(image: &RgbImage, width: u32, height: u32, image_height: u32) -> DynamicImage {
-    let mut aligned = RgbImage::from_pixel(width, height, Rgb([255; 3]));
+    let mut aligned = RgbImage::new(width, height);
+    let content_bytes = width as usize * image_height as usize * 3;
+    aligned.as_mut()[content_bytes..].fill(255);
 
     if image.dimensions() == (width, image_height) {
-        imageops::replace(&mut aligned, image, 0, 0);
+        aligned.as_mut()[..content_bytes].copy_from_slice(&image.as_raw()[..content_bytes]);
         return DynamicImage::ImageRgb8(aligned);
     }
 
@@ -1146,6 +1148,16 @@ mod tests {
 
         let exact = fit_reader_pixels(&source, 4, 4, 4);
         assert_eq!(exact.as_rgb8(), Some(&source));
+
+        let padded = fit_reader_pixels(&source, 4, 5, 4).into_rgb8();
+        assert!(padded.as_raw().starts_with(source.as_raw()));
+        assert!(
+            padded
+                .rows()
+                .last()
+                .unwrap()
+                .all(|pixel| *pixel == Rgb([255; 3]))
+        );
 
         let smaller = fit_reader_pixels(&source, 3, 4, 3).into_rgb8();
         assert_eq!(smaller.dimensions(), (3, 4));

@@ -304,6 +304,10 @@ impl Workspace {
         self.graphics.borrow().visible_page_for(reader.position)
     }
 
+    pub fn tmux_scroll_pending(&self) -> bool {
+        self.graphics.borrow().tmux_scroll_pending()
+    }
+
     pub fn pdf_graphics_pending(&self) -> bool {
         self.reader.as_ref().is_some_and(|reader| {
             reader.pages.borrow().pending()

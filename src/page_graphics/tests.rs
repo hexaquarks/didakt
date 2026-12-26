@@ -1048,6 +1048,59 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
 }
 
 #[test]
+fn tmux_stages_two_nearby_seams_in_order_and_keeps_the_second_across_the_first() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("viewer.sock");
+    backend.tmux = true;
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+
+    let start = ReadingPosition {
+        pdf_scroll_row: 4,
+        ..ReadingPosition::default()
+    };
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let initial = layout.viewport(start);
+    let crossing = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 11,
+        ..start
+    });
+    let first = layout.key(2).unwrap();
+    let second = layout.key(3).unwrap();
+    assert_eq!(graphics.staged_upload.as_ref().unwrap().key, first);
+
+    graphics
+        .prepared
+        .peek_mut(&first)
+        .unwrap()
+        .simulate_pending_transfer();
+    graphics.stage_approaching_page(&initial);
+    assert_eq!(graphics.staged_upload.as_ref().unwrap().key, first);
+
+    // Only the discard check releases the staging slot.
+    graphics.staged_upload = None;
+    graphics.stage_approaching_page(&initial);
+    assert_eq!(graphics.staged_upload.as_ref().unwrap().key, second);
+
+    graphics
+        .prepared
+        .peek_mut(&second)
+        .unwrap()
+        .simulate_pending_transfer();
+    assert!(graphics.can_present(&crossing));
+    graphics.stage_approaching_page(&crossing);
+    assert_eq!(graphics.staged_upload.as_ref().unwrap().key, second);
+}
+
+#[test]
 fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();
