@@ -33,7 +33,7 @@ fn click(dialog: &mut ExportDialog, target: Rect) {
 }
 
 #[test]
-fn prefix_and_directory_choice_both_hand_tab_to_filename() {
+fn unique_completion_hands_off_but_explicit_choices_keep_browsing() {
     let root = tempfile::tempdir().unwrap();
     let reports = root.path().join("Reports");
     fs::create_dir_all(reports.join("April")).unwrap();
@@ -69,11 +69,10 @@ fn prefix_and_directory_choice_both_hand_tab_to_filename() {
         reports.join("May/new.bib")
     );
     press(&mut dialog, KeyCode::Tab);
-    assert_eq!(dialog.form.focus, Focus::Filename);
+    assert_eq!(dialog.form.focus, Focus::Folder);
+    assert!(dialog.form.choosing());
     assert!(value(&dialog.form.folder).ends_with("/May/"));
 
-    press(&mut dialog, KeyCode::Up);
-    press(&mut dialog, KeyCode::Down);
     press(&mut dialog, KeyCode::Right);
     assert!(value(&dialog.form.folder).ends_with("/May/Week/"));
     press(&mut dialog, KeyCode::Enter);
@@ -150,6 +149,9 @@ fn refocusing_either_field_clears_the_old_selection() {
 
     press(&mut dialog, KeyCode::BackTab);
     let original = value(&dialog.form.folder).to_owned();
+    if dialog.form.menu_rows() > 0 {
+        press(&mut dialog, KeyCode::Esc);
+    }
     dialog.key(select);
     press(&mut dialog, KeyCode::Tab);
     press(&mut dialog, KeyCode::BackTab);
@@ -284,6 +286,7 @@ fn arrows_traverse_and_retrace_a_directory_without_changing_the_filename() {
         assert_eq!(dialog.form.destination().unwrap(), folder.join("test.bib"));
         assert!(dialog.form.choosing());
         press(&mut dialog, KeyCode::Right);
+        press(&mut dialog, KeyCode::Esc);
         press(&mut dialog, KeyCode::Tab);
         assert_eq!(dialog.form.focus, Focus::Filename);
         press(&mut dialog, KeyCode::Down);
@@ -321,19 +324,89 @@ fn parent_follows_the_resolved_folder_for_trailing_dots() {
 }
 
 #[test]
-fn tab_leaves_a_complete_directory_even_with_a_highlighted_child() {
+fn tab_and_control_keys_browse_visible_folders_before_enter() {
     let root = tempfile::tempdir().unwrap();
-    fs::create_dir(root.path().join("Alpha")).unwrap();
-    fs::create_dir(root.path().join("Beta")).unwrap();
+    for name in ["Applications", "Desktop", "Documents", "Downloads"] {
+        fs::create_dir(root.path().join(name)).unwrap();
+    }
+
+    for (width, height) in [(110, 28), (42, 12)] {
+        let mut dialog = form();
+        press(&mut dialog, KeyCode::Up);
+        assert!(dialog.paste(&format!("{}/", root.path().display())));
+        let screen = render(&dialog, width, height);
+        assert!(
+            screen.contains("Tab") && screen.contains("Browse"),
+            "{screen}"
+        );
+
+        press(&mut dialog, KeyCode::Tab);
+        assert_eq!(dialog.form.focus, Focus::Folder);
+        assert!(dialog.form.choosing());
+        press(&mut dialog, KeyCode::Tab);
+        dialog.key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        let screen = render(&dialog, width, height);
+        assert!(screen.contains("Documents/"), "{screen}");
+        dialog.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        press(&mut dialog, KeyCode::Enter);
+        assert_eq!(
+            dialog.form.destination().unwrap(),
+            root.path().join("Desktop/test.bib")
+        );
+        press(&mut dialog, KeyCode::Tab);
+        assert_eq!(dialog.form.focus, Focus::Filename);
+    }
+}
+
+#[test]
+fn control_navigation_wraps_and_reopens_a_dismissed_list() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["Alpha", "Beta", "Gamma"] {
+        fs::create_dir(root.path().join(name)).unwrap();
+    }
+    let next = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    let previous = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+
+    for (keys, expected) in [
+        (vec![previous], "Gamma"),
+        (vec![previous, next], "Alpha"),
+        (vec![next, next], "Beta"),
+        (vec![next, previous], "Gamma"),
+    ] {
+        let mut dialog = form();
+        press(&mut dialog, KeyCode::Up);
+        assert!(dialog.paste(&format!("{}/", root.path().display())));
+        press(&mut dialog, KeyCode::Esc);
+        for key in keys {
+            dialog.key(key);
+        }
+        assert!(dialog.form.choosing());
+        press(&mut dialog, KeyCode::Enter);
+        assert_eq!(
+            dialog.form.destination().unwrap(),
+            root.path().join(expected).join("test.bib")
+        );
+    }
+}
+
+#[test]
+fn revisiting_a_completed_folder_restores_tab_completion() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("Drafts/Current")).unwrap();
     let mut dialog = form();
     press(&mut dialog, KeyCode::Up);
-    assert!(dialog.paste(&format!("{}/", root.path().display())));
-    press(&mut dialog, KeyCode::Down);
-    assert!(dialog.form.choosing());
+    assert!(dialog.paste(&format!("{}/Dr", root.path().display())));
+
+    press(&mut dialog, KeyCode::Tab);
+    assert!(value(&dialog.form.folder).ends_with("/Drafts/"));
     press(&mut dialog, KeyCode::Tab);
     assert_eq!(dialog.form.focus, Focus::Filename);
-    assert_eq!(
-        dialog.form.destination().unwrap(),
-        root.path().join("test.bib")
-    );
+    press(&mut dialog, KeyCode::BackTab);
+    press(&mut dialog, KeyCode::Tab);
+    assert!(value(&dialog.form.folder).ends_with("/Drafts/Current/"));
+
+    press(&mut dialog, KeyCode::Left);
+    press(&mut dialog, KeyCode::Tab);
+    assert!(dialog.form.choosing());
+    assert!(value(&dialog.form.folder).ends_with("/Drafts/"));
 }

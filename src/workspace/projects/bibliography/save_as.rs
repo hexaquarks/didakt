@@ -159,7 +159,7 @@ impl ExportDialog {
         {
             return false;
         }
-        if plain && self.form.focus == Focus::Folder && self.folder_key(key.code) {
+        if self.form.focus == Focus::Folder && self.folder_key(key) {
             return false;
         }
 
@@ -192,7 +192,14 @@ impl ExportDialog {
         false
     }
 
-    fn folder_key(&mut self, code: KeyCode) -> bool {
+    fn folder_key(&mut self, key: KeyEvent) -> bool {
+        let code = match (key.modifiers, key.code) {
+            (KeyModifiers::NONE, code) => code,
+            (KeyModifiers::CONTROL, KeyCode::Char('n')) => KeyCode::Down,
+            (KeyModifiers::CONTROL, KeyCode::Char('p')) => KeyCode::Up,
+            _ => return false,
+        };
+
         let form = &mut self.form;
         let typed = value(&form.folder);
         let at_end = !form.folder.is_selecting() && form.folder.cursor().1 == typed.chars().count();

@@ -121,10 +121,6 @@ impl Completion {
             }
         }
         self.choices.extend(other_case);
-        // A completed directory leaves Tab free for Filename, even with children.
-        if prefix.is_empty() {
-            return;
-        }
         self.tab = match self.choices.len() {
             0 => Tab::NextField,
             1 => Tab::Complete,
@@ -165,6 +161,9 @@ impl Completion {
         };
 
         self.refresh(&completed);
+        if !self.choices.is_empty() {
+            self.tab = Tab::Browse;
+        }
         Action::Choose(completed)
     }
 
@@ -191,6 +190,7 @@ impl Completion {
         }
 
         self.refresh(parent);
+        self.tab = Tab::Browse;
         self.selected = self
             .choices
             .iter()
@@ -208,7 +208,12 @@ impl Completion {
         match code {
             KeyCode::Esc => *self = Self::default(),
             KeyCode::Tab if self.tab == Tab::NextField => return Action::Pass,
-            KeyCode::Tab if self.tab == Tab::Complete => return self.choose(typed, 0),
+            KeyCode::Tab if self.tab == Tab::Complete => {
+                let action = self.choose(typed, 0);
+                // Only a single-match Tab completion hands the next Tab to Filename.
+                self.tab = Tab::NextField;
+                return action;
+            }
             KeyCode::Tab | KeyCode::Down | KeyCode::Up => {
                 let next = if code == KeyCode::Up {
                     self.selected
@@ -219,9 +224,7 @@ impl Completion {
                 };
                 self.selected = Some(next);
                 self.scroll.get_mut().reveal_selection();
-                if self.tab == Tab::Complete {
-                    self.tab = Tab::Browse;
-                }
+                self.tab = Tab::Browse;
             }
             KeyCode::Enter | KeyCode::Right if let Some(index) = self.selected => {
                 return self.choose(typed, index);
