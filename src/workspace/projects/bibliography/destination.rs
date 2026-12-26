@@ -11,6 +11,15 @@ pub(super) struct Storage {
 
 impl Storage {
     pub fn destination(&self, path: &Path) -> io::Result<PathBuf> {
+        // Path::file_name silently strips trailing separators and "/.".
+        let entered = path.as_os_str().to_string_lossy();
+        if matches!(
+            entered.rsplit(std::path::is_separator).next(),
+            Some("" | ".")
+        ) {
+            return Err(io::Error::other("Missing file name"));
+        }
+
         let name = path
             .file_name()
             .ok_or_else(|| io::Error::other("Missing file name"))?;
@@ -28,7 +37,7 @@ impl Storage {
             let library = resolve_root(root)?;
             let filename = name.to_string_lossy().to_ascii_lowercase();
             let record = filename == ".lock" || filename.ends_with(".json");
-            if destination == library || (directory == library && record) {
+            if reserved_name(&destination, &library) || (directory == library && record) {
                 return Err(managed_file());
             }
 
@@ -41,7 +50,7 @@ impl Storage {
                 "assistant",
                 "activity",
             ] {
-                if destination.starts_with(resolve_root(&library.join(folder))?) {
+                if reserved(&destination, &resolve_root(&library.join(folder))?) {
                     return Err(managed_file());
                 }
             }
@@ -49,11 +58,11 @@ impl Storage {
 
         if let Some(root) = &self.pdf_cache {
             let cache = resolve_root(root)?;
-            if destination.starts_with(&cache) {
+            if reserved(&destination, &cache) {
                 return Err(managed_file());
             }
             for folder in ["inbox", "thumbnails"] {
-                if destination.starts_with(resolve_root(&cache.join(folder))?) {
+                if reserved(&destination, &resolve_root(&cache.join(folder))?) {
                     return Err(managed_file());
                 }
             }
@@ -61,6 +70,23 @@ impl Storage {
 
         Ok(destination)
     }
+}
+
+fn reserved(destination: &Path, root: &Path) -> bool {
+    if destination.starts_with(root) {
+        return true;
+    }
+
+    reserved_name(destination, root)
+}
+
+fn reserved_name(destination: &Path, root: &Path) -> bool {
+    // A missing directory has no canonical spelling on case-insensitive volumes.
+    destination.parent() == root.parent()
+        && destination
+            .file_name()
+            .zip(root.file_name())
+            .is_some_and(|(name, folder)| name.eq_ignore_ascii_case(folder))
 }
 
 fn managed_file() -> io::Error {
@@ -92,6 +118,26 @@ fn resolve_root(root: &Path) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
     use crate::workspace::projects::bibliography::file::save;
+
+    #[test]
+    fn reserves_missing_directories_without_creating_files() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("library");
+        let storage = Storage {
+            library: Some(library.clone()),
+            pdf_cache: Some(root.path().join("cache")),
+        };
+
+        for name in ["Library", "CACHE", "new-folder/", "new-folder/."] {
+            assert!(save(&storage, &root.path().join(name), "text", None).is_err());
+        }
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+
+        fs::create_dir(&library).unwrap();
+        assert!(save(&storage, &library.join("Notes"), "text", None).is_err());
+        fs::create_dir(library.join("notes")).unwrap();
+        save(&storage, &library.join("Notes.bib"), "text", None).unwrap();
+    }
 
     #[test]
     fn protects_separate_cache_and_allows_sibling_exports() {
