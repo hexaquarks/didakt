@@ -177,6 +177,7 @@ struct ChatCheckpoint {
     loaded: bool,
     persisted_turns: usize,
     error: Option<ChatError>,
+    failed_bookmark: Option<BookmarkPosition>,
 }
 
 enum ChatError {
@@ -784,8 +785,13 @@ impl Dashboard {
             return (request, Some(updated));
         }
 
-        // Retry chat without changing an existing bookmark's resume position.
-        (Request::SaveMetadataAt(paper, position), Some(current))
+        // A refresh can also replace a bookmark between a chat failure and Save.
+        let original = self
+            .chat_checkpoints
+            .get(id)
+            .and_then(|chat| chat.failed_bookmark);
+        let resume_from = original.or(Some(current));
+        (Request::SaveMetadataAt(paper, position), resume_from)
     }
 
     pub(super) fn ensure_saved(&mut self, paper: Paper, initial_position: Option<ReadingPosition>) {
@@ -862,6 +868,16 @@ impl Dashboard {
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
+                if let Some(save) = &pending
+                    && let Some(original) = save.resume_from
+                    && let Some(latest) = save.position_after_save
+                {
+                    // Keep the original guard even when this was itself a failed retry.
+                    let local = self.positions.entry(id.clone()).or_default();
+                    local.confirmed.get_or_insert(original);
+                    local.latest = latest;
+                }
+
                 let position =
                     pending.and_then(|save| save.position_after_save.or(save.initial_position));
                 self.record_save_failure(id, kind, position, &error.to_string());
@@ -1071,6 +1087,7 @@ impl Dashboard {
             Ok(turns) => {
                 checkpoint.loaded = true;
                 checkpoint.persisted_turns = turns.len();
+                checkpoint.failed_bookmark = None;
                 checkpoint.error = None;
                 Some(turns)
             }
@@ -1088,11 +1105,13 @@ impl Dashboard {
             return;
         }
 
+        let original = self.saved.record(&id).map(BookmarkPosition::from);
         let checkpoint = self.chat_checkpoints.entry(id).or_default();
 
         match result {
             Ok(count) => {
                 checkpoint.persisted_turns = count.max(checkpoint.persisted_turns);
+                checkpoint.failed_bookmark = None;
                 checkpoint.error = None;
             }
             Err(error) => {
@@ -1100,6 +1119,7 @@ impl Dashboard {
                 checkpoint.error = if error.kind() == io::ErrorKind::AlreadyExists {
                     Some(ChatError::Conflict(message))
                 } else {
+                    checkpoint.failed_bookmark = checkpoint.failed_bookmark.or(original);
                     Some(ChatError::Write(message))
                 };
             }
@@ -1127,8 +1147,10 @@ impl Dashboard {
         }
 
         if !self.send(Request::CheckpointChat(id.clone(), turns.to_vec())) {
+            let original = self.saved.record(id).map(BookmarkPosition::from);
             let message = format!("Could not save chat: {WORKER_UNAVAILABLE}");
             let checkpoint = self.chat_checkpoints.entry(id.clone()).or_default();
+            checkpoint.failed_bookmark = checkpoint.failed_bookmark.or(original);
             checkpoint.error = Some(ChatError::Write(message));
         }
     }
@@ -1241,16 +1263,20 @@ impl Dashboard {
                 if let Some(local) = self.positions.get_mut(&id)
                     && let Some(confirmed) = &mut local.confirmed
                 {
+                    let previous = *confirmed;
+                    confirmed.position = position;
+
                     if let Some(save) = self.pending.get_mut(&id)
-                        && save.resume_from == Some(*confirmed)
+                        && save.resume_from == Some(previous)
                     {
-                        save.resume_from = Some(BookmarkPosition {
-                            position,
-                            ..*confirmed
-                        });
+                        save.resume_from = Some(*confirmed);
                     }
 
-                    confirmed.position = position;
+                    if let Some(chat) = self.chat_checkpoints.get_mut(&id)
+                        && chat.failed_bookmark == Some(previous)
+                    {
+                        chat.failed_bookmark = Some(*confirmed);
+                    }
                 }
 
                 self.saved.confirm_position(&id, position);
@@ -1259,6 +1285,15 @@ impl Dashboard {
                 }
             }
             Err(error) => {
+                // The position write was queued before Save, but failed after submission.
+                if let Some(save) = self.pending.get_mut(&id)
+                    && let Some(local) = self.positions.get(&id)
+                    && local.confirmed.is_some()
+                    && save.resume_from == local.confirmed
+                {
+                    save.position_after_save.get_or_insert(local.latest);
+                }
+
                 let message = format!("Could not save reading position: {error}");
                 self.write_errors.insert(id, WriteError::Position(message));
             }
@@ -1471,6 +1506,82 @@ mod tests {
     }
 
     #[test]
+    fn failed_chat_recovery_keeps_deferred_page_on_retry_only_for_original() {
+        for replace in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let (library, mut dashboard, paper) = recovery_reader(directory.path());
+            let start = ReadingPosition::default();
+            let next = ReadingPosition { page: 2, ..start };
+            let lock = directory.path().join(".lock");
+            fs::remove_file(&lock).unwrap();
+            fs::create_dir(&lock).unwrap();
+
+            dashboard.save(paper.clone(), start);
+            dashboard.update_position(&paper.id, next);
+            drain_recovery(&mut dashboard, &paper.id);
+            assert!(dashboard.membership_error(&paper.id).is_some());
+
+            fs::remove_dir(lock).unwrap();
+            if replace {
+                library.remove(&paper.id).unwrap();
+                library.save(paper.clone(), start).unwrap();
+            }
+
+            dashboard.save(paper.clone(), next);
+            drain_recovery(&mut dashboard, &paper.id);
+            let expected = if replace { start } else { next };
+            assert_eq!(library.load().unwrap().position(&paper.id), Some(expected));
+        }
+    }
+
+    #[test]
+    fn position_failure_reported_during_chat_recovery_is_retried() {
+        let directory = tempfile::tempdir().unwrap();
+        let (library, mut dashboard, paper) = recovery_reader(directory.path());
+        let next = ReadingPosition {
+            page: 2,
+            ..ReadingPosition::default()
+        };
+        let lock = directory.path().join(".lock");
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+        dashboard.update_position(&paper.id, next);
+
+        // Hold the worker reply until the reader has requested Save.
+        let replies = &dashboard.worker.as_ref().unwrap().replies;
+        let (id, error) = loop {
+            match replies.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Reply::Queue(_) => continue,
+                Reply::PositionUpdated(id, Err(error)) => break (id, error),
+                _ => panic!("expected a position failure"),
+            }
+        };
+
+        fs::remove_dir(lock).unwrap();
+        dashboard.save(paper.clone(), next);
+        dashboard.finish_position_update(id, Err(error));
+        drain_recovery(&mut dashboard, &paper.id);
+
+        assert_eq!(library.load().unwrap().position(&paper.id), Some(next));
+    }
+
+    #[test]
+    fn refreshed_chat_recovery_does_not_advance_a_replacement() {
+        let directory = tempfile::tempdir().unwrap();
+        let (library, mut dashboard, paper) = recovery_reader(directory.path());
+        let start = ReadingPosition::default();
+        library.remove(&paper.id).unwrap();
+        let replacement = library.save(paper.clone(), start).unwrap();
+        dashboard.refresh();
+        drain_recovery(&mut dashboard, &paper.id);
+
+        dashboard.save(paper.clone(), start);
+        dashboard.update_position(&paper.id, ReadingPosition { page: 2, ..start });
+        drain_recovery(&mut dashboard, &paper.id);
+        assert_eq!(library.load().unwrap().entries(), &[replacement]);
+    }
+
+    #[test]
     fn movement_before_and_during_chat_recovery_keeps_the_last_page() {
         let directory = tempfile::tempdir().unwrap();
         let (library, mut dashboard, paper) = recovery_reader(directory.path());
@@ -1531,11 +1642,7 @@ mod tests {
         .unwrap();
         drain_recovery(&mut dashboard, &paper.id);
         assert!(dashboard.can_remove(&paper.id));
-        let chat = dashboard
-            .chat_checkpoints
-            .entry(paper.id.clone())
-            .or_default();
-        chat.error = Some(ChatError::Write("Could not save chat".into()));
+        dashboard.finish_chat_checkpoint(paper.id.clone(), Err(io::Error::other("busy")));
         (library, dashboard, paper)
     }
 
