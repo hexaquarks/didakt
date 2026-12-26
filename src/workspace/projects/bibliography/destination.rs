@@ -54,6 +54,8 @@ impl Storage {
                     return Err(managed_file());
                 }
             }
+
+            protect_notebooks(&library, &destination)?;
         }
 
         if let Some(root) = &self.pdf_cache {
@@ -70,6 +72,36 @@ impl Storage {
 
         Ok(destination)
     }
+}
+
+// Nested links can put a notebook outside the canonical workspace. Check again
+// at save time so a newly redirected project also invalidates a pending Replace.
+fn protect_notebooks(library: &Path, destination: &Path) -> io::Result<()> {
+    let projects = resolve_root(&library.join("workspace/projects"))?;
+    if reserved(destination, &projects) {
+        return Err(managed_file());
+    }
+
+    let entries = match fs::read_dir(projects) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_symlink() {
+            continue;
+        }
+
+        if uuid::Uuid::try_parse(&entry.file_name().to_string_lossy()).is_ok()
+            && reserved(destination, &resolve_root(&entry.path())?)
+        {
+            return Err(managed_file());
+        }
+    }
+
+    Ok(())
 }
 
 fn reserved(destination: &Path, root: &Path) -> bool {
@@ -198,5 +230,61 @@ mod tests {
             fs::read_to_string(root.path().join("survey.bib")).unwrap(),
             "original\n"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn redirected_notebook_folders_are_protected_by_both_names() {
+        use std::os::unix::fs::symlink;
+
+        for redirect_collection in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let library = root.path().join("library");
+            let projects = library.join("workspace/projects");
+            let id = uuid::Uuid::new_v4().to_string();
+            let project = projects.join(&id);
+            let target = root.path().join("external");
+            let folder = if redirect_collection {
+                target.join(&id)
+            } else {
+                target.clone()
+            };
+
+            fs::create_dir_all(&folder).unwrap();
+            let storage = Storage {
+                library: Some(library),
+                pdf_cache: None,
+            };
+            let existing = folder.join("notebook.md");
+            fs::write(&existing, "draft").unwrap();
+            let approval = save(&storage, &existing, "export", None).unwrap().unwrap();
+
+            let link = if redirect_collection {
+                &projects
+            } else {
+                &project
+            };
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(&target, link).unwrap();
+
+            for directory in [&project, &folder] {
+                let notebook = directory.join("notebook.md");
+                assert!(save(&storage, &notebook, "export", None).is_err());
+                assert!(save(&storage, &notebook, "export", Some(&approval)).is_err());
+            }
+            assert_eq!(fs::read_to_string(&existing).unwrap(), "draft");
+
+            fs::remove_file(&existing).unwrap();
+            for directory in [&project, &folder] {
+                assert!(save(&storage, &directory.join("notebook.md"), "export", None).is_err());
+            }
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+
+            let sibling = root.path().join("external-exports");
+            fs::create_dir(&sibling).unwrap();
+            let output = sibling.join("notebook.md");
+            save(&storage, &output, "export", None).unwrap();
+            assert_eq!(fs::read_to_string(output).unwrap(), "export\n");
+        }
     }
 }
