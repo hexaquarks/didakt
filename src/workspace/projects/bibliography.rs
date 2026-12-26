@@ -35,6 +35,7 @@ use super::{
 
 const WIDTH: u16 = 68;
 const HEIGHT: u16 = 12;
+const FORM_HEIGHT: u16 = 18;
 
 enum Step {
     Papers,
@@ -465,8 +466,7 @@ impl ExportDialog {
     pub(in crate::workspace) fn draw(&self, frame: &mut Frame) {
         let editing = matches!(self.step, Step::Path) && !self.empty();
         let height = if editing {
-            const FORM_HEIGHT: u16 = 16;
-            FORM_HEIGHT + self.form.menu_rows()
+            FORM_HEIGHT
         } else if matches!(self.step, Step::Papers) {
             HEIGHT + self.papers.len().saturating_sub(4).min(12) as u16
         } else {

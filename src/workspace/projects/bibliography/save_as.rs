@@ -35,11 +35,13 @@ pub(super) struct SaveAs {
 
 impl SaveAs {
     pub(super) fn new(name: &str) -> Self {
-        let folder = std::env::current_dir()
-            .ok()
-            .and_then(|dir| dir.into_os_string().into_string().ok());
+        let folder = if completion::resolve("~").is_some() {
+            "~/"
+        } else {
+            "./"
+        };
         Self {
-            folder: field(folder.as_deref().unwrap_or(".")),
+            folder: field(folder),
             filename: field(name),
             focus: Focus::Filename,
             completion: Completion::default(),
@@ -119,6 +121,10 @@ impl ExportDialog {
             return true;
         }
 
+        if form.focus == Focus::Folder && (Path::new(text).is_absolute() || text.starts_with("~/"))
+        {
+            form.folder.select_all();
+        }
         let Some(input) = form.active() else {
             return false;
         };
@@ -153,15 +159,8 @@ impl ExportDialog {
         {
             return false;
         }
-        if self.form.focus == Focus::Folder && plain {
-            let visible = !self.targets.get().menu_hidden;
-            let action = self
-                .form
-                .completion
-                .key(value(&self.form.folder), key.code, visible);
-            if self.apply_completion(action) {
-                return false;
-            }
+        if plain && self.form.focus == Focus::Folder && self.folder_key(key.code) {
+            return false;
         }
 
         let on_button = matches!(self.form.focus, Focus::Cancel | Focus::Save);
@@ -177,6 +176,12 @@ impl ExportDialog {
         }
 
         match key.code {
+            KeyCode::Up if plain && self.form.focus == Focus::Filename => {
+                self.form.focus(Focus::Folder)
+            }
+            KeyCode::Down if plain && self.form.focus == Focus::Filename => {
+                self.form.focus(Focus::Save)
+            }
             KeyCode::Esc => return self.back(),
             KeyCode::Tab | KeyCode::BackTab => self.form.cycle(key.code == KeyCode::BackTab),
             KeyCode::Left | KeyCode::Char('h') if on_button => self.form.focus(Focus::Cancel),
@@ -187,7 +192,38 @@ impl ExportDialog {
         false
     }
 
+    fn folder_key(&mut self, code: KeyCode) -> bool {
+        let form = &mut self.form;
+        let typed = value(&form.folder);
+        let at_end = !form.folder.is_selecting() && form.folder.cursor().1 == typed.chars().count();
+        let visible = !self.targets.get().menu_hidden;
+        let menu = &mut form.completion;
+
+        if matches!(code, KeyCode::Up | KeyCode::Down) && menu.rows() == 0 {
+            menu.refresh(typed);
+        }
+        if code == KeyCode::Left && at_end && (menu.selected() || typed.ends_with('/')) {
+            let action = menu.parent(typed);
+            return self.apply_completion(action);
+        }
+        if code == KeyCode::Right && at_end && !menu.selected() && !typed.is_empty() {
+            if !typed.ends_with('/') && completion::resolve(typed).is_some_and(|path| path.is_dir())
+            {
+                let folder = format!("{typed}/");
+                menu.refresh(&folder);
+                return self.apply_completion(Action::Choose(folder));
+            }
+            let action = menu.key(typed, KeyCode::Down, visible);
+            return self.apply_completion(action);
+        }
+
+        let action = menu.key(typed, code, visible);
+        self.apply_completion(action)
+    }
+
     fn edit_path(&mut self, key: KeyEvent) {
+        let folder = self.form.focus == Focus::Folder;
+        self.form.completion.clear_selection();
         let Some(input) = self.form.active() else {
             return;
         };
@@ -197,7 +233,27 @@ impl ExportDialog {
         }
 
         let before = value(input).to_owned();
-        edit_field(input, key);
+        let at_end = !input.is_selecting() && input.cursor().1 == before.chars().count();
+        match (key.modifiers, key.code) {
+            (KeyModifiers::CONTROL, KeyCode::Char('u')) => {
+                input.delete_line_by_head();
+            }
+            (KeyModifiers::CONTROL, KeyCode::Char('w')) if folder && at_end => {
+                let path = before.trim_end_matches('/');
+                let end = path.rfind('/').map_or(0, |i| i + 1);
+                *input = field(&before[..end]);
+            }
+            (KeyModifiers::CONTROL, KeyCode::Char('b' | 'd' | 'e' | 'f' | 'k' | 'w')) => {
+                input.input(key);
+            }
+            (KeyModifiers::NONE, KeyCode::Char('/' | '~'))
+                if folder && at_end && before == "~/" =>
+            {
+                input.select_all();
+                edit_field(input, key);
+            }
+            _ => edit_field(input, key),
+        }
         if before != value(input) {
             self.error = None;
             if self.form.focus == Focus::Folder {

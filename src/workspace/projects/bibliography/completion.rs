@@ -16,8 +16,12 @@ use crate::{
 pub(super) const MAX_ROWS: u16 = 4;
 
 pub(super) fn resolve(folder: &str) -> Option<PathBuf> {
-    if let Some(relative) = folder.strip_prefix("~/") {
-        return Some(PathBuf::from(std::env::var_os("HOME")?).join(relative));
+    if folder == "~" || folder.starts_with("~/") {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        if !home.is_absolute() {
+            return None;
+        }
+        return Some(home.join(folder[1..].trim_start_matches('/')));
     }
 
     std::path::absolute(if folder.is_empty() { "." } else { folder }).ok()
@@ -40,7 +44,11 @@ impl Listing {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if !name.chars().any(char::is_control) && entry.path().is_dir() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let directory = kind.is_dir() || (kind.is_symlink() && entry.path().is_dir());
+            if directory && !name.chars().any(char::is_control) {
                 names.push(format!("{name}/"));
             }
         }
@@ -113,6 +121,10 @@ impl Completion {
             }
         }
         self.choices.extend(other_case);
+        // A completed directory leaves Tab free for Filename, even with children.
+        if prefix.is_empty() {
+            return;
+        }
         self.tab = match self.choices.len() {
             0 => Tab::NextField,
             1 => Tab::Complete,
@@ -143,7 +155,7 @@ impl Completion {
         self.choices.len().min(usize::from(MAX_ROWS)) as u16
     }
 
-    fn choose(&mut self, typed: &str, index: usize, handoff: bool) -> Action {
+    fn choose(&mut self, typed: &str, index: usize) -> Action {
         let (parent, _) = split(typed);
         let name = &self.choices[index];
         let completed = if parent.is_empty() && name == "~/" {
@@ -153,13 +165,40 @@ impl Completion {
         };
 
         self.refresh(&completed);
-        // Only a unique prefix frees the next Tab. Explicit browsing stays in the menu.
-        self.tab = if handoff || self.choices.is_empty() {
-            Tab::NextField
-        } else {
-            Tab::Browse
-        };
         Action::Choose(completed)
+    }
+
+    pub(super) fn parent(&mut self, typed: &str) -> Action {
+        if typed.trim_matches('/').is_empty() {
+            return Action::Handled;
+        }
+        let path = typed.trim_end_matches('/');
+        let (parent, child) = split(path);
+        let (folder, child) = if !parent.is_empty() {
+            (parent.to_owned(), child.to_owned())
+        } else {
+            let Some(current) = resolve(path) else {
+                return Action::Pass;
+            };
+            let Some(parent) = current.parent().and_then(|p| p.to_str()) else {
+                return Action::Handled;
+            };
+            let child = current
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            (
+                format!("{}/", parent.trim_end_matches('/')),
+                child.to_owned(),
+            )
+        };
+
+        self.refresh(&folder);
+        self.selected = self
+            .choices
+            .iter()
+            .position(|name| name.strip_suffix('/') == Some(child.as_str()));
+        Action::Choose(folder)
     }
 
     pub(super) fn key(&mut self, typed: &str, code: KeyCode, visible: bool) -> Action {
@@ -172,7 +211,7 @@ impl Completion {
         match code {
             KeyCode::Esc => *self = Self::default(),
             KeyCode::Tab if self.tab == Tab::NextField => return Action::Pass,
-            KeyCode::Tab if self.tab == Tab::Complete => return self.choose(typed, 0, true),
+            KeyCode::Tab if self.tab == Tab::Complete => return self.choose(typed, 0),
             KeyCode::Tab | KeyCode::Down | KeyCode::Up => {
                 let next = if code == KeyCode::Up {
                     self.selected
@@ -185,8 +224,8 @@ impl Completion {
                 self.scroll.get_mut().reveal_selection();
                 self.tab = Tab::Browse;
             }
-            KeyCode::Enter if let Some(index) = self.selected => {
-                return self.choose(typed, index, false);
+            KeyCode::Enter | KeyCode::Right if let Some(index) = self.selected => {
+                return self.choose(typed, index);
             }
             _ => return Action::Pass,
         }
@@ -208,7 +247,7 @@ impl Completion {
 
         let index = scroll.start() + usize::from(point.y - area.y);
         if index < self.choices.len() {
-            return self.choose(typed, index, false);
+            return self.choose(typed, index);
         }
         Action::Handled
     }

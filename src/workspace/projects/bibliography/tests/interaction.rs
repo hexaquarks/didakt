@@ -33,7 +33,7 @@ fn click(dialog: &mut ExportDialog, target: Rect) {
 }
 
 #[test]
-fn unique_prefix_hands_tab_to_filename_while_arrow_selection_keeps_browsing() {
+fn prefix_and_directory_choice_both_hand_tab_to_filename() {
     let root = tempfile::tempdir().unwrap();
     let reports = root.path().join("Reports");
     fs::create_dir_all(reports.join("April")).unwrap();
@@ -69,8 +69,12 @@ fn unique_prefix_hands_tab_to_filename_while_arrow_selection_keeps_browsing() {
         reports.join("May/new.bib")
     );
     press(&mut dialog, KeyCode::Tab);
+    assert_eq!(dialog.form.focus, Focus::Filename);
     assert!(value(&dialog.form.folder).ends_with("/May/"));
-    press(&mut dialog, KeyCode::Enter);
+
+    press(&mut dialog, KeyCode::Up);
+    press(&mut dialog, KeyCode::Down);
+    press(&mut dialog, KeyCode::Right);
     assert!(value(&dialog.form.folder).ends_with("/May/Week/"));
     press(&mut dialog, KeyCode::Enter);
     assert!(reports.join("May/Week/new.bib").is_file());
@@ -219,4 +223,77 @@ fn hidden_form_does_not_accept_save_until_resize() {
     render(&dialog, 40, 16);
     press(&mut dialog, KeyCode::Enter);
     assert!(path.exists());
+}
+
+#[test]
+fn home_opens_from_filename_and_paths_can_be_edited_without_traversing_the_menu() {
+    let mut dialog = form();
+    let Some(home) = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+    else {
+        assert_eq!(value(&dialog.form.folder), "./");
+        return;
+    };
+    assert_eq!(value(&dialog.form.folder), "~/");
+    assert_eq!(dialog.form.destination().unwrap(), home.join("test.bib"));
+
+    press(&mut dialog, KeyCode::Up);
+    assert_eq!(dialog.form.focus, Focus::Folder);
+    assert!(dialog.paste("My Papers/α β"));
+    dialog.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+    assert_eq!(value(&dialog.form.folder), "~/My Papers/");
+    dialog.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_eq!(value(&dialog.form.folder), "");
+
+    assert!(dialog.paste("~/notes"));
+    press(&mut dialog, KeyCode::Left);
+    press(&mut dialog, KeyCode::Char('x'));
+    assert_eq!(value(&dialog.form.folder), "~/notexs");
+    dialog.key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    press(&mut dialog, KeyCode::Char('!'));
+    assert_eq!(value(&dialog.form.folder), "~/notexs!");
+}
+
+#[test]
+fn arrows_traverse_and_retrace_a_directory_without_changing_the_filename() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("Reports");
+    fs::create_dir_all(folder.join("April")).unwrap();
+    fs::create_dir_all(folder.join("May/Week")).unwrap();
+
+    for size in [(110, 28), (42, 12)] {
+        let mut dialog = form();
+        render(&dialog, size.0, size.1);
+        let initial = dialog.targets.get().folder;
+        press(&mut dialog, KeyCode::Up);
+        assert!(dialog.paste(folder.to_str().unwrap()));
+        press(&mut dialog, KeyCode::Right);
+        let screen = render(&dialog, size.0, size.1);
+        assert!(screen.contains("April/"), "{screen}");
+        assert_eq!(initial, dialog.targets.get().folder);
+
+        press(&mut dialog, KeyCode::Esc);
+        press(&mut dialog, KeyCode::Up);
+        press(&mut dialog, KeyCode::Right);
+        assert_eq!(
+            dialog.form.destination().unwrap(),
+            folder.join("May/test.bib")
+        );
+        press(&mut dialog, KeyCode::Left);
+        assert_eq!(dialog.form.destination().unwrap(), folder.join("test.bib"));
+        assert!(dialog.form.choosing());
+        press(&mut dialog, KeyCode::Right);
+        press(&mut dialog, KeyCode::Tab);
+        assert_eq!(dialog.form.focus, Focus::Filename);
+        press(&mut dialog, KeyCode::Down);
+        assert_eq!(dialog.form.focus, Focus::Save);
+        press(&mut dialog, KeyCode::Up);
+        assert_eq!(dialog.form.focus, Focus::Filename);
+        assert_eq!(
+            dialog.form.destination().unwrap(),
+            folder.join("May/test.bib")
+        );
+        assert!(!folder.join("May/test.bib").exists());
+    }
 }
