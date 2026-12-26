@@ -104,18 +104,19 @@ impl Entry {
         entry
     }
 
-    fn line(&self, widest_code: usize, narrow: bool) -> Line<'_> {
+    fn line(&self, widest_code: usize, narrow: bool, saved_width: Option<u16>) -> Line<'_> {
         if self.label.is_empty() {
             return Line::styled(&self.code, theme::ACCENT);
         }
 
         if self.code.is_empty()
-            && (widest_code == 0 || matches!(self.choice, Choice::Subject(None)))
+            && (saved_width.is_none() || matches!(self.choice, Choice::Subject(None)))
         {
             return Line::raw(&self.label);
         }
 
         let (color, gap) = match self.choice {
+            Choice::Subject(_) if widest_code == 0 => (theme::ACCENT, 0),
             Choice::Subject(_) if narrow => (theme::ACCENT, COMPACT_COLUMN_GAP),
             Choice::Subject(_) => (theme::ACCENT, COLUMN_GAP),
             Choice::Date(_) => (theme::METADATA, COLUMN_GAP),
@@ -124,7 +125,15 @@ impl Entry {
         let code = Span::styled(&self.code, color);
         let padding = " ".repeat(widest_code - code.width() + gap);
 
-        Line::from(vec![code, Span::raw(padding), Span::raw(&self.label)])
+        let label = if let Some(width) = saved_width {
+            let available = usize::from(width.saturating_sub(terminal_icons::CHECKBOX_WIDTH));
+            let columns = available.saturating_sub(widest_code + gap);
+            Span::raw(crate::workspace::text::truncate(&self.label, columns))
+        } else {
+            Span::raw(&self.label)
+        };
+
+        Line::from(vec![code, Span::raw(padding), label])
     }
 }
 
@@ -146,13 +155,14 @@ enum DraftOrigin {
     Untouched,
     All,
     Explicit,
+    // Saved always applies the displayed set, with no checks meaning All.
+    Saved,
 }
 
 pub(in crate::workspace) struct Picker {
     title: &'static str,
     draft: Option<BTreeSet<String>>,
     origin: DraftOrigin,
-    allow_empty: bool,
     actions: Cell<[Rect; 3]>,
     focus: Focus,
     entries: Vec<Entry>,
@@ -206,7 +216,12 @@ impl Picker {
     }
 
     pub fn saved_subjects<'a>(subjects: &[String], active: impl Iterator<Item = &'a str>) -> Self {
-        let checked: BTreeSet<_> = active.map(str::to_owned).collect();
+        let active: BTreeSet<_> = active.collect();
+        let checked: BTreeSet<_> = subjects
+            .iter()
+            .filter(|key| active.contains(key.as_str()))
+            .cloned()
+            .collect();
         let selected = subjects
             .iter()
             .position(|key| checked.contains(key))
@@ -225,8 +240,7 @@ impl Picker {
             entries,
             selected,
         );
-        // Saved has no separate “show nothing” filter. Clearing the last check restores All.
-        picker.allow_empty = false;
+        picker.origin = DraftOrigin::Saved;
         picker.draft = (!checked.is_empty()).then_some(checked);
         picker
     }
@@ -236,14 +250,8 @@ impl Picker {
             .matches
             .get(self.selected)
             .map(|&index| &self.entries[index].choice);
-        let active = self
-            .draft
-            .iter()
-            .flatten()
-            .filter(|key| subjects.contains(key))
-            .map(String::as_str);
+        let active = self.draft.iter().flatten().map(String::as_str);
         let mut refreshed = Self::saved_subjects(subjects, active);
-        refreshed.origin = self.origin;
         refreshed.search = std::mem::take(&mut self.search);
         refreshed.focus = self.focus;
         refreshed.refilter();
@@ -305,7 +313,6 @@ impl Picker {
             title,
             draft: None,
             origin: DraftOrigin::Untouched,
-            allow_empty: true,
             actions: Cell::default(),
             focus: Focus::List,
             widest_code,
@@ -487,8 +494,11 @@ impl Picker {
         self.scroll.get_mut().reveal_selection();
 
         match &self.entries[index].choice {
+            Choice::Subject(None) if self.origin == DraftOrigin::Saved => {
+                self.draft = None;
+            }
             Choice::Subject(None) => {
-                if self.allow_empty && self.entries.len() > 1 && self.draft.is_none() {
+                if self.entries.len() > 1 && self.draft.is_none() {
                     self.draft = Some(BTreeSet::new());
                     self.origin = DraftOrigin::Explicit;
                 } else {
@@ -509,7 +519,7 @@ impl Picker {
                 if !checked.remove(key) {
                     checked.insert(key.clone());
                 } else if checked.is_empty()
-                    && (!self.allow_empty || self.origin == DraftOrigin::All)
+                    && matches!(self.origin, DraftOrigin::All | DraftOrigin::Saved)
                 {
                     // Undoing the last choice restores All unless it was explicitly cleared.
                     self.draft = None;
@@ -673,6 +683,7 @@ impl Picker {
         };
         self.hit_area.set((hit, window.start));
 
+        let saved_width = (self.origin == DraftOrigin::Saved).then_some(body.width);
         for (row, index) in window.clone().enumerate() {
             let bounds = Rect::new(body.x, body.y + row as u16, body.width, 1);
             let entry = &self.entries[self.matches[index]];
@@ -682,7 +693,7 @@ impl Picker {
                 theme::dialog()
             };
 
-            let mut line = entry.line(self.widest_code, narrow);
+            let mut line = entry.line(self.widest_code, narrow, saved_width);
             if let Choice::Subject(key) = &entry.choice {
                 let checked = self.is_checked(key.as_deref());
                 line.spans.insert(0, terminal_icons::checkbox(checked));
@@ -704,6 +715,33 @@ impl Picker {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
+
+    #[test]
+    fn long_saved_names_show_truncation_before_the_scrollbar() {
+        let subjects = [
+            "astro-ph.CO".into(),
+            "cs.CE".into(),
+            "cs.LG".into(),
+            "stat.ML".into(),
+        ];
+        let picker = Picker::saved_subjects(&subjects, std::iter::empty());
+        let view = draw(&picker, 36, 12);
+        let (list, _) = picker.hit_area.get();
+        assert_eq!(view[(list.right() - 1, list.y + 2)].symbol(), "…");
+    }
+
+    #[test]
+    fn saved_subject_refresh_applies_the_visible_filter_even_without_a_toggle() {
+        let mut picker = Picker::saved_subjects(&["cs.AI".into()], ["cs.AI"].into_iter());
+        picker.refresh_saved_subjects(&["cs.CC".into()]);
+
+        assert!(picker.is_checked(None));
+        assert!(matches!(picker.apply(), Result::Apply(None)));
+        assert!(matches!(
+            picker.handle(Event::Key(KeyCode::Esc.into())),
+            Result::Close
+        ));
+    }
 
     #[test]
     fn clearing_the_last_saved_subject_restores_all() {
