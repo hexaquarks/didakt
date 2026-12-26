@@ -274,3 +274,70 @@ fn records_without_pdfs_cite_their_source_and_keep_the_arxiv_version() {
     assert!(bib.contains("eprint = {2501.12345v2}"), "{bib}");
     assert!(bib.contains("https://arxiv.org/abs/2501.12345v2"), "{bib}");
 }
+
+#[test]
+fn bibtex_keeps_suffixes_and_literal_organizations_distinct_and_escapes_doi_text() {
+    let mut paper = article();
+    paper.authors = vec![
+        "René de la Cruz III".into(),
+        "Arts and Sciences Group".into(),
+    ];
+    let publication = paper.publication.as_mut().unwrap();
+    publication.doi = Some("doi:10.1234/a_b#c?d=1&e%20f".into());
+
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.contains("  author = {de la Cruz, III, René and {Arts and Sciences Group}},\n"));
+    assert!(bib.contains("  doi = {10.1234/a\\_b\\#c?d=1\\&e\\%20f},\n"));
+    assert!(bib.ends_with("  url = {https://openalex.org/W123}\n}"));
+}
+
+#[test]
+fn bibtex_keeps_field_and_entry_delimiters_in_venue_text() {
+    let mut paper = article();
+    let publication = paper.publication.as_mut().unwrap();
+    publication.venue = Some("Studies },\nyear = {1900}}\n@misc{fake,".into());
+
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.contains("  year = {2022},\n  journal = {Studies "));
+    assert!(bib.contains("1900"));
+    assert!(bib.contains("fake,},\n  volume = {12},"));
+    assert!(!bib.contains("Studies }"));
+    assert!(!bib.contains("1900}}"));
+    assert!(!bib.contains("year = {1900}"));
+    assert!(!bib.contains("@misc{"));
+}
+
+#[test]
+fn bibtex_undated_unicode_editions_keep_their_keys_when_reordered() {
+    let edition = |version: u32| {
+        let mut paper = article();
+        paper.id = PaperId::new("2501.12345", version.try_into().unwrap());
+        paper.title = "雪解け".into();
+        paper.authors = vec!["张伟".into()];
+        paper.published_at = None;
+        paper
+    };
+    let first = edition(1);
+    let second = edition(2);
+    let third = edition(3);
+
+    let entry = |key: &str, id: &str| {
+        "@misc{KEY,
+  author = {{张伟}},
+  title = {{雪解け}},
+  archivePrefix = {arXiv},
+  eprint = {ID},
+  url = {https://arxiv.org/abs/ID}
+}"
+        .replace("KEY", key)
+        .replace("ID", id)
+    };
+    let a = entry("nd-a", "2501.12345v1");
+    let b = entry("nd-b", "2501.12345v2");
+    let c = entry("nd-c", "2501.12345v3");
+
+    let original = format_set(&[&third, &first, &second, &first], CitationStyle::Bibtex);
+    let reordered = format_set(&[&second, &third, &first], CitationStyle::Bibtex);
+    assert_eq!(original, format!("{c}\n\n{a}\n\n{b}"));
+    assert_eq!(reordered, format!("{b}\n\n{c}\n\n{a}"));
+}
