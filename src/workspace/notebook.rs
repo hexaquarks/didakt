@@ -131,7 +131,8 @@ enum JobKind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SaveIntent {
     Autosave,
-    Save,
+    Retry,
+    Navigate,
     Exit,
 }
 
@@ -591,7 +592,7 @@ impl Notebook {
         }
 
         doc.navigation_after_save = Some(navigation);
-        self.save(SaveIntent::Save);
+        self.save(SaveIntent::Navigate);
         Navigation::Stay
     }
 
@@ -656,7 +657,7 @@ impl Notebook {
 
     fn save(&mut self, intent: SaveIntent) {
         if let Some(job) = &mut self.job {
-            // Apply a retry, source navigation or Back to the latest draft after the current write finishes.
+            // Apply a retry or navigation to the latest draft after the current write finishes.
             if let JobKind::BackgroundSave { next } = &mut job.kind
                 && *next != Some(SaveIntent::Exit)
                 && intent != SaveIntent::Autosave
@@ -675,7 +676,7 @@ impl Notebook {
             self.load();
             return;
         }
-        if intent != SaveIntent::Save && !doc.dirty() {
+        if intent != SaveIntent::Retry && !doc.dirty() {
             if exit {
                 doc.finish_edit();
             }
@@ -1119,7 +1120,7 @@ impl Notebook {
                 if let Some(doc) = self.document.as_mut().filter(|doc| doc.edit.is_some()) {
                     doc.typing = true;
                 }
-                self.save(SaveIntent::Save);
+                self.save(SaveIntent::Retry);
             }
             Control::Recover => self.recover(),
             Control::Insert => return Navigation::Insert,
@@ -1818,11 +1819,16 @@ mod tests {
 
     #[test]
     fn typing_and_escape_during_autosave_commit_the_newest_draft() {
-        check_back_during_autosave(false);
-        check_back_during_autosave(true);
+        check_back_during_autosave(false, " New text during autosave.");
+        check_back_during_autosave(true, " New text during autosave.");
     }
 
-    fn check_back_during_autosave(from_list: bool) {
+    #[test]
+    fn back_from_the_list_does_not_repeat_a_completed_autosave() {
+        check_back_during_autosave(true, "");
+    }
+
+    fn check_back_during_autosave(from_list: bool, extra: &str) {
         let library = TempDir::new().unwrap();
         let project = Projects::default()
             .apply(ProjectCommand::Create {
@@ -1847,7 +1853,9 @@ mod tests {
         let deadline = notebook.document.as_ref().unwrap().autosave_at.unwrap();
         assert!(!notebook.poll(deadline - Duration::from_nanos(1)));
         assert!(notebook.poll(deadline));
-        assert!(notebook.paste(" New text during autosave."));
+        if !extra.is_empty() {
+            assert!(notebook.paste(extra));
+        }
 
         let back = notebook.keyboard(KeyCode::Esc.into());
         assert!(matches!(
@@ -1855,7 +1863,13 @@ mod tests {
             Navigation::Stay
         ));
         assert!(notebook.take_saved_navigation().is_none());
-        finish_job(&mut notebook);
+
+        wait_for_job_result(&mut notebook);
+        if extra.is_empty() {
+            assert!(notebook.job.is_none(), "Back scheduled a redundant write");
+        } else {
+            finish_job(&mut notebook);
+        }
 
         if from_list {
             assert!(matches!(
@@ -1868,15 +1882,20 @@ mod tests {
         }
         assert_eq!(
             fs::read_to_string(path).unwrap(),
-            "First draft. New text during autosave."
+            format!("First draft.{extra}")
         );
     }
 
     fn finish_job(notebook: &mut Notebook) {
-        let deadline = Instant::now() + Duration::from_secs(5);
         while notebook.job.is_some() {
+            wait_for_job_result(notebook);
+        }
+    }
+
+    fn wait_for_job_result(notebook: &mut Notebook) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !notebook.poll(Instant::now()) {
             assert!(Instant::now() < deadline, "notebook worker did not finish");
-            notebook.poll(Instant::now());
             thread::sleep(Duration::from_millis(5));
         }
     }
