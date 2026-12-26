@@ -619,6 +619,14 @@ mod tests {
         dialog.key(KeyEvent::from(code))
     }
 
+    fn focus_filename(dialog: &mut ExportDialog) {
+        if dialog.form.menu_rows() > 0 {
+            press(dialog, KeyCode::Esc);
+        }
+        press(dialog, KeyCode::Tab);
+        assert_eq!(dialog.form.focus, Focus::Filename);
+    }
+
     #[test]
     fn project_export_preserves_provider_names_and_links_without_pdfs() {
         use crate::paper::PaperId;
@@ -715,6 +723,7 @@ mod tests {
             };
             assert_eq!(name, format!("alpine-hydrology.{extension}"));
 
+            focus_filename(&mut dialog);
             let path = directory.path().join(style.label());
             assert!(dialog.paste(path.to_str().unwrap()));
             assert!(!press(&mut dialog, KeyCode::Enter));
@@ -810,6 +819,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut dialog = ExportDialog::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
         press(&mut dialog, KeyCode::Enter);
+        focus_filename(&mut dialog);
         let invalid = directory.path().to_str().unwrap();
         dialog.paste(invalid);
         press(&mut dialog, KeyCode::Enter);
@@ -854,6 +864,7 @@ mod tests {
         let dialog = app.export_dialog.as_mut().unwrap();
         press(dialog, KeyCode::Enter);
 
+        focus_filename(dialog);
         for target in [
             state.clone(),
             workspace.join("new.bib"),

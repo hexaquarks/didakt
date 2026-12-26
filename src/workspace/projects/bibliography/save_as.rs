@@ -40,11 +40,18 @@ impl SaveAs {
         } else {
             "./"
         };
+
+        let mut completion = Completion::default();
+        // The scope and format screens have no destination yet.
+        if !name.is_empty() {
+            completion.refresh(folder);
+        }
+
         Self {
             folder: field(folder),
             filename: field(name),
-            focus: Focus::Filename,
-            completion: Completion::default(),
+            focus: Focus::Folder,
+            completion,
         }
     }
 
@@ -107,24 +114,38 @@ impl SaveAs {
     }
 }
 
+// Preserve full-path paste on entry without treating an existing folder
+// named e.g. "archive.md" as a request to replace the suggested filename.
+fn pasted_export_path(text: &str) -> bool {
+    let Some(extension) = Path::new(text).extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    let known = ["md", "bib", "ris", "txt"]
+        .iter()
+        .any(|ext| extension.eq_ignore_ascii_case(ext));
+
+    known && !text.ends_with('/') && completion::resolve(text).is_some_and(|path| !path.is_dir())
+}
+
 impl ExportDialog {
     pub(super) fn paste_field(&mut self, text: &str) -> bool {
         let form = &mut self.form;
-        // Keep Didakt's full destination paste, without allowing a typed filename to redirect the save.
-        if form.focus == Focus::Filename
-            && (Path::new(text).is_absolute() || text.starts_with("~/"))
-            && let Some(slash) = text.rfind('/')
-        {
-            let (directory, name) = text.split_at(slash + 1);
-            form.folder = field(directory);
-            form.filename = field(name);
-            return true;
-        }
+        let absolute = Path::new(text).is_absolute() || text.starts_with("~/");
+        if absolute && matches!(form.focus, Focus::Folder | Focus::Filename) {
+            if (form.focus == Focus::Filename || pasted_export_path(text))
+                && let Some(slash) = text.rfind('/')
+            {
+                let (directory, name) = text.split_at(slash + 1);
+                form.folder = field(directory);
+                form.filename = field(name);
+                form.focus(Focus::Filename);
+                self.targets.get_mut().menu = Rect::default();
+                return true;
+            }
 
-        if form.focus == Focus::Folder && (Path::new(text).is_absolute() || text.starts_with("~/"))
-        {
             form.folder.select_all();
         }
+
         let Some(input) = form.active() else {
             return false;
         };

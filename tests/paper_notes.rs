@@ -4386,6 +4386,25 @@ fn paper_tabs_save_counted_vim_inserts_completed_on_resume() {
     assert_eq!(fs::read_to_string(path).unwrap(), "xxx");
 }
 
+fn export_to_suggested_name(workspace: &mut Workspace, parent: &Path, expected: &str) {
+    let folder = parent.join("Reports");
+    fs::create_dir(&folder).unwrap();
+    assert!(workspace.handle_paste(format!("{}/Rep", parent.display())));
+    press(workspace, KeyCode::Tab);
+    press(workspace, KeyCode::Enter);
+    assert!(screen(workspace).contains("Markdown saved"));
+
+    let files = fs::read_dir(folder)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    let path = files[0].path();
+    assert_eq!(path.extension().unwrap(), "md");
+    assert_eq!(fs::read_to_string(path).unwrap(), expected);
+    press(workspace, KeyCode::Esc);
+}
+
 fn enter_export_path(workspace: &mut Workspace, path: &Path) {
     press_control(workspace, 'a');
     assert!(workspace.handle_paste(path.display().to_string()));
@@ -4415,6 +4434,8 @@ fn export_paper_note_keeps_live_markdown_and_caret_through_replace_and_retry() {
         }
     }
 
+    export_to_suggested_name(&mut workspace, profile.0.path(), text);
+    prefix(&mut workspace, 'e');
     enter_export_path(&mut workspace, &profile.notes_path(1));
     assert!(screen(&workspace).contains("Choose a different file"));
     assert!(!profile.notes_path(1).exists());
@@ -4463,6 +4484,8 @@ fn export_notebook_reads_preview_then_unsaved_edits_without_flushing_on_failure(
     wait_for_text(&mut workspace, "Evidence");
     prefix(&mut workspace, 'e');
     assert!(screen(&workspace).contains("agent-audit.md"));
+    export_to_suggested_name(&mut workspace, profile.0.path(), original);
+    prefix(&mut workspace, 'e');
     let file = profile.0.path().join("review.md");
     enter_export_path(&mut workspace, &file);
     assert_eq!(fs::read_to_string(&file).unwrap(), original);
@@ -4502,6 +4525,8 @@ fn export_all_notes_uses_selected_entry_then_its_live_editor() {
     open_all_notes(&mut workspace);
     wait_for_text(&mut workspace, "Second edition");
 
+    prefix(&mut workspace, 'e');
+    export_to_suggested_name(&mut workspace, profile.0.path(), "Second edition");
     prefix(&mut workspace, 'e');
     let preview = profile.0.path().join("preview.md");
     enter_export_path(&mut workspace, &preview);

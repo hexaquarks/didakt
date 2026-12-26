@@ -7,7 +7,7 @@ use super::*;
 fn form() -> ExportDialog {
     let mut dialog = ExportDialog::new(vec![paper("Study", NonZeroU32::MIN)], 0, "Test");
     press(&mut dialog, KeyCode::Enter);
-    assert_eq!(dialog.form.focus, Focus::Filename);
+    assert_eq!(dialog.form.focus, Focus::Folder);
     dialog
 }
 
@@ -41,7 +41,6 @@ fn unique_completion_hands_off_but_explicit_choices_keep_browsing() {
     fs::write(root.path().join("Reply"), "file").unwrap();
 
     let mut dialog = form();
-    press(&mut dialog, KeyCode::BackTab);
     replace_text(&mut dialog, &format!("{}/Rep", root.path().display()));
     press(&mut dialog, KeyCode::Tab);
     assert_eq!(
@@ -126,6 +125,7 @@ fn compact_save_click_cannot_double_as_replace() {
 #[test]
 fn buttons_and_invalid_filename_do_not_redirect_a_save() {
     let mut dialog = form();
+    focus_filename(&mut dialog);
     replace_text(&mut dialog, "../other.bib");
     press(&mut dialog, KeyCode::Tab);
     assert_eq!(dialog.form.focus, Focus::Cancel);
@@ -140,6 +140,7 @@ fn buttons_and_invalid_filename_do_not_redirect_a_save() {
 #[test]
 fn refocusing_either_field_clears_the_old_selection() {
     let mut dialog = form();
+    focus_filename(&mut dialog);
     let select = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
     dialog.key(select);
     press(&mut dialog, KeyCode::Tab);
@@ -162,6 +163,7 @@ fn refocusing_either_field_clears_the_old_selection() {
 #[test]
 fn compact_replacement_resets_horizontal_scroll_and_shows_the_active_bindings() {
     let mut dialog = form();
+    focus_filename(&mut dialog);
     let long = "long-folder".repeat(8);
     replace_text(&mut dialog, &long);
     render(&dialog, 42, 12);
@@ -228,7 +230,7 @@ fn hidden_form_does_not_accept_save_until_resize() {
 }
 
 #[test]
-fn home_opens_from_filename_and_paths_can_be_edited_without_traversing_the_menu() {
+fn home_opens_in_folder_and_paths_can_be_edited_without_traversing_the_menu() {
     let mut dialog = form();
     let Some(home) = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -240,8 +242,7 @@ fn home_opens_from_filename_and_paths_can_be_edited_without_traversing_the_menu(
     assert_eq!(value(&dialog.form.folder), "~/");
     assert_eq!(dialog.form.destination().unwrap(), home.join("test.bib"));
 
-    press(&mut dialog, KeyCode::Up);
-    assert_eq!(dialog.form.focus, Focus::Folder);
+    assert_eq!(dialog.form.folder.cursor(), (0, 2));
     assert!(dialog.paste("My Papers/α β"));
     dialog.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
     assert_eq!(value(&dialog.form.folder), "~/My Papers/");
@@ -268,7 +269,6 @@ fn arrows_traverse_and_retrace_a_directory_without_changing_the_filename() {
         let mut dialog = form();
         render(&dialog, size.0, size.1);
         let initial = dialog.targets.get().folder;
-        press(&mut dialog, KeyCode::Up);
         assert!(dialog.paste(folder.to_str().unwrap()));
         press(&mut dialog, KeyCode::Right);
         let screen = render(&dialog, size.0, size.1);
@@ -309,7 +309,6 @@ fn parent_follows_the_resolved_folder_for_trailing_dots() {
 
     for suffix in ["A/./", "A/B/../"] {
         let mut dialog = form();
-        press(&mut dialog, KeyCode::Up);
         assert!(dialog.paste(root.path().join(suffix).to_str().unwrap()));
         press(&mut dialog, KeyCode::Left);
         let parent = root.path().canonicalize().unwrap();
@@ -332,7 +331,6 @@ fn tab_and_control_keys_browse_visible_folders_before_enter() {
 
     for (width, height) in [(110, 28), (42, 12)] {
         let mut dialog = form();
-        press(&mut dialog, KeyCode::Up);
         assert!(dialog.paste(&format!("{}/", root.path().display())));
         let screen = render(&dialog, width, height);
         assert!(
@@ -374,7 +372,6 @@ fn control_navigation_wraps_and_reopens_a_dismissed_list() {
         (vec![next, previous], "Gamma"),
     ] {
         let mut dialog = form();
-        press(&mut dialog, KeyCode::Up);
         assert!(dialog.paste(&format!("{}/", root.path().display())));
         press(&mut dialog, KeyCode::Esc);
         for key in keys {
@@ -394,7 +391,6 @@ fn revisiting_a_completed_folder_restores_tab_completion() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir_all(root.path().join("Drafts/Current")).unwrap();
     let mut dialog = form();
-    press(&mut dialog, KeyCode::Up);
     assert!(dialog.paste(&format!("{}/Dr", root.path().display())));
 
     press(&mut dialog, KeyCode::Tab);
@@ -409,4 +405,16 @@ fn revisiting_a_completed_folder_restores_tab_completion() {
     press(&mut dialog, KeyCode::Tab);
     assert!(dialog.form.choosing());
     assert!(value(&dialog.form.folder).ends_with("/Drafts/"));
+}
+
+#[test]
+fn pasted_directory_with_a_file_extension_keeps_the_suggested_name() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("archive.bib");
+    fs::create_dir(&folder).unwrap();
+
+    let mut dialog = form();
+    assert!(dialog.paste(folder.to_str().unwrap()));
+    assert_eq!(dialog.form.focus, Focus::Folder);
+    assert_eq!(dialog.form.destination().unwrap(), folder.join("test.bib"));
 }
