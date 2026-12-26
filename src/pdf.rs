@@ -219,6 +219,16 @@ impl PdfDocument {
         let pages = self
             .evidence
             .get_or_init(|| self.load_evidence(extract_text).unwrap_or_default());
+        self.current_pages(pages)
+    }
+
+    /// Check completed evidence without waiting for or starting extraction.
+    pub fn ready_pages(&self) -> Option<&[String]> {
+        let pages = self.evidence.get()?;
+        Some(self.current_pages(pages))
+    }
+
+    fn current_pages<'a>(&self, pages: &'a [String]) -> &'a [String] {
         if self.revision.check_path(&self.path).is_err() {
             return &[];
         }

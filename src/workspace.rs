@@ -50,7 +50,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use directories::ProjectDirs;
 use ratatui::{Frame, layout::Rect};
 
-use crate::assistant::{Assistant, AssistantTransport, Findings, PaperEvidence, ReplyUpdate};
+use crate::assistant::{Assistant, AssistantTransport, ChatPaper, Findings, ReplyUpdate};
 use crate::discovery::{Completion, Request};
 use crate::library::ReadingPosition;
 use crate::page_graphics::PageGraphics;
@@ -689,13 +689,15 @@ impl Workspace {
     }
 
     fn poll_assistant(&mut self) -> bool {
-        let paper = self
-            .reader
-            .as_ref()
-            .and_then(ready_document)
-            .map(|(paper, _, _)| &paper.id);
+        let active = self.reader.as_ref().and_then(ready_document);
+        self.assistant
+            .activate_tab(active.map(|(paper, _, _)| &paper.id));
 
-        self.assistant.activate_tab(paper);
+        let notice_changed = self.assistant.waiting_for_text()
+            && active
+                .and_then(|(_, document, _)| document.ready_pages())
+                .is_some_and(|pages| self.assistant.finish_text_loading(pages));
+
         let mut finalized_papers = Vec::new();
         let changed = self.assistant.poll_with_reply_updates(|update| {
             if let ReplyUpdate::Finalized { paper_id, .. } = update {
@@ -707,7 +709,7 @@ impl Workspace {
             self.checkpoint_chat(&id);
         }
 
-        changed
+        changed || notice_changed
     }
 
     fn load_reader_chat(&mut self, refresh: bool) {
@@ -895,29 +897,21 @@ impl Workspace {
     }
 
     fn handle_assistant_key(&mut self, key: KeyEvent) -> bool {
-        let submit = key.code == KeyCode::Enter && key.modifiers.is_empty();
-        let (assistant, evidence) = self.assistant_with_evidence(submit);
-        assistant.handle_key(key, evidence)
+        let (assistant, paper) = self.assistant_with_paper();
+        assistant.handle_chat_key(key, paper)
     }
 
-    fn assistant_with_evidence(
-        &mut self,
-        requests_evidence: bool,
-    ) -> (&mut Assistant, Option<PaperEvidence<'_>>) {
-        let document = self.reader.as_ref().and_then(ready_document);
+    fn assistant_with_paper(&mut self) -> (&mut Assistant, Option<ChatPaper<'_>>) {
+        let active = self.reader.as_ref().and_then(ready_document);
         let displayed = self.graphics.get_mut().displayed_position();
-        let evidence = document.map(|(paper, document, position)| PaperEvidence {
+        let context = active.map(|(paper, document, position)| ChatPaper::Reader {
             id: &paper.id,
             title: &paper.title,
             current_page: displayed.unwrap_or(position).page,
-            pages: if requests_evidence {
-                document.pages()
-            } else {
-                &[]
-            },
+            document,
         });
 
-        (&mut self.assistant, evidence)
+        (&mut self.assistant, context)
     }
 
     fn handle_discovery_key(&mut self, key: KeyEvent) {

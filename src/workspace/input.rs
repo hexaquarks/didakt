@@ -621,8 +621,8 @@ impl Workspace {
             'e' => {
                 self.assistant.clear_chat_selection();
                 self.assistant.clear_citation_focus();
-                let (assistant, evidence) = self.assistant_with_evidence(true);
-                if let Some(paper) = evidence {
+                let (assistant, context) = self.assistant_with_paper();
+                if let Some(paper) = context {
                     assistant.explain(paper);
                 }
             }

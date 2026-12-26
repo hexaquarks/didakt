@@ -134,6 +134,7 @@ fn losing_a_link_cannot_mask_a_same_size_rewrite_with_restored_mtime() {
         .set_modified(modified)
         .unwrap();
 
+    assert_eq!(warm.ready_pages(), Some([].as_slice()));
     assert!(warm.pages().is_empty());
     assert!(cold.pages().is_empty());
     assert_eq!(open(&pdf).pages()[2], original[0]);

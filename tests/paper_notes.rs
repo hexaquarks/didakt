@@ -1957,6 +1957,11 @@ fn toggling_notes_preserves_the_chat_draft_and_a_reply_that_finishes_while_hidde
     toggle_notes(&mut workspace);
     assert!(screen(&workspace).contains("Existing question"));
 
+    wait_for(&mut workspace, |workspace| {
+        workspace
+            .active_document()
+            .is_some_and(|(_, document, _)| document.ready_pages().is_some())
+    });
     press(&mut workspace, KeyCode::Enter);
     let (question, reply) = replies.recv_timeout(TIMEOUT).unwrap();
     assert_eq!(question, "Existing question");
