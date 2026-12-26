@@ -740,6 +740,7 @@ impl Workspace {
     pub fn repeatable_toolbar_press(&self, mouse: MouseEvent, screen: Rect) -> bool {
         if mouse.kind != MouseEventKind::Down(MouseButton::Left)
             || !mouse.modifiers.is_empty()
+            || self.tabs.former_menu_click(mouse, screen)
             || !self.over_reader(mouse, screen)
         {
             return false;
@@ -758,6 +759,11 @@ impl Workspace {
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if self.tabs.consume_former_menu_click(mouse, screen) {
+            self.prefix.cancel();
+            return true;
+        }
+
         if self.cite.is_some() {
             self.handle_cite(Event::Mouse(mouse));
             return true;
