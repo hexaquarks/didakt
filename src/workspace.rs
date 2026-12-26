@@ -483,8 +483,17 @@ impl Workspace {
         false
     }
 
-    /// Let released highlights and pending library writes finish before closing.
+    /// A terminal shutdown can arrive just after a failed Append releases its write job.
     pub fn flush_notes_before_quitting(&mut self) -> bool {
+        if self.notebook.capture.is_some() {
+            return self.request_quit().is_break();
+        }
+
+        self.flush_notes_for_exit()
+    }
+
+    /// Let released highlights and pending library writes finish before closing.
+    fn flush_notes_for_exit(&mut self) -> bool {
         if !self.flush_note_edits() {
             return false;
         }
