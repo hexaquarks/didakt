@@ -8,6 +8,9 @@ use std::{
     time::SystemTime,
 };
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, Pixel};
 use tempfile::NamedTempFile;
 
@@ -31,7 +34,11 @@ pub(crate) struct ThumbnailRenderer(GraphicsBackend);
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(crate) struct PdfRevision {
     modified: SystemTime,
-    pub(crate) bytes: u64,
+    bytes: u64,
+    #[cfg(unix)]
+    file_identity: (u64, u64),
+    #[cfg(unix)]
+    changed_at: (i64, i64),
 }
 
 impl PdfRevision {
@@ -41,7 +48,24 @@ impl PdfRevision {
         Ok(Self {
             modified: metadata.modified()?,
             bytes: metadata.len(),
+            // Replacements can preserve length and mtime. Change time also guards inode reuse.
+            #[cfg(unix)]
+            file_identity: (metadata.dev(), metadata.ino()),
+            #[cfg(unix)]
+            changed_at: (metadata.ctime(), metadata.ctime_nsec()),
         })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn cache_key(self) -> String {
+        let (device, inode) = self.file_identity;
+        let (seconds, nanos) = self.changed_at;
+        format!("{}-{device}-{inode}-{seconds}-{nanos}", self.bytes)
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn cache_key(self) -> String {
+        self.bytes.to_string()
     }
 
     fn check(self, pdf: &Path) -> io::Result<()> {
@@ -446,6 +470,22 @@ mod tests {
         let narrow = renderer.missing_pdf_icon(3, 11).unwrap();
         assert_eq!(narrow.size, Size::new(7, 3));
         assert!(renderer.missing_pdf_icon(3, 6).is_none());
+    }
+
+    #[test]
+    fn unchanged_revision_reuses_the_persisted_cover_without_rasterizing() {
+        let directory = tempfile::tempdir().unwrap();
+        let pdf = directory.path().join("paper.pdf");
+        let cover = directory.path().join("cover.png");
+        fs::write(&pdf, b"cannot be rasterized").unwrap();
+        let revision = PdfRevision::read(&pdf).unwrap();
+
+        let image = DynamicImage::new_rgb8(12, 16);
+        write_cached_image(&cover, &image, &pdf, revision).unwrap();
+
+        let cancelled = AtomicBool::new(false);
+        let cached = cached_raster(&pdf, &cover, revision, &cancelled).unwrap();
+        assert_eq!(cached, image);
     }
 
     #[test]

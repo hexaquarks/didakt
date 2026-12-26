@@ -318,7 +318,15 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         draw_browse_note_recovery(frame, &layout);
     } else {
         workspace.draw_tabs(frame, layout.tabs);
+
+        let had_link_focus = workspace.graphics.borrow().has_link_focus();
         draw_paper(frame, &layout, workspace);
+
+        // Painting a resized page can clip the focused link. Refresh labels and hit regions together.
+        if had_link_focus && !workspace.graphics.borrow().has_link_focus() {
+            footer::place(workspace, &mut layout);
+        }
+
         draw_right_pane(frame, &layout, workspace);
     }
 
@@ -371,6 +379,7 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
     } else if let Some(menu) = &workspace.actions {
         menu.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.paper_information {
+        hover.paint(frame, dialog.copy.get());
         hover.paint(frame, dialog.close.get());
     } else if let Some(dialog) = &workspace.provider_picker {
         dialog.hover_actions(frame, &hover);

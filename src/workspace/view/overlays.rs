@@ -68,7 +68,9 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
                 workspace.assistant.draw_provider_dialog(frame, chat);
             }
             Overlay::Cite(dialog) => dialog.draw(frame),
-            Overlay::PaperInformation(dialog) => dialog.draw(frame),
+            Overlay::PaperInformation(dialog) => {
+                dialog.draw(frame, workspace.graphics.borrow().doi_feedback());
+            }
             Overlay::Providers(dialog) => dialog.draw(frame),
             Overlay::Inbox => workspace.draw_inbox_overlay(frame),
             Overlay::NotebookCapture(capture) => capture.draw(frame),

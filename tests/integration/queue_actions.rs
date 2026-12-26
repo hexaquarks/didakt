@@ -292,8 +292,13 @@ fn queued_editions(profile: &std::path::Path) -> (Workspace, Paper, Paper) {
 }
 
 fn open_browse_result(workspace: &mut Workspace, paper: &Paper) {
+    select_browse_result(workspace, paper);
+    key(workspace, KeyCode::Enter);
+}
+
+fn select_browse_result(workspace: &mut Workspace, paper: &Paper) {
     prefix(workspace, 'n');
-    wait(workspace, "Agriculture & Biology");
+    wait(workspace, "Subjects");
     key(workspace, KeyCode::Char('/'));
     key(workspace, KeyCode::Char('x'));
     key(workspace, KeyCode::Enter);
@@ -303,7 +308,6 @@ fn open_browse_result(workspace: &mut Workspace, paper: &Paper) {
         result: Ok(FeedResults::Papers(vec![paper.clone()])),
     });
     wait(workspace, &paper.title);
-    key(workspace, KeyCode::Enter);
 }
 
 #[test]
@@ -499,6 +503,44 @@ fn browse_reuses_an_unrelated_tab_and_returns_to_the_interrupted_reader() {
     key(&mut workspace, KeyCode::Esc);
     let queue = wait(&mut workspace, "Continue reading");
     assert!(queue.find(&first.title).unwrap() < queue.find(&second.title).unwrap());
+}
+
+#[test]
+fn browse_reselection_checks_the_restored_pdf_and_preserves_the_chat_draft() {
+    for interrupted in [false, true] {
+        for replaced in [false, true] {
+            let profile = tempfile::tempdir().unwrap();
+            let (mut workspace, first, second) = queued_editions(profile.path());
+            workspace.open(first.clone());
+            pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+            key(&mut workspace, KeyCode::Right);
+            pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "2/9");
+            prefix(&mut workspace, 'l');
+            assert!(workspace.handle_paste("pending draft".into()));
+            wait(&mut workspace, "pending draft");
+
+            if interrupted {
+                open_browse_result(&mut workspace, &second);
+                pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+                assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+            }
+
+            select_browse_result(&mut workspace, &first);
+            if replaced {
+                let staged = profile.path().join("replacement.pdf");
+                let cache = profile.path().join("pdf");
+                fs::write(&staged, include_bytes!("../fixtures/physical-pages.pdf")).unwrap();
+                fs::rename(staged, cache.join(format!("{}.pdf", first.id))).unwrap();
+            }
+
+            key(&mut workspace, KeyCode::Enter);
+            let page = if replaced { "/3" } else { "2/9" };
+            pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, page);
+            assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+            prefix(&mut workspace, 'l');
+            wait(&mut workspace, "pending draft");
+        }
+    }
 }
 
 #[test]

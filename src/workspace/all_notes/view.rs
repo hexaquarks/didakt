@@ -500,6 +500,7 @@ impl AllNotes {
         // Inset the interactive row without moving the text or right-aligned date.
         let left = paper_list_heading(body).x;
         let row_height = height.min(MIN_LIST_ROWS);
+        let query = self.query.to_lowercase();
         for (offset, index) in window.clone().enumerate() {
             let y = body.y + offset as u16 * height;
             let bounds = Rect::new(left, y, body.right() - left, row_height);
@@ -510,7 +511,7 @@ impl AllNotes {
 
             let entry = &self.catalog.notes[self.results[index]];
             let content = Rect::new(body.x, y, body.width, row_height);
-            entry.draw(frame, content, selection);
+            entry.draw(frame, content, selection, &query);
 
             if !workspace.overlay_open() {
                 workspace.hover.borrow().paint_row(frame, bounds);
@@ -546,7 +547,7 @@ impl PreviewLayout {
 }
 
 impl Entry {
-    fn draw(&self, frame: &mut Frame, area: Rect, selection: row::Selection) {
+    fn draw(&self, frame: &mut Frame, area: Rect, selection: row::Selection, query: &str) {
         let inset = row::CONTENT_INSET.min(area.width.saturating_sub(1));
         let width = usize::from((area.width - inset).saturating_sub(theme::PANEL_PADDING));
         let mut lines = area.rows().map(|line| Rect {
@@ -567,21 +568,7 @@ impl Entry {
         }
 
         if let Some(excerpt) = lines.next() {
-            let text = self
-                .text
-                .lines()
-                .map(|line| line.trim().trim_start_matches(['#', '>', ' ']))
-                .find(|line| !line.is_empty())
-                .unwrap_or_default();
-            let paper = match &self.source {
-                Source::Paper(paper) => Some(paper.as_ref()),
-                Source::Notebook(_) => None,
-            };
-            let text = crate::workspace::notes::display_excerpt(text, paper, width);
-            frame.render_widget(
-                Line::styled(truncate(&text, width), theme::muted()),
-                excerpt,
-            );
+            frame.render_widget(self.excerpt(query, width), excerpt);
         }
     }
 

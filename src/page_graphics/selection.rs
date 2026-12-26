@@ -15,6 +15,7 @@ use crate::{
         Region,
         selection::{self, Extraction, Page, Span},
     },
+    pdf::{Destination, PdfDocument},
 };
 
 const ACTIONS_WITHOUT_CHAT: &str = "Highlight\nCopy\nAdd to notes";
@@ -38,6 +39,21 @@ const EDGE_INTERVAL: Duration = Duration::from_millis(90);
 struct Point {
     page: usize,
     cell: Region,
+}
+
+impl Point {
+    fn link(self, document: &PdfDocument) -> Option<Destination> {
+        let mut links = document
+            .links(self.page)
+            .iter()
+            .filter(|link| link.source.intersects(self.cell));
+        let first = links.next()?;
+
+        // A terminal cell can cover two adjacent citation numbers.
+        links
+            .all(|link| link.target == first.target)
+            .then_some(first.target)
+    }
 }
 
 impl From<PageHit> for Point {
@@ -66,6 +82,7 @@ struct Cursor {
 }
 
 struct Drag {
+    link: Option<Destination>,
     start: Point,
     pointer: Position,
     moved: bool,
@@ -88,6 +105,7 @@ pub(super) struct Selection {
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     chat_copied_until: Option<Instant>,
+    doi_feedback: Option<(&'static str, Instant)>,
     citation_result: Option<bool>,
     copy: Option<CopyJob>,
     queued_copies: VecDeque<ClipboardWrite>,
@@ -100,6 +118,7 @@ pub(super) struct Selection {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CopySource {
+    Doi,
     Citation,
     Chat,
     Pdf,
@@ -334,6 +353,11 @@ impl Selection {
             }
         }
 
+        if self.doi_feedback.is_some_and(|(_, until)| now >= until) {
+            self.doi_feedback = None;
+            changed = true;
+        }
+
         if let Some(job) = self.copy.take_if(|job| job.worker.is_finished()) {
             let copied = job.worker.join().unwrap_or(false);
             self.record_copy_result(job.source, copied);
@@ -417,7 +441,7 @@ impl Selection {
         }
 
         // Repeated PDF shortcuts replace the pending reader write. Keep
-        // every chat selection and citation in order, even with a slow helper.
+        // chat, citation and DOI writes in order, even with a slow helper.
         self.queued_copies
             .retain(|write| write.source != CopySource::Pdf);
         self.message = Some(COPYING);
@@ -437,6 +461,10 @@ impl Selection {
 
         let confirmation = copied.then(|| Instant::now() + COPY_FEEDBACK_DURATION);
         match source {
+            CopySource::Doi => {
+                let message = if copied { "Copied" } else { "Copy failed" };
+                self.doi_feedback = Some((message, Instant::now() + COPY_FEEDBACK_DURATION));
+            }
             CopySource::Citation => self.citation_result = Some(copied),
             CopySource::Chat => self.chat_copied_until = confirmation,
             CopySource::Pdf if self.message == Some(COPYING) => {
@@ -652,7 +680,7 @@ impl PageGraphics {
         }
     }
 
-    pub(crate) fn begin_drag(&mut self, point: Position) {
+    pub(crate) fn begin_drag(&mut self, point: Position, document: Option<&PdfDocument>) {
         self.preserve_pending_highlight();
 
         let Some(hit) = self
@@ -684,12 +712,30 @@ impl PageGraphics {
             self.selection.last_click = Some((start, Instant::now()));
         }
 
+        let link = if double {
+            None
+        } else {
+            document.and_then(|document| start.link(document))
+        };
+
         self.selection.drag = Some(Drag {
+            link,
             start,
             pointer: point,
             moved: false,
             next_scroll: Instant::now() + EDGE_INTERVAL,
         });
+    }
+
+    pub(crate) fn clicked_link(&self, point: Position) -> Option<Destination> {
+        let drag = self.selection.drag.as_ref()?;
+        if drag.moved || drag.pointer != point {
+            return None;
+        }
+
+        let target = drag.link?;
+        let hit = self.displayed.as_ref()?.hit(self.painted_area, point)?;
+        (Point::from(hit) == drag.start).then_some(target)
     }
 
     pub(crate) fn end_drag(&mut self) {
@@ -825,6 +871,15 @@ impl PageGraphics {
             queued_copies: std::mem::take(&mut self.selection.queued_copies),
             ..Selection::default()
         };
+    }
+
+    pub(crate) fn copy_doi_link(&mut self, link: String) {
+        self.selection.doi_feedback = None;
+        self.selection.queue_copy(CopySource::Doi, link);
+    }
+
+    pub(crate) fn doi_feedback(&self) -> Option<&'static str> {
+        self.selection.doi_feedback.map(|(message, _)| message)
     }
 
     pub(crate) fn copy_citation(&mut self, text: String) {
@@ -1117,6 +1172,24 @@ impl Selection {
 mod tests {
     use super::*;
 
+    impl PageGraphics {
+        // Keep writes queued for inspection. Do not poll or shut down while held.
+        pub(crate) fn hold_clipboard_writes(&mut self) {
+            self.selection.copy = Some(CopyJob {
+                source: CopySource::Pdf,
+                worker: std::thread::spawn(|| true),
+            });
+        }
+
+        pub(crate) fn take_clipboard_writes(&mut self) -> Vec<String> {
+            self.selection
+                .queued_copies
+                .drain(..)
+                .map(|write| write.text)
+                .collect()
+        }
+    }
+
     fn page(value: &str) -> Page {
         let xml = format!(
             r#"<page width="100" height="100">
@@ -1282,6 +1355,7 @@ mod tests {
         assert_eq!(reader.selection.queued_copies.len(), 1);
 
         reader.copy_chat_text("first".into());
+        reader.copy_doi_link("https://doi.org/10.1234/Study".into());
         reader.copy_citation("citation".into());
         reader.copy_chat_text("second".into());
         reader.selection.pages.insert(2, page("β"));
@@ -1294,7 +1368,16 @@ mod tests {
             .iter()
             .map(|write| write.text.as_str())
             .collect();
-        assert_eq!(pending, ["first", "citation", "second", "α\nβ"]);
+        assert_eq!(
+            pending,
+            [
+                "first",
+                "https://doi.org/10.1234/Study",
+                "citation",
+                "second",
+                "α\nβ"
+            ]
+        );
 
         release.send(()).unwrap();
         assert!(reader.selection.copy.take().unwrap().worker.join().unwrap());
@@ -1367,9 +1450,9 @@ mod tests {
             graphics.selection.pages.insert(1, text);
 
             if mouse {
-                graphics.begin_drag(Position::new(0, 0));
+                graphics.begin_drag(Position::new(0, 0), None);
                 graphics.end_drag();
-                graphics.begin_drag(Position::new(0, 0));
+                graphics.begin_drag(Position::new(0, 0), None);
             } else {
                 graphics.extend_selection(KeyCode::Right, position);
             }
@@ -1433,7 +1516,7 @@ mod tests {
         graphics.extend_selection(KeyCode::Right, position);
         graphics.extend_selection(KeyCode::Right, position);
         graphics.change_highlight(Some(graphics.ink));
-        graphics.begin_drag(Position::new(2, 1));
+        graphics.begin_drag(Position::new(2, 1), None);
 
         const TIMEOUT: Duration = Duration::from_secs(10);
         let deadline = Instant::now() + TIMEOUT;
@@ -1464,7 +1547,7 @@ mod tests {
         graphics.change_highlight(None);
         assert!(graphics.highlight_pending());
 
-        graphics.begin_drag(Position::new(2, 1));
+        graphics.begin_drag(Position::new(2, 1), None);
         while graphics.highlight_pending() {
             assert!(Instant::now() < deadline);
             graphics.poll();
@@ -1494,7 +1577,7 @@ mod tests {
         graphics.change_highlight(Some(Ink::Green));
 
         let point = Position::new(2, 1);
-        graphics.begin_drag(point);
+        graphics.begin_drag(point, None);
         assert!(graphics.release_drag(point, false));
 
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -1541,7 +1624,7 @@ mod tests {
         let lock = hold_lock.then(|| library.try_lock_writes().unwrap());
 
         // Drag across the title and caption without polling either extraction.
-        graphics.begin_drag(Position::new(2, 0));
+        graphics.begin_drag(Position::new(2, 0), None);
         assert!(graphics.release_drag(Position::new(9, 0), false));
 
         // Simulate tmux auto-copy while the title is still being extracted.
@@ -1550,7 +1633,7 @@ mod tests {
         assert!(graphics.selection.request.is_some());
 
         graphics.ink = Ink::Green;
-        graphics.begin_drag(Position::new(2, 1));
+        graphics.begin_drag(Position::new(2, 1), None);
         assert!(graphics.drag_to(Position::new(9, 1)));
         graphics.end_drag();
         graphics.change_highlight(Some(graphics.ink));
@@ -1677,6 +1760,58 @@ mod tests {
     }
 
     #[test]
+    fn reopened_highlights_keep_their_colors_and_removal_is_scoped_to_one_edition() {
+        use crate::{page_graphics::Ink, paper::PaperId};
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let first = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let second = PaperId::new(first.work_id(), NonZeroU32::new(2).unwrap());
+        let open = |id: &PaperId| {
+            let mut reader = keyboard_reader(2, ReadingPosition::default());
+            reader.open_highlights(Some(directory.path()), id);
+            reader
+        };
+
+        let edit = |reader: &mut PageGraphics, number, ink| {
+            let position = ReadingPosition {
+                page: number,
+                ..ReadingPosition::default()
+            };
+            reader.selection.pages.insert(number, page("A"));
+            reader.extend_selection(KeyCode::Right, position);
+            assert_eq!(reader.selected_passage().as_deref(), Some("A"));
+            reader.change_highlight(ink);
+        };
+
+        let mut reader = open(&first);
+        edit(&mut reader, 1, Some(Ink::Green));
+        edit(&mut reader, 2, Some(Ink::Pink));
+        drop(reader);
+
+        // The same passage in another edition has its own color.
+        let mut neighbor = open(&second);
+        assert_eq!(neighbor.highlight_count(), 0);
+        edit(&mut neighbor, 1, Some(Ink::Purple));
+        drop(neighbor);
+
+        let line = page("A").region(0);
+        let mut reopened = open(&first);
+        assert_eq!(reopened.annotations.lines(1), [(line, Ink::Green)]);
+        assert_eq!(reopened.annotations.lines(2), [(line, Ink::Pink)]);
+        edit(&mut reopened, 1, None);
+        drop(reopened);
+
+        let remaining = open(&first);
+        assert!(remaining.annotations.lines(1).is_empty());
+        assert_eq!(remaining.annotations.lines(2), [(line, Ink::Pink)]);
+
+        let neighbor = open(&second);
+        assert_eq!(neighbor.annotations.lines(1), [(line, Ink::Purple)]);
+        assert!(neighbor.annotations.lines(2).is_empty());
+    }
+
+    #[test]
     fn saved_highlight_picker_removes_only_the_newest_visible_overlap() {
         use super::super::Ink;
         use crate::paper::PaperId;
@@ -1768,15 +1903,12 @@ mod tests {
         graphics.selection.pages.insert(1, text);
 
         let point = Position::new(4, 2);
-        graphics.begin_drag(Position::new(1, 2));
+        graphics.begin_drag(Position::new(1, 2), None);
         assert!(graphics.drag_to(point));
         assert!(!graphics.open_picker(point, true));
 
         // Keep manual copy queued so the test never writes the system clipboard.
-        graphics.selection.copy = Some(CopyJob {
-            source: CopySource::Pdf,
-            worker: std::thread::spawn(|| true),
-        });
+        graphics.hold_clipboard_writes();
 
         assert!(graphics.release_drag(point, false));
         assert!(graphics.selection.queued_copies.is_empty());
@@ -1896,7 +2028,7 @@ mod tests {
         let position = ReadingPosition::default();
         let mut graphics = keyboard_reader(2, position);
         graphics.selection.pages.insert(1, page("A"));
-        graphics.begin_drag(Position::new(1, 1));
+        graphics.begin_drag(Position::new(1, 1), None);
 
         let middle = Position::new(2, 2);
         assert!(graphics.drag_to(middle));

@@ -1,3 +1,5 @@
+mod zotero;
+
 use super::*;
 use crate::paper::Publication;
 use time::OffsetDateTime;
@@ -51,6 +53,107 @@ fn article_matches_plain_text_examples_without_a_pdf() {
     assert!(bib.contains("doi = {10.1234/snow}"));
 }
 
+fn six_author_article_without_issue() -> Paper {
+    let mut paper = article();
+    paper.authors = vec![
+        "Lin Chen".into(),
+        "Maya Rao".into(),
+        "Ari Bell".into(),
+        "Eva Park".into(),
+        "Luis Diaz".into(),
+        "Noor Ali".into(),
+    ];
+    paper.publication.as_mut().unwrap().issue = None;
+    paper
+}
+
+#[test]
+fn ieee_lists_six_authors_then_only_the_first_on_a_single_page_article() {
+    let mut paper = six_author_article_without_issue();
+    paper.publication.as_mut().unwrap().last_page = None;
+
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Ieee),
+        concat!(
+            "[1] L. Chen, M. Rao, A. Bell, E. Park, L. Diaz, and N. Ali, ",
+            "“Snowmelt timing in high basins,” Alpine Studies, vol. 12, p. 41, 2022, doi: 10.1234/snow."
+        )
+    );
+
+    paper.authors.push("Tom Reed".into());
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Ieee),
+        concat!(
+            "[1] L. Chen et al., “Snowmelt timing in high basins,” ",
+            "Alpine Studies, vol. 12, p. 41, 2022, doi: 10.1234/snow."
+        )
+    );
+}
+
+#[test]
+fn chicago_lists_six_authors_then_only_the_first_three_without_an_issue() {
+    let mut paper = six_author_article_without_issue();
+
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Chicago),
+        concat!(
+            "Chen, Lin, Maya Rao, Ari Bell, Eva Park, Luis Diaz, and Noor Ali. 2022. ",
+            "“Snowmelt Timing in High Basins.” Alpine Studies 12: 41–55. https://doi.org/10.1234/snow"
+        )
+    );
+
+    paper.authors.push("Tom Reed".into());
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Chicago),
+        concat!(
+            "Chen, Lin, Maya Rao, Ari Bell, et al. 2022. ",
+            "“Snowmelt Timing in High Basins.” Alpine Studies 12: 41–55. https://doi.org/10.1234/snow"
+        )
+    );
+}
+
+#[test]
+fn apa_lists_twenty_authors_then_keeps_the_first_nineteen_and_last() {
+    let mut paper = six_author_article_without_issue();
+    paper.authors.extend([
+        "Tom Reed".to_owned(),
+        "Zoe Tran".to_owned(),
+        "Sam Hill".to_owned(),
+        "Iris Ray".to_owned(),
+        "Omar Khan".to_owned(),
+        "Sara Yang".to_owned(),
+        "Lea King".to_owned(),
+        "Ian Fox".to_owned(),
+        "Yuki Ito".to_owned(),
+        "Ana Silva".to_owned(),
+        "Ben Wu".to_owned(),
+        "Ada Moss".to_owned(),
+        "Nina Das".to_owned(),
+        "Theo Lane".to_owned(),
+    ]);
+
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Apa7),
+        concat!(
+            "Chen, L., Rao, M., Bell, A., Park, E., Diaz, L., Ali, N., Reed, T., Tran, Z., Hill, S., ",
+            "Ray, I., Khan, O., Yang, S., King, L., Fox, I., Ito, Y., Silva, A., Wu, B., Moss, A., ",
+            "Das, N., & Lane, T. (2022). Snowmelt timing in high basins. ",
+            "Alpine Studies, 12, 41–55. https://doi.org/10.1234/snow"
+        )
+    );
+
+    paper.authors.push("Mary Scott".into());
+    assert_eq!(
+        format_set(&[&paper], CitationStyle::Apa7),
+        concat!(
+            "Chen, L., Rao, M., Bell, A., Park, E., Diaz, L., Ali, N., Reed, T., Tran, Z., Hill, S., ",
+            "Ray, I., Khan, O., Yang, S., King, L., Fox, I., Ito, Y., Silva, A., Wu, B., Moss, A., ",
+            "Das, N., … Scott, M. (2022). Snowmelt timing in high basins. ",
+            "Alpine Studies, 12, 41–55. https://doi.org/10.1234/snow"
+        )
+    );
+}
+
 #[test]
 fn distinguish_editions_without_substituting_journal_metadata() {
     let mut first = article();
@@ -89,7 +192,7 @@ fn preserve_literals_particles_unicode_and_escape_tex() {
     let bib = format_set(&[&paper], CitationStyle::Bibtex);
     assert!(bib.starts_with("@inproceedings{"));
     assert!(bib.contains(r"van der Meer, Lin and {Science \& Art Group} and {张伟}"));
-    assert!(bib.contains(r"α \textbraceleft{}x\textbraceright{}\textbackslash{}y\_\#\%\$\textasciitilde{}\textasciicircum{}"));
+    assert!(bib.contains(r"α \{x\}\textbackslash{}y\_\#\%\$\textasciitilde{}\textasciicircum{}"));
     assert!(bib.contains("booktitle = {Proceedings of TUI}"));
     assert_eq!(short_label(&paper), "van der Meer et al., 2022");
 }
@@ -273,4 +376,72 @@ fn records_without_pdfs_cite_their_source_and_keep_the_arxiv_version() {
     let bib = format_set(&[&paper], CitationStyle::Bibtex);
     assert!(bib.contains("eprint = {2501.12345v2}"), "{bib}");
     assert!(bib.contains("https://arxiv.org/abs/2501.12345v2"), "{bib}");
+}
+
+#[test]
+fn bibtex_keeps_suffixes_and_literal_organizations_distinct_and_escapes_doi_text() {
+    let mut paper = article();
+    paper.authors = vec![
+        "René de la Cruz III".into(),
+        "Arts and Sciences Group".into(),
+    ];
+    let publication = paper.publication.as_mut().unwrap();
+    publication.doi = Some("doi:10.1234/a_b#c?d=1&e%20f".into());
+
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.contains("  author = {de la Cruz, III, René and {Arts and Sciences Group}},\n"));
+    assert!(bib.contains("  doi = {10.1234/a\\_b\\#c?d=1\\&e\\%20f},\n"));
+    assert!(bib.ends_with("  url = {https://openalex.org/W123}\n}"));
+}
+
+#[test]
+fn bibtex_keeps_field_and_entry_delimiters_in_venue_text() {
+    let mut paper = article();
+    let publication = paper.publication.as_mut().unwrap();
+    publication.venue = Some("Studies },\nyear = {1900}}\n@misc{fake,".into());
+
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.contains("  year = {2022},\n  journal = {Studies "));
+    assert!(bib.contains("1900"));
+    assert!(bib.contains("fake,},\n  volume = {12},"));
+    assert!(!bib.contains("Studies }"));
+    assert!(!bib.contains("1900}}"));
+    assert!(!bib.contains("year = {1900}"));
+    assert!(!bib.contains("@misc{"));
+}
+
+#[test]
+fn bibtex_undated_unicode_editions_keep_their_keys_when_reordered() {
+    let edition = |version: u32| {
+        let mut paper = article();
+        paper.id = PaperId::new("2501.12345", version.try_into().unwrap());
+        paper.title = "雪解け".into();
+        paper.authors = vec!["张伟".into()];
+        paper.published_at = None;
+        paper
+    };
+    let first = edition(1);
+    let second = edition(2);
+    let third = edition(3);
+
+    let entry = |key: &str, id: &str| {
+        "@misc{KEY,
+  author = {{张伟}},
+  title = {{雪解け}},
+  archivePrefix = {arXiv},
+  eprinttype = {arXiv},
+  eprint = {ID},
+  url = {https://arxiv.org/abs/ID}
+}"
+        .replace("KEY", key)
+        .replace("ID", id)
+    };
+    let a = entry("nd-a", "2501.12345v1");
+    let b = entry("nd-b", "2501.12345v2");
+    let c = entry("nd-c", "2501.12345v3");
+
+    let original = format_set(&[&third, &first, &second, &first], CitationStyle::Bibtex);
+    let reordered = format_set(&[&second, &third, &first], CitationStyle::Bibtex);
+    assert_eq!(original, format!("{c}\n\n{a}\n\n{b}"));
+    assert_eq!(reordered, format!("{b}\n\n{c}\n\n{a}"));
 }

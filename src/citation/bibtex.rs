@@ -1,15 +1,35 @@
 use super::{Author, Kind, Record};
 
 pub(super) fn escape(value: &str) -> String {
+    escape_field(value, false)
+}
+
+fn escape_field(value: &str, allow_brace_pairs: bool) -> String {
+    // Zotero reads \{ and \}, but BibTeX counts even escaped braces when parsing
+    // fields. Reserve a closing brace for every opening brace we emit this way.
+    let mut remaining_closes = value.matches('}').count();
+    let mut depth = 0;
     let mut text = String::new();
+
     for ch in value.chars() {
         match ch {
             '\\' => text.push_str(r"\textbackslash{}"),
             '~' => text.push_str(r"\textasciitilde{}"),
             '^' => text.push_str(r"\textasciicircum{}"),
-            // BibTeX counts literal braces even after a backslash.
+            '{' if allow_brace_pairs && depth < remaining_closes => {
+                text.push_str(r"\{");
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                text.push_str(r"\}");
+                depth -= 1;
+                remaining_closes -= 1;
+            }
             '{' => text.push_str(r"\textbraceleft{}"),
-            '}' => text.push_str(r"\textbraceright{}"),
+            '}' => {
+                text.push_str(r"\textbraceright{}");
+                remaining_closes -= 1;
+            }
             '$' | '&' | '#' | '%' | '_' => {
                 text.push('\\');
                 text.push(ch);
@@ -52,11 +72,14 @@ impl Record<'_> {
             fields.push(format!("  author = {{{authors}}}"));
         }
         if !self.title.is_empty() {
-            fields.push(format!("  title = {{{{{}}}}}", escape(&self.title)));
+            let title = escape_field(&self.title, true);
+            fields.push(format!("  title = {{{{{title}}}}}"));
         }
 
         let mut add = |name: &str, value: &str| {
-            fields.push(format!("  {name} = {{{}}}", escape(value)));
+            let is_venue = matches!(name, "journal" | "booktitle");
+            let value = escape_field(value, is_venue);
+            fields.push(format!("  {name} = {{{value}}}"));
         };
         if let Some(year) = self.year {
             add("year", &year.to_string());
@@ -64,6 +87,7 @@ impl Record<'_> {
 
         if self.kind == Kind::Preprint {
             add("archivePrefix", "arXiv");
+            add("eprinttype", "arXiv");
             add("eprint", &self.id.to_string());
         } else {
             if let Some(venue) = &self.venue {

@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 use tokio::task::JoinSet;
 
 use crate::paper::PaperId;
-use crate::pdf::PdfDocument;
+use crate::pdf::{PdfDocument, TextState};
 use crate::scrollbar::{ListScroll, Scroll};
 
 use super::AnswerProgress;
@@ -80,6 +80,33 @@ impl<'a> ChatPaper<'a> {
         match self {
             Self::Reader { id, .. } => id,
             Self::Ready(paper) => paper.id,
+        }
+    }
+
+    fn request_evidence(self) -> Result<PaperEvidence<'a>, Notice> {
+        match self {
+            Self::Ready(paper) => Ok(paper),
+            Self::Reader {
+                id,
+                title,
+                current_page,
+                document,
+            } => {
+                let pages = match document.text_state() {
+                    TextState::Ready(pages) => pages,
+                    TextState::Loading => return Err(Notice::LoadingText),
+                    TextState::Replaced => return Err(Notice::PdfReplaced),
+                    TextState::Failed if document.retry_text() => return Err(Notice::RetryingText),
+                    TextState::Failed => return Err(Notice::TextFailed),
+                };
+
+                Ok(PaperEvidence {
+                    id,
+                    title,
+                    current_page,
+                    pages,
+                })
+            }
         }
     }
 }
@@ -772,24 +799,37 @@ impl Assistant {
         }
     }
 
-    pub(crate) fn waiting_for_text(&self) -> bool {
-        matches!(self.notice(), Some(Notice::LoadingText))
+    pub(crate) fn clear_pdf_notice(&mut self, id: &PaperId) {
+        let Some(chat) = self.conversations.get_mut(id) else {
+            return;
+        };
+
+        match chat.notice {
+            None | Some(Notice::Cancelled | Notice::Failed(_)) => {}
+            Some(_) => chat.notice = None,
+        }
     }
 
-    pub(crate) fn finish_text_loading(&mut self, pages: &[String]) -> bool {
+    pub(crate) fn finish_text_loading(&mut self, document: &PdfDocument) -> bool {
         let Some(chat) = self.conversation_mut() else {
             return false;
         };
 
-        if !matches!(chat.notice, Some(Notice::LoadingText)) {
+        if !matches!(
+            chat.notice,
+            Some(Notice::LoadingText | Notice::RetryingText)
+        ) {
             return false;
         }
 
-        // The first poll can precede the first draw after a declined request.
-        chat.notice = Some(if pages.iter().any(|page| !page.trim().is_empty()) {
-            Notice::TextReady
-        } else {
-            Notice::NoEvidence
+        chat.notice = Some(match document.text_state() {
+            TextState::Loading => return false,
+            TextState::Replaced => Notice::PdfReplaced,
+            TextState::Failed => Notice::TextFailed,
+            TextState::Ready(pages) if pages.iter().any(|page| !page.trim().is_empty()) => {
+                Notice::TextReady
+            }
+            TextState::Ready(_) => Notice::NoEvidence,
         });
         true
     }
@@ -829,25 +869,11 @@ impl Assistant {
             return;
         }
 
-        let paper = match paper {
-            ChatPaper::Ready(evidence) => evidence,
-            ChatPaper::Reader {
-                id,
-                title,
-                current_page,
-                document,
-            } => {
-                let Some(pages) = document.ready_pages() else {
-                    conversation.notice = Some(Notice::LoadingText);
-                    return;
-                };
-
-                PaperEvidence {
-                    id,
-                    title,
-                    current_page,
-                    pages,
-                }
+        let paper = match paper.request_evidence() {
+            Ok(paper) => paper,
+            Err(notice) => {
+                conversation.notice = Some(notice);
+                return;
             }
         };
 
@@ -1066,6 +1092,9 @@ pub(super) enum Notice {
     Cancelled,
     Failed(AssistantError),
     LoadingText,
+    RetryingText,
+    TextFailed,
+    PdfReplaced,
     TextReady,
     NoEvidence,
 }
@@ -1076,6 +1105,9 @@ impl fmt::Display for Notice {
             Self::Cancelled => formatter.write_str("Request cancelled."),
             Self::Failed(error) => error.fmt(formatter),
             Self::LoadingText => formatter.write_str("PDF text is loading. Try again shortly."),
+            Self::RetryingText => formatter.write_str("Retrying PDF text extraction."),
+            Self::PdfReplaced => formatter.write_str("PDF changed. Reopen this paper."),
+            Self::TextFailed => formatter.write_str("PDF text extraction failed. Try again."),
             Self::TextReady => formatter.write_str("PDF text ready. Try again."),
             Self::NoEvidence => {
                 formatter.write_str("Evidence limit. This PDF has no extractable text.")

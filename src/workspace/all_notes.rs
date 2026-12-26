@@ -1,4 +1,5 @@
 mod catalog;
+mod excerpt;
 mod view;
 
 use std::{

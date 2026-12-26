@@ -25,6 +25,7 @@ mod clipboard;
 mod herdr;
 mod highlights;
 mod layout;
+mod links;
 mod picker;
 mod raster;
 mod selection;
@@ -111,6 +112,7 @@ pub struct PageGraphics {
     displayed_area: Rect,
     pub(crate) drawer_right: u16,
     painted_area: Rect,
+    focused_link: Option<(usize, usize)>,
     annotations: annotations::Annotations,
     pub(crate) ink: Ink,
     pub(crate) palette: Option<PaletteAction>,
@@ -168,6 +170,7 @@ impl PageGraphics {
             displayed_area: Rect::ZERO,
             drawer_right: 0,
             painted_area: Rect::ZERO,
+            focused_link: None,
             annotations: annotations::Annotations::default(),
             ink: Ink::default(),
             palette: None,
@@ -507,6 +510,7 @@ impl PageGraphics {
     }
 
     pub fn clear(&mut self) {
+        self.focused_link = None;
         self.wheel_scroll = None;
         self.path = None;
         self.layout = None;
@@ -667,6 +671,7 @@ impl PageGraphics {
         self.painted_area = Rect::ZERO;
 
         if area.is_empty() {
+            self.clear_link_focus();
             return GraphicsStatus::Pdf;
         }
 
@@ -703,6 +708,10 @@ impl PageGraphics {
         }
 
         for slice in &mut desired.slices {
+            slice.key.link = self
+                .focused_link
+                .filter(|(page, _)| *page == slice.key.page)
+                .map(|(_, index)| index);
             slice.key.annotations = self.annotations.revision(slice.key.page);
             slice.key.selection = self.selection.span(slice.key.page);
             slice.prepared_key = slice.key;
@@ -718,6 +727,10 @@ impl PageGraphics {
             &candidates,
             search.as_deref(),
         );
+
+        if status == GraphicsStatus::Pdf && !self.occluded {
+            self.clear_offscreen_link_focus(document);
+        }
 
         // A cold or failed jump must leave both axes and the ordinal on the previous frame.
         if let Some(search) = search
@@ -837,6 +850,7 @@ impl PageGraphics {
                 .filter(|(key, page)| {
                     key.page == slice.key.page
                         && key.highlight == slice.key.highlight
+                        && key.link == slice.key.link
                         && key.annotations == slice.key.annotations
                         && key.selection == slice.key.selection
                         && page.uploaded_id().is_some()
@@ -1282,6 +1296,7 @@ impl PageGraphics {
             None => Vec::new(),
         };
         let marks = highlights::Marks {
+            link: key.link.map(|index| document.links(key.page)[index].source),
             saved,
             matches,
             selection: self.selection.highlights(key),

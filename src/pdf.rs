@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, Write};
 use std::path::{self, Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use reqwest::{Url, blocking::Client, redirect};
@@ -94,8 +94,8 @@ impl PdfCache {
         Ok(self.directory.join(filename))
     }
 
-    pub(crate) fn thumbnail_path(&self, id: &PaperId, pdf_bytes: u64) -> io::Result<PathBuf> {
-        let filename = format!("{}-{pdf_bytes}.png", paper_files::file_stem(id)?);
+    pub(crate) fn thumbnail_path(&self, id: &PaperId, revision: &str) -> io::Result<PathBuf> {
+        let filename = format!("{}-{revision}.png", paper_files::file_stem(id)?);
         Ok(self.directory.join("thumbnails").join(filename))
     }
 
@@ -132,11 +132,7 @@ impl PdfCache {
         })
     }
 
-    fn stage_download(
-        &self,
-        id: &PaperId,
-        url: &str,
-    ) -> io::Result<(NamedTempFile, Vec<PageDimensions>)> {
+    fn stage_download(&self, id: &PaperId, url: &str) -> io::Result<(NamedTempFile, PageGeometry)> {
         if matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -176,27 +172,37 @@ enum OpenPlan {
 #[derive(Clone, Debug)]
 pub struct PdfDocument {
     path: PathBuf,
-    dimensions: Arc<[PageDimensions]>,
+    geometry: Arc<PageGeometry>,
     revision: CachedPdfRevision,
-    evidence: Arc<OnceLock<Vec<String>>>,
+    evidence: Arc<DocumentText>,
+}
+
+#[derive(Debug, Default)]
+struct DocumentText {
+    pages: OnceLock<Vec<String>>,
+    // The extractor owns this lock for the whole attempt. Input only ever tries it.
+    failed: Mutex<bool>,
+}
+
+pub(crate) enum TextState<'a> {
+    Loading,
+    Failed,
+    Replaced,
+    Ready(&'a [String]),
 }
 
 impl PdfDocument {
-    fn published(
-        path: PathBuf,
-        dimensions: Vec<PageDimensions>,
-        file: fs::File,
-    ) -> io::Result<Self> {
+    fn published(path: PathBuf, dimensions: PageGeometry, file: fs::File) -> io::Result<Self> {
         let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
         revision.check_path(&path)?;
 
         Ok(Self::new(path, dimensions, revision))
     }
 
-    fn new(path: PathBuf, dimensions: Vec<PageDimensions>, revision: CachedPdfRevision) -> Self {
+    fn new(path: PathBuf, dimensions: PageGeometry, revision: CachedPdfRevision) -> Self {
         Self {
             path,
-            dimensions: dimensions.into(),
+            geometry: dimensions.into(),
             revision,
             evidence: Arc::default(),
         }
@@ -207,33 +213,93 @@ impl PdfDocument {
     }
 
     pub fn page_count(&self) -> usize {
-        self.dimensions.len()
+        self.geometry.dimensions.len()
     }
 
     pub(crate) fn dimensions(&self) -> &[PageDimensions] {
-        &self.dimensions
+        &self.geometry.dimensions
+    }
+
+    pub(crate) fn links(&self, page: usize) -> &[InternalLink] {
+        self.geometry.links.get(page - 1).map_or(&[], Vec::as_slice)
     }
 
     /// Assistant evidence in physical page order. Empty pages keep their original index.
     pub fn pages(&self) -> &[String] {
-        let pages = self
-            .evidence
-            .get_or_init(|| self.load_evidence(extract_text).unwrap_or_default());
-        self.current_pages(pages)
+        self.pages_if(|| true).unwrap_or_default()
+    }
+
+    pub(crate) fn pages_if(&self, needed: impl FnOnce() -> bool) -> Option<&[String]> {
+        let mut failed = self.evidence.failed.lock().unwrap();
+        // A request can disappear while another extraction holds the lock.
+        if !needed() {
+            return None;
+        }
+
+        if self.evidence.pages.get().is_none() {
+            *failed = false;
+            let Ok(pages) = self.load_evidence(extract_text) else {
+                *failed = true;
+                return Some(&[]);
+            };
+
+            self.evidence.pages.set(pages).unwrap();
+        }
+
+        Some(self.ready_pages().unwrap_or_default())
     }
 
     /// Check completed evidence without waiting for or starting extraction.
     pub fn ready_pages(&self) -> Option<&[String]> {
-        let pages = self.evidence.get()?;
-        Some(self.current_pages(pages))
-    }
-
-    fn current_pages<'a>(&self, pages: &'a [String]) -> &'a [String] {
+        let pages = self.evidence.pages.get()?;
         if self.revision.check_path(&self.path).is_err() {
-            return &[];
+            return Some(&[]);
         }
 
-        pages
+        Some(pages)
+    }
+
+    pub(crate) fn was_replaced(&self) -> bool {
+        CachedPdfRevision::read(&self.path).is_ok_and(|current| current != self.revision)
+    }
+
+    pub(crate) fn text_state(&self) -> TextState<'_> {
+        let Ok(failed) = self.evidence.failed.try_lock() else {
+            return TextState::Loading;
+        };
+
+        let pages = self.evidence.pages.get();
+        if !*failed && pages.is_none() {
+            return TextState::Loading;
+        }
+
+        match CachedPdfRevision::read(&self.path) {
+            Ok(current) if current != self.revision => TextState::Replaced,
+            Ok(_) => pages.map_or(TextState::Failed, |pages| TextState::Ready(pages)),
+            Err(_) => TextState::Failed,
+        }
+    }
+
+    pub(crate) fn retry_text(&self) -> bool {
+        let Ok(mut failed) = self.evidence.failed.try_lock() else {
+            return false;
+        };
+
+        if !*failed {
+            return false;
+        }
+
+        // Reserve this retry before spawning so repeated submissions cannot queue more.
+        *failed = false;
+        let document = self.clone();
+        let worker = std::thread::Builder::new()
+            .name("paper-text".into())
+            .spawn(move || {
+                document.pages();
+            });
+
+        *failed = worker.is_err();
+        worker.is_ok()
     }
 
     fn load_evidence(
@@ -279,7 +345,7 @@ impl PdfDocument {
 
 impl PartialEq for PdfDocument {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && self.dimensions == other.dimensions
+        self.path == other.path && self.geometry == other.geometry
     }
 }
 
@@ -288,6 +354,25 @@ impl Eq for PdfDocument {}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PageDimensions {
     pub(crate) height_over_width: f64,
+}
+
+#[derive(Debug, PartialEq)]
+struct PageGeometry {
+    dimensions: Vec<PageDimensions>,
+    links: Vec<Vec<InternalLink>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(crate) struct InternalLink {
+    pub source: search::Region,
+    pub target: Destination,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(crate) struct Destination {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// Check reader compatibility without downloading, publishing previews, or repairing files.
@@ -308,8 +393,9 @@ fn page_bounds_script() -> io::Result<NamedTempFile> {
     Ok(script)
 }
 
-fn read_page_dimensions(path: &Path) -> io::Result<Vec<PageDimensions>> {
-    let script = page_bounds_script()?;
+fn read_page_dimensions(path: &Path) -> io::Result<PageGeometry> {
+    let mut script = page_bounds_script()?;
+    script.write_all(include_bytes!("pdf/links.js"))?;
     let output = Command::new("mutool")
         .arg("run")
         .arg(script.path())
@@ -320,12 +406,13 @@ fn read_page_dimensions(path: &Path) -> io::Result<Vec<PageDimensions>> {
     parse_page_dimensions(output)
 }
 
-fn parse_page_dimensions(output: std::process::Output) -> io::Result<Vec<PageDimensions>> {
+fn parse_page_dimensions(output: std::process::Output) -> io::Result<PageGeometry> {
     if !output.status.success() {
         return Err(page_bounds_error(&String::from_utf8_lossy(&output.stderr)));
     }
 
-    let bounds: Vec<[f64; 4]> = serde_json::from_slice(&output.stdout)
+    let mut lines = output.stdout.split(|byte| *byte == b'\n');
+    let bounds: Vec<[f64; 4]> = serde_json::from_slice(lines.next().unwrap_or_default())
         .map_err(|error| io::Error::other(format!("Unexpected MuPDF page bounds: {error}")))?;
     if bounds.is_empty() {
         return Err(io::Error::new(
@@ -334,7 +421,17 @@ fn parse_page_dimensions(output: std::process::Output) -> io::Result<Vec<PageDim
         ));
     }
 
-    bounds.into_iter().map(page_dimensions).collect()
+    let dimensions = bounds
+        .into_iter()
+        .map(page_dimensions)
+        .collect::<io::Result<_>>()?;
+    // Discovery validation runs only the bounds script.
+    let links = lines
+        .next()
+        .and_then(|line| serde_json::from_slice(line).ok())
+        .unwrap_or_default();
+
+    Ok(PageGeometry { dimensions, links })
 }
 
 fn page_bounds_error(details: &str) -> io::Error {
@@ -407,7 +504,7 @@ fn publish_new_pdf(
     id: &PaperId,
     path: PathBuf,
     staged: NamedTempFile,
-    dimensions: Vec<PageDimensions>,
+    dimensions: PageGeometry,
 ) -> io::Result<PdfDocument> {
     let publication = staged.persist_noclobber(&path).map_err(|error| error.error);
 
@@ -465,7 +562,7 @@ fn open_staged_preview(
 fn resolve_publication(
     id: &PaperId,
     path: PathBuf,
-    dimensions: Vec<PageDimensions>,
+    dimensions: PageGeometry,
     publication: io::Result<fs::File>,
 ) -> io::Result<PdfDocument> {
     match publication {
@@ -482,7 +579,7 @@ fn replace_corrupt_pdf(
     path: PathBuf,
     corrupt_digest: &str,
     staged: NamedTempFile,
-    dimensions: Vec<PageDimensions>,
+    dimensions: PageGeometry,
 ) -> io::Result<PdfDocument> {
     let lock = fs::File::options()
         .write(true)
@@ -647,7 +744,7 @@ mod tests {
     fn inherited_crop_and_rotation_match_the_rotated_sheet() {
         // The same boxes and rotation as rotated-crop.pdf, stored on the parent Pages node.
         let path = Path::new("tests/fixtures/inherited-geometry.pdf");
-        let dimensions = read_page_dimensions(path).unwrap();
+        let dimensions = read_page_dimensions(path).unwrap().dimensions;
 
         assert_eq!(dimensions.len(), 1);
         assert_eq!(dimensions[0].height_over_width, 2.0 / 3.0);
@@ -762,4 +859,46 @@ mod tests {
             assert!(url.query().is_none());
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn internal_link_fixture() -> Vec<u8> {
+    link_fixture("tests/fixtures/internal-links.js")
+}
+
+#[cfg(test)]
+pub(crate) fn link_fixture(script: &str) -> Vec<u8> {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("links.pdf");
+    let output = Command::new("mutool")
+        .args(["run", script])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    fs::read(path).unwrap()
+}
+
+#[test]
+fn internal_links_resolve_named_and_direct_destinations_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("links.pdf");
+    fs::write(&path, internal_link_fixture()).unwrap();
+
+    let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    let document = read_cached_pdf(path, &id).unwrap().into_result().unwrap();
+
+    let links = document.links(1);
+    assert_eq!(links.len(), 2, "{links:?}");
+    assert_eq!(links[0].target.page, 2);
+    assert_eq!(links[0].source.top, 10.0 / 320.0);
+    assert_eq!(links[1].target.y, 260.0 / 320.0);
+    assert_eq!(document.links(2)[0].target.page, 1);
+
+    let rotated = document.links(3)[0];
+    assert_eq!(rotated.source.left, 0.25);
+    assert_eq!(rotated.source.top, 0.1);
+    assert_eq!(rotated.target.x, 0.5);
+    assert_eq!(rotated.target.y, 0.0);
 }

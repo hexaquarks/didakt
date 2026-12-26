@@ -2371,12 +2371,21 @@ fn browse_title_is_bold_only_while_the_page_has_focus() {
     assert!(!unfocused.modifier.contains(Modifier::BOLD));
 }
 
+fn cache_browse_pdfs(cache: &std::path::Path) {
+    std::fs::create_dir_all(cache).unwrap();
+
+    // A slow cover render can let Browse preload neighboring papers.
+    for paper in parse_feed(PAPERS).unwrap() {
+        let filename = format!("{}.pdf", paper.id.to_string().replace('/', "_"));
+        std::fs::write(cache.join(filename), PDF).unwrap();
+    }
+}
+
 #[test]
 fn wide_browse_fills_the_content_area_beside_the_sidebar() {
     let profile = tempfile::tempdir().unwrap();
     let cache = profile.path().join("pdf");
-    std::fs::create_dir(&cache).unwrap();
-    std::fs::write(cache.join("2501.01234v3.pdf"), PDF).unwrap();
+    cache_browse_pdfs(&cache);
 
     let mut workspace = Workspace::with_profile(profile.path().join("library"), cache).unwrap();
     let request = browse_galaxies(&mut workspace);
@@ -3240,15 +3249,16 @@ fn discover_leaves_a_blank_row_after_standalone_headings() {
 fn discover_control_gaps_keep_the_first_records_and_preview_aligned() {
     let profile = tempfile::tempdir().unwrap();
     let cache = profile.path().join("pdf");
-    std::fs::create_dir_all(&cache).unwrap();
-    std::fs::write(cache.join("2501.01234v3.pdf"), PDF).unwrap();
+    cache_browse_pdfs(&cache);
 
     let mut workspace = Workspace::with_profile(profile.path().join("library"), cache).unwrap();
     let request = browse_galaxies(&mut workspace);
     complete(&mut workspace, request, PAPERS);
-    wait_for_thumbnail(&mut workspace, 132, 42);
 
     for (width, height) in [(132, 42), (80, 28), (55, 19)] {
+        // Resizing can request a new cover size. Finish that render before comparing click frames.
+        wait_for_thumbnail(&mut workspace, width, height);
+
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
@@ -4136,8 +4146,7 @@ fn queued_browse_paper_keeps_the_preview_and_a_single_rule_above_the_keys() {
     let cache = profile.path().join("pdf");
     let paper = parse_feed(PAPERS).unwrap().remove(0);
 
-    std::fs::create_dir_all(&cache).unwrap();
-    std::fs::write(cache.join(format!("{}.pdf", paper.id)), PDF).unwrap();
+    cache_browse_pdfs(&cache);
     Library::new(library.clone())
         .save(paper.clone(), ReadingPosition::default())
         .unwrap();
@@ -4270,7 +4279,13 @@ fn confirming_a_downloaded_thumbnail_opens_the_same_cached_pdf() {
 
     let versioned_path = "/pdf/astro-ph/9901234v2";
     let (pdf_url, download) = serve_pdf(versioned_path);
-    let feed = PAPERS.replace("https://arxiv.org/pdf/astro-ph/9901234v2", &pdf_url);
+
+    // Keep the first result uncached even if Browse preloads it during the download.
+    let pending = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let first_url = format!("http://{}/pdf/2501.01234v3", pending.local_addr().unwrap());
+    let feed = PAPERS
+        .replace("http://arxiv.org/pdf/2501.01234v3", &first_url)
+        .replace("https://arxiv.org/pdf/astro-ph/9901234v2", &pdf_url);
     let request = browse_galaxies(&mut workspace);
     complete(&mut workspace, request, &feed);
 

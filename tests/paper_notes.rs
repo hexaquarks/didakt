@@ -2383,6 +2383,111 @@ fn all_notes_distinguishes_source_labels_from_editions_and_excerpts() {
 }
 
 #[test]
+fn all_notes_shows_matching_passages_in_the_existing_excerpt_row() {
+    use didakt::theme;
+
+    let profile = Profile::new();
+    let mut paper = profile.paper(1);
+    paper.title = "Mapping nearby galaxies".into();
+    Library::new(profile.library_dir())
+        .save(paper, ReadingPosition::default())
+        .unwrap();
+
+    let path = profile.notes_path(1);
+    let text = concat!(
+        "# Field observations\n\n",
+        "The measurements in the outer region confirm a Redshift of 0.03 for this cluster.\n",
+        "#redshift measurements\n",
+        "[Chen & Rao, 2022, p. 2](didakt://arxiv/astro-ph%2F0601001/v2?p=2)"
+    );
+    fs::write(&path, text).unwrap();
+
+    let highlighted = |workspace: &Workspace, width, height| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+
+        let title = "Mapping nearby";
+        let start = buffer
+            .content()
+            .windows(title.len())
+            .position(|cells| {
+                let label = cells.iter().map(|cell| cell.symbol()).collect::<String>();
+                label == title
+            })
+            .unwrap();
+        let (x, y) = buffer.pos_of(start);
+        (x..width)
+            .map(|column| &buffer[(column, y + 2)])
+            .take_while(|cell| cell.bg == theme::SELECTION)
+            .filter(|cell| cell.fg == theme::ATTENTION)
+            .filter(|cell| cell.modifier.contains(Modifier::BOLD))
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+
+    for (query, expected) in [
+        ("/redshift", "Redshift"),
+        ("/#redshift", "#redshift"),
+        ("/chen", "Chen"),
+    ] {
+        let mut workspace = profile.workspace();
+        open_all_notes(&mut workspace);
+        type_text(&mut workspace, query);
+        press(&mut workspace, KeyCode::Enter);
+
+        assert_eq!(highlighted(&workspace, 58, 18), expected);
+        assert_eq!(highlighted(&workspace, 124, 28), expected);
+    }
+
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+}
+
+#[test]
+fn all_notes_keeps_default_excerpts_and_shortens_links_before_showing_hits() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = concat!(
+        "# Survey plan\n",
+        "[Chen & Rao, 2022, p. 3](didakt://arxiv/astro-ph%2F0601001/v1?p=3) Compare spectra"
+    );
+    fs::write(&path, text).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    let excerpt = |workspace: &Workspace| {
+        let screen = screen_at(workspace, 58, 18);
+        let mut rows = screen
+            .lines()
+            .skip_while(|line| !line.contains(NOTEBOOK_PROJECT));
+        rows.nth(2).unwrap().split('│').nth(1).unwrap().to_owned()
+    };
+    assert!(excerpt(&workspace).contains("Survey plan"));
+
+    type_text(&mut workspace, "/agent");
+    assert!(excerpt(&workspace).contains("Survey plan"));
+    press(&mut workspace, KeyCode::Esc);
+
+    type_text(&mut workspace, "/didakt");
+    assert!(excerpt(&workspace).contains("Survey plan"));
+    press(&mut workspace, KeyCode::Esc);
+
+    type_text(&mut workspace, "/chen");
+    let label = excerpt(&workspace);
+    assert!(label.contains("Chen & Rao"), "{label}");
+    assert!(!label.contains("didakt://"));
+    press(&mut workspace, KeyCode::Esc);
+
+    type_text(&mut workspace, "/spectra");
+    let result = excerpt(&workspace);
+    assert!(result.contains("Compare spectra"), "{result}");
+    assert!(!result.contains("didakt://"));
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+}
+
+#[test]
 fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
     let profile = Profile::new();
     let paper = profile.paper(1);
@@ -3467,7 +3572,12 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
     let mut workspace = profile.workspace();
     open(&mut workspace, profile.paper(1));
     press(&mut workspace, KeyCode::Tab);
-    type_text(&mut workspace, "private draft");
+    type_text(&mut workspace, "private");
+    prefix(&mut workspace, 'n');
+    assert!(screen(&workspace).contains("Subjects"));
+    press(&mut workspace, KeyCode::Esc);
+    type_text(&mut workspace, " draft");
+
     prefix(&mut workspace, 'P');
     prefix(&mut workspace, 'w');
     prefix(&mut workspace, 'P');
@@ -3485,7 +3595,7 @@ fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
 
     fs::write(&path, "External").unwrap();
     workspace.handle_paste("Local ".into());
-    for action in ['{', '}', '[', 'w'] {
+    for action in ['n', '{', '}', '[', 'w'] {
         prefix(&mut workspace, action);
         assert_eq!(
             workspace.active_document().unwrap().0.id,

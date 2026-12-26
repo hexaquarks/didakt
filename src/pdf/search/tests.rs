@@ -8,7 +8,11 @@ fn document(pages: usize) -> PdfDocument {
     let path = PathBuf::from("tests/fixtures/physical-pages.pdf");
     let revision = crate::pdf::CachedPdfRevision::read(&path).unwrap();
 
-    PdfDocument::new(path, vec![size; pages], revision)
+    let geometry = crate::pdf::PageGeometry {
+        dimensions: vec![size; pages],
+        links: Vec::new(),
+    };
+    PdfDocument::new(path, geometry, revision)
 }
 
 fn search(pages: usize) -> Search {

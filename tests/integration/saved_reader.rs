@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use didakt::arxiv::Search;
+use didakt::discovery::{Completion, FeedResults};
 use didakt::library::{Library, ReadingPosition};
 use didakt::paper::{Paper, PaperId};
 use didakt::theme;
@@ -1557,74 +1558,83 @@ fn dashboard_lists_each_version_once_and_filters_cross_listed_categories() {
 fn dashboard_refreshes_a_warm_thumbnail_after_the_local_pdf_is_replaced() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
-    let original = wait_for_thumbnail(&mut workspace, &thumbnail_path(&profile, PDF), None);
+    let original = dashboard_cover_pixels(&mut workspace);
 
     let pdf = profile.cache_dir().join("2501.01234v1.pdf");
     let replacement = include_bytes!("../fixtures/graphics-pages.pdf");
     fs::write(&pdf, replacement).unwrap();
 
-    let updated = wait_for_thumbnail(
-        &mut workspace,
-        &thumbnail_path(&profile, replacement),
-        Some(&original),
-    );
-    assert_ne!(original, updated);
+    let updated = dashboard_cover_pixels(&mut workspace);
+    assert!(updated != original, "Dashboard retained the original cover");
 }
 
 #[test]
-fn dashboard_disregards_an_older_cover_after_restarting_with_a_replaced_pdf() {
+fn dashboard_refreshes_a_replaced_cover_after_restart_with_changed_time() {
+    check_replaced_cover(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn dashboard_refreshes_a_replaced_cover_after_restart_with_preserved_time() {
+    check_replaced_cover(true);
+}
+
+fn check_replaced_cover(preserve_time: bool) {
     let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Atlas"]);
+    let original = dashboard_cover_pixels(&mut workspace);
+    drop(workspace);
+    let thumbnails = profile.cache_dir().join("thumbnails");
+    assert_eq!(fs::read_dir(&thumbnails).unwrap().count(), 1);
+
+    // Pad the shorter fixture so the two PDFs have equal lengths.
+    let mut contents = include_bytes!("../fixtures/graphics-pages.pdf").to_vec();
+    assert!(contents.len() < PDF.len());
+    contents.resize(PDF.len(), b' ');
+
+    let pdf = profile.cache_dir().join("2501.01234v1.pdf");
+    let modified = fs::metadata(&pdf).unwrap().modified().unwrap();
+    let timestamp = if preserve_time {
+        modified
+    } else {
+        std::time::SystemTime::UNIX_EPOCH
+    };
+
     let replacement = profile.cache_dir().join("replacement.pdf");
-    let contents = include_bytes!("../fixtures/graphics-pages.pdf");
     fs::write(&replacement, contents).unwrap();
     fs::File::open(&replacement)
         .unwrap()
-        .set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .set_modified(timestamp)
         .unwrap();
+    fs::rename(replacement, &pdf).unwrap();
+    assert_eq!(fs::metadata(&pdf).unwrap().modified().unwrap(), timestamp);
 
-    let mut workspace = saved_dashboard(&profile, &["Atlas"]);
-    let original = wait_for_thumbnail(&mut workspace, &thumbnail_path(&profile, PDF), None);
-    drop(workspace);
-
-    let pdf = profile.cache_dir().join("2501.01234v1.pdf");
-    fs::rename(replacement, pdf).unwrap();
     let mut restarted = profile.workspace();
     press(&mut restarted, KeyCode::Tab);
+    let updated = dashboard_cover_pixels(&mut restarted);
+    assert!(updated != original, "Restart displayed the original cover");
+    drop(restarted);
 
-    let updated = wait_for_thumbnail(
-        &mut restarted,
-        &thumbnail_path(&profile, contents),
-        Some(&original),
-    );
-    assert_ne!(original, updated);
+    // Compare with the pixels from a cold render of the replacement.
+    fs::remove_dir_all(thumbnails).unwrap();
+    let mut cold = profile.workspace();
+    press(&mut cold, KeyCode::Tab);
+    assert_eq!(updated, dashboard_cover_pixels(&mut cold));
 }
 
-fn thumbnail_path(profile: &TestProfile, pdf: &[u8]) -> std::path::PathBuf {
-    let filename = format!("2501.01234v1-{}.png", pdf.len());
-    profile.cache_dir().join("thumbnails").join(filename)
-}
+fn dashboard_cover_pixels(workspace: &mut Workspace) -> Vec<(Color, Color)> {
+    wait_until_screen_at(workspace, 112, 24, |screen| screen.contains(['▀', '▄']));
 
-fn wait_for_thumbnail(
-    workspace: &mut Workspace,
-    path: &std::path::Path,
-    previous: Option<&[u8]>,
-) -> Vec<u8> {
-    let deadline = Instant::now() + WAIT_FOR_WORKER;
-    loop {
-        workspace.poll();
-        let _ = render_at(workspace, 112, 24);
-
-        if let Ok(image) = fs::read(path)
-            && previous != Some(image.as_slice())
-        {
-            return image;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Thumbnail did not update at {path:?}"
-        );
-        thread::sleep(POLL_INTERVAL);
-    }
+    let mut terminal = Terminal::new(TestBackend::new(112, 24)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .filter(|cell| matches!(cell.symbol(), "▀" | "▄"))
+        .map(|cell| (cell.fg, cell.bg))
+        .collect()
 }
 
 #[test]
@@ -3109,6 +3119,88 @@ fn tab_shortcut(workspace: &mut Workspace, command: char) {
     let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
     let _ = workspace.handle_key(prefix);
     press(workspace, KeyCode::Char(command));
+}
+
+fn select_tab_result(workspace: &mut Workspace, paper: Paper) {
+    press(workspace, KeyCode::Char('/'));
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert!(workspace.handle_paste(paper.title.clone()));
+    press(workspace, KeyCode::Enter);
+
+    let query = workspace.take_discovery_update().unwrap();
+    assert!(workspace.finish_discovery(Completion {
+        generation: query.generation,
+        result: Ok(FeedResults::Papers(vec![paper])),
+    }));
+    press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn paper_tabs_add_from_browse_and_reuse_the_pinned_edition() {
+    for (width, height) in [(120, 28), (58, 18)] {
+        let profile = TestProfile::new();
+        let mut workspace = profile.workspace();
+        let first = profile.paper("Atlas", 1);
+        let second = profile.paper("Binary stars", 2);
+        workspace.open(first.clone());
+        wait_for_page(&mut workspace, PAGE_ONE);
+        press(&mut workspace, KeyCode::Right);
+        wait_for_page(&mut workspace, "2 / 3");
+        tab_shortcut(&mut workspace, 'P');
+
+        let screen = Rect::new(0, 0, width, height);
+        let row = Rect::new(0, 0, width, 1);
+        let plus = label_in(&workspace, screen, row, "+");
+        click(&mut workspace, screen, plus);
+        release_tab(&mut workspace, screen, plus);
+        select_tab_result(&mut workspace, second.clone());
+        wait_for_page(&mut workspace, PAGE_ONE);
+        assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+
+        tab_shortcut(&mut workspace, 'n');
+        select_tab_result(&mut workspace, first.clone());
+        wait_for_page(&mut workspace, "2 / 3");
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+        label_in(&workspace, screen, row, "📌");
+
+        tab_shortcut(&mut workspace, ']');
+        assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+        tab_shortcut(&mut workspace, ']');
+        assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+    }
+}
+
+#[test]
+fn paper_tabs_drag_across_the_plus_then_cancel_browse_in_overflow() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    for version in 1..=6 {
+        workspace.open(profile.paper("Long repeated title", version));
+    }
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let screen = Rect::new(0, 0, 36, 14);
+    let row = Rect::new(0, 0, screen.width, 1);
+    let fourth = label_in(&workspace, screen, row, "4  L");
+    let plus = label_in(&workspace, screen, row, "+");
+    drag_tab(&mut workspace, screen, fourth, plus);
+    release_tab(&mut workspace, screen, plus);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(6)
+    );
+
+    let plus = label_in(&workspace, screen, row, "+");
+    click(&mut workspace, screen, plus);
+    assert!(!render_at(&workspace, screen.width, screen.height).contains("5  L"));
+    press(&mut workspace, KeyCode::Esc);
+    label_in(&workspace, screen, row, "5  L");
+    tab_shortcut(&mut workspace, ']');
+    wait_for_page(&mut workspace, PAGE_ONE);
+    assert_eq!(
+        workspace.active_document().unwrap().0.id,
+        TestProfile::paper_id(4)
+    );
 }
 
 #[test]

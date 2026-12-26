@@ -422,6 +422,7 @@ impl Workspace {
 
         self.zoom = None;
         self.assistant.activate_tab(None);
+        self.assistant.clear_pdf_notice(&reader.paper.id);
         self.graphics.get_mut().clear();
 
         if let Some(loads) = &mut self.pdf_loads {
@@ -695,10 +696,8 @@ impl Workspace {
         self.assistant
             .activate_tab(active.map(|(paper, _, _)| &paper.id));
 
-        let notice_changed = self.assistant.waiting_for_text()
-            && active
-                .and_then(|(_, document, _)| document.ready_pages())
-                .is_some_and(|pages| self.assistant.finish_text_loading(pages));
+        let notice_changed =
+            active.is_some_and(|(_, document, _)| self.assistant.finish_text_loading(document));
 
         let mut finalized_papers = Vec::new();
         let changed = self.assistant.poll_with_reply_updates(|update| {

@@ -1812,19 +1812,16 @@ fn discarded_previews_clear_unread_activity_without_moving_history() {
 fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
     let (mut assistant, requests) = fake_assistant();
     let id = version(1);
-    let directory = tempfile::tempdir().unwrap();
-    let cache = crate::pdf::PdfCache::new(directory.path().to_owned());
-    std::fs::write(
-        directory.path().join(format!("{id}.pdf")),
-        include_bytes!("../../tests/fixtures/physical-pages.pdf"),
-    )
-    .unwrap();
-    let document = cache.open_cached(&id, false).unwrap().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let cache = crate::pdf::PdfCache::new(profile.path().to_owned());
+    let path = profile.path().join(format!("{id}.pdf"));
+    std::fs::copy("tests/fixtures/continuous-pages.pdf", &path).unwrap();
+    let blank = cache.open_cached(&id, false).unwrap().unwrap();
     let loading = super::ChatPaper::Reader {
         id: &id,
-        title: "Delayed paper",
+        title: "Example",
         current_page: 2,
-        document: &document,
+        document: &blank,
     };
     let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
 
@@ -1835,20 +1832,29 @@ fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
 
     assistant.paste_into_draft("What changed");
     assistant.handle_chat_key(enter, Some(loading));
-    assert!(assistant.finish_text_loading(&["  ".into()]));
+    assert_eq!(blank.pages(), ["", "", ""]);
+    assert!(assistant.finish_text_loading(&blank));
     assert!(matches!(
         assistant.notice(),
         Some(super::session::Notice::NoEvidence)
     ));
 
-    assistant.explain(loading);
+    std::fs::copy("tests/fixtures/physical-pages.pdf", &path).unwrap();
+    let document = cache.open_cached(&id, false).unwrap().unwrap();
+    assistant.explain(super::ChatPaper::Reader {
+        id: &id,
+        title: "Example",
+        current_page: 2,
+        document: &document,
+    });
     assistant.paste_into_draft("?");
-    let pages = ["First page".into(), "A new observation".into()];
-    assert!(assistant.finish_text_loading(&pages));
-    assert!(!assistant.finish_text_loading(&pages));
+    assert_eq!(document.pages().len(), 3);
+    assert!(assistant.finish_text_loading(&document));
+    assert!(!assistant.finish_text_loading(&document));
     assert!(!assistant.is_pending());
     assert!(requests.try_recv().is_err());
 
+    let pages = ["First page".into(), "A new observation".into()];
     let ready = evidence(&id, &pages, 2);
     assistant.explain(super::ChatPaper::Ready(ready));
     let explanation = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();

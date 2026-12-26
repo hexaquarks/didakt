@@ -19,6 +19,38 @@ fn replace(path: &Path, bytes: &[u8]) {
 }
 
 #[test]
+fn canceled_waiter_leaves_failed_extraction_for_the_next_live_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let pdf = directory.path().join("paper.pdf");
+    fs::write(&pdf, ORIGINAL).unwrap();
+    let document = open(&pdf);
+    let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
+    let mut failed = document.evidence.failed.lock().unwrap();
+
+    std::thread::scope(|scope| {
+        let (started, waiting) = std::sync::mpsc::sync_channel(0);
+        let reader = &document;
+        let waiter = scope.spawn(move || {
+            started.send(()).unwrap();
+            reader.pages_if(|| {
+                assert!(reader.evidence.failed.try_lock().is_err());
+                !sender.is_closed()
+            })
+        });
+
+        waiting.recv().unwrap();
+        drop(receiver);
+        *failed = true;
+        drop(failed);
+        assert!(waiter.join().unwrap().is_none());
+    });
+
+    assert!(matches!(document.text_state(), TextState::Failed));
+    assert!(!pdf.with_extension("text.json").exists());
+    assert_eq!(document.pages().len(), 3);
+}
+
+#[test]
 fn swapping_the_path_during_extraction_never_publishes_another_files_pages() {
     let directory = tempfile::tempdir().unwrap();
     let pdf = directory.path().join("paper.pdf");
@@ -159,4 +191,22 @@ fn finishing_a_shared_raster_job_keeps_the_published_revision_valid() {
     drop(document);
     assert!(!temporary.exists());
     assert!(reopened.pages()[0].starts_with("An original fixture"));
+}
+
+#[test]
+fn busy_and_blank_documents_never_schedule_a_retry() {
+    let directory = tempfile::tempdir().unwrap();
+    let pdf = directory.path().join("paper.pdf");
+    fs::write(&pdf, BLANK).unwrap();
+    let document = open(&pdf);
+    let other = document.clone();
+
+    let extracting = document.evidence.failed.lock().unwrap();
+    assert!(matches!(other.text_state(), TextState::Loading));
+    assert!(!other.retry_text());
+    drop(extracting);
+
+    assert_eq!(document.pages(), ["", "", ""]);
+    assert!(matches!(other.text_state(), TextState::Ready(_)));
+    assert!(!other.retry_text());
 }
