@@ -1635,7 +1635,7 @@ impl Workspace {
             if let Some(reader) = &self.reader {
                 self.open_citation(&reader.paper.clone());
             }
-        } else if dialog.handle(event) {
+        } else if dialog.handle(event, self.graphics.get_mut()) {
             self.paper_information = None;
         }
     }

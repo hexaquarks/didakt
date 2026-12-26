@@ -377,6 +377,7 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
     } else if let Some(menu) = &workspace.actions {
         menu.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.paper_information {
+        hover.paint(frame, dialog.copy.get());
         hover.paint(frame, dialog.close.get());
     } else if let Some(dialog) = &workspace.provider_picker {
         dialog.hover_actions(frame, &hover);

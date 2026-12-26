@@ -11,6 +11,7 @@ use ratatui::{
 
 use super::{text::search_paste, view};
 use crate::{
+    page_graphics::PageGraphics,
     paper::{PaperId, Publication},
     scrollbar::{ListRows, ListScroll, Scroll},
     theme,
@@ -26,6 +27,9 @@ pub(super) struct Dialog {
     area: Cell<Rect>,
     pub(super) cite: Cell<Rect>,
     pub(super) close: Cell<Rect>,
+    pub(super) copy: Cell<Rect>,
+    doi_link: Option<String>,
+    copy_requested: bool,
     scroll: Cell<usize>,
     limit: Cell<usize>,
     page: Cell<usize>,
@@ -120,6 +124,7 @@ impl Dialog {
         }
         self.push(&citation.join("   "), theme::dialog());
 
+        self.doi_link = publication.doi.as_deref().and_then(doi_link);
         if let Some(doi) = present(&publication.doi) {
             self.push(&format!("DOI  {doi}"), theme::dialog());
         }
@@ -146,12 +151,22 @@ impl Dialog {
         lines
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame) {
+    pub(super) fn draw(&self, frame: &mut Frame, feedback: Option<&str>) {
         let screen = frame.area();
         let width = WIDTH.min(screen.width.saturating_sub(2));
         let max_height = HEIGHT.min(screen.height.saturating_sub(2));
         let bounds = Rect::new(0, 0, width, max_height);
-        let [available, _, _] = view::shortcut_rows(view::dialog_content(bounds), 1, 1);
+        let inner = view::dialog_content(bounds);
+        let close = theme::keycap_action("Esc", "Close", theme::dialog());
+        let cite = theme::keycap_action(super::cite::HINT, "Cite", theme::dialog());
+        let copy = theme::keycap_action("d", "Copy DOI link", theme::dialog());
+        let gap = 1;
+        let first_row = close.width() + gap + cite.width();
+        let stacked = self.doi_link.is_some()
+            && usize::from(inner.width) < first_row + gap + copy.width();
+        let footer_rows = if stacked { 2 } else { 1 };
+
+        let [available, _, _] = view::shortcut_rows(inner, footer_rows, 1);
         let mut lines = self.lines(available.width);
         let unused = usize::from(available.height).saturating_sub(lines.len());
         let area = screen.centered(
@@ -167,7 +182,8 @@ impl Dialog {
         frame.render_widget(Clear, area);
         frame.render_widget(block, area);
 
-        let [content, rule, footer] = view::shortcut_rows(view::dialog_content(area), 1, 1);
+        let [content, rule, footer] =
+            view::shortcut_rows(view::dialog_content(area), footer_rows, 1);
         let body = ListRows::single_lines(lines.len(), content.height).body(content);
         if body.width != content.width {
             lines = self.lines(body.width);
@@ -187,28 +203,66 @@ impl Dialog {
             .draw(frame, content, rows, start, true);
 
         view::draw_footer_rule(frame, rule);
-        let close = theme::keycap_action("Esc", "Close", theme::dialog());
-        self.close.set(Rect {
-            width: footer.width.min(close.width() as u16),
-            ..footer
-        });
-        frame.render_widget(close, footer);
+        let close_area = Rect::new(
+            footer.x,
+            footer.y,
+            footer.width.min(close.width() as u16),
+            footer.height.min(1),
+        );
+        self.close.set(close_area);
+        frame.render_widget(close, close_area);
 
-        let cite = theme::keycap_action(super::cite::HINT, "Cite", theme::dialog());
-        let x = self.close.get().right().saturating_add(2);
-        let width = footer.right().saturating_sub(x).min(cite.width() as u16);
-        self.cite.set(Rect::new(x, footer.y, width, footer.height));
-        frame.render_widget(cite, self.cite.get());
+        let cite_x = close_area.right().saturating_add(gap as u16);
+        let cite_width = footer.right().saturating_sub(cite_x).min(cite.width() as u16);
+        let cite_area = Rect::new(cite_x, footer.y, cite_width, close_area.height);
+        self.cite.set(cite_area);
+        frame.render_widget(cite, cite_area);
+
+        self.copy.set(Rect::default());
+        if self.doi_link.is_none() || footer.height < footer_rows {
+            return;
+        }
+
+        let x = if stacked {
+            footer.x
+        } else {
+            cite_area.right() + gap as u16
+        };
+        let width = (footer.right() - x).min(copy.width() as u16);
+        let copy_area = Rect::new(x, footer.bottom() - 1, width, 1);
+        let label = if self.copy_requested
+            && let Some(message) = feedback
+        {
+            theme::keycap_action("d", message, theme::dialog())
+        } else if width < copy.width() as u16 {
+            theme::keycap_action("d", "Copy DOI", theme::dialog())
+        } else {
+            copy
+        };
+
+        self.copy.set(copy_area);
+        frame.render_widget(label, copy_area);
+    }
+
+    fn copy_link(&mut self, graphics: &mut PageGraphics) {
+        if let Some(link) = &self.doi_link {
+            graphics.copy_doi_link(link.clone());
+            self.copy_requested = true;
+        }
     }
 
     /// Return true when the reader should regain control.
-    pub(super) fn handle(&mut self, event: Event) -> bool {
+    pub(super) fn handle(&mut self, event: Event, graphics: &mut PageGraphics) -> bool {
         let start = self.scroll.get();
         let next = match event {
             Event::Key(key) => {
                 self.scrollbar.get_mut().cancel_drag();
                 match key.code {
                     KeyCode::Esc => return true,
+                    KeyCode::Char('d') if key.modifiers.is_empty() => {
+                        self.copy_link(graphics);
+                        return false;
+                    }
                     KeyCode::Up | KeyCode::Char('k') => start.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => start + 1,
                     KeyCode::PageUp => start.saturating_sub(self.page.get()),
@@ -230,6 +284,11 @@ impl Dialog {
                     MouseEventKind::ScrollDown => start + WHEEL_ROWS,
                     MouseEventKind::Down(MouseButton::Left) => {
                         let point = Position::new(mouse.column, mouse.row);
+                        if self.copy.get().contains(point) {
+                            self.copy_link(graphics);
+                            return false;
+                        }
+
                         return !self.area.get().contains(point)
                             || self.close.get().contains(point);
                     }
@@ -240,5 +299,175 @@ impl Dialog {
         };
         self.scroll.set(next.min(self.limit.get()));
         false
+    }
+}
+
+fn doi_link(value: &str) -> Option<String> {
+    let value = value.trim_matches(' ');
+    let lower = value.to_ascii_lowercase();
+    let prefixes = [
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi:",
+    ];
+    let doi = prefixes
+        .iter()
+        .find(|prefix| lower.starts_with(**prefix))
+        .map_or(value, |prefix| {
+            value[prefix.len()..].trim_start_matches(' ')
+        });
+
+    let (registrant, suffix) = doi.strip_prefix("10.")?.split_once('/')?;
+    const REGISTRANT_DIGITS: std::ops::RangeInclusive<usize> = 4..=9;
+    if !REGISTRANT_DIGITS.contains(&registrant.len())
+        || !registrant.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+
+    // Accept literal path segments only. Escapes and dot segments can change
+    // the resolved identifier, and queries and fragments are not part of it.
+    if suffix
+        .split('/')
+        .any(|part| matches!(part, "" | "." | ".."))
+        || !suffix
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "-._~!$&'()*+,;=:@/".contains(ch))
+    {
+        return None;
+    }
+
+    Some(format!("https://doi.org/{doi}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_only_literal_doi_paths() {
+        for prefix in ["", "DOI: ", "HTTPS://DOI.ORG/", "http://dx.doi.org/"] {
+            let input = format!(" {prefix}10.1234/Study.v1(A)/b ");
+            assert_eq!(
+                doi_link(&input).as_deref(),
+                Some("https://doi.org/10.1234/Study.v1(A)/b")
+            );
+        }
+
+        for invalid in [
+            "",
+            "10.1/x",
+            "10.123A/x",
+            "10.1234/",
+            "10.1234/../x",
+            "10.1234/%2E%2E/x",
+            "10.1234/x?query",
+            "10.1234/x#frag",
+            "10.1234/x\\y",
+            "10.1234/x y",
+            "10.1234/x\ny",
+            "10.1234/x\x1b",
+            "https://doi.org.example/10.1234/x",
+        ] {
+            assert_eq!(doi_link(invalid), None, "{invalid:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paper_information_copies_by_key_and_retries_by_mouse() {
+        use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+
+        use crossterm::event::{KeyEvent, KeyModifiers, MouseEvent};
+        use ratatui::{Terminal, backend::TestBackend};
+
+        // Restrict clipboard helpers to the child process's private PATH.
+        let Some(directory) = env::var_os("DIDAKT_DOI_TEST_DIR") else {
+            let directory = tempfile::tempdir().unwrap();
+            let status = Command::new(env::current_exe().unwrap())
+                .arg("paper_information_copies_by_key_and_retries_by_mouse")
+                .env("DIDAKT_DOI_TEST_DIR", directory.path())
+                .env("PATH", directory.path())
+                .env("WAYLAND_DISPLAY", "test")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        };
+
+        let directory = Path::new(&directory);
+        assert_eq!(env::var_os("PATH").unwrap(), directory);
+        let mut graphics = PageGraphics::default();
+        let mut dialog = Dialog::default();
+        let key = Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        let mut terminal = Terminal::new(TestBackend::new(26, 12)).unwrap();
+
+        for doi in [None, Some("invalid")] {
+            dialog.publication(&Publication {
+                doi: doi.map(str::to_owned),
+                ..Default::default()
+            });
+            terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
+            assert!(!dialog.handle(key.clone(), &mut graphics));
+            assert!(dialog.copy.get().is_empty());
+            assert!(!graphics.is_pending());
+        }
+
+        dialog.publication(&Publication {
+            doi: Some("doi:10.1234/Study".into()),
+            ..Default::default()
+        });
+        terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
+        assert!(!dialog.handle(key, &mut graphics));
+        let compact = terminal.backend().to_string();
+        assert!(compact.contains("Copy DOI link"));
+        assert!(compact.contains("Close"));
+        wait_for_feedback(&mut graphics, "Copy failed");
+
+        let helper = if cfg!(target_os = "macos") {
+            "pbcopy"
+        } else {
+            "wl-copy"
+        };
+        let helper = directory.join(helper);
+        fs::write(
+            &helper,
+            "#!/bin/sh\n/bin/cat > \"$DIDAKT_DOI_TEST_DIR/link\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+
+        terminal
+            .draw(|frame| dialog.draw(frame, graphics.doi_feedback()))
+            .unwrap();
+        assert!(terminal.backend().to_string().contains("Copy failed"));
+        let target = dialog.copy.get();
+        let click = Event::Mouse(MouseEvent {
+            column: target.x,
+            row: target.y,
+            kind: MouseEventKind::Down(MouseButton::Left),
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(!dialog.handle(click, &mut graphics));
+        wait_for_feedback(&mut graphics, "Copied");
+        assert_eq!(
+            fs::read_to_string(directory.join("link")).unwrap(),
+            "https://doi.org/10.1234/Study"
+        );
+    }
+
+    #[cfg(unix)]
+    fn wait_for_feedback(graphics: &mut PageGraphics, expected: &str) {
+        use std::time::{Duration, Instant};
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while graphics.doi_feedback().is_none() {
+            assert!(Instant::now() < deadline);
+            graphics.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(graphics.doi_feedback(), Some(expected));
     }
 }

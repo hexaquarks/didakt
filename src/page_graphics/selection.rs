@@ -105,6 +105,7 @@ pub(super) struct Selection {
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     chat_copied_until: Option<Instant>,
+    doi_feedback: Option<(&'static str, Instant)>,
     citation_result: Option<bool>,
     copy: Option<CopyJob>,
     queued_copies: VecDeque<ClipboardWrite>,
@@ -117,6 +118,7 @@ pub(super) struct Selection {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CopySource {
+    Doi,
     Citation,
     Chat,
     Pdf,
@@ -351,6 +353,11 @@ impl Selection {
             }
         }
 
+        if self.doi_feedback.is_some_and(|(_, until)| now >= until) {
+            self.doi_feedback = None;
+            changed = true;
+        }
+
         if let Some(job) = self.copy.take_if(|job| job.worker.is_finished()) {
             let copied = job.worker.join().unwrap_or(false);
             self.record_copy_result(job.source, copied);
@@ -434,7 +441,7 @@ impl Selection {
         }
 
         // Repeated PDF shortcuts replace the pending reader write. Keep
-        // every chat selection and citation in order, even with a slow helper.
+        // chat, citation and DOI writes in order, even with a slow helper.
         self.queued_copies
             .retain(|write| write.source != CopySource::Pdf);
         self.message = Some(COPYING);
@@ -454,6 +461,10 @@ impl Selection {
 
         let confirmation = copied.then(|| Instant::now() + COPY_FEEDBACK_DURATION);
         match source {
+            CopySource::Doi => {
+                let message = if copied { "Copied" } else { "Copy failed" };
+                self.doi_feedback = Some((message, Instant::now() + COPY_FEEDBACK_DURATION));
+            }
             CopySource::Citation => self.citation_result = Some(copied),
             CopySource::Chat => self.chat_copied_until = confirmation,
             CopySource::Pdf if self.message == Some(COPYING) => {
@@ -860,6 +871,15 @@ impl PageGraphics {
             queued_copies: std::mem::take(&mut self.selection.queued_copies),
             ..Selection::default()
         };
+    }
+
+    pub(crate) fn copy_doi_link(&mut self, link: String) {
+        self.selection.doi_feedback = None;
+        self.selection.queue_copy(CopySource::Doi, link);
+    }
+
+    pub(crate) fn doi_feedback(&self) -> Option<&'static str> {
+        self.selection.doi_feedback.map(|(message, _)| message)
     }
 
     pub(crate) fn copy_citation(&mut self, text: String) {
@@ -1317,6 +1337,7 @@ mod tests {
         assert_eq!(reader.selection.queued_copies.len(), 1);
 
         reader.copy_chat_text("first".into());
+        reader.copy_doi_link("https://doi.org/10.1234/Study".into());
         reader.copy_citation("citation".into());
         reader.copy_chat_text("second".into());
         reader.selection.pages.insert(2, page("β"));
@@ -1329,7 +1350,10 @@ mod tests {
             .iter()
             .map(|write| write.text.as_str())
             .collect();
-        assert_eq!(pending, ["first", "citation", "second", "α\nβ"]);
+        assert_eq!(
+            pending,
+            ["first", "https://doi.org/10.1234/Study", "citation", "second", "α\nβ"]
+        );
 
         release.send(()).unwrap();
         assert!(reader.selection.copy.take().unwrap().worker.join().unwrap());
