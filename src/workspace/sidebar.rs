@@ -990,7 +990,7 @@ fn entry_style(entry: Entry, selected: bool, active: bool, hovered: bool) -> Sty
     if entry != Entry::Following && (selected || active) {
         title.bg(theme::SELECTION)
     } else if hovered {
-        title.bg(theme::DIVIDER)
+        title.bg(theme::HOVER_ROW)
     } else {
         title
     }
@@ -1044,8 +1044,8 @@ mod tests {
         assert!(!sidebar.hover(Some(title)));
 
         let hovered = draw(&sidebar, 24, 28, &[]);
-        assert_eq!(hovered[title].bg, theme::DIVIDER);
-        assert_eq!(hovered[blank].bg, theme::DIVIDER);
+        assert_eq!(hovered[title].bg, theme::HOVER_ROW);
+        assert_eq!(hovered[blank].bg, theme::HOVER_ROW);
         for x in browse.x..browse.right() {
             assert_eq!(hovered[(x, blank.y)].symbol(), " ");
         }
@@ -1317,7 +1317,7 @@ mod tests {
         render(&mut terminal, &sidebar);
 
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[hovered_title].bg, theme::DIVIDER);
+        assert_eq!(buffer[hovered_title].bg, theme::HOVER_ROW);
         assert_eq!(buffer[(following.x, following.y)].fg, theme::FOCUS);
 
         assert!(sidebar.hover(None));
@@ -1574,10 +1574,10 @@ mod tests {
 
         let buffer = draw(&sidebar, 24, 28, FAVORITES);
         for y in hovered.y..hovered.bottom() {
-            assert_ne!(buffer[(hovered.x, y)].bg, theme::DIVIDER);
+            assert_ne!(buffer[(hovered.x, y)].bg, theme::HOVER_ROW);
             let marker = hovered.x + ROOT_TITLE_COLUMN as u16 - 1;
-            assert_eq!(buffer[(marker, y)].bg, theme::DIVIDER);
-            assert_eq!(buffer[(hovered.right() - 1, y)].bg, theme::DIVIDER);
+            assert_eq!(buffer[(marker, y)].bg, theme::HOVER_ROW);
+            assert_eq!(buffer[(hovered.right() - 1, y)].bg, theme::HOVER_ROW);
         }
         assert_eq!(
             buffer[(hovered.x + ROOT_TITLE_COLUMN as u16, hovered.y + 1)].symbol(),
