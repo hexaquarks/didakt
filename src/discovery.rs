@@ -1,3 +1,8 @@
+mod citations;
+pub use citations::{
+    CitationAvailability, CitationCompletion, CitationDirection, CitationPage, CitationRequest,
+    CitationRow,
+};
 mod query;
 mod sources;
 

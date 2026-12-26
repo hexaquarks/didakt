@@ -5768,6 +5768,42 @@ fn discover_papers_show_a_track_only_when_the_rendered_rows_overflow() {
     assert!(!tall.contains('▕'), "All papers should fit in {tall}");
 }
 
+#[test]
+fn discovery_shows_index_counts_only_when_known_at_both_widths() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    filter_subjects(&mut workspace, "dec.GDS");
+    press(&mut workspace, KeyCode::Enter);
+    let first = workspace.take_discovery_update().unwrap();
+    let mut paper = parse_feed(PAPERS).unwrap().remove(0);
+
+    for (rank, count) in [Some(1452), Some(0), None].into_iter().enumerate() {
+        paper.id = PaperId::OpenAlex {
+            openalex_id: format!("W{}", rank + 1),
+            pdf_digest: blake3::hash(PDF).to_hex().to_string(),
+        };
+        paper.title = format!("Results for group {rank}");
+        paper
+            .publication
+            .get_or_insert_with(Default::default)
+            .cited_by_count = count;
+        assert!(workspace.finish_discovery(Completion {
+            generation: first.generation,
+            result: Ok(FeedResults::Readable {
+                rank,
+                paper: Box::new(paper.clone()),
+            }),
+        }));
+    }
+
+    for width in [58, 132] {
+        let screen = render(&workspace, width, 32);
+        assert!(screen.contains("Cited by 1452"), "{screen}");
+        assert!(screen.contains("Cited by 0"), "{screen}");
+        assert_eq!(screen.matches("Cited by").count(), 2, "{screen}");
+    }
+}
+
 fn stream_verified_papers() -> (Workspace, Request) {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
