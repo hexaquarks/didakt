@@ -18,7 +18,7 @@ use didakt::{
     discovery::{ArrivalCompletion, Client},
     workspace::Workspace,
 };
-use ratatui::{DefaultTerminal, layout::Rect};
+use ratatui::{Terminal, backend::CrosstermBackend, layout::Rect};
 use zeroize::Zeroize;
 
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -33,6 +33,14 @@ const READER_BURST_GAP: Duration = Duration::from_millis(1);
 const RAPID_TICK_INTERVAL: Duration = Duration::from_millis(30);
 const RAPID_TICKS_PER_EXTRA_STEP: usize = 4;
 
+type AppTerminal = Terminal<CrosstermBackend<io::BufWriter<io::Stdout>>>;
+
+fn frame_writer<W: io::Write>(output: W) -> io::BufWriter<W> {
+    // A page of Kitty placeholders exceeds stdout's line buffer. Give tmux
+    // the rows together when Ratatui flushes the draw.
+    io::BufWriter::with_capacity(64 * 1024, output)
+}
+
 fn main() -> io::Result<()> {
     let shutdown_requested = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
@@ -41,7 +49,10 @@ fn main() -> io::Result<()> {
     }
 
     let mut workspace = Workspace::local()?;
-    let session = ratatui::try_init().and_then(|terminal| {
+    let session = ratatui::try_init().and_then(|_| {
+        let backend = CrosstermBackend::new(frame_writer(io::stdout()));
+        let terminal = Terminal::new(backend)?;
+
         // Preserve the original terminal mode before a graphics probe can time out.
         workspace.detect_pdf_graphics();
         run(terminal, &mut workspace, &shutdown_requested)
@@ -52,7 +63,7 @@ fn main() -> io::Result<()> {
 }
 
 fn run(
-    mut terminal: DefaultTerminal,
+    mut terminal: AppTerminal,
     workspace: &mut Workspace,
     shutdown_requested: &AtomicBool,
 ) -> io::Result<()> {
@@ -71,13 +82,13 @@ fn run(
         )
     });
     drop(input_mode);
-    let cleanup = workspace.stop_pdf_graphics(terminal.backend_mut());
+    let cleanup = workspace.stop_pdf_graphics(&mut io::stdout());
 
     workspace.finish_notes().and(session).and(cleanup)
 }
 
 fn run_events(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut AppTerminal,
     workspace: &mut Workspace,
     shutdown_requested: &AtomicBool,
     input_mode: &mut InputMode,
@@ -125,13 +136,13 @@ fn run_events(
                     input_mode.update_selection_keys(writer, workspace.pdf_selection_active())?;
                     input_mode.update_cursor(writer, workspace.vim_insert_cursor())?;
                     terminal.draw(|frame| workspace.draw(frame))?;
-                    workspace.flush_pdf_graphics(terminal.backend_mut())
+                    workspace.flush_pdf_graphics(writer)
                 })?;
                 workspace.record_pdf_presentation();
                 redraw = false;
             }
 
-            if workspace.recover_pdf_uploads(terminal.backend_mut())? {
+            if workspace.recover_pdf_uploads(&mut io::stdout())? {
                 redraw = true;
                 continue;
             }
@@ -410,7 +421,7 @@ impl WheelSpeed {
 }
 
 fn update_bracketed_paste(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut AppTerminal,
     enable: bool,
     enabled: &mut bool,
 ) -> io::Result<()> {
@@ -563,6 +574,21 @@ fn disable_workspace_input(writer: &mut impl io::Write) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
+
+    #[test]
+    fn page_rows_reach_stdout_together_at_the_draw_boundary() {
+        use std::io::Write;
+
+        let mut output = frame_writer(Vec::new());
+        let row = [b'X'; 150];
+        for _ in 0..58 {
+            output.write_all(&row).unwrap();
+        }
+
+        assert!(output.get_ref().is_empty());
+        output.flush().unwrap();
+        assert_eq!(output.get_ref().len(), 58 * row.len());
+    }
 
     #[test]
     fn buffered_paste_claims_partial_frames_before_polling_and_after_idle() {
