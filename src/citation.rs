@@ -5,9 +5,11 @@ use crate::paper::{Paper, PaperId};
 
 mod bibtex;
 mod names;
+mod ris;
 mod styles;
 
 use names::Author;
+pub(crate) use ris::format_ris;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CitationStyle {

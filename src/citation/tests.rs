@@ -445,3 +445,92 @@ fn bibtex_undated_unicode_editions_keep_their_keys_when_reordered() {
     assert_eq!(original, format!("{c}\n\n{a}\n\n{b}"));
     assert_eq!(reordered, format!("{b}\n\n{c}\n\n{a}"));
 }
+
+#[test]
+fn ris_matches_zotero_fields_and_keeps_records_separate() {
+    let mut first = article();
+    first.id = PaperId::record("W123").unwrap();
+    first.title = "Érosion 雪".into();
+    first.authors = vec!["Zoë García".into(), "水 Team".into(), "Chen, Lin".into()];
+    first.pdf_url = "https://example.org/study.pdf".into();
+
+    let mut second = article();
+    second.id = PaperId::record("PMC42").unwrap();
+    second.authors = vec!["de Silva IV".into()];
+    second.title = "Follow-up".into();
+    second.published_at = None;
+    second.publication = Some(Box::new(Publication {
+        medline_id: Some("MED17".into()),
+        ..Default::default()
+    }));
+
+    // Zotero's RIS translator splits AU at the first comma and reads T2 as
+    // the journal title. Assert the actual interchange text independently.
+    let output = format_ris(&[&first, &second]);
+    assert_eq!(output, format_ris(&[&first, &second]));
+    assert_eq!(
+        output,
+        "TY  - JOUR
+TI  - Érosion 雪
+AU  - García, Zoë
+AU  - 水 Team
+AU  - Chen, Lin
+PY  - 2022
+DA  - 2022/01/01
+T2  - Alpine Studies
+VL  - 12
+IS  - 3
+SP  - 41
+EP  - 55
+DO  - 10.1234/snow
+ID  - W123
+AN  - OpenAlex W123
+UR  - https://openalex.org/W123
+L1  - https://example.org/study.pdf
+ER  -
+TY  - GEN
+TI  - Follow-up
+AU  - de Silva, I. V.
+ID  - PMC42
+AN  - Europe PMC PMC42 (MED17)
+UR  - https://europepmc.org/article/PMC/PMC42
+ER  -
+"
+    );
+}
+
+#[test]
+fn ris_omits_placeholders_and_private_links_and_contains_multiline_fields() {
+    let mut paper = article();
+    paper.id = PaperId::record("W71").unwrap();
+    paper.title = paper.id.label();
+    paper.summary = "First\r\nER  -\nTY  - BOOK\u{2028}AU  - Fake".into();
+    paper.authors = vec!["Research Group\rER  -".into()];
+    let publication = paper.publication.as_mut().unwrap();
+    publication.first_page = Some("17\u{85}TY  - JOUR".into());
+    publication.doi = Some("invalid".into());
+    publication.venue = Some("Proceedings of Ice\nUR  - injected".into());
+
+    for link in [
+        "/tmp/private.pdf",
+        "file:///tmp/private.pdf",
+        "https://example.org/private?token=secret",
+        "https://example.org/private\nTY  - JOUR",
+    ] {
+        paper.pdf_url = link.into();
+        let output = format_ris(&[&paper]);
+        let tags: Vec<_> = output
+            .lines()
+            .map(|line| line.split_once("  -").unwrap().0)
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                "TY", "AU", "AB", "PY", "DA", "T2", "VL", "IS", "SP", "EP", "ID", "AN", "UR", "ER"
+            ]
+        );
+        assert!(output.starts_with("TY  - CONF\n"));
+        assert!(output.contains("AB  - First ER - TY - BOOK AU - Fake\n"));
+        assert!(!output.contains("private"));
+    }
+}

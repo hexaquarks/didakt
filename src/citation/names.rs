@@ -151,6 +151,15 @@ impl Author {
         }
     }
 
+    pub fn ris(&self) -> String {
+        let family = self.family_with_suffix();
+        if self.given.is_empty() {
+            return family;
+        }
+
+        format!("{family}, {}", self.given)
+    }
+
     pub fn bibtex(&self) -> String {
         let name = match &self.suffix {
             _ if self.given.is_empty() => self.family_with_suffix(),
