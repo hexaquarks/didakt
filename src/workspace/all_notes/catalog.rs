@@ -1,11 +1,12 @@
 use std::{
-    cmp::Reverse,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     path::Path,
 };
 
-use time::OffsetDateTime;
+use pulldown_cmark::{Event, Parser, TagEnd};
+use time::{OffsetDateTime, UtcOffset};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     discovery::Provider,
@@ -13,7 +14,7 @@ use crate::{
     paper_notes::PaperNotes,
     projects::{Project, ProjectId, Projects},
     taxonomy::BrowseTree,
-    workspace::{notebook_store, research::ResearchStore},
+    workspace::{activity, notebook_sources, notebook_store, research::ResearchStore},
 };
 
 #[derive(Default)]
@@ -26,6 +27,9 @@ pub(in crate::workspace) struct Catalog {
 pub(super) struct Entry {
     pub title: String,
     pub source: Source,
+    pub words: usize,
+    pub linked_papers: usize,
+    pub added: Option<OffsetDateTime>,
     pub modified: OffsetDateTime,
     pub text: String,
     pub(super) references: Option<super::excerpt::ReferenceExcerpt>,
@@ -65,14 +69,59 @@ impl Kind {
     }
 }
 
+pub(super) fn local(at: OffsetDateTime) -> OffsetDateTime {
+    let offset = UtcOffset::local_offset_at(at).unwrap_or(UtcOffset::UTC);
+    at.checked_to_offset(offset).unwrap_or(at)
+}
+
+fn word_count(markdown: &str) -> usize {
+    // Join inline formatting fragments before splitting words (e.g. astro**physics**).
+    let mut visible = String::new();
+    for event in Parser::new_ext(markdown, crate::markdown::parser_options()) {
+        match event {
+            Event::Text(text)
+            | Event::Code(text)
+            | Event::InlineMath(text)
+            | Event::DisplayMath(text) => {
+                visible.push_str(&text);
+            }
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::Item
+                | TagEnd::CodeBlock
+                | TagEnd::TableCell,
+            ) => {
+                visible.push(' ');
+            }
+            _ => {}
+        }
+    }
+
+    visible
+        .split_whitespace()
+        .filter(|part| !part.contains("://") && !part.starts_with("www."))
+        .map(|part| part.unicode_words().count())
+        .sum()
+}
+
 impl Entry {
     fn new(title: String, source: Source, modified: OffsetDateTime, text: String) -> Self {
         let searchable = format!("{title}\n{text}").to_lowercase();
 
+        let links = notebook_sources::extract(&text);
+        let papers: HashSet<_> = links.iter().map(|link| link.paper_id().work_id()).collect();
+
         Self {
             title,
             source,
-            modified,
+            words: word_count(&text),
+            linked_papers: papers.len(),
+            added: None,
+            modified: local(modified),
             references: super::excerpt::ReferenceExcerpt::parse(&text),
             text,
             searchable,
@@ -253,6 +302,15 @@ impl Catalog {
             }
         }
 
+        let additions = activity::document_additions(library);
+        for entry in &mut catalog.notes {
+            let target = match &entry.source {
+                Source::Paper(paper) => activity::Target::Note(paper.id.clone()),
+                Source::Notebook(id) => activity::Target::Notebook(*id),
+            };
+            entry.added = additions.get(&target).copied().map(local);
+        }
+
         catalog.warning = warnings.first().map(|first| {
             if warnings.len() > 1 {
                 format!("{} warnings. {first}", warnings.len())
@@ -260,7 +318,6 @@ impl Catalog {
                 first.clone()
             }
         });
-        catalog.notes.sort_by_key(|entry| Reverse(entry.modified));
         catalog
     }
 }
@@ -285,6 +342,25 @@ mod tests {
             OffsetDateTime::UNIX_EPOCH,
             text,
         )
+    }
+
+    #[test]
+    fn all_notes_counts_visible_words_and_distinct_papers() {
+        let entry = notebook(
+            concat!(
+                "# **Survey**\n\n",
+                "- [x] [One](didakt://arxiv/2610.90001/v1?p=7) ",
+                "[Two](didakt://arxiv/2610.90001/v1?p=8) ",
+                "[Three](didakt://arxiv/2610.90001/v2) ",
+                "[Four](didakt://arxiv/2610.90002/v1)\n\n",
+                "astro**physics** [source](https://example.com) <https://example.org>\n\n",
+                "<!-- didakt-transfer:00000000-0000-0000-0000-000000000000 -->",
+            )
+            .into(),
+        );
+
+        assert_eq!(entry.words, 7);
+        assert_eq!(entry.linked_papers, 2);
     }
 
     #[test]

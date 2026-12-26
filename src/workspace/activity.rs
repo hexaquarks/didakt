@@ -6,6 +6,7 @@ use crate::scrollbar::ListScroll;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use store::Resolution;
@@ -47,7 +48,7 @@ pub(super) enum Action {
     Unstarred,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub(super) enum Target {
     Paper(PaperId),
     Note(PaperId),
@@ -109,6 +110,28 @@ impl Event {
         }
         repeated
     }
+}
+
+// Read ungrouped history. The Activity view folds subsequent edits into creation rows
+// and displays the time of the last edit in each group.
+pub(super) fn document_additions(directory: &Path) -> HashMap<Target, OffsetDateTime> {
+    let mut dates = HashMap::new();
+    let library = Library::new(directory.to_owned());
+    let events = store::load(&library).unwrap_or_default();
+
+    for event in events.into_iter().rev() {
+        match event.action {
+            Action::CreatedNote | Action::CreatedNotebook => {
+                dates.insert(event.target, event.at);
+            }
+            Action::ClearedNote | Action::ClearedNotebook => {
+                dates.remove(&event.target);
+            }
+            _ => {}
+        }
+    }
+
+    dates
 }
 
 impl Recorder {

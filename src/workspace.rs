@@ -597,8 +597,10 @@ impl Workspace {
         let assistant_changed = self.poll_assistant();
         let detached_changed = self.all_notes.editor.poll(now);
         // The catalog can arrive before the saved titles needed for imported notes.
-        let catalog_changed =
-            !self.dashboard.is_loading() && self.all_notes.poll(self.dashboard.saved());
+        let catalog_changed = !self.dashboard.is_loading()
+            && self
+                .all_notes
+                .poll(self.dashboard.saved(), self.notes_screen());
         let notes_changed = self.notes.poll(now);
         let notebook_changed = self.notebook.poll(now);
         if notebook_changed && let Some(source) = self.notebook.take_saved_source() {

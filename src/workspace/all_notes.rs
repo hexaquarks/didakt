@@ -43,6 +43,8 @@ pub(super) struct AllNotes {
     catalog: Catalog,
     results: Vec<usize>,
     selected: usize,
+    sort: Sort,
+    last_minute: Option<i64>,
     query: String,
     project: Option<ProjectId>,
     kind: Kind,
@@ -55,6 +57,22 @@ pub(super) struct AllNotes {
     preview_area: Cell<Rect>,
     header_hits: RefCell<Vec<(Rect, KeyCode)>>,
     hits: RefCell<Vec<(Rect, usize)>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Sort {
+    #[default]
+    Edited,
+    Added,
+}
+
+impl Sort {
+    fn timestamp(self, entry: &Entry) -> Option<time::OffsetDateTime> {
+        match self {
+            Self::Edited => Some(entry.modified),
+            Self::Added => entry.added,
+        }
+    }
 }
 
 struct NotebookVisit {
@@ -170,9 +188,14 @@ impl AllNotes {
         self.catalog.notes.get(*self.results.get(self.selected)?)
     }
 
-    pub(super) fn poll(&mut self, saved: &crate::library::SavedPapers) -> bool {
+    pub(super) fn poll(&mut self, saved: &crate::library::SavedPapers, visible: bool) -> bool {
         let Some(pending) = &self.pending else {
-            return false;
+            if !visible || self.results.is_empty() || self.typing() {
+                return false;
+            }
+
+            let minute = time::OffsetDateTime::now_utc().unix_timestamp() / 60;
+            return self.last_minute.replace(minute) != Some(minute);
         };
 
         let mut catalog = match pending.try_recv() {
@@ -208,6 +231,7 @@ impl AllNotes {
             }
         }
 
+        self.sort_results();
         self.selected = retained
             .and_then(|source| {
                 self.results
@@ -220,6 +244,30 @@ impl AllNotes {
         }
         self.scroll.get_mut().reveal_selection();
         self.update_preview();
+    }
+
+    fn sort_results(&mut self) {
+        let notes = &self.catalog.notes;
+        self.results
+            .sort_by_key(|&index| (std::cmp::Reverse(self.sort.timestamp(&notes[index])), index));
+    }
+
+    fn toggle_sort(&mut self) {
+        let selected = self.results.get(self.selected).copied();
+        self.sort = match self.sort {
+            Sort::Edited => Sort::Added,
+            Sort::Added => Sort::Edited,
+        };
+        self.sort_results();
+
+        if let Some(selected) = selected {
+            self.selected = self
+                .results
+                .iter()
+                .position(|&index| index == selected)
+                .unwrap_or_default();
+        }
+        self.scroll.get_mut().reveal_selection();
     }
 
     fn select(&mut self, index: usize) {
@@ -634,7 +682,10 @@ impl Workspace {
                 notes.mode = Mode::List;
                 notes.cycle_project();
             }
-            KeyCode::Char('r') => self.reload_notes(),
+            KeyCode::Char('r') if notes.catalog.warning.is_some() || notes.behind.is_some() => {
+                self.reload_notes()
+            }
+            KeyCode::Char('r') if notes.pending.is_none() => notes.toggle_sort(),
             _ if notes.pending.is_some() => {}
             KeyCode::Enter | KeyCode::Right => {
                 let Some(entry) = self.all_notes.selected() else {

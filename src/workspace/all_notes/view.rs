@@ -6,6 +6,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::Block,
 };
+use time::OffsetDateTime;
 
 use crate::{
     scrollbar::{ListRows, Scroll, is_wheel},
@@ -14,13 +15,15 @@ use crate::{
         Focus, Workspace,
         library::{paper_list_body, paper_list_heading, row},
         sidebar::Destination,
+        terminal_icons::ghostty_icons_available,
         text::{project_label, truncate},
         view::{PaneFooter, StatusCommand, below_header, draw_empty_state, draw_footer_rule},
     },
 };
 
-use super::{AllNotes, Entry, Mode, Picker, Source, TITLE};
+use super::{AllNotes, Entry, Mode, Picker, Sort, Source, TITLE, catalog::local};
 
+const FULL_FILTER_COLUMNS: u16 = 82;
 const ENTRY_ROWS: u16 = 4;
 const MIN_LIST_ROWS: u16 = 3;
 const DATE_GAP: usize = 2;
@@ -105,7 +108,17 @@ impl Workspace {
         }
 
         let header = paper_list_heading(area);
-        let title_width = notes.draw_search(frame, header, focused);
+        let mut title_width = notes.draw_search(frame, header, focused);
+        if header.width < FULL_FILTER_COLUMNS {
+            title_width = notes.draw_sort(
+                frame,
+                Rect {
+                    width: title_width,
+                    ..header
+                },
+                true,
+            );
+        }
         notes.draw_title(
             frame,
             Rect {
@@ -291,6 +304,16 @@ impl AllNotes {
             let total = format!("  {count} {noun}");
             if title.width() + total.len() <= usize::from(header.width) {
                 title.push_span(Span::styled(total, theme::muted()));
+                let sum = self
+                    .results
+                    .iter()
+                    .map(|&i| self.catalog.notes[i].words)
+                    .sum();
+                let available = usize::from(header.width) - title.width();
+                let totals = [format!("  {}", words(sum)), format!("  {sum}w")];
+                if let Some(total) = totals.into_iter().find(|text| text.len() <= available) {
+                    title.push_span(Span::styled(total, theme::muted()));
+                }
             }
         }
 
@@ -350,13 +373,38 @@ impl AllNotes {
         header.width - width - HEADER_GAP
     }
 
+    fn draw_sort(&self, frame: &mut Frame, area: Rect, compact: bool) -> u16 {
+        if self.behind.is_some() || self.pending.is_some() || self.catalog.warning.is_some() {
+            return area.width;
+        }
+
+        let label = match (self.sort, compact) {
+            (Sort::Edited, false) => "Recently edited ↓",
+            (Sort::Added, false) => "Recently added ↓",
+            (Sort::Edited, true) => "Edited ↓",
+            (Sort::Added, true) => "Added ↓",
+        };
+        let control = theme::shortcuts(&[("r", label)]);
+        let width = control.width() as u16;
+        if area.width < MIN_TITLE_COLUMNS + HEADER_GAP + width {
+            return area.width;
+        }
+
+        let hit = Rect::new(area.right() - width, area.y, width, 1);
+        frame.render_widget(control, hit);
+        self.header_hits
+            .borrow_mut()
+            .push((hit, KeyCode::Char('r')));
+        area.width - width - HEADER_GAP
+    }
+
     fn draw_filters(&self, frame: &mut Frame, area: Rect) {
         let kind = self.kind.label();
         let project = self
             .project
             .and_then(|id| self.catalog.projects.get(id))
             .map_or("All projects", |project| project.name());
-        let row = Rect {
+        let mut row = Rect {
             height: area.height.min(1),
             ..area
         };
@@ -373,7 +421,11 @@ impl AllNotes {
             return;
         }
 
-        let type_control = theme::shortcuts(&[("t", kind)]);
+        if row.width >= FULL_FILTER_COLUMNS {
+            row.width = self.draw_sort(frame, row, false);
+        }
+
+        let type_control = theme::subject_picker("t", kind);
         let type_width = row.width.min(type_control.width() as u16);
         let type_area = Rect {
             width: type_width,
@@ -384,10 +436,16 @@ impl AllNotes {
             .borrow_mut()
             .push((type_area, KeyCode::Char('t')));
 
-        let subject = Picker::subject_label(self.subjects.as_ref(), false);
         let remaining = row.width.saturating_sub(type_width + 2 * HEADER_GAP);
+        let compact = remaining < 38;
+        let subject = Picker::subject_label(self.subjects.as_ref(), compact);
+        let project = if compact && self.project.is_none() {
+            "Projects"
+        } else {
+            project
+        };
         let desired = theme::subject_picker("s", &subject).width() as u16;
-        let project_control = theme::shortcuts(&[("f", project)]);
+        let project_control = theme::subject_picker("f", project);
         let project_reserve = (project_control.width() as u16).min(remaining / 2);
         let subject_width = desired.min(remaining - project_reserve);
         let project_width = (remaining - subject_width).min(project_control.width() as u16);
@@ -395,11 +453,14 @@ impl AllNotes {
         let project_area = Rect::new(project_x, row.y, project_width, row.height);
 
         if self.catalog.projects.records().is_empty() {
-            frame.render_widget(Line::styled(project, theme::muted()), project_area);
+            frame.render_widget(
+                Line::styled(format!("{project} ▾"), theme::muted()),
+                project_area,
+            );
         } else {
             let label_width =
-                usize::from(project_width).saturating_sub(theme::keycap("f").width() + 1);
-            let control = theme::shortcuts(&[("f", &project_label(project, label_width))]);
+                usize::from(project_width).saturating_sub(theme::subject_picker("f", "").width());
+            let control = theme::subject_picker("f", &project_label(project, label_width));
             let hit = Rect {
                 width: project_width.min(control.width() as u16),
                 ..project_area
@@ -491,26 +552,39 @@ impl AllNotes {
             self.scroll.borrow_mut().clear_geometry();
             return;
         }
-        // Omit inter-row gaps when they would displace the second result.
-        let height = if area.height < ENTRY_ROWS * 2 {
-            MIN_LIST_ROWS.min(area.height)
-        } else {
-            ENTRY_ROWS
+        let now = local(OffsetDateTime::now_utc());
+        let timestamp = |index: usize| {
+            self.sort
+                .timestamp(&self.catalog.notes[self.results[index]])
         };
-        let mut scroll = self.scroll.borrow_mut();
-        let rows = ListRows::new(
-            std::iter::repeat_n(usize::from(height), self.results.len()),
-            area.height,
-        );
+        let heading = |index: usize| {
+            let label = section(timestamp(index), now);
+            let first = index == 0 || section(timestamp(index - 1), now) != label;
+            (area.height >= ENTRY_ROWS * 2 && first).then_some(label)
+        };
+
+        let gap = u16::from(area.height >= ENTRY_ROWS * 2 + 1);
+        let row_height = MIN_LIST_ROWS.min(area.height);
+        let heights = (0..self.results.len())
+            .map(|index| usize::from(row_height + gap) + usize::from(heading(index).is_some()));
+        let rows = ListRows::with_trailing_gap(heights, area.height, usize::from(gap));
         let body = rows.body(area);
+        let mut scroll = self.scroll.borrow_mut();
         let window = scroll.visible(&rows, Some(self.selected));
 
-        // Inset the interactive row without moving the text or right-aligned date.
         let left = paper_list_heading(body).x;
-        let row_height = height.min(MIN_LIST_ROWS);
         let query = self.query.to_lowercase();
-        for (offset, index) in window.clone().enumerate() {
-            let y = body.y + offset as u16 * height;
+        let mut y = body.y;
+        for index in window.clone() {
+            if let Some(label) = heading(index) {
+                let header = Rect::new(left, y, body.right() - left, 1);
+                let mut line = Line::styled(format!("{label}  "), theme::muted());
+                let rule = "─".repeat(usize::from(header.width).saturating_sub(line.width()));
+                line.push_span(Span::styled(rule, theme::DIVIDER));
+                frame.render_widget(line, header);
+                y += 1;
+            }
+
             let bounds = Rect::new(left, y, body.right() - left, row_height);
             self.hits.borrow_mut().push((bounds, index));
 
@@ -519,7 +593,9 @@ impl AllNotes {
 
             let entry = &self.catalog.notes[self.results[index]];
             let content = Rect::new(body.x, y, body.width, row_height);
-            entry.draw(frame, content, selection, &query);
+            let date = date_label(timestamp(index), now);
+            entry.draw(frame, content, selection, &query, &date);
+            y += row_height + gap;
 
             if !workspace.overlay_open() {
                 workspace.hover.borrow().paint_row(frame, bounds);
@@ -554,55 +630,179 @@ impl PreviewLayout {
     }
 }
 
+fn section(at: Option<OffsetDateTime>, now: OffsetDateTime) -> &'static str {
+    let Some(at) = at else {
+        return "DATE UNKNOWN";
+    };
+
+    if at.date() == now.date() {
+        "TODAY"
+    } else if at.date() > now.date() {
+        "UPCOMING"
+    } else if (now.date() - at.date()).whole_days()
+        <= i64::from(now.weekday().number_days_from_monday())
+    {
+        "THIS WEEK"
+    } else {
+        "OLDER"
+    }
+}
+
+fn date_label(at: Option<OffsetDateTime>, now: OffsetDateTime) -> String {
+    let Some(at) = at else {
+        return "Unknown".into();
+    };
+
+    if at.date() == now.date() && at <= now {
+        let elapsed = now - at;
+        return match elapsed.whole_minutes() {
+            0 => "now".into(),
+            minutes @ 1..60 => format!("{minutes}m ago"),
+            _ => format!("{}h ago", elapsed.whole_hours()),
+        };
+    }
+
+    let month = at.month().to_string();
+    let date = format!("{} {}", &month[..3], at.day());
+    if now.year() == at.year() {
+        date
+    } else {
+        format!("{date}, {}", at.year())
+    }
+}
+
+fn words(count: usize) -> String {
+    let mut digits = count.to_string();
+    let mut index = digits.len();
+    while index > 3 {
+        index -= 3;
+        digits.insert(index, ',');
+    }
+
+    let noun = if count == 1 { "word" } else { "words" };
+    format!("{digits} {noun}")
+}
+
 impl Entry {
-    fn draw(&self, frame: &mut Frame, area: Rect, selection: row::Selection, query: &str) {
+    fn draw(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        selection: row::Selection,
+        query: &str,
+        date: &str,
+    ) {
         let inset = row::CONTENT_INSET.min(area.width.saturating_sub(1));
         let width = usize::from((area.width - inset).saturating_sub(theme::PANEL_PADDING));
-        let mut lines = area.rows().map(|line| Rect {
-            x: area.x + inset,
-            width: width as u16,
-            ..line
-        });
-        if let Some(title) = lines.next() {
-            let text = match self.source {
-                Source::Notebook(_) => project_label(&self.title, width),
-                Source::Paper(_) => truncate(&self.title, width),
-            };
-            frame.render_widget(Line::styled(text, selection.title()), title);
+        let (icon, portable, color) = match self.source {
+            Source::Paper(_) => ("", "▤", theme::LAVENDER),
+            Source::Notebook(_) => ("", "◫", theme::TEAL),
+        };
+        let glyph = if ghostty_icons_available() {
+            icon
+        } else {
+            portable
+        };
+        let mut content = Rect::new(area.x + inset, area.y, width as u16, area.height);
+        if width >= 16 {
+            frame.render_widget(Span::styled(glyph, color), content);
+            content.x += 2;
+            content.width -= 2;
         }
 
-        if let Some(metadata) = lines.next() {
-            frame.render_widget(self.metadata_line(width), metadata);
+        let width = usize::from(content.width);
+        let mut lines = content.rows();
+        if let Some(title) = lines.next() {
+            let minimum_title = if date.len() > 8 { 14 } else { 10 };
+            let show_date = width >= date.len() + DATE_GAP + minimum_title;
+            let title_width = if show_date {
+                width - date.len() - DATE_GAP
+            } else {
+                width
+            };
+            let text = match self.source {
+                Source::Notebook(_) => project_label(&self.title, title_width),
+                Source::Paper(_) => truncate(&self.title, title_width),
+            };
+            frame.render_widget(Line::styled(text, selection.title()), title);
+            if show_date {
+                frame.render_widget(
+                    Line::from(Span::styled(date, theme::METADATA)).right_aligned(),
+                    title,
+                );
+            }
         }
 
         if let Some(excerpt) = lines.next() {
             frame.render_widget(self.excerpt(query, width), excerpt);
         }
+
+        if let Some(metadata) = lines.next() {
+            frame.render_widget(self.metadata_line(width, color), metadata);
+        }
     }
 
-    fn metadata_line(&self, width: usize) -> Line<'static> {
-        const NOTEBOOK_LABEL: &str = "Project notebook";
-
-        let date = self.modified.date().to_string();
-        let date_columns = DATE_GAP + date.len();
-
-        let mut line = match &self.source {
-            Source::Paper(_) => Line::styled(truncate("Paper", width), theme::LAVENDER),
-            Source::Notebook(_) => {
-                let label = if NOTEBOOK_LABEL.len() + date_columns <= width {
-                    NOTEBOOK_LABEL
-                } else {
-                    "Notebook"
-                };
-                Line::styled(truncate(label, width), theme::TEAL)
-            }
+    fn metadata_line(&self, width: usize, color: ratatui::style::Color) -> Line<'static> {
+        let (label, short) = match self.source {
+            Source::Paper(_) => ("Paper", "Paper"),
+            Source::Notebook(_) => ("Project notebook", "Notebook"),
         };
+        let count = words(self.words);
+        let noun = if self.linked_papers == 1 {
+            "paper"
+        } else {
+            "papers"
+        };
+        let full = format!("  {count}  {} linked {noun}", self.linked_papers);
+        let compact = format!("  {count}  {} {noun}", self.linked_papers);
+        let brief = format!(" {}w {} {noun}", self.words, self.linked_papers);
+        let options = [
+            (label, full.as_str()),
+            (short, full.as_str()),
+            (short, compact.as_str()),
+            (short, brief.as_str()),
+        ];
 
-        if line.width() + date_columns <= width {
-            line.push_span(" ".repeat(width - date.len() - line.width()));
-            line.push_span(Span::styled(date, theme::METADATA));
+        for (name, stats) in options {
+            if name.len() + stats.len() <= width {
+                return Line::from(vec![
+                    Span::styled(name, color),
+                    Span::styled(stats.to_owned(), theme::METADATA),
+                ]);
+            }
         }
 
+        let mut line = Line::styled(truncate(short, width), color);
+        if line.width() + count.len() + 2 <= width {
+            line.push_span(Span::styled(format!("  {count}"), theme::METADATA));
+        }
         line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::{Duration, UtcOffset};
+
+    #[test]
+    fn all_notes_uses_local_midnight_and_monday_even_across_years() {
+        let west = UtcOffset::from_hms(-5, 0, 0).unwrap();
+        let thursday = OffsetDateTime::UNIX_EPOCH.replace_offset(west);
+        let now = thursday + Duration::hours(4);
+        let yesterday = thursday - Duration::minutes(1);
+
+        assert_eq!(section(Some(thursday), now), "TODAY");
+        assert_eq!(section(Some(yesterday), now), "THIS WEEK");
+        assert_eq!(date_label(Some(yesterday), now), "Dec 31, 1969");
+        let monday = thursday - Duration::days(3);
+        assert_eq!(section(Some(monday), now), "THIS WEEK");
+        assert_eq!(section(Some(monday - Duration::seconds(1)), now), "OLDER");
+        assert_eq!(
+            date_label(Some(now - Duration::minutes(14)), now),
+            "14m ago"
+        );
+        assert_eq!(date_label(Some(now - Duration::hours(3)), now), "3h ago");
+        assert_eq!(words(1_234_567), "1,234,567 words");
     }
 }
