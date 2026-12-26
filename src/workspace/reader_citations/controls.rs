@@ -122,8 +122,8 @@ impl Workspace {
 
     pub(in crate::workspace) fn edit_citation_note(&mut self, paper: Paper) {
         if self.flush_notes_before_leaving() {
-            self.citation_note_origin = self.park_reader();
-            self.edit_paper_note(paper);
+            let reader = self.park_reader();
+            self.edit_note_from(paper, reader);
         }
     }
 

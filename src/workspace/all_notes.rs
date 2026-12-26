@@ -12,7 +12,12 @@ use std::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
-use crate::{paper::Paper, paper_source::PaperSource, projects::ProjectId, scrollbar::ListScroll};
+use crate::{
+    paper::{Paper, PaperId},
+    paper_source::PaperSource,
+    projects::ProjectId,
+    scrollbar::ListScroll,
+};
 
 use super::{
     Focus, Workspace,
@@ -22,7 +27,7 @@ use super::{
     library::search::Search,
     navigation::ReaderOrigin,
     notebook_sources::{self, SourceLink},
-    notes::{Notes, Preview},
+    notes::{Notes, Preview, SuspendedDraft},
     sidebar::Destination,
 };
 pub(super) use catalog::Catalog;
@@ -58,9 +63,8 @@ struct NotebookVisit {
 }
 
 pub(super) struct SuspendedNote {
-    shared: bool,
     mode: Mode,
-    pub(super) editor: Notes,
+    editor: Notes,
 }
 
 #[derive(Default)]
@@ -72,7 +76,31 @@ enum Mode {
     Edit {
         title: String,
         origin: Destination,
+        reader: Option<PaperId>,
+        draft: SuspendedDraft,
     },
+}
+
+impl Mode {
+    pub(super) fn editing_from_list(&self) -> bool {
+        matches!(
+            self,
+            Self::Edit {
+                origin: Destination::AllNotes,
+                reader: None,
+                ..
+            }
+        )
+    }
+}
+
+impl SuspendedNote {
+    pub(super) fn draft_for(&self, id: &PaperId) -> Option<&SuspendedDraft> {
+        match &self.mode {
+            Mode::Edit { draft, .. } if draft.matches(id) => Some(draft),
+            _ => None,
+        }
+    }
 }
 
 impl AllNotes {
@@ -83,31 +111,24 @@ impl AllNotes {
         }
     }
 
-    pub(super) fn suspend_note(
-        &mut self,
-        reader: &mut Notes,
-        shared: bool,
-    ) -> Option<SuspendedNote> {
+    pub(super) fn suspend_note(&mut self) -> Option<SuspendedNote> {
         self.editor.flush().ok()?;
         self.editor.take_nonempty_write();
-        let mut editor = self.editor.suspend();
 
-        // The same edition must keep one live editor, including its undo history.
-        if shared {
-            std::mem::swap(&mut editor, reader);
+        let mut editor = self.editor.suspend();
+        if let Mode::Edit { draft, .. } = &self.mode {
+            draft.swap(&mut editor);
         }
 
         Some(SuspendedNote {
             mode: std::mem::take(&mut self.mode),
             editor,
-            shared,
         })
     }
 
-    pub(super) fn resume_note(&mut self, mut note: SuspendedNote, reader: &mut Notes) {
-        if note.shared {
-            std::mem::swap(&mut note.editor, reader);
-            note.editor.visible = true;
+    pub(super) fn resume_note(&mut self, mut note: SuspendedNote) {
+        if let Mode::Edit { draft, .. } = &note.mode {
+            draft.swap(&mut note.editor);
         }
 
         self.mode = note.mode;
@@ -340,23 +361,37 @@ impl Workspace {
     }
 
     pub(super) fn edit_paper_note(&mut self, paper: Paper) {
+        self.edit_note_from(paper, None);
+    }
+
+    pub(super) fn edit_note_from(&mut self, paper: Paper, reader: Option<PaperId>) {
         if self.all_notes.editing() && !self.finish_note_edit() {
             return;
         }
 
         self.tabs.invalidate_note(&paper.id);
         self.all_notes.editor.visible = true;
+        let draft = self
+            .tabs
+            .borrow_suspended_note(&paper.id, &mut self.all_notes.editor, None)
+            .unwrap_or_default();
         self.all_notes.editor.attach(&paper, None);
+
         self.all_notes.mode = Mode::Edit {
             title: paper.title,
             origin: self.destination,
+            reader,
+            draft,
         };
         self.destination = Destination::AllNotes;
         self.focus_pane(Focus::Content);
     }
 
     pub(super) fn finish_note_edit(&mut self) -> bool {
-        let Mode::Edit { origin, .. } = self.all_notes.mode else {
+        let Mode::Edit {
+            origin, ref draft, ..
+        } = self.all_notes.mode
+        else {
             return true;
         };
 
@@ -365,8 +400,7 @@ impl Workspace {
             return false;
         }
 
-        self.citation_note_origin = None;
-        self.all_notes.editor.detach();
+        draft.swap(&mut self.all_notes.editor);
         self.all_notes.mode = Mode::List;
         self.destination = origin;
         self.dashboard.refresh_note_summaries();
@@ -524,9 +558,9 @@ impl Workspace {
         let notes = &mut self.all_notes;
 
         match &mut notes.mode {
-            Mode::Edit { .. } => {
+            Mode::Edit { reader, .. } => {
                 if !notes.editor.handle_key(key, mode) && key.code == KeyCode::Esc {
-                    let origin = self.citation_note_origin.clone();
+                    let origin = reader.clone();
                     if self.finish_note_edit()
                         && let Some(id) = origin
                     {
