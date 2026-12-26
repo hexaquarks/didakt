@@ -24,8 +24,11 @@ fn project_creation_cancels_without_a_command_and_keeps_draft_after_failure() {
 
     ui.key(key(KeyCode::Char('n')), &saved);
     ui.paste("Agent evaluations");
+    let mut tiny = Terminal::new(TestBackend::new(12, 2)).unwrap();
+    draw_dialog(&ui, &saved, &mut tiny);
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     draw_dialog(&ui, &saved, &mut terminal);
+    assert!(terminal.backend().to_string().contains("Agent evaluations"));
     assert!(matches!(
         ui.key(key(KeyCode::Enter), &saved),
         Some(ProjectAction::Submit(write))
@@ -63,7 +66,7 @@ fn picker_can_filter_multiple_editions_without_losing_a_checked_row() {
     let mut ui = ProjectUi::default();
     ui.replace(projects);
 
-    ui.show_add(project);
+    ui.show_add(project, &saved);
     let mut narrow = Terminal::new(TestBackend::new(6, 16)).unwrap();
     draw_dialog(&ui, &saved, &mut narrow);
     let marker = click(&narrow.backend().to_string(), crate::theme::LIST_POINTER);
@@ -125,7 +128,7 @@ fn hidden_add_button_leaves_checked_rows_editable() {
     let project = projects.create("Study").unwrap();
     let mut ui = ProjectUi::default();
     ui.replace(projects);
-    ui.show_add(project);
+    ui.show_add(project, &saved);
 
     let mut terminal = Terminal::new(TestBackend::new(16, 16)).unwrap();
     draw_dialog(&ui, &saved, &mut terminal);
@@ -160,6 +163,59 @@ fn hidden_add_button_leaves_checked_rows_editable() {
         panic!("Visible Add should submit");
     };
     assert!(matches!(write.command, ProjectCommand::Add { papers, .. } if papers.len() == 10));
+}
+
+#[test]
+fn dialog_creation_uses_one_clickable_footer_for_each_focus() {
+    for width in [54, 120] {
+        let saved = SavedPapers::default();
+        let mut ui = ProjectUi::default();
+        ui.replace(Projects::default());
+        let source = paper(&"Long title ".repeat(12), NonZeroU32::MIN);
+        ui.show_destinations(source, true, ReadingPosition::default());
+        let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+        draw_dialog(&ui, &saved, &mut terminal);
+
+        let picker = terminal.backend().to_string();
+        assert_eq!(picker.matches("Select").count(), 1, "{picker}");
+        ui.mouse(click(&picker, "Select"), &saved);
+        assert!(ui.paste("Study"));
+
+        for focus in [
+            "Enter  Create & add",
+            "Enter  Create & add",
+            "Enter/Esc  Cancel",
+        ] {
+            draw_dialog(&ui, &saved, &mut terminal);
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains(focus), "{screen}");
+            for label in ["Create & add", "Cancel", "Tab  Move"] {
+                assert_eq!(screen.matches(label).count(), 1, "{screen}");
+            }
+            assert!(screen.contains("…"), "{screen}");
+            let rows: Vec<_> = screen.lines().collect();
+            let source = rows
+                .iter()
+                .position(|row| row.contains("Long title"))
+                .unwrap();
+            assert!(rows[source + 2].contains("────"), "{screen}");
+            ui.key(key(KeyCode::Tab), &saved);
+        }
+
+        ui.key(key(KeyCode::BackTab), &saved);
+        draw_dialog(&ui, &saved, &mut terminal);
+        let screen = terminal.backend().to_string();
+        assert!(ui.mouse(click(&screen, "Enter/Esc"), &saved).is_none());
+        draw_dialog(&ui, &saved, &mut terminal);
+        let picker = terminal.backend().to_string();
+        assert!(picker.contains("New project…"), "{picker}");
+        ui.key(key(KeyCode::Enter), &saved);
+        assert!(ui.paste("Study"));
+        draw_dialog(&ui, &saved, &mut terminal);
+        let screen = terminal.backend().to_string();
+        let action = ui.mouse(click(&screen, "Enter"), &saved);
+        assert!(matches!(action, Some(ProjectAction::Submit(_))));
+    }
 }
 
 #[test]
@@ -378,7 +434,7 @@ fn add_picker_drops_editions_that_disappear_from_saved() {
     let project = projects.create("Agent evaluations").unwrap();
     let mut ui = ProjectUi::default();
     ui.replace(projects);
-    ui.show_add(project);
+    ui.show_add(project, &library.load().unwrap());
     ui.key(key(KeyCode::Char(' ')), &library.load().unwrap());
 
     library.remove(&paper.id).unwrap();

@@ -109,8 +109,8 @@ impl ProjectUi {
         self.feedback.as_deref()
     }
 
-    pub(super) fn show_add(&mut self, id: ProjectId) {
-        self.show_dialog(Dialog::add_papers(id));
+    pub(super) fn show_add(&mut self, id: ProjectId, saved: &SavedPapers) {
+        self.show_dialog(Dialog::add_papers(id, saved));
     }
 
     pub(super) fn show_destinations(

@@ -12,7 +12,7 @@ use ratatui::{
 };
 use ratatui_textarea::{CursorMove, TextArea};
 
-use crate::workspace::{terminal_icons, view};
+use crate::workspace::{confirmation, terminal_icons, view};
 use crate::{
     library::{ReadingPosition, SavedPapers},
     paper::{Paper, PaperId},
@@ -24,7 +24,7 @@ use super::{ProjectSourceSave, ProjectWrite, list::Cursor};
 
 const DIALOG_WIDTH: u16 = 80;
 const LIST_HEIGHT: u16 = 20;
-const FORM_HEIGHT: u16 = 10;
+const FORM_WIDTH: u16 = 60;
 const BUTTON_PADDING: u16 = 2;
 const CANCEL_LABEL: &str = "Cancel";
 
@@ -45,6 +45,7 @@ pub(super) enum DialogAction {
 pub(super) struct Destinations {
     source: Source,
     cursor: Cursor<Destination>,
+    row_count: usize,
 }
 
 pub(super) struct NameForm {
@@ -68,6 +69,7 @@ enum NameFocus {
 }
 
 pub(super) struct AddPicker {
+    row_count: usize,
     project: ProjectId,
     search: TextArea<'static>,
     search_focused: bool,
@@ -121,8 +123,9 @@ impl Dialog {
         }))
     }
 
-    pub(super) fn add_papers(project: ProjectId) -> Self {
+    pub(super) fn add_papers(project: ProjectId, saved: &SavedPapers) -> Self {
         Self::Add(Box::new(AddPicker {
+            row_count: saved.entries().len(),
             project,
             search: field(""),
             search_focused: false,
@@ -138,6 +141,7 @@ impl Dialog {
         projects: &Projects,
     ) -> Self {
         let mut picker = Box::new(Destinations {
+            row_count: 0,
             source: Source {
                 paper,
                 already_saved,
@@ -146,6 +150,7 @@ impl Dialog {
             cursor: Cursor::default(),
         });
         let rows = picker.rows(projects);
+        picker.row_count = rows.len();
         picker.cursor.remember(&rows);
 
         Self::Destinations(picker)
@@ -366,41 +371,6 @@ impl Dialog {
         }
         theme::draw_dialog(frame, layout.panel, &self.title(projects));
         view::draw_footer_rule(frame, layout.rule);
-        let (action, movement) = match self {
-            Self::Name(form) if form.focused == NameFocus::Cancel => ("Cancel", "Tab"),
-            Self::Name(form) => (form.submit_label(), "Tab"),
-            Self::Destinations(_) => ("Select", "↑/↓"),
-            Self::Add(picker) if picker.search_focused => ("List", "Tab"),
-            Self::Add(picker) if picker.selected.is_empty() || layout.submit.is_empty() => {
-                ("", "Tab")
-            }
-            Self::Add(_) => ("Add", "Tab"),
-            Self::Confirm(_) if layout.submit.is_empty() => ("Cancel", ""),
-            Self::Confirm(confirm) if confirm.submit_focused.get() => (confirm.label, "←/→"),
-            Self::Confirm(_) => ("Cancel", "←/→"),
-        };
-        let mut bindings = vec![("Enter", action), ("Esc", "Cancel")];
-        if let Self::Add(picker) = self
-            && !picker.search_focused
-        {
-            if let Some(paper) = picker.cursor.selected(&picker.rows(saved, projects)) {
-                if picker.can_toggle(paper, projects) {
-                    bindings.push(("Space", "Toggle"));
-                }
-                bindings.push(("↑/↓", "Move"));
-            }
-            bindings.push(("/", "Search"));
-        }
-        if !movement.is_empty() {
-            bindings.push((movement, "Move"));
-        }
-        let primary = !matches!(self, Self::Confirm(_)) && action != "Cancel" && !action.is_empty();
-        theme::draw_keys(
-            frame,
-            layout.keys,
-            &bindings[usize::from(action.is_empty())..],
-            primary,
-        );
 
         match self {
             Self::Name(form) => form.draw(frame, layout),
@@ -408,6 +378,26 @@ impl Dialog {
             Self::Add(picker) => picker.draw(frame, layout, saved, projects),
             Self::Confirm(confirm) => confirm.draw(frame, layout),
         }
+
+        if !pending {
+            match self {
+                Self::Name(form) => {
+                    layout.draw_actions(frame, form.submit_label(), form.focused, "Tab");
+                }
+                Self::Destinations(picker) => {
+                    if picker.cursor.selected(&picker.rows(projects)).is_some() {
+                        layout.draw_actions(frame, "Select", NameFocus::Field, "↑/↓");
+                    } else {
+                        theme::draw_keys(frame, layout.cancel, &[("Esc", CANCEL_LABEL)], false);
+                    }
+                }
+                Self::Add(picker) => picker.draw_keys(frame, &layout, projects),
+                Self::Confirm(_) => {
+                    confirmation::draw_shortcuts(frame, layout.keys, !layout.submit.is_empty());
+                }
+            }
+        }
+
         if let Some((text, style)) = status {
             frame.render_widget(Line::styled(text, style), layout.status);
         }
@@ -427,24 +417,54 @@ impl Dialog {
 
     fn layout(&self, screen: Rect, status: bool) -> Layout {
         let (height, field, submit_label) = match self {
-            Self::Name(form) => (FORM_HEIGHT, true, form.submit_label().into()),
-            Self::Destinations(_) => (LIST_HEIGHT, false, "Select".into()),
-            Self::Add(picker) => (LIST_HEIGHT, true, picker.submit_label()),
-            Self::Confirm(confirm) => (FORM_HEIGHT, false, confirm.label.into()),
+            Self::Name(form) => {
+                let context = matches!(form.target, NameTarget::CreateAndAdd(_));
+                (
+                    if context { 10 } else { 8 },
+                    true,
+                    form.submit_label().into(),
+                )
+            }
+            Self::Destinations(picker) => {
+                let rows = picker.row_count.min(usize::from(LIST_HEIGHT)) as u16;
+                (rows + 8, false, "Select".into())
+            }
+            Self::Add(picker) => {
+                let rows = picker.row_count.clamp(1, usize::from(LIST_HEIGHT - 7)) as u16;
+                (rows + 10, true, picker.submit_label())
+            }
+            Self::Confirm(confirm) => (confirm.lines.len() as u16 + 8, false, confirm.label.into()),
         };
+        let width = if matches!(self, Self::Name(_)) {
+            FORM_WIDTH
+        } else {
+            DIALOG_WIDTH
+        };
+        let width = width.min(screen.width);
+        let height = screen.height.min(height + u16::from(status));
+        let panel = Rect::new(
+            screen.x + (screen.width - width) / 2,
+            screen.y + (screen.height - height) / 2,
+            width,
+            height,
+        );
+
         let min_rows = match self {
             Self::Confirm(confirm) => confirm.lines.len() as u16 + 1,
-            _ if field => 4,
-            _ => 3,
+            Self::Add(_) => 4,
+            _ => 1,
         };
-        let mut layout = Layout::new(
-            screen,
-            height,
-            field,
-            status,
-            button_width(&submit_label),
-            min_rows,
-        );
+        let inline = matches!(self, Self::Name(_) | Self::Destinations(_));
+        let mut layout = Layout::new(panel, field, status, &submit_label, min_rows, inline);
+        if let Self::Name(form) = self
+            && form.focused == NameFocus::Cancel
+            && layout.inline_keys()
+        {
+            let width = theme::shortcuts(&[("Enter/Esc", CANCEL_LABEL)]).width() as u16;
+            layout.submit.width = button_width(&submit_label);
+            layout.cancel.x = layout.cancel.right() - width;
+            layout.cancel.width = width;
+        }
         if layout.cancel.width < CANCEL_LABEL.len() as u16 {
             layout.cancel = Rect::default();
         }
@@ -532,7 +552,7 @@ impl NameForm {
     fn draw(&self, frame: &mut Frame, layout: Layout) {
         frame.render_widget(Line::styled("Project name", theme::muted()), layout.label);
         if let NameTarget::CreateAndAdd(picker) = &self.target {
-            let source = format!("{}  {}", picker.source.paper.id, picker.source.paper.title);
+            let source = picker.source.summary(layout.body.width);
             frame.render_widget(Line::styled(source, theme::muted()), layout.body);
         }
         draw_field(
@@ -540,20 +560,6 @@ impl NameForm {
             layout.field,
             &self.name,
             self.focused == NameFocus::Field,
-        );
-        draw_button(
-            frame,
-            layout.cancel,
-            CANCEL_LABEL,
-            ActionStyle::Secondary,
-            self.focused == NameFocus::Cancel,
-        );
-        draw_button(
-            frame,
-            layout.submit,
-            self.submit_label(),
-            ActionStyle::Primary,
-            self.focused == NameFocus::Submit,
         );
     }
 }
@@ -569,6 +575,11 @@ impl NameFocus {
 }
 
 impl Source {
+    fn summary(&self, width: u16) -> String {
+        let text = format!("{}  {}", self.paper.id, self.paper.title);
+        crate::workspace::text::truncate(&text, usize::from(width))
+    }
+
     fn ensure_saved(&self) -> Option<Box<ProjectSourceSave>> {
         (!self.already_saved).then(|| {
             Box::new(ProjectSourceSave {
@@ -643,25 +654,44 @@ impl Destinations {
 
     fn draw(&self, frame: &mut Frame, layout: Layout, projects: &Projects) {
         let [title, list] = separated_heading(layout.body);
-        let source = format!("{}  {}", self.source.paper.id, self.source.paper.title);
+        let source = self.source.summary(title.width);
         let rows = self.rows(projects);
         frame.render_widget(Line::styled(source, theme::muted()), title);
         self.cursor.draw(frame, list, &rows, true);
-        draw_button(
-            frame,
-            layout.cancel,
-            CANCEL_LABEL,
-            ActionStyle::Secondary,
-            false,
-        );
-        if self.cursor.selected(&rows).is_some() {
-            draw_button(frame, layout.submit, "Select", ActionStyle::Primary, false);
-        }
     }
 }
 
 impl AddPicker {
+    fn draw_keys(&self, frame: &mut Frame, layout: &Layout, projects: &Projects) {
+        let mut keys = Vec::new();
+        if self.search_focused {
+            keys.push(("Enter", "List"));
+        } else if !self.selected.is_empty() && !layout.submit.is_empty() {
+            keys.push(("Enter", "Submit"));
+        }
+
+        let primary = !keys.is_empty();
+        keys.push(("Esc", "Close"));
+
+        if !self.search_focused
+            && let Some(paper) = self.cursor.visible_selection()
+        {
+            if self.can_toggle(&paper, projects) && self.toggle_control(layout, projects).is_none()
+            {
+                keys.push(("Space", "Toggle"));
+            }
+            keys.push(("↑/↓", "Move"));
+        }
+
+        keys.push(("Tab", "Focus"));
+        if !self.search_focused {
+            keys.push(("/", "Search"));
+        }
+        theme::draw_keys(frame, layout.keys, &keys, primary);
+    }
+
     pub(super) fn retain_saved(&mut self, saved: &SavedPapers) {
+        self.row_count = saved.entries().len();
         self.selected.retain(|id| saved.position(id).is_some());
     }
 
@@ -839,10 +869,7 @@ impl AddPicker {
 
     fn draw(&self, frame: &mut Frame, layout: Layout, saved: &SavedPapers, projects: &Projects) {
         frame.render_widget(
-            Line::from(vec![
-                Span::styled("Search saved papers  ", theme::muted()),
-                theme::keycap("Tab"),
-            ]),
+            Line::styled("Search saved papers", theme::muted()),
             layout.label,
         );
         draw_field(frame, layout.field, &self.search, self.search_focused);
@@ -927,20 +954,9 @@ impl Confirm {
             ),
             layout.body,
         );
-        draw_button(
-            frame,
-            layout.cancel,
-            CANCEL_LABEL,
-            ActionStyle::Secondary,
-            !self.submit_focused.get(),
-        );
-        draw_button(
-            frame,
-            layout.submit,
-            self.label,
-            ActionStyle::Destructive,
-            self.submit_focused.get(),
-        );
+        let focused = self.submit_focused.get();
+        confirmation::draw_button(frame, layout.cancel, CANCEL_LABEL, !focused, false);
+        confirmation::draw_button(frame, layout.submit, self.label, focused, true);
     }
 }
 
@@ -959,39 +975,34 @@ struct Layout {
 
 impl Layout {
     fn new(
-        screen: Rect,
-        preferred_height: u16,
+        panel: Rect,
         field: bool,
         status: bool,
-        submit_width: u16,
+        submit_label: &str,
         min_rows: u16,
+        inline: bool,
     ) -> Self {
-        let width = screen.width.min(DIALOG_WIDTH);
-        let height = screen.height.min(preferred_height + 3);
-        let panel = Rect::new(
-            screen.x + (screen.width - width) / 2,
-            screen.y + (screen.height - height) / 2,
-            width,
-            height,
-        );
         let inner = view::dialog_content(panel);
         let min_rows = min_rows + u16::from(status);
         let [inner, rule, keys] =
             view::shortcut_rows(inner, u16::from(inner.height > min_rows), min_rows);
-        let footer_rows = u16::from(inner.height > 1);
+        let footer_rows = u16::from(!inline && inner.height > 1);
         let status_rows = u16::from(status && inner.height > 2);
         let content_rows = inner.height.saturating_sub(footer_rows + status_rows);
-        let label_rows = u16::from(field && content_rows > 2);
+        let label_rows = u16::from(field && content_rows >= 2);
         let field_rows = u16::from(field && content_rows > 0);
-        let gap = u16::from(field && content_rows > 4);
+        let gap = u16::from(field && content_rows >= 4);
         let body_offset = label_rows + field_rows + gap;
 
         let footer_y = inner
             .y
             .saturating_add(inner.height.saturating_sub(footer_rows));
-        let cancel_width = button_width(CANCEL_LABEL).min(inner.width / 2);
-        let submit_width = submit_width.min(inner.width - cancel_width);
-        let submit_x = inner.right() - submit_width;
+        let footer = if inline {
+            keys
+        } else {
+            Rect::new(inner.x, footer_y, inner.width, footer_rows)
+        };
+        let (submit, cancel) = Self::targets(footer, submit_label, inline, field);
         Self {
             panel,
             rule,
@@ -1005,9 +1016,91 @@ impl Layout {
                 content_rows - body_offset,
             ),
             status: Rect::new(inner.x, footer_y - status_rows, inner.width, status_rows),
-            cancel: Rect::new(inner.x, footer_y, cancel_width, footer_rows),
-            submit: Rect::new(submit_x, footer_y, submit_width, footer_rows),
+            cancel,
+            submit,
         }
+    }
+
+    fn targets(row: Rect, label: &str, inline: bool, field: bool) -> (Rect, Rect) {
+        if inline {
+            let submit_width = theme::shortcuts(&[("Enter", label)]).width() as u16;
+            let cancel_width = theme::shortcuts(&[("Esc", CANCEL_LABEL)]).width() as u16;
+            if submit_width + 2 + cancel_width <= row.width {
+                let submit = Rect {
+                    width: submit_width,
+                    ..row
+                };
+                let cancel = Rect {
+                    x: submit.right() + 2,
+                    width: cancel_width,
+                    ..row
+                };
+                return (submit, cancel);
+            }
+        }
+
+        let cancel_width = button_width(CANCEL_LABEL).min(row.width / 2);
+        let submit_width = button_width(label).min(row.width - cancel_width);
+        let submit = Rect {
+            x: row.right() - submit_width,
+            width: submit_width,
+            ..row
+        };
+        let mut cancel = Rect {
+            width: cancel_width,
+            ..row
+        };
+        if !field && !inline {
+            cancel.x = submit.x.saturating_sub(cancel.width + 2).max(row.x);
+        }
+        (submit, cancel)
+    }
+
+    fn inline_keys(&self) -> bool {
+        !self.submit.is_empty() && self.submit.x < self.cancel.x
+    }
+
+    fn draw_actions(&self, frame: &mut Frame, label: &str, focus: NameFocus, movement: &str) {
+        let cancel = focus == NameFocus::Cancel;
+        if !self.inline_keys() {
+            draw_button(
+                frame,
+                self.cancel,
+                CANCEL_LABEL,
+                ActionStyle::Secondary,
+                cancel,
+            );
+            draw_button(
+                frame,
+                self.submit,
+                label,
+                ActionStyle::Primary,
+                focus == NameFocus::Submit,
+            );
+            return;
+        }
+
+        if cancel {
+            draw_button(frame, self.submit, label, ActionStyle::Secondary, false);
+            let mut close = theme::shortcuts(&[("Enter/Esc", CANCEL_LABEL)]);
+            close.spans[1].style = theme::selected_control(theme::TEXT);
+            frame.render_widget(close, self.cancel);
+        } else {
+            let mut action = theme::dialog_keys(&[("Enter", label)], true);
+            if focus == NameFocus::Submit {
+                action.spans[1].style = theme::selected_control(theme::PRIMARY_ACTION);
+            }
+            frame.render_widget(action, self.submit);
+            theme::draw_keys(frame, self.cancel, &[("Esc", CANCEL_LABEL)], false);
+        }
+
+        let x = self.cancel.right().saturating_add(2);
+        let remaining = Rect {
+            x,
+            width: self.keys.right().saturating_sub(x),
+            ..self.keys
+        };
+        theme::draw_keys(frame, remaining, &[(movement, "Move")], false);
     }
 }
 
@@ -1015,7 +1108,7 @@ fn separated_heading(area: Rect) -> [Rect; 2] {
     if area.height <= 1 {
         return [Rect::default(), area];
     }
-    let heading_and_gap = if area.height >= 4 { 2 } else { 1 };
+    let heading_and_gap = if area.height >= 3 { 2 } else { 1 };
     [
         Rect { height: 1, ..area },
         Rect::new(
@@ -1076,7 +1169,12 @@ pub(super) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
         .unwrap_or_default()
 }
 
-fn draw_field(frame: &mut Frame, area: Rect, field: &TextArea<'_>, focused: bool) {
+pub(super) fn draw_field(frame: &mut Frame, area: Rect, field: &TextArea<'_>, focused: bool) {
+    // A zero-width render scrolls the editor past the last character on resize.
+    if area.is_empty() {
+        return;
+    }
+
     if focused {
         frame.render_widget(field, area);
     } else {
@@ -1087,7 +1185,6 @@ fn draw_field(frame: &mut Frame, area: Rect, field: &TextArea<'_>, focused: bool
 enum ActionStyle {
     Primary,
     Secondary,
-    Destructive,
     Disabled,
 }
 
@@ -1101,10 +1198,6 @@ fn draw_button(frame: &mut Frame, area: Rect, label: &str, action: ActionStyle, 
         ActionStyle::Primary => theme::primary_action(),
         ActionStyle::Secondary if focused => theme::selected_control(theme::TEXT),
         ActionStyle::Secondary => theme::title(false).bg(theme::KEYCAP),
-        ActionStyle::Destructive if focused => {
-            Style::new().fg(theme::CANVAS).bg(theme::ERROR).bold()
-        }
-        ActionStyle::Destructive => Style::new().fg(theme::ERROR).bg(theme::KEYCAP),
         ActionStyle::Disabled => theme::muted(),
     };
 
@@ -1131,7 +1224,7 @@ fn dialog_frame_and_keys() {
         Dialog::create(),
         Dialog::rename(id, "Language study"),
         Dialog::archive(id, "Language study"),
-        Dialog::add_papers(id),
+        Dialog::add_papers(id, &saved),
     ] {
         assert_dialog(&dialog.title(&projects), "Esc", |frame| {
             dialog.draw(frame, &saved, &projects, None, false)
@@ -1150,7 +1243,7 @@ fn dialog_search_accepts_spaces_without_visible_rows() {
     let saved = SavedPapers::default();
     let mut ui = super::ProjectUi::default();
     ui.replace(projects);
-    ui.show_add(id);
+    ui.show_add(id, &saved);
     ui.screen.set(Rect::new(0, 0, 54, 4));
 
     for character in "/a b".chars() {

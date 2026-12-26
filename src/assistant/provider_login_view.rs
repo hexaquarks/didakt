@@ -17,7 +17,6 @@ const DIALOG_WIDTH: u16 = 62;
 const MESSAGE_ROWS: u16 = 3;
 const ERROR_ROWS: u16 = 2;
 const CURRENT_MODEL_SUFFIX: &str = " (current)";
-const CLOSE_BUTTON_LABEL: &str = " Close ";
 
 impl ProviderDialog {
     fn login_prompt(&self) -> Option<zeroize::Zeroizing<String>> {
@@ -42,7 +41,7 @@ impl ProviderDialog {
             let text_width = inner_width.max(1);
             let message_rows = message.line_count(text_width);
 
-            u16::try_from(message_rows.saturating_add(1)).unwrap_or(u16::MAX)
+            u16::try_from(message_rows).unwrap_or(u16::MAX)
         } else if self.step == Step::ConnectingCopilot
             && let Some(prompt) = self.login_prompt()
         {
@@ -61,8 +60,8 @@ impl ProviderDialog {
             0
         };
 
-        let content_rows = if self.step == Step::ChooseMethod {
-            rows
+        let content_rows = if matches!(self.step, Step::ChooseMethod | Step::Message) {
+            rows.max(1)
         } else {
             rows.max(MESSAGE_ROWS)
         };
@@ -97,7 +96,21 @@ impl ProviderDialog {
         theme::draw_footer_rule(frame, rule);
         let actions: &[(&str, &str)] = match self.step {
             _ if !self.can_activate(body) => &[("Esc", "Cancel")],
-            Step::Message => &[("Enter", "Close"), ("Esc", "Close")],
+            Step::Message => {
+                let mut close = theme::shortcuts(&[("Enter/Esc", "Close")]);
+                if close.width() > usize::from(keys.width) {
+                    close = theme::shortcuts(&[("Esc", "Close")]);
+                }
+                if !keys.is_empty() && close.width() <= usize::from(keys.width) {
+                    let target = Rect {
+                        width: close.width() as u16,
+                        ..keys
+                    };
+                    frame.render_widget(close, target);
+                    self.close.set(target);
+                }
+                return body;
+            }
             Step::EnterKey if !self.key_rejected => &[("Enter", "Continue"), ("Esc", "Cancel")],
             Step::ChooseModel if self.models.is_empty() => &[("Enter", "Retry"), ("Esc", "Cancel")],
             Step::ChooseProvider | Step::ChooseMethod | Step::ChooseModel
@@ -107,12 +120,7 @@ impl ProviderDialog {
             }
             _ => &[("Esc", "Cancel")],
         };
-        theme::draw_keys(
-            frame,
-            keys,
-            actions,
-            actions.len() > 1 && self.step != Step::Message,
-        );
+        theme::draw_keys(frame, keys, actions, actions.len() > 1);
         body
     }
 
@@ -142,7 +150,7 @@ impl ProviderDialog {
     pub(in crate::assistant) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
         let body = self.body.get();
         if self.step == Step::Message {
-            hover.paint(frame, self.close_button(body));
+            hover.paint(frame, self.close.get());
             return;
         }
 
@@ -165,6 +173,7 @@ impl ProviderDialog {
         level: Option<ExplanationLevel>,
         usage: Usage,
     ) {
+        self.close.set(Rect::default());
         self.scroll.borrow_mut().clear_geometry();
         let body = if self.picking_model() && !chat.is_empty() {
             self.draw_model_panel(frame, theme::paper_side_content(chat), model, level, usage)
@@ -181,7 +190,7 @@ impl ProviderDialog {
         }
 
         match self.step {
-            Step::Message => self.draw_message(frame, body),
+            Step::Message => draw_text(frame, body, &self.message, theme::title(false)),
             Step::ConnectingCopilot => {
                 if let Some(prompt) = self.login_prompt() {
                     draw_text(frame, body, &prompt, theme::dialog());
@@ -325,26 +334,6 @@ impl ProviderDialog {
         }
 
         body
-    }
-
-    fn draw_message(&self, frame: &mut Frame, body: Rect) {
-        let button = self.close_button(body);
-        let message = Rect {
-            height: body.height.saturating_sub(button.height),
-            ..body
-        };
-        draw_text(frame, message, &self.message, theme::title(false));
-        frame.render_widget(
-            Line::styled(CLOSE_BUTTON_LABEL, theme::primary_action()),
-            button,
-        );
-    }
-
-    pub(super) fn close_button(&self, body: Rect) -> Rect {
-        let width = body.width.min(CLOSE_BUTTON_LABEL.len() as u16);
-        let height = u16::from(body.height > 1);
-
-        Rect::new(body.right() - width, body.bottom() - height, width, height)
     }
 
     fn draw_key(&self, frame: &mut Frame, body: Rect) {
@@ -569,6 +558,29 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     use super::*;
+
+    #[test]
+    fn dialog_message_has_one_close_target_and_clears_it_on_resize() {
+        let dialog = ProviderDialog::message("Saved");
+        for width in [54, 8, 120] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            terminal
+                .draw(|frame| dialog.draw(frame, Rect::default(), "", None, Usage::default()))
+                .unwrap();
+
+            let target = dialog.close.get();
+            let screen = terminal.backend().to_string();
+            if width == 8 {
+                assert!(target.is_empty());
+                continue;
+            }
+
+            assert_eq!(screen.matches("Close").count(), 1, "{screen}");
+            let buffer = terminal.backend().buffer();
+            assert_eq!(buffer[(target.x + 1, target.y)].symbol(), "E");
+            assert_eq!(buffer[(target.right() - 1, target.y)].symbol(), "e");
+        }
+    }
 
     #[test]
     fn copilot_sign_in_can_retry_in_place() {

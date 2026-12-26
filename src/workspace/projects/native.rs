@@ -173,7 +173,7 @@ impl Workspace {
         };
         match key.code {
             KeyCode::Char(EXPORT_KEY) if key.modifiers.is_empty() => self.export_project(id),
-            KeyCode::Char(ADD_PAPERS_KEY) => self.project_ui.show_add(id),
+            KeyCode::Char(ADD_PAPERS_KEY) => self.project_ui.show_add(id, self.dashboard.saved()),
             KeyCode::Char('s') if key.modifiers.is_empty() => self.cycle_project_sort(),
             KeyCode::Char(REMOVE_PAPER_KEY) => {
                 if let Some(paper) = self.selected_project_paper().cloned() {
@@ -184,7 +184,7 @@ impl Workspace {
                 if let Some(paper) = self.selected_project_paper().cloned() {
                     self.start_reader(paper, ReaderOrigin::ProjectPapers(id));
                 } else {
-                    self.project_ui.show_add(id);
+                    self.project_ui.show_add(id, self.dashboard.saved());
                 }
             }
             KeyCode::Esc if self.activity.project_origin == Some(id) => {

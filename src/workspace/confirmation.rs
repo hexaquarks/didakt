@@ -71,7 +71,7 @@ impl FormLayout {
         // Give up the gap, then the shortcuts, before scrolling the message.
         let available = inner.height.saturating_sub(rows);
         let compact_footer = available < BUTTON_RULE_AND_HELP_ROWS
-            || usize::from(area.width.saturating_sub(2)) < confirmation_shortcuts("select").width();
+            || usize::from(area.width.saturating_sub(2)) < confirmation_shortcuts("Select").width();
         let footer = if compact_footer {
             1
         } else {
@@ -104,9 +104,9 @@ impl FormLayout {
         let mut shortcuts = super::view::dialog_content(area);
 
         // Compact confirmations need the full message width for all three bindings.
-        if usize::from(shortcuts.width) < confirmation_shortcuts("select").width() {
+        if usize::from(shortcuts.width) < confirmation_shortcuts("Select").width() {
             let full_width = area.inner(Margin::new(1, 1));
-            let required = confirmation_shortcuts("select").width() as u16;
+            let required = confirmation_shortcuts("Select").width() as u16;
             let inset = (full_width.width.saturating_sub(required)) / 2;
             shortcuts = full_width.inner(Margin::new(inset, 0));
         }
@@ -317,25 +317,39 @@ impl Confirmation {
         if !layout.help.is_empty() {
             super::view::draw_footer_rule(frame, layout.rule);
 
-            let mut help = if submit.is_empty() {
-                theme::shortcuts(&[("Enter", "cancel"), ("Esc", "cancel")])
-            } else {
-                confirmation_shortcuts("activate")
-            };
-            if help.width() > usize::from(layout.help.width) {
-                help = confirmation_shortcuts("select");
-            }
-
-            frame.render_widget(Paragraph::new(help), layout.help);
+            draw_shortcuts(frame, layout.help, !submit.is_empty());
         }
     }
 }
 
-fn confirmation_shortcuts(enter_label: &str) -> Line<'static> {
-    theme::shortcuts(&[("←/→", "move"), ("Enter", enter_label), ("Esc", "cancel")])
+pub(super) fn draw_shortcuts(frame: &mut Frame, area: Rect, can_submit: bool) {
+    if !can_submit {
+        theme::draw_keys(frame, area, &[("Enter/Esc", "Close")], false);
+        return;
+    }
+
+    let mut help = confirmation_shortcuts("Activate");
+    if help.width() > usize::from(area.width) {
+        help = confirmation_shortcuts("Select");
+    }
+    if help.width() <= usize::from(area.width) {
+        frame.render_widget(help, area);
+    } else {
+        theme::draw_keys(frame, area, &[("Esc", "Close"), ("←/→", "Move")], false);
+    }
 }
 
-fn draw_button(frame: &mut Frame, area: Rect, label: &str, focused: bool, destructive: bool) {
+fn confirmation_shortcuts(enter_label: &str) -> Line<'static> {
+    theme::shortcuts(&[("Enter", enter_label), ("Esc", "Close"), ("←/→", "Move")])
+}
+
+pub(super) fn draw_button(
+    frame: &mut Frame,
+    area: Rect,
+    label: &str,
+    focused: bool,
+    destructive: bool,
+) {
     let style = match (destructive, focused) {
         (true, true) => Style::new().bg(theme::ERROR).fg(theme::CANVAS),
         (true, false) => Style::new().fg(theme::ERROR),

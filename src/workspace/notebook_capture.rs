@@ -425,9 +425,15 @@ impl Capture {
     }
 
     fn button_areas(&self, area: Rect) -> Vec<(Button, Rect)> {
-        let mut x = area.x;
+        let buttons = self.buttons();
+        let width = buttons
+            .iter()
+            .map(|&button| self.button_label(button).len() as u16 + BUTTON_PADDING + BUTTON_GAP)
+            .sum::<u16>()
+            - BUTTON_GAP;
+        let mut x = area.right().saturating_sub(width).max(area.x);
 
-        self.buttons()
+        buttons
             .into_iter()
             .map(|button| {
                 let label = self.button_label(button);
@@ -636,15 +642,15 @@ impl Capture {
         }
 
         let bindings: &[(&str, &str)] = match (self.button, self.step) {
-            (Some(_), _) => &[("Enter", "Activate"), ("Esc", "Cancel"), ("Tab", "Focus")],
-            (_, Step::Preview) => &[("↑/↓", "Scroll"), ("Esc", "Cancel"), ("Tab", "Buttons")],
+            (Some(_), _) => &[("Enter", "Activate"), ("Esc", "Close"), ("Tab", "Focus")],
+            (_, Step::Preview) => &[("↑/↓", "Scroll"), ("Esc", "Close"), ("Tab", "Focus")],
             _ if self.choice_count() > 0 => &[
                 ("Enter", "Select"),
-                ("Esc", "Cancel"),
+                ("Esc", "Close"),
+                ("Tab", "Focus"),
                 ("↑/↓", "Move"),
-                ("Tab", "Buttons"),
             ],
-            _ => &[("Tab", "Next"), ("Esc", "Cancel")],
+            _ => &[("Tab", "Focus"), ("Esc", "Close")],
         };
         let primary = self.button == Some(Button::Primary)
             || (self.button.is_none() && self.choice_count() > 0);
@@ -1259,7 +1265,7 @@ mod tests {
         append(key(&mut capture, KeyCode::Enter));
         check(&capture, "Saving");
         capture.failed("Notebook is locked".into());
-        check(&capture, "Cancel");
+        check(&capture, "Esc");
 
         for (width, hint, expected) in [
             (17, "Esc", theme::KEYCAP),
