@@ -14,11 +14,11 @@ pub(super) const PAGE_SIZE: usize = 25;
 const MAX_ABSTRACT_WORDS: usize = 8_192;
 const MAX_ABSTRACT_BYTES: usize = 64 * 1024;
 const MAX_LOCATIONS: usize = 2;
-const WORKS: &str = "https://api.openalex.org/works";
+pub(super) const WORKS: &str = "https://api.openalex.org/works";
 const ENGLISH: &str = "en";
-const COLUMNS: &str = concat!(
+pub(super) const COLUMNS: &str = concat!(
     "id,title,language,publication_date,authorships,abstract_inverted_index,",
-    "primary_topic,locations,has_content,doi,primary_location,biblio",
+    "primary_topic,locations,has_content,doi,primary_location,biblio,cited_by_count",
 );
 
 pub(super) fn url(query: &Query) -> Option<Url> {
@@ -120,6 +120,7 @@ pub(super) struct Work {
     doi: Option<String>,
     primary_location: Option<PrimaryLocation>,
     biblio: Option<Publication>,
+    cited_by_count: Option<usize>,
     authorships: Option<Vec<Authorship>>,
     abstract_inverted_index: Option<HashMap<String, Vec<usize>>>,
     primary_topic: Option<Topic>,
@@ -173,6 +174,13 @@ impl Work {
         }
     }
 
+    pub(super) fn matches_doi(&self, expected: &str) -> bool {
+        self.doi.as_deref().is_some_and(|doi| {
+            let identifier = doi.strip_prefix("https://doi.org/").unwrap_or(doi);
+            identifier.eq_ignore_ascii_case(expected)
+        })
+    }
+
     pub(super) fn key(&self) -> Option<&str> {
         if let Some(article) = &self.article {
             return self.publication_date().map(|_| article.key());
@@ -222,6 +230,22 @@ impl Work {
         let mut paper = self.metadata()?;
         paper.pdf_check_failed = true;
         Some(paper)
+    }
+
+    pub(super) fn external_only(&self) -> bool {
+        if let Some(article) = &self.article {
+            return article.external_only();
+        }
+
+        self.has_content.as_ref().and_then(|content| content.pdf) == Some(false)
+            && self.locations.as_ref().is_some_and(|locations| {
+                locations.iter().all(|location| location.pdf_url.is_none())
+            })
+    }
+
+    pub(super) fn citation_record(&self) -> Option<Paper> {
+        let id = PaperId::record(self.key()?)?;
+        Some(self.details(id, String::new()))
     }
 
     pub(super) fn metadata(&self) -> Option<Paper> {
@@ -277,6 +301,7 @@ impl Work {
             .collect();
 
         let mut publication = self.biblio.clone().unwrap_or_default();
+        publication.cited_by_count = self.cited_by_count;
         publication.doi = self.doi.as_deref().map(clean);
         publication.venue = self
             .primary_location
@@ -339,6 +364,24 @@ mod tests {
     use time::OffsetDateTime;
 
     #[test]
+    fn indexed_counts_do_not_turn_missing_values_into_zero() {
+        for count in [None, Some(0), Some(23)] {
+            let work: Work = serde_json::from_value(json!({
+                "id": "https://openalex.org/W24",
+                "language": "en",
+                "title": "Field trials",
+                "cited_by_count": count
+            }))
+            .unwrap();
+            let paper = work.metadata().unwrap();
+            assert_eq!(
+                paper.publication.and_then(|info| info.cited_by_count),
+                count
+            );
+        }
+    }
+
+    #[test]
     fn most_cited_search_keeps_native_scope_and_citation_sort_across_pages() {
         let route = Route::OpenAlex(Some(OpenAlexFilter::Subfield("1702")));
         let query = Query::for_feed(
@@ -356,6 +399,11 @@ mod tests {
 
             assert_eq!(params["page"], page);
             assert_eq!(params["sort"], "cited_by_count:desc");
+            assert!(
+                params["select"]
+                    .split(',')
+                    .any(|name| name == "cited_by_count")
+            );
             assert_eq!(params["search"], "planning");
             assert!(params["filter"].contains("primary_topic.subfield.id:1702"));
             assert!(params["filter"].contains("from_publication_date:"));

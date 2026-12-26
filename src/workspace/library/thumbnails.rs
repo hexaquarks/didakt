@@ -209,7 +209,7 @@ impl Thumbnails {
             bounds: bounds.as_size(),
         });
 
-        self.draw_key(frame, bounds, rows, key)
+        self.draw_key(frame, bounds, rows, key, 0)
     }
 
     pub(in crate::workspace) fn draw_page(
@@ -218,8 +218,8 @@ impl Thumbnails {
         bounds: Rect,
         paper: &Paper,
         document: &crate::pdf::PdfDocument,
-        revision: PdfRevision,
-        page: NonZeroUsize,
+        (revision, page): (PdfRevision, NonZeroUsize),
+        drawer_right: u16,
     ) {
         let key = Key {
             id: paper.id.clone(),
@@ -231,18 +231,28 @@ impl Thumbnails {
             bounds: bounds.as_size(),
         };
 
-        self.draw_key(frame, bounds, 0..bounds.height, key);
+        self.draw_key(frame, bounds, 0..bounds.height, key, drawer_right);
     }
 
-    fn draw_key(&mut self, frame: &mut Frame, bounds: Rect, rows: Range<u16>, key: Key) -> Status {
+    fn draw_key(
+        &mut self,
+        frame: &mut Frame,
+        bounds: Rect,
+        rows: Range<u16>,
+        key: Key,
+        drawer_right: u16,
+    ) -> Status {
         if let Some(thumbnail) = self.cache.get_mut(&key) {
             // Align even short landscape thumbnails with the top of the PDF.
-            let mut bounds = bounds;
-            if matches!(key.source, Source::Page { .. }) {
+            let upload = if matches!(key.source, Source::Page { .. }) {
+                let mut bounds = bounds;
                 bounds.height = thumbnail.height();
-            }
+                thumbnail.draw_rows_from(frame, bounds, rows, self.dimmed, drawer_right)
+            } else {
+                thumbnail.draw_rows(frame, bounds, rows, self.dimmed)
+            };
 
-            if let Some(upload) = thumbnail.draw_rows(frame, bounds, rows, self.dimmed) {
+            if let Some(upload) = upload {
                 self.uploads.push(upload);
             }
 
@@ -509,7 +519,7 @@ fn load_thumbnail(
 
     let thumbnail = match revision {
         Revision::Cached(revision) => {
-            let image = pdfs.thumbnail_path(&key.id, revision.bytes)?;
+            let image = pdfs.thumbnail_path(&key.id, &revision.cache_key())?;
             renderer.render_cached(pdf.path(), &image, revision, key.bounds, cancelled)?
         }
         _ => renderer.render(pdf.path(), key.bounds, cancelled)?,

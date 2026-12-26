@@ -70,7 +70,7 @@ pub enum GraphicsStatus {
 pub(crate) struct ViewAnchor {
     pub(crate) position: ReadingPosition,
     zoom: Zoom,
-    left_fraction: f64,
+    pub(crate) left_fraction: f64,
 }
 
 /// Document geometry to resume after a detour. Raster jobs and terminal images stay with the renderer.
@@ -110,6 +110,7 @@ pub struct PageGraphics {
     wheel_scroll: Option<WheelScroll>,
     zoom_preview_until: Option<Instant>,
     displayed_area: Rect,
+    pub(crate) drawer_right: u16,
     painted_area: Rect,
     focused_link: Option<(usize, usize)>,
     annotations: annotations::Annotations,
@@ -167,6 +168,7 @@ impl PageGraphics {
             wheel_scroll: None,
             zoom_preview_until: None,
             displayed_area: Rect::ZERO,
+            drawer_right: 0,
             painted_area: Rect::ZERO,
             focused_link: None,
             annotations: annotations::Annotations::default(),
@@ -315,6 +317,15 @@ impl PageGraphics {
         current.zoom == anchor.zoom
             && layout.position(anchor.position) == position
             && layout.same_column(position.page, current.left_fraction, anchor.left_fraction)
+    }
+
+    pub(crate) fn show_section(&mut self, target: crate::pdf::outline::Destination) {
+        self.stop_following_selection();
+        self.wheel_scroll = None;
+        self.wheel_anchor = None;
+        if let Some(layout) = &mut self.layout {
+            layout.left_fraction = target.left;
+        }
     }
 
     pub(crate) fn restore_anchor(&mut self, document: &PdfDocument, anchor: ViewAnchor) {
@@ -553,6 +564,7 @@ impl PageGraphics {
     }
 
     pub(crate) fn begin_frame(&mut self, screen: Size) {
+        self.drawer_right = 0;
         self.presented = false;
         self.displayed_area = Rect::ZERO;
 
@@ -998,8 +1010,9 @@ impl PageGraphics {
             return GraphicsStatus::Loading;
         };
 
+        let right = if self.occluded { 0 } else { self.drawer_right };
         for slice in &displayed.slices {
-            let slice_area = slice.area(area);
+            let (slice, slice_area) = slice.beside_drawer(area, right);
             if slice_area.is_empty() {
                 continue;
             }
@@ -1011,14 +1024,14 @@ impl PageGraphics {
 
             if self.occluded {
                 self.backdrop
-                    .draw(frame, slice_area, *slice, &self.backend, image);
+                    .draw(frame, slice_area, slice, &self.backend, image);
             } else if slice.prepared_key != slice.key {
-                image.draw_zoom_preview(frame, slice_area, *slice);
+                image.draw_zoom_preview(frame, slice_area, slice);
             } else if picker.intersects(slice_area) {
                 self.backdrop.draw_around_picker(
                     frame,
                     slice_area,
-                    *slice,
+                    slice,
                     &self.backend,
                     image,
                     picker,
@@ -1349,14 +1362,14 @@ impl PageGraphics {
         } else if let Some(displayed) = &self.displayed {
             let picker = self.overlay_bounds();
             for slice in &displayed.slices {
-                let area = slice.area(self.displayed_area);
+                let (slice, area) = slice.beside_drawer(self.displayed_area, self.drawer_right);
                 if !area.is_empty() {
                     let page = self
                         .prepared
                         .peek_mut(&slice.prepared_key)
                         .expect("displayed Herdr page retained");
                     for (index, region) in picker::uncovered(area, picker).enumerate() {
-                        let mut clipped = *slice;
+                        let mut clipped = slice;
                         clipped.left += region.x - area.x;
                         clipped.skip += region.y - area.y;
                         place(page, region, clipped, index)?;

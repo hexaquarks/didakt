@@ -132,6 +132,27 @@ impl PaperId {
         }
     }
 
+    pub(crate) fn source_url(&self) -> String {
+        match self {
+            Self::Arxiv { .. } | Self::ArxivRecord { .. } => {
+                format!("https://arxiv.org/abs/{self}")
+            }
+            Self::EuropePmc { pmcid, version, .. } => {
+                format!("https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}.{version}/")
+            }
+            Self::OpenAlex { openalex_id, .. } => format!("https://openalex.org/{openalex_id}"),
+            Self::Record { record_id } => {
+                if record_id.starts_with('W') {
+                    format!("https://openalex.org/{record_id}")
+                } else if let Some(id) = record_id.strip_prefix("MED") {
+                    format!("https://europepmc.org/article/MED/{id}")
+                } else {
+                    format!("https://europepmc.org/article/PMC/{record_id}")
+                }
+            }
+        }
+    }
+
     pub(crate) fn fallback_url(&self) -> String {
         match self {
             Self::Arxiv { .. } => format!("https://arxiv.org{}", self.pdf_path()),
@@ -219,6 +240,9 @@ pub struct Paper {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Publication {
+    // Counts describe this index response and change independently of saved editions.
+    #[serde(skip)]
+    pub cited_by_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub medline_id: Option<String>,
     pub doi: Option<String>,

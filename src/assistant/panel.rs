@@ -259,7 +259,7 @@ fn notice_style(notice: Notice) -> (&'static str, Style) {
     match notice {
         Notice::Failed(_) => ("! ", Style::new().fg(theme::ERROR)),
         Notice::Cancelled => ("– ", theme::muted()),
-        Notice::NoEvidence => ("", theme::muted()),
+        Notice::LoadingText | Notice::TextReady | Notice::NoEvidence => ("", theme::muted()),
     }
 }
 

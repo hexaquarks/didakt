@@ -72,6 +72,7 @@ fn title_lines(title: &str, width: u16, gutter: u16, rows: u16) -> Vec<Line<'sta
 pub(super) struct ReaderPresentation {
     pub(super) focused: bool,
     pub(super) pages_visible: bool,
+    pub(super) pane: Rect,
     pub(super) stacked_above_chat: bool,
 }
 
@@ -143,10 +144,15 @@ impl Reader {
         matches!(self.state, LoadState::Loading { .. })
     }
 
-    pub(super) fn begin_retry(&mut self) {
+    fn reset_navigation(&mut self) {
         self.history = history::History::default();
+        self.pages.replace(Default::default());
         self.search_field = None;
         self.search.replace(None);
+    }
+
+    pub(super) fn begin_retry(&mut self) {
+        self.reset_navigation();
         self.state = LoadState::Loading { downloading: false };
     }
 
@@ -161,9 +167,7 @@ impl Reader {
     }
 
     pub(super) fn finish_open(&mut self, result: io::Result<PdfDocument>, resume: ReadingPosition) {
-        self.history = history::History::default();
-        self.search_field = None;
-        self.search.replace(None);
+        self.reset_navigation();
         let result = match &self.purpose {
             ReaderPurpose::Pinned(source) => result
                 .map_err(|error| io::Error::new(error.kind(), format!("{source}: {error}")))
@@ -348,12 +352,12 @@ impl Reader {
         dashboard: &Dashboard,
         graphics: &mut PageGraphics,
         loading: &PdfLoading,
-    ) -> u16 {
+    ) {
         self.toolbar_keys.borrow_mut().clear();
         self.toolbar_order.borrow_mut().clear();
         if area.is_empty() {
             self.toolbar_focus.set(None);
-            return area.y;
+            return;
         }
 
         let save_status = dashboard.save_status(&self.paper.id);
@@ -383,6 +387,11 @@ impl Reader {
             1
         };
         let header_space = area.height.saturating_sub(body_rows + TOOLBAR_ROWS);
+        let header_space = if self.document().is_some() {
+            pages::Pages::header_budget(presentation.pane, header_space)
+        } else {
+            header_space
+        };
         let gap_rows = HEADER_GAP_ROWS.min(header_space.saturating_sub(1));
         let title = title_lines(
             &self.paper.title,
@@ -402,6 +411,35 @@ impl Reader {
         ])
         .areas(area);
 
+        // Only the document body shares space with thumbnails. The title and
+        // toolbar always span the entire reader, including the Pages column.
+        let mut heading = heading;
+        let mut body = body;
+        let mut pages_visible = false;
+        if self.document().is_some() {
+            let mut pages = self.pages.borrow_mut();
+            let width = pages.layout(
+                presentation.pane,
+                toolbar.bottom(),
+                body.y,
+                presentation.pages_visible,
+            );
+            pages_visible = width > 0;
+            body.x += width;
+            body.width = body.width.saturating_sub(width);
+            pages
+                .drawer
+                .extend_header(frame, &mut heading, presentation.focused);
+            graphics.drawer_right = pages.drawer.right();
+        } else {
+            self.pages.replace(Default::default());
+        }
+
+        let title = if heading.width > area.width {
+            title_lines(&self.paper.title, heading.width, gutter, title_rows)
+        } else {
+            title
+        };
         for (row, line) in title.into_iter().enumerate() {
             let mut line_area = Rect::new(heading.x, heading.y + row as u16, heading.width, 1);
             if row == 0 && line.width() + 2 * usize::from(gutter) > usize::from(heading.width) {
@@ -453,9 +491,6 @@ impl Reader {
             }
         };
 
-        let notice_rows = u16::from(dashboard.write_error(&self.paper.id).is_some());
-        let page_top = body.y + notice_rows.min(body.height);
-
         let retry_visible = self.can_retry() || graphics.can_retry();
         let message = if retry_visible {
             theme::keycap_action("r", "Retry", theme::primary_action())
@@ -479,7 +514,7 @@ impl Reader {
             (toolbar, gap)
         };
 
-        self.draw_toolbar(frame, controls, graphics, presentation.pages_visible);
+        self.draw_toolbar(frame, controls, graphics, pages_visible);
 
         if self.document().is_none() && matches!(self.purpose, ReaderPurpose::Pinned(_)) {
             let back = theme::keycap_action("Esc", "Back", theme::text());
@@ -501,8 +536,6 @@ impl Reader {
                 .borrow_mut()
                 .push((rect, KeyCode::Char('r')));
         }
-
-        page_top
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {

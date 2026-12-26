@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use tokio::task::JoinSet;
 
 use crate::paper::PaperId;
+use crate::pdf::PdfDocument;
 use crate::scrollbar::{ListScroll, Scroll};
 
 use super::AnswerProgress;
@@ -62,6 +63,26 @@ pub enum ReplyUpdate {
 // The serialized Findings input includes the edition, title and exact evidence sent.
 // Replacing an abstract with PDF excerpts must always trigger a fresh answer.
 type FindingsCache = Arc<Mutex<LruCache<String, RenderedAnswer>>>;
+
+#[derive(Clone, Copy)]
+pub(crate) enum ChatPaper<'a> {
+    Reader {
+        id: &'a PaperId,
+        title: &'a str,
+        current_page: usize,
+        document: &'a PdfDocument,
+    },
+    Ready(PaperEvidence<'a>),
+}
+
+impl<'a> ChatPaper<'a> {
+    fn id(self) -> &'a PaperId {
+        match self {
+            Self::Reader { id, .. } => id,
+            Self::Ready(paper) => paper.id,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Assistant {
@@ -133,6 +154,12 @@ impl Assistant {
             return;
         }
 
+        if let Some(chat) = self.conversation_mut()
+            && matches!(chat.notice, Some(Notice::TextReady))
+        {
+            chat.notice = None;
+        }
+
         self.clear_usage();
         self.active_paper = paper.cloned();
         self.selection.take();
@@ -146,10 +173,14 @@ impl Assistant {
 
     /// Returns true when the assistant owns the key, including ordinary characters in its composer.
     pub fn handle_key(&mut self, key: KeyEvent, paper: Option<PaperEvidence<'_>>) -> bool {
+        self.handle_chat_key(key, paper.map(ChatPaper::Ready))
+    }
+
+    pub(crate) fn handle_chat_key(&mut self, key: KeyEvent, paper: Option<ChatPaper<'_>>) -> bool {
         if key.kind == KeyEventKind::Release {
             return false;
         }
-        self.select_paper(paper.map(|paper| paper.id));
+        self.select_paper(paper.map(ChatPaper::id));
         if !self.is_pending() && self.handle_command(key) {
             return true;
         }
@@ -686,6 +717,10 @@ impl Assistant {
             return;
         }
         if let Some(conversation) = self.conversation_mut() {
+            if matches!(conversation.notice, Some(Notice::TextReady)) {
+                conversation.notice = None;
+            }
+
             conversation.preferred_column = None;
             conversation.draft_scroll.get_mut().reveal_selection();
             edit(conversation);
@@ -737,8 +772,30 @@ impl Assistant {
         }
     }
 
-    pub(crate) fn explain(&mut self, paper: PaperEvidence<'_>) {
-        self.select_paper(Some(paper.id));
+    pub(crate) fn waiting_for_text(&self) -> bool {
+        matches!(self.notice(), Some(Notice::LoadingText))
+    }
+
+    pub(crate) fn finish_text_loading(&mut self, pages: &[String]) -> bool {
+        let Some(chat) = self.conversation_mut() else {
+            return false;
+        };
+
+        if !matches!(chat.notice, Some(Notice::LoadingText)) {
+            return false;
+        }
+
+        // The first poll can precede the first draw after a declined request.
+        chat.notice = Some(if pages.iter().any(|page| !page.trim().is_empty()) {
+            Notice::TextReady
+        } else {
+            Notice::NoEvidence
+        });
+        true
+    }
+
+    pub(crate) fn explain(&mut self, paper: ChatPaper<'_>) {
+        self.select_paper(Some(paper.id()));
         self.request(paper, RequestKind::Explain);
     }
 
@@ -747,7 +804,7 @@ impl Assistant {
         self.edit(|chat| chat.cycle_level(next, default_level));
     }
 
-    fn request(&mut self, paper: PaperEvidence<'_>, kind: RequestKind) {
+    fn request(&mut self, paper: ChatPaper<'_>, kind: RequestKind) {
         if self.is_pending() {
             return;
         }
@@ -767,20 +824,43 @@ impl Assistant {
             return;
         };
 
+        let draft = (kind == RequestKind::Question).then(|| conversation.expanded_question());
+        if draft.as_ref().is_some_and(|text| text.trim().is_empty()) {
+            return;
+        }
+
+        let paper = match paper {
+            ChatPaper::Ready(evidence) => evidence,
+            ChatPaper::Reader {
+                id,
+                title,
+                current_page,
+                document,
+            } => {
+                let Some(pages) = document.ready_pages() else {
+                    conversation.notice = Some(Notice::LoadingText);
+                    return;
+                };
+
+                PaperEvidence {
+                    id,
+                    title,
+                    current_page,
+                    pages,
+                }
+            }
+        };
+
         let level = conversation.selected_level.unwrap_or(default_level);
         let question;
-        let action = match kind {
-            RequestKind::Explain => {
+        let action = match draft {
+            Some(text) => {
+                question = text;
+                Action::Question(&question)
+            }
+            None => {
                 question = format!("Explain PDF p. {} ({})", paper.current_page, level.label());
                 Action::Explain
-            }
-            RequestKind::Question => {
-                question = conversation.expanded_question();
-                if question.trim().is_empty() {
-                    return;
-                }
-
-                Action::Question(&question)
             }
         };
 
@@ -985,6 +1065,8 @@ impl Conversation {
 pub(super) enum Notice {
     Cancelled,
     Failed(AssistantError),
+    LoadingText,
+    TextReady,
     NoEvidence,
 }
 
@@ -993,6 +1075,8 @@ impl fmt::Display for Notice {
         match self {
             Self::Cancelled => formatter.write_str("Request cancelled."),
             Self::Failed(error) => error.fmt(formatter),
+            Self::LoadingText => formatter.write_str("PDF text is loading. Try again shortly."),
+            Self::TextReady => formatter.write_str("PDF text ready. Try again."),
             Self::NoEvidence => {
                 formatter.write_str("Evidence limit. This PDF has no extractable text.")
             }

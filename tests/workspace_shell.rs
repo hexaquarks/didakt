@@ -1364,19 +1364,18 @@ fn keybindings_show_chat_level_and_transcript_controls() {
 }
 
 #[test]
-fn paper_heading_centers_wrapped_lines_and_puts_history_first_in_the_toolbar() {
+fn paper_heading_centers_wrapped_lines_above_sections_and_history() {
     let profile = tempfile::tempdir().unwrap();
-    let title = "Ocean tides at a station";
+    let title = "Ocean tides at a station along the northern coast";
     let mut workspace = offline_workspace_with_title(profile.path(), title);
     wait_for_worker(&mut workspace, |workspace| {
         text(&draw(workspace, COLUMNS, ROWS)).contains("1/2")
     });
 
     let screen = draw(&workspace, COLUMNS, ROWS);
-    let divider = label_location(&screen, "«").0;
     let paper_row = |row: u16| {
         let row = row + 1;
-        (divider + 1..CHAT_LEFT - 1)
+        (SIDEBAR_WIDTH + 1..CHAT_LEFT - 1)
             .map(|column| screen[(column, row)].symbol())
             .collect::<String>()
     };
@@ -1396,7 +1395,11 @@ fn paper_heading_centers_wrapped_lines_and_puts_history_first_in_the_toolbar() {
     assert!(paper_row(3).trim().is_empty());
 
     let controls = paper_row(4);
-    assert!(controls.trim_start().starts_with("󱞳  󱞷"), "{controls}");
+    assert!(
+        controls.trim_start().starts_with("≡ Sections"),
+        "{controls}"
+    );
+    assert!(controls.contains("󱞳  󱞷"), "{controls}");
     for expected in ["1/2", "%", "→"] {
         assert!(controls.contains(expected), "{controls}");
     }
@@ -1426,7 +1429,7 @@ fn wrapped_reader_titles_leave_space_before_the_bookmark_shortcut() {
         assert!(wide.contains("Reanchoring"), "{wide}");
 
         let compact = text(&draw(&workspace, COMPACT_COLUMNS, ROWS));
-        assert!(compact.contains("Defect-Adaptive…"), "{compact}");
+        assert!(compact.contains("Defect-Adaptive Reanchoring"), "{compact}");
 
         for columns in [100, 120, 141, 160, 180] {
             let screen = draw(&workspace, columns, ROWS);
@@ -1612,7 +1615,9 @@ fn roomy_reader_separates_the_title_controls_and_raster() {
         let first_thumbnail_row = (1..height)
             .find(|&row| has_pixels(&screen, row))
             .expect("first thumbnail has rendered");
-        assert_eq!(first_thumbnail_row, first_pdf_row);
+        let (_, pages_row) = label_location(&screen, "Pages");
+        assert_eq!(pages_row, first_pdf_row);
+        assert_eq!(first_thumbnail_row, pages_row + 3);
 
         // The landscape page starts directly after its one-row top inset.
         assert!(has_pixels(&screen, first_label + 2));

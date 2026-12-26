@@ -24,6 +24,7 @@ const WHEEL_ROWS: usize = 3;
 pub(super) struct Dialog {
     paragraphs: Vec<(String, Style)>,
     area: Cell<Rect>,
+    pub(super) cite: Cell<Rect>,
     pub(super) close: Cell<Rect>,
     scroll: Cell<usize>,
     limit: Cell<usize>,
@@ -59,19 +60,8 @@ impl Dialog {
         }
 
         let (source, date_label) = match &paper.id {
-            PaperId::ArxivRecord { .. } => {
-                (format!("https://arxiv.org/abs/{}", paper.id), "Submitted")
-            }
-            PaperId::Record { record_id } => {
-                let url = if record_id.starts_with('W') {
-                    format!("https://openalex.org/{record_id}")
-                } else if let Some(id) = record_id.strip_prefix("MED") {
-                    format!("https://europepmc.org/article/MED/{id}")
-                } else {
-                    format!("https://europepmc.org/article/PMC/{record_id}")
-                };
-                (url, "Published")
-            }
+            PaperId::ArxivRecord { .. } => (paper.id.source_url(), "Submitted"),
+            PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
             PaperId::EuropePmc { pmcid, .. } => (format!("Europe PMC {pmcid}"), "Published"),
             PaperId::OpenAlex { openalex_id, .. } => {
@@ -203,6 +193,12 @@ impl Dialog {
             ..footer
         });
         frame.render_widget(close, footer);
+
+        let cite = theme::keycap_action(super::cite::HINT, "Cite", theme::dialog());
+        let x = self.close.get().right().saturating_add(2);
+        let width = footer.right().saturating_sub(x).min(cite.width() as u16);
+        self.cite.set(Rect::new(x, footer.y, width, footer.height));
+        frame.render_widget(cite, self.cite.get());
     }
 
     /// Return true when the reader should regain control.

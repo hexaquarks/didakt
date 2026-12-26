@@ -711,9 +711,20 @@ impl Dashboard {
         &mut self,
         paper: Paper,
         initial_position: Option<ReadingPosition>,
+        turns: &[CompletedTurn],
     ) {
-        let position = self.note_retry_position(&paper.id).or(initial_position);
+        let id = paper.id.clone();
+        let position = self.note_retry_position(&id).or(initial_position);
+        let checkpoint_queued = self
+            .pending
+            .get(&id)
+            .is_some_and(|save| matches!(save.kind, SaveKind::Note | SaveKind::Position));
         self.submit_save(paper, position, SaveKind::Note);
+
+        // The worker verifies membership before writing, even if the reader has switched tabs.
+        if !checkpoint_queued {
+            self.checkpoint_chat(&id, turns);
+        }
     }
 
     pub(super) fn note_retry_position(&self, id: &PaperId) -> Option<ReadingPosition> {
@@ -1390,6 +1401,33 @@ mod tests {
                 assert_eq!(saved.position(id), Some(latest));
             }
         }
+    }
+
+    #[test]
+    fn discovery_count_does_not_block_movement_during_first_save() {
+        let feed = include_str!("../../tests/fixtures/arxiv/papers.xml");
+        let mut paper = parse_feed(feed).unwrap().remove(0);
+        paper.id = PaperId::openalex("W123", &"a".repeat(64)).unwrap();
+        paper.publication = Some(Box::new(crate::paper::Publication {
+            cited_by_count: Some(0),
+            doi: Some("10.1234/example".into()),
+            ..Default::default()
+        }));
+
+        let profile = tempfile::tempdir().unwrap();
+        let library = Library::new(profile.path().to_owned());
+        let initial = ReadingPosition::default();
+        let latest = ReadingPosition { page: 3, ..initial };
+        let written = library.ensure_saved_at(paper, initial).unwrap();
+        library
+            .advance_position_from(&written.record, latest)
+            .unwrap();
+
+        let saved = library.load().unwrap();
+        assert_eq!(saved.position(&written.record.paper.id), Some(latest));
+        let publication = written.record.paper.publication.unwrap();
+        assert_eq!(publication.cited_by_count, None);
+        assert_eq!(publication.doi.as_deref(), Some("10.1234/example"));
     }
 
     #[test]
