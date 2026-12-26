@@ -1,3 +1,5 @@
+mod query;
+
 use std::{
     cell::{Cell, RefCell},
     cmp::Reverse,
@@ -29,6 +31,8 @@ use crate::{
         text::{truncate, wrapped_excerpt},
     },
 };
+
+use query::SearchRow;
 
 use super::{
     Dashboard, METADATA_SEPARATOR, row,
@@ -116,11 +120,6 @@ pub(in crate::workspace) struct Browser {
     scroll: RefCell<ListScroll>,
 }
 
-struct SearchRow {
-    index: usize,
-    fields: Vec<String>,
-}
-
 #[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Filters {
     // Keep the existing bookmark field for the first checked subject.
@@ -205,7 +204,7 @@ impl Origin {
 }
 
 #[derive(Clone, Default)]
-struct Cursor {
+pub(super) struct Cursor {
     ids: Arc<[PaperId]>,
     selected: usize,
     viewport: ListPosition,
@@ -239,11 +238,15 @@ impl Browser {
     pub(super) fn origin(&self) -> Origin {
         Origin {
             filters: self.filters.clone(),
-            cursor: Cursor {
-                ids: self.ids.clone(),
-                selected: self.selected,
-                viewport: self.scroll.borrow().position(),
-            },
+            cursor: self.cursor(),
+        }
+    }
+
+    pub(super) fn cursor(&self) -> Cursor {
+        Cursor {
+            ids: self.ids.clone(),
+            selected: self.selected,
+            viewport: self.scroll.borrow().position(),
         }
     }
 
@@ -260,6 +263,16 @@ impl Browser {
         let mut origin = self.origin();
         origin.filters = filters;
         self.restore(origin, saved);
+        self.scroll.get_mut().reveal_selection();
+    }
+
+    pub(super) fn preview_query(&mut self, query: String, cursor: &Cursor, saved: &SavedPapers) {
+        if self.filters.query == query {
+            return;
+        }
+
+        self.filters.query = query;
+        self.reindex(saved, cursor);
         self.scroll.get_mut().reveal_selection();
     }
 
@@ -299,23 +312,18 @@ impl Browser {
         }
 
         self.subjects = subjects.into_iter().map(str::to_owned).collect();
-        self.reindex(saved, &self.origin().cursor);
+        self.reindex(saved, &self.cursor());
     }
 
     fn reindex(&mut self, saved: &SavedPapers, cursor: &Cursor) {
         let query = self.filters.query.to_lowercase();
-        let terms: Vec<_> = query.split_whitespace().collect();
+        let terms = query::parse(&query);
         let mut ids = Vec::new();
         self.indices.clear();
 
         for row in &self.rows {
             let paper = &saved.entries()[row.index].paper;
-            let matches_subject = self.filters.matches_subject(paper);
-            let matches_query = terms
-                .iter()
-                .all(|term| row.fields.iter().any(|field| field.contains(term)));
-
-            if matches_subject && matches_query {
+            if self.filters.matches_subject(paper) && row.matches(&terms) {
                 self.indices.push(row.index);
                 ids.push(paper.id.clone());
             }
@@ -345,20 +353,20 @@ impl Browser {
         );
     }
 
-    pub(in crate::workspace) fn select_at(&mut self, point: Position) {
-        for hit in self.hits.get_mut().iter() {
-            if hit.area.contains(point) {
-                self.selected = hit.index;
-                return;
-            }
-        }
+    pub(super) fn selection_index(&self) -> usize {
+        self.selected
     }
 
-    pub(super) fn notes_at(&self, point: Position) -> bool {
-        self.hits
-            .borrow()
-            .iter()
-            .any(|hit| hit.notes.is_some_and(|area| area.contains(point)))
+    pub(in crate::workspace) fn select_at(&mut self, point: Position) {
+        self.select_hit(point);
+    }
+
+    pub(super) fn select_hit(&mut self, point: Position) -> Option<&row::Hit> {
+        let hits = self.hits.get_mut();
+        let hit = hits.iter().find(|hit| hit.area.contains(point))?;
+
+        self.selected = hit.index;
+        Some(hit)
     }
 
     pub(super) fn cancel_scroll_drag(&mut self) {
@@ -451,18 +459,6 @@ impl Browser {
         }
 
         scroll.draw(frame, area, heights, window.start, presentation.focused);
-    }
-}
-
-impl SearchRow {
-    fn new(index: usize, paper: &Paper) -> Self {
-        let mut fields = vec![
-            paper.title.to_lowercase(),
-            paper.id.to_string().to_lowercase(),
-        ];
-        fields.extend(paper.authors.iter().map(|author| author.to_lowercase()));
-
-        Self { index, fields }
     }
 }
 
