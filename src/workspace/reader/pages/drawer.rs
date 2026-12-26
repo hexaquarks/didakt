@@ -23,7 +23,7 @@ pub(in crate::workspace::reader) struct Drawer {
     pub(super) sections: Sections,
     pub(super) annotations: Annotations,
     pub(super) showing_annotations: bool,
-    pub(super) overlays_document: bool,
+    overlays_document: bool,
     sections_tab: Rect,
     annotations_tab: Rect,
     parked: bool,
@@ -460,6 +460,17 @@ impl Drawer {
             focused,
             &self.query.lines()[0],
         );
+    }
+}
+
+impl Reader {
+    pub(in crate::workspace::reader) fn uncover_highlight(&mut self) {
+        let pages = self.pages.get_mut();
+        if pages.drawer.open && pages.drawer.overlays_document {
+            pages.cancel_drag();
+            pages.drawer.toggle();
+            pages.focused = false;
+        }
     }
 }
 

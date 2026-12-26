@@ -1185,6 +1185,8 @@ fn compact_annotation_jumps_uncover_the_passage_for_enter_and_click() {
         assert_eq!(workspace.reader.as_ref().unwrap().position.page, 1);
         assert_eq!(focused_mark(&workspace), None);
 
+        press(&mut workspace, KeyCode::Char('A'));
+        present_at(&mut workspace, WIDTH, HEIGHT);
         press(&mut workspace, KeyCode::Char('f'));
         present_at(&mut workspace, WIDTH, HEIGHT);
         assert_eq!(workspace.reader.as_ref().unwrap().position.page, 2);

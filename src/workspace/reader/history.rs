@@ -272,5 +272,9 @@ impl Reader {
         self.release_search();
         graphics.restore_anchor(self.document().expect("open PDF"), &anchor);
         self.position = anchor.position;
+
+        if graphics.has_focused_highlight() {
+            self.uncover_highlight();
+        }
     }
 }

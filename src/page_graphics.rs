@@ -445,6 +445,10 @@ impl PageGraphics {
         Some(position)
     }
 
+    pub(crate) fn has_focused_highlight(&self) -> bool {
+        self.annotations.focused.is_some()
+    }
+
     pub(crate) fn presented_highlight_position(&self) -> Option<ReadingPosition> {
         let view = self.displayed.as_ref()?;
         let focused = self.annotations.focused.as_ref()?;
