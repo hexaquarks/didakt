@@ -1,9 +1,12 @@
 use std::{
+    borrow::Cow,
     env,
     io::{self, IsTerminal, Write},
     num::NonZeroU32,
     process::{Command, Stdio},
     sync::LazyLock,
+    task::Poll,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -410,7 +413,12 @@ impl PreparedPage {
         )
     }
 
-    pub(super) fn stage_upload(&mut self, writer: &mut impl Write) -> io::Result<()> {
+    pub(super) fn advance_staged_upload(
+        &mut self,
+        writer: &mut impl Write,
+        now: Instant,
+        scrolling: bool,
+    ) -> io::Result<UploadCheck> {
         let Self::Kitty {
             protocol,
             uploaded,
@@ -418,20 +426,23 @@ impl PreparedPage {
             ..
         } = self
         else {
-            return Ok(());
+            return Ok(UploadCheck::Settled);
+        };
+        let Some(watch) = recovery.as_mut() else {
+            return Ok(UploadCheck::Settled);
         };
         if *uploaded {
-            return Ok(());
+            return watch.check_upload(writer, now, scrolling);
         }
 
-        let Some(watch) = recovery.as_mut() else {
-            return Ok(());
+        let Poll::Ready(viewer) = watch.poll_discarded_output(scrolling) else {
+            return Ok(UploadCheck::Waiting);
         };
-        let Some(discarded) = watch.client.discarded_output() else {
+        let Some(discarded) = viewer else {
             // The original viewer is gone. Leave the first upload to the
             // regular draw path for configurations without discard reporting.
             *recovery = None;
-            return Ok(());
+            return Ok(UploadCheck::Settled);
         };
 
         // Ratatui-image exposes the transfer as a prefix on the first cell.
@@ -446,10 +457,12 @@ impl PreparedPage {
 
         // A prior failed upload may have left the decoder waiting for its tail.
         finish_incomplete_upload(writer)?;
+        let sequence = batch_tmux_upload(sequence, watch.client.input_limit);
         writer.write_all(sequence.as_bytes())?;
-        watch.watch_transfer(sequence, discarded);
+        writer.flush()?;
+        watch.watch_transfer(&sequence, discarded);
         *uploaded = true;
-        Ok(())
+        Ok(UploadCheck::Waiting)
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect, skip: u16, left: u16) {
@@ -566,7 +579,7 @@ impl PreparedPage {
             Self::Kitty {
                 recovery: Some(recovery),
                 ..
-            } => recovery.check_upload(writer, now),
+            } => recovery.check_upload(writer, now, false),
             _ => Ok(UploadCheck::Settled),
         }
     }
@@ -593,21 +606,27 @@ fn add_kitty_coordinates(
     // origin and infers the rest, so scrolling changes just one cell per row.
     // A dialog interrupts the row, so its right side needs explicit columns.
     let implicit_columns = recovery.is_some() && !behind_dialog;
+    let mut sequence = Cow::Borrowed(upload);
     if !upload.is_empty()
         && let Some(recovery) = recovery
     {
-        recovery.watch_upload(upload);
+        sequence = batch_tmux_upload(upload, recovery.client.input_limit);
+        recovery.watch_upload(&sequence);
+    }
+
+    // Preserve the upload before the first placeholder even when panning
+    // replaces that cell with a different source column.
+    let mut symbol = String::new();
+    if left > 0 {
+        symbol.push_str(&sequence);
+    } else if let Cow::Owned(mut combined) = sequence {
+        combined.push(KITTY_PLACEHOLDER);
+        combined.push_str(identity);
+        buffer[area.as_position()].set_symbol(&combined);
     }
 
     if implicit_columns && left == 0 {
         return;
-    }
-
-    // Ratatui-image puts the first upload before the top-left placeholder.
-    // Keep that prefix when panning changes the first cell's source column.
-    let mut symbol = String::new();
-    if left > 0 {
-        symbol.push_str(upload);
     }
 
     // At the left edge the library already wrote column zero on each row.
@@ -684,6 +703,18 @@ fn write_tmux_command(writer: &mut impl Write, command: impl TerminalCommand) ->
         .map_err(io::Error::other)?;
 
     writer.write_all(wrap_passthrough(&sequence, true).as_bytes())
+}
+
+// Each passthrough makes tmux reset and restore terminal modes, including
+// mouse reporting. Keep Kitty's chunk boundaries, but forward a page in one
+// envelope when it fits the server's control sequence buffer.
+fn batch_tmux_upload(sequence: &str, input_limit: usize) -> Cow<'_, str> {
+    const BOUNDARY: &str = "\x1b\\\x1bPtmux;";
+    if sequence.len() >= input_limit || !sequence.contains(BOUNDARY) {
+        return Cow::Borrowed(sequence);
+    }
+
+    Cow::Owned(sequence.replace(BOUNDARY, ""))
 }
 
 fn wrap_passthrough(sequence: &str, tmux: bool) -> String {
@@ -916,9 +947,15 @@ impl TmuxPane {
     fn graphics_client(&self) -> Option<TmuxGraphicsClient> {
         let (pid, _) = self.sole_ghostty_viewer()?;
 
+        let input_limit = self
+            .run(&["show-options", "-sv", "input-buffer-size"])
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or_default();
+
         Some(TmuxGraphicsClient {
             pane: self.clone(),
             pid,
+            input_limit,
         })
     }
 
@@ -980,6 +1017,7 @@ impl TmuxPane {
 pub(super) struct TmuxGraphicsClient {
     pane: TmuxPane,
     pid: u32,
+    input_limit: usize,
 }
 
 impl TmuxGraphicsClient {
@@ -992,6 +1030,7 @@ impl TmuxGraphicsClient {
 pub(super) struct UploadRecovery {
     client: TmuxGraphicsClient,
     pending: Option<PendingUpload>,
+    probe: Option<JoinHandle<(Instant, Option<u64>)>>,
 }
 
 struct PendingUpload {
@@ -1008,10 +1047,57 @@ impl UploadRecovery {
         Self {
             client,
             pending: None,
+            probe: None,
+        }
+    }
+
+    // Querying the tmux server can take several frames. Only the counter
+    // read runs in the background. The renderer still owns every PTY write.
+    fn poll_discarded_output(&mut self, scrolling: bool) -> Poll<Option<u64>> {
+        if self
+            .probe
+            .as_ref()
+            .is_some_and(|probe| !probe.is_finished())
+        {
+            return Poll::Pending;
+        }
+
+        if let Some(probe) = self.probe.take()
+            && let Ok((finished, discarded)) = probe.join()
+            && finished.elapsed() < TMUX_UPLOAD_CHECK_INTERVAL
+        {
+            return Poll::Ready(discarded);
+        }
+
+        if !scrolling {
+            return Poll::Ready(self.client.discarded_output());
+        }
+
+        let client = self.client.clone();
+        let probe = thread::Builder::new()
+            .name("tmux-upload-check".into())
+            .spawn(move || {
+                let discarded = client.discarded_output();
+                (Instant::now(), discarded)
+            });
+        match probe {
+            Ok(probe) => {
+                self.probe = Some(probe);
+                Poll::Pending
+            }
+            Err(_) => Poll::Ready(self.client.discarded_output()),
+        }
+    }
+
+    fn finish_probe(&mut self) {
+        if let Some(probe) = self.probe.take() {
+            let _ = probe.join();
         }
     }
 
     fn watch_upload(&mut self, sequence: &str) {
+        // An immediate page turn can supersede a speculative preflight.
+        self.finish_probe();
         if let Some(discarded) = self.client.discarded_output() {
             self.watch_transfer(sequence, discarded);
         }
@@ -1029,19 +1115,24 @@ impl UploadRecovery {
         });
     }
 
-    fn check_upload(&mut self, writer: &mut impl Write, now: Instant) -> io::Result<UploadCheck> {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|pending| now < pending.check_at)
-        {
-            return Ok(UploadCheck::Waiting);
-        }
-
-        let Some(mut pending) = self.pending.take() else {
+    fn check_upload(
+        &mut self,
+        writer: &mut impl Write,
+        now: Instant,
+        scrolling: bool,
+    ) -> io::Result<UploadCheck> {
+        let Some(pending) = &self.pending else {
             return Ok(UploadCheck::Settled);
         };
-        let Some(discarded) = self.client.discarded_output() else {
+        if now < pending.check_at {
+            return Ok(UploadCheck::Waiting);
+        }
+        let Poll::Ready(viewer) = self.poll_discarded_output(scrolling) else {
+            return Ok(UploadCheck::Waiting);
+        };
+
+        let mut pending = self.pending.take().unwrap();
+        let Some(discarded) = viewer else {
             return Ok(UploadCheck::Failed);
         };
         if discarded == pending.discarded && !pending.waiting_for_quiet {
@@ -1073,6 +1164,12 @@ impl UploadRecovery {
         self.pending = Some(pending);
 
         Ok(UploadCheck::Replayed)
+    }
+}
+
+impl Drop for UploadRecovery {
+    fn drop(&mut self) {
+        self.finish_probe();
     }
 }
 
@@ -1114,6 +1211,7 @@ impl TmuxGraphicsClient {
                 id: "%0".into(),
             },
             pid: std::process::id(),
+            input_limit: 0,
         }
     }
 }
@@ -1140,7 +1238,20 @@ impl PreparedPage {
 mod tests {
     use image::{Rgb, RgbImage};
 
-    use super::fit_reader_pixels;
+    use super::{batch_tmux_upload, fit_reader_pixels, wrap_passthrough};
+
+    #[test]
+    fn batching_respects_the_tmux_limit_and_preserves_each_kitty_command() {
+        let first = "\x1b_Gq=2,m=1;AAAA\x1b\\";
+        let last = "\x1b_Gm=0;BBBB\x1b\\";
+        let split = wrap_passthrough(first, true) + &wrap_passthrough(last, true);
+        let combined = wrap_passthrough(&format!("{first}{last}"), true);
+
+        assert_eq!(batch_tmux_upload(&split, 0), split);
+        assert_eq!(batch_tmux_upload(&split, split.len()), split);
+        assert_eq!(batch_tmux_upload(&split, 1024), combined);
+        assert_eq!(batch_tmux_upload(&combined, 1024), combined);
+    }
 
     #[test]
     fn fitting_a_cached_page_preserves_pixel_centers_and_bottom_padding() {

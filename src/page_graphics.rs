@@ -62,7 +62,7 @@ use worker::RasterJob;
 
 // Retain a few recent prepared pages in addition to the pinned viewport and neighbors.
 const PREPARED_HISTORY_PAGES: usize = 2;
-// One visible render can start while a cancelled worker finishes and reaps its child.
+// A pair of seam pages or a visible render alongside a cancelling worker.
 const MAX_RASTER_JOBS: usize = 2;
 // Give tmux time to verify the next upload while the last few rows scroll by.
 const SEAM_UPLOAD_LEAD_ROWS: u16 = 6;
@@ -113,6 +113,7 @@ struct TmuxLookahead {
 struct WheelScroll {
     from: ReadingPosition,
     target: ReadingPosition,
+    burst_started: Instant,
     started: Instant,
 }
 
@@ -154,8 +155,8 @@ pub struct PageGraphics {
     jobs: Vec<RasterJob>,
     last_requested: ReadingPosition,
     prefetch_previous: bool,
-    staged_upload: Option<StagedUpload>,
-    failed_prefetch: Option<PageKey>,
+    staged_uploads: Vec<StagedUpload>,
+    failed_prefetch: HashSet<PageKey>,
     retired: Vec<NonZeroU32>,
     herdr_screen: Size,
     herdr_placements: Vec<HerdrPlacement>,
@@ -212,8 +213,8 @@ impl PageGraphics {
             jobs: Vec::new(),
             last_requested: ReadingPosition::default(),
             prefetch_previous: false,
-            staged_upload: None,
-            failed_prefetch: None,
+            staged_uploads: Vec::new(),
+            failed_prefetch: HashSet::new(),
             retired: Vec::new(),
             herdr_screen: Size::ZERO,
             herdr_placements: Vec::new(),
@@ -229,6 +230,19 @@ impl PageGraphics {
             compress: false,
             recovery_client: None,
         }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tmux_test(directory: &std::path::Path) -> Self {
+        let mut graphics = Self::for_test();
+        let GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+            unreachable!();
+        };
+
+        let socket = directory.join("viewer.sock");
+        backend.tmux = true;
+        backend.recovery_client = Some(terminal::TmuxGraphicsClient::disconnected(&socket));
+        graphics
     }
 
     #[cfg(test)]
@@ -321,10 +335,16 @@ impl PageGraphics {
             return;
         }
 
+        let started = Instant::now();
+        let burst_started = self
+            .wheel_scroll
+            .as_ref()
+            .map_or(started, |scroll| scroll.burst_started);
         self.wheel_scroll = Some(WheelScroll {
             from: displayed.requested_position,
             target,
-            started: Instant::now(),
+            burst_started,
+            started,
         });
     }
 
@@ -342,11 +362,27 @@ impl PageGraphics {
             return position;
         }
 
-        // Include one tick immediately, then follow real time even if a redraw was late.
+        // Include one tick immediately. A delayed tmux frame must not spend
+        // the whole remaining swipe catching up in a single placement.
         let elapsed = scroll.started.elapsed().min(MAX_WHEEL_DURATION);
         let progress_ms = elapsed.as_millis() as u64 + WHEEL_ROW_MS;
         let layout = self.layout.as_ref().expect("reader layout");
         let frame = layout.scroll_frame(scroll.from, position, progress_ms);
+
+        // A cold seam can delay presentation. Keep the animation alive until
+        // draw_viewport has actually accepted the last frame.
+        if self.uses_ghostty_tmux()
+            && let Some(displayed) = &self.displayed
+            && displayed.requested_position != position
+        {
+            return layout.limit_wheel_step(
+                scroll.from,
+                position,
+                displayed.requested_position,
+                frame,
+            );
+        }
+
         if frame == position {
             self.wheel_scroll = None;
         }
@@ -496,7 +532,9 @@ impl PageGraphics {
     /// Acknowledge navigation immediately while the worker prepares new pixels.
     /// During a swipe or a failed turn, keep tracking the frame on screen.
     pub(crate) fn toolbar_values(&self, requested: ReadingPosition) -> (usize, Option<u16>) {
-        if (self.wheel_scroll.is_some() || self.can_retry)
+        if (self.wheel_scroll.is_some()
+            || self.can_retry
+            || self.staged_uploads.iter().any(|upload| upload.required))
             && let Some(view) = &self.displayed
         {
             return (view.position.page, Some(view.percent));
@@ -603,7 +641,9 @@ impl PageGraphics {
             || !self.jobs.is_empty()
             || self.wheel_scroll.is_some()
             || self.zoom_preview_until.is_some()
-            || (self.staged_upload.is_some() && !self.occluded && !self.displayed_area.is_empty())
+            || (!self.staged_uploads.is_empty()
+                && !self.occluded
+                && !self.displayed_area.is_empty())
     }
 
     pub(crate) fn take_viewport(&mut self) -> Option<PdfViewport> {
@@ -652,8 +692,8 @@ impl PageGraphics {
         self.wheel_anchor = None;
         self.painted_area = Rect::ZERO;
         self.displayed_area = Rect::ZERO;
-        self.staged_upload = None;
-        self.failed_prefetch = None;
+        self.staged_uploads.clear();
+        self.failed_prefetch.clear();
         self.pending_drags.clear();
         self.clear_selection();
         self.retire_picker();
@@ -923,14 +963,18 @@ impl PageGraphics {
 
                 // A resize under a dialog can reveal a staged neighbor. Once
                 // visible, it must use normal recovery even after dismissal.
-                if let Some(upload) = &self.staged_upload
-                    && desired.slices.iter().any(|slice| slice.key == upload.key)
-                {
-                    self.staged_upload = None;
-                }
+                self.staged_uploads
+                    .retain(|upload| !desired.slices.iter().any(|slice| slice.key == upload.key));
 
                 self.presented = !self.can_retry && !self.occluded;
                 self.resumed_anchor = None;
+                if self
+                    .wheel_scroll
+                    .as_ref()
+                    .is_some_and(|scroll| scroll.target == desired.requested_position)
+                {
+                    self.wheel_scroll = None;
+                }
                 self.displayed = Some(desired);
             }
         }
@@ -1039,7 +1083,7 @@ impl PageGraphics {
         // A fast swipe can expose two seams before tmux verifies even one
         // transfer. Only look past the neighbor when it fits in two screens.
         let first = self.neighbor_key(neighbor)?;
-        let second = if crossing || first.cells.height > screen.saturating_mul(2) {
+        let second = if first.cells.height > screen.saturating_mul(2) {
             None
         } else if self.prefetch_previous {
             self.neighbor_key(neighbor - 1)
@@ -1057,16 +1101,19 @@ impl PageGraphics {
     fn stage_approaching_page(&mut self, desired: &Viewport) {
         // Replan only unsent transfers. Once sent, even an off-screen page
         // must finish its discard check before we can reuse it.
-        if let Some(upload) = &self.staged_upload
-            && !self
-                .prepared
+        let unsent = self.staged_uploads.iter().position(|upload| {
+            self.prepared
                 .peek(&upload.key)
                 .is_some_and(PreparedPage::needs_staged_upload)
-        {
+        });
+        let pending = unsent.map(|index| self.staged_uploads.remove(index));
+
+        // Overlap the discard checks of two successive seams only during a swipe.
+        let capacity = if self.tmux_scroll_pending() { 2 } else { 1 };
+        if self.staged_uploads.len() >= capacity {
             return;
         }
 
-        let pending = self.staged_upload.take();
         let Some(plan) = self.tmux_lookahead(desired) else {
             return;
         };
@@ -1082,7 +1129,7 @@ impl PageGraphics {
             return;
         };
 
-        if self.failed_prefetch == Some(key)
+        if self.failed_prefetch.contains(&key)
             || !self
                 .prepared
                 .peek(&key)
@@ -1091,26 +1138,48 @@ impl PageGraphics {
             return;
         }
 
-        let now = Instant::now();
-        let mut start_at = now + IDLE_UPLOAD_DELAY;
-        if self.wheel_scroll.is_some() {
-            // Continuous swipes can cross the next seam before the first idle frame.
-            start_at = now;
-        } else if key == plan.first && plan.distance <= SEAM_UPLOAD_LEAD_ROWS {
-            // Key repeats must not keep postponing a transfer at the seam.
-            start_at = now + SEAM_PREFETCH_DELAY;
-            if let Some(upload) = pending
-                && upload.key == key
-            {
-                start_at = start_at.min(upload.start_at);
-            }
-        }
+        let near_seam = key == plan.first && plan.distance <= SEAM_UPLOAD_LEAD_ROWS;
+        let pending = pending.filter(|upload| upload.key == key);
+        let start_at = self.upload_start(key.page, near_seam, pending);
 
-        self.staged_upload = Some(StagedUpload {
+        self.staged_uploads.push(StagedUpload {
             key,
             required: false,
             start_at,
         });
+    }
+
+    fn upload_start(&self, page: usize, near_seam: bool, pending: Option<StagedUpload>) -> Instant {
+        let now = Instant::now();
+        if let Some(scroll) = &self.wheel_scroll {
+            // Keep feeding a sustained swipe. A brief flick can finish on a cached
+            // page without blocking those frames on a transfer past its destination.
+            if near_seam
+                || scroll.started.duration_since(scroll.burst_started) >= MAX_WHEEL_DURATION
+            {
+                return now;
+            }
+
+            let layout = self.layout.as_ref().expect("reader layout");
+            let target = layout.viewport(scroll.target);
+            let reaches_page = if self.prefetch_previous {
+                target.position.page <= page
+            } else {
+                target
+                    .slices
+                    .last()
+                    .is_some_and(|bottom| bottom.key.page >= page)
+            };
+            if reaches_page {
+                return now;
+            }
+        } else if near_seam {
+            // Key repeats must not keep postponing a transfer at the seam.
+            let deadline = now + SEAM_PREFETCH_DELAY;
+            return pending.map_or(deadline, |upload| deadline.min(upload.start_at));
+        }
+
+        now + IDLE_UPLOAD_DELAY
     }
 
     fn can_present(&mut self, desired: &Viewport) -> bool {
@@ -1123,21 +1192,14 @@ impl PageGraphics {
                 .all(|slice| self.prepared.contains(&slice.key));
         }
 
-        if let Some(upload) = &mut self.staged_upload {
-            let key = upload.key;
-            let visible = desired.slices.iter().any(|slice| slice.key == key);
-
-            if visible && desired.slices.len() > 1 {
-                upload.required = true;
-                return false;
-            }
-
-            if visible {
-                // A full-page turn uses normal visible-page recovery, even mid-upload.
-                self.staged_upload = None;
-            } else {
-                upload.required = false;
-            }
+        self.staged_uploads.retain_mut(|upload| {
+            let visible = desired.slices.iter().any(|slice| slice.key == upload.key);
+            upload.required = visible && desired.slices.len() > 1;
+            // A full-page turn uses normal visible-page recovery, even mid-upload.
+            !visible || upload.required
+        });
+        if self.staged_uploads.iter().any(|upload| upload.required) {
+            return false;
         }
 
         if desired
@@ -1162,13 +1224,19 @@ impl PageGraphics {
                         .is_some_and(PreparedPage::needs_staged_upload)
             })
         {
-            // Keep an off-screen transfer across a warm seam. Only a cold
-            // seam needs its slot, and an unchecked upload cannot be reused.
-            if let Some(upload) = self.staged_upload.take() {
-                self.retire_page(upload.key);
+            // Give a cold seam priority without reusing an unchecked bitmap.
+            self.staged_uploads.retain(|upload| {
+                !self
+                    .prepared
+                    .peek(&upload.key)
+                    .is_some_and(PreparedPage::needs_staged_upload)
+            });
+            if self.staged_uploads.len() >= 2 {
+                let offscreen = self.staged_uploads.last().expect("two uploads").key;
+                self.retire_page(offscreen);
             }
 
-            self.staged_upload = Some(StagedUpload {
+            self.staged_uploads.push(StagedUpload {
                 key: incoming.key,
                 required: true,
                 start_at: Instant::now(),
@@ -1313,10 +1381,11 @@ impl PageGraphics {
             [next, previous]
         };
 
-        keys.extend(neighbors.into_iter().flatten());
-        if let Some(second) = self.tmux_lookahead(desired).and_then(|plan| plan.second) {
-            keys.push(second);
-        }
+        // While straddling a seam, prepare the next pair before spending a
+        // worker on the page behind the swipe.
+        keys.extend(neighbors[0]);
+        keys.extend(self.tmux_lookahead(desired).and_then(|plan| plan.second));
+        keys.extend(neighbors[1]);
 
         keys
     }
@@ -1343,14 +1412,6 @@ impl PageGraphics {
         }
 
         for (key, _) in history.into_iter().skip(PREPARED_HISTORY_PAGES) {
-            if self
-                .staged_upload
-                .as_ref()
-                .is_some_and(|upload| upload.key == key)
-            {
-                self.staged_upload = None;
-            }
-
             self.retire_page(key);
         }
 
@@ -1361,9 +1422,11 @@ impl PageGraphics {
         self.rasters.retain(|page, _| source_pages.contains(page));
 
         self.failed.retain(|key| keep.contains(key));
+        self.failed_prefetch.retain(|key| keep.contains(key));
     }
 
     fn retire_page(&mut self, key: PageKey) {
+        self.staged_uploads.retain(|upload| upload.key != key);
         self.backdrop.sources.remove(&key);
 
         if let Some(id) = self
@@ -1421,8 +1484,14 @@ impl PageGraphics {
 
         // Expire even if the reader is hidden or too small to paint.
         let scrolling = self.wheel_scroll.is_some();
+        let timeout = if self.uses_ghostty_tmux() {
+            // Allow bounded catch-up after a delayed frame, even across a seam.
+            MAX_WHEEL_DURATION * 2
+        } else {
+            MAX_WHEEL_DURATION
+        };
         self.wheel_scroll
-            .take_if(|scroll| scroll.started.elapsed() >= MAX_WHEEL_DURATION);
+            .take_if(|scroll| scroll.started.elapsed() >= timeout);
 
         upload_due || scrolling || self.jobs.len() != outstanding
     }
@@ -1435,14 +1504,27 @@ impl PageGraphics {
         search: Option<&Search>,
     ) {
         let needs_page = |key: &PageKey| !self.prepared.contains(key) && !self.failed.contains(key);
-        let Some(&key) = candidates.iter().find(|key| needs_page(key)) else {
+        let mut missing = candidates.iter().copied().filter(needs_page);
+        let Some(first) = missing.next() else {
             // A brief return to fully cached pages should not restart prefetch
             // when the reader crosses the same seam again.
             return;
         };
 
         let waiting_for_pixels = desired.slices.iter().any(|slice| needs_page(&slice.key));
-        if let Some(job) = self.jobs.iter().find(|job| !job.is_cancelled()) {
+        let scrolling = self.tmux_scroll_pending();
+        let mut pending = vec![first];
+        if scrolling
+            && let Some(second) = missing.next()
+            && (desired.slices.iter().any(|slice| slice.key == second)
+                || self
+                    .tmux_lookahead(desired)
+                    .is_some_and(|plan| second == plan.first || Some(second) == plan.second))
+        {
+            pending.push(second);
+        }
+
+        for job in self.jobs.iter().filter(|job| !job.is_cancelled()) {
             // Across widths, only wait for a source raster we still need.
             let missing_source = !self.rasters.contains_key(&job.key.page);
             let helps_viewport = desired.slices.iter().any(|slice| {
@@ -1451,19 +1533,28 @@ impl PageGraphics {
             });
 
             // When both neighbors are cold, a reversal changes which one comes first.
-            if helps_viewport || job.key == key {
-                return;
-            }
+            if helps_viewport || pending.contains(&job.key) {
+                if !scrolling {
+                    return;
+                }
 
-            job.cancel();
+                pending.retain(|key| key.page != job.key.page);
+            } else {
+                job.cancel();
+            }
         }
 
-        // Only visible work can overlap cancellation. When both slots are busy,
-        // poll triggers a redraw for the latest request as soon as either is free.
-        if self.jobs.len() >= MAX_RASTER_JOBS || (!waiting_for_pixels && !self.jobs.is_empty()) {
+        // Don't queue speculative work behind cancelled workers.
+        if !waiting_for_pixels && self.jobs.iter().any(RasterJob::is_cancelled) {
             return;
         }
 
+        for key in pending.into_iter().take(MAX_RASTER_JOBS - self.jobs.len()) {
+            self.start_raster(document, key, search);
+        }
+    }
+
+    fn start_raster(&mut self, document: &PdfDocument, key: PageKey, search: Option<&Search>) {
         let raster = self.rasters.get(&key.page).cloned();
         let matches = key
             .highlight
@@ -1625,34 +1716,31 @@ impl PageGraphics {
 
         // Send off-screen pixels after the synchronized frame. A large transfer
         // must not hold the visible scroll behind it or lose the frame terminator.
-        if !self.occluded
-            && let Some(upload) = &self.staged_upload
-            && (upload.required || now >= upload.start_at)
-        {
+        let scrolling = self.tmux_scroll_pending();
+        for index in (0..self.staged_uploads.len()).rev() {
+            let upload = &self.staged_uploads[index];
+            if self.occluded || (!upload.required && now < upload.start_at) {
+                continue;
+            }
+
             let key = upload.key;
             let required = upload.required;
             let page = self.prepared.peek_mut(&key).expect("staged page retained");
 
-            if page.needs_staged_upload() {
-                page.stage_upload(writer)?;
-                writer.flush()?;
-            }
-
-            match page.check_upload(writer, now)? {
+            match page.advance_staged_upload(writer, now, scrolling)? {
                 UploadCheck::Waiting => {}
                 UploadCheck::Replayed => replayed = true,
                 UploadCheck::Settled => {
-                    self.staged_upload = None;
+                    self.staged_uploads.remove(index);
                     staging_finished = true;
                 }
                 UploadCheck::Failed => {
-                    self.staged_upload = None;
                     self.retire_page(key);
                     if required {
                         self.failed.insert(key);
                     } else {
                         // Rebuilding the neighbor must not start an idle retry loop.
-                        self.failed_prefetch = Some(key);
+                        self.failed_prefetch.insert(key);
                     }
                     staging_finished = true;
                 }

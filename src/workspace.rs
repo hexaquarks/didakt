@@ -1008,7 +1008,14 @@ impl Workspace {
 
     fn handle_content_key(&mut self, key: KeyCode) {
         if let Some(reader) = &mut self.reader {
-            match reader.handle_key(key, self.graphics.get_mut()) {
+            let graphics = self.graphics.get_mut();
+            let previous = reader.position;
+            let action = reader.handle_key(key, graphics);
+            if matches!(key, KeyCode::Up | KeyCode::Down) && graphics.tmux_scroll_pending() {
+                graphics.animate_wheel(previous, reader.position);
+            }
+
+            match action {
                 Some(reader::Action::ToggleBookmark) => self.toggle_reader_bookmark(),
                 Some(reader::Action::RetryGraphics) => {
                     self.graphics.get_mut().retry();

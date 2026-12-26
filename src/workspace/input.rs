@@ -818,8 +818,21 @@ impl Workspace {
         }
     }
 
-    /// Finish a swipe before dispatching a queued key or button against the reader.
-    pub fn finish_reader_scroll(&mut self) -> bool {
+    /// Settle the reader before dispatching a key or button against its new position.
+    pub fn finish_reader_scroll_before(&mut self, event: &Event) -> bool {
+        // During a passthrough tmux briefly disables mouse reporting. Ghostty
+        // can then send a plain arrow in the middle of a wheel burst.
+        if matches!(event, Event::Key(key) if key.modifiers.is_empty()
+            && matches!(key.code, KeyCode::Up | KeyCode::Down))
+            && self.focus.get() == Focus::Content
+            && self.reader.is_some()
+            && self.browse.is_none()
+            && !self.overlay_open()
+            && self.tmux_scroll_pending()
+        {
+            return false;
+        }
+
         self.graphics.get_mut().finish_wheel_scroll()
     }
 

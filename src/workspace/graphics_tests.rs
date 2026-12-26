@@ -5,7 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -504,9 +506,42 @@ fn finishing_a_reader_swipe_keeps_the_full_wheel_distance_for_the_next_input() {
         );
     }
 
-    assert!(workspace.finish_reader_scroll());
-    assert!(!workspace.finish_reader_scroll());
+    let down = Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(workspace.finish_reader_scroll_before(&down));
+    assert!(!workspace.finish_reader_scroll_before(&down));
     assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 3);
+}
+
+#[test]
+fn tmux_arrows_continue_a_reader_swipe_without_skipping_to_its_end() {
+    let (profile, mut workspace, _) = open_graphics_fixture();
+    *workspace.graphics.get_mut() = PageGraphics::for_tmux_test(profile.path());
+    wait_for_pdf(&mut workspace);
+
+    let pane = workspace.reader_pane.get();
+    let point = Position::new(pane.x + pane.width / 2, pane.y + pane.height / 2);
+    for _ in 0..6 {
+        mouse(
+            &mut workspace,
+            point,
+            MouseEventKind::ScrollDown,
+            KeyModifiers::NONE,
+        );
+    }
+
+    for (key, row) in [(KeyCode::Down, 7), (KeyCode::Up, 6)] {
+        let arrow = Event::Key(KeyEvent::new(key, KeyModifiers::NONE));
+        assert!(!workspace.finish_reader_scroll_before(&arrow));
+        press(&mut workspace, key);
+        assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, row);
+        assert!(workspace.tmux_scroll_pending());
+    }
+
+    let selection = Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert!(workspace.finish_reader_scroll_before(&selection));
+    press(&mut workspace, KeyCode::Down);
+    assert!(!workspace.tmux_scroll_pending());
+    assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 7);
 }
 
 #[test]

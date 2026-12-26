@@ -812,7 +812,7 @@ fn enlarging_the_reader_under_a_dialog_reveals_the_next_page() {
     // hasn't reached the screen yet when the dialog opens.
     let layout = graphics.layout.as_ref().unwrap();
     let neighbor = layout.key(2).unwrap();
-    graphics.staged_upload = Some(super::StagedUpload {
+    graphics.staged_uploads.push(super::StagedUpload {
         key: neighbor,
         required: false,
         start_at: Instant::now(),
@@ -841,7 +841,7 @@ fn enlarging_the_reader_under_a_dialog_reveals_the_next_page() {
     let cold = graphics.layout.as_ref().unwrap().viewport(position);
     assert_eq!(cold.slices.len(), 2);
     assert!(!graphics.can_present(&cold));
-    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.staged_uploads.is_empty());
     assert!(graphics.prepared.contains(&neighbor));
 
     settle_viewport(
@@ -1051,15 +1051,8 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
 fn tmux_stages_two_nearby_seams_in_order_and_keeps_the_second_across_the_first() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();
-    let mut graphics = PageGraphics::for_test();
-    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
-        unreachable!();
-    };
-
     let directory = tempfile::tempdir().unwrap();
-    let socket = directory.path().join("viewer.sock");
-    backend.tmux = true;
-    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
 
     let start = ReadingPosition {
         pdf_scroll_row: 4,
@@ -1075,7 +1068,7 @@ fn tmux_stages_two_nearby_seams_in_order_and_keeps_the_second_across_the_first()
     });
     let first = layout.key(2).unwrap();
     let second = layout.key(3).unwrap();
-    assert_eq!(graphics.staged_upload.as_ref().unwrap().key, first);
+    assert_eq!(graphics.staged_uploads.first().unwrap().key, first);
 
     graphics
         .prepared
@@ -1083,12 +1076,12 @@ fn tmux_stages_two_nearby_seams_in_order_and_keeps_the_second_across_the_first()
         .unwrap()
         .simulate_pending_transfer();
     graphics.stage_approaching_page(&initial);
-    assert_eq!(graphics.staged_upload.as_ref().unwrap().key, first);
+    assert_eq!(graphics.staged_uploads.first().unwrap().key, first);
 
     // Only the discard check releases the staging slot.
-    graphics.staged_upload = None;
+    graphics.staged_uploads.clear();
     graphics.stage_approaching_page(&initial);
-    assert_eq!(graphics.staged_upload.as_ref().unwrap().key, second);
+    assert_eq!(graphics.staged_uploads.first().unwrap().key, second);
 
     graphics
         .prepared
@@ -1097,23 +1090,121 @@ fn tmux_stages_two_nearby_seams_in_order_and_keeps_the_second_across_the_first()
         .simulate_pending_transfer();
     assert!(graphics.can_present(&crossing));
     graphics.stage_approaching_page(&crossing);
-    assert_eq!(graphics.staged_upload.as_ref().unwrap().key, second);
+    assert_eq!(graphics.staged_uploads.first().unwrap().key, second);
+}
+
+#[test]
+fn tmux_swipe_checks_both_neighbors_without_revealing_unverified_pages() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition {
+        pdf_scroll_row: 4,
+        ..ReadingPosition::default()
+    };
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let first = layout.key(2).unwrap();
+    let second = layout.key(3).unwrap();
+    let displayed = graphics.displayed_position();
+    let initial = layout.viewport(start);
+    let seam = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 11,
+        ..start
+    });
+    let target = ReadingPosition { page: 3, ..start };
+    graphics.animate_wheel(start, target);
+
+    // Sending the first page frees the writer while its check is still pending.
+    for key in [first, second] {
+        graphics.stage_approaching_page(&initial);
+        assert_eq!(graphics.staged_uploads.last().unwrap().key, key);
+        graphics
+            .prepared
+            .peek_mut(&key)
+            .unwrap()
+            .simulate_pending_transfer();
+    }
+
+    graphics.stage_approaching_page(&initial);
+    assert_eq!(graphics.staged_uploads.len(), 2);
+    assert!(!graphics.can_present(&seam));
+    graphics.finish_wheel_scroll();
+    assert_eq!(graphics.toolbar_values(target).0, start.page);
+
+    // A disconnected viewer fails both checks. Only the visible seam needs retry UI.
+    assert!(graphics.recover_uploads(&mut Vec::new()).unwrap());
+    assert!(graphics.staged_uploads.is_empty());
+    assert!(graphics.failed.contains(&first));
+    assert!(graphics.failed_prefetch.contains(&second));
+    assert!(!graphics.failed.contains(&second));
+    assert_eq!(graphics.displayed_position(), displayed);
+}
+
+#[test]
+fn tmux_defers_uploads_beyond_a_short_flick_but_feeds_sustained_motion() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let target = graphics.scroll(start, 3);
+    graphics.animate_wheel(start, target);
+    let before = Instant::now();
+    let speculative = graphics.upload_start(3, false, None);
+    assert!(speculative >= before + super::IDLE_UPLOAD_DELAY);
+    assert!(graphics.upload_start(2, true, None) <= Instant::now());
+
+    graphics.wheel_scroll.as_mut().unwrap().burst_started -= super::MAX_WHEEL_DURATION;
+    let farther = graphics.scroll(target, 3);
+    graphics.animate_wheel(target, farther);
+    assert!(graphics.upload_start(3, false, None) <= Instant::now());
+}
+
+#[test]
+fn tmux_swipe_starts_both_cold_rasters_and_limits_late_frames() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition {
+        pdf_scroll_row: 4,
+        ..ReadingPosition::default()
+    };
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let first = layout.key(2).unwrap();
+    let second = layout.key(3).unwrap();
+    graphics.retire_page(first);
+    graphics.retire_page(second);
+
+    let target = graphics.scroll(start, 16);
+    graphics.animate_wheel(start, target);
+    schedule_without_polling(&mut graphics, &pdf.document, start);
+    assert_eq!(graphics.jobs.len(), 2);
+    assert_eq!(graphics.jobs[0].key, first);
+    assert_eq!(graphics.jobs[1].key, second);
+
+    graphics.wheel_scroll.as_mut().unwrap().started -= super::MAX_WHEEL_DURATION;
+    let next = graphics.wheel_frame(target);
+    assert_eq!(next, graphics.scroll(start, 2));
+
+    graphics.animate_wheel(target, start);
+    assert_eq!(graphics.wheel_frame(start), start);
+    assert!(!graphics.tmux_scroll_pending());
 }
 
 #[test]
 fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();
-    let mut graphics = PageGraphics::for_test();
-    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
-        unreachable!();
-    };
-
-    // A missing private socket models a viewer disconnect during the discard check.
     let directory = tempfile::tempdir().unwrap();
-    let socket = directory.path().join("viewer.sock");
-    backend.tmux = true;
-    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
 
     let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
     graphics.open_highlights(Some(directory.path()), &id);
@@ -1141,21 +1232,21 @@ fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
     second_page.prepared_key = neighbor;
 
     graphics.stage_approaching_page(&approaching);
-    let upload = graphics.staged_upload.as_ref().unwrap();
+    let upload = graphics.staged_uploads.first().unwrap();
     assert_eq!(upload.key, neighbor);
     assert!(!upload.required);
     let deadline = upload.start_at;
 
     graphics.stage_approaching_page(&approaching);
-    assert_eq!(graphics.staged_upload.as_ref().unwrap().start_at, deadline);
+    assert_eq!(graphics.staged_uploads.first().unwrap().start_at, deadline);
 
     graphics.prefetch_previous = true;
     graphics.stage_approaching_page(&approaching);
-    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.staged_uploads.is_empty());
 
     graphics.prefetch_previous = false;
     graphics.stage_approaching_page(&approaching);
-    graphics.staged_upload.as_mut().unwrap().start_at = Instant::now();
+    graphics.staged_uploads.first_mut().unwrap().start_at = Instant::now();
     graphics
         .prepared
         .peek_mut(&neighbor)
@@ -1164,19 +1255,19 @@ fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
 
     graphics.prefetch_previous = true;
     graphics.stage_approaching_page(&approaching);
-    assert!(graphics.staged_upload.is_some());
+    assert!(!graphics.staged_uploads.is_empty());
     assert!(graphics.recover_uploads(&mut Vec::new()).unwrap());
-    assert_eq!(graphics.failed_prefetch, Some(neighbor));
+    assert!(graphics.failed_prefetch.contains(&neighbor));
     assert!(!graphics.failed.contains(&neighbor));
 
     // Rebuilding the page must wait for real demand before sending it again.
     graphics.prefetch_previous = false;
     settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
     graphics.stage_approaching_page(&approaching);
-    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.staged_uploads.is_empty());
 
     assert!(!graphics.can_present(&crossing));
-    let retry = graphics.staged_upload.as_ref().unwrap();
+    let retry = graphics.staged_uploads.first().unwrap();
     assert_eq!(retry.key, neighbor);
     assert!(retry.required);
 }
@@ -1215,14 +1306,14 @@ fn tmux_turn_to_a_staged_page_uses_visible_page_recovery() {
 
     let layout = graphics.layout.as_ref().unwrap();
     let next = layout.viewport(ReadingPosition { page: 2, ..home });
-    graphics.staged_upload = Some(super::StagedUpload {
+    graphics.staged_uploads.push(super::StagedUpload {
         key: next.slices[0].key,
         required: false,
         start_at: Instant::now(),
     });
 
     assert!(graphics.can_present(&next));
-    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.staged_uploads.is_empty());
 }
 
 #[test]

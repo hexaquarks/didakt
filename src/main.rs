@@ -169,7 +169,7 @@ fn run_events(
         }
 
         if !matches!(input, Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved)
-            && workspace.finish_reader_scroll()
+            && workspace.finish_reader_scroll_before(&input)
         {
             pending_event = Some(input);
             redraw = true;
@@ -384,7 +384,7 @@ impl WheelSpeed {
                 Event::Mouse(next) if shares_wheel_frame(next) => next,
                 next => {
                     // Refresh hit targets before processing a click, drag or other input.
-                    redraw |= workspace.finish_reader_scroll();
+                    redraw |= workspace.finish_reader_scroll_before(&next);
                     *pending = Some(next);
                     break;
                 }

@@ -442,6 +442,34 @@ impl DocumentLayout {
         self.position_at(offset, |page| page.content_top)
     }
 
+    pub(super) fn limit_wheel_step(
+        &self,
+        from: ReadingPosition,
+        target: ReadingPosition,
+        displayed: ReadingPosition,
+        frame: ReadingPosition,
+    ) -> ReadingPosition {
+        let distance = self
+            .content_offset(from)
+            .abs_diff(self.content_offset(target));
+        let current = self.content_offset(displayed);
+        let next = self.content_offset(frame);
+
+        // Allow two normal ticks for a late frame. Use the last complete
+        // viewport, since an intervening seam may still be waiting on pixels.
+        let step = distance.div_ceil(8);
+        if current.abs_diff(next) <= step {
+            return frame;
+        }
+
+        let offset = if next > current {
+            current + step
+        } else {
+            current - step
+        };
+        self.position_at(offset, |page| page.content_top)
+    }
+
     fn content_offset(&self, position: ReadingPosition) -> u64 {
         let page_index = position.page.clamp(1, self.pages.len()) - 1;
         let page = &self.pages[page_index];
