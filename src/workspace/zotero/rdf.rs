@@ -79,8 +79,8 @@ pub(super) fn parse(xml: &str, notices: &mut Notices) -> io::Result<Export> {
             continue;
         };
 
-        let publication = graph.publication(node, notices);
-        let paper = metadata(node, title, &kind, publication);
+        let (publication, identifier) = graph.publication(node, notices);
+        let paper = metadata(node, title, &kind, publication, &identifier);
         let item = graph.item(node, paper, notices);
         indexes.insert(node.id(), items.len());
         items.push(item);
@@ -192,7 +192,7 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn publication(&mut self, node: Element<'a>, notices: &mut Notices) -> Publication {
+    fn publication(&mut self, node: Element<'a>, notices: &mut Notices) -> (Publication, String) {
         let mut container = node;
         for _ in 0..2 {
             let Some(parent) = container
@@ -215,19 +215,31 @@ impl<'a> Graph<'a> {
             }
         }
 
-        let doi = node
+        let identifiers = node
             .children()
             .chain(container.children())
             .filter(|n| n.has_tag_name((DC, "identifier")))
-            .filter_map(|n| n.text()?.trim().strip_prefix("DOI "))
-            .find_map(crate::citation::doi_identifier);
+            .filter_map(|n| match n.first_element_child() {
+                Some(uri) if uri.has_tag_name((TERMS, "URI")) => text(uri, RDF, "value"),
+                Some(_) => None,
+                None => n.text().map(str::trim),
+            });
+        let doi = identifiers.clone().find_map(|value| {
+            crate::citation::doi_identifier(value.strip_prefix("DOI ").unwrap_or(value))
+        });
+        let identifier = identifiers
+            .filter(|value| !value.is_empty() && !value.starts_with("ISSN "))
+            .find(|value| value.starts_with("ISBN ") || value.contains("://"))
+            .unwrap_or_default()
+            .to_owned();
+
         let pages = field(node, BIB, "pages");
         let (first_page, last_page) = match pages.as_deref().and_then(|s| s.split_once(['-', '–']))
         {
             Some((first, last)) => (Some(clean(first)), Some(clean(last))),
             None => (pages, None),
         };
-        Publication {
+        let publication = Publication {
             doi,
             venue: (container != node)
                 .then(|| field(container, DC, "title"))
@@ -237,7 +249,8 @@ impl<'a> Graph<'a> {
             first_page,
             last_page,
             ..Publication::default()
-        }
+        };
+        (publication, identifier)
     }
 
     fn collections(
@@ -391,7 +404,13 @@ fn note_text(raw: &str, title: &str, notices: &mut Notices) -> String {
         .join("\n")
 }
 
-fn metadata(node: Element<'_>, title: String, kind: &str, publication: Publication) -> Paper {
+fn metadata(
+    node: Element<'_>,
+    title: String,
+    kind: &str,
+    publication: Publication,
+    identifier: &str,
+) -> Paper {
     let authors = node
         .children()
         .filter(|n| n.has_tag_name((BIB, "authors")))
@@ -415,21 +434,23 @@ fn metadata(node: Element<'_>, title: String, kind: &str, publication: Publicati
 
     let date = field(node, DC, "date").unwrap_or_default();
     let published_at = year(&date);
-    let identifier = publication
-        .doi
-        .as_deref()
-        .or_else(|| {
-            node.attribute((RDF, "about"))
-                .filter(|id| !id.starts_with('#'))
-        })
-        .unwrap_or_default();
 
-    // Export-generated #item numbers are local to that export. A DOI alone
-    // cannot distinguish conflicting descriptions or editions of a work.
+    // Zotero can assign a shared ISBN or URL to a different rdf:about on
+    // each export. Use the fields on the item and its publication instead.
     let mut key = blake3::Hasher::new();
-    for part in [kind, &title, &date, identifier]
-        .into_iter()
-        .chain(authors.iter().map(String::as_str))
+    for part in [
+        kind,
+        &title,
+        &date,
+        publication.doi.as_deref().unwrap_or(identifier),
+        publication.venue.as_deref().unwrap_or_default(),
+        publication.volume.as_deref().unwrap_or_default(),
+        publication.issue.as_deref().unwrap_or_default(),
+        publication.first_page.as_deref().unwrap_or_default(),
+        publication.last_page.as_deref().unwrap_or_default(),
+    ]
+    .into_iter()
+    .chain(authors.iter().map(String::as_str))
     {
         key.update(part.to_lowercase().as_bytes());
         key.update(&[0]);

@@ -115,6 +115,7 @@ struct Plan {
     root: PathBuf,
     source: String,
     matching_projects: usize,
+    conflicts: usize,
     editions: Vec<Edition>,
     collections: Vec<rdf::Collection>,
     existing: usize,
@@ -152,13 +153,22 @@ impl Stores<'_> {
 
         let saved = self.library.load()?;
         let mut existing = HashMap::new();
-        let mut works_with_pdfs = HashSet::new();
+        let mut saved_pdfs: HashMap<&str, Vec<PaperId>> = HashMap::new();
         let mut dois = HashMap::new();
         for entry in saved.entries() {
             let paper = &entry.paper;
             existing.insert(&paper.id, paper);
-            if paper.id.has_pdf() {
-                works_with_pdfs.insert(paper.id.work_id());
+            if matches!(
+                paper.id,
+                PaperId::Zotero {
+                    pdf_digest: Some(_),
+                    ..
+                }
+            ) {
+                saved_pdfs
+                    .entry(paper.id.work_id())
+                    .or_default()
+                    .push(paper.id.clone());
             }
             if let Some(doi) = paper.publication.as_ref().and_then(|p| p.doi.as_ref()) {
                 dois.insert(doi.to_lowercase(), paper.id.work_id().to_owned());
@@ -170,6 +180,7 @@ impl Stores<'_> {
             root,
             source: source.chars().filter(|c| !c.is_control()).collect(),
             matching_projects: 0,
+            conflicts: 0,
             editions: Vec::new(),
             collections: export.collections,
             existing: 0,
@@ -191,8 +202,18 @@ impl Stores<'_> {
                     .item(&paper.title, "Same DOI as another work. Kept separate");
             }
 
-            let has_only_pdf = works_with_pdfs.contains(work) && !existing.contains_key(&paper.id);
-            let copies = plan.copies(&paper, item.attachments, has_only_pdf, progress)?;
+            let mut copies = plan.copies(&paper, item.attachments, progress)?;
+            if copies.is_empty() {
+                if let Some(ids) = saved_pdfs.get(work)
+                    && !existing.contains_key(&paper.id)
+                {
+                    plan.notices.item(&paper.title, "Using saved PDF copies");
+                    copies.extend(ids.iter().cloned().map(|id| (id, None)));
+                } else {
+                    copies.push((paper.id.clone(), None));
+                }
+            }
+
             let mut members = Vec::new();
             for (id, attachment) in copies {
                 if let Some(index) = seen.get(&id) {
@@ -228,11 +249,6 @@ impl Stores<'_> {
         }
 
         plan.expand_collections(&memberships, self.research)?;
-        if plan.editions.is_empty() && plan.collections.is_empty() {
-            return Err(io::Error::other(
-                "Nothing new. PDF copies already saved. No notes imported",
-            ));
-        }
         progress.check()?;
         Ok(plan)
     }
@@ -248,6 +264,19 @@ impl Stores<'_> {
     }
 
     fn apply(&self, plan: &Plan, progress: &Progress, report: &mut Report) {
+        if progress.check().is_err() {
+            report.stopped = true;
+            return;
+        }
+
+        // Refuse a busy library before copying any attachments. Recheck
+        // under a short write lock for each individual commit.
+        if let Err(error) = self.library.try_lock_writes() {
+            report.failed += 1;
+            report.notices.push(error.to_string());
+            return;
+        }
+
         let mut saved = Vec::new();
         for edition in &plan.editions {
             if progress.check().is_err() {
@@ -319,11 +348,22 @@ impl Stores<'_> {
             false
         };
 
+        let lock = self.library.try_lock_writes()?;
+        progress.check()?;
+        if edition.attachment.is_none() && edition.id.has_pdf() {
+            // A fileless export can reuse an edition, never recreate a removed PDF.
+            if self.library.saved_paper(&edition.id)?.is_none() {
+                return Err(io::Error::other("Saved copy removed. Review again"));
+            }
+            return Ok(false);
+        }
+
         let mut paper = (*edition.paper).clone();
         paper.id = edition.id.clone();
         let result = self
             .library
-            .ensure_saved_at(paper, ReadingPosition::default());
+            .ensure_saved_locked(paper, ReadingPosition::default());
+        drop(lock);
         self.research.record_save(&result);
         match result {
             Ok(saved) => Ok(saved.created),
@@ -380,7 +420,6 @@ impl Plan {
         &mut self,
         paper: &Paper,
         attachments: Vec<String>,
-        has_only_pdf: bool,
         progress: &Progress,
     ) -> io::Result<Vec<(PaperId, Option<String>)>> {
         let work = paper.id.work_id();
@@ -401,17 +440,6 @@ impl Plan {
             }
         }
 
-        if copies.is_empty() {
-            if has_only_pdf {
-                self.notices.item(
-                    &paper.title,
-                    "Skipped record and notes. A PDF copy is already saved",
-                );
-            } else {
-                copies.push((paper.id.clone(), None));
-            }
-        }
-
         Ok(copies)
     }
 
@@ -424,7 +452,18 @@ impl Plan {
             return Ok(());
         }
 
-        let mut names: HashSet<_> = research.project_names()?.into_iter().collect();
+        let projects = research.projects_for_review()?;
+        let mut names: HashMap<_, _> = projects
+            .records()
+            .iter()
+            .map(|project| {
+                let active = !project.is_archived();
+                (
+                    project.name().to_lowercase(),
+                    active.then(|| project.papers().to_vec()),
+                )
+            })
+            .collect();
         let mut remaining = 500_000usize;
         let mut complete = Vec::new();
         for mut collection in self.collections.drain(..) {
@@ -453,8 +492,23 @@ impl Plan {
                 }
             }
 
-            if !names.insert(collection.name.to_lowercase()) {
-                self.matching_projects += 1;
+            let key = collection.name.to_lowercase();
+            let ids: Vec<_> = members
+                .iter()
+                .map(|&index| self.editions[index].id.clone())
+                .collect();
+            if let Some(existing) = names.get(&key) {
+                if existing.as_ref() == Some(&ids) {
+                    self.matching_projects += 1;
+                } else {
+                    self.conflicts += 1;
+                    self.notices.item(
+                        &collection.name,
+                        "Project name in use. Rename the collection to import it",
+                    );
+                }
+            } else {
+                names.insert(key, Some(ids));
             }
             collection.members = members;
             complete.push(collection);

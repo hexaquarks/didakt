@@ -85,12 +85,8 @@ fn attachment(root: &Path, reference: &str) -> io::Result<File> {
         return Err(unsafe_path());
     }
 
-    let mut path = root.join("files");
+    let mut components = Vec::new();
     for part in parts {
-        if !fs::symlink_metadata(&path)?.is_dir() {
-            return Err(unsafe_path());
-        }
-
         let part = percent_encoding::percent_decode_str(part)
             .decode_utf8()
             .map_err(|_| unsafe_path())?;
@@ -100,7 +96,15 @@ fn attachment(root: &Path, reference: &str) -> io::Result<File> {
         {
             return Err(unsafe_path());
         }
-        path.push(part.as_ref());
+        components.push(part);
+    }
+
+    let mut path = root.join("files");
+    for component in components {
+        if !fs::symlink_metadata(&path)?.is_dir() {
+            return Err(unsafe_path());
+        }
+        path.push(component.as_ref());
     }
     open_regular(&path)
 }
@@ -113,7 +117,16 @@ fn stage(
     mut staged: NamedTempFile,
     progress: &Progress,
 ) -> io::Result<(NamedTempFile, String)> {
-    let mut source = attachment(root, reference)?;
+    let mut source = attachment(root, reference).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            let path = percent_encoding::percent_decode_str(reference).decode_utf8_lossy();
+            return io::Error::new(
+                error.kind(),
+                format!("Restore {path} beside the RDF or export with files again"),
+            );
+        }
+        error
+    })?;
     let mut digest = blake3::Hasher::new();
     let mut buffer = [0; 32 * 1024];
     let mut size = 0;

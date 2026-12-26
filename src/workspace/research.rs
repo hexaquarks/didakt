@@ -261,19 +261,14 @@ impl ResearchStore {
         operation(active)
     }
 
-    pub(super) fn project_names(&self) -> io::Result<Vec<String>> {
+    pub(super) fn projects_for_review(&self) -> io::Result<Projects> {
         let state: ResearchState =
             read_optional_json(&self.directory.join(STATE_FILE))?.unwrap_or_default();
-        Ok(state
-            .projects
-            .records()
-            .iter()
-            .map(|project| project.name().to_lowercase())
-            .collect())
+        Ok(state.projects)
     }
 
     pub(super) fn import_collection(&self, name: &str, papers: Vec<PaperId>) -> io::Result<bool> {
-        let _lock = self.library.lock_writes()?;
+        let _lock = self.library.try_lock_writes()?;
         let state = self.read_and_recover()?;
         let key = name.to_lowercase();
 

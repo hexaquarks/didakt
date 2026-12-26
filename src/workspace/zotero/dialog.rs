@@ -417,14 +417,10 @@ impl Dialog {
 
 impl Plan {
     fn summary(&self) -> Vec<(String, Style)> {
-        let copies = self
-            .editions
-            .iter()
-            .filter(|e| e.attachment.is_some())
-            .count();
+        let copies = self.editions.iter().filter(|e| e.id.has_pdf()).count();
         let records = self.editions.len() - copies;
         let new = self.editions.len() - self.existing;
-        let projects = self.collections.len() - self.matching_projects;
+        let projects = self.collections.len() - self.matching_projects - self.conflicts;
         let notes = self.editions.iter().filter(|e| !e.notes.is_empty()).count();
         vec![
             (
@@ -446,8 +442,8 @@ impl Plan {
             ),
             (
                 format!(
-                    "Projects        {projects} new    {} matching names",
-                    self.matching_projects
+                    "Projects        {projects} new    {} unchanged    {} conflicts",
+                    self.matching_projects, self.conflicts
                 ),
                 theme::dialog(),
             ),

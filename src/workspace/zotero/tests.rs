@@ -417,3 +417,115 @@ fn large_review_keeps_useful_unicode_records_and_bounds_warnings() {
     assert_eq!(plan.notices.omitted, 2_000);
     assert!(!profile.library.directory().exists());
 }
+
+#[test]
+fn publication_fields_distinguish_articles_and_do_not_depend_on_export_ids() {
+    let profile = Profile::new();
+    let first = ARTICLE.replace("DOI 10.1234/light", "ISBN 9780226458083");
+    let second = first
+        .replace("#item_1", "#item_2")
+        .replace("#parent", "#other-parent")
+        .replace("#child", "#other-child")
+        .replace("#note", "#other-note")
+        .replace("#file", "#other-file")
+        .replace("urn:issn:1234", "urn:issn:5678")
+        .replace("Optics", "Mechanics")
+        .replace("Physics", "Dynamics")
+        .replace("again", "later");
+    let plan = profile.review(&format!("{first}{second}"));
+    assert_eq!(plan.editions.len(), 2);
+    assert_ne!(plan.editions[0].id, plan.editions[1].id);
+    assert_ne!(plan.editions[0].notes, plan.editions[1].notes);
+    assert_eq!(plan.collections[1].members, [0]);
+    assert_eq!(plan.collections[3].members, [1]);
+
+    let report = profile.stores().import(plan, &Progress::default());
+    assert_eq!((report.saved, report.notes, report.projects), (2, 2, 4));
+    let subset = second.replace("#item_2", "urn:isbn:9780226458083");
+    let retry = profile.import(&subset);
+    assert_eq!((retry.saved, retry.existing, retry.notes), (0, 1, 0));
+}
+
+#[test]
+fn fileless_export_reuses_the_saved_pdf_for_a_new_project() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    assert_eq!(profile.import(ARTICLE).saved, 1);
+    let before = profile.library.load().unwrap();
+
+    fs::remove_file(profile.source()).unwrap();
+    let second = ARTICLE.replace("Photons", "Further reading");
+    let plan = profile.review(&second);
+    assert_eq!(plan.existing, 1);
+    assert_eq!(plan.matching_projects, 1);
+    assert_eq!(plan.editions[0].id, before.entries()[0].paper.id);
+    assert!(
+        plan.notices
+            .lines
+            .iter()
+            .any(|s| s.contains("Restore files/42/one copy.pdf"))
+    );
+
+    let result = profile.stores().import(plan, &Progress::default());
+    assert_eq!(
+        (
+            result.saved,
+            result.existing,
+            result.projects,
+            result.failed
+        ),
+        (0, 1, 1, 0)
+    );
+    assert_eq!(profile.library.load().unwrap().entries(), before.entries());
+    let projects = profile.research.load_projects().unwrap();
+    let added = projects
+        .records()
+        .iter()
+        .find(|p| p.name() == "Physics / Further reading")
+        .unwrap();
+    assert_eq!(added.papers(), &[before.entries()[0].paper.id.clone()]);
+}
+
+#[test]
+fn review_distinguishes_conflicts_and_reports_a_pdf_removed_before_confirmation() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    let plan = profile.review(ARTICLE);
+    fs::remove_file(profile.source()).unwrap();
+    let result = profile.stores().import(plan, &Progress::default());
+    assert!(
+        result
+            .notices
+            .lines
+            .iter()
+            .any(|s| s.contains("Restore files/42/one copy.pdf"))
+    );
+
+    fs::write(profile.source(), PDF).unwrap();
+    assert_eq!(profile.import(ARTICLE).failed, 0);
+    let conflict = profile.review(&ARTICLE.replace("Σ and 光", "Different paper"));
+    assert_eq!((conflict.matching_projects, conflict.conflicts), (1, 1));
+    assert!(
+        conflict
+            .notices
+            .lines
+            .iter()
+            .any(|s| s.contains("Physics / Photons"))
+    );
+}
+
+#[test]
+fn busy_library_fails_promptly_without_pending_writes_and_can_be_retried() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    let plan = profile.review(ARTICLE);
+    let lock = profile.library.lock_writes().unwrap();
+    let report = profile.stores().import(plan, &Progress::default());
+    assert_eq!((report.saved, report.projects, report.failed), (0, 0, 1));
+    assert!(report.notices.lines[0].contains("busy"));
+    drop(lock);
+
+    assert!(profile.library.load().unwrap().entries().is_empty());
+    assert!(!profile.cache.directory().exists());
+    assert_eq!(profile.import(ARTICLE).saved, 1);
+}
