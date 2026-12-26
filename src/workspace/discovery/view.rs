@@ -2197,27 +2197,30 @@ fn paper_item(
     };
 
     let title = render_prose(&paper.title);
-    let notice_columns = pdf_notice.map_or(0, |notice| PDF_NOTICE_GAP.len() + notice.len());
-    let mut title_width = width;
-    if metadata_rows == 0 {
-        title_width -= notice_columns;
+    let mut lines = title::lines(&title, width, title_rows, terms, title_style);
+    if let Some(notice) = pdf_notice {
+        let notice_columns = PDF_NOTICE_GAP.len() + notice.len();
+        let title_width = width - notice_columns;
+
+        // Keep the normal wrap if the final title line already has space for the notice.
+        if lines.last().is_some_and(|line| line.width() > title_width) {
+            lines = title::lines(&title, title_width, title_rows, terms, title_style);
+        }
+
+        if let Some(line) = lines.last_mut() {
+            line.push_span(Span::raw(PDF_NOTICE_GAP));
+            line.push_span(Span::styled(notice, theme::muted()));
+        }
     }
-    let mut lines = title::lines(&title, title_width, title_rows, terms, title_style);
+
     for line in &mut lines {
         line.spans.insert(0, prefix.clone());
     }
 
     if metadata_rows > 0 {
-        let mut metadata = publication_line(paper, width - notice_columns);
+        let mut metadata = publication_line(paper, width);
         metadata.spans.insert(0, prefix);
         lines.push(metadata);
-    }
-
-    if let Some(notice) = pdf_notice
-        && let Some(line) = lines.last_mut()
-    {
-        line.push_span(Span::raw(PDF_NOTICE_GAP));
-        line.push_span(Span::styled(notice, theme::muted()));
     }
 
     lines

@@ -73,11 +73,10 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
         };
 
         let missing = draw(&workspace);
-        assert!(missing.contains("Unavailable edition"), "{missing}");
         assert!(
             missing
                 .lines()
-                .any(|line| line.contains("▌ Fixture author") && line.contains("No PDF")),
+                .any(|line| line.contains("▌ Unavailable edition") && line.contains("No PDF")),
             "{missing}"
         );
         assert_eq!(missing.matches("No PDF").count(), 1, "{missing}");
@@ -85,10 +84,9 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
 
         press(&mut workspace, KeyCode::Down);
         let unknown = draw(&workspace);
-        assert!(unknown.contains("Unverified edition"), "{unknown}");
         assert!(
             unknown.lines().any(|line| {
-                line.contains("▌ ")
+                line.contains("▌ Unverified edition")
                     && (line.contains("Check failed") || line.contains("PDF check failed"))
             }),
             "{unknown}"
@@ -97,10 +95,9 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
 
         press(&mut workspace, KeyCode::Down);
         let readable = draw(&workspace);
-        assert!(readable.contains("Readable edition"), "{readable}");
         assert!(
             readable.lines().any(|line| {
-                line.contains("▌ Fixture author")
+                line.contains("▌ Readable edition")
                     && !line.contains("No PDF")
                     && !line.contains("Check failed")
                     && !line.contains("PDF check failed")
@@ -108,6 +105,18 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
             "{readable}"
         );
         assert!(readable.contains("Enter  Open"), "{readable}");
+
+        let date_column = |frame: &str| {
+            let metadata = frame
+                .lines()
+                .find(|line| line.contains("▌ Fixture author"))
+                .unwrap_or_else(|| panic!("missing selected byline in {frame}"));
+            metadata
+                .find("1970-01-01")
+                .unwrap_or_else(|| panic!("missing date in {metadata}"))
+        };
+        assert_eq!(date_column(&missing), date_column(&readable));
+        assert_eq!(date_column(&unknown), date_column(&readable));
 
         press(&mut workspace, KeyCode::Up);
         press(&mut workspace, KeyCode::Up);
