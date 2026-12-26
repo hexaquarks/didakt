@@ -116,6 +116,62 @@ fn picker_can_filter_multiple_editions_without_losing_a_checked_row() {
 }
 
 #[test]
+fn add_picker_keeps_one_checked_row_and_requires_a_visible_submit() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = Library::new(profile.path().join("library"));
+    let study = paper("Field study", NonZeroU32::MIN);
+    library
+        .save(study.clone(), ReadingPosition::default())
+        .unwrap();
+    let saved = library.load().unwrap();
+
+    for pointer in [false, true] {
+        let mut projects = Projects::default();
+        let project = projects.create("Research").unwrap();
+        let mut ui = ProjectUi::default();
+        ui.replace(projects);
+        ui.show_add(project, &saved);
+
+        let mut wide = Terminal::new(TestBackend::new(54, 16)).unwrap();
+        draw_dialog(&ui, &saved, &mut wide);
+        ui.key(key(KeyCode::Char(' ')), &saved);
+
+        let mut tiny = Terminal::new(TestBackend::new(54, 4)).unwrap();
+        draw_dialog(&ui, &saved, &mut tiny);
+        assert!(!tiny.backend().to_string().contains("Add selected"));
+        assert!(ui.key(key(KeyCode::Enter), &saved).is_none());
+
+        let mut short = Terminal::new(TestBackend::new(54, 5)).unwrap();
+        draw_dialog(&ui, &saved, &mut short);
+        let screen = short.backend().to_string();
+        assert!(screen.contains("Field study"), "{screen}");
+        assert!(screen.contains("Add selected (1)"), "{screen}");
+
+        ui.key(key(KeyCode::Char(' ')), &saved);
+        draw_dialog(&ui, &saved, &mut short);
+        let screen = short.backend().to_string();
+        assert!(screen.contains("Add selected (0)"), "{screen}");
+        ui.mouse(click(&screen, "Field study"), &saved);
+        draw_dialog(&ui, &saved, &mut short);
+
+        let action = if pointer {
+            ui.mouse(
+                click(&short.backend().to_string(), "Add selected (1)"),
+                &saved,
+            )
+        } else {
+            ui.key(key(KeyCode::Enter), &saved)
+        };
+        let Some(ProjectAction::Submit(write)) = action else {
+            panic!("The visible Add action should submit the checked paper");
+        };
+        assert!(
+            matches!(write.command, ProjectCommand::Add { papers, .. } if papers == [study.id.clone()])
+        );
+    }
+}
+
+#[test]
 fn hidden_add_button_leaves_checked_rows_editable() {
     let profile = tempfile::tempdir().unwrap();
     let library = Library::new(profile.path().join("library"));

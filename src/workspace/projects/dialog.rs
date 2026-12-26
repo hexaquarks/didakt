@@ -362,12 +362,14 @@ impl Dialog {
         status: Option<(&str, Style)>,
         pending: bool,
     ) {
-        let mut layout = self.layout(frame.area(), status.is_some());
+        let mut layout = self.layout(frame.area(), status.is_some() && !pending);
         if pending {
+            // Saving replaces the controls, including on screens with no shortcut row.
+            let inner = view::dialog_content(layout.panel);
+            layout.status = inner.rows().next_back().unwrap_or_default();
             layout.cancel = Rect::default();
             layout.submit = Rect::default();
             layout.keys = Rect::default();
-            layout.rule = Rect::default();
         }
         theme::draw_dialog(frame, layout.panel, &self.title(projects));
         view::draw_footer_rule(frame, layout.rule);
@@ -472,7 +474,9 @@ impl Dialog {
             Self::Add(picker) => picker.compact_label().len(),
             _ => submit_label.len(),
         };
-        if usize::from(layout.submit.width) < minimum {
+        if usize::from(layout.submit.width) < minimum
+            || matches!(self, Self::Add(_)) && layout.body.is_empty()
+        {
             layout.submit = Rect::default();
         }
 
@@ -989,7 +993,9 @@ impl Layout {
         let footer_rows = u16::from(!inline && inner.height > 1);
         let status_rows = u16::from(status && inner.height > 2);
         let content_rows = inner.height.saturating_sub(footer_rows + status_rows);
-        let label_rows = u16::from(field && content_rows >= 2);
+        // A search field needs a result row before it can spare space for a label.
+        let field_and_label = if inline { 2 } else { 3 };
+        let label_rows = u16::from(field && content_rows >= field_and_label);
         let field_rows = u16::from(field && content_rows > 0);
         let gap = u16::from(field && content_rows >= 4);
         let body_offset = label_rows + field_rows + gap;
