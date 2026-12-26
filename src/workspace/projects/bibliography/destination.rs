@@ -45,6 +45,7 @@ impl Storage {
             for folder in [
                 "workspace",
                 "notes",
+                "notes/conflicts",
                 "highlights",
                 "conversations",
                 "assistant",
@@ -230,6 +231,44 @@ mod tests {
             fs::read_to_string(root.path().join("survey.bib")).unwrap(),
             "original\n"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn redirected_note_conflicts_invalidate_pending_replacement() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("library");
+        let conflicts = library.join("notes/conflicts");
+        let target = root.path().join("recovery");
+        fs::create_dir_all(library.join("notes")).unwrap();
+        fs::create_dir(&target).unwrap();
+
+        let storage = Storage {
+            library: Some(library),
+            pdf_cache: None,
+        };
+        let name = "2611.34934v1.notes.md";
+        let copy = target.join(name);
+        fs::write(&copy, "original notes").unwrap();
+        let approval = save(&storage, &copy, "export", None).unwrap().unwrap();
+
+        symlink(&target, &conflicts).unwrap();
+        assert!(save(&storage, &copy, "export", Some(&approval)).is_err());
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "original notes");
+
+        for directory in [&conflicts, &target] {
+            assert!(save(&storage, &directory.join(name), "export", None).is_err());
+            assert!(save(&storage, &directory.join("new.bib"), "export", None).is_err());
+        }
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+
+        let sibling = root.path().join("recovery-exports");
+        fs::create_dir(&sibling).unwrap();
+        let output = sibling.join("paper.bib");
+        save(&storage, &output, "export", None).unwrap();
+        assert_eq!(fs::read_to_string(output).unwrap(), "export\n");
     }
 
     #[cfg(unix)]
