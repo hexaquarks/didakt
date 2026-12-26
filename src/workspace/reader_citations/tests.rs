@@ -415,6 +415,24 @@ fn compact_workspace_keeps_pagination_and_progress_visible() {
 }
 
 #[test]
+fn short_workspace_keeps_the_failure_reason_with_retry() {
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    let reason = "Offline or unavailable. Timed out";
+
+    let continuation = std::mem::take(&mut workspace.citations.references);
+    for (height, mut results) in [(12, Results::default()), (13, continuation)] {
+        results.state = State::Failed(reason.into());
+        workspace.citations.references = results;
+        press(&mut workspace, KeyCode::End);
+
+        let frame = render(&workspace, 66, height);
+        assert!(frame.contains(reason), "{frame}");
+        assert!(frame.contains("Retry"), "{frame}");
+    }
+}
+
+#[test]
 fn plus_activates_only_a_visible_load_more_row() {
     let (_profile, mut workspace) = fixture();
     seed(&mut workspace);
@@ -484,13 +502,15 @@ fn compact_paper_level_counts_keep_the_provider_and_filter_in_both_directions() 
 
             let checkbox = terminal_icons::checkbox(only);
             let filter = format!("{}Available PDF", checkbox.content);
-            for (height, state) in [
-                (10, State::Loaded),
-                (5, State::Loaded),
-                (6, State::Pending(4)),
+            for (widths, height, state) in [
+                (21..=38, 10, State::Loaded),
+                (21..=38, 5, State::Loaded),
+                (21..=38, 6, State::Pending(4)),
+                (28..=38, 4, State::Loaded),
+                (28..=38, 5, State::Pending(4)),
             ] {
                 panel.current_mut().state = state;
-                for width in 21..=38 {
+                for width in widths {
                     let frame = render_for_source(&panel, width, height, Some(&arxiv));
                     assert!(frame.contains("References"), "{frame}");
                     assert!(frame.contains("Cited by"), "{frame}");

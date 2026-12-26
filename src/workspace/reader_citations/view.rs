@@ -64,8 +64,18 @@ impl Panel {
             let row = Rect::new(area.x, area.bottom(), area.width, 1);
             draw_loading_papers(frame, row, loading, true);
         }
+        let message = results.message(self.incoming);
         if !pending || area.height > 1 {
-            self.controls(frame, &mut area, &mut hits, paper_level);
+            let status_rows = match message.as_deref() {
+                None => 0,
+                Some(text) if Span::raw(text).width() <= usize::from(area.width) => 1,
+                Some(_) => 3,
+            };
+            let details = u16::from(results.provider.is_some())
+                + u16::from(results.cached_age.is_some())
+                + u16::from(self.notice.is_some())
+                + status_rows;
+            self.controls(frame, &mut area, &mut hits, paper_level, details);
         }
         if pending && !loading_more {
             draw_loading_papers(frame, area, loading, false);
@@ -98,7 +108,7 @@ impl Panel {
             take_line(&mut area);
         }
 
-        if let Some(message) = results.message(self.incoming) {
+        if let Some(message) = message {
             let reserve = u16::from(results.count() > 0);
             let height = area.height.saturating_sub(reserve).min(3);
             let status = Rect { height, ..area };
@@ -118,7 +128,14 @@ impl Panel {
         }
     }
 
-    fn controls(&self, frame: &mut Frame, area: &mut Rect, hits: &mut Vec<Hit>, paper_level: bool) {
+    fn controls(
+        &self,
+        frame: &mut Frame,
+        area: &mut Rect,
+        hits: &mut Vec<Hit>,
+        paper_level: bool,
+        details: u16,
+    ) {
         let mut line = take_line(area);
         let full_tab_width = "References   Cited by   OpenAlex".len();
         let compact = paper_level && usize::from(line.width) < full_tab_width;
@@ -148,9 +165,9 @@ impl Panel {
             let separate_scope = paper_level
                 && usize::from(line.width) < "OpenAlex".len()
                 && usize::from(area.width) >= full_scope.len();
-            // On narrow panels, keep the scope, counts and one result before adding space.
-            let gap_height = if separate_scope { 5 } else { 3 };
-            if area.height >= gap_height {
+            // Reserve the checkbox, optional scope, feedback and one result before spacing.
+            let required = 2 + u16::from(separate_scope) + details;
+            if area.height > required {
                 take_line(area);
             }
 
