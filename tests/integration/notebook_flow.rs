@@ -332,6 +332,45 @@ fn notebook_excerpt_quit_waits_for_append_to_finish() {
 }
 
 #[test]
+fn terminal_shutdown_protects_a_failed_append_until_retry_succeeds() {
+    let fixture = Fixture::new();
+    let path = fixture.notebook_path();
+    let baseline = "Existing notebook.\n";
+    fixture.write_notebook(baseline);
+    let lock = fs::File::create(path.with_file_name(".notebook.lock")).unwrap();
+    lock.try_lock().unwrap();
+
+    let mut workspace = fixture.workspace();
+    workspace.open(fixture.a.clone());
+    wait_for_page(&mut workspace, 2);
+    start_notebook_excerpt(&mut workspace);
+    key(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "To Agent evaluations");
+    click(&mut workspace, "Append");
+
+    assert!(!workspace.flush_notes_before_quitting());
+    assert!(!draw(&workspace, WIDE).contains("Quit Didakt?"));
+    wait_for_text(&mut workspace, "notebook is locked by another process");
+    assert_eq!(fs::read_to_string(&path).unwrap(), baseline);
+
+    // The event loop can consume a shutdown request on either side of the worker reply.
+    assert!(!workspace.flush_notes_before_quitting());
+    wait_for_text(&mut workspace, "notebook excerpt");
+    assert!(!workspace.flush_notes_before_quitting());
+    assert!(!workspace.quit_confirmed());
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Notes on a replication.");
+
+    lock.unlock().unwrap();
+    click(&mut workspace, "Append");
+    wait_for_text(&mut workspace, "Open notebook");
+    assert!(workspace.flush_notes_before_quitting());
+    let saved = fs::read_to_string(path).unwrap();
+    assert!(saved.starts_with(baseline));
+    assert_eq!(saved.matches("Notes on a replication.").count(), 1);
+}
+
+#[test]
 fn notebook_capture_rechecks_a_project_archived_while_preview_is_open() {
     let fixture = Fixture::new();
     let mut workspace = fixture.workspace();
