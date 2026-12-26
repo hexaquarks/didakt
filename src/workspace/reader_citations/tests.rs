@@ -95,7 +95,11 @@ fn prefix(workspace: &mut Workspace, command: char) {
     let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     press(workspace, KeyCode::Char(command));
     if command == 'g' {
-        render(workspace, 120, 28);
+        let dialog = workspace.source_dialog.as_deref().unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();
+        terminal
+            .draw(|frame| workspace.draw_source_dialog(frame, dialog))
+            .unwrap();
     }
 }
 
