@@ -462,6 +462,8 @@ fn pasted_markdown_path_wins_over_a_partial_directory_match_even_after_clear() {
 #[test]
 fn typing_an_absolute_path_replaces_home_and_stops_at_root() {
     let mut dialog = form();
+    assert!(dialog.paste("~/"));
+
     press(&mut dialog, KeyCode::Char('/'));
     assert_eq!(value(&dialog.form.folder), "/");
 
