@@ -421,6 +421,11 @@ impl Plan {
         let records = self.editions.len() - copies;
         let new = self.editions.len() - self.existing;
         let projects = self.collections.len() - self.matching_projects - self.conflicts;
+        let conflict_label = if self.conflicts == 1 {
+            "conflict"
+        } else {
+            "conflicts"
+        };
         let notes = self.editions.iter().filter(|e| !e.notes.is_empty()).count();
         vec![
             (
@@ -442,7 +447,7 @@ impl Plan {
             ),
             (
                 format!(
-                    "Projects        {projects} new    {} unchanged    {} conflicts",
+                    "Projects        {projects} new    {} unchanged    {} {conflict_label}",
                     self.matching_projects, self.conflicts
                 ),
                 theme::dialog(),

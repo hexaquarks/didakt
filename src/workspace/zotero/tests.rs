@@ -270,6 +270,36 @@ fn distinct_pdf_editions_share_a_work_and_duplicates_do_not_multiply() {
 }
 
 #[test]
+fn project_repeats_preserve_member_order_across_reversed_and_fileless_exports() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    fs::write(profile.root.path().join("files/second.pdf"), SECOND_PDF).unwrap();
+    let first = r##"<link:link rdf:resource="#file"/>"##;
+    let second = r##"<link:link rdf:resource="#second"/>"##;
+    let attachment = r##"<z:Attachment rdf:about="#second"><z:path rdf:resource="files/second.pdf"/></z:Attachment>"##;
+    let original = ARTICLE.replace(first, &format!("{first}{second}"));
+    assert_eq!(
+        profile.import(&format!("{original}{attachment}")).projects,
+        2
+    );
+    let before = profile.research.load_projects().unwrap();
+
+    let reversed = ARTICLE.replace(first, &format!("{second}{first}"));
+    let fileless = ARTICLE.replace(first, "");
+    for export in [format!("{reversed}{attachment}"), fileless] {
+        let plan = profile.review(&export);
+        assert_eq!((plan.matching_projects, plan.conflicts), (2, 0));
+        let report = profile.stores().import(plan, &Progress::default());
+        assert_eq!((report.kept_projects, report.failed), (2, 0));
+        let after = profile.research.load_projects().unwrap();
+        for project in before.records() {
+            let saved = after.get(project.id()).unwrap();
+            assert_eq!(saved.papers(), project.papers());
+        }
+    }
+}
+
+#[test]
 fn missing_unsafe_or_invalid_attachments_never_escape_or_create_cache_files() {
     let profile = Profile::new();
     fs::write(profile.root.path().join("private.pdf"), PDF).unwrap();
@@ -332,6 +362,23 @@ fn malformed_or_ambiguous_input_and_cancelled_review_do_not_write() {
     let report = profile.stores().import(plan, &progress);
     assert!(report.stopped);
     assert!(!profile.library.directory().exists());
+}
+
+#[test]
+fn invalid_scalar_references_fail_before_review_without_rejecting_literal_text() {
+    let profile = Profile::new();
+    let path = profile.root.path().join("invalid.rdf");
+    for invalid in ["&#xD800;", "&#55296;", "&#x110000;"] {
+        fs::write(&path, rdf(&BOOK.replace("Reference", invalid))).unwrap();
+        let result = profile.stores().review(&path, &Progress::default());
+        assert!(result.is_err());
+    }
+    assert!(!profile.library.directory().exists());
+
+    let title = "� &#xFFFD; &#x1F4DA; <![CDATA[&#xD800;]]>";
+    let valid = BOOK.replace("Reference", title);
+    let plan = profile.review(&format!("<!-- &#55296; -->{valid}"));
+    assert_eq!(plan.editions[0].paper.title, "� � 📚 &#xD800;");
 }
 
 #[test]

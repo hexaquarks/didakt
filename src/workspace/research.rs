@@ -2,6 +2,7 @@ mod queue;
 
 use super::activity::{Action, Event, Recorder, Target};
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,12 @@ pub use queue::{
 
 const STATE_FILE: &str = "research.json";
 const UNLINK_JOURNAL: &str = "pending-library-unlink.json";
+
+// Attachment order may change when a fileless export reuses saved PDFs.
+pub(super) fn same_members(existing: &[PaperId], incoming: &[PaperId]) -> bool {
+    existing.len() == incoming.len()
+        && existing.iter().collect::<HashSet<_>>() == incoming.iter().collect()
+}
 
 pub struct ResearchStore {
     pub(super) activity: Recorder,
@@ -279,7 +286,7 @@ impl ResearchStore {
             .iter()
             .find(|p| p.name().to_lowercase() == key)
         {
-            if !existing.is_archived() && existing.papers() == papers {
+            if !existing.is_archived() && same_members(existing.papers(), &papers) {
                 return Ok(false);
             }
             return Err(io::Error::other(

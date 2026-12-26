@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-use super::research::ResearchStore;
+use super::research::{ResearchStore, same_members};
 use crate::library::{Library, ReadingPosition};
 use crate::paper::{Paper, PaperId};
 use crate::paper_notes::{PaperNotes, read_markdown};
@@ -498,7 +498,10 @@ impl Plan {
                 .map(|&index| self.editions[index].id.clone())
                 .collect();
             if let Some(existing) = names.get(&key) {
-                if existing.as_ref() == Some(&ids) {
+                if existing
+                    .as_ref()
+                    .is_some_and(|papers| same_members(papers, &ids))
+                {
                     self.matching_projects += 1;
                 } else {
                     self.conflicts += 1;

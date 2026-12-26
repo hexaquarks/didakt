@@ -43,6 +43,7 @@ pub(super) fn parse(xml: &str, notices: &mut Notices) -> io::Result<Export> {
     };
     let doc = Document::parse_with_options(xml, options)
         .map_err(|e| io::Error::other(format!("Invalid Zotero RDF at {}", e.pos())))?;
+    validate_references(xml)?;
     let root = doc.root_element();
     if !root.has_tag_name((RDF, "RDF")) {
         return Err(io::Error::other("Expected a Zotero RDF export"));
@@ -117,6 +118,52 @@ pub(super) fn parse(xml: &str, notices: &mut Notices) -> io::Result<Export> {
         ));
     }
     Ok(Export { items, collections })
+}
+
+// roxmltree substitutes U+FFFD for non-scalar numeric references. Check
+// the original spelling after parsing, before it can change an item's identity.
+fn validate_references(mut xml: &str) -> io::Result<()> {
+    if !xml.contains("&#") {
+        return Ok(());
+    }
+
+    while let Some(index) = xml.find(['<', '&']) {
+        let token = &xml[index..];
+        let terminator = if token.starts_with("<![CDATA[") {
+            Some("]]>")
+        } else if token.starts_with("<!--") {
+            Some("-->")
+        } else if token.starts_with("<?") {
+            Some("?>")
+        } else {
+            None
+        };
+
+        if let Some(end) = terminator {
+            xml = token.split_once(end).map_or("", |(_, rest)| rest);
+            continue;
+        }
+
+        xml = &token[1..];
+        if let Some(reference) = token.strip_prefix("&#")
+            && let Some((digits, rest)) = reference.split_once(';')
+        {
+            let (value, radix) = digits
+                .strip_prefix('x')
+                .map_or((digits, 10), |hex| (hex, 16));
+            if u32::from_str_radix(value, radix)
+                .ok()
+                .and_then(char::from_u32)
+                .is_none()
+            {
+                return Err(io::Error::other(
+                    "Invalid Unicode character reference in Zotero RDF",
+                ));
+            }
+            xml = rest;
+        }
+    }
+    Ok(())
 }
 
 fn is_child(node: Element<'_>) -> bool {
