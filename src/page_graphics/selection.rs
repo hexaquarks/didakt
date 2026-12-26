@@ -1061,12 +1061,14 @@ impl PageGraphics {
     // A late extraction may still complete the range and a queued copy,
     // but it must not move the reader after the user navigates elsewhere.
     pub(crate) fn stop_following_selection(&mut self) {
+        self.annotations.focus(None);
         self.dismiss_picker();
         self.selection.pending_note = false;
         self.selection.follow_keyboard = false;
     }
 
     pub(crate) fn extend_selection(&mut self, key: KeyCode, position: ReadingPosition) {
+        self.annotations.focus(None);
         // After Highlight, Shift+Arrow starts a fresh range even on a cold page.
         self.preserve_pending_highlight();
         self.selection.pending_note = false;

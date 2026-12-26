@@ -8,6 +8,7 @@ use crate::workspace::{
 };
 
 enum Overlay<'a> {
+    Source(&'a crate::workspace::source_picker::Dialog),
     Bibliography(&'a crate::workspace::projects::Bibliography),
     Provider,
     Inbox,
@@ -44,6 +45,7 @@ impl Workspace {
             self.project_ui.has_dialog().then_some(Overlay::Project),
             self.confirmation.as_ref().map(Overlay::Confirmation),
             self.cite.as_ref().map(Overlay::Cite),
+            self.source_dialog.as_deref().map(Overlay::Source),
             self.bibliography.as_deref().map(Overlay::Bibliography),
         ]
         .into_iter()
@@ -62,6 +64,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
 
         match overlay {
             Overlay::Bibliography(dialog) => dialog.draw(frame),
+            Overlay::Source(dialog) => workspace.draw_source_dialog(frame, dialog),
             Overlay::Provider => {
                 let pane = layout.content_pane(layout.chat);
                 let chat = super::chat_pane_content(workspace, pane);

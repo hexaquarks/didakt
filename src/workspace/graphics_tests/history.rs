@@ -474,15 +474,15 @@ fn sections_follow_horizontal_destinations_through_history() {
     assert_eq!(key(&mut workspace, KeyCode::Enter), 3);
     current_title(&workspace, "Appendix");
     let right = workspace.graphics.borrow().displayed_anchor().unwrap();
-    assert!(!workspace.graphics.borrow().at_anchor(left));
+    assert!(!workspace.graphics.borrow().at_anchor(&left));
 
     key(&mut workspace, KeyCode::Char('b'));
     current_title(&workspace, "References");
-    assert!(workspace.graphics.borrow().at_anchor(left));
+    assert!(workspace.graphics.borrow().at_anchor(&left));
 
     key(&mut workspace, KeyCode::Char('f'));
     current_title(&workspace, "Appendix");
-    assert!(workspace.graphics.borrow().at_anchor(right));
+    assert!(workspace.graphics.borrow().at_anchor(&right));
 }
 
 #[test]
@@ -538,7 +538,7 @@ fn sections_mouse_disclosure_and_history_survive_tab_and_width_changes() {
     click(&mut workspace, close);
     // Parking retires the terminal image IDs. Compare the source and both axes.
     assert_eq!(workspace.active_document().unwrap().2, source.position);
-    assert!(workspace.graphics.borrow().at_anchor(source));
+    assert!(workspace.graphics.borrow().at_anchor(&source));
     assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
     assert_eq!(workspace.active_document().unwrap().2, target);
 }
@@ -599,7 +599,7 @@ fn sections_cover_pages_below_a_fixed_toolbar_and_filter_nested_titles() {
         "{frame}"
     );
     assert!(reader_rows.clone().next().unwrap().contains("┌──"));
-    assert!(workspace.graphics.borrow().at_anchor(origin));
+    assert!(workspace.graphics.borrow().at_anchor(&origin));
 
     press(&mut workspace, KeyCode::Char('/'));
     press(&mut workspace, KeyCode::Char('q'));
@@ -715,7 +715,7 @@ fn section_filter_yields_to_settings_and_sidebar_navigation() {
     press(&mut workspace, KeyCode::Tab);
     assert!(workspace.focus.get() == Focus::Content);
     assert!(wait_for_pdf(&mut workspace).contains("FiNd"));
-    assert!(workspace.graphics.borrow().at_anchor(anchor));
+    assert!(workspace.graphics.borrow().at_anchor(&anchor));
 }
 
 fn searchable_link_reader() -> (tempfile::TempDir, Workspace) {
@@ -849,7 +849,7 @@ fn internal_links_handle_keys_before_the_focus_outline_is_ready() {
             assert!(workspace.active_document().unwrap().2.pdf_scroll_row > 0);
         }
         assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
-        assert!(workspace.graphics.borrow().at_anchor(origin));
+        assert!(workspace.graphics.borrow().at_anchor(&origin));
     }
 }
 
@@ -982,13 +982,13 @@ fn internal_links_ignore_hidden_and_no_view_clicks_beside_a_visible_link() {
 
     for x in [170, 210] {
         click(&mut workspace, x);
-        assert!(workspace.graphics.borrow().at_anchor(origin));
+        assert!(workspace.graphics.borrow().at_anchor(&origin));
     }
 
     click(&mut workspace, 140);
     assert!(workspace.active_document().unwrap().2.pdf_scroll_row > 0);
     key(&mut workspace, KeyCode::Char('b'));
-    assert!(workspace.graphics.borrow().at_anchor(origin));
+    assert!(workspace.graphics.borrow().at_anchor(&origin));
 }
 
 #[test]
@@ -1052,7 +1052,7 @@ fn internal_links_distinguish_clicks_from_drags_on_zoomed_scrolled_pages() {
     mouse(&mut workspace, citation, up, KeyModifiers::NONE);
     assert_eq!(present(&mut workspace), 2);
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
-    assert!(workspace.graphics.borrow().at_anchor(origin));
+    assert!(workspace.graphics.borrow().at_anchor(&origin));
 }
 
 #[test]
@@ -1066,9 +1066,9 @@ fn internal_links_can_jump_within_one_page() {
     assert!(target.position.pdf_scroll_row > 0);
 
     key(&mut workspace, KeyCode::Char('b'));
-    assert!(workspace.graphics.borrow().at_anchor(origin));
+    assert!(workspace.graphics.borrow().at_anchor(&origin));
     key(&mut workspace, KeyCode::Char('f'));
-    assert!(workspace.graphics.borrow().at_anchor(target));
+    assert!(workspace.graphics.borrow().at_anchor(&target));
 }
 
 #[test]
@@ -1095,4 +1095,273 @@ fn internal_links_preserve_forward_on_failed_render_and_branch_after_retry() {
     assert_eq!(key(&mut workspace, KeyCode::Char('r')), 2);
     assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
     assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+}
+
+fn focused_mark(workspace: &Workspace) -> Option<usize> {
+    workspace.graphics.borrow().focused_mark_for_test()
+}
+
+fn annotation_tab(workspace: &Workspace) -> Position {
+    let frame = render(workspace);
+    let row = frame.lines().position(|line| line.contains("Annotations"));
+    Position::new(13, row.unwrap_or_else(|| panic!("{frame}")) as u16)
+}
+
+fn drawer_click(workspace: &mut Workspace, point: Position) {
+    mouse(
+        workspace,
+        point,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+}
+
+#[test]
+fn annotation_rows_jump_to_distinct_passages_and_restore_both_history_stops() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    for (page, top) in [(3, 0.2), (2, 0.7), (2, 0.3)] {
+        workspace.graphics.get_mut().save_mark_for_test(page, top);
+    }
+
+    key(&mut workspace, KeyCode::Char('t'));
+    let tab = annotation_tab(&workspace);
+    drawer_click(&mut workspace, tab);
+    present(&mut workspace);
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+    assert_eq!(focused_mark(&workspace), Some(0));
+
+    drawer_click(&mut workspace, Position::new(5, tab.y + 3));
+    assert_eq!(present(&mut workspace), 2);
+    assert_eq!(focused_mark(&workspace), Some(1));
+    key(&mut workspace, KeyCode::Char('b'));
+    assert_eq!(focused_mark(&workspace), Some(0));
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+    assert_eq!(key(&mut workspace, KeyCode::Char('f')), 2);
+    assert_eq!(focused_mark(&workspace), Some(0));
+    key(&mut workspace, KeyCode::Char('f'));
+    assert_eq!(focused_mark(&workspace), Some(1));
+}
+
+#[test]
+fn compact_annotation_jumps_uncover_the_passage_for_enter_and_click() {
+    const WIDTH: u16 = 58;
+
+    for click in [false, true] {
+        let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+        present(&mut workspace);
+        workspace.wide_tree_visible = false;
+        workspace.pane_sizes.pages_visible = false;
+        present_at(&mut workspace, WIDTH, HEIGHT);
+        workspace.graphics.get_mut().save_mark_for_test(2, 0.3);
+        press(&mut workspace, KeyCode::Char('A'));
+        present_at(&mut workspace, WIDTH, HEIGHT);
+
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let frame = terminal.backend().to_string();
+        if click {
+            let header = frame
+                .lines()
+                .position(|row| row.contains("EXCERPT"))
+                .unwrap();
+            let event = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 5,
+                row: header as u16 + 1,
+                modifiers: KeyModifiers::NONE,
+            };
+            workspace.handle_mouse(event, Rect::new(0, 0, WIDTH, HEIGHT));
+        } else {
+            press(&mut workspace, KeyCode::Enter);
+        }
+
+        present_at(&mut workspace, WIDTH, HEIGHT);
+        assert_eq!(focused_mark(&workspace), Some(0), "click={click}\n{frame}");
+        assert!(workspace.graphics.borrow().focused_mark_visible_for_test());
+
+        press(&mut workspace, KeyCode::Char('b'));
+        present_at(&mut workspace, WIDTH, HEIGHT);
+        assert_eq!(workspace.reader.as_ref().unwrap().position.page, 1);
+        assert_eq!(focused_mark(&workspace), None);
+
+        press(&mut workspace, KeyCode::Char('A'));
+        present_at(&mut workspace, WIDTH, HEIGHT);
+        press(&mut workspace, KeyCode::Char('f'));
+        present_at(&mut workspace, WIDTH, HEIGHT);
+        assert_eq!(workspace.reader.as_ref().unwrap().position.page, 2);
+        assert_eq!(focused_mark(&workspace), Some(0), "click={click}\n{frame}");
+        assert!(workspace.graphics.borrow().focused_mark_visible_for_test());
+    }
+}
+
+#[test]
+fn annotation_rows_reject_deleted_passages_before_repaint() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    workspace.graphics.get_mut().save_mark_for_test(3, 0.2);
+    key(&mut workspace, KeyCode::Char('A'));
+    let tab = annotation_tab(&workspace);
+
+    workspace.graphics.get_mut().clear_highlights();
+    press(&mut workspace, KeyCode::Enter);
+    drawer_click(&mut workspace, Position::new(5, tab.y + 2));
+    assert_eq!(present(&mut workspace), 1);
+    assert!(render(&workspace).contains("No highlights"));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+    assert_eq!(key(&mut workspace, KeyCode::Char('b')), 1);
+}
+
+#[test]
+fn annotations_shortcut_dismisses_the_palette_before_enter() {
+    for shortcut in [
+        KeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT),
+        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::SHIFT),
+    ] {
+        let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+        present(&mut workspace);
+        workspace.graphics.get_mut().save_mark_for_test(2, 0.3);
+        key(&mut workspace, KeyCode::Char('c'));
+        assert!(workspace.graphics.borrow().palette.is_some());
+
+        let _ = workspace.handle_key(shortcut);
+        present(&mut workspace);
+        assert!(workspace.graphics.borrow().palette.is_none());
+        assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+        assert_eq!(focused_mark(&workspace), Some(0));
+        assert_eq!(workspace.graphics.borrow().saved_highlights().count(), 1);
+    }
+}
+
+#[test]
+fn shrinking_a_scrolled_annotation_list_keeps_the_enter_target_visible() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    for i in 1..=28 {
+        workspace
+            .graphics
+            .get_mut()
+            .save_mark_for_test(2, i as f32 / 32.0);
+    }
+    workspace.graphics.get_mut().save_mark_for_test(3, 0.2);
+    workspace.graphics.get_mut().save_mark_for_test(3, 0.6);
+
+    key(&mut workspace, KeyCode::Char('A'));
+    key(&mut workspace, KeyCode::End);
+    let tab = annotation_tab(&workspace);
+    mouse(
+        &mut workspace,
+        Position::new(5, tab.y + 2),
+        MouseEventKind::ScrollUp,
+        KeyModifiers::NONE,
+    );
+    present(&mut workspace);
+
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 14)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let selected = crate::theme::selected_control(crate::theme::TEXT);
+    let target_visible = buffer
+        .content
+        .iter()
+        .any(|cell| cell.symbol() == "3" && Some(cell.bg) == selected.bg);
+    assert!(target_visible);
+
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(present(&mut workspace), 3);
+    assert_eq!(focused_mark(&workspace), Some(28));
+}
+
+#[test]
+fn annotations_scroll_in_a_compact_drawer_and_keep_selection_across_tabs() {
+    let (_profile, mut workspace, id) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    for i in 1..=30 {
+        workspace
+            .graphics
+            .get_mut()
+            .save_mark_for_test(2, i as f32 / 32.0);
+    }
+
+    key(&mut workspace, KeyCode::Char('A'));
+    press(&mut workspace, KeyCode::End);
+    present_at(&mut workspace, 58, HEIGHT);
+    press(&mut workspace, KeyCode::Up);
+    present_at(&mut workspace, 58, HEIGHT);
+    workspace.park_reader();
+    workspace.resume_tab(&id);
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Char('t'));
+    key(&mut workspace, KeyCode::Char('A'));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+    assert_eq!(focused_mark(&workspace), Some(28));
+
+    key(&mut workspace, KeyCode::Home);
+    let tab = annotation_tab(&workspace);
+    mouse(
+        &mut workspace,
+        Position::new(5, tab.y + 2),
+        MouseEventKind::ScrollDown,
+        KeyModifiers::NONE,
+    );
+    present(&mut workspace);
+    drawer_click(&mut workspace, Position::new(5, tab.y + 2));
+    present(&mut workspace);
+    assert!(focused_mark(&workspace).is_some_and(|index| index > 0 && index < 28));
+}
+
+#[test]
+fn annotations_show_saved_text_and_preserve_sections_filter() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    present(&mut workspace);
+    let select = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(select);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    key(&mut workspace, KeyCode::Char('h'));
+
+    key(&mut workspace, KeyCode::Char('t'));
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('a'));
+    let tab = annotation_tab(&workspace);
+    drawer_click(&mut workspace, tab);
+    let frame = wait_for_pdf(&mut workspace);
+    assert!(frame.contains("EXCERPT"), "{frame}");
+    let page = frame
+        .lines()
+        .find_map(|line| line.split_once("Portrait page"));
+    assert!(
+        page.is_some_and(|(_, tail)| tail.trim_start().starts_with('1')),
+        "{frame}"
+    );
+
+    drawer_click(&mut workspace, Position::new(3, tab.y));
+    let sections = wait_for_pdf(&mut workspace);
+    assert!(sections.contains("/ a"), "{sections}");
+}
+
+#[test]
+fn annotations_are_scoped_to_the_active_paper() {
+    let (profile, mut workspace, id) = open_graphics_fixture();
+    present(&mut workspace);
+    workspace.graphics.get_mut().save_mark_for_test(2, 0.3);
+    key(&mut workspace, KeyCode::Char('A'));
+    workspace.park_reader();
+
+    let other = PaperId::new("2501.02345", NonZeroU32::MIN);
+    let path = profile.path().join("pdf").join(format!("{other}.pdf"));
+    fs::write(path, THREE_PAGES).unwrap();
+    open_discovery_result(&mut workspace, test_paper(other));
+    present(&mut workspace);
+    let shortcut = KeyEvent::new(KeyCode::Char('A'), KeyModifiers::SHIFT);
+    let _ = workspace.handle_key(shortcut);
+    assert!(wait_for_pdf(&mut workspace).contains("No highlights"));
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 1);
+
+    workspace.park_reader();
+    assert!(workspace.resume_tab(&id));
+    present(&mut workspace);
+    key(&mut workspace, KeyCode::Tab);
+    assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
+    assert_eq!(focused_mark(&workspace), Some(0));
 }

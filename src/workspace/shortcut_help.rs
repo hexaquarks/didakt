@@ -16,8 +16,8 @@ use crate::{
 
 use super::keybindings::{
     ABSTRACT_HINT, ACTIONS_HINT, ADD_PAPERS_HINT, CLEAR_SAVED_FILTERS_HINT, EDITOR_ACTIONS_HINT,
-    EDITOR_RECOVERY_HINT, EXPORT_HINT, NOTEBOOK_SOURCES_HINT, NOTES_RETRY_HINT, OPEN_QUEUE_HINT,
-    Prefix, REMOVE_PAPER_HINT,
+    EDITOR_RECOVERY_HINT, EXPORT_HINT, INSERT_SOURCE_HINT, NOTEBOOK_SOURCES_HINT, NOTES_RETRY_HINT,
+    OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
 };
 
 const HELP_WIDTH: u16 = 90;
@@ -244,7 +244,17 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Notebook", "e / g", "Edit / show Sources"),
     ("Notebook", "Enter", "Write the first note"),
     ("Notebook", "r", "Retry loading"),
-    ("Notebook (editing)", NOTEBOOK_SOURCES_HINT, "Show Sources"),
+    (
+        "Notes and Notebook (editing)",
+        INSERT_SOURCE_HINT,
+        "Insert source",
+    ),
+    (
+        "Notes and Notebook (editing)",
+        NOTEBOOK_SOURCES_HINT,
+        "Show Sources",
+    ),
+    ("Sources", EXPORT_HINT, "Export cited bibliography"),
     (
         "Notebook (editing)",
         EDITOR_ACTIONS_HINT,

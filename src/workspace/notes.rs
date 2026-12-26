@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
@@ -111,6 +112,24 @@ struct Draft {
     nonempty_write: bool,
 }
 
+// Several source visits can return to the same note in any order. They share
+// one parking place for the draft, even if the most recent tab is closed.
+#[derive(Clone, Default)]
+pub(super) struct SuspendedDraft(Rc<RefCell<Option<Draft>>>);
+
+impl SuspendedDraft {
+    pub(super) fn matches(&self, id: &PaperId) -> bool {
+        self.0
+            .borrow()
+            .as_ref()
+            .is_some_and(|draft| &draft.paper.id == id)
+    }
+
+    pub(super) fn swap(&self, editor: &mut Notes) {
+        std::mem::swap(&mut *self.0.borrow_mut(), &mut editor.draft);
+    }
+}
+
 struct PaperEditor {
     markdown: MarkdownEditor,
     saved_text: Option<String>,
@@ -191,6 +210,10 @@ impl Notes {
             store: self.store.clone(),
             draft: self.draft.take(),
         }
+    }
+
+    pub(super) fn swap_draft(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.draft, &mut other.draft);
     }
 
     pub(super) fn detach(&mut self) {
@@ -300,18 +323,26 @@ impl Notes {
     }
 
     pub(super) fn insert_page_link(&mut self, source: &SourceLink, mode: EditorInputMode) {
-        let Some(editor) = self.page_editor(source.paper_id()) else {
+        if self.can_link_page(source.paper_id()) {
+            self.insert_source(source.markdown_link(), mode);
+        }
+    }
+
+    pub(super) fn citations(&self) -> Option<super::notebook_sources::Citations> {
+        let editor = self.page_editor(&self.link_paper()?.id)?;
+        Some(super::notebook_sources::Citations::collect(
+            &editor.source(),
+        ))
+    }
+
+    pub(super) fn insert_source(&mut self, markdown: String, mode: EditorInputMode) {
+        let Some(draft) = self.draft.as_mut() else {
             return;
         };
-
-        let mut markdown = source.markdown_link();
-        if editor.needs_link_separator() {
-            markdown.insert(0, ' ');
-        }
-
-        let return_to_normal = mode == EditorInputMode::Vim && !editor.vim.inserting();
-        if self.handle_paste(&markdown, mode) && return_to_normal {
-            self.escape_vim();
+        if let Ok(editor) = &mut draft.editor
+            && editor.markdown.insert_source(markdown, mode)
+        {
+            draft.mark_changed();
         }
     }
 
@@ -322,12 +353,7 @@ impl Notes {
 
     pub(super) fn page_link_at(&self, point: Position) -> Option<SourceLink> {
         let editor = self.draft.as_ref()?.editor.as_ref().ok()?;
-        let hybrid = editor.markdown.hybrid.borrow();
-        let (_, destination) = hybrid
-            .link_hits
-            .iter()
-            .find(|(area, _)| area.contains(point))?;
-        SourceLink::parse_destination(destination)
+        editor.markdown.source_at(point)
     }
 
     pub(super) fn hover_page_links(&self, frame: &mut Frame, hover: &theme::Hover) {
@@ -787,8 +813,8 @@ fn preview_rows(
 ) -> Vec<PreviewRow> {
     let width = usize::from(width);
     if let Some(paper) = paper {
-        return Markdown::labeled_rows(source, width, |destination| {
-            paper.label(&SourceLink::parse_destination(destination)?, width)
+        return Markdown::labeled_rows(source, width, |destination, markdown| {
+            hybrid::source_label(Some(paper), destination, markdown, width)
         });
     }
 
@@ -955,6 +981,37 @@ impl MarkdownEditor {
         }
 
         markdown_editor_key(widget, key)
+    }
+
+    pub(super) fn source_at(&self, point: Position) -> Option<SourceLink> {
+        let hybrid = self.hybrid.borrow();
+        let (_, destination) = hybrid
+            .link_hits
+            .iter()
+            .find(|(area, _)| area.contains(point))?;
+        SourceLink::parse_destination(destination)
+    }
+
+    pub(super) fn can_insert_source(&self) -> bool {
+        !self.vim.searching()
+    }
+
+    pub(super) fn insert_source(&mut self, mut link: String, mode: EditorInputMode) -> bool {
+        if !self.can_insert_source() {
+            return false;
+        }
+        if self.needs_link_separator() {
+            link.insert(0, ' ');
+        }
+
+        let return_to_normal = mode == EditorInputMode::Vim && !self.vim.inserting();
+        if !matches!(self.paste(&link, mode), Paste::Edited) {
+            return false;
+        }
+        if return_to_normal {
+            self.escape();
+        }
+        true
     }
 
     fn needs_link_separator(&self) -> bool {

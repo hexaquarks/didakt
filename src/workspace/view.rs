@@ -371,6 +371,8 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
     // Use the same precedence as mouse input, including dialogs with no clickable buttons.
     if let Some(dialog) = &workspace.bibliography {
         dialog.hover(frame, &hover);
+    } else if let Some(dialog) = &workspace.source_dialog {
+        dialog.hover(frame, &hover);
     } else if let Some(dialog) = &workspace.confirmation {
         dialog.hover_actions(frame, &hover);
     } else if workspace.assistant.provider_dialog_open() {

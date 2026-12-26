@@ -447,6 +447,32 @@ fn bibtex_undated_unicode_editions_keep_their_keys_when_reordered() {
 }
 
 #[test]
+fn other_record_namespaces_keep_their_titles_and_display_names() {
+    let mut paper = article();
+    paper.authors = vec!["Jane Smith".into(), "Jane IV".into()];
+    let version = std::num::NonZeroU32::MIN;
+    assert!(PaperId::record("PPR42").is_none());
+
+    for id in [
+        PaperId::new("2501.01234", version),
+        PaperId::ArxivRecord {
+            submission: "2501.01234".into(),
+            version,
+        },
+        PaperId::Record {
+            record_id: "PPR42".into(),
+        },
+    ] {
+        paper.id = id;
+        paper.title = paper.id.label();
+        let record = Record::new(&paper);
+        assert_eq!(record.title, paper.title);
+        assert_eq!(record.authors[0].family, "Smith");
+        assert_eq!(record.authors[1].family, "Jane");
+    }
+}
+
+#[test]
 fn ris_matches_zotero_fields_and_keeps_records_separate() {
     let mut first = article();
     first.id = PaperId::record("W123").unwrap();

@@ -68,6 +68,33 @@ pub(super) struct LinkedPaper {
     pages: Option<usize>,
 }
 
+pub(super) fn source_label(
+    paper: Option<&LinkedPaper>,
+    destination: &str,
+    markdown: &str,
+    width: usize,
+) -> Option<String> {
+    let link = SourceLink::parse_destination(destination)?;
+    if let Some(paper) = paper
+        && link.paper_id() == &paper.id
+        && link.page().is_some()
+    {
+        return paper.label(&link, width);
+    }
+
+    // Keep citation labels readable even when metadata contains Markdown punctuation.
+    let mut label = String::new();
+    for event in pulldown_cmark::Parser::new(markdown) {
+        if let pulldown_cmark::Event::Text(text) | pulldown_cmark::Event::Code(text) = event {
+            label.push_str(&text);
+        }
+    }
+    if label.trim().is_empty() {
+        return Some(link.paper_id().to_string());
+    }
+    Some(label)
+}
+
 impl LinkedPaper {
     pub(super) fn new(paper: &Paper, pages: Option<usize>) -> Self {
         let title = paper.title.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -286,11 +313,10 @@ impl Hybrid {
         let top_source_line = self.first_line + self.top_line;
         self.first_line = window.start;
         self.top_line = top_source_line.saturating_sub(self.first_line);
-        self.rendered = Markdown::linked_source_rows(&source, usize::from(width), window, |dest| {
-            self.paper
-                .as_ref()?
-                .label(&SourceLink::parse_destination(dest)?, usize::from(width))
-        });
+        self.rendered =
+            Markdown::linked_source_rows(&source, usize::from(width), window, |dest, markdown| {
+                source_label(self.paper.as_ref(), dest, markdown, usize::from(width))
+            });
         self.width = width;
     }
 
@@ -542,6 +568,21 @@ mod tests {
             .unwrap();
 
         terminal.backend().buffer().clone()
+    }
+
+    #[test]
+    fn empty_citation_has_a_visible_vim_cursor_target() {
+        let destination = "didakt://arxiv/2501.01234/v1";
+        let source = format!("[]({destination})");
+        let labels = [SourceLabel {
+            bytes: 0..source.len(),
+            label: source_label(None, destination, &source, 80).unwrap(),
+            destination: destination.into(),
+        }];
+
+        let (text, caret, _) = project_links(&source, source.len() - 1, &labels, true);
+        assert!(text.contains("2501.01234"));
+        assert_eq!(caret + 1, text.chars().count());
     }
 
     #[test]

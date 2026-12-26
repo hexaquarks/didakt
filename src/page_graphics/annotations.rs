@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{collections::BTreeMap, fs, io, path::Path, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -54,8 +54,20 @@ struct Highlight {
 pub(super) struct Annotations {
     store: Option<(Library, PaperId)>,
     marks: Vec<Highlight>,
+    // Keep paint order intact when navigating in document order.
+    order: Vec<usize>,
+    pub(super) focused: Option<Arc<Passage>>,
     revision: u64,
     pub(super) unreadable: bool,
+}
+
+impl super::PageGraphics {
+    pub(crate) fn matches_highlights(&self, snapshot: &[super::SavedHighlight]) -> bool {
+        self.highlight_count() == snapshot.len()
+            && snapshot.iter().enumerate().all(|(index, mark)| {
+                self.annotations.destination(index) == Some((mark.id.0.as_ref(), mark.color))
+            })
+    }
 }
 
 impl Annotations {
@@ -63,11 +75,59 @@ impl Annotations {
         let library = Library::new(directory.to_owned());
         let result = read(&library, id);
 
-        Self {
+        let mut annotations = Self {
             store: Some((library, id.clone())),
             unreadable: result.is_err(),
             marks: result.unwrap_or_default(),
             revision: 1,
+            ..Self::default()
+        };
+        annotations.reindex();
+        annotations
+    }
+
+    fn reindex(&mut self) {
+        self.order = (0..self.marks.len()).collect();
+        self.order.sort_by(|&a, &b| {
+            let (page_a, lines_a) = self.marks[a].pages.first_key_value().unwrap();
+            let (page_b, lines_b) = self.marks[b].pages.first_key_value().unwrap();
+            let first = lines_a[0];
+            let second = lines_b[0];
+
+            page_a
+                .cmp(page_b)
+                .then_with(|| first.top.total_cmp(&second.top))
+                .then_with(|| first.left.total_cmp(&second.left))
+                .then_with(|| first.bottom.total_cmp(&second.bottom))
+                .then_with(|| first.right.total_cmp(&second.right))
+        });
+
+        if self.focused.is_some() && self.focused_index().is_none() {
+            self.focused = None;
+        }
+    }
+
+    pub(super) fn destination(&self, index: usize) -> Option<(&Passage, Ink)> {
+        let mark = &self.marks[*self.order.get(index)?];
+        Some((&mark.pages, mark.color))
+    }
+
+    pub(super) fn contains(&self, passage: &Passage) -> bool {
+        self.marks.iter().any(|mark| mark.pages == *passage)
+    }
+
+    pub(super) fn focused_index(&self) -> Option<usize> {
+        let focused = self.focused.as_deref()?;
+        self.order
+            .iter()
+            .position(|&index| self.marks[index].pages == *focused)
+    }
+
+    pub(super) fn focus(&mut self, passage: Option<Arc<Passage>>) {
+        let passage = passage.filter(|pages| self.contains(pages));
+        if passage != self.focused {
+            self.focused = passage;
+            self.revision += 1;
         }
     }
 
@@ -172,6 +232,7 @@ impl Annotations {
         file.persist(directory.join(filename(id)?))?;
 
         self.marks = marks;
+        self.reindex();
         self.unreadable = false;
         self.revision += 1;
         Ok(true)
