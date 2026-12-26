@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, Write};
 use std::path::{self, Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use reqwest::{Url, blocking::Client, redirect};
@@ -174,7 +174,21 @@ pub struct PdfDocument {
     path: PathBuf,
     geometry: Arc<PageGeometry>,
     revision: CachedPdfRevision,
-    evidence: Arc<OnceLock<Vec<String>>>,
+    evidence: Arc<DocumentText>,
+}
+
+#[derive(Debug, Default)]
+struct DocumentText {
+    pages: OnceLock<Vec<String>>,
+    // The extractor owns this lock for the whole attempt. Input only ever tries it.
+    failed: Mutex<bool>,
+}
+
+pub(crate) enum TextState<'a> {
+    Loading,
+    Failed,
+    Replaced,
+    Ready(&'a [String]),
 }
 
 impl PdfDocument {
@@ -216,24 +230,80 @@ impl PdfDocument {
 
     /// Assistant evidence in physical page order. Empty pages keep their original index.
     pub fn pages(&self) -> &[String] {
-        let pages = self
-            .evidence
-            .get_or_init(|| self.load_evidence(extract_text).unwrap_or_default());
-        self.current_pages(pages)
+        self.pages_if(|| true).unwrap_or_default()
+    }
+
+    pub(crate) fn pages_if(&self, needed: impl FnOnce() -> bool) -> Option<&[String]> {
+        let mut failed = self.evidence.failed.lock().unwrap();
+        // A request can disappear while another extraction holds the lock.
+        if !needed() {
+            return None;
+        }
+
+        if self.evidence.pages.get().is_none() {
+            *failed = false;
+            let Ok(pages) = self.load_evidence(extract_text) else {
+                *failed = true;
+                return Some(&[]);
+            };
+
+            self.evidence.pages.set(pages).unwrap();
+        }
+
+        Some(self.ready_pages().unwrap_or_default())
     }
 
     /// Check completed evidence without waiting for or starting extraction.
     pub fn ready_pages(&self) -> Option<&[String]> {
-        let pages = self.evidence.get()?;
-        Some(self.current_pages(pages))
-    }
-
-    fn current_pages<'a>(&self, pages: &'a [String]) -> &'a [String] {
+        let pages = self.evidence.pages.get()?;
         if self.revision.check_path(&self.path).is_err() {
-            return &[];
+            return Some(&[]);
         }
 
-        pages
+        Some(pages)
+    }
+
+    pub(crate) fn was_replaced(&self) -> bool {
+        CachedPdfRevision::read(&self.path).is_ok_and(|current| current != self.revision)
+    }
+
+    pub(crate) fn text_state(&self) -> TextState<'_> {
+        let Ok(failed) = self.evidence.failed.try_lock() else {
+            return TextState::Loading;
+        };
+
+        let pages = self.evidence.pages.get();
+        if !*failed && pages.is_none() {
+            return TextState::Loading;
+        }
+
+        match CachedPdfRevision::read(&self.path) {
+            Ok(current) if current != self.revision => TextState::Replaced,
+            Ok(_) => pages.map_or(TextState::Failed, |pages| TextState::Ready(pages)),
+            Err(_) => TextState::Failed,
+        }
+    }
+
+    pub(crate) fn retry_text(&self) -> bool {
+        let Ok(mut failed) = self.evidence.failed.try_lock() else {
+            return false;
+        };
+
+        if !*failed {
+            return false;
+        }
+
+        // Reserve this retry before spawning so repeated submissions cannot queue more.
+        *failed = false;
+        let document = self.clone();
+        let worker = std::thread::Builder::new()
+            .name("paper-text".into())
+            .spawn(move || {
+                document.pages();
+            });
+
+        *failed = worker.is_err();
+        worker.is_ok()
     }
 
     fn load_evidence(

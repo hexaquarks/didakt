@@ -14,6 +14,7 @@ use crate::action_picker;
 use crate::library::ReadingPosition;
 use crate::page_graphics::PdfViewport;
 use crate::paper::PaperId;
+use crate::pdf::PdfDocument;
 use crate::theme;
 
 use super::navigation::PaneOrigin;
@@ -227,6 +228,7 @@ impl Workspace {
                 && !tab.reader.can_retry()
                 && !matches!(origin, ReaderOrigin::AllNotes)
                 && tab.saved_position == self.dashboard.position(id)
+                && !tab.reader.document().is_some_and(PdfDocument::was_replaced)
         });
 
         if reuse {

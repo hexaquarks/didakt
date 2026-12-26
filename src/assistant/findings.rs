@@ -193,7 +193,14 @@ async fn prepare_prompt(
         .name("findings-evidence".to_owned())
         .spawn(move || {
             let document = document.or_else(|| available_document(cache?, &paper));
-            let pages = document.as_ref().map_or(&[][..], PdfDocument::pages);
+            let pages: &[String] = if let Some(document) = &document {
+                let Some(pages) = document.pages_if(|| !send_prompt.is_closed()) else {
+                    return;
+                };
+                pages
+            } else {
+                &[]
+            };
             let _ = send_prompt.send(build_findings_prompt(&paper, pages));
         })
         .map_err(|_| AssistantError::Unavailable)?;
