@@ -85,8 +85,9 @@ fn worker_delivers_explicit_and_unknown_pdf_status_for_the_requested_generation(
     }))
     .unwrap();
     shared
-        .page_response
-        .replace(Some((page_url(&request).unwrap(), page)));
+        .page_responses
+        .borrow_mut()
+        .push_back((page_url(&request).unwrap(), page));
 
     let (channel, worker) = Channel::new();
     channel.submit(request).unwrap();
@@ -134,7 +135,7 @@ fn worker_delivers_explicit_and_unknown_pdf_status_for_the_requested_generation(
         CitationAvailability::Unchecked
     );
 
-    assert!(shared.page_response.borrow().is_none());
+    assert!(shared.page_responses.borrow().is_empty());
     assert!(channel.poll().is_none());
 }
 
