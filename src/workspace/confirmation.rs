@@ -211,6 +211,19 @@ impl Confirmation {
     fn layout(&self, screen: Rect) -> FormLayout {
         let (_, label) = self.labels();
         let mut layout = FormLayout::new(screen, &self.message, label);
+        let cancel_width = CANCEL_LABEL.len() as u16;
+        if layout.buttons[0].width < cancel_width {
+            // Use the whole row for Cancel when the buttons cannot fit side by side.
+            let cancel = &mut layout.buttons[0];
+            cancel.x = layout.body.x;
+            cancel.width = if layout.body.width >= cancel_width {
+                layout.body.width
+            } else {
+                0
+            };
+            layout.buttons[1] = Rect::default();
+        }
+
         if layout.body.is_empty()
             || self.scroll < layout.max_scroll
             || layout.buttons[1].width < label.len() as u16 + 2
@@ -329,7 +342,7 @@ fn draw_button(frame: &mut Frame, area: Rect, label: &str, focused: bool, destru
         (false, true) => theme::focus_rail(true).bg(theme::SELECTION),
         (false, false) => theme::title(false),
     };
-    let label = if focused {
+    let label = if focused && usize::from(area.width) >= label.len() + 2 {
         format!("› {label}")
     } else {
         label.to_owned()
@@ -345,6 +358,34 @@ fn draw_button(frame: &mut Frame, area: Rect, label: &str, focused: bool, destru
             .style(style),
         area,
     );
+}
+
+#[test]
+fn narrow_quit_requires_a_visible_cancel_button_for_enter() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut confirmation = Confirmation::quit(true, true).unwrap();
+    let wide = Rect::new(0, 0, 80, 24);
+    confirmation.handle(Event::Key(KeyCode::Right.into()), wide);
+
+    for width in [12, 11, 12, 26] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+        terminal.draw(|frame| confirmation.draw(frame)).unwrap();
+        let screen = terminal.backend().to_string();
+        let area = Rect::new(0, 0, width, 16);
+        let enter = confirmation.handle(Event::Key(KeyCode::Enter.into()), area);
+        if width == 11 {
+            assert!(!screen.contains("Cancel"), "{screen}");
+            assert!(enter.is_none());
+        } else {
+            assert!(screen.contains("Cancel"), "{screen}");
+            assert!(matches!(enter, Some(DialogAction::Cancel)));
+        }
+        assert!(matches!(
+            confirmation.handle(Event::Key(KeyCode::Esc.into()), area),
+            Some(DialogAction::Cancel)
+        ));
+    }
 }
 
 #[test]
