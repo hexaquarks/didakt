@@ -1,4 +1,5 @@
 mod citations;
+pub(crate) use citations::PAGE_SIZE as CITATION_PAGE_SIZE;
 mod europe;
 pub(crate) use europe::EuropeAccess;
 pub(crate) mod inbox;

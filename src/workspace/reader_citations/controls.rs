@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::layout::Position;
 
-use super::{Panel, Workspace, readable, view::Target};
+use super::{Panel, State, Workspace, readable, view::Target};
 use crate::{
     paper::Paper,
     workspace::{Focus, input::move_list_selection, paper_information},
@@ -21,9 +21,12 @@ impl Panel {
     }
 
     fn selection_visible(&self) -> bool {
-        let selected = self.current().selected;
+        self.row_visible(self.current().selected)
+    }
+
+    fn row_visible(&self, row: usize) -> bool {
         self.hits.borrow().iter().any(|hit| {
-            matches!(hit.target, Target::Row(index) if index == selected) && !hit.area.is_empty()
+            matches!(hit.target, Target::Row(index) if index == row) && !hit.area.is_empty()
         })
     }
 
@@ -81,6 +84,19 @@ impl Workspace {
             KeyCode::Char(' ') => self
                 .citations
                 .toggle_filter(!self.editor_settings.include_without_pdf),
+            KeyCode::Char('+') => {
+                let results = self.citations.current();
+                let tail = results.filtered.len();
+                if matches!(results.state, State::Loaded)
+                    && results.next.is_some()
+                    && self.citations.row_visible(tail)
+                {
+                    let results = self.citations.current_mut();
+                    results.selected = tail;
+                    results.scroll.get_mut().reveal_selection();
+                    self.activate_citation_result();
+                }
+            }
             KeyCode::Enter => self.activate_citation_result(),
             KeyCode::Char('a') => self.open_actions(),
             KeyCode::Char('e' | crate::workspace::cite::KEY | 'n') => {

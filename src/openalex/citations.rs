@@ -12,7 +12,7 @@ use crate::discovery::{
 };
 use crate::paper::{Paper, PaperId};
 
-const PAGE_SIZE: usize = 5;
+pub(crate) const PAGE_SIZE: usize = 5;
 const READABLE_TARGET: usize = 2;
 const FRESH_FOR: Duration = Duration::from_secs(300);
 const INVALID: &str = "Could not read citation results.";

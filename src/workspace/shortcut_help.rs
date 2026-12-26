@@ -64,7 +64,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Panes", "prefix+m", "Switch between AI Chat and Notes"),
     ("Panes", "prefix+1/2/3", "AI Chat, Notes or Citations"),
     ("Citations", "←/→", "References or Cited by"),
-    ("Citations", "Space", "Toggle Readable only"),
+    ("Citations", "Space", "Toggle Available PDF"),
     ("Citations", "Enter", "Open paper, details or load more"),
     ("Citations", "y / n / a", "Cite, notes or actions"),
     ("Citations", "e", "Open externally"),

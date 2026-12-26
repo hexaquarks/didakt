@@ -1235,7 +1235,12 @@ fn draw_results_header(
     }
 }
 
-fn draw_loading_papers(frame: &mut Frame, area: Rect, loading: &PdfLoading, centered: bool) {
+pub(in crate::workspace) fn draw_loading_papers(
+    frame: &mut Frame,
+    area: Rect,
+    loading: &PdfLoading,
+    centered: bool,
+) {
     if area.is_empty() {
         return;
     }

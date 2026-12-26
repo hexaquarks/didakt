@@ -8,7 +8,7 @@ use crate::{
     page_graphics::PageGraphics,
     paper::PaperId,
     paper_files,
-    workspace::{Focus, cite},
+    workspace::{Focus, cite, pdf_loading::PdfLoading, terminal_icons},
 };
 
 const PDF: &[u8] = include_bytes!("../../../tests/fixtures/raster-retention.pdf");
@@ -165,6 +165,10 @@ fn a_partial_page_never_claims_no_pdfs_and_can_continue_after_an_offline_error()
     assert_eq!(panel.current().tail_action(), Some("Load more"));
     assert!(!panel.current().summary(80).contains("0 readable"));
 
+    let empty = render_panel(&panel, 46, 12);
+    assert!(empty.contains("No verified PDFs yet"), "{empty}");
+    assert!(empty.contains("Load more (+5)"), "{empty}");
+
     panel.references.state = State::Pending(12);
     let stale = CitationCompletion {
         generation: 11,
@@ -181,6 +185,10 @@ fn a_partial_page_never_claims_no_pdfs_and_can_continue_after_an_offline_error()
     assert_eq!(panel.current().next, Some(2));
     assert_eq!(panel.current().tail_action(), Some("Retry"));
 
+    let failed = render_panel(&panel, 46, 12);
+    assert!(failed.contains("Retry"), "{failed}");
+    assert!(!failed.contains("(+"), "{failed}");
+
     let mut next = page();
     next.next = None;
     next.cached_age = Some(Duration::from_secs(120));
@@ -193,6 +201,9 @@ fn a_partial_page_never_claims_no_pdfs_and_can_continue_after_an_offline_error()
     assert_eq!(panel.selected().unwrap().id.work_id(), "W33");
     assert_eq!(panel.references.tail_action(), None);
     assert_eq!(panel.references.cached_age, Some(Duration::from_secs(120)));
+    let cached = render_panel(&panel, 46, 12);
+    assert!(cached.contains("Cached 2 min ago"), "{cached}");
+    assert!(!cached.contains("Load more"), "{cached}");
 }
 
 #[test]
@@ -271,11 +282,166 @@ fn render_panel(panel: &Panel, width: u16, height: u16) -> String {
 }
 
 fn render_for_source(panel: &Panel, width: u16, height: u16, source: Option<&PaperId>) -> String {
+    panel_frame(panel, width, height, source, true, &PdfLoading::default()).to_string()
+}
+
+fn panel_frame(
+    panel: &Panel,
+    width: u16,
+    height: u16,
+    source: Option<&PaperId>,
+    focused: bool,
+    loading: &PdfLoading,
+) -> TestBackend {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    loading.begin_frame(Instant::now());
     terminal
-        .draw(|frame| panel.draw(frame, frame.area(), true, source))
+        .draw(|frame| panel.draw(frame, frame.area(), focused, source, loading))
         .unwrap();
-    terminal.backend().to_string()
+    loading.end_frame();
+    terminal.backend().clone()
+}
+
+#[test]
+fn citation_rows_keep_the_year_at_the_right_and_selection_on_the_whole_entry() {
+    use crate::theme;
+
+    let mut panel = Panel::default();
+    let mut papers = page();
+    papers.rows[0].paper.authors = vec!["An exceptionally long author name".repeat(4)];
+    papers.rows[0].paper.published_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+    papers.rows[1].paper.authors.clear();
+    panel.references.append(papers, false);
+
+    for width in [46, 90] {
+        for focused in [true, false] {
+            let frame = panel_frame(&panel, width, 18, None, focused, &PdfLoading::default());
+            let output = frame.to_string();
+            assert!(output.contains("Unknown author"), "{output}");
+            assert_eq!(output.matches("1970").count(), 1, "{output}");
+
+            let cells = frame.buffer();
+            for x in 0..width {
+                assert_eq!(cells[(x, 1)].symbol(), " ");
+            }
+            assert_eq!(cells[(0, 5)].symbol(), "▌");
+            assert_eq!(cells[(0, 6)].symbol(), "▌");
+            assert_eq!(cells[(2, 5)].bg, theme::SELECTION);
+            assert_ne!(cells[(2, 8)].bg, theme::SELECTION);
+            assert_eq!(cells[(width - 5, 6)].symbol(), "1");
+            assert_eq!(cells[(width - 2, 6)].symbol(), "0");
+            assert_eq!(cells[(width - 2, 6)].fg, theme::METADATA);
+        }
+    }
+}
+
+#[test]
+fn loading_stays_visible_during_initial_and_later_requests_in_short_panels() {
+    let loading = PdfLoading::default();
+    let mut panel = Panel::default();
+
+    for incoming in [false, true] {
+        panel.incoming = incoming;
+        for height in [1, 2, 3, 12] {
+            let initial = panel_frame(&panel, 46, height, None, true, &loading);
+            assert!(initial.to_string().contains("Loading papers…"));
+            assert!(loading.needs_redraw(Instant::now() + Duration::from_secs(1)));
+        }
+
+        let results = panel.current_mut();
+        results.append(page(), false);
+        results.state = State::Pending(4);
+        for height in [1, 2, 3, 6, 12] {
+            let pending = panel_frame(&panel, 46, height, None, true, &loading).to_string();
+            assert!(
+                pending.lines().last().unwrap().contains("Loading papers…"),
+                "{pending}"
+            );
+            assert!(!pending.contains("Load more"), "{pending}");
+            assert!(loading.needs_redraw(Instant::now() + Duration::from_secs(1)));
+        }
+
+        panel.current_mut().state = State::Loaded;
+        panel_frame(&panel, 46, 12, None, true, &loading);
+        assert!(!loading.needs_redraw(Instant::now() + Duration::from_secs(1)));
+    }
+}
+
+#[test]
+fn load_more_counts_indexed_pages_independently_of_the_pdf_filter() {
+    for incoming in [false, true] {
+        for only in [false, true] {
+            let mut panel = Panel {
+                incoming,
+                readable_only: Some(only),
+                ..Panel::default()
+            };
+            panel.current_mut().append(page(), only);
+            for (total, count) in [
+                (Some(18), Some(5)),
+                (Some(8), Some(3)),
+                (None, None),
+                (Some(5), None),
+            ] {
+                panel.current_mut().total = total;
+                let output = render_panel(&panel, 46, 16);
+                assert!(output.contains("Load more"), "{output}");
+                if let Some(count) = count {
+                    assert!(output.contains(&format!("(+{count})")), "{output}");
+                } else {
+                    assert!(!output.contains("(+"), "{output}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_workspace_keeps_pagination_and_progress_visible() {
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    press(&mut workspace, KeyCode::End);
+
+    for height in [8, 9, 10] {
+        workspace.citations.references.state = State::Loaded;
+        let ready = render(&workspace, 66, height);
+        assert!(ready.contains("Load more (+5)"), "{ready}");
+
+        workspace.citations.references.state = State::Pending(5);
+        let pending = render(&workspace, 66, height);
+        assert!(pending.contains("Loading papers…"), "{pending}");
+        assert!(!pending.contains("Load more"), "{pending}");
+    }
+}
+
+#[test]
+fn plus_activates_only_a_visible_load_more_row() {
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    workspace.editor_settings.sources = Sources::EuropePmc;
+
+    let hidden = render(&workspace, 66, 4);
+    assert!(!hidden.contains("Load more"), "{hidden}");
+    press(&mut workspace, KeyCode::Char('+'));
+    assert!(matches!(workspace.citations.current().state, State::Loaded));
+
+    let visible = render(&workspace, 66, 5);
+    assert!(visible.contains("Snowmelt timing"), "{visible}");
+    press(&mut workspace, KeyCode::End);
+    for width in 1..=5 {
+        render(&workspace, width, 5);
+        press(&mut workspace, KeyCode::Char('+'));
+        press(&mut workspace, KeyCode::Enter);
+        assert!(matches!(workspace.citations.current().state, State::Loaded));
+    }
+
+    let expanded = render(&workspace, 138, 30);
+    assert!(expanded.contains("Load more"), "{expanded}");
+    press(&mut workspace, KeyCode::Char('+'));
+    assert!(matches!(
+        workspace.citations.current().state,
+        State::Unsupported(_)
+    ));
 }
 
 #[test]
@@ -308,7 +474,7 @@ fn compact_paper_level_counts_keep_the_provider_and_filter_in_both_directions() 
     let arxiv = PaperId::new("2401.12345", std::num::NonZeroU32::MIN);
 
     for incoming in [false, true] {
-        for (only, checkbox) in [(true, "[x]"), (false, "[ ]")] {
+        for only in [true, false] {
             let mut panel = Panel {
                 incoming,
                 readable_only: Some(only),
@@ -316,9 +482,10 @@ fn compact_paper_level_counts_keep_the_provider_and_filter_in_both_directions() 
             };
             panel.current_mut().append(page(), only);
 
-            for (width, label) in [(28, "Readable"), (32, "Readable only")] {
+            for width in [28, 32] {
                 let frame = render_for_source(&panel, width, 10, Some(&arxiv));
-                let filter = format!("{checkbox} {label}");
+                let checkbox = terminal_icons::checkbox(only);
+                let filter = format!("{}Available PDF", checkbox.content);
 
                 assert!(frame.contains("References"), "{frame}");
                 assert!(frame.contains("Cited by"), "{frame}");
@@ -363,7 +530,8 @@ fn series_heading_and_gaps_are_not_targets_and_cite_keeps_the_original_title() {
     for (width, height) in [(80, 20), (32, 13)] {
         let frame = render_panel(&workspace.citations, width, height);
         assert_eq!(frame.matches("Wetland atlas").count(), 1, "{frame}");
-        assert_eq!(frame.matches("Arun Singh, 1970").count(), 1, "{frame}");
+        assert_eq!(frame.matches("Arun Singh").count(), 1, "{frame}");
+        assert_eq!(frame.matches("1970").count(), 1, "{frame}");
         assert!(frame.contains("Peat depth"), "{frame}");
         assert!(frame.contains("v2.40   External"), "{frame}");
         assert!(frame.contains("Spring runoff"), "{frame}");
@@ -426,9 +594,9 @@ fn series_heading_follows_scrolled_papers_and_leaves_load_more_reachable() {
         "Wetland atlas v2.40 — Seasonal changes in the alpine water table across five valleys during spring".into();
     let long = render_panel(&panel, 32, 18);
     let lines: Vec<_> = long.lines().collect();
-    assert!(lines[7].contains("Seasonal changes"), "{long}");
-    assert!(lines[8].contains('…'), "{long}");
-    assert!(lines[9].contains("v2.40   Readable"), "{long}");
+    assert!(lines[8].contains("Seasonal changes"), "{long}");
+    assert!(lines[9].contains('…'), "{long}");
+    assert!(lines[10].contains("v2.40   Readable"), "{long}");
 }
 
 #[test]
@@ -470,34 +638,34 @@ fn citation_titles_wrap_before_truncation_and_share_one_click_target() {
     let title = "A field atlas of wetland soils across alpine valleys";
     workspace.citations.references.rows[0].paper.title = title.into();
 
-    let wide = render_panel(&workspace.citations, 80, 9);
+    let wide = render_panel(&workspace.citations, 80, 10);
     assert!(wide.contains(title), "{wide}");
 
-    let compact = render_panel(&workspace.citations, 32, 9);
+    let compact = render_panel(&workspace.citations, 32, 10);
     let lines: Vec<_> = compact.lines().collect();
     assert!(
-        lines[3].contains("A field atlas of wetland soils"),
+        lines[4].contains("A field atlas of wetland soils"),
         "{compact}"
     );
-    assert!(lines[4].contains("  across alpine valleys"), "{compact}");
-    assert!(lines[5].contains("External"), "{compact}");
-    assert!(lines[6].contains("Snowmelt timing"), "{compact}");
-    assert!(lines[7].contains("Readable"), "{compact}");
-    assert!(lines[8].contains("Load more"), "{compact}");
+    assert!(lines[5].contains("  across alpine valleys"), "{compact}");
+    assert!(lines[6].contains("External"), "{compact}");
+    assert!(lines[7].contains("Snowmelt timing"), "{compact}");
+    assert!(lines[8].contains("Readable"), "{compact}");
+    assert!(lines[9].contains("Load more"), "{compact}");
 
-    workspace.click_reader_citation(Position::new(3, 4));
+    workspace.click_reader_citation(Position::new(3, 5));
     assert_eq!(workspace.citations.selected().unwrap().title, title);
 
     workspace.citations.references.rows[0]
         .paper
         .title
         .push_str(" during the spring thaw");
-    let clipped = render_panel(&workspace.citations, 32, 9);
+    let clipped = render_panel(&workspace.citations, 32, 10);
     let lines: Vec<_> = clipped.lines().collect();
-    assert!(!lines[3].contains('…'), "{clipped}");
-    assert!(lines[4].contains('…'), "{clipped}");
-    assert!(lines[5].contains("External"), "{clipped}");
-    assert!(lines[8].contains("Load more"), "{clipped}");
+    assert!(!lines[4].contains('…'), "{clipped}");
+    assert!(lines[5].contains('…'), "{clipped}");
+    assert!(lines[6].contains("External"), "{clipped}");
+    assert!(lines[9].contains("Load more"), "{clipped}");
 }
 
 #[test]
@@ -505,16 +673,16 @@ fn scrollbar_reflows_exact_fit_titles_and_keeps_load_more_reachable() {
     let mut panel = Panel::default();
     panel.references.append(page(), false);
 
-    let wide = render_panel(&panel, 32, 8);
+    let wide = render_panel(&panel, 32, 9);
     assert!(wide.contains("A field atlas of wetland soils"), "{wide}");
     assert!(wide.contains("Load more"), "{wide}");
 
-    let narrow = render_panel(&panel, 32, 7);
-    assert!(narrow.lines().nth(4).unwrap().contains("soils"), "{narrow}");
+    let narrow = render_panel(&panel, 32, 8);
+    assert!(narrow.lines().nth(5).unwrap().contains("soils"), "{narrow}");
     assert!(!narrow.contains("Load more"), "{narrow}");
 
     panel.references.selected = 2;
-    let tail = render_panel(&panel, 32, 7);
+    let tail = render_panel(&panel, 32, 8);
     assert!(tail.contains("Snowmelt timing"), "{tail}");
     assert!(tail.contains("Load more"), "{tail}");
 }
@@ -558,7 +726,7 @@ fn mouse_filter_direction_and_scroll_survive_switching_tabs() {
         assert!(workspace.handle_mouse(event, screen));
     };
 
-    mouse(&mut workspace, "Readable only", click);
+    mouse(&mut workspace, "Available PDF", click);
     assert!(!workspace.citations.only());
     mouse(&mut workspace, "Cite ", click);
     let dialog = render(&workspace, 120, 28);
@@ -1064,7 +1232,7 @@ fn compact_citations_keep_the_result_clear_of_the_footer() {
     for height in [13, 9, 8, 10] {
         let frame = render(&workspace, 66, height);
         assert!(
-            frame.contains("❯ A field atlas of wetland soils"),
+            frame.contains("▌ A field atlas of wetland soils"),
             "{frame}"
         );
     }
@@ -1104,7 +1272,7 @@ fn a_citation_needs_text_beyond_the_marker_and_ellipsis() {
 
     for width in 1..=4 {
         let clipped = render(&workspace, width, 5);
-        assert!(clipped.contains('❯'), "{clipped}");
+        assert!(clipped.contains('▌'), "{clipped}");
         press(&mut workspace, KeyCode::Char('y'));
         assert!(workspace.cite.is_none());
 
@@ -1127,7 +1295,7 @@ fn a_double_width_title_must_fit_before_the_row_can_open() {
     workspace.citations.references.rows[1].paper.title = "雪解け".into();
 
     let clipped = render(&workspace, 5, 5);
-    assert!(clipped.contains("❯ …"), "{clipped}");
+    assert!(clipped.contains("▌ …"), "{clipped}");
     press(&mut workspace, KeyCode::Char('y'));
     assert!(workspace.cite.is_none());
     workspace.click_reader_citation(ratatui::layout::Position::new(0, 3));
@@ -1135,7 +1303,7 @@ fn a_double_width_title_must_fit_before_the_row_can_open() {
     assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
 
     let visible = render(&workspace, 6, 5);
-    assert!(visible.contains("❯ 雪"), "{visible}");
+    assert!(visible.contains("▌ 雪"), "{visible}");
     press(&mut workspace, KeyCode::Char('y'));
     assert!(workspace.cite.is_some());
 }
