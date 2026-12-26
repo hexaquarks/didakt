@@ -1172,6 +1172,24 @@ impl Selection {
 mod tests {
     use super::*;
 
+    impl PageGraphics {
+        // Keep writes queued for inspection. Do not poll or shut down while held.
+        pub(crate) fn hold_clipboard_writes(&mut self) {
+            self.selection.copy = Some(CopyJob {
+                source: CopySource::Pdf,
+                worker: std::thread::spawn(|| true),
+            });
+        }
+
+        pub(crate) fn take_clipboard_writes(&mut self) -> Vec<String> {
+            self.selection
+                .queued_copies
+                .drain(..)
+                .map(|write| write.text)
+                .collect()
+        }
+    }
+
     fn page(value: &str) -> Page {
         let xml = format!(
             r#"<page width="100" height="100">
@@ -1884,10 +1902,7 @@ mod tests {
         assert!(!graphics.open_picker(point, true));
 
         // Keep manual copy queued so the test never writes the system clipboard.
-        graphics.selection.copy = Some(CopyJob {
-            source: CopySource::Pdf,
-            worker: std::thread::spawn(|| true),
-        });
+        graphics.hold_clipboard_writes();
 
         assert!(graphics.release_drag(point, false));
         assert!(graphics.selection.queued_copies.is_empty());
