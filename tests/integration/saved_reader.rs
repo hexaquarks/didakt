@@ -2073,7 +2073,7 @@ fn following_scrollbar_accepts_track_click_drag_wheel_and_resize() {
 }
 
 fn navigation_thumb(workspace: &Workspace, screen: Rect, sidebar: Rect) -> Position {
-    const THUMB_FOREGROUND: Color = Color::Rgb(108, 112, 134);
+    const THUMB_FOREGROUND: Color = didakt::theme::MUTED;
 
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();

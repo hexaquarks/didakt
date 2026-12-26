@@ -1,0 +1,297 @@
+use ratatui::{
+    buffer::{Buffer, Cell},
+    style::{Color, Modifier},
+};
+
+use super::hover::*;
+use super::*;
+use crate::page_graphics::KITTY_PLACEHOLDER;
+
+const TEXT_CONTRAST: f64 = 4.5;
+const INDICATOR_CONTRAST: f64 = 3.0;
+
+impl Theme {
+    fn color(&self, role: Color) -> Color {
+        match role {
+            CANVAS => self.background,
+            ELEVATED => self.elevated,
+            SELECTION => self.selection,
+            MENU if self.selection == self.elevated => self.background,
+            MENU => self.selection,
+            FOCUS_TINT => self.hover,
+            DIVIDER => self.divider,
+            TEXT | HOVER_TEXT => self.foreground,
+            MUTED | SCROLLBAR => self.subdued,
+            ACCENT => self.primary,
+            LAVENDER => self.secondary,
+            TEAL => self.tertiary,
+            PRIMARY_ACTION => self.success,
+            ERROR => self.error,
+            ATTENTION | HOVER_ATTENTION => self.warning,
+            BUTTON => self.button,
+            KEYCAP => self.keycap,
+            HOVER_ROW | HOVER_DIALOG_ROW | HOVER_BUTTON => self.hover,
+            HOVER_KEYCAP => self.hover_keycap,
+            HOVER_ACCENT => self.hover_primary,
+            HOVER_PRIMARY => self.hover_success,
+            HOVER_ERROR => self.hover_error,
+            HOVER_ON_PRIMARY | HOVER_ON_ERROR | HOVER_ON_ACCENT => self.background,
+            SYNTAX_COMMAND => self.syntax_command,
+            SYNTAX_ARGUMENT => self.syntax_argument,
+            other => other,
+        }
+    }
+
+    pub(crate) fn paint(&self, buffer: &mut Buffer, modal: bool) {
+        for cell in &mut buffer.content {
+            // The first placeholder can have a Kitty upload prefix.
+            let kitty = cell.symbol().contains(KITTY_PLACEHOLDER);
+            // Half blocks contain document pixels. Kitty stores an image ID in the foreground.
+            if kitty {
+                cell.bg = self.background;
+            } else if !matches!(cell.symbol(), "▀" | "▄") {
+                self.paint_control(cell);
+            }
+
+            if modal && cell.modifier.contains(Modifier::DIM) && self.background != Color::Reset {
+                cell.modifier.remove(Modifier::DIM);
+                if !kitty {
+                    cell.fg = dim(cell.fg);
+                }
+                cell.bg = dim(cell.bg);
+            }
+        }
+    }
+
+    fn paint_control(&self, cell: &mut Cell) {
+        let (ink, surface) = (cell.fg, cell.bg);
+        cell.bg = if surface == Color::Reset {
+            self.background
+        } else {
+            self.color(surface)
+        };
+        cell.fg = if ink == Color::Reset {
+            self.foreground
+        } else {
+            self.color(ink)
+        };
+
+        // The reader's ink swatches describe document annotations, even on light surfaces.
+        if cell.symbol() == "■" && matches!(ink, Color::Rgb(..)) {
+            cell.fg = ink;
+            return;
+        }
+
+        let hovered = matches!(
+            surface,
+            HOVER_ROW | HOVER_DIALOG_ROW | HOVER_BUTTON | HOVER_KEYCAP
+        ) || matches!(
+            ink,
+            HOVER_TEXT | HOVER_ACCENT | HOVER_ATTENTION | HOVER_PRIMARY | HOVER_ERROR
+        );
+        let filled = matches!(
+            surface,
+            ACCENT | PRIMARY_ACTION | ERROR | LAVENDER | HOVER_ACCENT | HOVER_PRIMARY | HOVER_ERROR
+        );
+
+        if self.background == Color::Reset {
+            paint_terminal_control(cell, surface, filled, hovered);
+        } else {
+            self.paint_rgb_control(cell, ink, surface, filled, hovered);
+        }
+    }
+
+    fn paint_rgb_control(
+        &self,
+        cell: &mut Cell,
+        ink: Color,
+        surface: Color,
+        filled: bool,
+        hovered: bool,
+    ) {
+        if hovered
+            && (ink == HOVER_TEXT
+                || self.hover == self.selection
+                || self.hover == self.elevated
+                || cell.bg == self.elevated)
+        {
+            cell.modifier.insert(Modifier::UNDERLINED);
+        }
+
+        if surface == HOVER_KEYCAP && contrast(self.foreground, cell.bg) < TEXT_CONTRAST {
+            // Some palettes use a midtone hover fill with no legible neutral on it.
+            cell.bg = self.keycap;
+            cell.modifier.insert(Modifier::UNDERLINED);
+        }
+
+        if filled {
+            (cell.fg, cell.bg) = self.filled(cell.bg);
+        } else if matches!(cell.symbol(), "▏" | "▌" | "▐" | "▕" | "❯" | "›") {
+            if contrast(cell.fg, cell.bg) < INDICATOR_CONTRAST {
+                cell.fg = self.foreground;
+            }
+        } else if ink != DIVIDER && ink != SELECTION && cell.symbol() != " " {
+            cell.fg = self.ink(cell.fg, cell.bg);
+        }
+    }
+
+    pub(crate) fn filled(&self, surface: Color) -> (Color, Color) {
+        if contrast(self.background, surface) >= TEXT_CONTRAST {
+            (self.background, surface)
+        } else if contrast(self.foreground, surface) >= TEXT_CONTRAST {
+            (self.foreground, surface)
+        } else {
+            (self.background, self.foreground)
+        }
+    }
+
+    fn ink(&self, ink: Color, surface: Color) -> Color {
+        if contrast(ink, surface) >= TEXT_CONTRAST {
+            ink
+        } else if contrast(self.foreground, surface) >= contrast(self.background, surface) {
+            self.foreground
+        } else {
+            self.background
+        }
+    }
+}
+
+fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool, hovered: bool) {
+    if filled || surface == FOCUS_TINT {
+        cell.fg = Color::Reset;
+        cell.bg = Color::Reset;
+        cell.modifier.insert(Modifier::REVERSED | Modifier::BOLD);
+    } else if matches!(surface, SELECTION | KEYCAP | MENU) {
+        cell.fg = Color::White;
+    } else if surface == HOVER_KEYCAP {
+        cell.fg = Color::Black;
+    }
+    if hovered {
+        cell.modifier.insert(Modifier::UNDERLINED);
+    }
+}
+
+fn dim(color: Color) -> Color {
+    let shade = |channel| channel / BACKDROP_CHANNEL_DIVISOR;
+    match color {
+        Color::Rgb(r, g, b) => Color::Rgb(shade(r), shade(g), shade(b)),
+        _ => color,
+    }
+}
+
+fn contrast(ink: Color, surface: Color) -> f64 {
+    let a = luminance(ink);
+    let b = luminance(surface);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn luminance(color: Color) -> f64 {
+    // Cache the sRGB transfer curve, not a workspace's current palette.
+    static LINEAR: std::sync::LazyLock<[f64; 256]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|i| {
+            let value = i as f64 / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    });
+
+    let Color::Rgb(r, g, b) = color else {
+        return 0.0;
+    };
+    0.2126 * LINEAR[r as usize] + 0.7152 * LINEAR[g as usize] + 0.0722 * LINEAR[b as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_text_and_filled_controls_have_readable_contrast() {
+        let surfaces = [
+            CANVAS,
+            ELEVATED,
+            SELECTION,
+            FOCUS_TINT,
+            KEYCAP,
+            MENU,
+            HOVER_ROW,
+            HOVER_KEYCAP,
+        ];
+        let inks = [
+            TEXT,
+            MUTED,
+            ACCENT,
+            LAVENDER,
+            TEAL,
+            ERROR,
+            ATTENTION,
+            PRIMARY_ACTION,
+        ];
+        for name in ThemeName::ALL {
+            if name == ThemeName::Terminal {
+                continue;
+            }
+
+            let palette = name.palette();
+            for surface in surfaces {
+                for ink in inks {
+                    let mut cell = Cell::new("A");
+                    cell.set_bg(surface).set_fg(ink);
+                    palette.paint_control(&mut cell);
+                    assert!(
+                        contrast(cell.fg, cell.bg) >= TEXT_CONTRAST,
+                        "{name:?} {ink:?} on {surface:?}"
+                    );
+                }
+            }
+
+            for surface in [ACCENT, PRIMARY_ACTION, ERROR, HOVER_PRIMARY, HOVER_ERROR] {
+                let (text, fill) = palette.filled(palette.color(surface));
+                assert!(
+                    contrast(text, fill) >= TEXT_CONTRAST,
+                    "{name:?} {surface:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kitty_upload_and_continuation_cells_keep_the_same_image_id() {
+        let mut buffer = Buffer::empty(ratatui::layout::Rect::new(0, 0, 2, 1));
+        let id = Color::Rgb(42, 30, 52);
+        let upload = format!("upload{KITTY_PLACEHOLDER}");
+        let next = KITTY_PLACEHOLDER.to_string();
+        buffer[(0, 0)].set_symbol(&upload).set_fg(id);
+        buffer[(1, 0)].set_symbol(&next).set_fg(id);
+
+        for name in ThemeName::ALL {
+            let mut frame = buffer.clone();
+            name.palette().paint(&mut frame, false);
+            assert_eq!(frame[(0, 0)].fg, id, "{name:?}");
+            assert_eq!(frame[(1, 0)].fg, id, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn terminal_uses_host_defaults_and_distinguishes_hover_from_selection() {
+        let terminal = ThemeName::Terminal.palette();
+        let mut normal = Cell::new("A");
+        normal.set_fg(TEXT).set_bg(CANVAS);
+        let mut selected = normal.clone();
+        selected.set_bg(FOCUS_TINT);
+        let mut hovered = normal.clone();
+        hovered.set_bg(HOVER_ROW);
+
+        for cell in [&mut normal, &mut selected, &mut hovered] {
+            terminal.paint_control(cell);
+            assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+        }
+        assert!(normal.modifier.is_empty());
+        assert!(selected.modifier.contains(Modifier::REVERSED));
+        assert!(hovered.modifier.contains(Modifier::UNDERLINED));
+        assert!(!hovered.modifier.contains(Modifier::REVERSED));
+    }
+}

@@ -1,5 +1,6 @@
 mod general;
 mod providers;
+mod theme_picker;
 
 use std::{
     cell::RefCell,
@@ -24,6 +25,8 @@ use crate::{
     theme,
 };
 use general::Preference;
+use theme::ThemeName;
+use theme_picker::ThemePicker;
 
 const DIALOG_WIDTH: u16 = 76;
 const DIALOG_HEIGHT: u16 = 20;
@@ -88,6 +91,8 @@ pub(super) struct EditorSettings {
     pub(super) auto_copy: bool,
     pdf_fit: PdfFit,
     chat_level: ExplanationLevel,
+    #[serde(default, deserialize_with = "theme_choice")]
+    pub(super) theme: ThemeName,
 }
 
 impl Default for EditorSettings {
@@ -101,8 +106,15 @@ impl Default for EditorSettings {
             auto_copy: true,
             pdf_fit: PdfFit::default(),
             chat_level: ExplanationLevel::default(),
+            theme: ThemeName::default(),
         }
     }
+}
+
+// A bad theme name must not reset the editor or the user's provider choices.
+fn theme_choice<'de, D: serde::Deserializer<'de>>(input: D) -> Result<ThemeName, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 // "both" meant All in the picker, but records two explicit switches in Settings.
@@ -120,6 +132,28 @@ impl EditorSettings {
 
     pub(super) fn inbox_sources(self) -> Sources {
         self.inbox_provider.intersect(self.sources)
+    }
+
+    fn save(self, path: &Path, previous: Self) -> io::Result<()> {
+        // The provider picker shares this file. Merge only changed fields, preserving
+        // unknown keys and unrelated changes made since this workspace opened.
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return workspace_state::save(path, &self);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut saved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&bytes)?;
+        let before = serde_json::to_value(previous)?;
+        let after = serde_json::to_value(self)?;
+        for (name, value) in after.as_object().expect("settings serialize as an object") {
+            if before.get(name) != Some(value) {
+                saved.insert(name.clone(), value.clone());
+            }
+        }
+
+        workspace_state::save(path, &saved)
     }
 
     pub(super) fn path(library: &Path) -> PathBuf {
@@ -141,6 +175,8 @@ enum Control {
 
 pub(super) struct SettingsDialog {
     draft: EditorSettings,
+    original_theme: ThemeName,
+    picker: Option<ThemePicker>,
     focus: Control,
     show_sources: bool,
     detail: Provider,
@@ -161,7 +197,7 @@ struct SettingsLayout {
     divider: Rect,
     content: Rect,
     options: [Rect; 3],
-    error: Rect,
+    feedback: Rect,
     cancel: Rect,
     apply: Rect,
 }
@@ -180,6 +216,25 @@ pub(super) fn dialog_area(screen: Rect) -> Rect {
 impl SettingsLayout {
     fn usable(&self) -> bool {
         self.content.width >= general::MIN_WIDTH && self.content.height > 0
+    }
+
+    fn draw_feedback(&self, frame: &mut Frame, message: Line) {
+        let area = if message.width() <= usize::from(self.feedback.width) {
+            self.feedback
+        } else if !self.divider.is_empty() && message.width() <= usize::from(SIDEBAR_WIDTH) {
+            Rect::new(self.sidebar[0].x, self.cancel.y, SIDEBAR_WIDTH, 1)
+        } else if self.dialog.height >= FOOTER_RULE_HEIGHT {
+            Rect::new(self.content.x, self.cancel.y - 1, self.content.width, 1)
+        } else {
+            // In short layouts only the bottom border has a free line.
+            Rect::new(
+                self.dialog.x + 2,
+                self.dialog.bottom() - 1,
+                self.dialog.width - 4,
+                1,
+            )
+        };
+        frame.render_widget(message, area);
     }
 
     fn new(screen: Rect) -> Self {
@@ -234,7 +289,7 @@ impl SettingsLayout {
                 ..actions
             }
         };
-        let [mut error, cancel, apply] = Layout::horizontal([
+        let [feedback, cancel, apply] = Layout::horizontal([
             Constraint::Min(0),
             Constraint::Length(CANCEL_LABEL.len() as u16 + 4),
             Constraint::Length(APPLY_LABEL.len() as u16 + 4),
@@ -242,18 +297,13 @@ impl SettingsLayout {
         .spacing(1)
         .areas(footer);
 
-        // A very narrow footer needs its full width for the two actions.
-        if error.width < LAST_PROVIDER.len() as u16 {
-            error = Rect::new(inner.x, inner.bottom(), inner.width, 1);
-        }
-
         Self {
             dialog,
             sidebar,
             divider,
             content,
             options,
-            error,
+            feedback,
             cancel,
             apply,
         }
@@ -308,6 +358,8 @@ impl SettingsDialog {
     pub(super) fn new(draft: EditorSettings) -> Self {
         Self {
             draft,
+            original_theme: draft.theme,
+            picker: None,
             focus: Control::General,
             show_sources: false,
             detail: Provider::OpenAlex,
@@ -318,6 +370,11 @@ impl SettingsDialog {
     }
 
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<SettingsAction> {
+        if self.picker.is_some() {
+            self.handle_theme_picker(event, screen);
+            return None;
+        }
+
         // Keyboard input can arrive before the first frame supplies a terminal size.
         if screen != Rect::ZERO && !SettingsLayout::new(screen).usable() {
             return matches!(event, Event::Key(key) if key.code == KeyCode::Esc)
@@ -394,7 +451,9 @@ impl SettingsDialog {
 
         let page = if self.show_sources { Sources } else { General };
 
-        if let Row(row) = self.focus {
+        if let Row(row) = self.focus
+            && row != Preference::Theme
+        {
             match key {
                 KeyCode::Left | KeyCode::Char('h') => return self.change(row, false),
                 KeyCode::Right | KeyCode::Char('l') => return self.change(row, true),
@@ -417,7 +476,7 @@ impl SettingsDialog {
             KeyCode::BackTab => match self.focus {
                 Apply => Cancel,
                 Cancel if self.show_sources => ReadableOnly,
-                Cancel => Row(Preference::ChatLevel),
+                Cancel => Row(Preference::Theme),
                 Row(row) => row.previous(),
                 Source(Arxiv) => Source(OpenAlex),
                 ReadableOnly => Source(EuropePmc),
@@ -529,6 +588,11 @@ impl SettingsDialog {
         if !layout.usable() {
             return;
         }
+        if let Some(picker) = &self.picker {
+            picker.hover(frame, hover, self.theme_menu_area(&layout));
+            return;
+        }
+
         hover.paint_all(frame, layout.sidebar);
         if self.show_sources {
             hover.paint_all(frame, layout.options);
@@ -591,10 +655,20 @@ impl SettingsDialog {
         );
         if let Some(message) = self.error {
             let style = theme::title(false).fg(theme::ERROR);
-            frame.render_widget(Line::styled(message, style), layout.error);
+            layout.draw_feedback(frame, Line::styled(message, style));
+        } else if self.preview_theme() != self.draft.theme
+            || self.draft.theme != self.original_theme
+        {
+            layout.draw_feedback(
+                frame,
+                Line::styled("Theme preview", theme::page_title(false)),
+            );
         }
 
         self.draw_focus_marker(frame, &layout);
+        if let Some(picker) = &self.picker {
+            picker.draw(frame, self.theme_menu_area(&layout), self.draft.theme);
+        }
     }
 
     fn draw_menu(&self, frame: &mut Frame, layout: &SettingsLayout) {
@@ -726,7 +800,16 @@ impl Workspace {
         }
 
         if let Some(path) = &self.editor_settings_path {
-            workspace_state::save(path, &settings)?;
+            settings.save(path, self.editor_settings)?;
+        }
+
+        let updated_theme = EditorSettings {
+            theme: settings.theme,
+            ..self.editor_settings
+        };
+        if settings == updated_theme {
+            self.editor_settings = settings;
+            return Ok(());
         }
 
         if let Some(loads) = &self.pdf_loads {

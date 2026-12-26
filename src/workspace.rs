@@ -871,10 +871,18 @@ impl Workspace {
             self.focus.set(self.last_work_pane);
         }
 
+        let theme = self
+            .settings
+            .as_ref()
+            .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
+        self.graphics.borrow_mut().set_theme(theme);
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();
         view::draw(frame, self);
         view::hover_dialog_actions(frame, self);
+        theme
+            .palette()
+            .paint(frame.buffer_mut(), self.overlay_open());
         self.discovery.preview.borrow_mut().end_frame();
         self.pdf_loading.end_frame();
     }

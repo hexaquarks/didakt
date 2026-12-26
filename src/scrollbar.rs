@@ -9,8 +9,7 @@ use ratatui::{
 
 use crate::theme;
 
-// Herdr's Catppuccin Mocha overlay0. Didakt already uses overlay1 for muted text.
-const OVERLAY: Color = Color::Rgb(108, 112, 134);
+const OVERLAY: Color = theme::SCROLLBAR;
 
 /// Terminal row positions for list records, including their spacing.
 pub(crate) struct ListRows {
@@ -197,7 +196,7 @@ impl Scrollbar {
 
     fn draw(&self, frame: &mut Frame, focused: bool) {
         let (track_color, thumb_color, thumb_symbol) = if focused {
-            (OVERLAY, theme::MUTED, "▐")
+            (theme::DIVIDER, theme::MUTED, "▐")
         } else {
             (theme::SELECTION, OVERLAY, "▕")
         };

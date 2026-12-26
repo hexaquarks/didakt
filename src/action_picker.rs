@@ -125,9 +125,15 @@ fn opaque(color: Color) -> Option<Rgba<u8>> {
     Some(Rgba([red, green, blue, u8::MAX]))
 }
 
-pub(crate) fn raster(label: &str, size: Size, active: Option<usize>) -> Option<DynamicImage> {
-    let ink = opaque(theme::ELEVATED)?;
-    let accent = opaque(theme::ACCENT)?;
+pub(crate) fn raster(
+    label: &str,
+    size: Size,
+    active: Option<usize>,
+    palette: &theme::Theme,
+) -> Option<DynamicImage> {
+    let (selected_text, fill) = palette.filled(palette.primary);
+    let ink = opaque(palette.elevated)?;
+    let accent = opaque(fill)?;
     let width = u32::from(size.width) * CELL_WIDTH;
     let height = u32::from(size.height) * CELL_HEIGHT;
     let mut canvas = RgbaImage::from_pixel(width, height, ink);
@@ -150,20 +156,32 @@ pub(crate) fn raster(label: &str, size: Size, active: Option<usize>) -> Option<D
         imageops::replace(&mut canvas, &fill, CELL_WIDTH.into(), top.into());
     }
 
-    paint_label(&mut canvas, label, active)?;
+    paint_label(
+        &mut canvas,
+        label,
+        active,
+        selected_text,
+        palette.foreground,
+    )?;
     Some(canvas.into())
 }
 
-fn paint_label(canvas: &mut RgbaImage, label: &str, active: Option<usize>) -> Option<()> {
+fn paint_label(
+    canvas: &mut RgbaImage,
+    label: &str,
+    active: Option<usize>,
+    selected: Color,
+    normal: Color,
+) -> Option<()> {
     let mut glyphs = image::load_from_memory(include_bytes!("picker-glyphs.png"))
         .ok()?
         .into_rgba8();
     let multiline = label.contains('\n');
     for (row, text) in label.lines().enumerate() {
         let ink = if !multiline || active == Some(row) {
-            opaque(theme::ELEVATED)?
+            opaque(selected)?
         } else {
-            opaque(theme::TEXT)?
+            opaque(normal)?
         };
         for pixel in glyphs.pixels_mut() {
             let alpha = pixel[3];
@@ -209,7 +227,15 @@ mod tests {
         for (label, width) in [("Close", 8), ("Ask AI chat", 12)] {
             let menu = position(area, click, label, true);
             assert_eq!(menu, Rect::new(click.x, click.y, width, 2));
-            assert!(raster(label, menu.as_size(), Some(0)).is_some());
+            assert!(
+                raster(
+                    label,
+                    menu.as_size(),
+                    Some(0),
+                    theme::ThemeName::Texo.palette()
+                )
+                .is_some()
+            );
 
             let clamped = position(area, corner, label, true);
             assert_eq!(clamped.right(), area.right());
@@ -253,7 +279,13 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
 
         for active in [Some(0), Some(1), Some(2), None] {
-            let image = raster(label, native.as_size(), active).unwrap();
+            let image = raster(
+                label,
+                native.as_size(),
+                active,
+                theme::ThemeName::Texo.palette(),
+            )
+            .unwrap();
             let frame = terminal
                 .draw(|frame| draw_text(frame, text, label, active))
                 .unwrap();

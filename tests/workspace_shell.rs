@@ -858,6 +858,147 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
     assert!(!browse.contains("No saved papers"), "{browse}");
 }
 
+fn open_theme_picker(workspace: &mut Workspace) {
+    prefix(workspace, 's');
+    for _ in 0..5 {
+        press(workspace, KeyCode::Tab);
+    }
+    press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn theme_picker_previews_all_choices_and_rolls_back_in_two_steps() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, COLUMNS, ROWS);
+    open_theme_picker(&mut workspace);
+    press(&mut workspace, KeyCode::Up);
+
+    for (index, name) in theme::ThemeName::ALL.into_iter().enumerate() {
+        if index > 0 {
+            press(&mut workspace, KeyCode::Char('j'));
+        }
+
+        let screen = draw(&workspace, COLUMNS, ROWS);
+        assert!(text(&screen).contains(name.label()), "{}", name.label());
+        let title = label_location(&screen, "Settings");
+        assert_eq!(screen[title].bg, name.palette().elevated);
+    }
+
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Char(' '));
+    let staged = draw(&workspace, COMPACT_COLUMNS, 16);
+    assert!(text(&staged).contains("Vesper ▾"));
+    assert!(text(&staged).contains("Theme preview"));
+
+    for close in [KeyCode::Esc, KeyCode::Tab, KeyCode::BackTab] {
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Home);
+        assert!(text(&draw(&workspace, 28, 6)).contains("Texo"));
+        press(&mut workspace, close);
+        assert_eq!(draw(&workspace, COMPACT_COLUMNS, 16), staged);
+    }
+
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), before);
+}
+
+#[test]
+fn theme_picker_mouse_hover_and_outside_click_stay_inside_the_modal() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 's');
+    let settings = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &settings, "Texo");
+    let menu = draw(&workspace, COLUMNS, ROWS);
+    let (column, row) = label_location(&menu, "Catppuccin Latte");
+    let pointer = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(pointer, menu.area));
+
+    let hovered = draw(&workspace, COLUMNS, ROWS);
+    let selected = label_location(&menu, "› Texo");
+    assert_eq!(hovered[selected], menu[selected]);
+    assert_ne!(hovered[(column, row)].bg, menu[(column, row)].bg);
+    assert_ne!(hovered[(column, row)].bg, hovered[selected].bg);
+    click_label(&mut workspace, &hovered, "Apply");
+    let closed = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&closed).contains("Texo ▾"));
+    assert!(!text(&closed).contains("Catppuccin"));
+
+    click_label(&mut workspace, &closed, "Texo");
+    let menu = draw(&workspace, COLUMNS, ROWS);
+    assert!(workspace.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            ..pointer
+        },
+        menu.area
+    ));
+    let scrolled = draw(&workspace, COLUMNS, ROWS);
+    assert!(!text(&scrolled).contains("› Texo"));
+    click_label(&mut workspace, &scrolled, "Catppuccin Latte");
+    let staged = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&staged).contains("Catppuccin Latte ▾"));
+    click_label(&mut workspace, &staged, "Cancel");
+    prefix(&mut workspace, 's');
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Texo ▾"));
+}
+
+#[test]
+fn theme_apply_retries_without_replacing_unrelated_profile_fields() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let path = library.join("workspace/editor-settings.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let initial = serde_json::json!({"input_mode":"vim","theme":"not-a-theme","extension":[1,2]});
+    fs::write(&path, initial.to_string()).unwrap();
+    let open = || Workspace::with_profile(library.clone(), profile.path().join("pdf")).unwrap();
+
+    let mut workspace = open();
+    assert_eq!(workspace.editor_input_mode(), EditorInputMode::Vim);
+    open_theme_picker(&mut workspace);
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("› Texo"));
+    press(&mut workspace, KeyCode::End);
+    press(&mut workspace, KeyCode::Char('k'));
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Tab);
+
+    for invalid in ["{", "[]"] {
+        fs::write(&path, invalid).unwrap();
+        press(&mut workspace, KeyCode::Enter);
+        let screen = text(&draw(&workspace, COLUMNS, ROWS));
+        assert!(screen.contains("Could not save settings"));
+        assert!(screen.contains("Rosé Pine Dawn ▾"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+    }
+
+    let mut expected = initial;
+    expected["auto_copy"] = false.into();
+    fs::write(&path, expected.to_string()).unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    let applied = draw(&workspace, COLUMNS, ROWS);
+    drop(workspace);
+
+    expected["theme"] = "rose-pine-dawn".into();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+
+    let mut reopened = open();
+    assert_eq!(reopened.editor_input_mode(), EditorInputMode::Vim);
+    assert_eq!(
+        draw(&reopened, COLUMNS, ROWS)[(0, 0)].bg,
+        applied[(0, 0)].bg
+    );
+    prefix(&mut reopened, 's');
+    let settings = text(&draw(&reopened, COLUMNS, ROWS));
+    assert!(settings.contains("Rosé Pine Dawn ▾"));
+    assert!(settings.contains("● Off"));
+}
+
 #[test]
 fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     let profile = tempfile::tempdir().unwrap();
@@ -898,6 +1039,8 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     assert!(text(&draw(&workspace, 60, 18)).contains("‹ Advanced ›"));
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::BackTab);
+    press(&mut workspace, KeyCode::Tab);
+    assert!(text(&draw(&workspace, 60, 18)).contains("❯ Theme"));
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Enter);
@@ -2293,5 +2436,32 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         let guard = draw(&workspace, width, height);
         assert!(text(&guard).contains("Keep one provider enabled"));
         assert_eq!(guard[(divider, last)].symbol(), "│");
+    }
+}
+
+#[test]
+fn theme_preview_fits_inside_settings_and_covers_adjacent_values() {
+    let mut workspace = Workspace::default();
+    open_theme_picker(&mut workspace);
+    press(&mut workspace, KeyCode::Down);
+
+    for width in [58, 61, 72, COLUMNS] {
+        let menu = draw(&workspace, width, 20);
+        if width == 58 {
+            assert!(text(&menu).contains("Paper provider"));
+            assert!(text(&menu).contains("Keybindings"));
+        }
+        let (x, y) = label_location(&menu, "Theme preview");
+        assert!(y < menu.area.bottom() - 1);
+        assert!(x < label_location(&menu, "Cancel").0);
+        press(&mut workspace, KeyCode::Esc);
+        let general = draw(&workspace, width, 20);
+        if text(&general).contains("Fit page") {
+            let (column, row) = label_location(&general, "Fit page");
+            assert_ne!(menu[(column + 7, row)].symbol(), "e");
+        }
+
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Down);
     }
 }

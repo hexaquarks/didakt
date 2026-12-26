@@ -19,11 +19,10 @@ const WIDE_GRAPHEME_CELLS: usize = 2;
 const QUOTE_INDENT: &str = "│ ";
 const BLOCK_BREAKS: usize = 2;
 
-// Glow's dark theme uses these entries in the terminal's 256-color palette.
-const TITLE_TEXT: Color = Color::Indexed(228);
-const TITLE_BACKGROUND: Color = Color::Indexed(63);
-const SECTION_TEXT: Color = Color::Indexed(39);
-const MINOR_HEADING_TEXT: Color = Color::Indexed(35);
+const TITLE_TEXT: Color = theme::CANVAS;
+const TITLE_BACKGROUND: Color = theme::LAVENDER;
+const SECTION_TEXT: Color = theme::ACCENT;
+const MINOR_HEADING_TEXT: Color = theme::TEAL;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Presentation {

@@ -3986,7 +3986,9 @@ fn paper_selection_accents_authors_and_separates_records_when_there_is_room() {
     let first_date = find_label(buffer, "2025-01-03");
     let second_date = find_label(buffer, "1999-01-05");
     assert_eq!(first_date.x, second_date.x);
-    assert_eq!(buffer[first_date].fg, theme::METADATA);
+    // The subdued ink needs the foreground fallback on Texo’s selected row.
+    assert_eq!(buffer[first_date].fg, theme::TEXT);
+    assert_eq!(buffer[second_date].fg, theme::METADATA);
     assert_eq!(buffer[next].fg, theme::TEXT);
     assert!(!buffer[next].modifier.contains(Modifier::BOLD));
     assert!(authors.x < first_date.x);

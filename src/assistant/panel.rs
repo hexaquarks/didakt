@@ -423,21 +423,15 @@ fn draw_usage(frame: &mut Frame, area: Rect, reserved: u16, usage: Usage) -> Rec
         return area;
     };
 
-    let (text, accent, fallback) = match label {
-        UsageLabel::Limit(text) => (text, theme::LAVENDER, Color::Magenta),
-        UsageLabel::Tokens(text) => (text, theme::GREEN, Color::Green),
+    let (text, color) = match label {
+        UsageLabel::Limit(text) => (text, theme::LAVENDER),
+        UsageLabel::Tokens(text) => (text, theme::GREEN),
     };
     let width = text.cell_width();
     const USAGE_GAP: u16 = 2;
     if reserved + composer::PROMPT.cell_width() + USAGE_GAP + width > area.width {
         return area;
     }
-
-    let color = if crossterm::style::available_color_count() == u16::MAX {
-        accent
-    } else {
-        fallback
-    };
 
     let mut remaining = area;
     remaining.width -= width + USAGE_GAP;
