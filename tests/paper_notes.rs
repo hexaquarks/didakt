@@ -721,7 +721,7 @@ fn notebook_vim_returns_to_insert_after_footer_sources_and_cited_page() {
     press(&mut workspace, KeyCode::Right);
     press(&mut workspace, KeyCode::Enter);
     assert!(!workspace.vim_insert_cursor());
-    assert!(screen(&workspace).contains("❯ p. 2  "));
+    assert!(screen(&workspace).contains("❯ p. 2  Untitled paper"));
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.vim_insert_cursor());
 
@@ -1008,6 +1008,9 @@ fn notebook_sources_keep_identically_titled_editions_separate_at_both_widths() {
         assert!(sources.contains("❯ Cached reading paper"), "{sources}");
     }
 
+    click_label_at(&mut workspace, "p. 2  Cached", Rect::new(0, 0, 58, 12));
+    assert!(screen_at(&workspace, 58, 12).contains("❯ p. 2  Cached"));
+    press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
     wait_for_document(&mut workspace, &second.id);
     assert_eq!(fs::read_to_string(path).unwrap(), links);
@@ -1596,7 +1599,7 @@ fn notebook_sources_preserve_the_scrolled_reading_view() {
     press(&mut workspace, KeyCode::Char('g'));
     let split = screen(&workspace);
     assert!(split.contains("Last citation"), "{split}");
-    assert!(split.contains("❯ p. 2  "), "{split}");
+    assert!(split.contains("❯ p. 2  Untitled paper"), "{split}");
 
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(screen(&workspace), scrolled);
