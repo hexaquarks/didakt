@@ -107,6 +107,39 @@ fn click_browses_directories_and_escape_dismisses_choices_before_backtracking() 
 }
 
 #[test]
+fn compact_overwrite_requires_the_complete_filename() {
+    let root = tempfile::tempdir().unwrap();
+    for name in [
+        "survey.bib",
+        "a long survey filename that needs two rows.bib",
+    ] {
+        let path = root.path().join(name);
+        fs::write(&path, "original").unwrap();
+        let mut dialog = form();
+        replace_text(&mut dialog, path.to_str().unwrap());
+        save_visible(&mut dialog);
+        assert!(matches!(dialog.step, Step::Replace(_)));
+
+        let compact = render(&dialog, 26, 5);
+        if name == "survey.bib" {
+            assert!(compact.contains(name), "{compact}");
+            assert!(!dialog.targets.get().submit.is_empty());
+        } else {
+            assert!(!compact.contains("y  Replace"), "{compact}");
+            assert!(dialog.targets.get().submit.is_empty());
+            press(&mut dialog, KeyCode::Char('y'));
+            assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        }
+
+        let wide = render(&dialog, 80, 24);
+        assert!(wide.contains("y  Replace"), "{wide}");
+        press(&mut dialog, KeyCode::Char('y'));
+        assert!(matches!(dialog.step, Step::Saved));
+        assert_ne!(fs::read_to_string(path).unwrap(), "original");
+    }
+}
+
+#[test]
 fn compact_save_click_cannot_double_as_replace() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("test.bib");

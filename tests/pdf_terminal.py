@@ -1060,9 +1060,13 @@ def test_herdr_dialog_restores_the_native_placement(binary, profile):
         hide = b"a=d,i=" + placement[b"i"] + b",p=" + placement[b"p"] + b",q=2,d=i;"
 
         terminal.send(b"\x18?")
-        help_frame = terminal.wait(
-            lambda data: b"Keybindings" in data and hide in data and FRAME_END in data,
-        )
+
+        # A prior redraw can end before Help hides the original page placement.
+        def help_complete(data):
+            hidden = data.find(hide)
+            return hidden >= 0 and b"Keybindings" in data and data.find(FRAME_END, hidden) >= 0
+
+        help_frame = terminal.wait(help_complete)
         assert "▀".encode() in opened
         assert herdr_placements(help_frame)
         assert_dimmed_page(graphic(opened), graphic(help_frame))

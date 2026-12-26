@@ -335,23 +335,34 @@ impl ExportDialog {
         format!("{}\n", self.format().render(&papers).trim_end())
     }
 
-    fn draw_destination(&self, frame: &mut Frame, mut area: Rect) {
+    fn draw_destination(&self, frame: &mut Frame, area: Rect) -> bool {
         let Ok(path) = self.form.destination() else {
-            return;
+            return false;
         };
-        let destination = path.display().to_string();
-        let mut paragraph = Paragraph::new(destination).wrap(Wrap { trim: false });
-        if paragraph.line_count(area.width) > usize::from(area.height) && area.width > 1 {
-            // Keep the filename visible even when the parent directories fill the dialog.
-            frame.render_widget("…", area);
-            area.x += 1;
-            area.width -= 1;
-            let hidden = paragraph
-                .line_count(area.width)
-                .saturating_sub(usize::from(area.height));
-            paragraph = paragraph.scroll((hidden as u16, 0));
+        if area.is_empty() {
+            return false;
         }
-        frame.render_widget(paragraph, area);
+
+        let rows = usize::from(area.height);
+        let wrap = Wrap { trim: false };
+        let destination = Paragraph::new(path.display().to_string()).wrap(wrap);
+        if destination.line_count(area.width) <= rows {
+            frame.render_widget(destination, area);
+            return true;
+        }
+
+        // Scrolling the wrapped path can leave just the last character of the filename.
+        let name = value(&self.form.filename);
+        let shortened = Paragraph::new(format!("…/{name}")).wrap(wrap);
+        if shortened.line_count(area.width) <= rows {
+            frame.render_widget(shortened, area);
+            return true;
+        }
+
+        let filename = Paragraph::new(name).wrap(wrap);
+        let fits = filename.line_count(area.width) <= rows;
+        frame.render_widget(filename, area);
+        fits
     }
 
     pub(in crate::workspace) fn paste(&mut self, text: &str) -> bool {
@@ -567,7 +578,7 @@ impl ExportDialog {
         } else if matches!(self.step, Step::Replace(_)) {
             // Keep Replace away from Save so a double click cannot confirm an overwrite.
             let replace_width = theme::shortcuts(&[(key, action)]).width() as u16;
-            targets.path_hidden = content.is_empty() || footer.width < replace_width;
+            targets.path_hidden |= footer.width < replace_width;
             if !targets.path_hidden {
                 targets.submit = button(key, action);
             }
@@ -632,7 +643,7 @@ impl ExportDialog {
                     ("Enter", "Save")
                 }
                 Step::Replace(_) | Step::Saved => {
-                    self.draw_destination(frame, content);
+                    targets.path_hidden = !self.draw_destination(frame, content);
                     if matches!(self.step, Step::Saved) {
                         ("Enter", "Close")
                     } else {
@@ -717,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn dialog_export_needs_a_visible_save_action_after_resize() {
+    fn dialog_export_needs_visible_buttons_after_resize() {
         use ratatui::{Terminal, backend::TestBackend};
 
         let root = tempfile::tempdir().unwrap();
@@ -746,7 +757,19 @@ mod tests {
             let mut compact = Terminal::new(TestBackend::new(54, 16)).unwrap();
             compact.draw(|frame| dialog.draw(frame)).unwrap();
             assert!(compact.backend().to_string().contains("Save"));
-            dialog.key(KeyEvent::from(KeyCode::Enter));
+            press(&mut dialog, KeyCode::Tab);
+            assert_eq!(dialog.form.focus, Focus::Cancel);
+            tiny.draw(|frame| dialog.draw(frame)).unwrap();
+            assert!(dialog.targets.get().back.is_empty());
+            for key in [KeyCode::Enter, KeyCode::Char(' ')] {
+                assert!(!press(&mut dialog, key));
+                assert!(matches!(dialog.step, Step::Path));
+                assert_eq!(dialog.form.destination().unwrap(), path);
+            }
+
+            press(&mut dialog, KeyCode::BackTab);
+            compact.draw(|frame| dialog.draw(frame)).unwrap();
+            press(&mut dialog, KeyCode::Enter);
             assert!(matches!(dialog.step, Step::Saved));
             assert!(path.is_file());
         }
