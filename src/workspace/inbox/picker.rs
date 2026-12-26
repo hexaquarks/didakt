@@ -29,6 +29,8 @@ use crate::{
 
 use super::feed;
 
+// Leave room for a double-width character and an ellipsis.
+const MIN_SAVED_NAME_COLUMNS: u16 = 3;
 const COLUMN_GAP: usize = 2;
 const COMPACT_COLUMN_GAP: usize = 1;
 const DATE_WIDTH: u16 = 61;
@@ -128,6 +130,10 @@ impl Entry {
         let label = if let Some(width) = saved_width {
             let available = usize::from(width.saturating_sub(terminal_icons::CHECKBOX_WIDTH));
             let columns = available.saturating_sub(widest_code + gap);
+            if self.code.is_empty() && columns < usize::from(MIN_SAVED_NAME_COLUMNS) {
+                return Line::raw(crate::workspace::text::truncate(&self.label, available));
+            }
+
             Span::raw(crate::workspace::text::truncate(&self.label, columns))
         } else {
             Span::raw(&self.label)
@@ -678,13 +684,16 @@ impl Picker {
         let window = scroll.visible(&rows, Some(self.selected));
 
         // Borrow the right inset only when a visible subject would otherwise be cut off.
+        let saved = self.origin == DraftOrigin::Saved;
         let mut area = area;
         if self.is_checklist() && narrow {
             let longest = window
                 .clone()
                 .map(|index| {
                     let entry = &self.entries[self.matches[index]];
-                    entry.line(self.widest_code, narrow, None).width()
+                    entry
+                        .line(self.widest_code, narrow, saved.then_some(u16::MAX))
+                        .width()
                         + usize::from(terminal_icons::CHECKBOX_WIDTH)
                 })
                 .max()
@@ -698,12 +707,18 @@ impl Picker {
             height: window.len() as u16,
             ..body
         };
-        self.list_hidden.set(hit.width <= 2 || hit.is_empty());
+        let min_width = if saved {
+            terminal_icons::CHECKBOX_WIDTH + MIN_SAVED_NAME_COLUMNS
+        } else {
+            3
+        };
+        self.list_hidden
+            .set(hit.width < min_width || hit.is_empty());
         if !self.list_hidden.get() {
             self.hit_area.set((hit, window.start));
         }
 
-        let saved_width = (self.origin == DraftOrigin::Saved).then_some(body.width);
+        let saved_width = saved.then_some(body.width);
         for (row, index) in window.clone().enumerate() {
             let bounds = Rect::new(body.x, body.y + row as u16, body.width, 1);
             let entry = &self.entries[self.matches[index]];
@@ -764,6 +779,43 @@ fn saved_dialog_frame_and_keys() {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
+
+    #[test]
+    fn saved_names_without_codes_stay_visible_beside_coded_subjects() {
+        let subjects = ["Uncategorized".into(), "cs.AI".into()];
+        let mut picker = Picker::saved_subjects(&subjects, std::iter::empty());
+        press(&mut picker, KeyCode::Down);
+
+        draw(&picker, 6, 16);
+        press(&mut picker, KeyCode::Char(' '));
+        assert!(picker.draft.is_none());
+        assert!(picker.hit_area.get().0.is_empty());
+
+        for width in 7..=16 {
+            let view = draw(&picker, width, 16);
+            let (list, _) = picker.hit_area.get();
+            let row = |y| -> String {
+                (list.x..list.right())
+                    .map(|x| view[(x, y)].symbol())
+                    .collect()
+            };
+            assert!(row(list.y + 1).contains("Un"), "width {width}");
+            assert!(row(list.y + 2).contains("cs"), "width {width}");
+
+            press(&mut picker, KeyCode::Char(' '));
+            assert_eq!(picker.draft, Some(BTreeSet::from([subjects[0].clone()])));
+            let click = mouse(MouseEventKind::Down(MouseButton::Left), list.x, list.y + 1);
+            picker.handle(click);
+            assert!(picker.draft.is_none());
+        }
+
+        let view = draw(&picker, 54, 16);
+        let (list, _) = picker.hit_area.get();
+        let name: String = (list.x..list.right())
+            .map(|x| view[(x, list.y + 1)].symbol())
+            .collect();
+        assert!(name.contains("Uncategorized"));
+    }
 
     #[test]
     fn long_saved_names_show_truncation_before_the_scrollbar() {
