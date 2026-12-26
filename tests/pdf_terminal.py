@@ -1127,7 +1127,7 @@ def test_herdr_resize_replays_placement_after_clear(binary, profile):
 
 
 def test_text_extraction_failure_keeps_the_raster_reader(binary, profile):
-    record = create_profile(profile)
+    record = create_profile(profile, source="physical-pages.pdf")
     shim = profile / "shim"
     shim.mkdir()
     attempted = shim / "text-attempted"
@@ -1146,13 +1146,24 @@ def test_text_extraction_failure_keeps_the_raster_reader(binary, profile):
         first_page = terminal.image()
 
         terminal.send(b"\t\x18e")  # Focus chat and explain the current page.
-        terminal.wait(b"Evidence limit")
+        terminal.wait(b"failed")
         assert attempted.exists()
-        assert not (profile / "pdf" / f"{PAPER_ID}.text.json").exists()
+        sidecar = profile / "pdf" / f"{PAPER_ID}.text.json"
+        assert not sidecar.exists()
+
+        wrapper.unlink()
+        terminal.send(b"Why?\r")
+        terminal.wait(b"ready.")
+        pages = json.loads(sidecar.read_text())["pages"]
+        assert len(pages) == 3 and pages[0] and not pages[1] and pages[2]
 
         terminal.send(FOCUS_PDF + RIGHT)
         assert terminal.image() != first_page
-        terminal.quit()
+
+        terminal.send(b"q")
+        terminal.wait(b"Quit Didakt?")
+        terminal.send(RIGHT + b"\r")
+        terminal.wait(LEAVE_SCREEN)
 
     assert json.loads(record.read_text())["position"]["page"] == 2
 

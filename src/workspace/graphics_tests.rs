@@ -2901,4 +2901,146 @@ fn chat_stays_editable_while_each_tab_loads_pdf_text() {
     assert!(!workspace.assistant_reply_pending());
 }
 
+#[test]
+fn failed_pdf_text_retries_only_on_request_and_preserves_the_draft() {
+    use crate::pdf::{PdfCache, TextState};
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("cache");
+    let offline = profile.path().join("offline");
+    fs::create_dir(&root).unwrap();
+    let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    let path = root.join(format!("{id}.pdf"));
+    fs::copy("tests/fixtures/physical-pages.pdf", &path).unwrap();
+    let cache = PdfCache::new(root.clone());
+    let document = cache.open_cached(&id, false).unwrap().unwrap();
+
+    let mut workspace = Workspace::default();
+    workspace.open(test_paper(id.clone()));
+    let reader = workspace.reader.as_mut().unwrap();
+    reader.finish_open(Ok(document.clone()), ReadingPosition::default());
+    workspace.poll_assistant();
+    press(&mut workspace, KeyCode::Tab);
+    fs::rename(&root, &offline).unwrap();
+    assert!(document.pages().is_empty());
+
+    press(&mut workspace, KeyCode::Enter);
+    for character in "Why".chars() {
+        press(&mut workspace, KeyCode::Char(character));
+    }
+    assert!(matches!(document.text_state(), TextState::Failed));
+
+    let check_chat = |workspace: &Workspace, notice: &str| {
+        for width in [60, WIDTH] {
+            let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
+            let screen = terminal.backend().to_string();
+            println!("{screen}");
+            assert!(screen.contains(notice), "{screen}");
+            assert!(screen.contains("Why"), "{screen}");
+            assert!(!workspace.assistant_reply_pending());
+        }
+    };
+    let wait_for_notice = |workspace: &mut Workspace| {
+        let deadline = Instant::now() + WAIT_FOR_WORKER;
+        while !workspace.poll_assistant() {
+            assert!(Instant::now() < deadline, "{}", render(workspace));
+            thread::sleep(WORKER_POLL_INTERVAL);
+        }
+    };
+
+    press(&mut workspace, KeyCode::Enter);
+    check_chat(&workspace, "Retrying PDF text");
+    wait_for_notice(&mut workspace);
+    check_chat(&workspace, "PDF text extraction failed");
+
+    fs::rename(&offline, &root).unwrap();
+    press(&mut workspace, KeyCode::Char('?'));
+    workspace.poll_assistant();
+    assert!(matches!(document.text_state(), TextState::Failed));
+
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('e'));
+    press(&mut workspace, KeyCode::Char('!'));
+    check_chat(&workspace, "Retrying PDF text");
+    wait_for_notice(&mut workspace);
+    check_chat(&workspace, "PDF text ready");
+    assert!(render(&workspace).contains("Why?!"));
+    let pages = document.ready_pages().unwrap();
+    assert_eq!(pages.len(), 3);
+    assert!(pages[1].is_empty());
+
+    fs::remove_file(&path).unwrap();
+    fs::copy("tests/fixtures/continuous-pages.pdf", &path).unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    check_chat(&workspace, "PDF changed. Reopen");
+    assert_eq!(document.ready_pages(), Some([].as_slice()));
+}
+
+#[test]
+fn replaced_pdf_text_is_refreshed_by_reopening_from_saved() {
+    use crate::pdf::PdfCache;
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let cache = PdfCache::new(root.to_owned());
+    let mut workspace = Workspace {
+        pdf_loads: Some(super::PdfLoads::new(cache)),
+        ..Workspace::default()
+    };
+    let first = test_paper(PaperId::new("2501.01234", NonZeroU32::MIN));
+    let neighbor = test_paper(PaperId::new("2501.05678", NonZeroU32::MIN));
+    let path = root.join(format!("{}.pdf", first.id));
+    fs::write(&path, PDF).unwrap();
+    fs::write(root.join(format!("{}.pdf", neighbor.id)), PDF).unwrap();
+
+    let wait_for_text = |workspace: &mut Workspace| {
+        let deadline = Instant::now() + WAIT_FOR_WORKER;
+        loop {
+            workspace.poll();
+            if let Some((_, document, _)) = workspace.active_document()
+                && document.ready_pages().is_some()
+            {
+                return document.clone();
+            }
+
+            assert!(Instant::now() < deadline, "{}", render(workspace));
+            thread::sleep(WORKER_POLL_INTERVAL);
+        }
+    };
+
+    workspace.open(neighbor.clone());
+    wait_for_text(&mut workspace);
+    workspace.open(first.clone());
+    wait_for_text(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+    for character in "Draft?".chars() {
+        press(&mut workspace, KeyCode::Char(character));
+    }
+
+    fs::remove_file(&path).unwrap();
+    fs::copy("tests/fixtures/physical-pages.pdf", &path).unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace).contains("PDF changed"));
+
+    workspace.return_from_paper();
+    workspace.open(first);
+    assert!(workspace.active_document().is_none(), "stale reader reused");
+    let refreshed = wait_for_text(&mut workspace);
+    assert!(refreshed.pages()[2].starts_with("The third physical page"));
+    press(&mut workspace, KeyCode::Tab);
+    for width in [60, WIDTH] {
+        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let screen = terminal.backend().to_string();
+        println!("{screen}");
+        assert!(!screen.contains("PDF changed"), "{screen}");
+        assert!(screen.contains("Draft?"), "{screen}");
+    }
+
+    workspace.open(neighbor);
+    assert!(workspace.active_document().is_some());
+}
+
 mod history;

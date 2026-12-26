@@ -14,6 +14,28 @@ const FIXTURE_PDF_PATH: &str = "/pdf/2501.01234v1";
 const PDF: &[u8] = include_bytes!("../fixtures/physical-pages.pdf");
 
 #[test]
+fn retries_text_after_temporary_cache_outage_without_reopening() {
+    let profile = tempdir().unwrap();
+    let root = profile.path().join("cache");
+    let offline = profile.path().join("offline");
+    let cache = PdfCache::new(root.clone());
+    let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    let (url, server) = serve_pdf(FIXTURE_PDF_PATH, "200 OK", PDF);
+    let document = cache.open(&id, &url).unwrap();
+    server.join().unwrap();
+
+    // Move the directory so the original file and its metadata stay intact.
+    fs::rename(&root, &offline).unwrap();
+    assert!(document.pages().is_empty());
+    fs::rename(&offline, &root).unwrap();
+
+    let pages = document.pages();
+    assert_eq!(pages.len(), 3);
+    assert!(pages[1].is_empty());
+    assert!(pages[2].starts_with("The third physical page"));
+}
+
+#[test]
 fn preserves_empty_physical_pages_in_default_reading_order() {
     let profile = tempdir().unwrap();
     let cache = PdfCache::new(profile.path().to_path_buf());

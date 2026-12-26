@@ -359,12 +359,21 @@ impl Workspace {
                     (None, None)
                 }
             };
-            self.reader_origin = Some(ReaderOrigin::Browse(Box::new(BrowseOrigin {
+            let origin = ReaderOrigin::Browse(Box::new(BrowseOrigin {
                 visit,
                 results,
                 behind,
                 reopened_reader,
-            })));
+            }));
+            if self
+                .active_document()
+                .is_some_and(|(_, document, _)| document.was_replaced())
+            {
+                self.start_reader(paper, origin);
+                return;
+            }
+
+            self.reader_origin = Some(origin);
             self.focus_pane(Focus::Content);
             return;
         }
