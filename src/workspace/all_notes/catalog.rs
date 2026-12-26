@@ -273,16 +273,26 @@ impl Catalog {
 mod tests {
     use super::*;
 
-    #[test]
-    fn all_notes_searches_hidden_destinations_but_only_highlights_visible_matches() {
-        use crate::{projects::ProjectCommand, theme};
+    use crate::{projects::ProjectCommand, theme};
 
+    fn notebook(text: String) -> Entry {
         let project = Projects::default()
             .apply(ProjectCommand::Create {
                 name: "Survey".into(),
                 papers: vec![],
             })
             .unwrap();
+
+        Entry::new(
+            "Survey".into(),
+            Source::Notebook(project),
+            OffsetDateTime::UNIX_EPOCH,
+            text,
+        )
+    }
+
+    #[test]
+    fn all_notes_searches_hidden_destinations_but_only_highlights_visible_matches() {
         let destination = "didakt://arxiv/2610.90001/v1?p=7";
         let query = "?p=7";
 
@@ -295,12 +305,7 @@ mod tests {
                 "Overview",
             ),
         ] {
-            let entry = Entry::new(
-                "Survey".into(),
-                Source::Notebook(project),
-                OffsetDateTime::UNIX_EPOCH,
-                format!("Overview\n\n{body}"),
-            );
+            let entry = notebook(format!("Overview\n\n{body}"));
 
             assert!(entry.matches(query, Kind::All, None, None));
             let excerpt = entry.excerpt(query, 40);
@@ -318,6 +323,21 @@ mod tests {
             assert!(label.spans.iter().any(|span| {
                 span.content == "Orbit" && span.style.fg == Some(theme::ATTENTION)
             }));
+        }
+    }
+
+    #[test]
+    fn all_notes_keeps_literal_link_hits_with_and_without_reference_definitions() {
+        let link = "[Orbit](didakt://arxiv/2610.90001/v1?p=7)";
+        for literal in [format!("`{link}`"), format!(r"\{link}")] {
+            for definition in ["", "\n\n[ref]: https://example.org"] {
+                let entry = notebook(format!("Overview\n\n{literal}{definition}"));
+                let excerpt = entry.excerpt("?p=7", 60);
+                assert_eq!(excerpt.to_string(), literal);
+                assert!(excerpt.spans.iter().any(|span| {
+                    span.content == "?p=7" && span.style.fg == Some(theme::ATTENTION)
+                }));
+            }
         }
     }
 

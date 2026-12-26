@@ -30,6 +30,7 @@ pub(super) fn reference_excerpt(text: &str) -> Option<String> {
     parser.reference_definitions().iter().next()?;
 
     let mut visible = String::new();
+    let mut in_reference = false;
     let mut events = parser.into_offset_iter();
     while let Some((event, range)) = events.next() {
         match event {
@@ -41,14 +42,20 @@ pub(super) fn reference_excerpt(text: &str) -> Option<String> {
                 visible.push_str(&text[range]);
                 events.find(|(event, _)| matches!(event, Event::End(TagEnd::Link)));
             }
-            Event::Text(value)
-            | Event::Code(value)
-            | Event::InlineMath(value)
-            | Event::DisplayMath(value)
-            | Event::Html(value)
-            | Event::InlineHtml(value) => {
-                visible.push_str(&value);
+            Event::Start(Tag::Link { .. }) => in_reference = true,
+            Event::End(TagEnd::Link) => in_reference = false,
+            Event::Text(value) | Event::Code(value) if in_reference => visible.push_str(&value),
+            // The excerpt shortener parses inline Markdown again. Preserve
+            // literal escapes and code delimiters outside reference labels.
+            Event::Text(_) if text[..range.start].ends_with('\\') => {
+                visible.push_str(&text[range.start - 1..range.end]);
             }
+            Event::Text(_)
+            | Event::Code(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_) => visible.push_str(&text[range]),
             Event::SoftBreak
             | Event::HardBreak
             | Event::End(
@@ -203,12 +210,12 @@ mod tests {
     fn all_notes_resolves_reference_labels_before_clipping() {
         let source = concat!(
             "[ref]: didakt://arxiv/2610.90001/v1?p=7\n\n",
-            "See [**銀河e\u{301}**][ref] and [Orbit](didakt://arxiv/2610.90001/v1)."
+            "See [**銀河e\u{301}** \\[x\\]][ref] and [Orbit](didakt://arxiv/2610.90001/v1)."
         );
         let visible = reference_excerpt(source).unwrap();
         assert_eq!(
             visible.trim(),
-            "See 銀河e\u{301} and [Orbit](didakt://arxiv/2610.90001/v1)."
+            "See 銀河e\u{301} [x] and [Orbit](didakt://arxiv/2610.90001/v1)."
         );
         let range = match_range(&visible, "銀河e").unwrap();
         let excerpt = passage(&visible, range, 5);
