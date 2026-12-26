@@ -74,24 +74,44 @@ pub(super) fn local(at: OffsetDateTime) -> OffsetDateTime {
     at.checked_to_offset(offset).unwrap_or(at)
 }
 
+fn before_url(token: &str) -> &str {
+    // Bare URLs can share a whitespace-delimited token with prose, as in See(https://…).
+    if let Some((prefix, _)) = token.split_once("://") {
+        return prefix
+            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    }
+
+    if let Some((prefix, _)) = token.split_once("www.")
+        && !prefix.ends_with(char::is_alphanumeric)
+    {
+        return prefix;
+    }
+
+    token
+}
+
 fn word_count(markdown: &str) -> usize {
     // Join inline formatting fragments before splitting words (e.g. astro**physics**).
     let mut visible = String::new();
+    let mut autolink = false;
     for event in Parser::new_ext(markdown, crate::markdown::parser_options()) {
         match event {
+            Event::Start(Tag::Link {
+                link_type: LinkType::Autolink,
+                ..
+            }) => {
+                autolink = true;
+                visible.push(' ');
+            }
+            Event::End(TagEnd::Link) => autolink = false,
+            Event::Text(_) if autolink => {}
             Event::Text(text)
             | Event::Code(text)
             | Event::InlineMath(text)
             | Event::DisplayMath(text) => {
                 visible.push_str(&text);
             }
-            // Separate autolink text from adjacent prose before removing URL tokens.
-            Event::Start(Tag::Link {
-                link_type: LinkType::Autolink,
-                ..
-            })
-            | Event::End(TagEnd::Link)
-            | Event::SoftBreak
+            Event::SoftBreak
             | Event::HardBreak
             | Event::Rule
             | Event::End(
@@ -109,11 +129,7 @@ fn word_count(markdown: &str) -> usize {
 
     visible
         .split_whitespace()
-        .filter(|part| {
-            let token = part.trim_start_matches(|c: char| !c.is_alphanumeric());
-            !token.contains("://") && !token.starts_with("www.")
-        })
-        .map(|part| part.unicode_words().count())
+        .map(|part| before_url(part).unicode_words().count())
         .sum()
 }
 
@@ -355,6 +371,12 @@ mod tests {
 
     #[test]
     fn all_notes_excludes_urls_beside_punctuation_without_losing_prose() {
+        let linked = "[Kepler](didakt://arxiv/2501.01234/v1)’s orbit";
+        assert_eq!(word_count(linked), 2);
+        assert_eq!(word_count("Kepler’s orbit"), 2);
+
+        assert_eq!(word_count("See(https://example.org) today"), 2);
+        assert_eq!(word_count("See(www.example.org) today"), 2);
         assert_eq!(word_count("Read (www.example.com) now"), 2);
         assert_eq!(word_count("See:<https://example.org> today"), 2);
         assert_eq!(word_count("Review [this](https://example.org) now"), 3);
