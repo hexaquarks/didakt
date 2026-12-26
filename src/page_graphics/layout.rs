@@ -68,6 +68,7 @@ pub(super) struct ColumnCrop {
 
 #[derive(Clone, Debug)]
 pub(super) struct Viewport {
+    pub(super) focused_mark: Option<std::sync::Arc<super::annotations::Passage>>,
     pub(super) zoom: Zoom,
     pub(super) left_fraction: f64,
     pub(super) size: Size,
@@ -266,6 +267,7 @@ impl DocumentLayout {
         }
 
         Viewport {
+            focused_mark: None,
             zoom: self.zoom,
             left_fraction: self.left_fraction,
             size: self.area,

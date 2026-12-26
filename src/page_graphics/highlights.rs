@@ -11,6 +11,7 @@ const OUTLINE: Rgb<u8> = Rgb([0, 117, 151]);
 
 pub(super) struct Marks {
     pub link: Option<Region>,
+    pub outline: Vec<Region>,
     pub saved: Vec<(Region, super::Ink)>,
     pub matches: Option<Arc<PageMatches>>,
     pub selection: Vec<Region>,
@@ -50,6 +51,18 @@ impl Marks {
             mark(&mut image, source, *line, SELECTION, false);
         }
 
+        for line in &self.outline {
+            let (left, top, right, bottom) = bounds(&image, *line);
+            for x in left..right {
+                image[(x, top)] = OUTLINE;
+                image[(x, bottom - 1)] = OUTLINE;
+            }
+            for y in top..bottom {
+                image[(left, y)] = OUTLINE;
+                image[(right - 1, y)] = OUTLINE;
+            }
+        }
+
         Arc::new(DynamicImage::ImageRgb8(image))
     }
 }
@@ -76,13 +89,7 @@ fn mark_matches(
 }
 
 fn mark(image: &mut RgbImage, source: &DynamicImage, region: Region, tint: Rgb<u8>, current: bool) {
-    let width = image.width();
-    let height = image.height();
-    let padding = (width / PIXELS_PER_PADDING_PIXEL).max(1);
-    let left = ((region.left * width as f32) as u32).saturating_sub(padding);
-    let top = ((region.top * height as f32) as u32).saturating_sub(padding);
-    let right = ((region.right * width as f32).ceil() as u32 + padding).min(width);
-    let bottom = ((region.bottom * height as f32).ceil() as u32 + padding).min(height);
+    let (left, top, right, bottom) = bounds(image, region);
 
     for y in top..bottom {
         for x in left..right {
@@ -99,6 +106,18 @@ fn mark(image: &mut RgbImage, source: &DynamicImage, region: Region, tint: Rgb<u
             }
         }
     }
+}
+
+fn bounds(image: &RgbImage, region: Region) -> (u32, u32, u32, u32) {
+    let width = image.width();
+    let height = image.height();
+    let padding = (width / PIXELS_PER_PADDING_PIXEL).max(1);
+    let left = ((region.left * width as f32) as u32).saturating_sub(padding);
+    let top = ((region.top * height as f32) as u32).saturating_sub(padding);
+    let right = ((region.right * width as f32).ceil() as u32 + padding).min(width);
+    let bottom = ((region.bottom * height as f32).ceil() as u32 + padding).min(height);
+
+    (left, top, right, bottom)
 }
 
 #[cfg(test)]
@@ -125,6 +144,7 @@ mod tests {
         };
         let mut marks = Marks {
             link: None,
+            outline: Vec::new(),
             saved: vec![(first, Ink::Pink), (second, Ink::Green)],
             matches: None,
             selection: vec![second],

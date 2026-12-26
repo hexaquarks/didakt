@@ -1,6 +1,6 @@
 use std::{num::NonZeroUsize, ops::Range};
 
-use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Margin, Position, Rect},
@@ -8,6 +8,7 @@ use ratatui::{
     text::Line,
 };
 
+mod annotations;
 mod drawer;
 mod sections;
 use drawer::Drawer;
@@ -52,6 +53,7 @@ impl Pages {
 
     pub(in crate::workspace) fn cancel_drag(&mut self) {
         self.scroll.cancel_drag();
+        self.drawer.annotations.cancel_drag();
         if let Sections::Ready(tree) = &mut self.drawer.sections {
             tree.scroll.cancel_drag();
         }
@@ -325,7 +327,7 @@ impl Workspace {
             .as_ref()
             .is_some_and(|reader| reader.pages.borrow().drawer.open)
         {
-            self.toggle_sections();
+            self.close_drawer();
         }
 
         let reader = self.reader.as_mut().expect("reader control");
@@ -348,6 +350,20 @@ impl Workspace {
         self.pane_sizes.pages_visible = !self.pane_sizes.pages_visible;
         self.dashboard.remember_pane_sizes(self.pane_sizes);
         reader.pages.get_mut().focused = self.pane_sizes.pages_visible;
+    }
+
+    fn jump_annotation(&mut self, id: &crate::page_graphics::HighlightId) {
+        let reader = self.reader.as_mut().expect("open reader");
+        let graphics = self.graphics.get_mut();
+        let Some(position) = graphics.reveal_highlight(id) else {
+            return;
+        };
+
+        reader.history.begin(Jump::Link, graphics);
+        reader.release_search();
+        reader.position = position;
+        reader.toolbar_focus.set(None);
+        reader.uncover_highlight();
     }
 
     fn jump_section(&mut self, target: Destination) {
@@ -376,11 +392,24 @@ impl Workspace {
             return true;
         }
 
+        if matches!(
+            (key.code, key.modifiers),
+            (KeyCode::Char('A'), KeyModifiers::NONE)
+                | (KeyCode::Char('A' | 'a'), KeyModifiers::SHIFT)
+        ) {
+            self.graphics.get_mut().palette = None;
+            self.toggle_drawer(true);
+            return true;
+        }
         if !key.modifiers.is_empty() {
             return false;
         }
-        if key.code == KeyCode::Char('t') || (pages.drawer.open && key.code == KeyCode::Esc) {
+        if key.code == KeyCode::Char('t') {
             self.toggle_sections();
+            return true;
+        }
+        if pages.drawer.open && key.code == KeyCode::Esc {
+            self.close_drawer();
             return true;
         }
         if key.code == KeyCode::Char('p') {
@@ -400,7 +429,23 @@ impl Workspace {
         }
 
         if pages.drawer.open {
-            if !Sections::handles(key.code) {
+            if pages.drawer.showing_annotations
+                && matches!(
+                    key.code,
+                    KeyCode::Up
+                        | KeyCode::Down
+                        | KeyCode::Char('j' | 'k')
+                        | KeyCode::Home
+                        | KeyCode::End
+                        | KeyCode::Enter
+                )
+            {
+                if let Some(id) = pages.drawer.annotations.key(key.code) {
+                    self.jump_annotation(&id);
+                }
+                return true;
+            }
+            if pages.drawer.showing_annotations || !Sections::handles(key.code) {
                 reader.leave_pages();
                 return key.code == KeyCode::Esc;
             }
