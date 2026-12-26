@@ -4485,7 +4485,19 @@ fn export_rejects_the_source_notebook_from_both_views_and_keeps_it_editable() {
     enter_export_path(&mut workspace, &path);
     assert!(screen(&workspace).contains("Choose a different file"));
 
-    let copy = path.with_file_name("copy.md");
+    let sibling = path.with_file_name("copy.md");
+    enter_export_path(&mut workspace, &sibling);
+    assert!(screen(&workspace).contains("outside Didakt storage"));
+    assert!(!sibling.exists());
+
+    let other = profile.notes_path(2);
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "Other paper").unwrap();
+    enter_export_path(&mut workspace, &other);
+    assert!(screen(&workspace).contains("outside Didakt storage"));
+    assert_eq!(fs::read_to_string(other).unwrap(), "Other paper");
+
+    let copy = profile.0.path().join("copy.md");
     enter_export_path(&mut workspace, &copy);
     assert_eq!(fs::read_to_string(copy).unwrap(), "New Evidence\n\n");
     press(&mut workspace, KeyCode::Esc);
