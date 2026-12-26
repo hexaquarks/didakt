@@ -1335,7 +1335,8 @@ def test_ghostty_tmux_stages_the_next_page_before_the_first_scroll(binary, profi
 
 
 def test_ghostty_tmux_stages_a_page_beyond_half_a_viewport(binary, profile):
-    check_staged_seam(binary, profile, steps=15)
+    # The 20-row tmux pane shows nine PDF rows. Start nine rows from the seam.
+    check_staged_seam(binary, profile, steps=13)
 
 
 def check_staged_seam(binary, profile, steps):
