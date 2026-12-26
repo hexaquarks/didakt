@@ -249,7 +249,10 @@ fn home_opens_in_folder_and_paths_can_be_edited_without_traversing_the_menu() {
     dialog.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
     assert_eq!(value(&dialog.form.folder), "");
 
-    assert!(dialog.paste("~/notes"));
+    assert!(dialog.paste("~/"));
+    for ch in "notes".chars() {
+        press(&mut dialog, KeyCode::Char(ch));
+    }
     press(&mut dialog, KeyCode::Left);
     press(&mut dialog, KeyCode::Char('x'));
     assert_eq!(value(&dialog.form.folder), "~/notexs");
@@ -433,4 +436,25 @@ fn pasted_file_takes_priority_over_a_matching_folder_prefix() {
     press(&mut dialog, KeyCode::Enter);
     assert!(matches!(dialog.step, Step::Replace(_)));
     assert_eq!(fs::read_to_string(file).unwrap(), "original");
+}
+
+#[test]
+fn pasted_markdown_path_wins_over_a_partial_directory_match_even_after_clear() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("report.md-backup")).unwrap();
+    let path = root.path().join("report.md");
+
+    let mut dialog = form();
+    assert!(dialog.paste(path.to_str().unwrap()));
+    assert_eq!(dialog.form.focus, Focus::Filename);
+    assert_eq!(dialog.form.destination().unwrap(), path);
+    press(&mut dialog, KeyCode::Enter);
+    assert!(matches!(dialog.step, Step::Saved));
+
+    let mut retry = form();
+    retry.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert!(retry.paste(path.to_str().unwrap()));
+    assert_eq!(retry.form.destination().unwrap(), path);
+    press(&mut retry, KeyCode::Enter);
+    assert!(matches!(retry.step, Step::Replace(_)));
 }

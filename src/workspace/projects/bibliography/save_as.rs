@@ -72,6 +72,19 @@ impl SaveAs {
         Ok(directory.join(name))
     }
 
+    fn pasted_folder(&self, text: &str) -> bool {
+        let Some(path) = completion::resolve(text) else {
+            return true;
+        };
+        if text.ends_with('/') || path.is_dir() {
+            return true;
+        }
+
+        // A file or explicit suffix wins over a similarly named folder.
+        // Keep ambiguous prefixes such as "Rep" available for Tab.
+        !path.is_file() && path.extension().is_none() && self.menu_rows() > 0
+    }
+
     fn focus(&mut self, focus: Focus) {
         if focus == self.focus {
             return;
@@ -124,18 +137,9 @@ impl ExportDialog {
         {
             self.targets.get_mut().menu = Rect::default();
             if form.focus == Focus::Folder {
-                let cleared = value(&form.folder).is_empty();
                 form.folder = field(text);
                 form.completion.refresh(text);
-
-                // Keep folder prefixes available for Tab. A complete destination
-                // can have any filename, including one without an extension.
-                let folder = match completion::resolve(text) {
-                    Some(path) if path.is_file() => false,
-                    Some(path) => path.is_dir() || form.menu_rows() > 0,
-                    None => true,
-                };
-                if cleared || text.ends_with('/') || folder {
+                if form.pasted_folder(text) {
                     return true;
                 }
             }
