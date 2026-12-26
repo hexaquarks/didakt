@@ -98,6 +98,23 @@ mod tests {
     }
 
     #[test]
+    fn staged_open_reports_a_broken_directory_instead_of_a_cache_miss() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let id = PaperId::openalex("W1", &blake3::hash(b"preview").to_string()).unwrap();
+        let directory = root.path().join("staging");
+        fs::create_dir(&directory).unwrap();
+        let staged = NamedTempFile::new_in(&directory).unwrap().into_temp_path();
+        cache.keep_preview(id.clone(), PreviewPdf::Staged(Arc::new(staged)));
+
+        fs::remove_dir_all(&directory).unwrap();
+        fs::write(&directory, b"not a directory").unwrap();
+
+        let error = cache.open_cached(&id, false).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotADirectory);
+    }
+
+    #[test]
     fn removed_staging_file_does_not_shadow_the_inbox_on_first_open() {
         let root = tempfile::tempdir().unwrap();
         let cache = PdfCache::new(root.path().to_owned());
