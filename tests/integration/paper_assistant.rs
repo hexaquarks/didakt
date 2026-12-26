@@ -292,8 +292,10 @@ fn chat_uses_the_library_level_until_the_reader_overrides_it() {
             press(workspace, KeyCode::Down);
         }
         press(workspace, KeyCode::Right);
-        press(workspace, KeyCode::Tab);
-        press(workspace, KeyCode::Tab);
+        // Move through Theme and Cancel to Apply.
+        for _ in 0..3 {
+            press(workspace, KeyCode::Tab);
+        }
         press(workspace, KeyCode::Enter);
     };
 
