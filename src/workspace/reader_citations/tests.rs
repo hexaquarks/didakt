@@ -222,6 +222,8 @@ fn reader_actions_target_the_external_record_and_note_escape_restores_the_reader
     render(&workspace, 120, 28);
     press(&mut workspace, KeyCode::Enter);
     assert!(workspace.paper_information.is_some());
+    let information = render(&workspace, 120, 28);
+    assert!(information.contains("y  Cite"), "{information}");
     press(&mut workspace, KeyCode::Char(cite::KEY));
     let cited = render(&workspace, 120, 28);
     assert!(cited.contains("OpenAlex W22"), "{cited}");

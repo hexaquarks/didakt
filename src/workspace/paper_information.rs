@@ -469,7 +469,12 @@ mod tests {
             terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
             assert!(dialog.copy.get().is_empty());
-            assert!(!crate::workspace::cite::requested(&cite, dialog.cite.get()));
+            let shows_cite = terminal.backend().to_string().contains("y  Cite");
+            assert_eq!(shows_cite, width == 26);
+            assert_eq!(
+                crate::workspace::cite::requested(&cite, dialog.cite.get()),
+                shows_cite
+            );
             assert!(!dialog.handle(key.clone(), &mut graphics));
             assert!(!dialog.copy_requested);
             assert!(!graphics.is_pending());
