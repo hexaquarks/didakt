@@ -65,7 +65,7 @@ def exercise_workspace(screen, save):
     screen.press("f")
     screen.expect("Filter saved papers", "☑ All subjects")
     screen.press("j", "Space")
-    screen.expect("☑ Astrophysics of Galaxies")
+    screen.expect("☑ astro.GA", "Astrophysics of Galaxies")
     screen.press("Enter")
     screen.expect("f  Astrophysics of Galaxies", "PDF terminal fixture")
     screen.press("Enter")

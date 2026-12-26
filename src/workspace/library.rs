@@ -1,5 +1,4 @@
 pub(super) mod browser;
-mod filter;
 pub(super) mod row;
 pub(super) mod search;
 pub(super) mod thumbnails;
@@ -7,7 +6,7 @@ mod view;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -29,6 +28,7 @@ use search::Search;
 use thumbnails::Thumbnails;
 pub(super) use view::{paper_list_body, paper_list_heading};
 
+use super::inbox::picker::Picker;
 use super::keybindings::CLEAR_SAVED_FILTERS_KEY;
 use super::library_worker::{LibraryWorker, ProjectReply, Reply, Request};
 use super::projects::ProjectWrite;
@@ -86,7 +86,8 @@ pub(super) struct Dashboard {
     project_replies: Vec<ProjectReply>,
     browser: Browser,
     restore_bookmark: Option<Bookmark>,
-    field: Option<Field>,
+    search: Option<Box<Search<SearchOrigin>>>,
+    pub(super) subject_picker: Option<Box<Picker>>,
     controls: RefCell<Vec<(Rect, KeyEvent)>>,
     pub(super) thumbnails: RefCell<Thumbnails>,
     loading: bool,
@@ -120,11 +121,6 @@ struct SearchOrigin {
     cancel: Origin,
     // Keep the last explicit choice through partial prefixes and empty previews.
     selection: browser::Cursor,
-}
-
-enum Field {
-    Search(Box<Search<SearchOrigin>>),
-    Subject(filter::Picker),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -218,31 +214,23 @@ impl Dashboard {
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Action> {
-        match &mut self.field {
-            Some(Field::Search(_)) => self.handle_search_key(key),
-            Some(Field::Subject(picker)) => match key.code {
-                KeyCode::Esc => self.field = None,
-                KeyCode::Enter => {
-                    self.apply_subjects();
-                }
-                KeyCode::Char(' ') => picker.toggle(self.browser.subjects()),
-                key => picker.handle_key(key, self.browser.subjects()),
-            },
-            None => return self.handle_list_key(key.code),
+        if self.searching() {
+            self.handle_search_key(key);
+            return None;
         }
 
-        None
+        self.handle_list_key(key.code)
     }
 
     fn handle_search_key(&mut self, key: KeyEvent) {
-        let Some(Field::Search(search)) = &mut self.field else {
+        let Some(search) = &mut self.search else {
             return;
         };
 
         match key.code {
-            KeyCode::Enter => self.field = None,
+            KeyCode::Enter => self.search = None,
             KeyCode::Esc => {
-                let Some(Field::Search(search)) = self.field.take() else {
+                let Some(search) = self.search.take() else {
                     return;
                 };
                 self.browser.restore(search.previous.cancel, &self.saved);
@@ -270,7 +258,7 @@ impl Dashboard {
     }
 
     fn remember_search_selection(&mut self) {
-        if let Some(Field::Search(search)) = &mut self.field
+        if let Some(search) = &mut self.search
             && self.browser.selected(&self.saved).is_some()
         {
             search.previous.selection = self.browser.cursor();
@@ -278,7 +266,7 @@ impl Dashboard {
     }
 
     fn preview_search(&mut self) {
-        let Some(Field::Search(search)) = &self.field else {
+        let Some(search) = &self.search else {
             return;
         };
 
@@ -287,7 +275,7 @@ impl Dashboard {
     }
 
     pub(super) fn paste(&mut self, text: &str) -> bool {
-        if let Some(Field::Search(search)) = &mut self.field {
+        if let Some(search) = &mut self.search {
             search.paste(text);
             self.preview_search();
             return true;
@@ -304,13 +292,14 @@ impl Dashboard {
                     cancel: self.origin(),
                     selection: self.browser.cursor(),
                 };
-                self.field = Some(Field::Search(Box::new(Search::new(query, origin))));
+                self.search = Some(Box::new(Search::new(query, origin)));
             }
             KeyCode::Char('f') if self.can_filter() => {
-                self.field = Some(Field::Subject(filter::Picker::new(
-                    self.browser.filters().subjects().map(str::to_owned),
+                let picker = Picker::saved_subjects(
                     self.browser.subjects(),
-                )));
+                    self.browser.filters().subjects(),
+                );
+                self.subject_picker = Some(Box::new(picker));
             }
             KeyCode::Char(CLEAR_SAVED_FILTERS_KEY) => {
                 self.browser.filter(Filters::default(), &self.saved)
@@ -324,13 +313,9 @@ impl Dashboard {
         None
     }
 
-    fn apply_subjects(&mut self) {
-        let Some(Field::Subject(picker)) = self.field.take() else {
-            return;
-        };
-
+    pub(super) fn apply_subjects(&mut self, subjects: BTreeSet<String>) {
         let mut filters = self.browser.filters().clone();
-        filters.set_subjects(picker.into_checked());
+        filters.set_subjects(subjects);
         self.browser.filter(filters, &self.saved);
     }
 
@@ -339,7 +324,8 @@ impl Dashboard {
     }
 
     pub(super) fn restore(&mut self, origin: Origin) {
-        self.field = None;
+        self.subject_picker = None;
+        self.search = None;
         if !self.empty() {
             self.browser.restore(origin, &self.saved);
         }
@@ -374,45 +360,27 @@ impl Dashboard {
             return self.handle_key(key);
         }
 
-        match &mut self.field {
-            Some(Field::Subject(picker)) => {
-                if picker.select_at(point) {
-                    picker.toggle(self.browser.subjects());
-                }
-            }
-            Some(Field::Search(_)) | None => {
-                let hit = self.browser.select_hit(point)?;
-                if hit.notes.is_some_and(|area| area.contains(point)) {
-                    self.field = None;
-                    return Some(Action::OpenNotes);
-                }
-
-                self.remember_search_selection();
-            }
+        let hit = self.browser.select_hit(point)?;
+        if hit.notes.is_some_and(|area| area.contains(point)) {
+            self.search = None;
+            return Some(Action::OpenNotes);
         }
 
+        self.remember_search_selection();
         None
     }
 
     pub(super) fn cancel_scroll_drag(&mut self) {
         self.browser.cancel_scroll_drag();
-        if let Some(Field::Subject(picker)) = &mut self.field {
-            picker.cancel_drag();
-        }
     }
 
     pub(super) fn scroll_mouse(&mut self, mouse: MouseEvent) -> bool {
-        match &mut self.field {
-            Some(Field::Subject(picker)) => picker.scroll_mouse(mouse),
-            Some(Field::Search(_)) | None => {
-                let before = self.browser.selection_index();
-                let handled = self.browser.scroll_mouse(mouse);
-                if self.browser.selection_index() != before {
-                    self.remember_search_selection();
-                }
-                handled
-            }
+        let before = self.browser.selection_index();
+        let handled = self.browser.scroll_mouse(mouse);
+        if self.browser.selection_index() != before {
+            self.remember_search_selection();
         }
+        handled
     }
 
     pub(super) fn saved_count(&self) -> usize {
@@ -424,11 +392,11 @@ impl Dashboard {
     }
 
     pub(super) fn editing_filter(&self) -> bool {
-        self.field.is_some()
+        self.searching() || self.subject_picker.is_some()
     }
 
     pub(super) fn searching(&self) -> bool {
-        matches!(self.field, Some(Field::Search(_)))
+        self.search.is_some()
     }
 
     fn empty(&self) -> bool {
@@ -441,9 +409,6 @@ impl Dashboard {
     pub(super) fn hover_actions(&self, frame: &mut ratatui::Frame, hover: &crate::theme::Hover) {
         let controls = self.controls.borrow();
         hover.paint_all(frame, controls.iter().map(|&(area, _)| area));
-        if let Some(Field::Subject(picker)) = &self.field {
-            picker.hover_rows(frame, hover);
-        }
     }
 
     pub(super) fn begin_frame(&self, dimmed: bool) {
@@ -453,9 +418,6 @@ impl Dashboard {
     pub(super) fn hide(&self) {
         self.browser.clear_hits();
         self.controls.borrow_mut().clear();
-        if let Some(Field::Subject(picker)) = &self.field {
-            picker.clear_hits();
-        }
     }
 
     pub(super) fn remember_pane_sizes(&mut self, sizes: PaneSizes) {
@@ -469,8 +431,8 @@ impl Dashboard {
             return;
         }
 
-        let bookmark = match &self.field {
-            Some(Field::Search(search)) => search.previous.cancel.bookmark(),
+        let bookmark = match &self.search {
+            Some(search) => search.previous.cancel.bookmark(),
             _ => self.origin().bookmark(),
         };
         if let Some(worker) = &mut self.worker {
@@ -965,22 +927,17 @@ impl Dashboard {
     }
 
     fn refresh_browser(&mut self) {
-        let subject_selection = match &self.field {
-            Some(Field::Subject(picker)) => picker
-                .focused_subject(self.browser.subjects())
-                .map(str::to_owned),
-            _ => None,
-        };
         self.browser.refresh(&self.saved);
 
         if self.saved_count() == 0 && self.saved.unreadable_records() == 0 {
-            self.field = None;
+            self.subject_picker = None;
+            self.search = None;
             self.browser.filter(Filters::default(), &self.saved);
             return;
         }
 
-        if let Some(Field::Subject(picker)) = &mut self.field {
-            picker.refresh(subject_selection.as_deref(), self.browser.subjects());
+        if let Some(picker) = &mut self.subject_picker {
+            picker.refresh_saved_subjects(self.browser.subjects());
         }
     }
 

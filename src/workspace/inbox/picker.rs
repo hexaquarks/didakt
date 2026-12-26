@@ -38,6 +38,7 @@ const SEARCH_BOX_HEIGHT: u16 = 3;
 const MIN_ROWS_BELOW_SEARCH: u16 = 4;
 const MIN_QUERY_COLUMNS: u16 = 2; // One character and the caret.
 
+#[derive(PartialEq)]
 enum Choice {
     Subject(Option<String>),
     Date(Date),
@@ -86,8 +87,31 @@ impl Entry {
         entry
     }
 
+    fn saved_subject(key: &str) -> Self {
+        let label = Taxonomy::bundled().subject_label(key);
+        let tag = BrowseTree::bundled().paper_tag(key);
+        let choice = Choice::Subject(Some(key.into()));
+
+        // Unknown categories can be plain text. Only put a standalone code in
+        // the code column when it looks like an unlisted arXiv category.
+        if label == key && tag.is_none() && key.contains('.') && !key.contains([' ', ':']) {
+            return Self::new(choice, key.into(), String::new());
+        }
+
+        let mut entry = Self::new(choice, tag.unwrap_or_default().into(), label.into_owned());
+        entry.searchable.push(' ');
+        entry.searchable.push_str(&key.to_lowercase());
+        entry
+    }
+
     fn line(&self, widest_code: usize, narrow: bool) -> Line<'_> {
-        if self.code.is_empty() {
+        if self.label.is_empty() {
+            return Line::styled(&self.code, theme::ACCENT);
+        }
+
+        if self.code.is_empty()
+            && (widest_code == 0 || matches!(self.choice, Choice::Subject(None)))
+        {
             return Line::raw(&self.label);
         }
 
@@ -128,6 +152,7 @@ pub(in crate::workspace) struct Picker {
     title: &'static str,
     draft: Option<BTreeSet<String>>,
     origin: DraftOrigin,
+    allow_empty: bool,
     actions: Cell<[Rect; 3]>,
     focus: Focus,
     entries: Vec<Entry>,
@@ -180,6 +205,60 @@ impl Picker {
         picker
     }
 
+    pub fn saved_subjects<'a>(subjects: &[String], active: impl Iterator<Item = &'a str>) -> Self {
+        let checked: BTreeSet<_> = active.map(str::to_owned).collect();
+        let selected = subjects
+            .iter()
+            .position(|key| checked.contains(key))
+            .map_or(0, |index| index + 1);
+
+        let mut entries = vec![Entry::new(
+            Choice::Subject(None),
+            String::new(),
+            "All subjects".into(),
+        )];
+        entries.extend(subjects.iter().map(|key| Entry::saved_subject(key)));
+
+        let mut picker = Self::new(
+            "Filter saved papers",
+            "Search by name or code",
+            entries,
+            selected,
+        );
+        // Saved has no separate “show nothing” filter. Clearing the last check restores All.
+        picker.allow_empty = false;
+        picker.draft = (!checked.is_empty()).then_some(checked);
+        picker
+    }
+
+    pub fn refresh_saved_subjects(&mut self, subjects: &[String]) {
+        let focused = self
+            .matches
+            .get(self.selected)
+            .map(|&index| &self.entries[index].choice);
+        let active = self
+            .draft
+            .iter()
+            .flatten()
+            .filter(|key| subjects.contains(key))
+            .map(String::as_str);
+        let mut refreshed = Self::saved_subjects(subjects, active);
+        refreshed.origin = self.origin;
+        refreshed.search = std::mem::take(&mut self.search);
+        refreshed.focus = self.focus;
+        refreshed.refilter();
+
+        if let Some(choice) = focused {
+            refreshed.selected = refreshed
+                .matches
+                .iter()
+                .position(|&index| refreshed.entries[index].choice == *choice)
+                .unwrap_or_default();
+        }
+
+        *self = refreshed;
+    }
+
     pub(super) fn restore_subjects(&mut self, saved: Option<&BTreeSet<String>>) {
         // Startup can finish while the user is already searching.
         if self.is_checklist() && self.origin == DraftOrigin::Untouched {
@@ -210,6 +289,7 @@ impl Picker {
         // Filtering and scrolling must not move the names when the widest code disappears.
         let widest_code = entries
             .iter()
+            .filter(|entry| !entry.label.is_empty())
             .map(|entry| Span::raw(&entry.code).width())
             .max()
             .unwrap_or_default();
@@ -225,6 +305,7 @@ impl Picker {
             title,
             draft: None,
             origin: DraftOrigin::Untouched,
+            allow_empty: true,
             actions: Cell::default(),
             focus: Focus::List,
             widest_code,
@@ -407,7 +488,7 @@ impl Picker {
 
         match &self.entries[index].choice {
             Choice::Subject(None) => {
-                if self.entries.len() > 1 && self.draft.is_none() {
+                if self.allow_empty && self.entries.len() > 1 && self.draft.is_none() {
                     self.draft = Some(BTreeSet::new());
                     self.origin = DraftOrigin::Explicit;
                 } else {
@@ -427,7 +508,9 @@ impl Picker {
                 let checked = self.draft.get_or_insert_default();
                 if !checked.remove(key) {
                     checked.insert(key.clone());
-                } else if checked.is_empty() && self.origin == DraftOrigin::All {
+                } else if checked.is_empty()
+                    && (!self.allow_empty || self.origin == DraftOrigin::All)
+                {
                     // Undoing the last choice restores All unless it was explicitly cleared.
                     self.draft = None;
                 }
@@ -621,6 +704,34 @@ impl Picker {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
+
+    #[test]
+    fn clearing_the_last_saved_subject_restores_all() {
+        let mut picker = Picker::saved_subjects(&["cs.AI".into()], ["cs.AI"].into_iter());
+        picker.toggle();
+        assert!(picker.is_checked(None));
+
+        press(&mut picker, KeyCode::Home);
+        picker.toggle();
+        assert!(matches!(picker.apply(), Result::Apply(None)));
+    }
+
+    #[test]
+    fn saved_subject_refresh_preserves_search_and_surviving_draft_keys() {
+        let subjects = ["cs.AI".into(), "cs.CC".into(), "cs.LG".into()];
+        let mut picker = Picker::saved_subjects(&subjects, ["cs.AI"].into_iter());
+        picker.handle(Event::Paste("cs.".into()));
+        press(&mut picker, KeyCode::End);
+        press(&mut picker, KeyCode::Char(' '));
+
+        picker.refresh_saved_subjects(&["cs.CC".into(), "cs.LG".into(), "math.AG".into()]);
+        let view = draw(&picker, 58, 18);
+        let (list, _) = picker.hit_area.get();
+        assert_eq!(list.height, 2);
+        assert_eq!(picker.selected, 1);
+        assert_row(&view, list, 1, "☑ cs.LG");
+        assert_eq!(picker.draft, Some(BTreeSet::from(["cs.LG".into()])));
+    }
 
     #[test]
     fn subject_names_stay_aligned_when_the_longest_code_is_hidden() {

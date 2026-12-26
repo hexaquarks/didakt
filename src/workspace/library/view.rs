@@ -15,7 +15,7 @@ use crate::{
     theme,
 };
 
-use super::{Dashboard, Field, Filters, TITLE, browser::CardPresentation, filter::ALL};
+use super::{Dashboard, Filters, TITLE, browser::CardPresentation};
 use crate::workspace::{
     keybindings::{CLEAR_SAVED_FILTERS_HINT, CLEAR_SAVED_FILTERS_KEY},
     sidebar::Destination,
@@ -23,6 +23,7 @@ use crate::workspace::{
     view::{below_header, draw_empty_state},
 };
 
+const ALL: &str = "All subjects";
 const HEADER_MIN_HEIGHT_WITH_GAP: u16 = 8;
 const CONTROL_GAP: usize = 2;
 const COMPACT_CONTROL_GAP: usize = 1;
@@ -42,12 +43,6 @@ impl Dashboard {
         let focused = presentation.focused;
         self.controls.borrow_mut().clear();
         let content = self.draw_heading(frame, area, focused);
-
-        if let Some(Field::Subject(picker)) = &self.field {
-            self.browser.clear_hits();
-            picker.draw(frame, padded(content), self.browser.subjects(), focused);
-            return;
-        }
 
         let warning = self.load_warning();
         let mut body = self.draw_filters(frame, content, focused && presentation.workspace_visible);
@@ -88,14 +83,12 @@ impl Dashboard {
         }
 
         let header = paper_list_heading(area);
-        let title = if matches!(self.field, Some(Field::Subject(_))) {
-            "Filter saved papers"
-        } else if matches!(self.field, Some(Field::Search(_))) {
+        let title = if self.searching() {
             "Search saved papers"
         } else {
             TITLE
         };
-        let mut title = Line::styled(title, theme::page_title(focused));
+        let title = Line::styled(title, theme::page_title(focused));
         let mut title_row = row(header);
         let fitted_subject;
         let mut keys = self.heading_controls(area.width);
@@ -133,24 +126,6 @@ impl Dashboard {
             keys[index].2 = &fitted_subject;
         }
 
-        // On narrow screens keep Apply and Cancel together below the title.
-        if matches!(self.field, Some(Field::Subject(_)))
-            && controls_width(&keys, COMPACT_CONTROL_GAP) > usize::from(area.width)
-            && self.heading_can_wrap(area)
-        {
-            let toggle = keys.remove(0);
-            let width = control_line(toggle).width() as u16;
-            let x = header.right().saturating_sub(width).max(header.x);
-            let bounds = Rect::new(x, header.y, header.right() - x, 1);
-            self.draw_controls(frame, bounds, &[toggle]);
-            title_row.width = title_row
-                .width
-                .saturating_sub(width + COMPACT_CONTROL_GAP as u16);
-            if title.width() > usize::from(title_row.width) {
-                title = Line::styled("Subjects", theme::page_title(focused));
-            }
-        }
-
         let controls_width = controls_width(&keys, CONTROL_GAP);
         let mut header_rows = 1;
         let can_share_row =
@@ -168,9 +143,8 @@ impl Dashboard {
                 header
             };
             let can_wrap = self.heading_can_wrap(area);
-            let search_needs_room =
-                can_wrap && area.height <= 4 && matches!(self.field, Some(Field::Search(_)));
-            let compact_heading = !matches!(self.field, Some(Field::Search(_))) && !can_wrap;
+            let search_needs_room = can_wrap && area.height <= 4 && self.searching();
+            let compact_heading = !self.searching() && !can_wrap;
 
             if search_needs_room || compact_heading {
                 self.draw_controls(frame, row(controls_area), &keys);
@@ -188,7 +162,7 @@ impl Dashboard {
             title_row.width
         };
         let mut heading = Destination::Saved.heading(title, heading_width);
-        if self.field.is_none() && self.can_filter() {
+        if self.search.is_none() && self.can_filter() {
             let count = self.saved_count();
             let noun = if count == 1 { "paper" } else { "papers" };
             let total = format!("  {count} {noun}");
@@ -210,17 +184,12 @@ impl Dashboard {
     }
 
     pub(in crate::workspace) fn scope_visible(&self) -> bool {
-        self.field.is_none() && *self.browser.filters() != Filters::default()
+        self.search.is_none() && *self.browser.filters() != Filters::default()
     }
 
     fn heading_controls(&self, width: u16) -> Vec<(KeyCode, &'static str, &str)> {
-        match self.field {
-            Some(Field::Subject(_)) => vec![
-                (KeyCode::Char(' '), "Space", "Toggle"),
-                (KeyCode::Enter, "Enter", "Apply"),
-                (KeyCode::Esc, "Esc", "Cancel"),
-            ],
-            Some(Field::Search(_)) => vec![
+        match self.search {
+            Some(_) => vec![
                 (KeyCode::Enter, "Enter", "Apply"),
                 (KeyCode::Esc, "Esc", "Cancel"),
             ],
@@ -266,7 +235,7 @@ impl Dashboard {
 
         let filters = self.browser.filters();
         let header = padded(area);
-        if let Some(Field::Search(search)) = &self.field {
+        if let Some(search) = &self.search {
             let label = "Search ";
             let label_width = label.len() as u16;
             let show_label = header.width >= label_width + MIN_FIELD_WIDTH;
@@ -388,7 +357,7 @@ impl Dashboard {
         } else if self.empty() {
             ("No saved papers", Some((KeyCode::Enter, "Enter", "Browse")))
         } else {
-            let clear = self.field.is_none().then_some((
+            let clear = self.search.is_none().then_some((
                 KeyCode::Char(CLEAR_SAVED_FILTERS_KEY),
                 CLEAR_SAVED_FILTERS_HINT,
                 "Clear filters",
@@ -553,7 +522,7 @@ fn row(area: Rect) -> Rect {
     }
 }
 
-pub(super) fn subject_label_is_code(label: &str, code: &str) -> bool {
+fn subject_label_is_code(label: &str, code: &str) -> bool {
     code != UNCATEGORIZED && (label == code || BrowseTree::bundled().paper_tag(code) == Some(label))
 }
 

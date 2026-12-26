@@ -103,12 +103,7 @@ fn vim_library_keys_filter_and_clear_unstarred_saved_subjects() {
     press(&mut workspace, KeyCode::Char('f'));
     let picker = render_at(&workspace, screen.width, screen.height);
     assert!(picker.contains("Filter saved papers"), "{picker}");
-    for label in [
-        "All subjects",
-        "Space  Toggle",
-        "Enter  Apply",
-        "Esc  Cancel",
-    ] {
+    for label in ["All subjects", "Space Toggle", "Apply", "Esc Cancel"] {
         assert!(picker.contains(label), "{picker}");
     }
 
@@ -184,11 +179,11 @@ fn saved_subject_checklist_combines_subjects_with_search_and_cancels_draft_chang
 
     let checklist = render_at(&workspace, screen.width, screen.height);
     assert!(
-        checklist.contains("☑ Cosmology and Nongalactic Astrophysics"),
+        checklist.contains("☑ astro.CO  Cosmology and Nongalactic Astrophysics"),
         "{checklist}"
     );
     assert!(
-        checklist.contains("☑ Artificial Intelligence"),
+        checklist.contains("☑ cs.AI     Artificial Intelligence"),
         "{checklist}"
     );
     assert!(checklist.contains("☐ All subjects"), "{checklist}");
@@ -217,7 +212,7 @@ fn saved_subject_checklist_combines_subjects_with_search_and_cancels_draft_chang
     });
 
     press(&mut workspace, KeyCode::Char('f'));
-    let all = dashboard_label(&workspace, screen, "All subjects");
+    let all = dashboard_label(&workspace, screen, "☐ All subjects");
     click(&mut workspace, screen, all);
     press(&mut workspace, KeyCode::Esc);
     let unchanged = render_at(&workspace, screen.width, screen.height);
@@ -227,7 +222,7 @@ fn saved_subject_checklist_combines_subjects_with_search_and_cancels_draft_chang
     );
 
     press(&mut workspace, KeyCode::Char('f'));
-    let all = dashboard_label(&workspace, screen, "All subjects");
+    let all = dashboard_label(&workspace, screen, "☐ All subjects");
     click(&mut workspace, screen, all);
     press(&mut workspace, KeyCode::Enter);
     let cleared = render_at(&workspace, screen.width, screen.height);
@@ -237,6 +232,42 @@ fn saved_subject_checklist_combines_subjects_with_search_and_cancels_draft_chang
     );
     assert!(cleared.contains("Survey of algorithms"), "{cleared}");
     assert!(!cleared.contains("Learning notes"), "{cleared}");
+}
+
+#[test]
+fn saved_picker_keeps_checks_across_name_and_code_search_and_ignores_empty_results() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Galaxy paper"]);
+    let screen = Rect::new(0, 0, 120, 28);
+
+    press(&mut workspace, KeyCode::Char('f'));
+    assert!(workspace.handle_paste("cosmology".into()));
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Char('z'));
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Enter);
+    let empty = render_at(&workspace, 58, 18);
+    assert!(empty.contains("No matches"), "{empty}");
+
+    for _ in "cosmologyz".chars() {
+        press(&mut workspace, KeyCode::Backspace);
+    }
+    assert!(workspace.handle_paste("ASTRO.GA".into()));
+    let second = dashboard_label(&workspace, screen, "☐ astro.GA");
+    click(&mut workspace, screen, second);
+    press(&mut workspace, KeyCode::Enter);
+
+    press(&mut workspace, KeyCode::Char('f'));
+    let reopened = render_at(&workspace, screen.width, screen.height);
+    assert!(reopened.contains("☑ astro.CO"), "{reopened}");
+    assert!(reopened.contains("☑ astro.GA"), "{reopened}");
+
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Char(' '));
+    let cancel = dashboard_label(&workspace, screen, "Cancel");
+    click(&mut workspace, screen, cancel);
+    let unchanged = render_at(&workspace, screen.width, screen.height);
+    assert!(unchanged.contains("f  2 subjects"), "{unchanged}");
 }
 
 #[test]
@@ -374,15 +405,10 @@ fn compact_saved_scope_shows_the_code_and_preserves_mouse_clear() {
     press(&mut workspace, KeyCode::Char('f'));
     for screen in [Rect::new(0, 0, 120, 30), compact] {
         let text = render_at(&workspace, screen.width, screen.height);
-        let (heading, checked) = if text.contains(" Filter saved papers") {
-            (" Filter saved papers", " All subjects")
-        } else {
-            ("⚑ Filter saved papers", "☑ All subjects")
-        };
-
-        let heading = dashboard_label(&workspace, screen, heading);
-        let checkbox = dashboard_label(&workspace, screen, checked);
-        assert_eq!(checkbox.x, heading.x);
+        assert!(text.contains("Filter saved papers"), "{text}");
+        let checkbox = dashboard_label(&workspace, screen, "☑ All subjects");
+        let code = dashboard_label(&workspace, screen, "☐ astro.GA");
+        assert_eq!(checkbox.x, code.x);
     }
 
     let subject = dashboard_label(&workspace, compact, "Astrophysics of Galaxies");
@@ -989,7 +1015,8 @@ fn sidebar_divider_drag_keeps_the_saved_filter_and_its_focus() {
 
         let after = render_at(&workspace, screen.width, screen.height);
         assert!(after.contains(field_heading), "{after}");
-        assert_eq!(label_in(&workspace, screen, screen, "┌").x, wider.x);
+        let expected = if field_key == '/' { wider } else { divider };
+        assert_eq!(label_in(&workspace, screen, screen, "┌").x, expected.x);
 
         if field_key == '/' {
             assert!(workspace.handle_paste("s".into()));
@@ -2385,19 +2412,13 @@ fn cross_listed_subjects_keep_names_and_click_targets_in_a_compact_library() {
     );
     assert!(wide.contains("Machine Learning (Statistics)"), "{wide}");
     assert!(wide.contains("future.XY"), "{wide}");
-    assert!(!wide.contains("cs.CE"), "{wide}");
+    assert!(wide.contains("☐ cs.CE"), "{wide}");
 
     let compact = Rect::new(0, 0, 36, 18);
-    let start = label_in(&workspace, compact, compact, "Computational Engineering,");
-    let continuation = label_in(&workspace, compact, compact, "Finance, and Science");
-    assert_eq!(continuation.x, start.x);
-    assert!(continuation.y > start.y);
-    click(&mut workspace, compact, continuation);
+    let name = label_in(&workspace, compact, compact, "Computational");
+    click(&mut workspace, compact, name);
     let checked = render_at(&workspace, compact.width, compact.height);
-    assert!(
-        checked.contains("☑ Computational Engineering,"),
-        "{checked}"
-    );
+    assert!(checked.contains("☑ cs.CE"), "{checked}");
     press(&mut workspace, KeyCode::Enter);
 
     let filtered = render_at(&workspace, compact.width, compact.height);
@@ -2853,6 +2874,7 @@ fn label_in(workspace: &Workspace, screen: Rect, region: Rect, label: &str) -> P
             .positions()
             .map(|point| buffer[point].symbol())
             .collect();
+        let line = normalize_checkboxes(&line);
         if let Some(index) = line.find(label) {
             return Position::new(row.x + line[..index].chars().count() as u16, row.y);
         }
@@ -2946,11 +2968,11 @@ fn render_at(workspace: &Workspace, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
-    terminal
-        .backend()
-        .to_string()
-        .replace('', "☑")
-        .replace('', "☐")
+    normalize_checkboxes(&terminal.backend().to_string())
+}
+
+fn normalize_checkboxes(text: &str) -> String {
+    text.replace('', "☑").replace('', "☐")
 }
 
 #[track_caller]
