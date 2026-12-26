@@ -162,8 +162,8 @@ impl Dialog {
         let copy = theme::keycap_action("d", "Copy DOI link", theme::dialog());
         let gap = 1;
         let first_row = close.width() + gap + cite.width();
-        let stacked = self.doi_link.is_some()
-            && usize::from(inner.width) < first_row + gap + copy.width();
+        let stacked =
+            self.doi_link.is_some() && usize::from(inner.width) < first_row + gap + copy.width();
         let footer_rows = if stacked { 2 } else { 1 };
 
         let [available, _, _] = view::shortcut_rows(inner, footer_rows, 1);
@@ -213,7 +213,10 @@ impl Dialog {
         frame.render_widget(close, close_area);
 
         let cite_x = close_area.right().saturating_add(gap as u16);
-        let cite_width = footer.right().saturating_sub(cite_x).min(cite.width() as u16);
+        let cite_width = footer
+            .right()
+            .saturating_sub(cite_x)
+            .min(cite.width() as u16);
         let cite_area = Rect::new(cite_x, footer.y, cite_width, close_area.height);
         self.cite.set(cite_area);
         frame.render_widget(cite, cite_area);
