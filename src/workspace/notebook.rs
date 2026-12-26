@@ -532,6 +532,8 @@ impl Notebook {
         {
             sources.update_page_counts(&self.page_counts);
             if pages.is_some() {
+                // Opening the preview can move a staged PDF while its cache check runs.
+                sources.checks.pending.take_if(|(pending, _)| pending == id);
                 sources.checks.missing.remove(id);
             }
         }
@@ -1832,23 +1834,66 @@ mod tests {
         assert_eq!(editor.source(), "a\nalpha beta gamma xdelta\nc");
     }
 
-    #[test]
-    fn typing_and_escape_during_autosave_commit_the_newest_draft() {
-        let library = TempDir::new().unwrap();
+    fn editing_notebook(library: &TempDir) -> (Notebook, ProjectId) {
         let project = Projects::default()
             .apply(ProjectCommand::Create {
                 name: "Notebook fixture".into(),
                 papers: Vec::new(),
             })
             .unwrap();
-        let path = store::path(library.path(), project);
+
         let mut notebook = Notebook::in_profile(library.path().to_path_buf());
         assert!(notebook.open(Target {
             id: project,
-            name: "Notebook fixture".into()
+            name: "Notebook fixture".into(),
         }));
         finish_job(&mut notebook);
         notebook.keyboard(KeyCode::Char('e').into());
+        (notebook, project)
+    }
+
+    #[test]
+    fn successful_preview_supersedes_an_older_cache_miss_for_that_edition_only() {
+        let library = TempDir::new().unwrap();
+        let (mut notebook, _) = editing_notebook(&library);
+        assert!(
+            notebook.paste(
+                "[first](didakt://arxiv/2501.01234/v1) [next](didakt://arxiv/2501.01234/v2)"
+            )
+        );
+        notebook
+            .document
+            .as_mut()
+            .unwrap()
+            .open_sources(&HashMap::new());
+
+        let sources = notebook.sources_mut().unwrap();
+        let first = sources.citations.entries[0].paper_id().clone();
+        let next = sources.citations.entries[1].paper_id().clone();
+        sources.checks.remaining = Some(Vec::new().into_iter());
+
+        for id in [&next, &first] {
+            let (send, reply) = mpsc::channel();
+            notebook.sources_mut().unwrap().checks.pending = Some((id.clone(), reply));
+            send.send(false).unwrap();
+
+            notebook.record_page_count(&first, Some(3));
+            notebook
+                .sources_mut()
+                .unwrap()
+                .poll_cache_checks(&Dashboard::default());
+        }
+
+        let sources = notebook.sources().unwrap();
+        assert!(!sources.missing(&first));
+        assert!(sources.missing(&next));
+    }
+
+    #[test]
+    fn typing_and_escape_during_autosave_commit_the_newest_draft() {
+        let library = TempDir::new().unwrap();
+        let (mut notebook, project) = editing_notebook(&library);
+        let path = store::path(library.path(), project);
         assert!(notebook.paste("First draft."));
 
         let deadline = notebook.document.as_ref().unwrap().autosave_at.unwrap();
