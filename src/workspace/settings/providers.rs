@@ -72,7 +72,7 @@ pub(super) fn options(content: Rect) -> [Rect; 4] {
 
     if content.height <= 3 || (content.height <= 6 && content.width >= 46) {
         let mut rows = content.rows();
-        let halves = Layout::horizontal([Constraint::Fill(1); 2]).spacing(2);
+        let halves = Layout::horizontal([Constraint::Fill(1); 2]).spacing(3);
         let [openalex, arxiv] = halves.areas(rows.next().unwrap_or_default());
         let [europe, doaj] = halves.areas(rows.next().unwrap_or_default());
         return [openalex, arxiv, europe, doaj];

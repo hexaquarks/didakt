@@ -29,6 +29,7 @@ pub(crate) enum Sources {
 }
 
 impl Sources {
+    // Each variant discriminant is a provider bitmask and its index in SETS.
     const SETS: [Self; 16] = [
         Self::Unavailable,
         Self::Arxiv,

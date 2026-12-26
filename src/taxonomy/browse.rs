@@ -66,10 +66,12 @@ impl BrowseNode {
     }
 
     pub fn subscription_keys(&self) -> impl Iterator<Item = &'static str> {
-        self.arxiv
-            .iter()
-            .copied()
-            .chain(self.openalex_subscription())
+        self.arxiv.iter().copied().chain(self.external_keys())
+    }
+
+    fn external_keys(&self) -> impl Iterator<Item = &'static str> {
+        self.openalex_subscription()
+            .into_iter()
             .chain(self.europe_subscription())
             .chain(self.doaj_subscription())
     }
@@ -321,12 +323,9 @@ impl BrowseTree {
     }
 
     pub fn external_subscriptions(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.tree_order.iter().flat_map(|&index| {
-            let node = self.node(index);
-            node.openalex_subscription()
-                .into_iter()
-                .chain(node.europe_subscription())
-        })
+        self.tree_order
+            .iter()
+            .flat_map(|&index| self.node(index).external_keys())
     }
 
     pub fn tree_indices(&self) -> impl Iterator<Item = usize> + '_ {

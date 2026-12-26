@@ -67,12 +67,24 @@ fn scope(subject: &Subject) -> Option<String> {
         return Some(format!("({title} OR {keywords})"));
     }
 
-    // A journal class alone is too broad. Require it to corroborate weaker
-    // matches, such as a dentistry article tagged with "phonetics".
+    // A journal class alone is too broad, as is a single word like
+    // "finiteness" in a paper about number fields.
     let codes = alternatives(&subject.doaj_codes);
     let class = format!("bibjson.subject.code.exact:({codes})");
-    let secondary = format!("({keywords} OR bibjson.abstract:({terms}))");
-    Some(format!("({title} OR ({class} AND {secondary}))"))
+    let within_class =
+        format!("({class} AND ({title} OR {keywords} OR bibjson.abstract:({terms})))");
+    let phrases: Vec<_> = subject
+        .doaj_terms
+        .iter()
+        .copied()
+        .filter(|term| term.contains(' '))
+        .collect();
+    if phrases.is_empty() {
+        return Some(within_class);
+    }
+
+    let strong = alternatives(&phrases);
+    Some(format!("(bibjson.title:({strong}) OR {within_class})"))
 }
 
 fn search(key: Option<&str>, from: Option<Date>, through: Date, terms: &[String]) -> Option<Url> {
@@ -104,7 +116,11 @@ fn search(key: Option<&str>, from: Option<Date>, through: Date, terms: &[String]
         if literal.is_empty() {
             return None;
         }
-        url.query_pairs_mut().append_pair("term", &literal);
+
+        // Keep the actual query in the local cache key. DOAJ's tokenizer
+        // cannot distinguish, for example, C, C++ and C#.
+        url.query_pairs_mut()
+            .append_pair("term", &term.to_lowercase());
         let phrase = format!("\"{literal}\"");
         clauses.push(format!(
             "(bibjson.title:{phrase} OR bibjson.keywords:{phrase} OR bibjson.abstract:{phrase})"
@@ -283,27 +299,35 @@ fn matches_subject(record: &Value, subject: &Subject) -> bool {
                 .is_some_and(|code| subject.doaj_codes.contains(&code))
     });
 
-    let fields = record["title"]
-        .as_str()
-        .into_iter()
-        .chain(
-            entries(record, "keywords")
-                .filter(|_| classified || subject.doaj_codes.is_empty())
-                .filter_map(Value::as_str),
-        )
-        .chain(record["abstract"].as_str().filter(|_| classified));
-    for field in fields {
-        let phrase = format!(" {} ", words(field));
-        if subject
+    let supported = classified || subject.doaj_codes.is_empty();
+    let matches = |field: &str, phrases_only: bool| {
+        let text = format!(" {} ", words(field));
+        subject
             .doaj_terms
             .iter()
-            .any(|term| phrase.contains(&format!(" {term} ")))
-        {
-            return true;
-        }
+            .filter(|term| !phrases_only || term.contains(' '))
+            .any(|term| text.contains(&format!(" {term} ")))
+    };
+
+    if record["title"]
+        .as_str()
+        .is_some_and(|title| matches(title, !supported))
+    {
+        return true;
     }
 
-    false
+    if supported
+        && entries(record, "keywords")
+            .filter_map(Value::as_str)
+            .any(|keyword| matches(keyword, false))
+    {
+        return true;
+    }
+
+    classified
+        && record["abstract"]
+            .as_str()
+            .is_some_and(|text| matches(text, false))
 }
 
 fn matches_search(record: &Value, terms: &[String]) -> bool {
@@ -315,12 +339,20 @@ fn matches_search(record: &Value, terms: &[String]) -> bool {
         .into_iter()
         .flatten()
         .chain(entries(record, "keywords").filter_map(Value::as_str))
-        .map(|field| format!(" {} ", words(field)))
+        .map(str::to_lowercase)
         .collect();
 
-    terms.iter().all(|term| {
-        let phrase = format!(" {term} ");
-        fields.iter().any(|field| field.contains(&phrase))
+    terms
+        .iter()
+        .all(|term| fields.iter().any(|field| contains_term(field, term)))
+}
+
+fn contains_term(field: &str, term: &str) -> bool {
+    let continues_word = |ch: char| ch.is_alphanumeric() || matches!(ch, '+' | '#');
+    field.match_indices(term).any(|(start, _)| {
+        let before = field[..start].chars().next_back();
+        let after = field[start + term.len()..].chars().next();
+        !before.is_some_and(continues_word) && !after.is_some_and(continues_word)
     })
 }
 

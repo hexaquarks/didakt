@@ -28,7 +28,7 @@ d029	doaj:speech-and-hearing	-	speech therapy|audiology|hearing loss|speech diso
 d030	doaj:anatomy	QM1-695	anatomy|anatomical|human morphology
 d031	doaj:anesthesiology-and-pain-medicine	RD78.3-87.3	anesthesiology|anaesthesiology|anesthesia|anaesthesia|pain management
 d032	doaj:biochemistry-medical	-	medical biochemistry|biochemical markers|biochemical diagnosis
-d033	doaj:cardiology-and-cardiovascular-medicine	RC666-701	cardiology|cardiovascular|cardiac|heart failure|coronary artery
+d033	doaj:cardiology-and-cardiovascular-medicine	RC666-701	cardiology|cardiovascular|cardiac|heart failure|coronary artery|cardiovascular disease|cardiovascular risk|cardiovascular events|cardiac catheterization
 d034	doaj:clinical-neurology	RC346-429	clinical neurology|neurological disorders|neurological disease|ischemic stroke
 d035	doaj:complementary-and-alternative-medicine	RX1-681,RZ201-999	complementary medicine|alternative medicine|acupuncture|herbal medicine
 d036	doaj:critical-care-and-intensive-care-medicine	-	critical care|intensive care|critically ill
@@ -47,7 +47,7 @@ d048	doaj:immunology-and-allergy	RC581-607	clinical immunology|allergy|allergic|
 d049	doaj:infectious-diseases	RC109-216	infectious diseases|infectious disease|bacterial infection|viral infection
 d050	doaj:internal-medicine	RC31-1245	internal medicine|general medicine|internists
 d051	doaj:microbiology-medical	-	medical microbiology|clinical microbiology|microbial diagnosis
-d052	doaj:nephrology	-	nephrology|kidney disease|renal failure|dialysis
+d052	doaj:nephrology	-	nephrology|kidney disease|renal failure|hemodialysis|peritoneal dialysis
 d053	doaj:obstetrics-and-gynecology	RG1-991	obstetrics|gynecology|gynaecology|pregnancy
 d054	doaj:ophthalmology	RE1-994	ophthalmology|retinal|glaucoma|cataract
 d055	doaj:orthopedics-and-sports-medicine	RD701-811,RC1200-1245	orthopedics|orthopaedics|sports medicine|musculoskeletal injury
@@ -60,7 +60,7 @@ d061	doaj:psychiatry-and-mental-health	RC435-571	psychiatry|mental health|psychi
 d062	doaj:public-health-environmental-and-occupational-health	RA1-1270,RC963-969	public health|occupational health|environmental health
 d063	doaj:pulmonary-and-respiratory-medicine	RC705-779	respiratory medicine|pulmonology|lung disease|asthma
 d064	doaj:radiology-nuclear-medicine-and-imaging	-	radiology|nuclear medicine|medical imaging|magnetic resonance imaging
-d065	doaj:rehabilitation	-	rehabilitation|rehabilitative|functional recovery
+d065	doaj:rehabilitation	-	medical rehabilitation|physical rehabilitation|stroke rehabilitation|cardiac rehabilitation|pulmonary rehabilitation|rehabilitation medicine|rehabilitative therapy
 d066	doaj:reproductive-medicine	-	reproductive medicine|infertility|assisted reproduction
 d067	doaj:rheumatology	-	rheumatology|rheumatoid arthritis|rheumatic diseases
 d068	doaj:surgery	RD1-811	surgery|surgical|postoperative
@@ -101,9 +101,9 @@ d102	doaj:physiology	QP1-981	physiology|physiological|homeostasis
 d103	doaj:structural-biology	-	structural biology|protein structure|cryo electron microscopy
 d104	doaj:immunology-microbiology	QR1-502,RC581-607	immunology|microbiology|immune response|microbial
 d105	doaj:applied-microbiology-and-biotechnology	-	applied microbiology|microbial biotechnology|industrial microbiology
-d106	doaj:immunology	-	immunology|immunity|immune response|immune system
+d106	doaj:immunology	-	immunology|innate immunity|adaptive immunity|immune response|immune system
 d107	doaj:microbiology	QR1-502,QR100-130	microbiology|microbial|bacterial|microbiome
-d108	doaj:parasitology	-	parasitology|parasites|parasitic|malaria
+d108	doaj:parasitology	-	parasitology|parasites|parasitic infection|parasitic diseases|malaria
 d109	doaj:virology	-	virology|viral infection|viral replication|viral genome|virus infection|virus replication|viral load
 d110	doaj:neuroscience	QP351-495,RC321-571	neuroscience|neuron|neuronal|synaptic
 d111	doaj:behavioral-neuroscience	-	behavioral neuroscience|behavioural neuroscience|neural correlates of behavior
@@ -186,7 +186,7 @@ d189	doaj:waste-management-and-disposal	TD783-812.5	waste management|waste dispo
 d190	doaj:water-science-and-technology	TD201-500	water treatment|water resources|water quality|water supply
 d191	doaj:materials-science	TA401-492,TP1080-1185	materials science|materials engineering
 d192	doaj:biomaterials	-	biomaterials|biomaterial|biocompatibility
-d193	doaj:ceramics-and-composites	-	ceramic materials|composite materials|ceramics
+d193	doaj:ceramics-and-composites	-	ceramic materials|composite materials|advanced ceramics|ceramic composites
 d194	doaj:electronic-optical-and-magnetic-materials	-	electronic materials|optical materials|magnetic materials
 d196	doaj:materials-chemistry	-	materials chemistry
 d197	doaj:metals-and-alloys	-	metal alloys|metallic alloys|metallurgy

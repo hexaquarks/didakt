@@ -132,6 +132,63 @@ fn journal_classes_alone_and_multilingual_metadata_cannot_prove_a_match() {
 }
 
 #[test]
+fn single_word_titles_need_support_from_the_selected_class() {
+    for (key, title, code) in [
+        (
+            "doaj:linguistics",
+            "Finiteness of class groups in number fields",
+            "QA1-939",
+        ),
+        (
+            "doaj:accounting",
+            "Accounting for confounding in clinical trials",
+            "R5-920",
+        ),
+    ] {
+        let scope = Catalog::bundled().by_code(key).unwrap();
+        let record = json!({
+            "title": title,
+            "subject": [{"scheme": "LCC", "code": code}],
+        });
+        assert!(!matches_subject(&record, scope), "{title}");
+    }
+
+    let scope = Catalog::bundled().by_code("doaj:linguistics").unwrap();
+    let article = json!({
+        "title": "Finiteness in clause structure",
+        "subject": [{"scheme": "LCC", "code": "P101-410"}],
+    });
+    assert!(matches_subject(&article, scope));
+}
+
+#[test]
+fn symbolic_search_terms_keep_distinct_cache_keys_and_local_matches() {
+    let query = |term| Query::new(Route::Doaj(None), term).unwrap();
+    let rows: Vec<_> = ["Vitamin C deficiency", "C# compiler", "Learning C++"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| {
+            let mut row = article(index + 1);
+            row["bibjson"]["title"] = json!(title);
+            row
+        })
+        .collect();
+
+    for (term, expected) in [("C++", 2), ("C#", 1), ("C", 0)] {
+        let results = page(&query(term), rows.len(), rows.clone());
+        for (index, work) in results.results.iter().enumerate() {
+            assert_eq!(
+                work.key().is_some(),
+                index == expected,
+                "{term} row {index}"
+            );
+        }
+    }
+
+    assert_ne!(url(&query("C++")), url(&query("C#")));
+}
+
+#[test]
 fn only_labeled_public_publisher_copies_can_be_requested() {
     let mut row = article(1);
     let link = &mut row["bibjson"]["link"][0];

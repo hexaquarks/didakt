@@ -65,7 +65,6 @@ pub(crate) fn publisher_url(source: &str) -> Option<Url> {
         "europepmc.org",
         "ebi.ac.uk",
         "ncbi.nlm.nih.gov",
-        "doaj.org",
         "unpaywall.org",
         "huggingface.co",
     ];
@@ -91,6 +90,8 @@ fn public_url(source: &str) -> Option<Url> {
         || !domain.contains('.')
         || domain == "shs-conferences.org"
         || domain.ends_with(".shs-conferences.org")
+        || domain == "doaj.org"
+        || domain.ends_with(".doaj.org")
         || domain == "openalex.org"
         || domain.ends_with(".openalex.org")
         || domain.ends_with(".local")
@@ -462,6 +463,16 @@ mod tests {
             assert!(!public_address(address.parse().unwrap()));
         }
         assert!(external_url("https://arxiv.org/pdf/2501.12345").is_some());
+    }
+
+    #[test]
+    fn external_links_and_redirects_never_enter_doaj() {
+        for target in ["doaj.org", "doaj.org.", "www.doaj.org", "api.doaj.org."] {
+            let url = format!("https://{target}/article/1");
+            assert!(external_url(&url).is_none());
+            assert!(publisher_url(&url).is_none());
+        }
+        assert!(external_url("https://publisher.example/paper.pdf").is_some());
     }
 
     #[test]

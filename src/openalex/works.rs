@@ -511,6 +511,7 @@ mod tests {
             "abstract_inverted_index": {"again": [1, 2], "Here": [0]},
             "locations": [
                 {"pdf_url": "https://content.openalex.org/W123.pdf", "is_oa": true},
+                {"pdf_url": "https://doaj.org/article/copy.pdf", "is_oa": true},
                 {"pdf_url": "https://example.org/restricted", "is_oa": false},
                 {"pdf_url": "https://example.org/copy", "is_oa": true},
                 {"pdf_url": "https://example.org/copy", "is_oa": true}

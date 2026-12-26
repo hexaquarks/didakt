@@ -1760,6 +1760,65 @@ fn importing_stars_waits_for_refresh_and_excludes_hidden_domains_and_topics() {
 }
 
 #[test]
+fn doaj_star_survives_restart_in_the_inbox_picker() {
+    let profile = tempfile::tempdir().unwrap();
+    let open = || {
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf")).unwrap()
+    };
+    let mut workspace = open();
+    press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
+    for action in [
+        KeyCode::Char('u'),
+        KeyCode::Up,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+        KeyCode::Char('f'),
+    ] {
+        press(&mut workspace, action, KeyModifiers::NONE);
+    }
+    for letter in "doaj:linguistics".chars() {
+        press(&mut workspace, KeyCode::Char(letter), KeyModifiers::NONE);
+    }
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Char('s'), KeyModifiers::NONE);
+    wait(&mut workspace, |workspace| {
+        render(workspace, 120, 28).contains("Following")
+    });
+    drop(workspace);
+
+    let mut restarted = open();
+    wait(&mut restarted, |workspace| {
+        render(workspace, 120, 28).contains("Following")
+    });
+    open_inbox(&mut restarted);
+
+    let started = Instant::now();
+    let request = loop {
+        restarted.poll();
+        assert!(restarted.take_inbox_request().is_none());
+        if let Some(request) = restarted.take_arrival_request() {
+            break request;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{}",
+            render(&restarted, 120, 28)
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(
+        request.filter,
+        didakt::discovery::ArrivalFilter::Doaj("doaj:linguistics")
+    );
+
+    press(&mut restarted, KeyCode::Char('s'), KeyModifiers::NONE);
+    for (width, height) in [(120, 28), (58, 18)] {
+        let picker = render(&restarted, width, height);
+        assert!(picker.contains("Language and Linguistics"), "{picker}");
+    }
+}
+
+#[test]
 fn starring_a_subject_adds_it_to_favorites_and_the_inbox_picker() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
