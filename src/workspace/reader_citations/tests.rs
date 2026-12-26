@@ -1119,3 +1119,23 @@ fn a_citation_needs_text_beyond_the_marker_and_ellipsis() {
     wait_for_reader(&mut workspace);
     assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W33");
 }
+
+#[test]
+fn a_double_width_title_must_fit_before_the_row_can_open() {
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    workspace.citations.references.rows[1].paper.title = "雪解け".into();
+
+    let clipped = render(&workspace, 5, 5);
+    assert!(clipped.contains("❯ …"), "{clipped}");
+    press(&mut workspace, KeyCode::Char('y'));
+    assert!(workspace.cite.is_none());
+    workspace.click_reader_citation(ratatui::layout::Position::new(0, 3));
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(workspace.active_document().unwrap().0.id.work_id(), "W11");
+
+    let visible = render(&workspace, 6, 5);
+    assert!(visible.contains("❯ 雪"), "{visible}");
+    press(&mut workspace, KeyCode::Char('y'));
+    assert!(workspace.cite.is_some());
+}

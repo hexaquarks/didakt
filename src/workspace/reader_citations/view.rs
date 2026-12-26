@@ -285,10 +285,16 @@ impl Results {
             }
 
             bounds.height = body.y - bounds.y;
-            hits.push(Hit {
-                area: bounds,
-                target: Target::Row(index),
-            });
+            let label_visible = match titles.get(index) {
+                Some(lines) => title_visible(lines, bounds),
+                None => bounds.width > 2,
+            };
+            if label_visible && !bounds.is_empty() {
+                hits.push(Hit {
+                    area: bounds,
+                    target: Target::Row(index),
+                });
+            }
             if gap > 0 {
                 take_line(&mut body);
             }
@@ -352,6 +358,15 @@ fn draw_heading(frame: &mut Frame, body: &mut Rect, entry: SeriesTitle<'_>, pape
         take_line(body),
     );
     take_line(body);
+}
+
+fn title_visible(lines: &[String], bounds: Rect) -> bool {
+    // Allow for the selection marker and space. A wide glyph may leave only an ellipsis.
+    let width = usize::from(bounds.width.saturating_sub(2));
+    lines.iter().take(usize::from(bounds.height)).any(|line| {
+        let text = line.trim_end_matches('…');
+        (1..=width).contains(&Span::raw(text).width())
+    })
 }
 
 fn draw_title(frame: &mut Frame, body: &mut Rect, lines: &[String], selected: bool, focused: bool) {
