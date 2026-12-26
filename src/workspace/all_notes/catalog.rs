@@ -28,7 +28,7 @@ pub(super) struct Entry {
     pub source: Source,
     pub modified: OffsetDateTime,
     pub text: String,
-    pub(super) excerpt_text: Option<String>,
+    pub(super) references: Option<super::excerpt::ReferenceExcerpt>,
     searchable: String,
     subjects: BTreeSet<&'static str>,
 }
@@ -73,7 +73,7 @@ impl Entry {
             title,
             source,
             modified,
-            excerpt_text: super::excerpt::reference_excerpt(&text),
+            references: super::excerpt::ReferenceExcerpt::parse(&text),
             text,
             searchable,
             subjects: BTreeSet::new(),
@@ -329,15 +329,43 @@ mod tests {
     #[test]
     fn all_notes_keeps_literal_link_hits_with_and_without_reference_definitions() {
         let link = "[Orbit](didakt://arxiv/2610.90001/v1?p=7)";
-        for literal in [format!("`{link}`"), format!(r"\{link}")] {
+        for literal in [
+            format!("`{link}`"),
+            format!(r"\{link}"),
+            format!("~~{link}~~"),
+        ] {
             for definition in ["", "\n\n[ref]: https://example.org"] {
                 let entry = notebook(format!("Overview\n\n{literal}{definition}"));
                 let excerpt = entry.excerpt("?p=7", 60);
-                assert_eq!(excerpt.to_string(), literal);
+                assert!(excerpt.to_string().contains(link));
                 assert!(excerpt.spans.iter().any(|span| {
                     span.content == "?p=7" && span.style.fg == Some(theme::ATTENTION)
                 }));
             }
+        }
+    }
+
+    #[test]
+    fn all_notes_does_not_reparse_reference_labels_as_active_sources() {
+        let literal = "[Orbit](didakt://arxiv/2610.90001/v1?p=7)";
+        let destination = "didakt://arxiv/2610.90001/v1?p=8";
+        for label in [
+            format!("`{literal}`"),
+            literal.replace("[Orbit]", r"\[Orbit\]"),
+        ] {
+            let entry = notebook(format!(
+                "Overview\n\n[{label}][ref] and [Survey]({destination})\n\n[ref]: {destination}"
+            ));
+
+            let excerpt = entry.excerpt("?p=7", 80);
+            assert!(excerpt.to_string().contains(literal));
+            assert!(
+                excerpt.spans.iter().any(|span| {
+                    span.content == "?p=7" && span.style.fg == Some(theme::ATTENTION)
+                })
+            );
+            assert_eq!(entry.excerpt("?p=8", 80).to_string(), "Overview");
+            assert!(entry.excerpt("survey", 80).to_string().contains("Survey"));
         }
     }
 

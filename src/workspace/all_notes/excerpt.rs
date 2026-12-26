@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 use ratatui::{
@@ -8,9 +8,11 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
+    paper::Paper,
     theme,
     workspace::{
-        notes::display_excerpt,
+        notebook_sources::SourceLink,
+        notes::{display_excerpt, excerpt_source_label},
         text::{trailing_excerpt, truncate},
     },
 };
@@ -19,57 +21,114 @@ use super::{Entry, Source};
 
 const MARKUP: [char; 3] = ['#', '>', ' '];
 
-// Reference definitions can span lines and resolve labels elsewhere in the note.
-// Parse once for display, keeping the original Markdown for search and preview.
-pub(super) fn reference_excerpt(text: &str) -> Option<String> {
-    if !text.contains("]:") {
-        return None;
-    }
+pub(super) struct ReferenceExcerpt {
+    text: String,
+    inline: Vec<InlineSource>,
+}
 
-    let parser = Parser::new_ext(text, crate::markdown::parser_options());
-    parser.reference_definitions().iter().next()?;
+struct InlineSource {
+    label: Range<usize>,
+    source: SourceLink,
+}
 
-    let mut visible = String::new();
-    let mut in_reference = false;
-    let mut events = parser.into_offset_iter();
-    while let Some((event, range)) = events.next() {
-        match event {
-            // Keep inline sources intact for width-dependent shortening.
-            Event::Start(Tag::Link {
-                link_type: LinkType::Inline,
-                ..
-            }) => {
-                visible.push_str(&text[range]);
-                events.find(|(event, _)| matches!(event, Event::End(TagEnd::Link)));
-            }
-            Event::Start(Tag::Link { .. }) => in_reference = true,
-            Event::End(TagEnd::Link) => in_reference = false,
-            Event::Text(value) | Event::Code(value) if in_reference => visible.push_str(&value),
-            // The excerpt shortener parses inline Markdown again. Preserve
-            // literal escapes and code delimiters outside reference labels.
-            Event::Text(_) if text[..range.start].ends_with('\\') => {
-                visible.push_str(&text[range.start - 1..range.end]);
-            }
-            Event::Text(_)
-            | Event::Code(_)
-            | Event::InlineMath(_)
-            | Event::DisplayMath(_)
-            | Event::Html(_)
-            | Event::InlineHtml(_) => visible.push_str(&text[range]),
-            Event::SoftBreak
-            | Event::HardBreak
-            | Event::End(
-                TagEnd::Paragraph
-                | TagEnd::Heading(_)
-                | TagEnd::Item
-                | TagEnd::CodeBlock
-                | TagEnd::TableCell,
-            ) => visible.push('\n'),
-            _ => {}
+impl ReferenceExcerpt {
+    // Resolve references across the whole note. Only actual inline sources
+    // can be shortened later, even if a visible label looks like Markdown.
+    pub(super) fn parse(text: &str) -> Option<Self> {
+        if !text.contains("]:") {
+            return None;
         }
+
+        let parser = Parser::new_ext(text, crate::markdown::parser_options());
+        parser.reference_definitions().iter().next()?;
+
+        let mut visible = String::new();
+        let mut inline = Vec::new();
+        let mut inactive = 0;
+        let mut events = parser.into_offset_iter();
+        while let Some((event, range)) = events.next() {
+            match event {
+                Event::Start(Tag::Image { .. } | Tag::Strikethrough) => inactive += 1,
+                Event::End(TagEnd::Image | TagEnd::Strikethrough) => inactive -= 1,
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }) => {
+                    if link_type == LinkType::Inline && inactive > 0 {
+                        visible.push_str(&text[range]);
+                        events.find(|(event, _)| matches!(event, Event::End(TagEnd::Link)));
+                        continue;
+                    }
+
+                    let start = visible.len();
+                    for (event, _) in events.by_ref() {
+                        if matches!(event, Event::End(TagEnd::Link)) {
+                            break;
+                        }
+                        append_visible(&mut visible, event);
+                    }
+
+                    if link_type == LinkType::Inline
+                        && let Some(source) = SourceLink::parse_destination(&dest_url)
+                    {
+                        inline.push(InlineSource {
+                            label: start..visible.len(),
+                            source,
+                        });
+                    }
+                }
+                event => append_visible(&mut visible, event),
+            }
+        }
+
+        Some(Self {
+            text: visible,
+            inline,
+        })
     }
 
-    Some(visible)
+    fn display(&self, paper: Option<&Paper>, query: &str, width: usize) -> Cow<'_, str> {
+        if self.inline.is_empty() {
+            return Cow::Borrowed(&self.text);
+        }
+
+        let mut visible = String::new();
+        let mut start = 0;
+        for link in &self.inline {
+            let label = &self.text[link.label.clone()];
+            if !query.is_empty() && match_range(label, query).is_some() {
+                continue;
+            }
+
+            visible.push_str(&self.text[start..link.label.start]);
+            visible.push_str(&excerpt_source_label(paper, &link.source, width));
+            start = link.label.end;
+        }
+        visible.push_str(&self.text[start..]);
+        Cow::Owned(visible)
+    }
+}
+
+fn append_visible(visible: &mut String, event: Event<'_>) {
+    match event {
+        Event::Text(value)
+        | Event::Code(value)
+        | Event::InlineMath(value)
+        | Event::DisplayMath(value)
+        | Event::Html(value)
+        | Event::InlineHtml(value) => visible.push_str(&value),
+        Event::SoftBreak
+        | Event::HardBreak
+        | Event::End(
+            TagEnd::Paragraph
+            | TagEnd::Heading(_)
+            | TagEnd::Item
+            | TagEnd::CodeBlock
+            | TagEnd::TableCell,
+        ) => visible.push('\n'),
+        _ => {}
+    }
 }
 
 impl Entry {
@@ -78,7 +137,10 @@ impl Entry {
             Source::Paper(paper) => Some(paper.as_ref()),
             Source::Notebook(_) => None,
         };
-        let text = self.excerpt_text.as_deref().unwrap_or(&self.text);
+        let text = match &self.references {
+            Some(references) => references.display(paper, query, width),
+            None => Cow::Borrowed(self.text.as_str()),
+        };
         let lines = text.lines().map(str::trim);
 
         if !query.is_empty() {
@@ -86,7 +148,7 @@ impl Entry {
                 let Some(range) = match_range(line, query) else {
                     continue;
                 };
-                if !line.contains("didakt://") {
+                if self.references.is_some() || !line.contains("didakt://") {
                     return passage(line, range, width);
                 }
 
@@ -106,7 +168,11 @@ impl Entry {
             .map(|line| line.trim_start_matches(MARKUP))
             .find(|line| !line.is_empty())
             .unwrap_or_default();
-        let text = display_excerpt(first, paper, width);
+        let text = if self.references.is_some() {
+            first.to_owned()
+        } else {
+            display_excerpt(first, paper, width)
+        };
         Line::styled(truncate(&text, width), theme::muted())
     }
 }
@@ -212,11 +278,9 @@ mod tests {
             "[ref]: didakt://arxiv/2610.90001/v1?p=7\n\n",
             "See [**銀河e\u{301}** \\[x\\]][ref] and [Orbit](didakt://arxiv/2610.90001/v1)."
         );
-        let visible = reference_excerpt(source).unwrap();
-        assert_eq!(
-            visible.trim(),
-            "See 銀河e\u{301} [x] and [Orbit](didakt://arxiv/2610.90001/v1)."
-        );
+        let references = ReferenceExcerpt::parse(source).unwrap();
+        let visible = references.display(None, "orbit", 50);
+        assert_eq!(visible.trim(), "See 銀河e\u{301} [x] and Orbit.");
         let range = match_range(&visible, "銀河e").unwrap();
         let excerpt = passage(&visible, range, 5);
         assert_eq!(excerpt.width(), 5);

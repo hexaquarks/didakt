@@ -40,24 +40,34 @@ const RECOVERY_FILE_PREFIX: &str = ".didakt-notes-";
 const MAX_ERROR_ROWS: u16 = 3;
 pub(super) const MIN_FEEDBACK_ROWS: u16 = 3;
 
+pub(super) fn excerpt_source_label(
+    paper: Option<&Paper>,
+    link: &SourceLink,
+    width: usize,
+) -> String {
+    if let Some(paper) = paper
+        && let Some(label) = LinkedPaper::new(paper, None).label(link, width)
+    {
+        return label;
+    }
+
+    let mut label = link.paper_id().label();
+    if let Some(page) = link.page() {
+        label.push_str(&format!(", p. {page}"));
+    }
+    label
+}
+
 pub(super) fn display_excerpt(text: &str, paper: Option<&Paper>, width: usize) -> String {
     if !text.contains("didakt://") {
         return text.to_owned();
     }
 
-    let paper = paper.map(|paper| LinkedPaper::new(paper, None));
     let mut excerpt = String::new();
     let mut start = 0;
     for (range, link) in notebook_sources::links(text) {
         excerpt.push_str(&text[start..range.start]);
-        if let Some(label) = paper.as_ref().and_then(|paper| paper.label(&link, width)) {
-            excerpt.push_str(&label);
-        } else {
-            excerpt.push_str(&link.paper_id().label());
-            if let Some(page) = link.page() {
-                excerpt.push_str(&format!(", p. {page}"));
-            }
-        }
+        excerpt.push_str(&excerpt_source_label(paper, &link, width));
         start = range.end;
     }
 
