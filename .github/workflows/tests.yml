@@ -79,10 +79,17 @@ jobs:
         with:
           components: llvm-tools-preview
 
-      - name: Install Linux build and PDF dependencies
+      - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev pkg-config mupdf-tools
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
+      # Ubuntu 24.04's MuPDF lacks Point.transform, used by Reader link destinations.
+      - name: Install the same PDF tools as the macOS tests
+        run: |
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          "$brew" install mupdf-tools
+          echo "$("$brew" --prefix mupdf-tools)/bin" >> "$GITHUB_PATH"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -142,10 +149,17 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Linux build and PDF dependencies
+      - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev pkg-config mupdf-tools
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
+      # Ubuntu 24.04's MuPDF lacks Point.transform, used by Reader link destinations.
+      - name: Install the same PDF tools as the macOS tests
+        run: |
+          brew=/home/linuxbrew/.linuxbrew/bin/brew
+          "$brew" install mupdf-tools
+          echo "$("$brew" --prefix mupdf-tools)/bin" >> "$GITHUB_PATH"
 
       - uses: taiki-e/install-action@v2
         with:
