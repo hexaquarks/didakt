@@ -55,7 +55,8 @@ impl ReferenceExcerpt {
                     dest_url,
                     ..
                 }) => {
-                    if link_type == LinkType::Inline && inactive > 0 {
+                    let source = SourceLink::parse_destination(&dest_url);
+                    if link_type == LinkType::Inline && (inactive > 0 || source.is_none()) {
                         visible.push_str(&text[range]);
                         events.find(|(event, _)| matches!(event, Event::End(TagEnd::Link)));
                         continue;
@@ -70,7 +71,7 @@ impl ReferenceExcerpt {
                     }
 
                     if link_type == LinkType::Inline
-                        && let Some(source) = SourceLink::parse_destination(&dest_url)
+                        && let Some(source) = source
                     {
                         inline.push(InlineSource {
                             label: start..visible.len(),
@@ -118,6 +119,7 @@ fn append_visible(visible: &mut String, event: Event<'_>) {
         | Event::DisplayMath(value)
         | Event::Html(value)
         | Event::InlineHtml(value) => visible.push_str(&value),
+        Event::TaskListMarker(checked) => visible.push_str(if checked { "[x] " } else { "[ ] " }),
         Event::SoftBreak
         | Event::HardBreak
         | Event::End(

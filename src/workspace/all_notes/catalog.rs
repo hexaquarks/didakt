@@ -346,6 +346,24 @@ mod tests {
     }
 
     #[test]
+    fn all_notes_keeps_visible_task_and_external_link_hits_with_reference_definitions() {
+        for (line, query) in [
+            ("- [x] Reviewed", "[x]"),
+            ("- [ ] Pending", "[ ]"),
+            ("[Manual](https://example.org/path?view=7)", "?view=7"),
+        ] {
+            for definition in ["", "\n\n[ref]: https://example.org"] {
+                let entry = notebook(format!("Overview\n\n{line}{definition}"));
+                let excerpt = entry.excerpt(query, 24);
+                assert!(excerpt.width() <= 24);
+                assert!(excerpt.spans.iter().any(|span| {
+                    span.content == query && span.style.fg == Some(theme::ATTENTION)
+                }));
+            }
+        }
+    }
+
+    #[test]
     fn all_notes_does_not_reparse_reference_labels_as_active_sources() {
         let literal = "[Orbit](didakt://arxiv/2610.90001/v1?p=7)";
         let destination = "didakt://arxiv/2610.90001/v1?p=8";
