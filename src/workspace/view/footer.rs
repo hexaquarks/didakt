@@ -1442,9 +1442,8 @@ fn standalone_editor_controls(
         footer.link(StatusCommand::Actions, "Actions");
     }
 
-    if footer.fits_width(escape.width() + footer.gap + pdf.width()) {
-        footer.push(escape, Some(back));
-    } else {
+    // Keep the current Escape action visible before shortening the PDF shortcut.
+    if !footer.push(escape, Some(back)) {
         footer.push(Line::from(theme::keycap("Esc")), Some(back));
     }
     if !footer.push(pdf, Some(StatusCommand::FocusPdf)) {
