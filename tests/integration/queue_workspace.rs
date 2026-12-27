@@ -98,7 +98,7 @@ fn queue_filter_opens_the_matching_author_and_keeps_the_query_on_return() {
     enter_queue(&mut workspace);
     wait(&mut workspace, "Up next  2");
     key(&mut workspace, KeyCode::Char('/'));
-    assert!(workspace.handle_paste("LoVeLaCe".into()));
+    assert!(workspace.handle_paste("paper LoVeLaCe Ada".into()));
     key(&mut workspace, KeyCode::Enter);
     let filtered = wait(&mut workspace, "Up next  1");
     assert!(!filtered.contains("Hidden paper"), "{filtered}");
@@ -594,6 +594,44 @@ fn compact_pdf_opened_from_saved_keeps_actions_for_a_queued_paper() {
 
     let saved = wait_at(&mut workspace, "All subjects", 53, 18);
     assert!(saved.contains(&paper.title), "{saved}");
+}
+
+#[test]
+fn compact_queue_names_finish_and_remove_and_keeps_undo_clickable() {
+    let profile = Profile::new();
+    profile.save_and_queue("2611.34934", "First paper", 1, false);
+    profile.save_and_queue("2611.34935", "Second paper", 1, false);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+
+    for (width, height, action) in [
+        (38, 15, "Finish"),
+        (38, 18, "Remove"),
+        (48, 18, "Finish"),
+        (48, 15, "Remove"),
+    ] {
+        let queue = wait_at(&mut workspace, "Up next  2", width, height);
+        let controls = queue.split_whitespace().collect::<Vec<_>>().join(" ");
+        let enter = if width == 38 { "↵" } else { "Enter" };
+        assert!(
+            controls.contains(&format!("{enter} Open f Finish x Remove a Actions")),
+            "{queue}"
+        );
+
+        click(&mut workspace, &queue, action, width, height);
+        let changed = wait_at(&mut workspace, "Up next  1", width, height);
+        let controls = changed.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(controls.contains("u Undo"), "{changed}");
+        assert!(
+            controls.contains("f Finish x Remove a Actions"),
+            "{changed}"
+        );
+        click(&mut workspace, &changed, "Undo", width, height);
+    }
+
+    let restored = wait_at(&mut workspace, "Up next  2", 48, 18);
+    assert!(restored.contains("First paper"), "{restored}");
+    assert!(restored.contains("Second paper"), "{restored}");
 }
 
 #[test]
@@ -1200,6 +1238,59 @@ fn wait_for_screen(
         assert!(Instant::now() < deadline, "Missing {expected:?}:\n{screen}");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn queue_actions_reveal_a_scrolled_away_title_before_acting_on_it() {
+    let profile = Profile::new();
+    for index in 1..=9 {
+        let id = format!("2611.1000{index}");
+        let title = format!("Coast survey {index}");
+        profile.save_and_queue(&id, &title, 1, false);
+    }
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    let area = ratatui::layout::Rect::new(0, 0, 48, 18);
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 12,
+        row: 9,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    let actions = [
+        (6, Some(KeyCode::Char('f'))),
+        (3, None),
+        (6, Some(KeyCode::Enter)),
+    ];
+    for (steps, shortcut) in actions {
+        let initial = wait_at(&mut workspace, "Coast survey 1", 48, 18);
+        assert!(initial.contains("Up next  9"), "{initial}");
+        for _ in 0..steps {
+            assert!(workspace.handle_mouse(wheel, area));
+            wait_at(&mut workspace, "Finish", 48, 18);
+        }
+
+        let scrolled = wait_at(&mut workspace, "Finish", 48, 18);
+        assert!(!scrolled.contains("Coast survey 1"), "{scrolled}");
+        assert!(scrolled.contains("Coast survey 3"), "{scrolled}");
+        if let Some(code) = shortcut {
+            key(&mut workspace, code);
+        } else {
+            click(&mut workspace, &scrolled, "Remove", 48, 18);
+        }
+
+        let revealed = wait_at(&mut workspace, "Coast survey 1", 48, 18);
+        assert!(revealed.contains("Up next  9"), "{revealed}");
+        assert!(!revealed.contains("Undo"), "{revealed}");
+    }
+
+    key(&mut workspace, KeyCode::Char('f'));
+    let changed = wait_at(&mut workspace, "Undo", 48, 18);
+    assert!(changed.contains("Up next  8"), "{changed}");
+    assert!(!changed.contains("Coast survey 1"), "{changed}");
+    key(&mut workspace, KeyCode::Char('u'));
+    wait_at(&mut workspace, "Up next  9", 48, 18);
 }
 
 #[test]

@@ -397,6 +397,12 @@ fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
         revision.id.clone(),
         untitled.id.clone(),
     ];
+    let outside_project = Paper {
+        id: PaperId::new("2611.34935", NonZeroU32::new(2).unwrap()),
+        authors: vec!["Outside Project".into()],
+        ..sparse.clone()
+    };
+    app.library.ensure_saved(outside_project).unwrap();
     app.library.ensure_saved(untitled).unwrap();
     for paper in [sparse, revision.clone()] {
         app.library.save(paper, ReadingPosition::default()).unwrap();
@@ -418,6 +424,7 @@ fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
     app.press(KeyCode::Down);
 
     let assert_order = |screen: String, labels: [&str; 4]| {
+        assert!(!screen.contains("Outside Project"), "{screen}");
         let rows =
             labels.map(|label| click_position(&screen, label, PROJECT_SIDEBAR_WIDTH as u16).0);
         assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{screen}");

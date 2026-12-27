@@ -1461,6 +1461,194 @@ fn source_rasters_survive_neighbor_prefetch_and_new_widths() {
     }
 }
 
+#[test]
+fn double_click_paints_only_the_word_rows_on_the_second_press() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let point = Position::new(8, 0);
+
+    graphics.begin_drag(point, None);
+    assert!(graphics.release_drag(point, false));
+    assert_eq!(graphics.selection_status(), None);
+
+    graphics.begin_drag(point, None);
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    assert!(graphics.selection.span(1).is_some());
+    terminal
+        .draw(|frame| {
+            graphics.draw(frame, VIEWPORT, &pdf.document, home);
+        })
+        .unwrap();
+
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
+    assert!(graphics.jobs.is_empty());
+
+    assert!(graphics.release_drag(point, false));
+    assert_eq!(graphics.selected_passage().as_deref(), Some("SURVEY"));
+
+    for occluded in [true, false] {
+        graphics.set_occluded(occluded);
+        terminal
+            .draw(|frame| {
+                graphics.draw(frame, VIEWPORT, &pdf.document, home);
+            })
+            .unwrap();
+
+        assert_eq!(
+            graphics.drag_pages[&key].painted_span,
+            graphics.selection.span(1)
+        );
+        assert!(graphics.jobs.is_empty());
+    }
+
+    assert!(graphics.open_picker(point, false));
+    graphics.dismiss_picker();
+
+    graphics.extend_selection(crossterm::event::KeyCode::Left, home);
+    assert_eq!(graphics.selected_passage().as_deref(), Some("SURVE"));
+    assert!(!graphics.uses_selection_rows());
+}
+
+#[test]
+fn disconnected_tmux_viewer_keeps_drag_rows_until_the_reader_closes() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("viewer.sock");
+    backend.tmux = true;
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    graphics.begin_drag(Position::new(2, 0), None);
+    assert!(graphics.drag_to(Position::new(11, 0)));
+
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    terminal
+        .draw(|frame| {
+            graphics.draw(frame, VIEWPORT, &pdf.document, home);
+        })
+        .unwrap();
+
+    let span = graphics.selection.span(1).unwrap();
+    let mut output = Vec::new();
+    assert!(!graphics.recover_uploads(&mut output).unwrap());
+    assert!(output.is_empty());
+    assert_eq!(graphics.drag_pages[&key].painted_span, Some(span));
+
+    graphics.clear();
+    assert!(graphics.drag_pages.is_empty());
+    assert!(!graphics.recover_uploads(&mut output).unwrap());
+}
+
+#[test]
+fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let original = graphics.prepared.peek(&key).unwrap().uploaded_id().unwrap();
+
+    graphics.begin_drag(Position::new(2, 0), None);
+    assert_eq!(graphics.selection_status(), None);
+    assert!(graphics.drag_to(Position::new(7, 1)));
+
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    let draw = |terminal: &mut Terminal<TestBackend>, graphics: &mut PageGraphics| {
+        terminal
+            .draw(|frame| {
+                graphics.draw(frame, VIEWPORT, &pdf.document, home);
+            })
+            .unwrap();
+    };
+    for point in [Position::new(9, 1), Position::new(5, 1)] {
+        assert!(graphics.drag_to(point));
+        draw(&mut terminal, &mut graphics);
+        assert!(graphics.drag_pages.contains_key(&key));
+        assert!(graphics.jobs.is_empty());
+        assert_eq!(
+            graphics.prepared.peek(&key).unwrap().uploaded_id(),
+            Some(original)
+        );
+    }
+
+    let held = graphics.selection.span(1).unwrap();
+    assert!(graphics.release_drag(Position::new(11, 0), false));
+    assert_ne!(graphics.selection.span(1).unwrap(), held);
+    assert!(graphics.selected_passage().unwrap().contains("SURVEY"));
+
+    // Until the next draw the blue rows still show the old endpoint.
+    let inside = Position::new(5, 0);
+    assert!(!graphics.open_picker(inside, false));
+    draw(&mut terminal, &mut graphics);
+    assert!(!graphics.open_picker(Position::new(18, 4), false));
+    assert!(graphics.open_picker(inside, false));
+    assert!(
+        graphics
+            .selection
+            .picker_label
+            .starts_with("Highlight\nCopy")
+    );
+
+    // The picker can open before the selected raster is ready.
+    terminal
+        .draw(|frame| {
+            graphics.paint_displayed(frame, VIEWPORT);
+        })
+        .unwrap();
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
+    graphics.dismiss_picker();
+
+    graphics.set_occluded(true);
+    draw(&mut terminal, &mut graphics);
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
+    graphics.set_occluded(false);
+
+    graphics.clear_selection();
+    draw(&mut terminal, &mut graphics);
+    assert!(graphics.drag_pages.is_empty());
+    assert!(!graphics.retired.contains(&original));
+}
+
 fn settle_viewport(
     terminal: &mut Terminal<TestBackend>,
     graphics: &mut PageGraphics,

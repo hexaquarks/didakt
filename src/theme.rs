@@ -190,8 +190,16 @@ pub(crate) fn pane_inset(area: Rect) -> Margin {
     }
 }
 
+pub(crate) const COMPACT_TAB_WIDTH: u16 = "AI Chat | Notes | Citations".len() as u16;
+
 pub(crate) fn paper_side_content(area: Rect) -> Rect {
-    area.inner(pane_inset(area))
+    // All three reader tabs share this inset, including when their labels compact.
+    if area.width >= COMPACT_TAB_WIDTH + 2 * PANEL_PADDING && area.height >= MIN_PADDED_PANE_HEIGHT
+    {
+        area.inner(Margin::new(PANEL_PADDING, 1))
+    } else {
+        area
+    }
 }
 
 pub fn keycap(key: &str) -> Span<'static> {

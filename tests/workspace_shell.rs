@@ -534,6 +534,70 @@ fn compact_tree_toggle_returns_to_the_open_page_and_preserves_the_wide_sidebar()
 }
 
 #[test]
+fn compact_notes_keeps_the_library_save_status_beside_navigation() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    let reader = draw(&workspace, COLUMNS, ROWS);
+    let action = if text(&reader).contains('') {
+        "s  "
+    } else {
+        "s  Save"
+    };
+    click_label(&mut workspace, &reader, action);
+    prefix(&mut workspace, '2');
+
+    for status in ["Saving…", "Saved"] {
+        for width in [44, 50, 59] {
+            let screen = text(&draw(&workspace, width, 15));
+            let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                controls.contains(&format!("Ctrl-x p PDF {status}")),
+                "{screen}"
+            );
+        }
+        if status == "Saving…" {
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, 50, 15)).contains("Saved")
+            });
+        }
+    }
+}
+
+#[test]
+fn compact_footer_keeps_the_pdf_shortcut_and_editor_draft() {
+    for mode in ['1', '2'] {
+        let profile = tempfile::tempdir().unwrap();
+        let mut workspace = offline_workspace(profile.path());
+        draw(&workspace, 48, 18);
+        prefix(&mut workspace, mode);
+        for ch in "paper draft".chars() {
+            press(&mut workspace, KeyCode::Char(ch));
+        }
+
+        for (width, height) in [(48, 15), (48, 18), (58, 18), (38, 15)] {
+            let editor = draw(&workspace, width, height);
+            let screen = text(&editor);
+            let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+            for action in ["Actions", "Esc Back", "Ctrl-x p PDF"] {
+                assert!(controls.contains(action), "{screen}");
+            }
+            if width >= 48 {
+                assert!(controls.contains("Ctrl-x a Actions"), "{screen}");
+            }
+
+            click_label(&mut workspace, &editor, "Ctrl-x p");
+            let reader = text(&draw(&workspace, width, height));
+            assert!(!reader.contains("paper draft"), "{reader}");
+            assert!(workspace.active_document().is_some(), "{reader}");
+
+            prefix(&mut workspace, mode);
+            let restored = text(&draw(&workspace, width, height));
+            assert!(restored.contains("paper draft"), "{restored}");
+        }
+    }
+}
+
+#[test]
 fn tiny_chat_keeps_escape_clickable_for_slash_suggestions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());

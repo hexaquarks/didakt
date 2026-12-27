@@ -48,9 +48,19 @@ impl Project {
 
     fn extend_papers(&mut self, papers: impl IntoIterator<Item = PaperId>) -> usize {
         let initial_count = self.papers.len();
-        for paper in papers {
-            if !self.papers.contains(&paper) {
-                self.papers.push(paper);
+        let papers = papers.into_iter();
+
+        // Keep small edits allocation-free for existing members. For bulk
+        // selections, avoid scanning the growing project for every edition.
+        if papers.size_hint().0 >= 32 {
+            let mut seen: HashSet<_> = self.papers.iter().cloned().collect();
+            let additions = papers.filter(|paper| seen.insert(paper.clone()));
+            self.papers.extend(additions);
+        } else {
+            for paper in papers {
+                if !self.papers.contains(&paper) {
+                    self.papers.push(paper);
+                }
             }
         }
 

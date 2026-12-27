@@ -65,6 +65,7 @@ pub(super) struct QueueView {
 struct Geometry {
     controls: Vec<(Rect, FilterControl)>,
     hits: Vec<super::library::row::Hit>,
+    obscured_selection: Option<usize>,
     pinned_count: usize,
     scroll: ListScroll,
 }
@@ -81,13 +82,13 @@ pub(super) enum Action {
     Work(QueueJob),
 }
 
-fn repeated_reading_titles(saved: &SavedPapers, reading: &[PaperId]) -> HashSet<String> {
+fn repeated_reading_titles(saved: &SavedPapers, reading: &[&PaperId]) -> HashSet<String> {
     let mut repeated = HashSet::new();
     if reading.len() < 2 {
         return repeated;
     }
 
-    let ids: HashSet<_> = reading.iter().collect();
+    let ids: HashSet<_> = reading.iter().copied().collect();
     let mut seen = HashSet::new();
     for entry in saved.entries() {
         let paper = &entry.paper;
@@ -146,11 +147,16 @@ impl QueueView {
 
         let query = self.query.to_lowercase();
         let terms: Vec<_> = query.split_whitespace().collect();
-        let papers: HashMap<_, _> = saved
-            .entries()
-            .iter()
-            .map(|entry| (&entry.paper.id, &entry.paper))
-            .collect();
+        let mut papers = HashMap::new();
+        if !self.queue.reading().is_empty() || !self.queue.up_next().is_empty() {
+            papers.extend(
+                saved
+                    .entries()
+                    .iter()
+                    .map(|entry| (&entry.paper.id, &entry.paper)),
+            );
+        }
+
         let visible = |id: &&PaperId| {
             papers
                 .get(*id)
@@ -163,7 +169,6 @@ impl QueueView {
             .iter()
             .map(|paper| &paper.id)
             .filter(visible)
-            .cloned()
             .collect();
         self.reading_count = ids.len();
         self.repeated_titles = repeated_reading_titles(saved, &ids);
@@ -173,12 +178,11 @@ impl QueueView {
                 .up_next()
                 .iter()
                 .map(|paper| &paper.id)
-                .filter(visible)
-                .cloned(),
+                .filter(visible),
         );
 
-        if self.paper_ids != ids {
-            self.paper_ids = ids;
+        if !self.paper_ids.iter().eq(ids.iter().copied()) {
+            self.paper_ids = ids.into_iter().cloned().collect();
             let geometry = self.geometry.get_mut();
             geometry.clear();
             geometry.scroll.reveal_selection();
@@ -419,10 +423,10 @@ impl QueueView {
         let Some(id) = self.selected_id() else {
             return (key == KeyCode::Enter && self.can_browse_saved()).then_some(Action::Saved);
         };
-        let command = match key {
-            KeyCode::Enter => return Some(Action::Open(id.clone())),
-            KeyCode::Char('f') => QueueJob::Finish(id.clone()),
-            KeyCode::Char(REMOVE_PAPER_KEY) => QueueJob::Remove(id.clone()),
+        let action = match key {
+            KeyCode::Enter => Action::Open(id.clone()),
+            KeyCode::Char('f') => Action::Work(QueueJob::Finish(id.clone())),
+            KeyCode::Char(REMOVE_PAPER_KEY) => Action::Work(QueueJob::Remove(id.clone())),
             _ => {
                 let geometry = self.geometry.get_mut();
                 if key == KeyCode::End {
@@ -437,7 +441,15 @@ impl QueueView {
                 return None;
             }
         };
-        Some(Action::Work(command))
+
+        // Wheel scrolling can leave just the byline, or no part of the target, on screen.
+        let geometry = self.geometry.get_mut();
+        if geometry.obscured_selection == Some(self.selected) {
+            geometry.scroll.reveal_selection();
+            return None;
+        }
+
+        Some(action)
     }
 
     pub(super) fn has_search(&self) -> bool {
@@ -506,6 +518,7 @@ impl QueueView {
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect, workspace: &Workspace, focused: bool) {
         let mut geometry = self.geometry.borrow_mut();
         geometry.hits.clear();
+        geometry.obscured_selection = Some(self.selected);
         if area.is_empty() {
             geometry.clear();
             return;

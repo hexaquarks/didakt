@@ -1932,6 +1932,95 @@ fn drag_without_auto_copy(workspace: &mut Workspace, start: Position, end: Posit
     manual.pop().unwrap()
 }
 
+fn first_word_cell(workspace: &mut Workspace) -> Position {
+    // Locate a painted cell in the first word independently of terminal dimensions.
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    wait_for_frame(workspace, |frame| frame.contains("Selected"));
+    let graphics = workspace.graphics.get_mut();
+    let point = workspace
+        .reader_pane
+        .get()
+        .positions()
+        .find(|&point| graphics.open_picker(point, true))
+        .expect("selected first word");
+    graphics.dismiss_picker();
+    graphics.hold_clipboard_writes();
+
+    point
+}
+
+fn click_pdf(workspace: &mut Workspace, point: Position) {
+    let left = MouseButton::Left;
+    mouse(
+        workspace,
+        point,
+        MouseEventKind::Down(left),
+        KeyModifiers::NONE,
+    );
+    mouse(
+        workspace,
+        point,
+        MouseEventKind::Up(left),
+        KeyModifiers::NONE,
+    );
+}
+
+#[test]
+fn toolbar_press_interrupts_repeated_clicks_and_unreleased_drags() {
+    let pdf = include_bytes!("../../tests/fixtures/reading-order.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let word = first_word_cell(&mut workspace);
+    let fit = toolbar_control(&workspace, KeyCode::Char('w')).unwrap();
+    click_pdf(&mut workspace, word);
+    click_pdf(&mut workspace, word);
+    assert!(workspace.graphics.get_mut().selected_passage().is_some());
+
+    click_pdf(&mut workspace, fit);
+    click_pdf(&mut workspace, word);
+    let graphics = workspace.graphics.get_mut();
+    assert_eq!(graphics.selected_passage(), None);
+    assert_eq!(graphics.take_clipboard_writes().len(), 1);
+
+    // The release outside the terminal never reached the reader.
+    mouse(
+        &mut workspace,
+        word,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    click_pdf(&mut workspace, fit);
+    let graphics = workspace.graphics.get_mut();
+    assert!(graphics.take_clipboard_writes().is_empty());
+}
+
+#[test]
+fn triple_click_copies_wrapped_text_only_in_the_clicked_column() {
+    let pdf = include_bytes!("../../tests/fixtures/reading-order.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let point = first_word_cell(&mut workspace);
+    for _ in 0..3 {
+        click_pdf(&mut workspace, point);
+    }
+
+    let graphics = workspace.graphics.get_mut();
+    let paragraph = graphics.selected_passage().unwrap();
+    assert!(paragraph.starts_with("Left column:"));
+    assert!(paragraph.ends_with("L/16 with baseline."));
+    assert!(!paragraph.contains("Right column"));
+    assert_eq!(graphics.take_clipboard_writes(), [paragraph.as_str()]);
+
+    // The picker only accepts the selection on the painted frame.
+    wait_for_frame(&mut workspace, |_| true);
+    let graphics = workspace.graphics.get_mut();
+    assert!(graphics.open_picker(point, true));
+    graphics.request_note();
+    assert_eq!(graphics.take_requested_note(), Some(paragraph));
+}
+
 #[test]
 fn auto_copy_off_keeps_explicit_pdf_copy_after_apply() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");

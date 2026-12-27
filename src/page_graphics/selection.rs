@@ -32,7 +32,7 @@ pub(crate) enum PassageAction {
 
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
 const COPYING: &str = "Copying…";
-const DOUBLE_CLICK: Duration = Duration::from_millis(450);
+const CLICK_INTERVAL: Duration = Duration::from_millis(450);
 const EDGE_INTERVAL: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -81,6 +81,19 @@ struct Cursor {
     index: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Click {
+    Single,
+    Double,
+    Triple,
+}
+
+struct LastClick {
+    point: Point,
+    time: Instant,
+    click: Click,
+}
+
 struct Drag {
     link: Option<Destination>,
     start: Point,
@@ -91,7 +104,7 @@ struct Drag {
 
 #[derive(Default)]
 pub(super) struct Selection {
-    last_click: Option<(Point, Instant)>,
+    last_click: Option<LastClick>,
     drag: Option<Drag>,
     pub(super) picker: Rect,
     pub(super) active_row: Option<usize>,
@@ -102,6 +115,7 @@ pub(super) struct Selection {
     job: Option<Extraction>,
     request: Option<Request>,
     range: Option<(Cursor, Cursor)>,
+    pub(super) word_selected: bool,
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     chat_copied_until: Option<Instant>,
@@ -145,6 +159,7 @@ enum SelectionAction {
 enum Request {
     Drag(Point, Point),
     Word(Point),
+    Paragraph(Point),
     Keyboard(usize, Region, KeyCode),
     Extend {
         anchor: Cursor,
@@ -158,7 +173,7 @@ impl Request {
     fn pages(self) -> std::ops::RangeInclusive<usize> {
         let (first, last) = match self {
             Self::Drag(start, end) => (start.page, end.page),
-            Self::Word(point) => (point.page, point.page),
+            Self::Word(point) | Self::Paragraph(point) => (point.page, point.page),
             Self::Keyboard(page, _, _) => (page, page),
             Self::Extend { anchor, page, .. } => (anchor.page, page),
         };
@@ -167,6 +182,25 @@ impl Request {
 }
 
 impl Selection {
+    fn next_click(&self, point: Point, now: Instant) -> Click {
+        let Some(last) = &self.last_click else {
+            return Click::Single;
+        };
+
+        if self.drag.is_some()
+            || last.point != point
+            || now.duration_since(last.time) > CLICK_INTERVAL
+        {
+            return Click::Single;
+        }
+
+        match last.click {
+            Click::Single => Click::Double,
+            Click::Double => Click::Triple,
+            Click::Triple => Click::Single,
+        }
+    }
+
     fn take_reveal(&mut self) -> Option<(usize, Region)> {
         self.reveal.take().filter(|_| self.follow_keyboard)
     }
@@ -251,6 +285,7 @@ impl Selection {
         }
 
         self.range = range;
+        self.word_selected = matches!(request, Request::Word(_)) && range.is_some();
         if self.range.is_none() {
             self.fail("No selectable text");
         }
@@ -293,16 +328,22 @@ impl Selection {
                 })?;
                 Some((anchor, head))
             }
-            Request::Word(point) => {
+            Request::Word(point) | Request::Paragraph(point) => {
                 let cursor = hit(point)?;
-                let word = self.pages[&point.page].word(cursor.index);
+                let page = &self.pages[&point.page];
+                let span = if matches!(request, Request::Paragraph(_)) {
+                    page.paragraph(cursor.index)?
+                } else {
+                    page.word(cursor.index)
+                };
+
                 Some((
                     Cursor {
-                        index: word.first,
+                        index: span.first,
                         ..cursor
                     },
                     Cursor {
-                        index: word.last,
+                        index: span.last,
                         ..cursor
                     },
                 ))
@@ -378,7 +419,7 @@ impl Selection {
         if let (Some(text), Some(path)) = (result.ok().and_then(|mut pages| pages.pop()), path) {
             self.pages.insert(page, text);
             self.resolve(path);
-        } else {
+        } else if self.request.is_some() {
             self.fail("PDF text failed");
         }
         true
@@ -528,12 +569,18 @@ impl PageGraphics {
             return false;
         };
 
-        // A previous raster can still be visible while the new one is being painted.
+        // Immediately after release the drag rows may still be covering the
+        // base page. Only accept the range actually drawn at this position.
         let target = Point::from(hit);
+        let mut painted = hit.key;
+        if let Some(page) = self.drag_pages.get(&hit.key) {
+            painted.selection = page.painted_span;
+        }
+
         let selected = selection.has_selected_text()
-            && hit.key.selection == selection.span(target.page)
+            && painted.selection == selection.span(target.page)
             && selection
-                .highlights(hit.key)
+                .highlights(painted)
                 .iter()
                 .any(|line| line.intersects(target.cell));
         let saved = hit.key.annotations == self.annotations.revision(target.page)
@@ -694,30 +741,46 @@ impl PageGraphics {
         };
 
         let start = Point::from(hit);
-        let double = self
-            .selection
-            .last_click
-            .is_some_and(|(last, time)| last == start && time.elapsed() <= DOUBLE_CLICK);
+        let now = Instant::now();
+        let click = self.selection.next_click(start, now);
 
+        // A second or third press can arrive while the first is still reading glyphs.
+        let pending = self.selection.job.take_if(|job| job.pages[0] == start.page);
         let cached = self.selection.pages.remove(&start.page);
         self.clear_selection();
         if let Some(page) = cached {
             self.selection.pages.insert(start.page, page);
         }
 
-        if double {
-            if let Some(path) = &self.path {
-                self.selection.request(path, Request::Word(start));
-            }
-        } else {
-            self.selection.last_click = Some((start, Instant::now()));
-        }
-
-        let link = if double {
-            None
-        } else {
+        self.selection.last_click = Some(LastClick {
+            point: start,
+            time: now,
+            click,
+        });
+        let link = if click == Click::Single {
             document.and_then(|document| start.link(document))
+        } else {
+            if let Some(path) = &self.path {
+                self.selection.job = pending;
+                let request = if click == Click::Double {
+                    Request::Word(start)
+                } else {
+                    Request::Paragraph(start)
+                };
+                self.selection.request(path, request);
+            }
+            None
         };
+
+        // Start collecting glyphs during the press. A click alone has no
+        // selection request, so a failed speculative read stays silent.
+        if click == Click::Single
+            && link.is_none()
+            && !self.selection.pages.contains_key(&start.page)
+            && let Some(path) = &self.path
+        {
+            self.selection.job = selection::extract(path, start.page).ok();
+        }
 
         self.selection.drag = Some(Drag {
             link,
@@ -739,13 +802,18 @@ impl PageGraphics {
         (Point::from(hit) == drag.start).then_some(target)
     }
 
+    pub(crate) fn dragging_text(&self) -> bool {
+        self.selection.drag.as_ref().is_some_and(|drag| drag.moved)
+    }
+
     pub(crate) fn end_drag(&mut self) {
         self.selection.drag = None;
+        self.selection.last_click = None;
     }
 
     pub(crate) fn release_drag(&mut self, point: Position, auto_copy: bool) -> bool {
         let handled = self.drag_to(point);
-        self.end_drag();
+        self.selection.drag = None;
 
         if handled && auto_copy {
             self.copy_mouse_selection();
@@ -1138,6 +1206,7 @@ impl Selection {
         };
 
         self.last_click = None;
+        self.word_selected = false;
 
         let Some((anchor, head)) = self.range else {
             // A page turn can precede its first painted frame. Follow the keyboard destination.
@@ -1273,7 +1342,11 @@ mod tests {
         let mut selection = Selection::default();
         selection.pages.insert(1, text);
 
-        for request in [Request::Word(blank), Request::Drag(blank, letter)] {
+        for request in [
+            Request::Word(blank),
+            Request::Paragraph(blank),
+            Request::Drag(blank, letter),
+        ] {
             selection.actions.push_back(SelectionAction::Copy);
             selection.request(Path::new("unused"), request);
 
@@ -1465,7 +1538,7 @@ mod tests {
 
             if mouse {
                 graphics.begin_drag(Position::new(0, 0), None);
-                graphics.end_drag();
+                graphics.release_drag(Position::new(0, 0), false);
                 graphics.begin_drag(Position::new(0, 0), None);
             } else {
                 graphics.extend_selection(KeyCode::Right, position);
@@ -1478,6 +1551,69 @@ mod tests {
 
     fn keyboard_reader(page_count: usize, displayed: ReadingPosition) -> PageGraphics {
         reader_with_height(page_count, displayed, 5)
+    }
+
+    fn click(graphics: &mut PageGraphics, point: Position) {
+        graphics.begin_drag(point, None);
+        assert!(graphics.release_drag(point, false));
+    }
+
+    #[test]
+    fn repeated_presses_select_word_then_paragraph_and_restart() {
+        let mut graphics = keyboard_reader(1, ReadingPosition::default());
+        graphics.selection.pages.insert(1, page("First sentence."));
+        let point = Position::new(2, 1);
+        click(&mut graphics, point);
+
+        graphics.begin_drag(point, None);
+        assert_eq!(graphics.selection.selected_text(), "First");
+        assert!(graphics.release_drag(point, false));
+
+        graphics.begin_drag(point, None);
+        assert_eq!(graphics.selection.selected_text(), "First sentence.");
+        assert!(graphics.release_drag(point, false));
+        assert_eq!(
+            graphics.selected_passage().as_deref(),
+            Some("First sentence.")
+        );
+
+        click(&mut graphics, point);
+        assert_eq!(graphics.selected_passage(), None);
+    }
+
+    #[test]
+    fn interrupted_clicks_do_not_promote_the_next_press() {
+        let point = Position::new(2, 1);
+        let other = Position::new(3, 1);
+        let mut graphics = keyboard_reader(2, ReadingPosition::default());
+        graphics.selection.pages.insert(1, page("First sentence."));
+
+        click(&mut graphics, point);
+        click(&mut graphics, point);
+        graphics.selection.last_click.as_mut().unwrap().time -=
+            CLICK_INTERVAL + Duration::from_millis(1);
+        click(&mut graphics, point);
+        assert_eq!(graphics.selected_passage(), None);
+
+        click(&mut graphics, point);
+        click(&mut graphics, other);
+        assert_eq!(graphics.selected_passage(), None);
+
+        graphics.begin_drag(other, None);
+        graphics.end_drag();
+        click(&mut graphics, other);
+        assert_eq!(graphics.selected_passage(), None);
+
+        click(&mut graphics, other);
+        graphics.begin_drag(other, None);
+        assert!(graphics.release_drag(point, false));
+        assert_eq!(graphics.selected_passage().as_deref(), Some("F"));
+        click(&mut graphics, other);
+        assert_eq!(graphics.selected_passage(), None);
+
+        graphics.selection.last_click.as_mut().unwrap().point.page = 2;
+        click(&mut graphics, other);
+        assert_eq!(graphics.selected_passage(), None);
     }
 
     fn picker_reader(page_count: usize) -> PageGraphics {

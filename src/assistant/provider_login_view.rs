@@ -237,7 +237,9 @@ impl ProviderDialog {
         let bottom = chat.bottom() - status_height;
         let status = Rect::new(chat.x, bottom, chat.width, status_height);
         frame.render_widget(Clear, status);
-        draw_chat_status(frame, status, model, level, usage);
+        if !status.is_empty() {
+            draw_chat_status(frame, chat, model, level, usage);
+        }
 
         let available = chat.height - status_height;
         let empty = self.step == Step::ChooseModel && self.models.is_empty();
@@ -282,6 +284,13 @@ impl ProviderDialog {
             } else {
                 body
             };
+        }
+
+        // When even the full terminal cannot fit a frame, keep the selected row visible.
+        if frame.area().height < 3 {
+            let body = Rect::new(chat.x, chat.y, chat.width, available);
+            frame.render_widget(Clear, body);
+            return body;
         }
 
         // A short Chat pane cannot hold the frame. Use the whole screen for the picker.
