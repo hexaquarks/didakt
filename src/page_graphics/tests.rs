@@ -1498,6 +1498,22 @@ fn double_click_paints_only_the_word_rows_on_the_second_press() {
 
     assert!(graphics.release_drag(point, false));
     assert_eq!(graphics.selected_passage().as_deref(), Some("SURVEY"));
+
+    for occluded in [true, false] {
+        graphics.set_occluded(occluded);
+        terminal
+            .draw(|frame| {
+                graphics.draw(frame, VIEWPORT, &pdf.document, home);
+            })
+            .unwrap();
+
+        assert_eq!(
+            graphics.drag_pages[&key].painted_span,
+            graphics.selection.span(1)
+        );
+        assert!(graphics.jobs.is_empty());
+    }
+
     assert!(graphics.open_picker(point, false));
     graphics.dismiss_picker();
 

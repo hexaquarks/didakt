@@ -29,6 +29,7 @@ pub(super) struct DragPage {
     clean: Arc<RgbImage>,
     marked: Arc<RgbImage>,
     content_height: u32,
+    dimmed: bool,
     rows: HashMap<u16, DragRow>,
 }
 
@@ -40,14 +41,14 @@ impl PageGraphics {
     }
 
     pub(super) fn retire_drag_pages(&mut self) {
-        for (_, page) in self.drag_pages.drain() {
-            page.retire(&mut self.retired);
+        for (_, mut page) in self.drag_pages.drain() {
+            page.retire_rows(&mut self.retired);
         }
     }
 
     pub(super) fn draw_drag(&mut self, frame: &mut Frame, area: Rect) {
         // Cover the final endpoint until the regular selected page takes over.
-        if self.occluded || (!self.uses_selection_rows() && self.drag_pages.is_empty()) {
+        if !self.uses_selection_rows() && (self.occluded || self.drag_pages.is_empty()) {
             self.retire_drag_pages();
             return;
         }
@@ -79,6 +80,12 @@ impl PageGraphics {
                 .remove(&key)
                 .unwrap_or_else(|| DragPage::new(&self.backend, key.cells, source, clean));
 
+            // A selected word stays on its own rows even behind a dialog.
+            if page.dimmed != self.occluded {
+                page.retire_rows(&mut self.retired);
+                page.dimmed = self.occluded;
+            }
+
             let lines = self.selection.highlights(PageKey {
                 selection: Some(span),
                 ..key
@@ -91,8 +98,8 @@ impl PageGraphics {
                 self.backdrop.uploads.push(upload);
             }
 
-            // A picker can interrupt a row before the selected page is ready.
-            // Keep the columns on its right and any upload under its first cell.
+            // Keep the columns to the right of a picker or dialog and any
+            // upload hidden under its first cell.
             page.draw_rows(
                 area,
                 slice,
@@ -100,7 +107,7 @@ impl PageGraphics {
                 &lines,
                 &mut self.retired,
                 |image, row| {
-                    let interrupted = picker.intersects(row);
+                    let interrupted = self.occluded || picker.intersects(row);
                     image.draw_slice(frame, row, 0, slice.left, interrupted, &discarded);
 
                     if interrupted
@@ -115,8 +122,8 @@ impl PageGraphics {
             self.drag_pages.insert(key, page);
         }
 
-        for (_, page) in previous {
-            page.retire(&mut self.retired);
+        for (_, mut page) in previous {
+            page.retire_rows(&mut self.retired);
         }
     }
 }
@@ -147,12 +154,17 @@ impl DragPage {
             clean,
             marked,
             content_height,
+            dimmed: false,
             rows: HashMap::new(),
         }
     }
 
-    fn retire(self, retired: &mut Vec<NonZeroU32>) {
-        retired.extend(self.rows.values().filter_map(|row| row.image.uploaded_id()));
+    fn retire_rows(&mut self, retired: &mut Vec<NonZeroU32>) {
+        retired.extend(
+            self.rows
+                .drain()
+                .filter_map(|(_, row)| row.image.uploaded_id()),
+        );
     }
 
     pub(super) fn recover_uploads(
@@ -238,7 +250,12 @@ impl DragPage {
             }
         }
 
-        DynamicImage::ImageRgb8(pixels)
+        let image = DynamicImage::ImageRgb8(pixels);
+        if self.dimmed {
+            terminal::dim_bitmap(image)
+        } else {
+            image
+        }
     }
 }
 
@@ -251,11 +268,12 @@ mod tests {
     fn selection_tints_original_ink_once_and_preserves_unselected_marks() {
         let clean = Rgb([80, 77, 55]);
         let saved = Rgb([80, 64, 20]);
-        let page = DragPage {
+        let mut page = DragPage {
             painted_span: None,
             clean: Arc::new(RgbImage::from_pixel(10, 20, clean)),
             marked: Arc::new(RgbImage::from_pixel(10, 20, saved)),
             content_height: 20,
+            dimmed: false,
             rows: HashMap::new(),
         };
 
@@ -268,5 +286,14 @@ mod tests {
             highlights::tinted(clean, highlights::SELECTION)
         );
         assert_eq!(pixels[(3, 4)], saved);
+
+        page.dimmed = true;
+        let dimmed = page.paint_row(strip, &[mark]).into_rgb8();
+        for x in [2, 3] {
+            let expected = pixels[(x, 1)]
+                .0
+                .map(|channel| channel / crate::theme::BACKDROP_CHANNEL_DIVISOR);
+            assert_eq!(dimmed[(x, 1)], Rgb(expected));
+        }
     }
 }

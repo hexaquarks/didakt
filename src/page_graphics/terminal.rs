@@ -249,7 +249,7 @@ pub(super) fn draw_fixed_regions(
     }
 }
 
-fn dim_bitmap(image: DynamicImage) -> DynamicImage {
+pub(super) fn dim_bitmap(image: DynamicImage) -> DynamicImage {
     let mut pixels = image.into_rgb8();
     for channel in pixels.as_mut() {
         *channel /= crate::theme::BACKDROP_CHANNEL_DIVISOR;
