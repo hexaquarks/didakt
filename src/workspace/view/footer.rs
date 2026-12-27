@@ -1123,7 +1123,8 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     let editor = pane_content(layout.chat);
     let side = if pdf.is_empty() && !workspace.showing_citations() {
         // Give the standalone editor's navigation and save status priority over padding.
-        let minimum = "Ctrl-x a Actions Esc Back Ctrl-x p PDF Saved".len() as u16;
+        let status = editor_save_width(workspace).max("Saved".len());
+        let minimum = ("Ctrl-x a Actions Esc Back Ctrl-x p PDF ".len() + status) as u16;
         let inset = theme::PANEL_PADDING.min(editor.width.saturating_sub(minimum) / 2);
         editor.inner(Margin::new(inset, 0))
     } else {
@@ -1381,7 +1382,12 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     };
 
     if standalone {
-        standalone_editor_controls(footer, escape.unwrap_or("Back"), extra);
+        standalone_editor_controls(
+            footer,
+            escape.unwrap_or("Back"),
+            extra,
+            editor_save_width(workspace),
+        );
         return;
     }
 
@@ -1404,10 +1410,21 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     }
 }
 
+fn editor_save_width(workspace: &Workspace) -> usize {
+    if workspace.notes.visible
+        && let Some(reader) = &workspace.reader
+        && let Some(status) = workspace.dashboard.save_status(&reader.paper.id)
+    {
+        return Line::raw(status).width();
+    }
+    0
+}
+
 fn standalone_editor_controls(
     footer: &mut PaneFooter,
     escape: &str,
     extra: Option<(StatusCommand, &str, &str)>,
+    save_width: usize,
 ) {
     let back = StatusCommand::Key(KeyCode::Esc);
     let navigation = [
@@ -1420,12 +1437,10 @@ fn standalone_editor_controls(
         .chain(extra)
         .map(|(_, key, label)| (key, label))
         .collect::<Vec<_>>();
-    let status_width = if extra.is_none() {
-        CONTROL_GAP + "Saved".len()
-    } else {
-        0
+    let status_width = |gap| {
+        if save_width > 0 { gap + save_width } else { 0 }
     };
-    if footer.fits_width(theme::shortcuts(&bindings).width() + status_width) {
+    if footer.fits_width(theme::shortcuts(&bindings).width() + status_width(footer.gap)) {
         for (command, key, label) in navigation.into_iter().chain(extra) {
             footer.shortcut(command, key, label);
         }
@@ -1435,7 +1450,7 @@ fn standalone_editor_controls(
     footer.gap = 1;
     let [actions, escape, pdf] =
         navigation.map(|(_, key, label)| compact_shortcut(key, label, theme::muted()));
-    let reserved = escape.width() + pdf.width() + 2 * footer.gap;
+    let reserved = escape.width() + pdf.width() + 2 * footer.gap + status_width(footer.gap);
     if actions.width() + reserved <= footer.width {
         footer.push(actions, Some(StatusCommand::Actions));
     } else {

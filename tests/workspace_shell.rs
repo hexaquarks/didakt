@@ -534,6 +534,36 @@ fn compact_tree_toggle_returns_to_the_open_page_and_preserves_the_wide_sidebar()
 }
 
 #[test]
+fn compact_notes_keeps_the_library_save_status_beside_navigation() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    let reader = draw(&workspace, COLUMNS, ROWS);
+    let action = if text(&reader).contains('') {
+        "s  "
+    } else {
+        "s  Save"
+    };
+    click_label(&mut workspace, &reader, action);
+    prefix(&mut workspace, '2');
+
+    for status in ["Saving…", "Saved"] {
+        for width in [44, 50, 59] {
+            let screen = text(&draw(&workspace, width, 15));
+            let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                controls.contains(&format!("Ctrl-x p PDF {status}")),
+                "{screen}"
+            );
+        }
+        if status == "Saving…" {
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, 50, 15)).contains("Saved")
+            });
+        }
+    }
+}
+
+#[test]
 fn compact_footer_keeps_the_pdf_shortcut_and_editor_draft() {
     for mode in ['1', '2'] {
         let profile = tempfile::tempdir().unwrap();
