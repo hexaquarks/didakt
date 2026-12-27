@@ -1,0 +1,185 @@
+import { readFile } from 'node:fs/promises';
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { test, expect, button, selectTool, start } from './fixtures';
+
+async function checkAccessibility(page: Page) {
+    await page.evaluate(() => document.fonts.ready);
+    const result = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+
+    const issues = result.violations.map(({ id, nodes }) => ({
+        id,
+        targets: nodes.map((node) => node.target.join(' '))
+    }));
+    expect.soft(issues).toEqual([]);
+}
+
+test('the static site uses the original wordmark and links to real local pages and papers', async ({
+    page
+}) => {
+    const targets = new Map<string, Set<string>>();
+
+    for (const path of ['/', '/docs/', '/shortcuts/', '/credits/']) {
+        await page.goto(path);
+        await expect(page.locator('h1')).toHaveCount(1);
+        const logo = page.locator('header .brand img');
+        await expect(logo).toBeVisible();
+        const image = await page.request.get(await logo.evaluate((element: HTMLImageElement) => element.src));
+        expect(await image.body()).toEqual(await readFile('../assets/didakt-light.svg'));
+        const links = await page
+            .locator('a[href]')
+            .evaluateAll((links) => links.map((link) => (link as HTMLAnchorElement).href));
+
+        for (const link of links) {
+            const url = new URL(link);
+            if (url.origin !== new URL(page.url()).origin) {
+                expect(url.protocol).toBe('https:');
+                continue;
+            }
+
+            const anchors = targets.get(url.pathname) ?? new Set<string>();
+            if (url.hash) {
+                anchors.add(url.hash.slice(1));
+            }
+            targets.set(url.pathname, anchors);
+        }
+    }
+
+    expect([...targets.keys()].filter((path) => path.endsWith('.pdf'))).toHaveLength(6);
+    for (const [path, anchors] of targets) {
+        const response = await page.request.get(path);
+        expect(response.status(), path).toBe(200);
+        if (path.endsWith('.pdf')) {
+            expect((await response.body()).subarray(0, 5).toString()).toBe('%PDF-');
+        } else {
+            const source = await response.text();
+            for (const anchor of anchors) {
+                expect(source, path + '#' + anchor).toContain('id="' + anchor + '"');
+            }
+        }
+    }
+});
+
+test('installation methods copy the right command and explain unavailable copying', async ({ page }) => {
+    await page.goto('/#install');
+    const install = page.locator('#install');
+    await button(install, 'Copy command').click();
+    await expect(page.locator('html')).toHaveAttribute('data-copied', 'brew install hexaquarks/tap/didakt');
+    await button(install, 'Cargo').click();
+    await button(install, 'Copy command').click();
+    await expect(page.locator('html')).toHaveAttribute(
+        'data-copied',
+        /^cargo install --locked --git https:.+ --tag v[\d.]+$/
+    );
+
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+    await button(install, 'Copy command').click();
+    await expect(install.getByRole('status')).toHaveText('Copy unavailable. Select the text.');
+    await button(install, 'Download').click();
+    await expect(install.getByRole('link', { name: /Download/ })).toHaveAttribute(
+        'href',
+        /didakt\/releases\/tag\/v[\d.]+$/
+    );
+    await install.getByRole('link', { name: 'Setup and terminal support' }).click();
+    await expect(page).toHaveURL(/\/docs\/#install$/);
+    await expect(page.locator('h2').first()).toHaveText('Install Didakt');
+});
+
+test('the guide and shortcuts work on a direct visit, filtered searches and empty states', async ({
+    page
+}) => {
+    await page.goto('/docs/');
+    await page.getByRole('navigation', { name: 'On this page' }).getByText('Notes and notebooks').click();
+    await page.getByRole('link', { name: 'editor shortcuts' }).click();
+    await expect(page).toHaveURL(/\/shortcuts\/#notes$/);
+
+    const filter = page.getByRole('searchbox', { name: 'Search shortcuts' });
+    await filter.fill('ctrl+x browse');
+    await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
+    await filter.fill('this is not a real binding');
+    await expect(page.getByText('No shortcuts found')).toBeVisible();
+    await button(page, 'Show all shortcuts').click();
+    await expect(filter).toBeFocused();
+    await expect(page.locator('.binding')).toHaveCount(122);
+});
+
+test('expand, reset and return from documentation without losing draft notes', async ({ page }) => {
+    await start(page);
+    await button(page, 'Expand playground').click();
+    await expect(page.locator('.expanded')).toBeVisible();
+    await selectTool(page, 'Notes');
+    const notes = page.getByRole('textbox', { name: 'Paper notes' });
+    await notes.fill('A draft note.');
+    await button(page, 'Reset playground').click();
+    await button(page.getByRole('dialog'), 'Cancel').click();
+    await expect(notes).toHaveValue('A draft note.');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.expanded')).toHaveCount(0);
+
+    await page.locator('footer').getByRole('link', { name: 'Docs' }).click();
+    await page.getByRole('link', { name: 'browser playground' }).click();
+    await expect(notes).toHaveValue('A draft note.');
+    await button(page, 'Reset playground').click();
+    await button(page.getByRole('dialog'), 'Reset playground').click();
+    await selectTool(page, 'Notes');
+    await expect(notes).toHaveValue(/Figure 1/);
+});
+
+test('the study links always return to the correct paper and figure', async ({ page }) => {
+    await start(page);
+    await button(page, 'Ravens and keas').click();
+    await button(page, 'Explore citations').click();
+    await expect(button(page, 'Cited by 1')).toBeVisible();
+    await button(page, 'Open paper notes').click();
+    await expect(page.getByRole('textbox', { name: 'Paper notes' })).toHaveValue(/Figure 1/);
+    await button(page, 'Read figure 1 on page 4').click();
+    await expect(page.locator('.count')).toHaveText('4/9');
+});
+
+test('WCAG A and AA rules across the home page, results and static guides', async ({ page }) => {
+    test.setTimeout(60000);
+    await start(page);
+    await checkAccessibility(page);
+    await button(page, 'Browse papers').click();
+    await checkAccessibility(page);
+
+    for (const route of ['/docs/', '/shortcuts/', '/credits/']) {
+        await page.goto(route);
+        await checkAccessibility(page);
+    }
+});
+
+test('the compact menu supports keyboard navigation, dismissal and same-site links', async ({
+    page,
+    isMobile
+}) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto('/');
+    const menu = button(page, 'Open menu');
+    const navigation = page.getByRole('navigation', { name: 'Main' });
+
+    await menu.focus();
+    await page.keyboard.press('Enter');
+    await expect(navigation.getByRole('link', { name: 'Playground' })).toBeFocused();
+    if (!isMobile) {
+        await page.keyboard.press('Tab');
+        await expect(navigation.getByRole('link', { name: 'Docs' })).toBeFocused();
+    }
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeFocused();
+
+    await menu.click();
+    await page.getByRole('heading', { level: 1 }).click({ position: { x: 5, y: 10 } });
+    await expect(navigation).toBeHidden();
+    if (isMobile) {
+        await menu.tap();
+        await navigation.getByRole('link', { name: 'Docs' }).tap();
+    } else {
+        await menu.click();
+        await navigation.getByRole('link', { name: 'Docs' }).click();
+    }
+    await expect(page).toHaveURL(/\/docs\/$/);
+    await expect(navigation).toBeHidden();
+});

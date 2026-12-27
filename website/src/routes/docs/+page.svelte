@@ -1,0 +1,230 @@
+<script lang="ts">
+    import Guide from '../../lib/components/Guide.svelte';
+    import Command from '../../lib/components/Command.svelte';
+    import { brew, cargo, release, repository } from '../../lib/site';
+
+    const chapters = [
+        { id: 'install', title: 'Installation' },
+        { id: 'browse', title: 'Find a paper' },
+        { id: 'read', title: 'Read a PDF' },
+        { id: 'library', title: 'Queue and projects' },
+        { id: 'notes', title: 'Notes and notebooks' },
+        { id: 'cite', title: 'Citations and export' },
+        { id: 'chat', title: 'AI Chat' },
+        { id: 'help', title: 'Troubleshooting' }
+    ];
+</script>
+
+<svelte:head>
+    <title>Docs — Didakt</title>
+    <meta
+        name="description"
+        content="Install Didakt on macOS or Linux. Find research papers, read PDFs, save notes and export a bibliography from the terminal."
+    />
+</svelte:head>
+
+<Guide
+    {chapters}
+    title="Getting started"
+    summary="Install Didakt, find a paper and bring its references into your next draft."
+>
+    <section id="install">
+        <h2>Install Didakt</h2>
+        <p>
+            Didakt runs on macOS and Linux. For sharp PDF pages, use a terminal with image support, such as
+            Ghostty or kitty.
+        </p>
+        <h3>Homebrew</h3>
+        <p>Homebrew installs Didakt and the MuPDF tools it uses to draw pages.</p>
+        <Command command={brew} />
+
+        <h3>Prebuilt binaries</h3>
+        <p>
+            Download <a href={repository + '/releases/tag/' + release} target="_blank" rel="noreferrer">
+                Didakt {release}
+            </a>
+            for your system. Choose <code>aarch64</code> for Apple silicon or 64-bit Arm, and
+            <code>x86_64</code>
+            for Intel or AMD. Extract the archive and put the
+            <code>didakt</code> executable on your <code>PATH</code>. Install MuPDF’s <code>mutool</code> separately.
+        </p>
+
+        <h3>Build with Cargo</h3>
+        <p>
+            Install Rust, Cargo and MuPDF tools first. On Linux you also need <code>pkg-config</code> and the D-Bus
+            development headers.
+        </p>
+        <Command command={cargo} />
+        <p>
+            For the latest changes, clone the <a href={repository} target="_blank" rel="noreferrer">
+                repository
+            </a> and run this in its root directory.
+        </p>
+        <Command command="cargo install --locked --path ." />
+
+        <h3>First launch</h3>
+        <p>
+            Linux requires the D-Bus runtime. To store API keys on Linux, you also need a Secret Service
+            provider on your session bus.
+        </p>
+        <Command command="didakt" />
+        <p>
+            This guide follows the current source. Your release may have fewer commands. Press <kbd>
+                Ctrl-x
+            </kbd>
+            then <kbd>?</kbd> to see the
+            <a href="/shortcuts/">keybindings</a> in your build.
+        </p>
+    </section>
+
+    <section id="browse">
+        <h2>Find a paper</h2>
+        <ol>
+            <li>
+                Open <strong>Browse</strong> from the library tree or press <kbd>Ctrl-x</kbd> <kbd>n</kbd>.
+            </li>
+            <li>
+                Pick a subject. Press <kbd>/</kbd> to search for papers or <kbd>g</kbd> to find a subject by name.
+            </li>
+            <li>
+                Move to the results with <kbd>Tab</kbd>. Read the abstract with <kbd>b</kbd> and open a paper
+                with <kbd>Enter</kbd>.
+            </li>
+        </ol>
+        <p>
+            Didakt searches arXiv for preprints, Europe PMC for biomedical research and OpenAlex across
+            fields. Open Settings with <kbd>Ctrl-x</kbd> <kbd>s</kbd> to choose sources or limit results to papers
+            with readable PDFs.
+        </p>
+        <h3>Follow a subject</h3>
+        <p>
+            Select a subject and press <kbd>s</kbd> to star it. Open <strong>What’s new</strong>
+            to see recent papers from the subjects you follow. Press <kbd>f</kbd> to show unread papers and
+            <kbd>m</kbd> to change a paper’s read status.
+        </p>
+    </section>
+
+    <section id="read">
+        <h2>Read a PDF</h2>
+        <p>
+            Open two papers to compare them in separate tabs. Switch between them with
+            <kbd>Ctrl-x</kbd> <kbd>[</kbd> and <kbd>Ctrl-x</kbd> <kbd>]</kbd>. Press <kbd>Ctrl-x</kbd>
+            <kbd>p</kbd> to focus the PDF.
+        </p>
+        <p>
+            Scroll with the wheel or <kbd>j</kbd> and <kbd>k</kbd>. Turn a page with the left and right
+            arrows. Press <kbd>w</kbd> to fit the width or <kbd>0</kbd> to see a whole page. Select a
+            thumbnail to jump to a figure. Use <strong>Sections</strong> when the paper has an outline.
+        </p>
+        <p>
+            To mark a passage, select the text and press <kbd>h</kbd>. Press <kbd>c</kbd> to choose a color or
+            <kbd>u</kbd> to remove a highlight at the selection.
+        </p>
+    </section>
+
+    <section id="library">
+        <h2>Queue and projects</h2>
+        <p>
+            Press <kbd>s</kbd> in a PDF to bookmark the paper. Find it in <strong>Saved papers</strong>
+            by title, author or paper ID. Press <kbd>c</kbd> in that list to clear search and subject filters.
+        </p>
+        <h3>Set a reading order</h3>
+        <p>
+            Select a paper and press <kbd>a</kbd> for Actions. Choose <strong>Add to queue</strong>
+            or <strong>Bookmark &amp; queue</strong>. In <strong>Reading queue</strong>, press <kbd>f</kbd> to
+            finish the paper. Press <kbd>u</kbd> to undo a finish or removal.
+        </p>
+        <h3>Collect papers for a project</h3>
+        <p>
+            Open <strong>Manage projects</strong> and press <kbd>n</kbd> to name a project. Open it and press
+            <kbd>+</kbd>
+            to browse saved papers. Mark editions with <kbd>Space</kbd>
+            and add them with <kbd>Enter</kbd>. Removing a paper from a project leaves it in your library.
+        </p>
+    </section>
+
+    <section id="notes">
+        <h2>Notes and notebooks</h2>
+        <p>
+            Open <strong>Notes</strong> with <kbd>Ctrl-x</kbd> <kbd>2</kbd> to write beside the paper. To keep
+            a result traceable, open the page that reports it and choose
+            <strong>Insert link to PDF page</strong> from <kbd>Ctrl-x</kbd> <kbd>a</kbd>. Find your paper
+            notes together in <strong>All notes</strong>.
+        </p>
+        <p>
+            Use a project notebook to compare findings across papers. While editing, press
+            <kbd>Ctrl-x</kbd> <kbd>i</kbd> to insert a source and <kbd>Ctrl-x</kbd> <kbd>g</kbd>
+            to review your sources. Press <kbd>Ctrl-x</kbd> <kbd>e</kbd> to export the note as Markdown.
+        </p>
+        <p>
+            The standard editor uses <kbd>Ctrl-u</kbd> to undo and <kbd>Ctrl-r</kbd> to redo. Vim mode adds
+            Normal, Insert and Visual modes. See the <a href="/shortcuts/#notes">editor shortcuts</a>.
+        </p>
+    </section>
+
+    <section id="cite">
+        <h2>Citations and export</h2>
+        <p>
+            With a paper open, press <kbd>Ctrl-x</kbd> <kbd>3</kbd>.
+            <strong>References</strong> lists earlier work the authors cited.
+            <strong>Cited by</strong> looks forward to papers that cite this one. Coverage depends on the
+            source. Press <kbd>Space</kbd> to filter for available PDFs.
+        </p>
+        <p>
+            To cite one paper, choose <strong>Cite</strong> in Actions. Didakt formats the selected edition as APA
+            7, BibTeX, IEEE or Chicago author-date. Check the authors and publication details against the PDF before
+            submitting.
+        </p>
+        <p>
+            To export a set, press <kbd>e</kbd> in a project’s paper list. Choose BibTeX for a
+            <code>.bib</code>
+            file or RIS for a reference manager. To export only works cited in a notebook, press <kbd>e</kbd> in
+            Sources.
+        </p>
+    </section>
+
+    <section id="chat">
+        <h2>AI Chat</h2>
+        <p>
+            You can browse, read and take notes without connecting an assistant. To ask about a paper, open <strong>
+                AI Chat
+            </strong>
+            with <kbd>Ctrl-x</kbd> <kbd>1</kbd>
+            and connect your chosen provider. Your question and paper context go to that provider.
+        </p>
+        <p>
+            In chat, press <kbd>Ctrl-x</kbd> <kbd>e</kbd> to ask about the current page. Select a cited page
+            to check the answer against the paper.
+            <kbd>Ctrl-x</kbd> <kbd>f</kbd> focuses the citations in a reply.
+        </p>
+        <p>
+            The <a href="/#playground">browser playground</a> uses six sample papers and scripted answers. It never
+            contacts an assistant. Reloading clears your changes.
+        </p>
+    </section>
+
+    <section id="help">
+        <h2>Troubleshooting</h2>
+        <h3>A PDF won’t open</h3>
+        <p>
+            In the same shell you use for Didakt, check that <code>mutool</code> is on your <code>PATH</code>.
+            If the command prints no path, install MuPDF tools and start Didakt again.
+        </p>
+        <Command command="command -v mutool" />
+        <p>
+            If only one paper fails, check whether the source offers an accessible PDF. Press <kbd>r</kbd> in the
+            reader to retry.
+        </p>
+        <h3>Pages look blocky</h3>
+        <p>
+            Didakt checks for image support at startup. If the check fails, it draws a low-resolution preview
+            with half-block characters. Try Ghostty or kitty directly, outside your multiplexer. A multiplexer
+            can block image commands even when the terminal supports them.
+        </p>
+        <h3>A note won’t save</h3>
+        <p>
+            Keep the editor open. Use <kbd>Ctrl-x</kbd> <kbd>y</kbd> to keep a recovery copy. Check available
+            disk space and write access, then retry a paper note with <kbd>Ctrl-x</kbd> <kbd>b</kbd>.
+        </p>
+    </section>
+</Guide>

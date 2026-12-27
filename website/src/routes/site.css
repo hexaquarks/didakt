@@ -1,0 +1,241 @@
+@font-face {
+    font-family: Newsreader;
+    src: url('@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2') format('woff2');
+    font-weight: 200 800;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: Newsreader;
+    src: url('@fontsource-variable/newsreader/files/newsreader-latin-wght-italic.woff2') format('woff2');
+    font-weight: 200 800;
+    font-style: italic;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Source Sans 3';
+    src: url('@fontsource-variable/source-sans-3/files/source-sans-3-latin-wght-normal.woff2') format('woff2');
+    font-weight: 200 900;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'JetBrains Mono';
+    src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2')
+        format('woff2');
+    font-weight: 100 800;
+    font-display: swap;
+}
+
+:root {
+    --body: 'Source Sans 3', sans-serif;
+    --serif: Newsreader, Georgia, serif;
+    --mono: 'JetBrains Mono', monospace;
+    --paper: #f8f7f1;
+    --page: #fffefa;
+    --ink: #15211f;
+    --secondary: #4d5955;
+    --muted: #59655f;
+    --rule: #d0d4ca;
+    --jade: #056853;
+    --tint: #e2eee5;
+    --edge: clamp(18px, 5vw, 82px);
+
+    background: var(--paper);
+    color: var(--ink);
+    font: 18px/1.55 var(--body);
+    font-synthesis: none;
+    scrollbar-color: #a8b3a9 var(--paper);
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+body,
+figure,
+h1,
+h2,
+h3,
+h4,
+p,
+pre,
+dl,
+dd,
+ul,
+ol {
+    margin: 0;
+}
+
+button,
+input,
+textarea,
+select {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    font: inherit;
+    background: transparent;
+    color: inherit;
+    border-radius: 0;
+    letter-spacing: inherit;
+}
+
+button,
+select,
+summary {
+    cursor: pointer;
+}
+
+button:disabled {
+    cursor: default;
+}
+
+button,
+a {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+
+a {
+    color: var(--jade);
+    text-decoration: none;
+}
+
+h1,
+h2,
+h3 {
+    font: 470 1em/1.07 var(--serif);
+    letter-spacing: -0.027em;
+    text-wrap: balance;
+}
+
+p {
+    text-wrap: pretty;
+}
+
+code,
+kbd,
+pre {
+    font-family: var(--mono);
+    font-variant-ligatures: none;
+}
+
+img,
+canvas,
+svg {
+    display: block;
+}
+
+svg {
+    flex: none;
+    stroke-width: 1.8;
+}
+
+::selection {
+    background: #bce5d9;
+    color: #12221c;
+}
+
+:focus-visible {
+    outline: 3px solid var(--jade);
+    outline-offset: 4px;
+    border-radius: 2px;
+}
+
+:target {
+    scroll-margin-top: 24px;
+}
+
+.wrap {
+    width: min(1260px, 100% - 2 * var(--edge));
+    margin-inline: auto;
+}
+
+.skip,
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    clip-path: inset(50%);
+}
+
+.skip:focus-visible {
+    z-index: 20;
+    left: 14px;
+    top: 14px;
+    width: auto;
+    height: auto;
+    padding: 8px 16px;
+    background: var(--page);
+    clip-path: none;
+}
+
+.button {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 9px;
+    min-height: 50px;
+    padding: 0 21px;
+    border-radius: 8px;
+    background: var(--jade);
+    color: white;
+    font: 600 17px/1.2 var(--body);
+    white-space: nowrap;
+    transition: background-color 140ms;
+}
+
+.button:hover {
+    background: #004f40;
+}
+
+.button.small {
+    min-height: 40px;
+    padding: 0 17px;
+    font-size: 16px;
+    border-radius: 7px;
+    background: var(--ink);
+}
+
+.button.small:hover {
+    background: var(--jade);
+}
+
+.text-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 36px;
+    font-weight: 600;
+    color: var(--jade);
+}
+
+.text-link:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+
+@media (max-width: 520px) {
+    .button.small {
+        padding: 0 13px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        transition: none !important;
+        animation: none !important;
+        scroll-behavior: auto !important;
+    }
+}
