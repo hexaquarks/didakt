@@ -3,7 +3,7 @@ use std::ops::Range;
 use ratatui::{Frame, layout::Rect, style::Style, text::Line};
 use ratatui_textarea::TextArea;
 
-use crate::theme;
+use crate::{markdown::StyledText, theme};
 
 use super::vim::Selection;
 
@@ -75,6 +75,7 @@ pub(super) fn highlight(
     active: bool,
     selected: Option<&Selection>,
     source_line: usize,
+    styles: &[StyledText],
 ) {
     let columns =
         selected.and_then(|selection| selection.row_columns(source_line, &raw.lines()[0]));
@@ -102,6 +103,34 @@ pub(super) fn highlight(
                 cell.set_style(theme::text_selection());
             } else if active {
                 cell.set_bg(theme::ELEVATED);
+            }
+        }
+    }
+
+    if columns.is_some() && !styles.is_empty() {
+        paint_selected_source(frame, area, raw, styles);
+    }
+}
+
+fn paint_selected_source(frame: &mut Frame, area: Rect, raw: &TextArea<'_>, styles: &[StyledText]) {
+    // Markdown uses byte offsets. TextArea uses character indices, including
+    // when tabs or wide glyphs occupy several terminal cells.
+    let offsets: Vec<_> = raw.lines()[0]
+        .char_indices()
+        .map(|(byte, _)| byte)
+        .collect();
+    let column = |byte| offsets.partition_point(|&offset| offset < byte);
+    let top = usize::from(raw.scroll_offset().0);
+    let buffer = frame.buffer_mut();
+
+    for span in styles {
+        let columns = column(span.bytes.start)..column(span.bytes.end);
+        for (row, y) in (area.top()..area.bottom()).enumerate() {
+            for x in selected_cells(raw, top + row, area.width, &columns) {
+                let cell = &mut buffer[(area.x + x, y)];
+                if cell.bg == theme::TEXT_SELECTION {
+                    cell.set_style(span.style);
+                }
             }
         }
     }

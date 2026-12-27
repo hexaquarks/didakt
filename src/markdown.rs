@@ -57,6 +57,8 @@ struct RenderedLink {
 pub(crate) struct SourceLine {
     pub(crate) rows: Vec<(Line<'static>, Vec<RowLink>)>,
     pub(crate) links: Vec<SourceLabel>,
+    /// Styles keyed by source bytes, before Markdown markers and destinations are hidden.
+    pub(crate) source_styles: Vec<StyledText>,
 }
 
 pub(crate) struct SourceLabel {
@@ -286,6 +288,11 @@ impl Markdown {
                 continue;
             }
 
+            if matches!(event, Event::Start(Tag::Link { .. })) {
+                source_lines
+                    .remember_style(range.clone(), Style::new().fg(theme::ACCENT).underlined());
+            }
+
             if let Event::Start(Tag::Link { dest_url, .. }) = &event
                 && renderer.destinations.is_empty()
                 && !renderer.struck_out()
@@ -305,7 +312,19 @@ impl Markdown {
                 continue;
             }
 
-            source_lines.render(&mut renderer, event, range);
+            let has_content = matches!(
+                event,
+                Event::Text(_) | Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_)
+            );
+            let before = renderer.text.len();
+            source_lines.render(&mut renderer, event, range.clone());
+            if has_content
+                && renderer.text.len() > before
+                && let Some(span) = renderer.styles.last()
+                && span.style != Style::default()
+            {
+                source_lines.remember_style(range, span.style);
+            }
         }
 
         source_lines.rows(renderer.finish(), width, lines)
@@ -414,6 +433,7 @@ struct SourceLines {
     starts: Vec<usize>,
     rendered: Vec<Range<usize>>,
     labels: Vec<Vec<SourceLabel>>,
+    source_styles: Vec<Vec<StyledText>>,
     current: usize,
 }
 
@@ -426,9 +446,36 @@ impl SourceLines {
 
         Self {
             labels: (0..starts.len()).map(|_| Vec::new()).collect(),
+            source_styles: vec![Vec::new(); starts.len()],
             starts,
             rendered,
             current: 0,
+        }
+    }
+
+    fn remember_style(&mut self, bytes: Range<usize>, mut style: Style) {
+        // A title's inverse ink belongs on its original fill. Use the title
+        // color as ink instead when a selection supplies the background.
+        if style.fg == Some(TITLE_TEXT) && style.bg == Some(TITLE_BACKGROUND) {
+            style.fg = Some(TITLE_BACKGROUND);
+        }
+        style.bg = None;
+
+        let first = self.starts.partition_point(|&start| start <= bytes.start) - 1;
+        for line in first..self.starts.len() {
+            let start = self.starts[line];
+            if start >= bytes.end {
+                break;
+            }
+
+            let end = self.starts.get(line + 1).map_or(bytes.end, |next| next - 1);
+            let range = bytes.start.max(start)..bytes.end.min(end);
+            if !range.is_empty() {
+                self.source_styles[line].push(StyledText {
+                    bytes: range.start - start..range.end - start,
+                    style,
+                });
+            }
         }
     }
 
@@ -470,17 +517,18 @@ impl SourceLines {
 
     fn rows(mut self, markdown: Markdown, width: usize, lines: Range<usize>) -> Vec<SourceLine> {
         self.rendered[self.current].end = markdown.text.len();
-        self.rendered[lines.clone()]
-            .iter()
-            .zip(&mut self.labels[lines])
-            .map(|(range, labels)| {
-                let links = std::mem::take(labels);
+        lines
+            .map(|line| {
+                let links = std::mem::take(&mut self.labels[line]);
+                let source_styles = std::mem::take(&mut self.source_styles[line]);
+                let range = self.rendered[line].clone();
                 let slice = &markdown.text[range.clone()];
                 let text = slice.trim_matches('\n');
                 if text.is_empty() {
                     return SourceLine {
                         rows: vec![(Line::default(), Vec::new())],
                         links,
+                        source_styles,
                     };
                 }
 
@@ -499,7 +547,11 @@ impl SourceLines {
                     .map(|row| markdown.linked_row(start + row.start..start + row.end, width))
                     .collect();
 
-                SourceLine { rows, links }
+                SourceLine {
+                    rows,
+                    links,
+                    source_styles,
+                }
             })
             .collect()
     }

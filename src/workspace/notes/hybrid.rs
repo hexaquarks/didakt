@@ -212,6 +212,7 @@ impl Hybrid {
         let DataCursor(source_line, column) = widget.cursor();
         let active = source_line - self.first_line;
         let source = &widget.lines()[source_line];
+
         // Project Standard and Vim selections through the same source rows. The
         // per-line editor only knows the caret row of a multiline selection.
         let standard = widget
@@ -267,16 +268,32 @@ impl Hybrid {
                 cursor.draw(frame, line_area, &mut raw);
                 draw_active_links(frame, line_area, &raw, &links, &mut self.link_hits);
                 if vim || selecting {
-                    gutter::highlight(frame, line_area, &raw, vim, selection, source);
+                    gutter::highlight(
+                        frame,
+                        line_area,
+                        &raw,
+                        vim,
+                        selection,
+                        source,
+                        &line.source_styles,
+                    );
                 }
-            } else if let Some(line) = selected.get_mut(&index) {
+            } else if let Some(raw) = selected.get_mut(&index) {
                 // A clipped first line should show its tail. Other selected lines
                 // start at the top, including a partially visible final line.
                 if skipped == 0 {
-                    line.move_cursor(CursorMove::Head);
+                    raw.move_cursor(CursorMove::Head);
                 }
-                draw_editor(frame, line_area, line, false);
-                gutter::highlight(frame, line_area, line, false, selection, source);
+                draw_editor(frame, line_area, raw, false);
+                gutter::highlight(
+                    frame,
+                    line_area,
+                    raw,
+                    false,
+                    selection,
+                    source,
+                    &line.source_styles,
+                );
             } else {
                 for ((row, links), y) in line.rows.iter().skip(skipped).zip(y..line_area.bottom()) {
                     let bounds = Rect::new(area.x, y, area.width, 1);
@@ -838,6 +855,28 @@ mod tests {
                 original
             );
         }
+    }
+
+    #[test]
+    fn selected_source_keeps_markdown_styles_after_a_wide_character() {
+        use ratatui::style::Modifier;
+
+        let source = "## Title\n界 **bold** [link](https://example.test)\n`code`\nend";
+        let mut widget = editor_widget(source);
+        widget.start_selection();
+        widget.move_cursor(CursorMove::Bottom);
+        let mut hybrid = Hybrid::default();
+        let selected = render(&mut hybrid, &widget, (48, 5), Hidden, None);
+
+        assert_eq!(selected[(3, 0)].fg, theme::ACCENT);
+        assert_eq!(selected[(5, 1)].symbol(), "b");
+        assert!(selected[(5, 1)].modifier.contains(Modifier::BOLD));
+        let link = &selected[(13, 1)];
+        assert_eq!(link.fg, theme::ACCENT);
+        assert!(link.modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(selected[(1, 2)].fg, theme::TEAL);
+        assert_eq!(selected[(1, 2)].bg, theme::TEXT_SELECTION);
+        assert_eq!(widget.lines().join("\n"), source);
     }
 
     #[test]
