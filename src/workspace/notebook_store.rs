@@ -129,26 +129,31 @@ fn transfer_markers(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
         .into_offset_iter()
         .filter_map(|(event, range)| {
             // Typing before a capture can turn its comment into inline HTML. Code stays literal.
-            if !matches!(event, Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock)) {
-                return None;
-            }
-
-            // An HTML block can include indentation and prose after the closing comment.
-            let html = text[range.clone()].trim_start_matches([' ', '\t']);
-            let end = html.find(TRANSFER_MARKER_SUFFIX)? + TRANSFER_MARKER_SUFFIX.len();
-            let (comment, rest) = html.split_at(end);
-            if !is_transfer_marker(comment) {
-                return None;
-            }
-
-            let start = range.end - html.len();
-            let at_line_start = start == 0 || text[..start].ends_with('\n');
-            if at_line_start && matches!(rest, "\n" | "\r\n") {
-                return Some(start..range.end);
-            }
-
-            Some(start..start + comment.len())
+            matches!(event, Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock)).then_some(range)
         })
+        .flat_map(move |range| html_markers(text, range))
+}
+
+fn html_markers(text: &str, range: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+    // Deleting a line break can join several capture comments in one Markdown HTML block.
+    let mut remaining = &text[range.clone()];
+    std::iter::from_fn(move || {
+        let html = remaining.trim_start_matches([' ', '\t']);
+        let end = html.find(TRANSFER_MARKER_SUFFIX)? + TRANSFER_MARKER_SUFFIX.len();
+        let (comment, rest) = html.split_at(end);
+        if !is_transfer_marker(comment) {
+            return None;
+        }
+        remaining = rest;
+
+        let start = range.end - html.len();
+        let at_line_start = start == 0 || text[..start].ends_with('\n');
+        if at_line_start && matches!(rest, "\n" | "\r\n") {
+            return Some(start..range.end);
+        }
+
+        Some(start..start + comment.len())
+    })
 }
 
 fn is_transfer_marker(line: &str) -> bool {
@@ -419,6 +424,30 @@ mod tests {
                 format!("{prefix}{suffix}\r\n\r\n{excerpt}"),
             );
             assert_eq!(append_to_text(&edited, transfer, excerpt).unwrap(), edited);
+        }
+    }
+
+    #[test]
+    fn adjacent_capture_comments_are_hidden_and_both_prevent_duplicate_retries() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let marker = |id| format!("<!-- didakt-transfer:{id} -->");
+        let literal = format!("\n\n```html\n{}{}\n```\n", marker(first), marker(second));
+
+        for gap in ["", "  "] {
+            let edited = format!(
+                "{}{}{}Tail text{literal}",
+                marker(first),
+                gap,
+                marker(second)
+            );
+            assert_eq!(
+                visible_markdown(&edited),
+                format!("{gap}Tail text{literal}")
+            );
+            for id in [first, second] {
+                assert_eq!(append_to_text(&edited, id, "Excerpt").unwrap(), edited);
+            }
         }
     }
 
