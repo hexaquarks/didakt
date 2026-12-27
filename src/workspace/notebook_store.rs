@@ -125,22 +125,29 @@ pub(super) fn visible_markdown(text: &str) -> String {
 }
 
 fn transfer_markers(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
-    // Typing before a capture can turn its comment into inline HTML. Code examples stay literal.
     Parser::new_ext(text, markdown::parser_options())
         .into_offset_iter()
         .filter_map(|(event, range)| {
-            let raw = &text[range.clone()];
-            let comment = match event {
-                Event::InlineHtml(_) => raw,
-                Event::Start(Tag::HtmlBlock)
-                    if range.start == 0 || text[..range.start].ends_with('\n') =>
-                {
-                    raw.trim_end_matches(['\r', '\n'])
-                }
-                _ => return None,
-            };
+            // Typing before a capture can turn its comment into inline HTML. Code stays literal.
+            if !matches!(event, Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock)) {
+                return None;
+            }
 
-            is_transfer_marker(comment).then_some(range)
+            // An HTML block can include indentation and prose after the closing comment.
+            let html = text[range.clone()].trim_start_matches([' ', '\t']);
+            let end = html.find(TRANSFER_MARKER_SUFFIX)? + TRANSFER_MARKER_SUFFIX.len();
+            let (comment, rest) = html.split_at(end);
+            if !is_transfer_marker(comment) {
+                return None;
+            }
+
+            let start = range.end - html.len();
+            let at_line_start = start == 0 || text[..start].ends_with('\n');
+            if at_line_start && matches!(rest, "\n" | "\r\n") {
+                return Some(start..range.end);
+            }
+
+            Some(start..start + comment.len())
         })
 }
 
@@ -391,6 +398,28 @@ mod tests {
             format!("{citation}\n\n{excerpt}")
         );
         assert_eq!(append_to_text(&edited, transfer, excerpt).unwrap(), edited);
+    }
+
+    #[test]
+    fn edits_around_a_capture_preserve_surrounding_text_and_do_not_repeat_the_excerpt() {
+        let transfer = Uuid::new_v4();
+        let marker = format!("<!-- didakt-transfer:{transfer} -->");
+        let excerpt = "## Paper note\n\n> Earlier observation.\n";
+
+        for (prefix, suffix) in [
+            ("  ", ""),
+            ("", "Field summary"),
+            ("  ", "Résumé du terrain"),
+            ("- ", "Compare both nights"),
+            ("> ", "Compare both nights"),
+        ] {
+            let edited = format!("{prefix}{marker}{suffix}\r\n\r\n{excerpt}");
+            assert_eq!(
+                visible_markdown(&edited),
+                format!("{prefix}{suffix}\r\n\r\n{excerpt}"),
+            );
+            assert_eq!(append_to_text(&edited, transfer, excerpt).unwrap(), edited);
+        }
     }
 
     #[test]
