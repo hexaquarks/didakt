@@ -153,10 +153,9 @@ impl EventSource for UnixInternalEventSource {
                 loop {
                     let read_count = read_complete(&self.tty, &mut self.tty_buffer)?;
                     if read_count > 0 {
-                        self.parser.advance(
-                            &self.tty_buffer[..read_count],
-                            read_count == TTY_BUFFER_SIZE,
-                        );
+                        let input = &self.tty_buffer[..read_count];
+                        let more = super::read_continues(&self.tty, input, TTY_BUFFER_SIZE);
+                        self.parser.advance(input, more);
 
                         #[cfg(feature = "bracketed-paste")]
                         self.parser

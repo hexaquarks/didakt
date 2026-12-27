@@ -479,9 +479,9 @@ impl PreparedPage {
             .split_once(KITTY_PLACEHOLDER)
             .expect("Kitty upload precedes the first placeholder");
 
-        // A split shares the decoder with other applications. Never send
-        // a standalone final chunk that could end a sibling pane's upload.
-        if !viewer.split {
+        // A file command is self-contained. Only reset the decoder before
+        // an inline upload, and never on the strength of a cached preflight.
+        if watch.local.is_none() && watch.can_reset_decoder(&viewer) {
             finish_incomplete_upload(writer)?;
         }
         let sequence = batch_tmux_upload(sequence, watch.client.input_limit);
@@ -1258,6 +1258,12 @@ impl UploadRecovery {
         }
     }
 
+    fn can_reset_decoder(&self, viewer: &GhosttyViewer) -> bool {
+        // A new split shares the decoder and may have its own upload in
+        // progress. Recheck the live pane layout before sending a bare tail.
+        !viewer.split && self.client.viewer().is_some_and(|current| !current.split)
+    }
+
     fn watch_upload(&mut self, sequence: &str) {
         // An immediate page turn can supersede a speculative preflight.
         self.local = None;
@@ -1287,7 +1293,7 @@ impl UploadRecovery {
         now: Instant,
         scrolling: bool,
     ) -> io::Result<UploadCheck> {
-        let Some(pending) = &self.pending else {
+        let Some(pending) = &mut self.pending else {
             return Ok(UploadCheck::Settled);
         };
         if self.local.as_ref().is_some_and(LocalUpload::consumed) {
@@ -1298,6 +1304,18 @@ impl UploadRecovery {
         if now < pending.check_at {
             return Ok(UploadCheck::Waiting);
         }
+
+        // A dialog may have covered the page for the entire recovery
+        // window. An unread file still needs its first inline transfer,
+        // even if the viewer no longer reports a discard counter.
+        if self.local.is_some() {
+            writer.write_all(pending.sequence.as_bytes())?;
+            self.local = None;
+            pending.expires_at = now + TMUX_UPLOAD_RECOVERY_WINDOW;
+            pending.record_replay();
+            return Ok(UploadCheck::Replayed);
+        }
+
         let Poll::Ready(viewer) = self.poll_viewer(scrolling) else {
             return Ok(UploadCheck::Waiting);
         };
@@ -1307,9 +1325,7 @@ impl UploadRecovery {
             return Ok(UploadCheck::Failed);
         };
         let discarded = viewer.discarded;
-        // The client may have stopped accepting files without dropping PTY bytes.
-        let missed_file = self.local.take().is_some();
-        if discarded == pending.discarded && !missed_file && !pending.waiting_for_quiet {
+        if discarded == pending.discarded && !pending.waiting_for_quiet {
             return Ok(UploadCheck::Settled);
         }
         if now >= pending.expires_at || pending.remaining == 0 {
@@ -1326,22 +1342,29 @@ impl UploadRecovery {
             return Ok(UploadCheck::Waiting);
         }
 
-        if !viewer.split {
+        let reset = self.can_reset_decoder(&viewer);
+        if reset {
             finish_incomplete_upload(writer)?;
         }
         writer.write_all(pending.sequence.as_bytes())?;
-        if !viewer.split {
+        if reset {
             // The discarded output can include the end of the original frame.
             // Release Ghostty even if the reader gets no further input.
             write_tmux_command(writer, EndSynchronizedUpdate)?;
         }
 
-        pending.remaining -= 1;
-        pending.waiting_for_quiet = false;
-        pending.check_at = Instant::now() + TMUX_UPLOAD_CHECK_INTERVAL;
+        pending.record_replay();
         self.pending = Some(pending);
 
         Ok(UploadCheck::Replayed)
+    }
+}
+
+impl PendingUpload {
+    fn record_replay(&mut self) {
+        self.remaining -= 1;
+        self.waiting_for_quiet = false;
+        self.check_at = Instant::now() + TMUX_UPLOAD_CHECK_INTERVAL;
     }
 }
 

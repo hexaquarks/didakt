@@ -827,6 +827,40 @@ def test_queued_wheel_reports_do_not_gain_speed_while_draining(binary, profile):
     assert position["pdf_scroll_row"] == down_ticks - up_ticks, position
 
 
+def test_wheel_report_split_at_the_mac_pty_limit_keeps_reading(binary, profile):
+    record = create_profile(profile, source="continuous-pages.pdf")
+    with launch(binary, profile) as terminal:
+        terminal.image()
+
+        # Fill the raw PTY with complete reports plus the Escape prefix
+        # of the next wheel event. Resume the only reader before continuing.
+        down = b"\x1b[<65;50;9M"
+        up = b"\x1b[<64;50;9M"
+        burst = down * 46 + up * 46 + DOWN * 3
+        assert len(burst) == 1021
+
+        os.kill(terminal.pid, signal.SIGSTOP)
+        try:
+            os.waitpid(terminal.pid, os.WUNTRACED)
+            os.set_blocking(terminal.fd, False)
+            accepted = os.write(terminal.fd, burst + down)
+            assert accepted == len(burst) + 1
+        finally:
+            os.set_blocking(terminal.fd, True)
+            os.kill(terminal.pid, signal.SIGCONT)
+
+        terminal.send(down[1:])
+        moved = terminal.wait_frame(lambda frame: viewport_frame(frame) and starts_at_row(frame, 4))
+        assert b"Saved papers" not in moved
+
+        terminal.send(b"\x1b")
+        terminal.wait(b"Saved papers")
+        terminal.quit()
+
+    position = json.loads(record.read_text())["position"]
+    assert position["page"] == 1 and position["pdf_scroll_row"] == 4, position
+
+
 def test_wheel_burst_reverses_across_the_seam_before_the_next_key(binary, profile):
     start = FIRST_PAGE_ROWS - 2
     record = create_profile(profile, source="continuous-pages.pdf", scroll_row=start)
@@ -1284,6 +1318,7 @@ def tmux_discard_counter(profile):
     shim.mkdir()
     tmux = shlex.quote(shutil.which("tmux"))
     counter_path = shlex.quote(str(counter))
+    split_request = shlex.quote(str(profile / "split-before-reply"))
 
     # Keep the real tmux transport and make its discard report deterministic.
     wrapper = shim / "tmux"
@@ -1291,7 +1326,15 @@ def tmux_discard_counter(profile):
         "#!/bin/sh\n"
         "case \"$*\" in\n"
         "  *client_discarded*)\n"
-        f"    {tmux} \"$@\" | awk -v discarded=\"$(cat {counter_path})\" "
+        f"    snapshot=$({tmux} \"$@\") || exit 1\n"
+        f"    if [ \"$1\" = -S ] && [ -f {split_request} ] && rm {split_request}; then\n"
+        f"      printf '%s\\n' \"$snapshot\" > {split_request}.snapshot\n"
+        f"      {tmux} -S \"$2\" split-window -d -v -l 4 -t graphics 'printf NEIGHBOR; read hold' || exit 1\n"
+        "    fi\n"
+        f"    if [ -f {split_request}.snapshot ]; then\n"
+        f"      snapshot=$(cat {split_request}.snapshot)\n"
+        "    fi\n"
+        f"    printf '%s\\n' \"$snapshot\" | awk -v discarded=\"$(cat {counter_path})\" "
         "'NF == 4 { $4 = discarded } { print }'\n"
         "    ;;\n"
         f"  *) exec {tmux} \"$@\" ;;\n"
@@ -1352,17 +1395,25 @@ def test_ghostty_tmux_replays_an_unread_local_page_inline(binary, profile):
     check_unread_page(binary, profile, split=False)
 
 
+def test_ghostty_tmux_recovers_an_unread_page_after_a_long_dialog(binary, profile):
+    check_unread_page(binary, profile, split=False, cover_page=True)
+
+
 def test_ghostty_tmux_split_never_finishes_another_panes_upload(binary, profile):
     check_unread_page(binary, profile, split=True)
 
 
-def check_unread_page(binary, profile, split):
+def test_ghostty_tmux_split_during_transfer_preflight_protects_the_neighbor(binary, profile):
+    check_unread_page(binary, profile, split=True, split_during_query=True)
+
+
+def check_unread_page(binary, profile, split, cover_page=False, split_during_query=False):
     create_profile(profile, source="continuous-pages.pdf", scroll_row=SEAM_ROW - 4)
     _, shim = tmux_discard_counter(profile)
     # Keep the reader at 19 rows with or without a four-row neighbor.
     rows = 25 if split else 20
     with ghostty_tmux_session(binary, profile, extra_path=shim, rows=rows) as (terminal, base, _):
-        if split:
+        if split and not split_during_query:
             subprocess.run(
                 [*base, "split-window", "-d", "-v", "-l", "4", "-t", "graphics",
                  "printf NEIGHBOR; read hold"],
@@ -1379,25 +1430,42 @@ def check_unread_page(binary, profile, split):
 
         terminal.send(KITTY_REPLY)
         terminal.wait(lambda data: b"Saved papers" in data and FRAME_END in data)
+        if split_during_query:
+            # Make the new pane live while the reader still sees the old
+            # viewer snapshot, up to the first file transfer.
+            (profile / "split-before-reply").touch()
         terminal.send(FOCUS_PDF + b"\r")
 
         # A client can accept the probe but miss the next file without tmux
         # dropping any bytes. Leave the page on disk until the recovery check.
         opened = terminal.wait(lambda data: local_kitty_file(data, b"T"))
+        if split_during_query:
+            (profile / "split-before-reply.snapshot").unlink()
         staged, path = local_kitty_file(opened, b"T")
         rgb = zlib.decompress(path.read_bytes())
         assert staged[b"f"] == b"24"
         assert int(staged[b"c"]) >= MIN_READER_COLUMNS
+
+        if cover_page:
+            terminal.send(RIGHT + b"\x18?")
+            terminal.wait(b"Keybindings")
+            # Keep the original page behind the backdrop past the three-second
+            # recovery deadline. Its transfer must resume on dismissal.
+            time.sleep(3.1)
+            assert path.exists()
+            terminal.send(b"\x1b")
 
         def replay(data):
             pages = graphics(data, frame_end=b"")
             return next(((h, pixels) for h, pixels in pages if h[b"i"] == staged[b"i"]), None)
 
         recovered = terminal.wait(replay)
+        if split_during_query:
+            assert b"NEIGHBOR" in opened + recovered
         inline, rgba = replay(recovered)
         resets = [cmd for cmd in KITTY_COMMAND.finditer(opened + recovered)
                   if b"m=0" in cmd[1] and not cmd[2]]
-        assert bool(resets) == (not split)
+        assert not resets
 
         assert not path.exists()
         for field in (b"s", b"v", b"c", b"r"):
@@ -1405,8 +1473,9 @@ def check_unread_page(binary, profile, split):
         for channel in range(3):
             assert rgb[channel::3] == rgba[channel::4]
 
-        terminal.send(DOWN * 4)
-        terminal.wait(kitty_row(0))
+        if not cover_page:
+            terminal.send(DOWN * 4)
+            terminal.wait(kitty_row(0))
         terminal.send(b"q")
         terminal.wait(b"DIDAKT_EXIT=0")
 
@@ -1688,7 +1757,9 @@ if __name__ == "__main__":
             test_ghostty_tmux_forwards_the_direct_page_raster,
             test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded,
             test_ghostty_tmux_replays_an_unread_local_page_inline,
+            test_ghostty_tmux_recovers_an_unread_page_after_a_long_dialog,
             test_ghostty_tmux_split_never_finishes_another_panes_upload,
+            test_ghostty_tmux_split_during_transfer_preflight_protects_the_neighbor,
             test_ghostty_tmux_stages_the_next_page_before_the_first_scroll,
             test_ghostty_tmux_stages_a_page_beyond_half_a_viewport,
             test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles,
@@ -1701,6 +1772,10 @@ if __name__ == "__main__":
             test_tmux_background_preserves_sibling_options,
             *ghostty_tmux_tests,
         )
+        mac_tests = ()
+        if sys.platform == "darwin":
+            mac_tests = (test_wheel_report_split_at_the_mac_pty_limit_keeps_reading,)
+
         tests = (
             test_retry,
             test_retry_restores_visible_page_thumbnails,
@@ -1717,6 +1792,7 @@ if __name__ == "__main__":
             test_reader_wheel_chain_clamps_at_the_top_before_reversing,
             test_reader_swipe_draws_intermediate_rows_in_both_directions,
             test_queued_wheel_reports_do_not_gain_speed_while_draining,
+            *mac_tests,
             test_wheel_burst_reverses_across_the_seam_before_the_next_key,
             test_model_picker_dims_both_pages_at_the_seam,
             test_help_does_not_retire_or_reupload_displayed_pages,

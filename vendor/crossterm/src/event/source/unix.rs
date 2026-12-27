@@ -10,6 +10,36 @@ pub(crate) use self::tty::UnixInternalEventSource;
 #[cfg(not(feature = "use-dev-tty"))]
 pub(crate) use self::mio::UnixInternalEventSource;
 
+// Didakt patch for Crossterm 0.29.0. A macOS raw PTY can fill up two
+// bytes before our read buffer. A wheel report split there may leave
+// just its Escape prefix, which would otherwise close the reader.
+fn read_continues(
+    _tty: &crate::terminal::sys::file_descriptor::FileDesc<'_>,
+    input: &[u8],
+    capacity: usize,
+) -> bool {
+    if input.len() == capacity {
+        return true;
+    }
+
+    #[cfg(all(target_os = "macos", not(feature = "libc")))]
+    if input.len() == 1_022 && input.ends_with(b"\x1b") {
+        use rustix::event::{poll, PollFd, PollFlags, Timespec};
+
+        // Give the blocked writer time to resume. Never defer a genuine
+        // Escape indefinitely or add latency to ordinary short reads.
+        let mut descriptors = [PollFd::new(_tty, PollFlags::IN)];
+        let wait = Timespec {
+            tv_sec: 0,
+            tv_nsec: 8_000_000,
+        };
+        return matches!(poll(&mut descriptors, Some(&wait)), Ok(1))
+            && descriptors[0].revents().contains(PollFlags::IN);
+    }
+
+    false
+}
+
 #[cfg(feature = "bracketed-paste")]
 const PASTE_START: &[u8] = b"\x1b[200~";
 
