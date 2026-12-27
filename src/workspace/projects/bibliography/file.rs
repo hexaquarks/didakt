@@ -135,7 +135,8 @@ pub(super) fn save_and_check_destination(
     match save(storage, path, contents, confirmed)? {
         SaveOutcome::Replace(existing) => Ok(Some(existing)),
         SaveOutcome::Saved(destination) => {
-            assert_eq!(destination, path.canonicalize()?);
+            let expected = path.canonicalize().expect("saved file must exist");
+            assert_eq!(destination, expected);
             Ok(None)
         }
     }
