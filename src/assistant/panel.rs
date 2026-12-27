@@ -40,8 +40,9 @@ const MIN_TRANSCRIPT_WITH_HEADING_ROWS: u16 = HEADING_ROWS + HEADER_GAP_ROWS + M
 const INPUT_VERTICAL_PADDING: u16 = 1;
 const MIN_SPARE_ROWS_FOR_HEADER_GAP: u16 = 11;
 const MIN_PADDED_COMPOSER_WIDTH: u16 = 24;
-const MIN_PADDED_STATUS_WIDTH: u16 = 29;
+const WIDE_STATUS_WIDTH: u16 = 38;
 const HISTORY_ROWS_BEFORE_PADDING: u16 = 6;
+const PADDED_INPUT_SPARE_ROWS: u16 = HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2;
 const MIN_HISTORY_ROWS: u16 = 1;
 const CHAT_TAB_SPACES: &str = "    ";
 // Reserve a separator, an answer heading, its blank line, and the first body row.
@@ -156,13 +157,15 @@ impl Assistant {
             !self.selection.borrow().selecting(),
         );
         self.selection.borrow_mut().update(frame, visible);
-        draw_chat_status(
-            frame,
-            layout.status,
-            self.model_label(),
-            self.status_level(),
-            self.usage,
-        );
+        if !layout.status.is_empty() {
+            draw_chat_status(
+                frame,
+                inner,
+                self.model_label(),
+                self.status_level(),
+                self.usage,
+            );
+        }
 
         if focused && !self.is_pending() {
             let menu = layout.history.union(layout.feedback);
@@ -301,13 +304,12 @@ impl<'a> ChatLayout<'a> {
             0
         };
 
-        let padding = if inner.width >= MIN_PADDED_COMPOSER_WIDTH
-            && spare_rows >= HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2
-        {
-            INPUT_VERTICAL_PADDING
-        } else {
-            0
-        };
+        let padding =
+            if inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows >= PADDED_INPUT_SPARE_ROWS {
+                INPUT_VERTICAL_PADDING
+            } else {
+                0
+            };
 
         let header_gap = if heading_height > 0
             && (has_transcript || (padding > 0 && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP))
@@ -373,14 +375,20 @@ impl<'a> ChatLayout<'a> {
 
 pub(super) fn draw_chat_status(
     frame: &mut Frame,
-    area: Rect,
+    chat: Rect,
     model: &str,
     selected_level: Option<ExplanationLevel>,
     usage: Usage,
 ) {
     // Anchor the label independently of the draft height, including while the picker is open.
-    let inset = u16::from(area.width >= MIN_PADDED_STATUS_WIDTH);
-    let area = area.inner(Margin::new(inset, 0));
+    let Some(row) = chat.rows().next_back() else {
+        return;
+    };
+
+    let empty_input_height = HEADING_AND_STATUS_ROWS + MIN_COMPOSER_ROWS + PADDED_INPUT_SPARE_ROWS;
+    let padded = chat.width >= WIDE_STATUS_WIDTH
+        || (chat.width >= MIN_PADDED_COMPOSER_WIDTH && chat.height >= empty_input_height);
+    let area = row.inner(Margin::new(u16::from(padded), 0));
     let available = area.width.saturating_sub(model.cell_width());
     let level = selected_level.map(|level| status_level_label(level, available));
     let level_width = level.map_or(0, |text| text.cell_width() + 1);

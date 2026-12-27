@@ -853,6 +853,27 @@ fn a_dollar_inside_a_bracket_delimiter_keeps_malformed_math_literal() {
 }
 
 #[test]
+fn narrow_model_label_tracks_the_empty_input_in_tiny_and_tall_panes() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    for height in [5, 38] {
+        let mut terminal = Terminal::new(TestBackend::new(30, height)).unwrap();
+        let area = Rect::new(0, 0, 30, height);
+        let conversation = Conversation::default();
+        let layout = ChatLayout::new(area, 0, &conversation, false, false);
+        let x = layout.padding + composer::PROMPT.cell_width();
+
+        terminal
+            .draw(|frame| {
+                draw_chat_status(frame, area, "Auto", None, Usage::default());
+            })
+            .unwrap();
+
+        assert_eq!(terminal.backend().buffer()[(x, height - 1)].symbol(), "A");
+    }
+}
+
+#[test]
 fn compact_status_keeps_model_versions_and_shortens_only_when_needed() {
     use ExplanationLevel::{Advanced, Beginner, Expert, Intermediate, Novice};
     use ratatui::{Terminal, backend::TestBackend};
