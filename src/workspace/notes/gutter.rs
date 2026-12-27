@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use ratatui::{Frame, layout::Rect, style::Style, text::Line};
+use ratatui::{Frame, buffer::CellWidth, layout::Rect, style::Style, text::Line};
 use ratatui_textarea::TextArea;
 
 use crate::{markdown::StyledText, theme};
@@ -91,15 +91,17 @@ pub(super) fn highlight(
 
         for x in area.left()..area.right() {
             let cell = &mut buffer[(x, y)];
-            if cell.bg == theme::FOCUS {
-                continue;
-            }
-
-            if whole_line
+            let in_range = whole_line
                 || selection
                     .as_ref()
-                    .is_some_and(|cells| cells.contains(&(x - area.x)))
-            {
+                    .is_some_and(|cells| cells.contains(&(x - area.x)));
+
+            if cell.bg == theme::FOCUS {
+                // Shift-Left can put the entire selection under the block caret.
+                if in_range {
+                    cell.set_style(Style::new().bg(theme::LAVENDER).underlined());
+                }
+            } else if in_range {
                 cell.set_style(theme::text_selection());
             } else if active {
                 cell.set_bg(theme::ELEVATED);
@@ -136,27 +138,37 @@ fn paint_selected_source(frame: &mut Frame, area: Rect, raw: &TextArea<'_>, styl
     }
 }
 
-// The editor owns tab expansion, wide glyphs and wrapping. Locate the selection
-// edges in its screen map so the paint and the subsequent edit cover the same text.
+// Use TextArea's actual wrap boundaries, then measure only the source in
+// this row. Inverting individual screen columns loses zero-width accents
+// and maps empty padding to the first character of the next row.
 pub(super) fn selected_cells(
     raw: &TextArea<'_>,
     row: usize,
     width: u16,
     columns: &Range<usize>,
 ) -> Range<u16> {
-    let boundary = |column: usize| {
-        let mut left = 0;
-        let mut right = width;
-        while left < right {
-            let middle = left + (right - left) / 2;
-            if raw.screen_to_data(row, usize::from(middle)).1 < column {
-                left = middle + 1;
-            } else {
-                right = middle;
-            }
-        }
-        left
-    };
+    let start = raw.screen_to_data(row, 0).1;
+    let end = raw.screen_to_data(row, usize::from(width) + 1).1;
+    let first = start.max(columns.start);
+    let last = end.min(columns.end);
+    if first >= last {
+        return 0..0;
+    }
 
-    boundary(columns.start)..boundary(columns.end)
+    let tab = u16::from(raw.tab_length()).max(1);
+    let mut left = 0;
+    let mut right = 0;
+    for (column, ch) in raw.lines()[0].chars().enumerate().take(last).skip(start) {
+        let cells = match ch {
+            '\t' => tab - right % tab,
+            ch if ch.is_control() => 0,
+            ch => ch.encode_utf8(&mut [0; 4]).cell_width(),
+        };
+        right = right.saturating_add(cells).min(width);
+        if column < first {
+            left = right;
+        }
+    }
+
+    left..right
 }

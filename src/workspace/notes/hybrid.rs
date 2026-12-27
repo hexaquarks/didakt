@@ -846,7 +846,12 @@ mod tests {
             assert_eq!(selected[(9, 1)].bg, fill);
             assert_eq!(selected[(2, 2)].bg, fill);
             assert_ne!(selected[(4, 2)].bg, fill);
-            assert_eq!(selected[(head.1, head.0)].bg, theme::FOCUS);
+            let caret = if head == first {
+                theme::LAVENDER
+            } else {
+                theme::FOCUS
+            };
+            assert_eq!(selected[(head.1, head.0)].bg, caret);
 
             widget.cancel_selection();
             widget.move_cursor(CursorMove::Jump(anchor.0, anchor.1));
@@ -880,6 +885,59 @@ mod tests {
     }
 
     #[test]
+    fn standard_selection_after_a_combining_mark_matches_the_next_edit() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut widget = editor_widget("e\u{301}fox");
+        widget.move_cursor(CursorMove::Jump(0, 2));
+        widget.input(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+
+        let mut hybrid = Hybrid::default();
+        let selected = render(&mut hybrid, &widget, (8, 2), Hidden, None);
+        assert_eq!(selected[(1, 0)].symbol(), "f");
+        assert_eq!(selected[(1, 0)].bg, theme::TEXT_SELECTION);
+        assert_ne!(selected[(0, 0)].bg, theme::TEXT_SELECTION);
+
+        widget.insert_char('X');
+        assert_eq!(widget.lines(), &["e\u{301}Xox"]);
+    }
+
+    #[test]
+    fn selection_at_a_word_wrap_does_not_mark_the_previous_rows_padding() {
+        let mut widget = editor_widget("one hello");
+        widget.move_cursor(CursorMove::Jump(0, 4));
+        widget.start_selection();
+        widget.move_cursor(CursorMove::Forward);
+
+        let mut hybrid = Hybrid::default();
+        let selected = render(&mut hybrid, &widget, (6, 3), Hidden, None);
+        assert_eq!(selected[(0, 1)].symbol(), "h");
+        assert_eq!(selected[(0, 1)].bg, theme::TEXT_SELECTION);
+        for x in 4..6 {
+            assert_ne!(selected[(x, 0)].bg, theme::TEXT_SELECTION);
+        }
+    }
+
+    #[test]
+    fn reverse_selection_is_visible_even_when_only_the_cursor_cell_is_selected() {
+        let mut widget = editor_widget("notes");
+        let mut hybrid = Hybrid::default();
+        widget.move_cursor(CursorMove::Jump(0, 1));
+        let ordinary = render(&mut hybrid, &widget, (12, 2), Hidden, None);
+
+        widget.move_cursor(CursorMove::Forward);
+        widget.start_selection();
+        widget.move_cursor(CursorMove::Back);
+        let selected = render(&mut hybrid, &widget, (12, 2), Hidden, None);
+
+        assert_ne!(selected[(1, 0)], ordinary[(1, 0)]);
+        assert_eq!(selected[(0, 0)], ordinary[(0, 0)]);
+        assert_eq!(selected[(2, 0)], ordinary[(2, 0)]);
+        widget.insert_char('X');
+        assert_eq!(widget.lines(), &["nXtes"]);
+    }
+
+    #[test]
     fn visual_block_uses_source_columns_across_wide_glyphs_and_wraps() {
         let mut widget = editor_widget("abc界efghij\nabcdefghij");
         widget.move_cursor(CursorMove::Jump(1, 6));
@@ -894,7 +952,7 @@ mod tests {
         let highlighted: String = buffer
             .content()
             .iter()
-            .filter(|cell| cell.bg == selected || cell.bg == theme::FOCUS)
+            .filter(|cell| cell.bg == selected || cell.bg == theme::LAVENDER)
             .map(|cell| cell.symbol().trim())
             .collect();
         assert_eq!(highlighted, "界efgdefg");
@@ -913,7 +971,7 @@ mod tests {
         assert_ne!(buffer[(3, 0)].bg, selected);
         assert_eq!(buffer[(4, 0)].bg, selected);
         assert_eq!(buffer[(2, 1)].bg, selected);
-        assert_eq!(buffer[(3, 1)].bg, theme::FOCUS);
+        assert_eq!(buffer[(3, 1)].bg, theme::LAVENDER);
         assert_eq!(buffer[(4, 1)].bg, theme::ELEVATED);
         assert_eq!(buffer[(2, 2)].symbol(), "l");
 
