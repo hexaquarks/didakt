@@ -2353,6 +2353,41 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
 }
 
 #[test]
+fn open_sections_distinguishes_keyboard_focus_in_solarized() {
+    use crate::theme::ThemeName;
+
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    press(&mut workspace, KeyCode::Char('w'));
+
+    let sections = KeyCode::Char('t');
+    let icon = |workspace: &Workspace| {
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let mut point = toolbar_control(workspace, sections).unwrap();
+        point.x += 1;
+        terminal.backend().buffer()[point].clone()
+    };
+
+    for name in [ThemeName::SolarizedDark, ThemeName::SolarizedLight] {
+        workspace.editor_settings.theme = name;
+        let open = icon(&workspace);
+        assert_eq!(open.symbol(), "▾");
+
+        let reader = workspace.reader.as_ref().unwrap();
+        reader.toolbar_focus.set(Some(sections));
+        let focused = icon(&workspace);
+        assert_eq!(focused.symbol(), open.symbol());
+        assert_ne!(focused.bg, open.bg);
+
+        reader.toolbar_focus.set(None);
+        assert_eq!(icon(&workspace), open);
+    }
+}
+
+#[test]
 fn sections_button_stays_available_while_editing_find() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);
