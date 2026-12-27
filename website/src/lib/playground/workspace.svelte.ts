@@ -35,6 +35,7 @@ export type DrawerTab = 'Sections' | 'Annotations';
 
 interface Reading {
     page: number;
+    viewed: number[];
     zoom: number;
     offset: number;
     left: number;
@@ -67,6 +68,7 @@ function firstRead(paper: Paper): Reading {
 
     return {
         page: opening ? 4 : 1,
+        viewed: opening ? [1, 2, 3, 4] : [],
         zoom: 1,
         offset: 0,
         left: 0,
@@ -316,6 +318,18 @@ export class Workspace {
         this.record('Added to reading queue — ' + paperById(id).shortTitle);
     }
 
+    moveInQueue(id: string, step: number) {
+        const current = this.queue.indexOf(id);
+        const next = current + step;
+        if (current < 0 || next < 0 || next >= this.queue.length) {
+            return;
+        }
+
+        this.queue.splice(current, 1);
+        this.queue.splice(next, 0, id);
+        this.record('Moved ' + paperById(id).shortTitle + (step > 0 ? ' later' : ' earlier'));
+    }
+
     restoreQueue() {
         if (!this.undoQueue) {
             return;
@@ -323,6 +337,7 @@ export class Workspace {
 
         const { index, id } = this.undoQueue;
         this.queue.splice(index, 0, id);
+        this.selectedId = id;
         this.undoQueue = undefined;
         this.record('Restored to queue — ' + paperById(id).shortTitle);
     }

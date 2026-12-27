@@ -152,6 +152,7 @@
 }
 
 .terminal:not(.reading) .main-pane {
+    grid-row: 1 / -1;
     grid-column: 2 / -1;
 }
 
@@ -190,7 +191,18 @@
     min-width: 0;
 }
 
+.terminal:not(.reading) .tab-line {
+    display: none;
+}
+
+@media (hover: hover) {
+    .terminal .paper-tab:not(:hover, :focus-within) .close-tab {
+        opacity: 0;
+    }
+}
+
 .terminal .tab-list {
+    padding-inline: 2px;
     height: 100%;
     gap: 8px;
     min-width: 0;
@@ -220,7 +232,7 @@
 .terminal .paper-tab {
     flex: none;
     height: 100%;
-    max-width: 29ch;
+    max-width: 24ch;
     background: var(--select);
 }
 

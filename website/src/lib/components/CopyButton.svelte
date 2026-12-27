@@ -5,7 +5,15 @@
 
     const session = useSession();
 
-    let { value, label = 'Copy command' }: { value: string; label?: string } = $props();
+    let {
+        value,
+        label = 'Copy command',
+        showLabel = false
+    }: {
+        value: string;
+        label?: string;
+        showLabel?: boolean;
+    } = $props();
     let feedback = $state('');
     let timeout: ReturnType<typeof setTimeout>;
 
@@ -28,7 +36,9 @@
 </script>
 
 <button disabled={!session.ready} class="copy" type="button" aria-label={label} title={label} onclick={copy}>
-    {#if feedback === 'Copied'}
+    {#if showLabel}
+        <kbd>Enter</kbd> {label}
+    {:else if feedback === 'Copied'}
         <Check size={17} />
     {:else if feedback}
         <X size={17} />
@@ -47,6 +57,15 @@
         width: 42px;
         height: 42px;
         color: inherit;
+    }
+
+    .copy:has(kbd) {
+        display: inline-flex;
+        gap: 0.65em;
+        width: auto;
+        height: auto;
+        min-height: 28px;
+        color: var(--lime);
     }
 
     .copy:hover {

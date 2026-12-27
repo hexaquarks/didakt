@@ -167,6 +167,25 @@ test('illustrated examples open their playground panes and preserve edits', asyn
     await expect(notes).toHaveValue(draft);
 });
 
+test('returning to the same Sections example keeps the linked drawer open', async ({ page }) => {
+    await page.goto('/?demo=sections#playground');
+    const docs = page.locator('footer').getByRole('link', { name: 'Docs' });
+    const drawer = page.getByRole('complementary', { name: 'Paper navigation' });
+    await expect(drawer).toBeVisible();
+
+    for (const method of ['history', 'guide']) {
+        await docs.click();
+        const example = page.locator('figure a[href="/?demo=sections#playground"]');
+        await expect(example).toBeVisible();
+        if (method === 'history') {
+            await page.goBack();
+        } else {
+            await example.click();
+        }
+        await expect(button(drawer, /The six experiments/)).toBeFocused();
+    }
+});
+
 test('browser history restores the linked example in both directions', async ({ page }) => {
     await page.goto('/docs/#read');
     const drawer = page.getByRole('complementary', { name: 'Paper navigation' });
@@ -248,7 +267,7 @@ test('expand, reset and return from documentation without losing draft notes', a
 
 test('the study links always return to the correct paper and figure', async ({ page }) => {
     await start(page);
-    await button(page, 'Ravens and keas').click();
+    await page.locator('[data-tab="0006368"] .select-tab').click();
     await button(page, 'Explore citations').click();
     await expect(button(page, 'Cited by 1')).toBeVisible();
     await button(page, 'Open paper notes').click();
@@ -376,7 +395,7 @@ test('keyboard focus remains visible on selected paper and compact pane controls
 test('the field guide opens fresh results from the subject picker', async ({ page }) => {
     await start(page);
     await button(page, 'Browse papers').click();
-    await page.keyboard.press('g');
+    await page.keyboard.press('f');
     const filter = page.getByRole('textbox', { name: 'Filter subjects' });
     await filter.fill('modeling');
     await button(page, 'Find Jelbert’s papers').click();
@@ -384,7 +403,7 @@ test('the field guide opens fresh results from the subject picker', async ({ pag
     await expect(search).toBeVisible();
     await expect(search).toHaveValue('Jelbert');
     await expect(page.locator('.open-paper:visible')).toHaveCount(2);
-    await page.keyboard.press('g');
+    await page.keyboard.press('f');
     await expect(filter).toHaveValue('');
 });
 
@@ -412,7 +431,7 @@ test('the field guide pairs each experiment with its source in the reader', asyn
     await choices.last().press('ArrowLeft');
     await expect(choices.nth(4)).toBeChecked();
     await expect(result).toContainText('87%');
-    await button(page, 'Ravens and keas').click();
+    await page.locator('[data-tab="0006368"] .select-tab').click();
     await button(result, 'Page 5, read the result').click();
     await expect(page.locator('.count')).toHaveText('5/9');
     await expect(page.locator('.pdf-scroll [data-page="5"] .pdf-text')).toContainText('Experiment 5');

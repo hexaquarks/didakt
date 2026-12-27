@@ -36,7 +36,7 @@ test('search papers, recover from zero results and return from the reader', asyn
 
 test('follow a filtered subject and manage unread papers', async ({ page }) => {
     await browse(page);
-    await page.keyboard.press('g');
+    await page.keyboard.press('f');
     const filter = page.getByRole('textbox', { name: 'Filter subjects' });
     await expect(filter).toBeFocused();
     await filter.fill('modeling');
@@ -53,41 +53,63 @@ test('follow a filtered subject and manage unread papers', async ({ page }) => {
     await expect(page.locator('.open-paper')).toHaveCount(initial - 1);
     await button(page, 'Unread only').click();
     await expect(page.locator('.open-paper')).toHaveCount(initial);
-    await button(page, /^Mark unread/).click();
-    await expect(button(page, /^Mark unread/)).toHaveCount(0);
+    await page.locator('.open-paper').first().click();
+    await button(page, 'm Mark unread').click();
+    await expect(button(page, 'm Mark read')).toBeVisible();
 });
 
 test('save, queue, finish and undo, then remove with confirmation', async ({ page }) => {
     await browse(page);
     const dialog = page.getByRole('dialog');
-    await button(page, 'Save The U-tube test').click();
-    await button(page, 'Actions for The U-tube test').click();
-    await button(dialog, 'Add to reading queue').click();
-    await button(await openTree(page), /Reading queue/).click();
-    await expect(page.locator('.open-paper')).toHaveCount(3);
-    await button(page, 'Finish The U-tube test').click();
-    await expect(page.locator('.open-paper')).toHaveCount(2);
+    const papers = page.locator('.open-paper');
+    const logan = papers.filter({ hasText: 'Logan' });
+    const actions = button(page, 'a Actions');
+    await logan.click();
+    await expect(logan).toHaveAttribute('aria-pressed', 'true');
+    await expect(logan.locator('time')).toHaveText('2014-07-23');
+    await expect(logan).toContainText('PMC4108369');
+    await expect(page.locator('.result button:not(.open-paper)')).toHaveCount(0);
+
+    await actions.click();
+    await expect(dialog.locator('.options button')).toHaveText([
+        'Bookmark',
+        'Bookmark & queue',
+        'Bookmark & add to project…',
+        'Cite…'
+    ]);
+    await button(dialog, 'Bookmark').click();
+    await actions.click();
+    await button(dialog, 'Add to queue').click();
+    await actions.click();
+    await button(dialog, 'Open queue').click();
+    await expect(papers).toHaveCount(3);
+    await expect(logan).toHaveAttribute('aria-pressed', 'true');
+
+    await button(page, 'f Finish').click();
+    await expect(papers).toHaveCount(2);
     await page.keyboard.press('u');
-    await expect(page.locator('.open-paper').last()).toContainText('Logan');
-    await button(page, 'Actions for The U-tube test').click();
-    await button(dialog, 'Remove from saved papers').click();
-    await button(dialog, 'Cancel').click();
-    await expect(page.locator('.open-paper')).toHaveCount(3);
-    await button(page, 'Actions for The U-tube test').click();
-    await button(dialog, 'Remove from saved papers').click();
-    await button(dialog, 'Remove').click();
-    await expect(page.locator('.open-paper')).toHaveCount(2);
+    await expect(papers.last()).toContainText('Logan');
     await button(await openTree(page), /Saved papers/).click();
-    await expect(page.locator('.open-paper')).toHaveCount(3);
+    await logan.click();
+    await button(page, 'x Remove').click();
+    await expect(dialog).toHaveAccessibleName('Remove from library?');
+    await button(dialog, 'Cancel').click();
+    await expect(papers).toHaveCount(4);
+    await button(page, 'x Remove').click();
+    await button(dialog, 'Remove').click();
+    await expect(papers).toHaveCount(3);
+    await button(await openTree(page), /Reading queue/).click();
+    await expect(papers).toHaveCount(2);
 });
 
 test('create a project, reject duplicates, add papers and export the whole bibliography', async ({
     page
 }) => {
     await browse(page);
-    await button(page, 'Actions for The U-tube test').click();
+    await page.locator('.open-paper').filter({ hasText: 'Logan' }).click();
+    await button(page, 'a Actions').click();
     const dialog = page.getByRole('dialog');
-    await button(dialog, 'Add to project').click();
+    await button(dialog, 'Bookmark & add to project…').click();
     await button(dialog, 'New project').click();
 
     const name = dialog.getByRole('textbox', { name: 'Project name' });
@@ -156,30 +178,25 @@ test('closing the last reader tab and reopening notes keeps one valid active pap
     await expect(page.getByRole('textbox', { name: 'Paper notes' })).toBeVisible();
     await prefix(page, 'p');
     await expect(page.locator('.select-tab')).toHaveCount(1);
-    await expect(button(page, 'String pulling')).toHaveAttribute('aria-pressed', 'true');
-    await prefix(page, 'n');
+    await expect(page.locator('[data-tab="0009345"] .select-tab')).toHaveAttribute('aria-pressed', 'true');
     await button(page, 'Close String pulling').click();
+    await prefix(page, 'n');
+    await expect(page.getByRole('group', { name: 'Open papers' })).toBeHidden();
     await expect(page.locator('.open-paper')).toHaveCount(6);
-    await button(page, /Open .+Sequential/i).click();
+    await button(page, /Sequential/i).click();
+    await button(page, 'Enter Open').click();
     await expect(page.locator('.select-tab')).toHaveCount(1);
     await expect(rendered(page, 1)).toContainText('Wimpenny');
 });
 
-test('row shortcuts act on the paper whose tools have focus', async ({ page, browserName }) => {
+test('row shortcuts act on the paper selected before moving to the footer', async ({ page }) => {
     await start(page);
     await button(await openTree(page), /Corvid cognition/).click();
     const papers = page.locator('.open-paper');
     await papers.nth(1).focus();
-    const actions = button(page, 'Actions for Water displacement');
-
-    if (browserName === 'chromium') {
-        await page.keyboard.press('Shift+Tab');
-    } else {
-        // WebKit's default Tab order skips buttons.
-        await actions.focus();
-    }
-
-    await expect(actions).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(papers.first()).toBeFocused();
+    await button(page, 'a Actions').focus();
     await page.keyboard.press('x');
     await expect(papers).toHaveCount(1);
     await expect(papers).toContainText('What You See Is What You Get', { ignoreCase: true });
@@ -188,13 +205,13 @@ test('row shortcuts act on the paper whose tools have focus', async ({ page, bro
 test('sorting a project keeps removal on the focused paper', async ({ page }) => {
     await start(page);
     await button(await openTree(page), /Corvid cognition/).click();
-    const actions = button(page, 'Actions for Ravens and keas');
+    const actions = page.locator('.open-paper').filter({ hasText: 'What You See Is What You Get' });
     await actions.press('s');
     await expect(button(page, 'Sort papers — Title')).toBeVisible();
     await expect(actions).toBeFocused();
     await page.keyboard.press('x');
     await expect(page.locator('.open-paper')).toHaveCount(1);
-    await expect(button(page, 'Actions for Water displacement')).toBeVisible();
+    await expect(page.locator('.open-paper')).toContainText('Water Displacement');
 });
 
 test('clearing a filter and toggling unread leave actions on the focused result', async ({ page }) => {
@@ -248,11 +265,54 @@ test('closing actions or a nested dialog restores keyboard focus to its opener',
     await page.keyboard.press('Escape');
     await expect(row).toBeFocused();
 
-    const actions = button(page, 'Actions for The U-tube test');
+    const actions = button(page, 'a Actions');
     await actions.press('Enter');
-    await button(dialog, 'Add to project').click();
+    await button(dialog, 'Bookmark & add to project…').click();
     await button(dialog, 'New project').click();
     await expect(dialog.getByRole('textbox')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(actions).toBeFocused();
+});
+
+test('queue movement respects boundaries and selection', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /Reading queue/).click();
+    const papers = page.locator('.open-paper');
+    await papers.first().click();
+    await button(page, 'a Actions').click();
+    const dialog = page.getByRole('dialog');
+    await expect(button(dialog, 'Move earlier')).toBeDisabled();
+    await expect(button(dialog, 'Move later')).toBeFocused();
+    await page.keyboard.press('k');
+    await expect(button(dialog, 'Move later')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(papers.last()).toContainText('What You See Is What You Get');
+    await expect(papers.last()).toHaveAttribute('aria-pressed', 'true');
+    await button(page, 'a Actions').click();
+    await expect(button(dialog, 'Move later')).toBeDisabled();
+    await button(dialog, 'Move earlier').click();
+    await expect(papers.first()).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('publication dates follow the source and selecting a result does not open it', async ({ page }) => {
+    await browse(page);
+    await expect(page.locator('.open-paper time')).toHaveText([
+        '2014-07-23',
+        '2014-03-26',
+        '2012-03-01',
+        '2010-02-22',
+        '2009-08-05',
+        '2009-08-05'
+    ]);
+    const stringPulling = page.locator('.open-paper').filter({ hasText: 'String Pulling' });
+    await stringPulling.click();
+    await expect(stringPulling).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.open-paper')).toHaveCount(6);
+    await button(page, 'Enter Open').click();
+    await expect(page.locator('.paper-title')).toContainText('String Pulling');
+    await button(page, 'a Actions').click();
+    await expect(page.getByRole('dialog').locator('.options button')).toHaveText([
+        'Open queue',
+        'Add to project…'
+    ]);
 });

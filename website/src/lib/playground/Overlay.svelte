@@ -1,17 +1,5 @@
 <script lang="ts">
-    import {
-        ArrowUpRight,
-        Bookmark,
-        Check,
-        FileText,
-        Folder,
-        Info,
-        ListPlus,
-        Plus,
-        Quote,
-        SquarePen,
-        X
-    } from '@lucide/svelte';
+    import { ArrowUpRight, Check, Folder, Plus, X } from '@lucide/svelte';
     import { onMount } from 'svelte';
     import CopyButton from '../components/CopyButton.svelte';
     import { citations, styles, type Style } from './citations';
@@ -29,7 +17,11 @@
     let paper = $derived(w.selected);
     let reference = $derived(citations[paper.id][format]);
     let saved = $derived(w.saved.includes(paper.id));
-    let queued = $derived(w.queue.includes(paper.id));
+    let queueIndex = $derived(w.queue.indexOf(paper.id));
+    let citation = $derived(w.screen === 'reader' && w.pane === 'side' && w.side === 'Citations');
+    let fromNotes = $derived(w.screen === 'reader' && w.pane === 'side' && w.side === 'Notes');
+    let canCite = $derived(w.screen !== 'reader' || citation);
+    let queueLabel = $derived(!saved && canCite ? 'Bookmark & queue' : 'Add to queue');
 
     const titles: Record<Dialog, string> = {
         actions: 'Actions',
@@ -38,7 +30,7 @@
         'add-papers': 'Add saved papers',
         shortcuts: 'Playground keys',
         paper: 'Paper details',
-        remove: 'Remove saved paper?',
+        remove: 'Remove from library?',
         cite: 'Cite paper',
         settings: 'Playground settings',
         reset: 'Reset playground?'
@@ -73,7 +65,9 @@
 
         // Paper details can be taller than the screen. Leave focus on Close at the top.
         if (kind !== 'paper') {
-            const first = dialog.querySelector<HTMLElement>('input, .choices button, .options button');
+            const first = dialog.querySelector<HTMLElement>(
+                'input, .choices button, .options button:enabled'
+            );
             first?.focus();
         }
 
@@ -118,7 +112,55 @@
         close();
     }
 
+    function queueAction() {
+        close();
+        if (queueIndex >= 0) {
+            w.showCollection('Reading queue');
+        } else {
+            w.toggleQueue(paper.id);
+        }
+    }
+
+    function removeFromQueue(finished: boolean) {
+        w.toggleQueue(paper.id, finished);
+        close();
+        w.focus('main');
+    }
+
+    function moveInQueue(step: number) {
+        w.moveInQueue(paper.id, step);
+        close();
+    }
+
     function navigate(event: KeyboardEvent) {
+        if (kind === 'remove' && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+            event.preventDefault();
+            const choices = dialog.querySelectorAll<HTMLButtonElement>('.choices button');
+            choices[event.key === 'ArrowLeft' ? 0 : 1].focus();
+            return;
+        }
+
+        if (
+            kind === 'cite' &&
+            event.target instanceof HTMLButtonElement &&
+            event.target.closest('.formats')
+        ) {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                dialog.querySelector<HTMLButtonElement>('.copy')?.click();
+                return;
+            }
+
+            if (['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+                event.preventDefault();
+                const step = event.key === 'ArrowLeft' ? -1 : 1;
+                const next = (styles.indexOf(format) + step + styles.length) % styles.length;
+                format = styles[next];
+                dialog.querySelectorAll<HTMLButtonElement>('.formats button')[next].focus();
+                return;
+            }
+        }
+
         if (kind === 'add-papers' && event.target instanceof HTMLInputElement && event.key === 'Enter') {
             event.preventDefault();
             if (additions.length) {
@@ -127,21 +169,28 @@
             return;
         }
 
-        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) {
+        if (!['ArrowDown', 'ArrowUp', 'j', 'k'].includes(event.key)) {
             return;
         }
 
-        const items = [...dialog.querySelectorAll<HTMLElement>('.options :is(button, input)')];
+        const items = [...dialog.querySelectorAll<HTMLElement>('.options :is(button:enabled, input, a)')];
         const index = items.findIndex((item) => item === document.activeElement);
         if (index !== -1) {
             event.preventDefault();
-            const step = event.key === 'ArrowDown' ? 1 : -1;
-            items[(index + step + items.length) % items.length].focus();
+            const step = event.key === 'ArrowDown' || event.key === 'j' ? 1 : -1;
+            items[index + step]?.focus();
         }
     }
 </script>
 
-<dialog aria-labelledby="overlay-title" bind:this={dialog} oncancel={close} onkeydown={navigate}>
+<dialog
+    closedby="any"
+    class={{ menu: kind === 'actions' || kind === 'projects', citation: kind === 'cite' }}
+    aria-labelledby="overlay-title"
+    bind:this={dialog}
+    oncancel={close}
+    onkeydown={navigate}
+>
     <div class="title">
         <h3 id="overlay-title">{titles[kind]}</h3>
         <button class="close" aria-label="Close dialog" onclick={close}><X size={17} /></button>
@@ -154,40 +203,73 @@
             <button class="t-action" onclick={onreset}>Reset playground</button>
         </div>
     {:else if kind === 'actions'}
-        <p>{paper.title}</p>
+        <p class="paper-name">{paper.title}</p>
+        <p class="muted">{paper.pmcid}</p>
         <div class="options">
-            <button
-                onclick={() => {
-                    close();
-                    w.toggleSaved(paper.id);
-                }}
-            >
-                <Bookmark size={16} />
-                {saved ? 'Remove from saved papers' : 'Save paper'}
-            </button>
-            <button
-                onclick={() => {
-                    w.toggleQueue(paper.id);
-                    close();
-                }}
-            >
-                <ListPlus size={16} />
-                {queued ? 'Remove from queue' : 'Add to reading queue'}
-            </button>
-            <button onclick={() => (w.dialog = 'projects')}><Folder size={16} /> Add to project</button>
-            <button
-                onclick={() => {
-                    w.openPaper(paper.id);
-                    w.showSide('Notes');
-                }}
-            >
-                <SquarePen size={16} /> Paper notes
-            </button>
-            <button onclick={() => (w.dialog = 'cite')}><Quote size={16} /> Cite paper</button>
-            <button onclick={() => (w.dialog = 'paper')}><Info size={16} /> Paper details</button>
-            <a href={'/papers/' + paper.id + '.pdf'} target="_blank" rel="noreferrer">
-                <FileText size={16} /> Open original PDF <ArrowUpRight size={14} />
-            </a>
+            {#if w.screen === 'Reading queue'}
+                <button disabled={queueIndex === 0} onclick={() => moveInQueue(-1)}>Move earlier</button>
+                <button disabled={queueIndex === w.queue.length - 1} onclick={() => moveInQueue(1)}>
+                    Move later
+                </button>
+                <button onclick={() => removeFromQueue(true)}>Finish</button>
+                <button onclick={() => removeFromQueue(false)}>Remove from queue</button>
+            {:else}
+                {#if !saved}
+                    <button
+                        onclick={() => {
+                            w.toggleSaved(paper.id);
+                            close();
+                        }}
+                    >
+                        Bookmark
+                    </button>
+                {/if}
+                <button onclick={queueAction}>{queueIndex >= 0 ? 'Open queue' : queueLabel}</button>
+                {#if citation}
+                    <a
+                        href={'https://doi.org/' + doi(paper)}
+                        target="_blank"
+                        rel="noreferrer"
+                        onclick={close}
+                    >
+                        Open externally
+                    </a>
+                    <button
+                        onclick={() => {
+                            w.openPaper(paper.id);
+                            w.showSide('Notes');
+                        }}
+                    >
+                        Paper notes
+                    </button>
+                {/if}
+            {/if}
+            {#if w.screen !== 'What’s new'}
+                <button onclick={() => (w.dialog = 'projects')}>
+                    {saved ? 'Add to project…' : 'Bookmark & add to project…'}
+                </button>
+            {/if}
+            {#if fromNotes}
+                <button
+                    onclick={() => {
+                        w.appendNote(w.reading.page);
+                        close();
+                        w.focus('side');
+                    }}
+                >
+                    Insert link to PDF page {w.reading.page}
+                </button>
+                <a
+                    download={paper.shortTitle + '.md'}
+                    href={'data:text/markdown;charset=utf-8,' + encodeURIComponent(w.reading.note)}
+                    onclick={close}
+                >
+                    Export note as Markdown…
+                </a>
+            {/if}
+            {#if canCite}
+                <button onclick={() => (w.dialog = 'cite')}>Cite…</button>
+            {/if}
         </div>
     {:else if kind === 'projects'}
         <p>{paper.shortTitle}</p>
@@ -265,22 +347,32 @@
             <button class="t-action" onclick={() => w.openPaper(paper.id)}>Open paper</button>
         </div>
     {:else if kind === 'cite'}
+        <p class="muted">Europe PMC {paper.pmcid}</p>
         <div class="choices formats">
             {#each styles as style}
                 <button aria-pressed={format === style} onclick={() => (format = style)}>{style}</button>
             {/each}
-            <CopyButton value={reference} label="Copy citation" />
         </div>
         <pre>{reference}</pre>
+        <div class="dialog-footer">
+            <CopyButton value={reference} label="Copy citation" showLabel />
+            <button onclick={close}><kbd>Esc</kbd> Back</button>
+            <button onclick={() => (format = styles[(styles.indexOf(format) + 1) % styles.length])}>
+                <kbd>Tab</kbd> Format
+            </button>
+        </div>
     {:else if kind === 'remove'}
+        <p class="muted">{paper.pmcid}</p>
         <p>{paper.title}</p>
-        <p class="summary">
-            This also removes the paper from your queue and projects. Your notes, highlights and chat stay in
-            this session.
-        </p>
+        <p class="summary">The PDF, notes, and chat are kept.</p>
         <div class="choices">
             <button onclick={close}>Cancel</button>
-            <button class="t-action" onclick={() => w.removeSaved()}>Remove</button>
+            <button class="destructive" onclick={() => w.removeSaved()}>Remove</button>
+        </div>
+        <div class="dialog-footer">
+            <span><kbd>←/→</kbd> move</span>
+            <span><kbd>Enter</kbd> activate</span>
+            <span><kbd>Esc</kbd> cancel</span>
         </div>
     {:else if kind === 'settings'}
         <div class="options">
@@ -307,10 +399,15 @@
         background: var(--surface);
         color: var(--text);
         border: 1px solid var(--cyan);
-        width: min(510px, 100% - 24px);
+        width: min(76ch, 100% - 32px);
+        padding: 1.2em 2ch;
+        border-radius: 5px;
+        outline: 4px solid var(--surface);
+        margin: auto;
         max-height: min(82dvh, 720px);
-        padding: 14px 18px 18px;
+
         overflow-wrap: anywhere;
+        overflow: auto;
         scrollbar-width: thin;
     }
 
@@ -319,7 +416,7 @@
     }
 
     h3 {
-        font: 600 1.08em/1.4 var(--mono);
+        font: 500 1em/1.35 var(--mono);
         color: var(--cyan);
         letter-spacing: normal;
     }
@@ -335,7 +432,7 @@
 
     .title {
         justify-content: space-between;
-        margin-bottom: 14px;
+        margin-bottom: 0.6em;
     }
 
     .close {
@@ -415,8 +512,131 @@
         background: #354c66;
     }
 
-    .formats :global(.copy) {
-        margin-left: auto;
+    .dialog-footer {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px 1.5ch;
+        padding-top: 0.4em;
+        border-top: 1px solid var(--line);
+        margin-top: 1em;
+        color: var(--meta);
+    }
+
+    .destructive {
+        color: #ff99ad;
+    }
+
+    .choices button:focus,
+    .options button:focus,
+    .options a:focus {
+        background: var(--select);
+        color: var(--cyan);
+        outline: none;
+    }
+
+    .menu .options button,
+    .menu .options a {
+        display: flex;
+        gap: 0.8ch;
+        color: var(--text);
+        text-decoration: none;
+        min-height: 1.4em;
+        padding: 0 0.25em;
+        margin: 0;
+    }
+
+    .menu .options :is(button, a)::before {
+        content: '';
+        width: 1ch;
+        flex: none;
+        color: var(--cyan);
+    }
+
+    .menu .options :is(button, a):focus::before {
+        background: var(--cyan);
+        height: 0.9em;
+        clip-path: polygon(10% 0, 46% 0, 90% 50%, 46% 100%, 10% 100%, 55% 50%);
+    }
+
+    .menu {
+        width: min(68ch, 100% - 32px);
+        padding: 0.7em 1.5ch;
+    }
+
+    .menu .options {
+        margin: 1.4em 0 0;
+    }
+
+    .paper-name {
+        text-overflow: ellipsis;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    .citation pre {
+        background: transparent;
+        border: none;
+        padding: 0;
+        min-height: min(24dvh, 12em);
+        max-height: 40dvh;
+        overflow: auto;
+    }
+
+    @media (min-height: 640px) and (min-width: 701px) {
+        .menu,
+        .citation,
+        dialog:has(.destructive) {
+            overflow: visible;
+        }
+
+        .menu .title,
+        .citation .title,
+        dialog:has(.destructive) .title {
+            position: absolute;
+            top: -0.7em;
+            left: 1ch;
+            padding-inline: 1ch;
+            background: var(--surface);
+        }
+
+        .menu .close,
+        .citation .close,
+        dialog:has(.destructive) .close {
+            position: absolute;
+            left: -200vw;
+        }
+
+        dialog .title .close:focus-visible {
+            position: static;
+        }
+    }
+
+    @media (max-height: 639px), (max-width: 700px) {
+        dialog {
+            overflow: auto;
+            padding: 0.7em 1.4ch;
+        }
+    }
+
+    @media (pointer: coarse) {
+        .menu .options button,
+        .menu .options a {
+            min-height: 42px;
+        }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        dialog[open] {
+            animation: appear 125ms ease-out;
+        }
+    }
+
+    @keyframes appear {
+        from {
+            opacity: 0;
+            transform: translateY(4px);
+        }
     }
 
     a {

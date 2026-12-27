@@ -21,6 +21,8 @@ export interface Section extends Destination {
 
 export interface Paper {
     id: string;
+    pmcid: string;
+    published: string;
     shortTitle: string;
     title: string;
     authors: string[];
@@ -36,6 +38,8 @@ export interface Paper {
 export const papers: Paper[] = [
     {
         id: '0092895',
+        pmcid: 'PMC3966847',
+        published: '2014-03-26',
         shortTitle: 'Water displacement',
         title: 'Using the Aesop’s Fable Paradigm to Investigate Causal Understanding of Water Displacement by New Caledonian Crows',
         authors: [
@@ -89,6 +93,8 @@ export const papers: Paper[] = [
     },
     {
         id: '0103049',
+        pmcid: 'PMC4108369',
+        published: '2014-07-23',
         shortTitle: 'The U-tube test',
         title: 'Modifications to the Aesop’s Fable Paradigm Change New Caledonian Crow Performances',
         authors: [
@@ -140,6 +146,8 @@ export const papers: Paper[] = [
     },
     {
         id: '0009345',
+        pmcid: 'PMC2825261',
+        published: '2010-02-22',
         shortTitle: 'String pulling',
         title: 'An Investigation into the Cognition Behind Spontaneous String Pulling in New Caledonian Crows',
         authors: [
@@ -187,6 +195,8 @@ export const papers: Paper[] = [
     },
     {
         id: '0006368',
+        pmcid: 'PMC2715862',
+        published: '2009-08-05',
         shortTitle: 'Ravens and keas',
         title: 'What You See Is What You Get? Exclusion Performances in Ravens and Keas',
         authors: [
@@ -234,6 +244,8 @@ export const papers: Paper[] = [
     },
     {
         id: '0006471',
+        pmcid: 'PMC2714693',
+        published: '2009-08-05',
         shortTitle: 'Sequential tool use',
         title: 'Cognitive Processes Associated with Sequential Tool Use in New Caledonian Crows',
         authors: ['Joanna H. Wimpenny', 'Alex A. S. Weir', 'Lisa Clayton', 'Christian Rutz', 'Alex Kacelnik'],
@@ -271,6 +283,8 @@ export const papers: Paper[] = [
     },
     {
         id: '0032904',
+        pmcid: 'PMC3291480',
+        published: '2012-03-01',
         shortTitle: 'Re-caching',
         title: 'Corvid Re-Caching without ‘Theory of Mind’: A Model',
         authors: ['Elske van der Vaart', 'Rineke Verbrugge', 'Charlotte K. Hemelrijk'],
@@ -346,7 +360,15 @@ export function byline(paper: Paper) {
 
 export function matchesPaper(paper: Paper, query: string) {
     const terms = query.trim().toLowerCase().replaceAll("'", '’').split(/\s+/);
-    const text = [paper.title, ...paper.authors, doi(paper), paper.year, paper.summary, paper.shortTitle]
+    const text = [
+        paper.title,
+        ...paper.authors,
+        doi(paper),
+        paper.pmcid,
+        paper.published,
+        paper.summary,
+        paper.shortTitle
+    ]
         .join(' ')
         .toLowerCase();
 

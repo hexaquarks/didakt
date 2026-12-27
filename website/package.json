@@ -28,8 +28,6 @@
     },
     "dependencies": {
         "@fontsource-variable/jetbrains-mono": "6.0.1",
-        "@fontsource-variable/newsreader": "6.0.1",
-        "@fontsource-variable/source-sans-3": "6.0.1",
         "@lucide/svelte": "1.96.0",
         "pdfjs-dist": "6.5.438"
     }

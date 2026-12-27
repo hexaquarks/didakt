@@ -36,6 +36,8 @@
 
             if (action === 'sections') {
                 workspace.reading.filter = '';
+                // Let a previous drawer finish observing the jump before mounting this example.
+                await tick();
                 workspace.reading.drawer = 'Sections';
             } else if (action === 'citations') {
                 workspace.showSide('Citations');
@@ -67,7 +69,10 @@
 
 <section inert={workspace.expanded} class="wrap intro" aria-labelledby="intro-title">
     <div class="summary">
-        <h1 id="intro-title">Research papers<br /><em>in your terminal.</em></h1>
+        <h1 id="intro-title">
+            <span aria-hidden="true" class="prompt">❯</span>Research papers<br />
+            <em>in your terminal<span aria-hidden="true" class="cursor"></span></em>
+        </h1>
         <p>
             Search arXiv, OpenAlex and Europe PMC. Read PDFs, follow citations and keep your notes beside the
             paper.
@@ -220,13 +225,53 @@
     }
 
     h1 {
-        font-size: clamp(60px, 6.6vw, 94px);
-        line-height: 0.98;
+        font-size: clamp(41px, 4.55vw, 65px);
+        line-height: 1.12;
+        font-weight: 680;
         letter-spacing: -0.045em;
     }
 
+    .prompt {
+        display: inline-block;
+        color: var(--jade);
+        font-size: 0.81em;
+        margin-right: 0.34em;
+        user-select: none;
+    }
+
+    .cursor {
+        display: inline-block;
+        background: currentColor;
+        width: 0.5em;
+        height: 0.95em;
+        margin-left: 0.11em;
+        vertical-align: -0.115em;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .cursor {
+            animation: blink 1.1s step-end 3;
+        }
+
+        .start:has(.button:hover) :global(svg) {
+            transition: transform 150ms ease;
+        }
+
+        .start .button:hover :global(svg) {
+            transform: translateY(2px);
+        }
+    }
+
+    @keyframes blink {
+        50% {
+            opacity: 0;
+        }
+    }
+
     em {
-        font-weight: 430;
+        white-space: nowrap;
+        font-weight: 540;
+        font-style: normal;
         color: var(--jade);
     }
 
@@ -236,10 +281,10 @@
     }
 
     .summary p {
-        max-width: 553px;
+        max-width: 590px;
         margin: 17px 0 26px;
-        font-size: clamp(20px, 1.62vw, 23px);
-        line-height: 1.38;
+        font-size: clamp(15px, 1.23vw, 18px);
+        line-height: 1.58;
         color: var(--secondary);
     }
 
@@ -262,7 +307,7 @@
         justify-content: center;
         align-items: center;
         margin-top: 12px;
-        font: 18px/1.2 var(--serif);
+        font: 14px/1.3 var(--mono);
         color: var(--ink);
         white-space: nowrap;
     }
@@ -309,7 +354,7 @@
 
     .demo-heading h2 {
         padding-top: 5px;
-        font-size: 31px;
+        font-size: 24px;
         letter-spacing: -0.03em;
     }
 
@@ -328,7 +373,7 @@
         gap: 8px;
         padding: 0 10px;
         border-radius: 6px;
-        font-size: 16px;
+        font-size: 14px;
         font-weight: 550;
     }
 
@@ -373,19 +418,19 @@
     }
 
     .below h2 {
-        font-size: clamp(40px, 4.25vw, 63px);
+        font-size: clamp(29px, 3.1vw, 45px);
         line-height: 1;
     }
 
     h3 {
-        font-size: 32px;
+        font-size: 25px;
     }
 
     .below p {
         max-width: 56ch;
         margin: 10px 0;
         color: var(--secondary);
-        font-size: 20px;
+        font-size: 16px;
     }
 
     article + article {
@@ -432,7 +477,7 @@
         }
 
         h1 {
-            font-size: clamp(60px, min(6.3vw, 10vh), 82px);
+            font-size: clamp(41px, min(4.55vw, 8vh), 64px);
         }
 
         .raven {
@@ -440,8 +485,8 @@
         }
 
         .summary p {
-            margin: 12px 0 18px;
-            font-size: 20px;
+            margin: 14px 0 22px;
+            font-size: 16px;
         }
     }
 
@@ -509,14 +554,14 @@
         }
 
         h1 {
-            font-size: clamp(43px, 8.65vw, 61px);
+            font-size: clamp(20px, 5.6vw, 40px);
             padding-top: 6px;
         }
 
         .summary p {
             grid-column: 1;
             margin: 15px 0 20px;
-            font-size: clamp(17px, 4.6vw, 19px);
+            font-size: clamp(14px, 3.3vw, 16px);
             line-height: 1.32;
             text-wrap: pretty;
         }
@@ -530,7 +575,7 @@
 
         .raven figcaption {
             margin-top: 6px;
-            font-size: clamp(14px, 3.65vw, 18px);
+            font-size: clamp(11px, 2.9vw, 15px);
         }
 
         .start {
@@ -595,7 +640,7 @@
     @media (max-width: 499px) {
         h1 {
             grid-column: 1 / -1;
-            font-size: clamp(42px, 11.6vw, 58px);
+            font-size: clamp(24px, 8.45vw, 42px);
         }
 
         .raven {

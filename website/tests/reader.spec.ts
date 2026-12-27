@@ -87,7 +87,7 @@ test('find split phrases at high zoom and treat punctuation literally', async ({
 test('older PLOS pages load the local image decoder', async ({ page }) => {
     await start(page);
     const decoder = page.waitForResponse('**/decoders/jbig2.wasm');
-    await button(page, 'String pulling').click();
+    await page.locator('[data-tab="0009345"] .select-tab').click();
     await expect(rendered(page, 1)).toContainText('String Pulling');
     expect((await decoder).ok()).toBe(true);
 

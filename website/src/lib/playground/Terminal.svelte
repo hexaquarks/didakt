@@ -394,7 +394,7 @@
                             title={paper.title}
                             onclick={() => w.openPaper(paper.id)}
                         >
-                            {paper.shortTitle}
+                            {paper.title}
                         </button>
                         <button
                             class="close-tab"

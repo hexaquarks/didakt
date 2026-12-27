@@ -1,18 +1,5 @@
 <script lang="ts">
-    import {
-        ArrowDownAZ,
-        Bookmark,
-        Check,
-        Download,
-        Ellipsis,
-        Folder,
-        Mail,
-        MailOpen,
-        Plus,
-        Search,
-        Star,
-        X
-    } from '@lucide/svelte';
+    import { ArrowDownAZ, Bookmark, Download, Folder, Plus, Search, Star, X } from '@lucide/svelte';
     import { onMount, tick } from 'svelte';
     import { citations } from './citations';
     import { byline, matchesPaper, paperById, papers, subjects, type Paper, type Subject } from './papers';
@@ -27,6 +14,10 @@
     let favorites = $state(false);
     let compactSubjects = $state(false);
     let subjectFilter = $state('');
+    const windows = [0, 7, 30];
+    let windowIndex = $state(0);
+    let days = $derived(windows[windowIndex]);
+    let cutoff = $derived(Date.now() - days * 86_400_000);
 
     let browsing = $derived(w.collection === 'Browse');
     let inbox = $derived(w.collection === 'What’s new');
@@ -48,6 +39,10 @@
     let results = $derived(
         ordered(source()).filter((paper) => {
             if (browsing && w.subject && !paper.subjects.includes(w.subject)) {
+                return false;
+            }
+
+            if (browsing && days && Date.parse(paper.published) < cutoff) {
                 return false;
             }
 
@@ -85,7 +80,7 @@
             case 'Author':
                 return entries.toSorted((a, b) => byline(a).localeCompare(byline(b)));
             case 'Newest':
-                return entries.toSorted((a, b) => b.year - a.year || b.id.localeCompare(a.id));
+                return entries.toSorted((a, b) => b.published.localeCompare(a.published));
             default:
                 return entries;
         }
@@ -139,10 +134,15 @@
             case 'What’s new':
                 return w.unreadOnly ? w.unread : w.feed;
             case 'Browse':
-                return papers;
+                return papers.toSorted((a, b) => b.published.localeCompare(a.published));
             default:
                 return [];
         }
+    }
+
+    function progress(paper: Paper) {
+        const count = w.readings[paper.id].viewed.length;
+        return Math.round((100 * count) / paper.pages);
     }
 
     function open(id: string) {
@@ -270,8 +270,32 @@
             return true;
         }
 
-        if (browsing && key === 'g') {
+        if (browsing && key === 'f') {
             openSubjects();
+            return true;
+        }
+
+        if (browsing && key === 'g') {
+            w.subject = undefined;
+            selectAfterFilter();
+            w.focus('main');
+            return true;
+        }
+
+        if (browsing && key === 'v') {
+            favorites = !favorites;
+            return true;
+        }
+
+        if (browsing && key === 'x') {
+            filterPapers('');
+            return true;
+        }
+
+        if (browsing && key === 'd') {
+            windowIndex = (windowIndex + 1) % windows.length;
+            selectAfterFilter();
+            w.focus('main');
             return true;
         }
 
@@ -285,7 +309,7 @@
             return false;
         }
 
-        if (key === 's' && (project || browsing)) {
+        if (key === 's' && project) {
             cycleOrder();
             return true;
         }
@@ -328,6 +352,12 @@
             case 'ArrowDown':
             case 'j':
                 move(1);
+                break;
+            case 'Home':
+                move(-results.indexOf(current));
+                break;
+            case 'End':
+                move(results.length - 1 - results.indexOf(current));
                 break;
             case 'Enter':
                 open(current.id);
@@ -375,6 +405,11 @@
 
 <div class="collection">
     <div class="collection-title">
+        {#if browsing}
+            <Search size={16} />
+        {:else if w.collection === 'Saved papers'}
+            <Bookmark size={16} fill="currentColor" />
+        {/if}
         <span>{project ? w.project.name : w.collection}</span>
         {#if choosing}
             <button class="t-action" onclick={() => (w.dialog = 'project-name')}>
@@ -457,11 +492,12 @@
                             <Star size={14} /> Favorites
                         </button>
                     </div>
+                    <div class="column-title">Subjects</div>
                     <label class="filter">
                         <Search size={15} />
                         <input
                             aria-label="Filter subjects"
-                            placeholder="Filter subjects"
+                            placeholder="Filter"
                             bind:value={subjectFilter}
                             bind:this={subjectSearch}
                             onkeydown={subjectSearchKey}
@@ -500,16 +536,27 @@
                 </div>
             {/if}
             <div class="papers">
+                {#if browsing}
+                    <div class="feed-order muted">
+                        Newest
+                        <button onclick={() => key('d')}>
+                            <kbd>d</kbd>
+                            {days ? 'Last ' + days + ' days' : 'Any date'}
+                        </button>
+                    </div>
+                {/if}
                 {#if browsing && w.subject}
                     <button class="active-subject accent" onclick={() => chooseSubject()}>
                         {subjects[w.subject]}
                         <X size={15} />
                     </button>
+                {:else if browsing}
+                    <div class="column-title">All subjects</div>
                 {/if}
                 <div class="filter">
                     <Search size={15} />
                     <input
-                        placeholder={notes ? 'Search notes' : 'Search papers'}
+                        placeholder={notes ? 'Search notes' : 'Search'}
                         aria-label={notes ? 'Search notes' : 'Search papers'}
                         type="text"
                         value={w.search}
@@ -528,7 +575,7 @@
                             <X size={15} />
                         </button>
                     {/if}
-                    {#if project || browsing}
+                    {#if project}
                         <button
                             class="sort"
                             aria-label={'Sort papers — ' + w.sort}
@@ -547,8 +594,17 @@
                             aria-current={paper === current ? 'true' : undefined}
                             onfocusin={() => (w.selectedId = paper.id)}
                         >
-                            <button class="open-paper" onclick={() => open(paper.id)}>
-                                <span class="sr-only">Open </span>
+                            <button
+                                class="open-paper"
+                                aria-pressed={paper === current}
+                                onclick={() => (w.selectedId = paper.id)}
+                                onkeydown={(event) => {
+                                    if (event.key === 'Enter') {
+                                        event.preventDefault();
+                                        open(paper.id);
+                                    }
+                                }}
+                            >
                                 <img
                                     src={'/papers/covers/' + paper.id + '.webp'}
                                     alt=""
@@ -557,71 +613,45 @@
                                 />
                                 <span class="row-title">
                                     {paper.title}
-                                    <small>{byline(paper)} <span class="muted">PLOS ONE</span></small>
+                                    <span class="metadata">
+                                        <span class="authors">{paper.authors.join(', ')}</span>
+                                        <span class="muted">{paper.pmcid}</span>
+                                        <time class="muted" datetime={paper.published}>
+                                            {paper.published}
+                                        </time>
+                                    </span>
                                     {#if notes}
                                         <span class="note">{w.readings[paper.id].note}</span>
                                     {:else}
                                         <small class="accent">{paper.subjects.join('  ')}</small>
+                                        {#if !browsing && !inbox}
+                                            <span class="progress muted">
+                                                <span class="track">
+                                                    <span style:width={progress(paper) + '%'}></span>
+                                                </span>
+                                                {progress(paper)}%
+                                            </span>
+                                        {/if}
                                     {/if}
                                 </span>
                             </button>
-                            <div class="row-tools">
-                                {#if queue}
-                                    <button
-                                        title="Finish"
-                                        aria-label={'Finish ' + paper.shortTitle}
-                                        onclick={() => {
-                                            w.toggleQueue(paper.id, true);
-                                            w.focus('main');
-                                        }}
-                                    >
-                                        <Check size={16} />
-                                    </button>
-                                {:else if inbox}
-                                    <button
-                                        aria-label={(w.readIds.includes(paper.id)
-                                            ? 'Mark unread — '
-                                            : 'Mark read — ') + paper.shortTitle}
-                                        title={w.readIds.includes(paper.id) ? 'Mark unread' : 'Mark read'}
-                                        onclick={() => {
-                                            w.toggleRead(paper.id);
-                                            w.focus('main');
-                                        }}
-                                    >
-                                        {#if w.readIds.includes(paper.id)}<MailOpen size={16} />{:else}<Mail
-                                                size={16}
-                                            />{/if}
-                                    </button>
-                                {:else}
-                                    <button
-                                        class="bookmark"
-                                        aria-pressed={w.saved.includes(paper.id)}
-                                        aria-label={(w.saved.includes(paper.id)
-                                            ? 'Remove from saved papers — '
-                                            : 'Save ') + paper.shortTitle}
-                                        title={w.saved.includes(paper.id)
-                                            ? 'Remove from saved papers'
-                                            : 'Save paper'}
-                                        onclick={() => w.toggleSaved(paper.id)}
-                                    >
-                                        <Bookmark
-                                            size={15}
-                                            fill={w.saved.includes(paper.id) ? 'currentColor' : 'none'}
-                                        />
-                                    </button>
-                                {/if}
+                            {#if (queue || w.collection === 'Saved papers') && w.readings[paper.id].note.trim()}
                                 <button
-                                    title="Actions"
-                                    aria-label={'Actions for ' + paper.shortTitle}
-                                    onclick={() => w.actionFor(paper.id)}
+                                    class="note-link accent"
+                                    onclick={() => {
+                                        w.openPaper(paper.id);
+                                        w.showSide('Notes');
+                                    }}
                                 >
-                                    <Ellipsis size={16} />
+                                    Notes
                                 </button>
-                            </div>
+                            {/if}
                         </div>
                     {:else}
                         <div class="empty">
-                            {#if w.search}
+                            {#if browsing && days}
+                                <p>No sample papers in the last {days} days.</p>
+                            {:else if w.search}
                                 <p>No matches for “{w.search}”.</p>
                             {:else if inbox && w.unreadOnly}
                                 <p>No unread papers.</p>
@@ -654,7 +684,20 @@
         {/if}
         {#if current}
             <button onclick={() => open(current.id)}><kbd>Enter</kbd> Open</button>
-            <button onclick={() => w.actionFor(current.id)}><kbd>a</kbd> Actions</button>
+            {#if queue}
+                <button onclick={() => key('f')}><kbd>f</kbd> Finish</button>
+            {/if}
+            {#if queue || project || w.collection === 'Saved papers'}
+                <button onclick={() => key('x')}><kbd>x</kbd> Remove</button>
+            {:else if inbox}
+                <button onclick={() => key('m')}>
+                    <kbd>m</kbd>
+                    {w.readIds.includes(current.id) ? 'Mark unread' : 'Mark read'}
+                </button>
+            {/if}
+            {#if !notes}
+                <button onclick={() => w.actionFor(current.id)}><kbd>a</kbd> Actions</button>
+            {/if}
         {/if}
         {#if w.tabIds.length}
             <button onclick={() => w.openPaper(w.activeId)}><kbd>Esc</kbd> Back</button>
@@ -787,8 +830,7 @@
     }
 
     .filter button,
-    .star,
-    .row-tools button {
+    .star {
         display: grid;
         place-items: center;
         width: 34px;
@@ -830,12 +872,14 @@
 
     .open-paper {
         flex: 1;
+        min-width: 0;
         text-align: left;
-        padding: 1.1em;
+        padding: 1.25em 0.75em 1.25em 2em;
         gap: 1.4em;
     }
 
     .result {
+        position: relative;
         border-left: 4px solid transparent;
     }
 
@@ -861,22 +905,85 @@
         font-size: inherit;
     }
 
-    .row-title small:not(.accent) {
+    .row-title {
+        min-width: 0;
+        flex: 1;
+    }
+
+    .metadata,
+    .progress {
+        display: flex;
+        align-items: baseline;
+        gap: 1.2ch;
+        margin-top: 0.15em;
+    }
+
+    .authors {
         color: var(--lavender);
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        max-width: 50ch;
+    }
+
+    .metadata .muted {
+        flex-shrink: 0;
+    }
+
+    time {
+        margin-left: auto;
+        white-space: nowrap;
+    }
+
+    .progress {
+        margin-top: 0.35em;
+        align-items: center;
+        gap: 2ch;
+    }
+
+    .track {
+        width: min(45%, 40ch);
+        height: 2px;
+        background: #575967;
+    }
+
+    .track span {
+        display: block;
+        height: 100%;
+        background: var(--cyan);
+    }
+
+    .note-link {
+        position: absolute;
+        right: 1em;
+        bottom: 1em;
+        text-decoration: underline;
+        min-height: 26px;
+    }
+
+    .feed-order,
+    .column-title {
+        display: flex;
+        align-items: center;
+        min-height: 32px;
+        margin-bottom: 0.5em;
+    }
+
+    .feed-order {
+        gap: 2ch;
+    }
+
+    .feed-order button {
+        min-height: 30px;
+    }
+
+    .column-title {
+        font-weight: 600;
     }
 
     .note {
         color: var(--meta);
         white-space: pre-wrap;
-    }
-
-    .row-tools {
-        display: grid;
-        margin: 7px 5px 0 0;
-    }
-
-    .bookmark[aria-pressed='true'] {
-        color: var(--lime);
     }
 
     .simple-list {
@@ -946,8 +1053,26 @@
             display: none;
         }
 
-        .row-tools {
-            margin-right: 0;
+        .metadata {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 0 1ch;
+        }
+
+        .authors {
+            grid-column: 1 / -1;
+            max-width: 100%;
+        }
+
+        .note-link {
+            right: 0.5em;
+            bottom: 0.55em;
+        }
+
+        .feed-order,
+        .column-title {
+            min-height: 24px;
+            margin: 0;
         }
     }
 

@@ -22,10 +22,21 @@
         min-width: 0;
         padding: 3px 3px 3px 16px;
         border: 1px solid var(--rule);
-        border-radius: 8px;
+        border-radius: 5px;
         background: var(--page);
         color: var(--ink);
         font: 500 14px/1.5 var(--mono);
+    }
+
+    .command:focus-within,
+    .command:hover {
+        border-color: var(--jade);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .command {
+            transition: border-color 160ms ease;
+        }
     }
 
     span {

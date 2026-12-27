@@ -27,6 +27,13 @@
     const w = useWorkspace();
     const paper = w.paper;
     const reading = w.reading;
+
+    $effect(() => {
+        const page = reading.page;
+        if (!reading.viewed.includes(page)) {
+            reading.viewed.push(page);
+        }
+    });
     const pageNumbers = Array.from({ length: paper.pages }, (_, i) => i + 1);
     const pdfUrl = '/papers/' + paper.id + '.pdf';
     const maxZoom = 3;

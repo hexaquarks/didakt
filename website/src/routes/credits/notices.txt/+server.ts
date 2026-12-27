@@ -4,8 +4,6 @@ import { join } from 'node:path';
 export const prerender = true;
 
 const packages = [
-    '@fontsource-variable/newsreader',
-    '@fontsource-variable/source-sans-3',
     '@fontsource-variable/jetbrains-mono',
     '@lucide/svelte',
     'pdfjs-dist',

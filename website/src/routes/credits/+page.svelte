@@ -102,9 +102,8 @@
     <section id="software">
         <h2>Fonts and software</h2>
         <p>
-            Newsreader, Source Sans 3 and JetBrains Mono use the SIL Open Font License. The icons come from
-            Lucide. Mozilla’s PDF.js renders the browser edition of the reader. The terminal app uses MuPDF
-            tools.
+            The bundled JetBrains Mono uses the SIL Open Font License. The icons come from Lucide. Mozilla’s
+            PDF.js renders the browser edition of the reader. The terminal app uses MuPDF tools.
         </p>
         <p>
             Didakt uses the MIT license. See the <a
@@ -135,7 +134,7 @@
 
     .paper h3 {
         margin: 0;
-        font: 520 1.28em/1.14 var(--serif);
+        font: 600 1.14em/1.3 var(--mono);
     }
 
     .paper p {

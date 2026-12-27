@@ -48,7 +48,7 @@
         padding-top: 8px;
         max-height: calc(100dvh - 55px);
         overflow: auto;
-        font: 550 17px/1.3 var(--body);
+        font: 550 14px/1.4 var(--body);
     }
 
     nav a {
@@ -71,7 +71,7 @@
     article {
         min-width: 0;
         color: #283632;
-        font-size: clamp(18px, 1.6vw, 20px);
+        font-size: clamp(15px, 1.15vw, 16px);
         overflow-wrap: anywhere;
     }
 
@@ -81,14 +81,14 @@
 
     h1 {
         color: var(--ink);
-        font-size: clamp(50px, 5.8vw, 82px);
+        font-size: clamp(31px, 3.95vw, 54px);
         letter-spacing: -0.045em;
         margin-bottom: 12px;
     }
 
     header p {
         color: var(--secondary);
-        font-size: clamp(21px, 2.1vw, 25px);
+        font-size: clamp(16px, 1.45vw, 19px);
         line-height: 1.4;
     }
 
@@ -101,7 +101,7 @@
     article :global(h2) {
         margin-bottom: 20px;
         color: var(--ink);
-        font-size: clamp(34px, 3vw, 44px);
+        font-size: clamp(23px, 2.3vw, 32px);
     }
 
     article :global(h3) {

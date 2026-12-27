@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { ArrowUp, ChevronDown, ChevronRight, Ellipsis, FileText, Quote } from '@lucide/svelte';
+    import { ArrowUp, ChevronDown, ChevronRight, FileText, Quote } from '@lucide/svelte';
     import { tick } from 'svelte';
     import { questions } from './answers';
     import { byline, paperById, papers } from './papers';
@@ -366,20 +366,22 @@
                 <div class="related" aria-current={selected === index ? 'true' : undefined}>
                     <button
                         class="related-paper"
-                        onfocus={() => (selected = index)}
-                        onclick={() => w.openPaper(paper.id)}
+                        onfocus={(event) => {
+                            if (event.currentTarget.matches(':focus-visible')) {
+                                selected = index;
+                            }
+                        }}
+                        onclick={() => {
+                            if (selected === index) {
+                                w.openPaper(paper.id);
+                            } else {
+                                selected = index;
+                            }
+                        }}
                     >
                         <span>{paper.title}</span>
                         <small>{byline(paper)}</small>
                         <span class="accent"><FileText size={13} /> PDF</span>
-                    </button>
-                    <button
-                        class="more"
-                        onfocus={() => (selected = index)}
-                        aria-label={'Actions for ' + paper.shortTitle}
-                        onclick={() => w.actionFor(paper.id)}
-                    >
-                        <Ellipsis size={17} />
                     </button>
                 </div>
             {:else}
@@ -389,6 +391,7 @@
         <div class="pane-footer">
             <button onclick={() => w.focus('main')}><kbd>Esc</kbd> Back</button>
             {#if related[selected]}
+                <button onclick={() => w.actionFor(related[selected].id)}><kbd>a</kbd> Actions</button>
                 <button onclick={() => w.actionFor(related[selected].id, 'cite')}>
                     <kbd>y</kbd> Cite selection
                 </button>
@@ -539,8 +542,7 @@
         min-height: 28px;
     }
 
-    form button,
-    .more {
+    form button {
         display: grid;
         place-items: center;
         width: 33px;
