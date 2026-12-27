@@ -841,19 +841,21 @@ impl Dashboard {
     }
 
     fn finish_save(&mut self, id: PaperId, result: io::Result<SaveOutcome>) {
-        let pending = self.pending.remove(&id);
+        let mut pending = self.pending.remove(&id);
         let kind = pending.as_ref().map(|save| save.kind);
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
-                if let Some(save) = &pending
+                if let Some(save) = &mut pending
                     && let Some(original) = save.resume_from
-                    && let Some(latest) = save.position_after_save
                 {
-                    // Keep the original guard even when this was itself a failed retry.
-                    let local = self.positions.entry(id.clone()).or_default();
-                    local.confirmed.get_or_insert(original);
-                    local.latest = latest;
+                    // Retry both updates against the original bookmark, never its replacement.
+                    self.keep_visits(&id, original.save_id, std::mem::take(&mut save.visits));
+                    if let Some(latest) = save.position_after_save {
+                        let local = self.positions.entry(id.clone()).or_default();
+                        local.confirmed.get_or_insert(original);
+                        local.latest = latest;
+                    }
                 }
 
                 let position =
@@ -911,14 +913,27 @@ impl Dashboard {
 
         // Only visits during this save can start new coverage. Failed writes belong to the old bookmark.
         self.discard_replaced_progress(&id, save_id);
-        if !visits.viewed.is_empty() {
-            let pending = self.pending_progress.entry(id.clone()).or_default();
-            pending.save_id = save_id;
-            pending.pages.page_count = visits.page_count;
-            pending.pages.viewed.extend(visits.viewed);
-        }
+        self.keep_visits(&id, save_id, visits);
         if self.pending_progress.contains_key(&id) {
             self.submit_progress(&id, save_id);
+        }
+    }
+
+    fn keep_visits(&mut self, id: &PaperId, save_id: uuid::Uuid, visits: ReadingProgress) {
+        if visits.viewed.is_empty() {
+            return;
+        }
+
+        let pending = self
+            .pending_progress
+            .entry(id.clone())
+            .or_insert_with(|| PendingProgress {
+                save_id,
+                ..Default::default()
+            });
+        if pending.save_id == save_id {
+            pending.pages.page_count = visits.page_count;
+            pending.pages.viewed.extend(visits.viewed);
         }
     }
 
@@ -1826,6 +1841,7 @@ mod tests {
 
             dashboard.save(paper.clone(), start);
             dashboard.update_position(&paper.id, next);
+            dashboard.record_page(&paper.id, next.page, 10);
             drain_recovery(&mut dashboard, &paper.id);
             assert!(dashboard.membership_error(&paper.id).is_some());
 
@@ -1837,8 +1853,17 @@ mod tests {
 
             dashboard.save(paper.clone(), next);
             drain_recovery(&mut dashboard, &paper.id);
+            drop(dashboard);
+
+            let reopened = library.load().unwrap();
+            let saved = reopened.record(&paper.id).unwrap();
             let expected = if replace { start } else { next };
-            assert_eq!(library.load().unwrap().position(&paper.id), Some(expected));
+            assert_eq!(saved.position, expected);
+            if replace {
+                assert!(saved.progress.viewed.is_empty());
+            } else {
+                assert_eq!(saved.progress, page_read(next.page, 10));
+            }
         }
     }
 
