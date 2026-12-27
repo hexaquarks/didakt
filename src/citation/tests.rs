@@ -29,6 +29,42 @@ fn article() -> Paper {
 }
 
 #[test]
+fn repository_exports_keep_publication_dates_separate_from_archive_dates() {
+    let mut paper = article();
+    paper.id = PaperId::record("USGS-sir20165084").unwrap();
+    paper.publication = Some(Box::new(Publication {
+        venue: Some("USGS Scientific Investigations Report".into()),
+        journal_year: Some(2016),
+        ..Publication::default()
+    }));
+
+    let ris = format_ris(&[&paper]);
+    assert!(ris.contains("PY  - 2016\n"), "{ris}");
+    assert!(!ris.contains("DA  - 2022/"), "{ris}");
+    assert!(ris.contains("TY  - RPRT"), "{ris}");
+    assert!(ris.contains("UR  - https://pubs.usgs.gov/publication/sir20165084"));
+
+    let bib = format_set(&[&paper], CitationStyle::Bibtex);
+    assert!(bib.starts_with("@techreport{"), "{bib}");
+    assert!(bib.contains("year = {2016}"));
+    assert!(!bib.contains("journal = "));
+}
+
+#[test]
+fn a_psyarxiv_preprint_never_borrows_an_arxiv_identifier() {
+    let mut paper = article();
+    paper.id =
+        PaperId::repository("PSY-wsyz4", std::num::NonZeroU32::new(2), &"a".repeat(64)).unwrap();
+    paper.publication = None;
+    for style in CitationStyle::ALL {
+        let text = format_set(&[&paper], style);
+        assert!(text.contains("PsyArXiv"), "{style:?} {text}");
+        assert!(!text.contains("arXiv:"), "{style:?} {text}");
+        assert!(text.contains("/preprint/wsyz4/v2.pdf"), "{style:?} {text}");
+    }
+}
+
+#[test]
 fn article_matches_plain_text_examples_without_a_pdf() {
     let paper = article();
     assert_eq!(short_label(&paper), "Chen & Rao, 2022");

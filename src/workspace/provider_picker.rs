@@ -1,32 +1,40 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Position, Rect},
+    layout::{Constraint, Position, Rect},
     text::{Line, Span},
     widgets::{Block, Clear, Paragraph},
 };
 
 use super::{Workspace, terminal_icons, view};
-use crate::{discovery::Sources, theme};
+use crate::{
+    discovery::{Provider, Sources},
+    scrollbar::{ListRows, ListScroll},
+    theme,
+};
 
-const HEIGHT: u16 = 9;
-const OPTIONS: [Sources; 4] = [
-    Sources::All,
-    Sources::Arxiv,
-    Sources::OpenAlex,
-    Sources::EuropePmc,
-];
+const OPTION_COUNT: usize = Provider::ALL.len() + 1;
+const HEIGHT: u16 = OPTION_COUNT as u16 + 5;
+
+fn options() -> [Sources; OPTION_COUNT] {
+    let mut choices = [Sources::ALL; OPTION_COUNT];
+    for (choice, provider) in choices[1..].iter_mut().zip(Provider::ALL) {
+        *choice = Sources::only(provider);
+    }
+    choices
+}
 
 fn label(choice: Sources) -> &'static str {
-    match choice {
-        Sources::All => "All providers",
-        Sources::Arxiv => "arXiv",
-        Sources::OpenAlex => "OpenAlex",
-        Sources::EuropePmc => "Europe PMC",
-        _ => "Unavailable",
+    if choice == Sources::ALL {
+        return "All providers";
     }
+
+    Provider::ALL
+        .into_iter()
+        .find(|&provider| Sources::only(provider) == choice)
+        .map_or("Unavailable", Provider::name)
 }
 
 pub(super) fn button(choice: Sources, available: u16) -> Line<'static> {
@@ -39,7 +47,7 @@ pub(super) fn button(choice: Sources, available: u16) -> Line<'static> {
 }
 
 pub(super) fn compact_button(choice: Sources) -> Line<'static> {
-    let compact = if choice == Sources::All {
+    let compact = if choice == Sources::ALL {
         "All"
     } else {
         label(choice)
@@ -58,13 +66,14 @@ pub(super) struct Picker {
     choice: Sources,
     focus: Sources,
     actions: Cell<[Rect; 3]>,
+    scroll: RefCell<ListScroll>,
     enabled: Sources,
     save_failed: bool,
 }
 
 struct Dialog {
     area: Rect,
-    options: [Rect; 4],
+    list: Rect,
     rule: Rect,
     footer: Rect,
 }
@@ -76,19 +85,10 @@ impl Dialog {
             Constraint::Length(HEIGHT),
         );
         let content = view::dialog_content(area);
-        let [list, rule, footer] = view::shortcut_rows(content, 1, OPTIONS.len() as u16);
-        let [_, first, second, third, fourth] = Layout::vertical([
-            Constraint::Fill(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .areas(list);
-
+        let [list, rule, footer] = view::shortcut_rows(content, 1, OPTION_COUNT as u16);
         Self {
             area,
-            options: [first, second, third, fourth],
+            list,
             rule,
             footer,
         }
@@ -96,6 +96,17 @@ impl Dialog {
 }
 
 impl Picker {
+    fn visible_options(&self, list: Rect) -> [Rect; OPTION_COUNT] {
+        let mut areas = [Rect::ZERO; OPTION_COUNT];
+        let rows = ListRows::single_lines(OPTION_COUNT, list.height);
+        let selected = options().iter().position(|&choice| choice == self.focus);
+        let visible = self.scroll.borrow().visible(&rows, selected);
+        for (index, area) in visible.zip(rows.body(list).rows()) {
+            areas[index] = area;
+        }
+        areas
+    }
+
     fn target(&self, point: Position, screen: Rect) -> Option<Control> {
         let dialog = Dialog::new(screen);
         let [apply, cancel, toggle] = self.actions.get();
@@ -109,19 +120,19 @@ impl Picker {
             return Some(Control::Choice(self.focus));
         }
 
-        dialog
-            .options
+        self.visible_options(dialog.list)
             .into_iter()
-            .zip(OPTIONS)
+            .zip(options())
             .find_map(|(row, choice)| row.contains(point).then_some(Control::Choice(choice)))
     }
 
     fn available(&self, choice: Sources) -> bool {
-        choice.intersect(self.enabled) != Sources::Unavailable
+        choice.intersect(self.enabled) != Sources::UNAVAILABLE
     }
 
     fn navigate(&mut self, forward: bool) {
-        let mut choices = OPTIONS;
+        self.scroll.get_mut().reveal_selection();
+        let mut choices = options();
         if !forward {
             choices.reverse();
         }
@@ -132,13 +143,20 @@ impl Picker {
         self.focus = remaining
             .chain(choices)
             .find(|&choice| self.available(choice))
-            .unwrap_or(Sources::All);
+            .unwrap_or(Sources::ALL);
     }
 
     fn handle(&mut self, event: Event, screen: Rect) -> Option<Control> {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Control::Cancel),
+                KeyCode::Home | KeyCode::End => {
+                    self.focus = Sources::ALL;
+                    self.scroll.get_mut().reveal_selection();
+                    if key.code == KeyCode::End {
+                        self.navigate(false);
+                    }
+                }
                 KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => self.navigate(false),
                 KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => self.navigate(true),
                 KeyCode::Enter if key.kind == KeyEventKind::Press => return Some(Control::Apply),
@@ -147,8 +165,14 @@ impl Picker {
                 }
                 _ => {}
             },
-            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                return self.target(Position::new(mouse.column, mouse.row), screen);
+            Event::Mouse(mouse) => {
+                let scroll = self.scroll.get_mut();
+                if scroll.wheel(mouse) || scroll.mouse(mouse).is_some() {
+                    return None;
+                }
+                if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                    return self.target(Position::new(mouse.column, mouse.row), screen);
+                }
             }
             _ => {}
         }
@@ -157,8 +181,8 @@ impl Picker {
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
         let dialog = Dialog::new(frame.area());
-        for (area, choice) in dialog.options.into_iter().zip(OPTIONS) {
-            if self.available(choice) {
+        for (area, choice) in self.visible_options(dialog.list).into_iter().zip(options()) {
+            if !area.is_empty() && self.available(choice) {
                 hover.paint(frame, area);
             }
         }
@@ -180,21 +204,20 @@ impl Picker {
         frame.render_widget(Clear, dialog.area);
         frame.render_widget(block, dialog.area);
 
-        for (area, choice) in dialog.options.into_iter().zip(OPTIONS) {
-            let style = if !self.available(choice) {
-                theme::muted()
-            } else if self.focus == choice {
-                theme::title(true).bg(theme::SELECTION)
-            } else {
-                theme::dialog()
-            };
-
-            let line = Line::from(vec![
+        for (area, choice) in self.visible_options(dialog.list).into_iter().zip(options()) {
+            if area.is_empty() {
+                continue;
+            }
+            let label = Line::from(vec![
                 terminal_icons::checkbox(choice == self.choice),
                 Span::raw(label(choice)),
             ]);
-            frame.render_widget(Paragraph::new(line).style(style), area);
+            let mut line = theme::choice_line(label, self.focus == choice, true);
             if !self.available(choice) {
+                line = line.style(theme::muted());
+            }
+            frame.render_widget(Paragraph::new(line).style(theme::dialog()), area);
+            if !self.available(choice) && area.width >= 22 {
                 frame.render_widget(
                     Line::styled("Disabled", theme::muted()).right_aligned(),
                     area,
@@ -202,6 +225,11 @@ impl Picker {
             }
         }
 
+        let rows = ListRows::single_lines(OPTION_COUNT, dialog.list.height);
+        let selected = options().iter().position(|&choice| choice == self.focus);
+        let mut scroll = self.scroll.borrow_mut();
+        let start = scroll.visible(&rows, selected).start;
+        scroll.draw(frame, dialog.list, rows, start, true);
         view::draw_footer_rule(frame, dialog.rule);
         self.actions
             .set(view::draw_checklist_actions(frame, dialog.footer));
@@ -217,8 +245,8 @@ impl Workspace {
             settings.inbox_provider
         };
 
-        let focus = if choice.intersect(settings.sources) == Sources::Unavailable {
-            Sources::All
+        let focus = if choice.intersect(settings.sources) == Sources::UNAVAILABLE {
+            Sources::ALL
         } else {
             choice
         };
@@ -226,6 +254,7 @@ impl Workspace {
             choice,
             focus,
             actions: Cell::default(),
+            scroll: RefCell::default(),
             enabled: settings.sources,
             save_failed: false,
         });
@@ -238,9 +267,10 @@ impl Workspace {
 
         match picker.handle(event, self.screen.get()) {
             Some(Control::Choice(choice)) if picker.available(choice) => {
+                picker.scroll.get_mut().reveal_selection();
                 picker.focus = choice;
                 picker.choice = if picker.choice == choice {
-                    Sources::All
+                    Sources::ALL
                 } else {
                     choice
                 };

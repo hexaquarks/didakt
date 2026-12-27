@@ -16,7 +16,9 @@ use didakt::{
         Answer, AnswerFuture, AnswerProgress, AssistantError, AssistantPrompt, AssistantTransport,
         Passage,
     },
-    discovery::{Completion, DiscoveryError, FeedResults, OpenAlexFilter, Request, Route},
+    discovery::{
+        Completion, DiscoveryError, FeedResults, OpenAlexFilter, Repository, Request, Route,
+    },
     library::{Library, ReadingPosition},
     paper::PaperId,
     theme,
@@ -7031,6 +7033,33 @@ fn imported_stars_start_on_the_first_actual_subscription_in_sidebar_order() {
 }
 
 #[test]
+fn provider_picker_shows_keyboard_focus_separately_from_the_saved_choice() {
+    for (width, height) in [(144, 43), (58, 18), (50, 10)] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        let initial = render(&workspace, width, height);
+        press(&mut workspace, KeyCode::Char('u'));
+
+        for (key, label) in [
+            (KeyCode::Char('j'), "arXiv"),
+            (KeyCode::End, "USGS"),
+            (KeyCode::Char('k'), "eLife"),
+            (KeyCode::Home, "All providers"),
+        ] {
+            press(&mut workspace, key);
+            let screen = render(&workspace, width, height);
+            let focused = screen
+                .lines()
+                .find(|line| line.contains('❯') && line.contains(label));
+            assert!(focused.is_some(), "{label}\n{screen}");
+        }
+
+        press(&mut workspace, KeyCode::Esc);
+        assert_eq!(render(&workspace, width, height), initial);
+    }
+}
+
+#[test]
 fn returning_to_all_providers_keeps_the_displayed_europe_favorite_and_opens_its_route() {
     for (width, height, code, key) in [
         (58, 18, "mol.CR", "epmc:cancer-research"),
@@ -7062,6 +7091,110 @@ fn returning_to_all_providers_keeps_the_displayed_europe_favorite_and_opens_its_
         press(&mut workspace, KeyCode::Enter);
         let request = workspace.take_discovery_update().unwrap();
         assert_eq!(request.query.unwrap().route(), Route::EuropePmc(Some(key)));
+    }
+}
+
+#[test]
+fn repository_filters_open_the_same_native_subject_after_restart() {
+    let choices = [
+        (Repository::Hal, "hal:machine-learning"),
+        (
+            Repository::PsyArxiv,
+            "psyarxiv:experimental-and-cognitive-psychology",
+        ),
+        (Repository::Osti, "osti:materials-science"),
+        (Repository::WorldBank, "worldbank:development"),
+        (Repository::Elife, "elife:neuroscience"),
+        (Repository::Usgs, "usgs:water-science-and-technology"),
+    ];
+
+    for (index, (repository, key)) in choices.into_iter().enumerate() {
+        let profile = tempfile::tempdir().unwrap();
+        let reopen = || {
+            Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf"))
+                .unwrap()
+        };
+        let mut workspace = reopen();
+        open_shortcut(&mut workspace);
+        press(&mut workspace, KeyCode::Char('u'));
+        press(&mut workspace, KeyCode::Home);
+        for _ in 0..4 + index {
+            press(&mut workspace, KeyCode::Down);
+        }
+        press(&mut workspace, KeyCode::Char(' '));
+        press(&mut workspace, KeyCode::Enter);
+
+        filter_subjects(&mut workspace, key);
+        press(&mut workspace, KeyCode::Char('s'));
+        press(&mut workspace, KeyCode::Enter);
+        let route = Route::Repository(repository, Some(key));
+        let update = workspace.take_discovery_update().unwrap();
+        assert_eq!(update.query.unwrap().route(), route, "{key}");
+        drop(workspace);
+
+        let mut restarted = reopen();
+        wait_for_discovery_text(&mut restarted, "Loading papers");
+        let update = restarted.take_discovery_update().unwrap();
+        assert_eq!(update.query.unwrap().route(), route, "{key}");
+    }
+}
+
+#[test]
+fn provider_specific_favorites_keep_the_other_star_after_unfollowing() {
+    for (width, height) in [(144, 43), (58, 18)] {
+        let profile = tempfile::tempdir().unwrap();
+        let reopen = || {
+            Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf"))
+                .unwrap()
+        };
+        let mut workspace = reopen();
+        open_shortcut(&mut workspace);
+        for key in ["psyarxiv:education", "hal:education"] {
+            filter_subjects(&mut workspace, key);
+            press(&mut workspace, KeyCode::Char('s'));
+            wait_for_discovery_text(&mut workspace, "★ soc.EDU");
+        }
+
+        filter_subjects(&mut workspace, "");
+        press(&mut workspace, KeyCode::Char('v'));
+        filter_subjects(&mut workspace, "soc.EDU");
+        let both = render(&workspace, width, height);
+        assert_eq!(both.matches("★ soc.EDU").count(), 2, "{both}");
+        assert!(both.contains("HAL"), "{both}");
+        assert!(both.contains("PsyArXiv"), "{both}");
+
+        filter_subjects(&mut workspace, "hal:education");
+        let single = render(&workspace, width, height);
+        assert_eq!(single.matches("★ soc.EDU").count(), 1, "{single}");
+        press(&mut workspace, KeyCode::Enter);
+        let update = workspace.take_discovery_update().unwrap();
+        assert_eq!(
+            update.query.as_ref().unwrap().route(),
+            Route::Repository(Repository::Hal, Some("hal:education"))
+        );
+        complete(&mut workspace, update, EMPTY);
+        press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Esc);
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "★ soc.EDU HAL",
+            LEFT_CLICK
+        ));
+        drop(workspace);
+        let mut restarted = reopen();
+        wait_for_discovery_text(&mut restarted, "Loading papers");
+        let update = restarted.take_discovery_update().unwrap();
+        assert_eq!(
+            update.query.unwrap().route(),
+            Route::Repository(Repository::PsyArxiv, Some("psyarxiv:education"))
+        );
+        press(&mut restarted, KeyCode::Char('g'));
+        press(&mut restarted, KeyCode::Char('v'));
+        let survivor = render(&restarted, width, height);
+        assert_eq!(survivor.matches("★ soc.EDU").count(), 1, "{survivor}");
     }
 }
 

@@ -253,10 +253,7 @@ impl Preview {
             return;
         };
 
-        if matches!(
-            demand.key.paper,
-            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }
-        ) {
+        if demand.key.paper.pdf_digest().is_some() {
             return;
         }
 

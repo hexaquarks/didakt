@@ -71,7 +71,7 @@ impl Default for SubjectTree {
 
         Self {
             taxonomy,
-            sources: Sources::All,
+            sources: Sources::ALL,
             branches: HashSet::new(),
             native_route: None,
             expanded: HashSet::new(),
@@ -160,7 +160,7 @@ impl SubjectTree {
 
         // Only the unfiltered hierarchy is stable across searches. Exact aliases
         // can address a different provider on the same row.
-        if sources != Sources::All {
+        if sources != Sources::ALL {
             for index in self.taxonomy.tree_indices() {
                 let route = self.node(index).route(Feed::Recent);
                 if route.and_then(|route| sources.resolve(route)).is_some() {
@@ -184,6 +184,17 @@ impl SubjectTree {
         row: SubjectRow,
         filter: &str,
     ) -> Option<Route> {
+        // A full native key is a request for that provider, even on a shared row.
+        let node = self.node(row.index);
+        let term = filter.trim();
+        if !term.is_empty()
+            && !node.matches_display_code(term)
+            && let Some(route) = node.native_route(term)
+            && !self.sources.allows(route.provider())
+        {
+            return None;
+        }
+
         let route = self
             .route_for_filter(row, filter)
             .or_else(|| self.node(row.index).route(Feed::Recent))?;
@@ -191,7 +202,7 @@ impl SubjectTree {
     }
 
     pub(super) fn has_children(&self, index: usize) -> bool {
-        if self.sources != Sources::All {
+        if self.sources != Sources::ALL {
             return self.branches.contains(&index);
         }
 
@@ -212,21 +223,27 @@ impl SubjectTree {
 
     pub(super) fn visible(&self, filter: &str) -> Vec<SubjectRow> {
         if self.list == CategoryList::All {
-            let mut rows = self.taxonomy.visible(&self.expanded, filter);
-            if self.sources != Sources::All {
-                rows.retain(|&index| {
-                    self.branches.contains(&index)
-                        || self
-                            .available_route_for_filter(SubjectRow::catalog(index), filter)
-                            .is_some()
-                });
-            }
+            let enabled = |index| {
+                self.available_route_for_filter(SubjectRow::catalog(index), filter)
+                    .is_some()
+            };
+            let rows = if self.sources == Sources::ALL {
+                self.taxonomy.visible(&self.expanded, filter)
+            } else if filter.trim().is_empty() {
+                let mut rows = self.taxonomy.visible(&self.expanded, "");
+                rows.retain(|&index| self.branches.contains(&index) || enabled(index));
+                rows
+            } else {
+                // Build paths from reachable matches only. Another available
+                // child of a disabled match's parent cannot stand in for it.
+                self.taxonomy.filtered(filter, enabled)
+            };
 
             return rows.into_iter().map(SubjectRow::catalog).collect();
         }
 
         let mut rows = self.favorite_rows(filter);
-        if self.sources != Sources::All {
+        if self.sources != Sources::ALL {
             // A paused subscription must not appear as a second copy of its equivalent.
             rows.retain(|&row| {
                 row.favorite
@@ -661,7 +678,7 @@ mod tests {
         tree.toggle_favorite(index);
         assert_eq!(tree.take_follow_change().as_deref(), Some("cs.AI"));
 
-        tree.set_sources(Sources::OpenAlex);
+        tree.set_sources(Sources::OPEN_ALEX);
         assert!(!tree.is_favorite(index));
         tree.toggle_favorite(index);
         assert!(tree.is_favorite(index));
@@ -674,7 +691,7 @@ mod tests {
             assert_eq!(rows[0].favorite, tree.available_route(index));
         }
 
-        tree.set_sources(Sources::All);
+        tree.set_sources(Sources::ALL);
         assert_eq!(tree.visible("").len(), 2);
         assert!(tree.follows("cs.AI"));
         assert!(tree.follows("subfield:1702"));
@@ -683,13 +700,13 @@ mod tests {
     #[test]
     fn a_paused_europe_favorite_keeps_the_shared_subject_searchable() {
         let mut tree = SubjectTree::default();
-        tree.set_sources(Sources::EuropePmc);
+        tree.set_sources(Sources::EUROPE_PMC);
         tree.set_filter("mol.GN".into());
         let genomics = tree.cursor.unwrap();
         tree.toggle_favorite(genomics);
         assert!(tree.follows("epmc:genomics"));
 
-        tree.set_sources(Sources::Arxiv);
+        tree.set_sources(Sources::ARXIV);
         tree.set_filter("Genomics".into());
         assert!(tree.visible("Genomics").contains(&genomics));
         assert_eq!(
@@ -700,15 +717,62 @@ mod tests {
 
         tree.show_list(CategoryList::Favorites);
         assert!(tree.visible("").is_empty());
-        tree.set_sources(Sources::EuropePmc);
+        tree.set_sources(Sources::EUROPE_PMC);
         assert_eq!(tree.visible("").len(), 1);
         assert!(tree.follows("epmc:genomics"));
     }
 
     #[test]
+    fn repository_subjects_are_reachable_by_shared_label_and_exact_key() {
+        use crate::discovery::{Provider, Repository};
+
+        let mut tree = SubjectTree::default();
+        for repo in Repository::ALL {
+            tree.set_sources(Sources::only(Provider::Repository(repo)));
+            for subject in crate::catalog::Catalog::bundled().subjects() {
+                let Some(scope) = subject
+                    .repositories
+                    .iter()
+                    .find(|scope| scope.repository == repo)
+                else {
+                    continue;
+                };
+                for filter in [subject.code, scope.key] {
+                    tree.set_filter(filter.into());
+                    let row = tree.cursor.expect(filter);
+                    assert_eq!(tree.node(row.index).id, subject.id, "{filter}");
+                    assert_eq!(tree.available_route(row), Some(scope.route()), "{filter}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn repository_filters_drop_paths_with_no_enabled_match() {
+        use crate::discovery::{Provider, Repository};
+
+        let mut tree = SubjectTree::default();
+        tree.set_sources(Sources::only(Provider::Repository(Repository::Hal)));
+        assert!(tree.visible("subfield:3304").is_empty());
+        assert!(tree.visible("psyarxiv:education").is_empty());
+        assert!(!tree.visible("Education").is_empty());
+        assert!(!tree.visible("soc.EDU").is_empty());
+    }
+
+    #[test]
+    fn repository_filter_excludes_unrelated_folded_favorites() {
+        let mut tree = SubjectTree::default();
+        let topic = SubjectRow::catalog(tree.index("d422").unwrap());
+        tree.toggle_favorite(topic);
+        tree.show_list(CategoryList::Favorites);
+        assert_eq!(tree.visible("T11958").len(), 1);
+        assert!(tree.visible("hal:education").is_empty());
+    }
+
+    #[test]
     fn europe_alone_reaches_every_mapped_subject_by_its_shared_code() {
         let mut tree = SubjectTree::default();
-        tree.set_sources(Sources::EuropePmc);
+        tree.set_sources(Sources::EUROPE_PMC);
 
         for subject in crate::catalog::Catalog::bundled().subjects() {
             let Some(key) = subject.europe_pmc else {
@@ -725,7 +789,7 @@ mod tests {
     #[test]
     fn favorites_preview_and_apply_the_same_route_with_one_provider() {
         let mut tree = SubjectTree::default();
-        tree.set_sources(Sources::Arxiv);
+        tree.set_sources(Sources::ARXIV);
         tree.set_filter("stat.ML".into());
         let learning = tree.cursor.unwrap();
         tree.toggle_favorite(learning);
@@ -874,14 +938,14 @@ mod tests {
             ("med.ONC", "Oncology", "epmc:oncology", "subfield:2730"),
         ] {
             let mut tree = SubjectTree::default();
-            tree.set_sources(Sources::EuropePmc);
+            tree.set_sources(Sources::EUROPE_PMC);
             tree.set_filter(code.into());
             tree.toggle_favorite(tree.cursor.unwrap());
             tree.show_list(CategoryList::Favorites);
             let europe = tree.cursor.unwrap();
             assert_eq!(europe.favorite, Some(Route::EuropePmc(Some(key))));
 
-            tree.set_sources(Sources::All);
+            tree.set_sources(Sources::ALL);
             assert_eq!(tree.cursor, Some(europe));
             assert!(tree.is_favorite(europe));
             assert_eq!(tree.visible(code), tree.visible(name));

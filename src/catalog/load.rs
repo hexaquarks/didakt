@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{Catalog, OpenAlexFilter, Subject, Topic};
+use super::{Catalog, OpenAlexFilter, Repository, RepositoryScope, Subject, Topic};
 
 const MISSING: &str = "-";
 
@@ -22,6 +22,31 @@ pub(super) fn bundled() -> Catalog {
             .expect("visible biomedical subject");
         target.europe_pmc = Some(key);
         target.europe_terms = terms.split('|').collect();
+    }
+
+    for row in include_str!("../../data/catalog/repositories.tsv")
+        .lines()
+        .skip(1)
+    {
+        let [id, key, filters] = columns(row);
+        let target = subjects
+            .iter_mut()
+            .find(|subject| subject.id == id)
+            .expect("visible repository subject");
+
+        target.repositories.push(RepositoryScope {
+            repository: Repository::for_scope(key).expect("known repository"),
+            key,
+            filters: values(filters),
+        });
+    }
+
+    for subject in &mut subjects {
+        subject.repositories.sort_by_key(|scope| {
+            Repository::ALL
+                .iter()
+                .position(|&repo| repo == scope.repository)
+        });
     }
 
     for row in include_str!("../../data/catalog/aliases.tsv")
@@ -68,6 +93,7 @@ fn subject(row: &'static str) -> Subject {
         aliases,
         related: values(related),
         arxiv,
+        repositories: Vec::new(),
         europe_pmc: None,
         europe_terms: Vec::new(),
         openalex_key,

@@ -1,24 +1,35 @@
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::Rect,
     text::{Line, Span},
     widgets::Paragraph,
 };
 
-use super::{Control, SettingsDialog, SettingsLayout, draw_heading};
+use super::{Control, SettingsDialog, SettingsLayout};
 use crate::workspace::terminal_icons;
 use crate::{
-    discovery::{OpenAlexQuota, Provider},
+    discovery::{OpenAlexQuota, Provider, Repository},
     scrollbar::ListRows,
     theme,
 };
 
-// Keep all toggles on screen even when only one provider's details fit.
+pub(super) const ORDER: [Provider; Provider::ALL.len()] = {
+    let mut providers = Provider::ALL;
+    // Settings puts the one provider with a credit meter first.
+    providers.swap(0, 1);
+    providers
+};
+
+pub(super) fn index(provider: Provider) -> usize {
+    ORDER
+        .iter()
+        .position(|&item| item == provider)
+        .expect("provider in Settings")
+}
+
 const OPENALEX_ROWS: u16 = 3;
-const ARXIV_ROWS: u16 = 2;
-const EXPANDED_HEIGHT: u16 = OPENALEX_ROWS + ARXIV_ROWS + 6;
-const HEADING_HEIGHT: u16 = EXPANDED_HEIGHT + 2;
-const SPACIOUS_HEIGHT: u16 = HEADING_HEIGHT + 3;
+const DESCRIPTION_START: u16 = 14;
+const INLINE_WIDTH: u16 = DESCRIPTION_START + 27 + 1 + 8;
 const MIN_DETAIL_WIDTH: u16 = 30;
 const MIN_STATUS_WIDTH: u16 = 22;
 const MAX_METER_WIDTH: usize = 24;
@@ -42,51 +53,63 @@ fn provider_area(mut content: Rect) -> Rect {
     content
 }
 
-pub(super) fn options(content: Rect) -> [Rect; 3] {
-    let content = provider_area(content);
-    if content.height <= 3 {
-        // OpenAlex needs more space than arXiv and the compact EPMC label.
-        let openalex_width = terminal_icons::CHECKBOX_WIDTH + "OpenAlex".len() as u16;
-        return Layout::horizontal([
-            Constraint::Length(openalex_width),
-            Constraint::Fill(1),
-            Constraint::Fill(1),
-        ])
-        .spacing(1)
-        .areas(Rect {
-            height: 1,
-            ..content
-        });
-    }
-
-    let mut first = Rect {
-        height: 1,
-        ..content
-    };
-    if content.height >= HEADING_HEIGHT {
-        first.y += 2;
-    }
-
-    let mut second = first;
-    second.y += 1;
-    if content.height >= EXPANDED_HEIGHT {
-        second.y += OPENALEX_ROWS + 1;
-        if content.height >= SPACIOUS_HEIGHT {
-            second.y += 2;
-        }
-    }
-    let mut third = second;
-    third.y += 1;
-    if content.height >= EXPANDED_HEIGHT {
-        third.y += ARXIV_ROWS;
-        if content.height >= SPACIOUS_HEIGHT {
-            third.y += 1;
-        }
-    }
-    [first, second, third]
+pub(super) struct ProviderRows {
+    pub(super) options: [Rect; ORDER.len()],
+    area: Rect,
+    rows: ListRows,
+    start: usize,
+    inline: bool,
 }
 
 impl SettingsDialog {
+    pub(super) fn provider_rows(&self, layout: &SettingsLayout) -> ProviderRows {
+        let content = super::with_marker_space(layout.content, layout.dialog);
+        let mut area = provider_area(content);
+        let inline = area.width >= INLINE_WIDTH && area.height >= ORDER.len() as u16 + 2;
+        let compact_meter = area.height == ORDER.len() as u16 + 2;
+
+        // Reserve the selected source's details. At the shortest sizes keep a
+        // checkbox and one scrollable line of credits visible together.
+        let details = if inline {
+            0
+        } else if area.height <= 3 {
+            area.height.saturating_sub(1).min(1)
+        } else {
+            area.height.saturating_sub(3).min(OPENALEX_ROWS)
+        };
+        area.height -= details;
+        let heights = ORDER.map(|provider| match provider {
+            Provider::OpenAlex if inline && !compact_meter => 3,
+            Provider::OpenAlex if inline => 2,
+            Provider::Arxiv if inline => 2,
+            _ => 1,
+        });
+        let rows = ListRows::new(heights, area.height);
+        let visible = self
+            .sources_scroll
+            .borrow()
+            .visible(&rows, Some(index(self.detail)));
+        let body = rows.body(area);
+        let mut options = [Rect::ZERO; ORDER.len()];
+        let mut y = body.y;
+        for i in visible.clone() {
+            options[i] = Rect {
+                y,
+                height: 1,
+                ..body
+            };
+            y += heights[i] as u16;
+        }
+
+        ProviderRows {
+            options,
+            area,
+            rows,
+            start: visible.start,
+            inline,
+        }
+    }
+
     pub(super) fn draw_sources(
         &self,
         frame: &mut Frame,
@@ -112,55 +135,55 @@ impl SettingsDialog {
             theme::title(true)
         };
         frame.render_widget(Paragraph::new(label).style(style), row);
-        let content = provider_area(layout.content);
-        let [openalex, arxiv, europe] = layout.options;
-        let expanded = content.height >= EXPANDED_HEIGHT;
-        let spacious = content.height >= SPACIOUS_HEIGHT;
-
-        if content.height >= HEADING_HEIGHT {
-            draw_heading(frame, content, "Paper sources");
+        let list = self.provider_rows(layout);
+        for (provider, row) in ORDER.into_iter().zip(list.options) {
+            if !row.is_empty() {
+                self.draw_provider(frame, row, provider, list.inline);
+            }
         }
+        self.sources_scroll
+            .borrow_mut()
+            .draw(frame, list.area, list.rows, list.start, true);
 
-        self.draw_provider(frame, openalex, Provider::OpenAlex, "OpenAlex", expanded);
-        self.draw_provider(frame, arxiv, Provider::Arxiv, "arXiv", expanded);
-
-        self.draw_provider(frame, europe, Provider::EuropePmc, "Europe PMC", expanded);
-
-        let indent =
-            terminal_icons::CHECKBOX_WIDTH.min(content.width.saturating_sub(MIN_DETAIL_WIDTH));
-        let details = |top: u16, bottom: u16| {
-            Rect::new(
-                content.x + indent,
-                top,
-                content.width - indent,
-                bottom.saturating_sub(top),
-            )
-        };
-
-        if expanded {
-            let alex_area = details(openalex.bottom(), arxiv.y - 1);
-            let arxiv_area = details(arxiv.bottom(), europe.y);
-            let europe_area = details(europe.bottom(), content.bottom());
-            let europe_lines =
-                provider_details(Provider::EuropePmc, quota, europe_area.width, spacious);
-            frame.render_widget(Paragraph::new(europe_lines), europe_area);
-            let alex_lines = provider_details(Provider::OpenAlex, quota, alex_area.width, spacious);
-            let arxiv_lines = provider_details(Provider::Arxiv, quota, arxiv_area.width, spacious);
-
-            frame.render_widget(Paragraph::new(alex_lines), alex_area);
-            frame.render_widget(Paragraph::new(arxiv_lines), arxiv_area);
+        if list.inline {
+            for provider in [Provider::OpenAlex, Provider::Arxiv] {
+                let row = list.options[index(provider)];
+                let left = row.x + terminal_icons::CHECKBOX_WIDTH;
+                let width = row.right() - left;
+                let mut lines = metrics(provider, quota, width);
+                let height = list.options[index(provider) + 1].y - row.bottom();
+                if height == 1
+                    && let [label, _] = lines.as_slice()
+                    && let Some(quota) = quota
+                {
+                    let mut line = label.clone();
+                    line.push_span("  ");
+                    let available = width.saturating_sub(line.width() as u16);
+                    line.spans.extend(credit_meter(quota, available).spans);
+                    lines = vec![line];
+                }
+                let area = Rect::new(left, row.bottom(), width, lines.len() as u16);
+                frame.render_widget(Paragraph::new(lines), area);
+            }
             *self.details_scroll.borrow_mut() = Default::default();
             return;
         }
 
-        let remaining = content.bottom().saturating_sub(europe.bottom());
-        let gap = u16::from(remaining > OPENALEX_ROWS);
-        let area = details(europe.bottom() + gap, content.bottom());
-        let mut lines = provider_details(self.detail, quota, area.width, spacious);
+        let content = provider_area(layout.content);
+        let indent =
+            terminal_icons::CHECKBOX_WIDTH.min(content.width.saturating_sub(MIN_DETAIL_WIDTH));
+        let top = list.area.bottom();
+        let area = Rect::new(
+            content.x + indent,
+            top,
+            content.width - indent,
+            content.bottom().saturating_sub(top),
+        );
+        let mut lines = provider_details(self.detail, quota, area.width);
         let rows = ListRows::single_lines(lines.len(), area.height);
         let body = rows.body(area);
         if body.width != area.width {
-            lines = provider_details(self.detail, quota, body.width, spacious);
+            lines = provider_details(self.detail, quota, body.width);
         }
 
         let mut scroll = self.details_scroll.borrow_mut();
@@ -171,29 +194,25 @@ impl SettingsDialog {
         scroll.draw(frame, area, rows, visible.start, true);
     }
 
-    fn draw_provider(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        provider: Provider,
-        name: &str,
-        expanded: bool,
-    ) {
+    fn draw_provider(&self, frame: &mut Frame, area: Rect, provider: Provider, inline: bool) {
         let enabled = self.draft.sources.allows(provider);
         let style = if self.focus == Control::Source(provider) {
             theme::selected_control(theme::TEXT)
-        } else if !expanded && self.detail == provider {
+        } else if !inline && self.detail == provider {
             theme::page_title(true)
         } else {
             theme::title(true)
         };
 
-        let name = if provider == Provider::EuropePmc && area.width < 12 {
-            "EPMC"
-        } else {
-            name
-        };
-        let label = Line::from(vec![terminal_icons::checkbox(enabled), Span::raw(name)]);
+        let mut label = Line::from(vec![
+            terminal_icons::checkbox(enabled),
+            Span::raw(provider.name()),
+        ]);
+        if inline {
+            let padding = usize::from(DESCRIPTION_START).saturating_sub(label.width());
+            label.push_span(Span::raw(" ".repeat(padding)));
+            label.push_span(Span::styled(coverage(provider), theme::muted()));
+        }
         frame.render_widget(Paragraph::new(label).style(style), area);
 
         if area.width >= MIN_STATUS_WIDTH {
@@ -211,17 +230,28 @@ fn provider_details(
     provider: Provider,
     quota: Option<OpenAlexQuota>,
     width: u16,
-    spacious: bool,
 ) -> Vec<Line<'static>> {
-    let coverage = match provider {
+    let mut lines = vec![Line::styled(coverage(provider), theme::muted())];
+    lines.extend(metrics(provider, quota, width));
+    lines
+}
+
+fn coverage(provider: Provider) -> &'static str {
+    match provider {
         Provider::OpenAlex => "Papers across all fields",
         Provider::EuropePmc => "Biomedical research",
         Provider::Arxiv => "Science and math preprints",
-    };
-    let mut lines = vec![Line::styled(coverage, theme::muted())];
-    if spacious {
-        lines.push(Line::default());
+        Provider::Repository(Repository::Hal) => "Research across disciplines",
+        Provider::Repository(Repository::PsyArxiv) => "Psychology preprints",
+        Provider::Repository(Repository::Osti) => "Energy research and reports",
+        Provider::Repository(Repository::Usgs) => "Earth and water reports",
+        Provider::Repository(Repository::Elife) => "Life science articles",
+        Provider::Repository(Repository::WorldBank) => "Development working papers",
     }
+}
+
+fn metrics(provider: Provider, quota: Option<OpenAlexQuota>, width: u16) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
 
     match provider {
         Provider::OpenAlex => {
@@ -237,6 +267,7 @@ fn provider_details(
             }
         }
         Provider::EuropePmc => lines.push(metric("Quota", "Unknown")),
+        Provider::Repository(_) => {}
         Provider::Arxiv => lines.push(metric("Request interval", "3 seconds")),
     }
     lines

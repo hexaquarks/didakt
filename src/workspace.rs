@@ -211,6 +211,7 @@ impl Workspace {
         let pane_sizes = workspace_state::load(&sizes_path);
         let settings_path = EditorSettings::path(&library_dir);
         let editor_settings: EditorSettings = workspace_state::load(&settings_path);
+        cache.repositories.configure(editor_settings.sources);
         cache.europe.set_enabled(
             editor_settings
                 .sources

@@ -802,7 +802,14 @@ impl Discovery {
         }
 
         match self.feed {
-            Feed::Recent if Query::has_keywords(&self.text) => Some(Feed::BestMatch),
+            Feed::Recent
+                if Query::has_keywords(&self.text)
+                    && self
+                        .eligible_route()
+                        .is_some_and(|route| route.provider().supports(Feed::BestMatch)) =>
+            {
+                Some(Feed::BestMatch)
+            }
             Feed::Recent | Feed::BestMatch
                 if self
                     .eligible_route()

@@ -4,6 +4,8 @@ mod europe;
 pub(crate) use europe::EuropeAccess;
 pub(crate) mod inbox;
 mod quota;
+mod repository;
+pub(crate) use repository::Access as RepositoryAccess;
 mod works;
 
 pub use inbox::{ArrivalBatch, ArrivalCompletion, ArrivalRequest};
@@ -53,6 +55,16 @@ pub(crate) struct Client {
     completions: mpsc::Receiver<Completion>,
 }
 
+fn index_client() -> io::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(concat!("Didakt/", env!("CARGO_PKG_VERSION")))
+        .redirect(Policy::none())
+        .retry(retry::never())
+        .timeout(API_TIMEOUT)
+        .build()
+        .map_err(io::Error::other)
+}
+
 impl Client {
     pub(crate) fn start(cache: PdfCache) -> io::Result<Self> {
         let (citations, worker) = citations::Channel::new();
@@ -66,13 +78,7 @@ impl Client {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("Didakt/", env!("CARGO_PKG_VERSION")))
-            .redirect(Policy::none())
-            .retry(retry::never())
-            .timeout(API_TIMEOUT)
-            .build()
-            .map_err(io::Error::other)?;
+        let http = index_client()?;
 
         thread::Builder::new()
             .name("openalex".into())
@@ -166,6 +172,8 @@ struct Shared {
     next_request: Mutex<Instant>,
     europe: europe::Archive,
     #[cfg(test)]
+    repository_responses: RefCell<std::collections::VecDeque<(Url, repository::Response)>>,
+    #[cfg(test)]
     page_responses: RefCell<std::collections::VecDeque<(Url, Page)>>,
     #[cfg(test)]
     pdf_responses: RefCell<std::collections::HashMap<Url, tempfile::NamedTempFile>>,
@@ -250,6 +258,7 @@ impl Worker {
     ) -> Result<FeedResults, DiscoveryError> {
         let url = works::url(&query)
             .or_else(|| europe::url(&query))
+            .or_else(|| repository::url(&query))
             .ok_or("Unsupported discovery route")?;
         if !self.pages.contains(&url) {
             if query.start == 0 {
@@ -281,6 +290,9 @@ impl Worker {
             )
             .await?;
 
+        if let crate::discovery::Route::Repository(repo, _) = query.route() {
+            self.shared.cache.repositories.gate(repo).available(repo)?;
+        }
         if matches!(query.route(), crate::discovery::Route::EuropePmc(_)) {
             self.shared.cache.europe.available()?;
         }
@@ -302,6 +314,8 @@ impl Shared {
             quota,
             next_request: Mutex::new(Instant::now()),
             europe: europe::Archive::default(),
+            #[cfg(test)]
+            repository_responses: Default::default(),
             #[cfg(test)]
             page_responses: RefCell::default(),
             #[cfg(test)]
@@ -397,6 +411,9 @@ impl Shared {
     }
 
     async fn load_page(&self, url: Url) -> Result<Page, DiscoveryError> {
+        if url.scheme() == "didakt" {
+            return self.repository_page(&url).await;
+        }
         if url.host_str() == Some("www.ebi.ac.uk") {
             return self.europe_page(url).await;
         }
@@ -495,11 +512,27 @@ impl Shared {
             return Ok((paper, 0));
         }
 
+        if let Some(deposit) = &work.deposit
+            && !self.prepare_byline(deposit).await?
+        {
+            return Ok((work.failed_check(include_without_pdf), 0));
+        }
+
         if let Some((id, url)) = verified.as_ref()
             && copies.contains(url)
             && matches!(self.cache.verified_preview(id), Ok(Some(_)))
         {
             return Ok((Some(work.paper(id.clone(), url.clone())), copies.len()));
+        }
+
+        if let Some(deposit) = &work.deposit {
+            if let Some(url) = &deposit.file
+                && let Some(id) = self.verify_deposit(deposit, url).await?
+            {
+                *verified = Some((id.clone(), url.clone()));
+                return Ok((Some(work.paper(id, url.clone())), 0));
+            }
+            return Ok((work.failed_check(include_without_pdf), 0));
         }
 
         let mut copies = copies.into_iter();

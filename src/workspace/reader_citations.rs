@@ -50,14 +50,6 @@ enum State {
     Failed(String),
 }
 
-fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Arxiv => "arXiv",
-        Provider::OpenAlex => "OpenAlex",
-        Provider::EuropePmc => "Europe PMC",
-    }
-}
-
 fn readable(row: &CitationRow) -> bool {
     row.availability == CitationAvailability::Readable && row.paper.id.has_pdf()
 }
@@ -255,7 +247,7 @@ impl Workspace {
             }
         };
         if !self.editor_settings.sources.allows(provider) {
-            let name = provider_name(provider);
+            let name = provider.name();
             self.citations.current_mut().state =
                 State::Unsupported(format!("{name} is disabled in Settings."));
             return;

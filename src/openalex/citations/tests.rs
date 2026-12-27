@@ -154,7 +154,7 @@ fn cancellation_and_disabling_a_source_suppress_buffered_results() {
             .unwrap();
 
         if disabled {
-            channel.cancel_disabled(Sources::ArxivEuropePmc);
+            channel.cancel_disabled(Sources::ARXIV_EUROPE_PMC);
         } else {
             channel.cancel();
         }
@@ -165,7 +165,7 @@ fn cancellation_and_disabling_a_source_suppress_buffered_results() {
 #[test]
 fn disabled_sources_are_rejected_before_lookup() {
     let client = crate::discovery::Client::start(None).unwrap();
-    client.set_sources(Sources::Arxiv);
+    client.set_sources(Sources::ARXIV);
 
     for key in ["W42", "MED123"] {
         assert_eq!(
@@ -503,6 +503,68 @@ fn quota_pause_uses_only_the_matching_stale_page_and_never_invents_zero() {
 }
 
 #[test]
+fn repository_citation_lookup_requires_an_exact_doi_and_preserves_the_edition() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = Shared::new(
+        PdfCache::new(root.path().into()),
+        reqwest::Client::new(),
+        Quota::default(),
+    );
+    let mut query = request("HAL-hal-03148865");
+    query.paper.id = PaperId::repository(
+        query.paper.id.work_id(),
+        std::num::NonZeroU32::new(2),
+        &"b".repeat(64),
+    )
+    .unwrap();
+    let original = query.paper.id.clone();
+    assert_eq!(query.provider(), Ok(Provider::OpenAlex));
+    assert!(page_url(&query).is_err());
+
+    let resolver =
+        Url::parse("https://api.openalex.org/works?filter=doi%3A10.1234%2Fexample&select=id%2Cdoi")
+            .unwrap();
+    let mapping = serde_json::from_value(json!({
+        "meta": {"count": 1},
+        "results": [{"id": "https://openalex.org/W42", "doi": "https://doi.org/10.1234/example"}]
+    }))
+    .unwrap();
+    let target = page_url(&request("W42")).unwrap();
+    let empty = serde_json::from_value(json!({"meta":{"count":0},"results":[]})).unwrap();
+    shared
+        .page_responses
+        .borrow_mut()
+        .extend([(resolver, mapping), (target, empty)]);
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut pages = LruCache::new(MAX_METADATA_PAGES);
+    let page = runtime
+        .block_on(lookup(&shared, &mut pages, &query))
+        .unwrap();
+    assert_eq!(page.total, Some(0));
+    assert_eq!(query.paper.id, original);
+    assert!(shared.page_responses.borrow().is_empty());
+
+    let client = crate::discovery::Client::start(None).unwrap();
+    client.set_sources(Sources::only(Provider::Repository(
+        crate::discovery::Repository::Hal,
+    )));
+    assert_eq!(
+        client.submit_citations(query.clone()),
+        Err("Citation source is disabled.".into())
+    );
+    for invalid in ["", "10.1234/x|10.1000/y", "10.1234/x,cites:W42", "no DOI"] {
+        query.paper.publication.as_mut().unwrap().doi = Some(invalid.into());
+        assert!(query.provider().is_err(), "{invalid}");
+    }
+    query.paper.publication = None;
+    assert!(query.provider().is_err());
+}
+
+#[test]
 fn arxiv_doi_resolves_once_for_both_directions_and_versions() {
     let root = tempfile::tempdir().unwrap();
     let shared = Shared::new(
@@ -605,7 +667,7 @@ fn arxiv_rejects_missing_ambiguous_and_unrelated_matches() {
     let mut query = request("W1");
     query.paper.id = PaperId::new("hep-th/9901001", std::num::NonZeroU32::MIN);
     let client = crate::discovery::Client::start(None).unwrap();
-    client.set_sources(Sources::ArxivEuropePmc);
+    client.set_sources(Sources::ARXIV_EUROPE_PMC);
     assert_eq!(
         client.submit_citations(query.clone()),
         Err("Citation source is disabled.".into())

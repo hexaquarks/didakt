@@ -137,7 +137,7 @@ impl PdfCache {
         url: &str,
         cancelled: &AtomicBool,
     ) -> io::Result<PreviewPdf> {
-        if matches!(paper, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
+        if paper.pdf_digest().is_some() {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;

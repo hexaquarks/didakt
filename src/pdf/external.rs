@@ -15,7 +15,10 @@ use tempfile::NamedTempFile;
 use super::{
     PDF_USER_AGENT, PdfCache, PreviewPdf, page_bounds_script, parse_page_dimensions, pdf_digest,
 };
-use crate::paper::PaperId;
+use crate::{
+    discovery::{DiscoveryError, Repository},
+    paper::PaperId,
+};
 
 const PMC_CLOUD: &str = "pmc-oa-opendata.s3.amazonaws.com";
 const MAX_DISCOVERY_PAGES: usize = 1_000;
@@ -23,7 +26,7 @@ const VALIDATION_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REDIRECTS: usize = 3;
 const HTTPS_PORT: u16 = 443;
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(8);
-const MAX_PDF_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_PDF_BYTES: usize = 32 * 1024 * 1024;
 const PDF_HEADER: &[u8] = b"%PDF-";
 
 pub(crate) fn external_url(source: &str) -> Option<Url> {
@@ -33,6 +36,9 @@ pub(crate) fn external_url(source: &str) -> Option<Url> {
     let domain = url.domain()?.trim_end_matches('.');
     let path = percent_encoding::percent_decode_str(url.path()).decode_utf8_lossy();
     if is_pmc_bucket(domain, &path)
+        || domain == "api.archives-ouvertes.fr"
+        || domain == "api.hal.science"
+        || Repository::file_host(domain) == Some(Repository::PsyArxiv)
         || (domain == "www.ebi.ac.uk" && path.starts_with("/europepmc/"))
     {
         return None;
@@ -135,9 +141,36 @@ impl std::fmt::Display for ArchiveRestriction {
 
 impl std::error::Error for ArchiveRestriction {}
 
-async fn fetch(mut url: Url, file: &mut NamedTempFile) -> io::Result<()> {
+fn denied(error: DiscoveryError) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, error.into_message())
+}
+
+async fn fetch(
+    cache: &PdfCache,
+    mut url: Url,
+    file: &mut NamedTempFile,
+    pinned: Option<Repository>,
+) -> io::Result<()> {
     for _ in 0..=MAX_REDIRECTS {
+        let repository = url.domain().and_then(Repository::file_host);
+        let _permit = match repository {
+            Some(repo) => Some(
+                cache
+                    .repositories
+                    .gate(repo)
+                    .reserve(repo)
+                    .await
+                    .map_err(denied)?,
+            ),
+            None => None,
+        };
         let mut response = request(url).await?;
+        if let Some(repo) = repository {
+            let gate = cache.repositories.gate(repo);
+            gate.observe(&response);
+            gate.available(repo).map_err(denied)?;
+        }
+
         if response.url().host_str() == Some(PMC_CLOUD)
             && (response.status().is_redirection()
                 || matches!(response.status().as_u16(), 401 | 403 | 429 | 503))
@@ -155,7 +188,13 @@ async fn fetch(mut url: Url, file: &mut NamedTempFile) -> io::Result<()> {
                 .and_then(|value| value.to_str().ok())
                 .and_then(|path| response.url().join(path).ok())
                 .ok_or_else(unavailable)?;
-            url = external_url(target.as_str()).ok_or_else(unavailable)?;
+            url = if let Some(repo) = pinned {
+                // Portals may change hosts, but never the requested edition.
+                repository_redirect(repo, response.url(), target.as_str())
+                    .ok_or_else(unavailable)?
+            } else {
+                external_url(target.as_str()).ok_or_else(unavailable)?
+            };
             continue;
         }
 
@@ -192,23 +231,44 @@ async fn fetch(mut url: Url, file: &mut NamedTempFile) -> io::Result<()> {
     Err(unavailable())
 }
 
+fn repository_redirect(repo: Repository, from: &Url, source: &str) -> Option<Url> {
+    let url = public_url(source)?;
+    if !repo.permits_host(&url) || url.path() != from.path() || url.query() != from.query() {
+        return None;
+    }
+    Some(url)
+}
+
 impl PdfCache {
+    pub(crate) async fn stage_repository(
+        &self,
+        work: &str,
+        version: Option<std::num::NonZeroU32>,
+        source: &str,
+    ) -> io::Result<NamedTempFile> {
+        let (repo, native) = Repository::identify(work).ok_or_else(unavailable)?;
+        let url = public_url(source)
+            .filter(|url| repo.permits_file(native, version, url))
+            .ok_or_else(unavailable)?;
+        self.stage_url(url, Some(repo)).await
+    }
+
     pub(crate) async fn stage_external(&self, source: &str) -> io::Result<NamedTempFile> {
         let url = external_url(source).ok_or_else(unavailable)?;
-        self.stage_url(url).await
+        self.stage_url(url, None).await
     }
 
     pub(crate) async fn stage_reserved_article(&self, source: &str) -> io::Result<NamedTempFile> {
         let url = public_url(source)
             .filter(|url| url.domain() == Some(PMC_CLOUD))
             .ok_or_else(unavailable)?;
-        self.stage_url(url).await
+        self.stage_url(url, None).await
     }
 
-    async fn stage_url(&self, url: Url) -> io::Result<NamedTempFile> {
+    async fn stage_url(&self, url: Url, pinned: Option<Repository>) -> io::Result<NamedTempFile> {
         fs::create_dir_all(self.directory())?;
         let mut staged = NamedTempFile::new_in(self.directory())?;
-        tokio::time::timeout(TRANSFER_TIMEOUT, fetch(url, &mut staged)).await??;
+        tokio::time::timeout(TRANSFER_TIMEOUT, fetch(self, url, &mut staged, pinned)).await??;
 
         Ok(staged)
     }
@@ -237,7 +297,7 @@ impl PdfCache {
             .arg(script.path())
             .arg(staged.path())
             .arg(MAX_DISCOVERY_PAGES.to_string());
-        if version.is_some() {
+        if version.is_some() || Repository::identify(work).is_some() {
             command.arg("readable");
         }
         let child = command
@@ -250,8 +310,12 @@ impl PdfCache {
 
         let digest = pdf_digest(staged.path())?;
         let id = match version {
-            Some(version) => PaperId::europe_pmc(work, version, &digest),
+            Some(version) if work.starts_with("PMC") => PaperId::europe_pmc(work, version, &digest),
+            _ if Repository::identify(work).is_some() => {
+                PaperId::repository(work, version, &digest)
+            }
             None => PaperId::openalex(work, &digest),
+            Some(_) => None,
         }
         .ok_or_else(unavailable)?;
 
@@ -269,15 +333,8 @@ pub(super) fn check_edition_digest(
     id: &PaperId,
     digest: impl FnOnce() -> io::Result<String>,
 ) -> io::Result<()> {
-    if let PaperId::OpenAlex {
-        pdf_digest: expected,
-        ..
-    }
-    | PaperId::EuropePmc {
-        pdf_digest: expected,
-        ..
-    } = id
-        && digest()? != *expected
+    if let Some(expected) = id.pdf_digest()
+        && digest()? != expected
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -291,6 +348,99 @@ pub(super) fn check_edition_digest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repository_redirects_preserve_the_trusted_host_family_and_edition() {
+        let hal = Url::parse("https://hal.science/halshs-03721216v1/document").unwrap();
+        let portal = "https://shs.hal.science/halshs-03721216v1/document";
+        assert!(repository_redirect(Repository::Hal, &hal, portal).is_some());
+
+        for url in [
+            "https://hal.science/halshs-03721216v2/document",
+            "https://hal.science/halshs-03721216v1/document?file=2",
+            "https://hal.science.example.org/halshs-03721216v1/document",
+            "https://api.hal.science./halshs-03721216v1/document",
+            "https://www.osti.gov/halshs-03721216v1/document",
+        ] {
+            assert!(
+                repository_redirect(Repository::Hal, &hal, url).is_none(),
+                "{url}"
+            );
+        }
+
+        let path = "/curated/en/123456789012345678/pdf/report.pdf";
+        let bank = Url::parse(&format!("https://documents.worldbank.org{path}")).unwrap();
+        let mirror = format!("https://documents1.worldbank.org{path}");
+        assert!(repository_redirect(Repository::WorldBank, &bank, &mirror).is_some());
+        let other = mirror.replace("report.pdf", "other.pdf");
+        assert!(repository_redirect(Repository::WorldBank, &bank, &other).is_none());
+    }
+
+    #[test]
+    fn indirect_copies_and_reader_repairs_respect_repository_access() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        for url in [
+            "https://www.psyarxiv.org/preprint/4gtzd/v1.pdf",
+            "https://psyarxiv.org./preprint/4gtzd/v1.pdf",
+            "https://api.hal.science/search",
+            "https://api.archives-ouvertes.fr/search",
+        ] {
+            assert!(external_url(url).is_none());
+        }
+
+        cache.repositories.gate(Repository::Hal).pause(None);
+        let file = "https://hal.science/hal-03721216v1/document";
+        let denied = runtime.block_on(cache.stage_external(file)).unwrap_err();
+        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+
+        let version = std::num::NonZeroU32::new(1);
+        let id = PaperId::repository("PSY-4gtzd", version, &"a".repeat(64)).unwrap();
+        let wrong = "https://www.psyarxiv.org/preprint/4gtzd/v2.pdf";
+        let repair = cache.stage_edition(&id, wrong);
+        let error = runtime.block_on(repair).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+
+        cache.repositories.gate(Repository::PsyArxiv).pause(None);
+        let file = "https://www.psyarxiv.org/preprint/4gtzd/v1.pdf";
+        let repair = cache.stage_edition(&id, file);
+        let error = runtime.block_on(repair).unwrap_err();
+        assert!(error.to_string().contains("PsyArXiv paused"));
+    }
+
+    #[test]
+    fn saved_repository_files_reopen_offline_and_reject_changed_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut file = NamedTempFile::new_in(directory.path()).unwrap();
+        file.write_all(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"))
+            .unwrap();
+        let version = std::num::NonZeroU32::new(2);
+        let id = runtime
+            .block_on(cache.accept_copy("HAL-hal-12345678", version, file))
+            .unwrap();
+        cache.open(&id, "").unwrap();
+        drop(cache);
+
+        let restored = PdfCache::new(directory.path().to_owned());
+        restored
+            .repositories
+            .configure(crate::discovery::Sources::UNAVAILABLE);
+        restored.open(&id, "").unwrap();
+        let path = restored.cached_path(&id).unwrap();
+        let mut changed = fs::OpenOptions::new().append(true).open(path).unwrap();
+        changed.write_all(b"\n").unwrap();
+        assert!(restored.open(&id, "").is_err());
+    }
 
     #[test]
     fn openalex_locations_and_redirects_cannot_bypass_the_archive_gate() {

@@ -115,7 +115,7 @@ fn page_url(request: &CitationRequest) -> Result<Url, DiscoveryError> {
     let key = paper.id.work_id();
     let mut url = match request.provider()? {
         Provider::OpenAlex => {
-            if paper.id.version().is_some() {
+            if paper.id.provider() != Provider::OpenAlex {
                 return Err(INVALID.into());
             }
 
@@ -153,6 +153,7 @@ fn page_url(request: &CitationRequest) -> Result<Url, DiscoveryError> {
             url
         }
         Provider::Arxiv => return Err("arXiv does not provide citation lists.".into()),
+        Provider::Repository(_) => return Err("No citation index for this edition.".into()),
     };
 
     url.query_pairs_mut()
@@ -165,14 +166,11 @@ fn valid_page_size(page: usize, total: usize, rows: usize) -> bool {
     rows <= PAGE_SIZE && rows <= total.saturating_sub(offset)
 }
 
-// https://info.arxiv.org/help/doi.html defines one DOI for all revisions.
-// The journal DOI in Atom can instead point to a different publication.
-async fn resolve_preprint(
+async fn resolve_doi(
     shared: &Shared,
     pages: &mut LruCache<Url, (Instant, Page)>,
-    submission: &str,
+    doi: &str,
 ) -> Result<PaperId, DiscoveryError> {
-    let doi = format!("10.48550/arXiv.{submission}");
     let mut url = Url::parse(works::WORKS).unwrap();
     url.query_pairs_mut()
         .append_pair("filter", &format!("doi:{doi}"))
@@ -180,18 +178,18 @@ async fn resolve_preprint(
 
     // Keep the resolved identity stable across directions and continuation pages.
     if let Some((_, page)) = pages.get(&url) {
-        return matching_record(page, &doi);
+        return matching_record(page, doi);
     }
 
     let page = shared.load_page(url.clone()).await?;
-    let record = matching_record(&page, &doi)?;
+    let record = matching_record(&page, doi)?;
     pages.put(url, (Instant::now(), page));
     Ok(record)
 }
 
 fn matching_record(page: &Page, doi: &str) -> Result<PaperId, DiscoveryError> {
     if page.meta.count == 0 && page.results.is_empty() {
-        return Err("OpenAlex has no record for this arXiv paper.".into());
+        return Err("OpenAlex has no record for this paper.".into());
     }
 
     let [work] = page.results.as_slice() else {
@@ -213,9 +211,16 @@ async fn lookup(
 ) -> Result<CitationPage, DiscoveryError> {
     let provider = request.provider()?;
     validate_page(request)?;
-    let url = if request.paper.id.version().is_some() {
+    // arXiv's journal DOI may describe a different publication. Its own
+    // DOI covers all revisions. Other repositories must supply a DOI.
+    let doi = if request.paper.id.version().is_some() {
+        Some(format!("10.48550/arXiv.{}", request.paper.id.work_id()))
+    } else {
+        request.repository_doi()
+    };
+    let url = if let Some(doi) = doi {
         let mut resolved = request.clone();
-        resolved.paper.id = resolve_preprint(shared, pages, request.paper.id.work_id()).await?;
+        resolved.paper.id = resolve_doi(shared, pages, &doi).await?;
         page_url(&resolved)?
     } else {
         page_url(request)?

@@ -8,12 +8,13 @@ use time::{Date, Duration};
 use tokio::sync::{Semaphore, watch};
 
 use super::{DiscoveryError, MAX_PARALLEL_PDFS, Page, Paper, SEARCH_LIMIT, Shared, Worker, works};
-use crate::discovery::{OpenAlexFilter, Provider};
+use crate::discovery::{OpenAlexFilter, Provider, Repository, Route};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArrivalFilter {
     OpenAlex(OpenAlexFilter),
     EuropePmc(&'static str),
+    Repository(Repository, &'static str),
 }
 
 impl ArrivalFilter {
@@ -21,6 +22,7 @@ impl ArrivalFilter {
         match self {
             Self::OpenAlex(_) => Provider::OpenAlex,
             Self::EuropePmc(_) => Provider::EuropePmc,
+            Self::Repository(repo, _) => Provider::Repository(repo),
         }
     }
 }
@@ -75,6 +77,16 @@ impl ArrivalRequest {
         let through = self.checkpoint?;
         let range = self.window_url(from, through, 0);
         let page = pages.peek(&range)?;
+        // An undated raw slot cannot be assigned to a particular day. USGS
+        // counts back from today, so an older day also contains newer rows.
+        if matches!(self.filter, ArrivalFilter::Repository(Repository::Usgs, _))
+            || page
+                .results
+                .iter()
+                .any(|work| work.publication_date().is_none())
+        {
+            return None;
+        }
         (page.meta.count <= PAGE_SIZE && (from..=through).contains(&self.from)).then_some(range)
     }
 
@@ -89,6 +101,16 @@ impl ArrivalRequest {
     fn window_url(&self, from: Date, through: Date, start: usize) -> reqwest::Url {
         let filter = match self.filter {
             ArrivalFilter::OpenAlex(filter) => filter,
+            ArrivalFilter::Repository(repo, key) => {
+                return super::repository::arrival_url(
+                    repo,
+                    key,
+                    from,
+                    through,
+                    start,
+                    self.include_without_pdf,
+                );
+            }
             ArrivalFilter::EuropePmc(key) => {
                 return super::europe::arrival_url(
                     key,
@@ -151,7 +173,7 @@ impl Worker {
     fn invalidate_subject(&mut self, filter: ArrivalFilter) {
         let subject = match filter {
             ArrivalFilter::OpenAlex(filter) => works::subject_filter(filter),
-            ArrivalFilter::EuropePmc(key) => key.to_owned(),
+            ArrivalFilter::EuropePmc(key) | ArrivalFilter::Repository(_, key) => key.to_owned(),
         };
         let stale: Vec<_> = self
             .pages
@@ -174,6 +196,12 @@ impl Worker {
         request: ArrivalRequest,
         outgoing: &mpsc::Sender<ArrivalCompletion>,
     ) -> Result<ArrivalBatch, DiscoveryError> {
+        if let ArrivalFilter::Repository(repo, key) = request.filter
+            && crate::taxonomy::subscription_route(key) != Some(Route::Repository(repo, Some(key)))
+        {
+            return Err("Unknown repository subject.".into());
+        }
+
         if let ArrivalFilter::EuropePmc(key) = request.filter
             && crate::taxonomy::subscription_route(key)
                 != Some(crate::discovery::Route::EuropePmc(Some(key)))
@@ -205,6 +233,9 @@ impl Worker {
         };
         let page = self.pages.get(&url).expect("loaded arrivals");
         let result = scan.inspect(page, request.through, request.start).await;
+        if let ArrivalFilter::Repository(repo, _) = request.filter {
+            self.shared.cache.repositories.gate(repo).available(repo)?;
+        }
         if matches!(request.filter, ArrivalFilter::EuropePmc(_)) {
             self.shared.cache.europe.available()?;
         }
@@ -274,18 +305,32 @@ impl ArrivalRequest {
 
         let mut known_per_day = BTreeMap::<Date, usize>::new();
         let mut seen_candidates = BTreeMap::<Date, Candidates>::new();
+        // The PsyArXiv window uses first publication, but the service ranks
+        // updates by version date. A revised preprint can precede newer works.
+        // Narrow each crowded window one day at a time before inferring coverage.
+        let isolate_day = !self.continuation
+            && another_page
+            && matches!(
+                self.filter,
+                ArrivalFilter::Repository(Repository::PsyArxiv, _)
+            );
+
         let rows = page
             .results
             .iter()
             .take(PAGE_SIZE)
-            .filter(|work| self.from != through || work.publication_date() == Some(through))
+            // The single-day view can reuse a complete cached range. In an
+            // actual day response, invalid rows still occupy provider offsets.
+            .filter(|work| {
+                self.from != through || work.publication_date().is_none_or(|day| day == through)
+            })
             .enumerate()
             .skip(start - page_start);
         for (index, work) in rows {
             let (Some(date), Some(key)) = (work.publication_date(), work.key()) else {
                 continue;
             };
-            if !(self.from..=through).contains(&date) {
+            if !(self.from..=through).contains(&date) || (isolate_day && date != through) {
                 continue;
             }
 
@@ -430,6 +475,15 @@ impl ArrivalRequest {
         let Some(sample) = &mut batch.sample else {
             return;
         };
+
+        // Updates can reorder PsyArXiv preprints. USGS cannot apply the
+        // inclusive upper bound on the server. Neither supports this proof.
+        if matches!(
+            self.filter,
+            ArrivalFilter::Repository(Repository::PsyArxiv | Repository::Usgs, _)
+        ) {
+            return;
+        }
 
         // Subtract adjacent inclusive ranges only after both requests
         // succeeded. Growth elsewhere in the week says nothing about this day.
@@ -711,6 +765,40 @@ mod tests {
             "results": results
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn repository_continuations_count_raw_rows_even_if_their_dates_are_invalid() {
+        let mut check = request();
+        check.filter = ArrivalFilter::Repository(Repository::Hal, "hal:machine-learning");
+        check.from = check.through;
+        check.continuation = true;
+        let mut data = page(&[("W2", check.through), ("W3", check.through)], 2);
+        data.results[0] = works::Work::default();
+
+        let plan = check.plan(&data, check.through, 1);
+        let candidates = &plan.groups[&check.through];
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].0, 1);
+        assert_eq!(candidates[0].1.key(), Some("W3"));
+    }
+
+    #[test]
+    fn a_revised_preprint_does_not_prove_complete_coverage_of_newer_days() {
+        let mut check = request();
+        check.filter = ArrivalFilter::Repository(Repository::PsyArxiv, "psyarxiv:psychology");
+        let today = check.through;
+        let yesterday = today.previous_day().unwrap();
+        let data = page(&[("W2", check.from), ("W3", today), ("W4", yesterday)], 150);
+        let plan = check.plan(&data, today, 0);
+
+        assert_eq!(plan.supplement, Some(yesterday));
+        assert_eq!(plan.groups.len(), 1);
+        assert_eq!(plan.groups[&today][0].0, 1);
+        let sample = plan.batch.sample.unwrap();
+        assert!(sample.complete_days.is_empty());
+        assert!(sample.exhausted_days.is_empty());
+        assert_eq!(sample.day_offsets, [(today, 0)]);
     }
 
     #[test]

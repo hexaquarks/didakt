@@ -48,6 +48,25 @@ pub enum CitationAvailability {
 }
 
 impl CitationRequest {
+    pub(crate) fn repository_doi(&self) -> Option<String> {
+        if !matches!(self.paper.id.provider(), Provider::Repository(_)) {
+            return None;
+        }
+
+        let value = self.paper.publication.as_ref()?.doi.as_deref()?;
+        let doi = crate::citation::doi_identifier(value.trim())?;
+        // A provider-supplied DOI must remain one literal OpenAlex filter.
+        let (prefix, suffix) = doi.split_once('/')?;
+        if !(7..=12).contains(&prefix.len())
+            || !suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._()/".contains(&byte))
+        {
+            return None;
+        }
+        Some(doi)
+    }
+
     /// OpenAlex reports paper-level relationships for arXiv, shared across versions.
     pub fn provider(&self) -> Result<Provider, DiscoveryError> {
         let key = self.paper.id.work_id();
@@ -60,12 +79,14 @@ impl CitationRequest {
         if PaperId::record(key).is_none() {
             return Err("No citation index for this edition.".into());
         }
-
-        if key.starts_with('W') {
-            return Ok(Provider::OpenAlex);
+        if matches!(self.paper.id.provider(), Provider::Repository(_)) {
+            return self
+                .repository_doi()
+                .map(|_| Provider::OpenAlex)
+                .ok_or_else(|| "No citation index for this edition.".into());
         }
 
-        Ok(Provider::EuropePmc)
+        Ok(self.paper.id.provider())
     }
 }
 

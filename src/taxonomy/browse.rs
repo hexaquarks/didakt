@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::{
-    catalog::{Catalog, Subject},
+    catalog::{Catalog, RepositoryScope, Subject},
     discovery::{Feed, OpenAlexFilter, Provider, Route},
 };
 
@@ -45,8 +45,23 @@ impl BrowseNode {
             Route::OpenAlex(Some(filter)) if self.openalex_filter() == Some(filter) => {
                 self.openalex_subscription()
             }
+            Route::Repository(_, Some(key))
+                if self
+                    .repositories()
+                    .iter()
+                    .any(|scope| scope.route() == route) =>
+            {
+                Some(key)
+            }
             Route::EuropePmc(Some(key)) if self.europe_subscription() == Some(key) => Some(key),
             _ => None,
+        }
+    }
+
+    fn repositories(&self) -> &'static [RepositoryScope] {
+        match self.scope {
+            Scope::Subject(subject) => &subject.repositories,
+            Scope::Topic(_) => &[],
         }
     }
 
@@ -63,6 +78,7 @@ impl BrowseNode {
             .copied()
             .chain(self.openalex_subscription())
             .chain(self.europe_subscription())
+            .chain(self.repositories().iter().map(|scope| scope.key))
     }
 
     pub(crate) fn openalex_subscription(&self) -> Option<&'static str> {
@@ -116,7 +132,14 @@ impl BrowseNode {
         }
 
         match (&self.scope, native) {
-            (_, Some(Route::Arxiv(Some(code)) | Route::EuropePmc(Some(code)))) => code,
+            (
+                _,
+                Some(
+                    Route::Arxiv(Some(code))
+                    | Route::EuropePmc(Some(code))
+                    | Route::Repository(_, Some(code)),
+                ),
+            ) => code,
             (Scope::Subject(subject), Some(Route::OpenAlex(_))) => {
                 subject.openalex_key.unwrap_or(self.code)
             }
@@ -131,12 +154,12 @@ impl BrowseNode {
         native: Option<Route>,
         also_shown: impl Fn(&str) -> bool,
     ) -> Cow<'static, str> {
-        if matches!(native, Some(Route::EuropePmc(_))) {
+        if let Some(route @ (Route::EuropePmc(_) | Route::Repository(..))) = native {
             if self
                 .subscription_keys()
-                .any(|key| Some(key) != self.europe_subscription() && also_shown(key))
+                .any(|key| Some(key) != self.subscription_key(route) && also_shown(key))
             {
-                return format!("{} Europe PMC", self.code).into();
+                return format!("{} {}", self.code, route.provider().name()).into();
             }
 
             return self.code.into();
@@ -166,6 +189,14 @@ impl BrowseNode {
     pub fn native_route(&self, key: &str) -> Option<Route> {
         match self.scope {
             Scope::Subject(subject) => {
+                if let Some(scope) = subject
+                    .repositories
+                    .iter()
+                    .find(|scope| scope.key.eq_ignore_ascii_case(key))
+                {
+                    return Some(scope.route());
+                }
+
                 if let Some(code) = subject.europe_pmc
                     && code.eq_ignore_ascii_case(key)
                 {
@@ -228,8 +259,11 @@ impl BrowseTree {
                 .chain(subject.aliases.iter().copied())
                 .chain(subject.openalex_key)
                 .chain(subject.europe_pmc)
+                .chain(subject.repositories.iter().map(|scope| scope.key))
             {
-                if Some(code) != subject.openalex_key {
+                if Some(code) != subject.openalex_key
+                    && !subject.repositories.iter().any(|scope| scope.key == code)
+                {
                     terms.push(code);
                 }
 
@@ -360,8 +394,7 @@ impl BrowseTree {
     }
 
     pub fn visible(&self, expanded: &HashSet<usize>, filter: &str) -> Vec<usize> {
-        let term = filter.trim().to_lowercase();
-        if term.is_empty() {
+        if filter.trim().is_empty() {
             return self
                 .tree_order
                 .iter()
@@ -373,10 +406,15 @@ impl BrowseTree {
                 .collect();
         }
 
+        self.filtered(filter, |_| true)
+    }
+
+    pub(crate) fn filtered(&self, filter: &str, eligible: impl Fn(usize) -> bool) -> Vec<usize> {
+        let term = filter.to_lowercase();
         let words: Vec<_> = term.split_whitespace().collect();
         let mut included = HashSet::new();
         for &index in &self.tree_order {
-            if self.matches(index, &words) {
+            if self.matches(index, &words) && eligible(index) {
                 included.insert(index);
                 included.extend(self.ancestors(index));
             }
@@ -392,12 +430,11 @@ impl BrowseTree {
     pub fn matches(&self, index: usize, words: &[&str]) -> bool {
         let node = self.node(index);
 
-        // A full provider key selects a native scope. Its numeric fragments aren't subject names.
+        // A complete native key selects its scope without making fragments of
+        // identifiers searchable as ordinary subject names.
         if let [key] = words
-            && let Scope::Subject(subject) = node.scope
-            && subject
-                .openalex_key
-                .is_some_and(|code| code.eq_ignore_ascii_case(key))
+            && !node.folded()
+            && node.native_route(key).is_some()
         {
             return true;
         }

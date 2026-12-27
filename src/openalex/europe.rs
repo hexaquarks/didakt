@@ -341,6 +341,15 @@ impl crate::pdf::PdfCache {
         id: &PaperId,
         url: &str,
     ) -> std::io::Result<tempfile::NamedTempFile> {
+        if let PaperId::Repository {
+            repository_id,
+            version,
+            ..
+        } = id
+        {
+            return self.restore_repository(repository_id, *version, url).await;
+        }
+
         if matches!(id, PaperId::EuropePmc { .. }) {
             if id.archive_url().as_deref() != Some(url) {
                 return Err(std::io::Error::new(
@@ -766,7 +775,7 @@ mod tests {
             let route = Route::EuropePmc(Some(key));
             let subject = Catalog::bundled().by_route(route).unwrap();
             let primary = subject.route(Feed::Recent).unwrap();
-            assert_eq!(Sources::EuropePmc.resolve(primary), Some(route));
+            assert_eq!(Sources::EUROPE_PMC.resolve(primary), Some(route));
             assert_eq!(crate::taxonomy::subscription_route(key), Some(route));
             assert_eq!(subject.id, id);
 
@@ -778,7 +787,7 @@ mod tests {
                 day,
             )
             .unwrap();
-            assert!(!query.recover(Sources::All));
+            assert!(!query.recover(Sources::ALL));
             let request = url(&query).unwrap();
             let pairs: HashMap<_, _> = request.query_pairs().collect();
             assert!(pairs["query"].contains(&format!("TITLE_ABS:\"{phrase}\"")));

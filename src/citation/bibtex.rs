@@ -57,6 +57,7 @@ impl Record<'_> {
     pub(super) fn bibtex(&self, key: &str) -> String {
         let entry = match self.kind {
             Kind::Article => "article",
+            Kind::Report => "techreport",
             Kind::Proceedings => "inproceedings",
             _ => "misc",
         };
@@ -85,18 +86,23 @@ impl Record<'_> {
             add("year", &year.to_string());
         }
 
-        if self.kind == Kind::Preprint {
+        if self.kind == Kind::Preprint && self.id.version().is_some() {
             add("archivePrefix", "arXiv");
             add("eprinttype", "arXiv");
             add("eprint", &self.id.to_string());
         } else {
-            if let Some(venue) = &self.venue {
-                let field = if self.kind == Kind::Proceedings {
-                    "booktitle"
-                } else {
-                    "journal"
+            if self.kind == Kind::Preprint {
+                add("archivePrefix", self.id.provider().name());
+            } else if let Some(venue) = &self.venue {
+                let field = match self.kind {
+                    Kind::Proceedings => "booktitle",
+                    Kind::Report => "institution",
+                    _ => "journal",
                 };
                 add(field, venue);
+            }
+            if let Some(number) = &self.report_number {
+                add("number", number);
             }
             if let Some(volume) = &self.volume {
                 add("volume", volume);

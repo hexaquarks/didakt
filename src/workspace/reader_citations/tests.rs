@@ -248,7 +248,7 @@ fn reader_actions_target_the_external_record_and_note_escape_restores_the_reader
 #[test]
 fn settings_are_initial_only_and_disabled_indexes_never_launch() {
     let (_profile, mut workspace) = fixture();
-    workspace.editor_settings.sources = Sources::EuropePmc;
+    workspace.editor_settings.sources = Sources::EUROPE_PMC;
     workspace.editor_settings.include_without_pdf = true;
     prefix(&mut workspace, '3');
     workspace.poll();
@@ -436,7 +436,7 @@ fn short_workspace_keeps_the_failure_reason_with_retry() {
 fn plus_activates_only_a_visible_load_more_row() {
     let (_profile, mut workspace) = fixture();
     seed(&mut workspace);
-    workspace.editor_settings.sources = Sources::EuropePmc;
+    workspace.editor_settings.sources = Sources::EUROPE_PMC;
 
     let hidden = render(&workspace, 66, 4);
     assert!(!hidden.contains("Load more"), "{hidden}");

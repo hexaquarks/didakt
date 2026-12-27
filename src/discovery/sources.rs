@@ -1,74 +1,77 @@
 use serde::{Deserialize, Serialize};
 
-use super::{Feed, Provider, Route};
+use super::{Feed, OpenAlexFilter, Provider, Repository, Route};
 use crate::catalog::Catalog;
 
 /// Settings always enables a provider. A screen can narrow that set to none.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Sources {
-    #[default]
-    All,
-    #[serde(rename = "both")]
-    ArxivOpenAlex,
-    ArxivEuropePmc,
-    OpenAlexEuropePmc,
-    EuropePmc,
-    Arxiv,
-    OpenAlex,
-    // A saved explicit choice can be paused by Settings, but never saved as empty.
-    #[serde(skip)]
-    Unavailable,
+/// Persist names so the bit positions stay private to this process.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub(crate) struct Sources(u16);
+
+impl Default for Sources {
+    fn default() -> Self {
+        Self::ALL
+    }
 }
 
 impl Sources {
-    fn select(includes: impl Fn(Provider) -> bool) -> Self {
-        match (
-            includes(Provider::Arxiv),
-            includes(Provider::OpenAlex),
-            includes(Provider::EuropePmc),
-        ) {
-            (true, true, true) => Self::All,
-            (true, true, false) => Self::ArxivOpenAlex,
-            (true, false, true) => Self::ArxivEuropePmc,
-            (false, true, true) => Self::OpenAlexEuropePmc,
-            (true, false, false) => Self::Arxiv,
-            (false, true, false) => Self::OpenAlex,
-            (false, false, true) => Self::EuropePmc,
-            (false, false, false) => Self::Unavailable,
+    pub(crate) const UNAVAILABLE: Self = Self(0);
+    pub(crate) const ALL: Self = Self((1 << Provider::ALL.len()) - 1);
+    pub(crate) const ARXIV: Self = Self(1);
+    pub(crate) const OPEN_ALEX: Self = Self(2);
+    pub(crate) const EUROPE_PMC: Self = Self(4);
+    pub(crate) const ARXIV_OPEN_ALEX: Self = Self(Self::ARXIV.0 | Self::OPEN_ALEX.0);
+    #[cfg(test)]
+    pub(crate) const ARXIV_EUROPE_PMC: Self = Self(Self::ARXIV.0 | Self::EUROPE_PMC.0);
+
+    #[cfg(test)]
+    pub(crate) fn combinations() -> Vec<Self> {
+        (0..=Self::ALL.0).map(Self).collect()
+    }
+
+    pub(crate) fn only(provider: Provider) -> Self {
+        match provider {
+            Provider::Arxiv => Self::ARXIV,
+            Provider::OpenAlex => Self::OPEN_ALEX,
+            Provider::EuropePmc => Self::EUROPE_PMC,
+            Provider::Repository(repo) => Self(1 << (3 + repo as usize)),
         }
+    }
+
+    pub(crate) fn including(self, provider: Provider) -> Self {
+        Self(self.0 | Self::only(provider).0)
     }
 
     pub(crate) fn intersect(self, enabled: Self) -> Self {
-        Self::select(|provider| self.allows(provider) && enabled.allows(provider))
+        Self(self.0 & enabled.0)
     }
 
     pub(crate) fn allows(self, provider: Provider) -> bool {
-        match self {
-            Self::All => true,
-            Self::Unavailable => false,
-            Self::Arxiv => provider == Provider::Arxiv,
-            Self::OpenAlex => provider == Provider::OpenAlex,
-            Self::EuropePmc => provider == Provider::EuropePmc,
-            Self::ArxivOpenAlex => provider != Provider::EuropePmc,
-            Self::ArxivEuropePmc => provider != Provider::OpenAlex,
-            Self::OpenAlexEuropePmc => provider != Provider::Arxiv,
-        }
+        self.intersect(Self::only(provider)) != Self::UNAVAILABLE
     }
 
     pub(crate) fn toggle(self, provider: Provider) -> Option<Self> {
-        let updated = Self::select(|source| self.allows(source) != (source == provider));
-        (updated != Self::Unavailable).then_some(updated)
+        let updated = Self(self.0 ^ Self::only(provider).0);
+        (updated != Self::UNAVAILABLE).then_some(updated)
     }
 
     pub(crate) fn global(self) -> Route {
         if self.allows(Provider::OpenAlex) {
-            Route::global()
-        } else if self == Self::EuropePmc {
-            Route::EuropePmc(None)
-        } else {
-            Route::Arxiv(None)
+            return Route::global();
         }
+        if self.allows(Provider::Arxiv) {
+            return Route::Arxiv(None);
+        }
+        if self.allows(Provider::EuropePmc) {
+            return Route::EuropePmc(None);
+        }
+
+        Repository::ALL
+            .into_iter()
+            .find(|&repo| self.allows(Provider::Repository(repo)))
+            .map(|repo| Route::Repository(repo, None))
+            .unwrap_or_else(Route::global)
     }
 
     pub(crate) fn resolve(self, route: Route) -> Option<Route> {
@@ -80,17 +83,23 @@ impl Sources {
             return Some(alternate);
         }
 
-        if self.allows(Provider::EuropePmc)
-            && let Some(key) = Catalog::bundled().by_route(route)?.europe_pmc
-            && !matches!(
-                route,
-                Route::OpenAlex(Some(super::OpenAlexFilter::Topic(_)))
-            )
-        {
-            return Some(Route::EuropePmc(Some(key)));
+        // A saved, native subscription and a folded topic never inherit a
+        // different provider's scope. Only a shared row can change providers.
+        if matches!(
+            route,
+            Route::OpenAlex(Some(OpenAlexFilter::Topic(_)))
+                | Route::EuropePmc(_)
+                | Route::Repository(..)
+        ) {
+            return None;
         }
 
-        None
+        Catalog::bundled()
+            .by_route(route)?
+            .route_with(Feed::Recent, |source| {
+                matches!(source, Provider::EuropePmc | Provider::Repository(_))
+                    && self.allows(source)
+            })
     }
 
     pub(crate) fn alternate(self, route: Route, feed: Feed) -> Option<Route> {
@@ -98,9 +107,58 @@ impl Sources {
         self.allows(alternate.provider()).then_some(alternate)
     }
 
-    // Checkpoints and publication windows belong to the exact starred source.
     pub(crate) fn tracks(self, subject: &str) -> bool {
         crate::taxonomy::subscription_route(subject)
             .is_some_and(|route| self.allows(route.provider()))
+    }
+}
+
+fn setting_key(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Arxiv => "arxiv",
+        Provider::OpenAlex => "open_alex",
+        Provider::EuropePmc => "europe_pmc",
+        Provider::Repository(repo) => repo.key(),
+    }
+}
+
+impl From<Sources> for String {
+    fn from(value: Sources) -> Self {
+        match value {
+            Sources::ALL => "all".into(),
+            Sources::ARXIV_OPEN_ALEX => "both".into(),
+            _ => Provider::ALL
+                .into_iter()
+                .filter(|&provider| value.allows(provider))
+                .map(setting_key)
+                .collect::<Vec<_>>()
+                .join("_"),
+        }
+    }
+}
+
+impl TryFrom<String> for Sources {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "all" => return Ok(Self::ALL),
+            "both" => return Ok(Self::ARXIV_OPEN_ALEX),
+            _ => {}
+        }
+
+        let mut selection = Self::UNAVAILABLE;
+        let mut rest = value.as_str();
+        for provider in Provider::ALL {
+            if let Some(tail) = rest.strip_prefix(setting_key(provider)) {
+                selection.0 |= Self::only(provider).0;
+                rest = tail.strip_prefix('_').unwrap_or(tail);
+            }
+        }
+
+        if selection == Self::UNAVAILABLE || String::from(selection) != value {
+            return Err("unknown paper sources");
+        }
+        Ok(selection)
     }
 }

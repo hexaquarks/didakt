@@ -16,7 +16,7 @@ impl PdfCache {
     }
 
     pub(super) fn inbox_pdf(&self, id: &PaperId) -> io::Result<Option<PathBuf>> {
-        if !matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
+        if id.pdf_digest().is_none() {
             return Ok(None);
         }
 
@@ -138,6 +138,27 @@ mod tests {
             assert_eq!(cache.verified_preview(&id).unwrap().is_some(), retained);
             assert_eq!(cache.open_cached(&id, false).unwrap().is_some(), retained);
         }
+    }
+
+    #[test]
+    fn repository_arrivals_reopen_the_verified_copy_after_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let pdf = include_bytes!("../../tests/fixtures/graphics-pages.pdf");
+        let digest = blake3::hash(pdf).to_string();
+        let id = PaperId::repository("OSTI-123456", None, &digest).unwrap();
+
+        let mut staged = NamedTempFile::new_in(root.path()).unwrap();
+        staged.write_all(pdf).unwrap();
+        let preview = PreviewPdf::Staged(Arc::new(staged.into_temp_path()));
+        cache.keep_preview(id.clone(), preview);
+        cache.keep_inbox_pdf(&id).unwrap();
+        drop(cache);
+
+        let restarted = PdfCache::new(root.path().to_owned());
+        assert!(restarted.verified_preview(&id).unwrap().is_some());
+        let opened = restarted.open_cached(&id, false).unwrap().unwrap();
+        assert_eq!(opened.pages().len(), 2);
     }
 
     #[test]

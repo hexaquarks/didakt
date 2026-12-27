@@ -62,6 +62,7 @@ impl Check {
         let filter = match subscription_route(subject)? {
             Route::OpenAlex(Some(filter)) => ArrivalFilter::OpenAlex(filter),
             Route::EuropePmc(Some(key)) => ArrivalFilter::EuropePmc(key),
+            Route::Repository(repo, Some(key)) => ArrivalFilter::Repository(repo, key),
             _ => return None,
         };
         let follow = state.follows.get(subject)?;
@@ -344,7 +345,10 @@ impl InboxEvent {
     pub(super) fn verified_external(&self) -> bool {
         matches!(
             self.paper.id,
-            PaperId::Record { .. } | PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }
+            PaperId::Record { .. }
+                | PaperId::OpenAlex { .. }
+                | PaperId::EuropePmc { .. }
+                | PaperId::Repository { .. }
         )
     }
 }
@@ -632,6 +636,71 @@ mod tests {
     }
 
     #[test]
+    fn repository_arrivals_keep_their_scope_and_read_state_when_a_pdf_appears() {
+        use crate::discovery::{Provider, Repository};
+
+        let now = OffsetDateTime::now_utc();
+        let subject = "hal:education";
+        let related = "psyarxiv:education";
+        let mut state = InboxState {
+            include_without_pdf: true,
+            ..InboxState::default()
+        };
+        state.follow(subject, now);
+        state.follow(related, now);
+        let check = Check::new(&state, subject, now, false).unwrap();
+        assert_eq!(
+            check.request(1, &state).filter,
+            ArrivalFilter::Repository(Repository::Hal, subject)
+        );
+
+        let work = "HAL-hal-12345678";
+        let mut row = paper(1, now.date());
+        row.categories = vec![subject.into()];
+        row.id = PaperId::record(work).unwrap();
+        row.pdf_url.clear();
+        row.pdf_check_failed = true;
+        let batch = ArrivalBatch {
+            papers: vec![row.clone()],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(batch), now);
+        state.acknowledge_arrivals(
+            now,
+            Sources::only(Provider::Repository(Repository::PsyArxiv)),
+        );
+        assert_eq!(state.unseen_edition_count(), 1);
+
+        let mut state = restart(&state);
+        assert_eq!(state.unseen_edition_count(), 0);
+        state.include_without_pdf = true;
+        assert_eq!(state.unseen_edition_count(), 1);
+        state.acknowledge_arrivals(now, Sources::only(Provider::Repository(Repository::Hal)));
+        assert_eq!(restart(&state).viewed_repositories["hal"], now);
+
+        let check = Check::new(&state, subject, now, false).unwrap();
+        let digest = blake3::hash(b"verified content").to_string();
+        row.id = PaperId::repository(work, std::num::NonZeroU32::new(1), &digest).unwrap();
+        row.pdf_url = "https://hal.science/hal-12345678v1/document".into();
+        row.pdf_check_failed = false;
+        let batch = ArrivalBatch {
+            papers: vec![row.clone(), row.clone()],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(batch), now + Duration::minutes(1));
+        let mut state = restart(&state);
+
+        assert_eq!(state.events.len(), 1);
+        assert_eq!(state.events[work].paper.id, row.id);
+        assert_eq!(state.events[work].observed_at, now);
+        assert_eq!(state.unseen_edition_count(), 0);
+        assert_eq!(state.paper_count_on(now.date(), None), 1);
+        state.unfollow(subject);
+        assert_eq!(state.paper_count_on(now.date(), None), 0);
+        assert!(state.follows.contains_key(related));
+    }
+
+    #[test]
     fn metadata_arrival_survives_filter_changes_and_gains_a_readable_copy() {
         let now = OffsetDateTime::now_utc();
         let mut state = InboxState {
@@ -858,11 +927,11 @@ mod tests {
             ..ArrivalBatch::default()
         };
         state.apply_arrivals(&check, Ok(batch), now);
-        state.acknowledge_arrivals(now, Sources::ArxivOpenAlex);
+        state.acknowledge_arrivals(now, Sources::ARXIV_OPEN_ALEX);
         let mut state = restart(&state);
         assert_eq!(state.unseen_edition_count(), 1);
 
-        state.acknowledge_arrivals(now, Sources::EuropePmc);
+        state.acknowledge_arrivals(now, Sources::EUROPE_PMC);
         assert_eq!(restart(&state).unseen_edition_count(), 0);
     }
 
@@ -882,17 +951,17 @@ mod tests {
         };
         state.apply_arrivals(&check, Ok(batch), now);
 
-        state.acknowledge_readable(now, Sources::Arxiv);
+        state.acknowledge_readable(now, Sources::ARXIV);
         assert_eq!(state.unseen_edition_count(), 1);
 
-        state.acknowledge_readable(now, Sources::All);
+        state.acknowledge_readable(now, Sources::ALL);
         let mut state = restart(&state);
         assert_eq!(state.unseen_edition_count(), 0);
 
         state.include_without_pdf = true;
         assert_eq!(state.unseen_edition_count(), 1);
 
-        state.acknowledge_arrivals(now, Sources::All);
+        state.acknowledge_arrivals(now, Sources::ALL);
         assert_eq!(state.unseen_edition_count(), 0);
     }
 
@@ -909,11 +978,11 @@ mod tests {
         state.apply_arrivals(&check, Ok(batch), now);
         assert_eq!(state.unseen_edition_count(), 1);
 
-        state.acknowledge_arrivals(now, Sources::Arxiv);
+        state.acknowledge_arrivals(now, Sources::ARXIV);
         let mut state = restart(&state);
         assert_eq!(state.unseen_edition_count(), 1);
 
-        state.acknowledge_arrivals(now, Sources::OpenAlex);
+        state.acknowledge_arrivals(now, Sources::OPEN_ALEX);
         assert_eq!(restart(&state).unseen_edition_count(), 0);
     }
 

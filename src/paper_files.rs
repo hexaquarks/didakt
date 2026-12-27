@@ -9,6 +9,20 @@ pub(crate) fn file_stem(id: &PaperId) -> io::Result<String> {
         return Ok(format!("record-{record_id}"));
     }
 
+    if let PaperId::Repository {
+        repository_id,
+        version,
+        pdf_digest,
+    } = id
+    {
+        PaperId::repository(repository_id, *version, pdf_digest).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Invalid repository edition")
+        })?;
+
+        let suffix = version.map_or_else(String::new, |v| format!(".{v}"));
+        return Ok(format!("repository-{repository_id}{suffix}-{pdf_digest}"));
+    }
+
     if let PaperId::EuropePmc {
         pmcid,
         version,
@@ -67,6 +81,9 @@ pub(crate) fn external_edition(stem: &str) -> Option<PaperId> {
         }
     } else if let Some(record) = stem.strip_prefix("record-") {
         PaperId::record(record)?
+    } else if let Some(edition) = stem.strip_prefix("repository-") {
+        let (work, digest) = edition.rsplit_once('-')?;
+        PaperId::repository_edition(work, digest)?
     } else if let Some(edition) = stem.strip_prefix("openalex-") {
         let (work, digest) = edition.split_once('-')?;
         PaperId::openalex(work, digest)?
@@ -78,4 +95,67 @@ pub(crate) fn external_edition(stem: &str) -> Option<PaperId> {
     };
 
     (file_stem(&id).ok()? == stem).then_some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn repository_editions_and_records_round_trip_as_distinct_files() {
+        let version = NonZeroU32::new(2);
+        let digest = "a".repeat(64);
+
+        for (work, revision) in [
+            ("HAL-halshs-03721216", version),
+            ("PSY-4gtzd", version),
+            ("OSTI-12345678", None),
+            ("WB-123456789012345678", None),
+            ("ELIFE-83365", version),
+            ("USGS-sir20265022", None),
+        ] {
+            let id = PaperId::repository(work, revision, &digest).unwrap();
+            let record = PaperId::record(work).unwrap();
+            assert_eq!(id.provider(), record.provider());
+            assert_eq!(id.work_id(), record.work_id());
+            assert_ne!(id, record);
+
+            for item in [record, id] {
+                let stem = file_stem(&item).unwrap();
+                assert_eq!(external_edition(&stem).as_ref(), Some(&item));
+                let json = serde_json::to_string(&item).unwrap();
+                assert_eq!(serde_json::from_str::<PaperId>(&json).unwrap(), item);
+            }
+
+            let wrong = if revision.is_some() { None } else { version };
+            assert!(PaperId::repository(work, wrong, &digest).is_none());
+        }
+    }
+
+    #[test]
+    fn invalid_deposit_identifiers_cannot_name_an_edition_or_a_file() {
+        for work in [
+            "HAL-../hal-37",
+            "HAL-hal-37v2",
+            "PSY-4GTZD",
+            "OSTI-0012",
+            "ELIFE-../83365",
+            "WB-123",
+            "USGS-sir2026/5022",
+            "OTHER-1234",
+        ] {
+            assert!(PaperId::record(work).is_none(), "{work}");
+            let id = PaperId::Repository {
+                repository_id: work.into(),
+                version: None,
+                pdf_digest: "b".repeat(64),
+            };
+            assert!(file_stem(&id).is_err());
+        }
+
+        let digest = "c".repeat(64);
+        let ambiguous = format!("repository-HAL-hal-37.02-{digest}");
+        assert!(external_edition(&ambiguous).is_none());
+    }
 }

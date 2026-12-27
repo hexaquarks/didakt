@@ -129,6 +129,55 @@ fn positions_survive_restart_and_are_isolated_by_version() {
 }
 
 #[test]
+fn repository_record_and_revised_files_keep_separate_reading_positions() {
+    let profile = tempdir().unwrap();
+    let library = Library::new(profile.path().to_owned());
+    let mut deposit = paper(NonZeroU32::MIN, &["hal:education"]);
+    let key = "HAL-hal-04856789";
+    deposit.id = PaperId::Record {
+        record_id: key.into(),
+    };
+    deposit.pdf_url.clear();
+    library.ensure_saved(deposit.clone()).unwrap();
+
+    let mut editions = Vec::new();
+    for (version, bytes) in [(1, "original"), (1, "replacement"), (2, "revision")] {
+        let mut copy = deposit.clone();
+        copy.id = PaperId::Repository {
+            repository_id: key.into(),
+            version: NonZeroU32::new(version),
+            pdf_digest: blake3::hash(bytes.as_bytes()).to_string(),
+        };
+        copy.pdf_url = format!("https://hal.science/hal-04856789v{version}/document");
+        library.ensure_saved(copy.clone()).unwrap();
+        editions.push(copy);
+    }
+
+    let resumed = ReadingPosition {
+        page: 7,
+        ..ReadingPosition::default()
+    };
+    library.update_position(&editions[0].id, resumed).unwrap();
+    library.ensure_saved(editions[0].clone()).unwrap();
+
+    let reopened = Library::new(profile.path().to_owned()).load().unwrap();
+    assert_eq!(reopened.entries().len(), 4);
+    assert_eq!(reopened.position(&editions[0].id), Some(resumed));
+    for other in &editions[1..] {
+        assert_eq!(
+            reopened.position(&other.id),
+            Some(ReadingPosition::default())
+        );
+    }
+    assert!(
+        reopened
+            .entries()
+            .iter()
+            .any(|item| item.paper.id == deposit.id)
+    );
+}
+
+#[test]
 fn removing_a_version_protects_a_record_with_the_wrong_identity() {
     let profile = tempdir().unwrap();
     let library = Library::new(profile.path().to_path_buf());

@@ -35,6 +35,11 @@ const PROJECT_COHORTS: [&str; 2] = ["North cohort", "South cohort"];
 
 #[test]
 fn project_papers_and_queue_reload_with_a_record_without_a_pdf() {
+    check_project_record("W42", "https://openalex.org/W42");
+    check_project_record("HAL-hal-04856789", "https://hal.science/hal-04856789");
+}
+
+fn check_project_record(identifier: &str, source: &str) {
     let mut app = Fixture::with_projects(|store, paper| {
         store
             .apply_queue(QueueCommand::Add {
@@ -45,7 +50,7 @@ fn project_papers_and_queue_reload_with_a_record_without_a_pdf() {
             .unwrap();
     });
     let record = PaperId::Record {
-        record_id: "W42".into(),
+        record_id: identifier.into(),
     };
     let paper = Paper {
         id: record.clone(),
@@ -55,6 +60,13 @@ fn project_papers_and_queue_reload_with_a_record_without_a_pdf() {
         ..app.library.load().unwrap().entries()[0].paper.clone()
     };
     app.library.ensure_saved(paper).unwrap();
+    let rejected = app.store.apply_queue(QueueCommand::Add {
+        id: record.clone(),
+        queued_at: time::OffsetDateTime::UNIX_EPOCH,
+        opened_at: None,
+    });
+    assert!(matches!(rejected, Err(error) if error.kind() == std::io::ErrorKind::InvalidInput));
+
     app.store
         .apply_project(ProjectCommand::Create {
             name: "Ecology".into(),
@@ -74,7 +86,7 @@ fn project_papers_and_queue_reload_with_a_record_without_a_pdf() {
 
     app.press(KeyCode::Char('y'));
     app.wait("Cite paper");
-    app.wait("https://openalex.org/W42");
+    app.wait(source);
     app.press(KeyCode::Esc);
 
     app.click("Reading queue", 0);

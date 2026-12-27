@@ -7,6 +7,7 @@ pub(crate) fn format_ris(papers: &[&Paper]) -> String {
         let record = Record::new(paper);
         let kind = match record.kind {
             Kind::Preprint => "MANSCPT",
+            Kind::Report => "RPRT",
             Kind::Article => "JOUR",
             Kind::Proceedings => "CONF",
             Kind::Other => "GEN",
@@ -19,8 +20,13 @@ pub(crate) fn format_ris(papers: &[&Paper]) -> String {
         }
         field(&mut output, "AB", &paper.summary);
 
-        if let Some(date) = paper.published_at {
-            field(&mut output, "PY", &date.year().to_string());
+        if let Some(year) = record.year {
+            field(&mut output, "PY", &year.to_string());
+        }
+        let publication = paper.publication.as_deref();
+        if let Some(date) = paper.published_at
+            && publication.and_then(|p| p.journal_year).is_none()
+        {
             field(
                 &mut output,
                 "DA",
@@ -28,8 +34,8 @@ pub(crate) fn format_ris(papers: &[&Paper]) -> String {
             );
         }
 
-        let publication = paper.publication.as_deref();
         for (tag, value) in [
+            ("M1", record.report_number.as_deref()),
             ("T2", record.venue.as_deref()),
             ("VL", record.volume.as_deref()),
             ("IS", record.issue.as_deref()),

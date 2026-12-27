@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use super::{
-    CitationAvailability, CitationRow, Panel, Paper, Results, State, provider_name, readable,
+    CitationAvailability, CitationRow, Panel, Paper, Results, State, readable,
     series::{self, SeriesTitle},
 };
 use crate::{
@@ -177,7 +177,7 @@ impl Panel {
             ]);
             let mut bounds = take_line(area);
             if let Some(provider) = self.current().provider {
-                let name = provider_name(provider);
+                let name = provider.name();
                 let inset = bounds.width.min(label.width() as u16 + 1);
                 let mut caption_area = Rect {
                     x: bounds.x + inset,

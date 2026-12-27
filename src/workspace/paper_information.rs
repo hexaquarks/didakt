@@ -79,6 +79,15 @@ impl Dialog {
 
         let (source, date_label) = match &paper.id {
             PaperId::ArxivRecord { .. } => (paper.id.source_url(), "Submitted"),
+            PaperId::Repository { .. } => (paper.id.label(), "Posted"),
+            PaperId::Record { .. }
+                if matches!(
+                    paper.id.provider(),
+                    crate::discovery::Provider::Repository(_)
+                ) =>
+            {
+                (paper.id.source_url(), "Posted")
+            }
             PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
             PaperId::EuropePmc { pmcid, .. } => (format!("Europe PMC {pmcid}"), "Published"),
@@ -119,6 +128,9 @@ impl Dialog {
         }
 
         let mut citation = Vec::new();
+        if let Some(number) = present(&publication.report_number) {
+            citation.push(format!("Report {number}"));
+        }
         if let Some(volume) = present(&publication.volume) {
             citation.push(format!("Vol. {volume}"));
         }

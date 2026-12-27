@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use crate::discovery::{Feed, OpenAlexFilter, Provider, Route};
+use crate::discovery::{Feed, OpenAlexFilter, Provider, Repository, Route};
 
 mod load;
 #[cfg(test)]
@@ -20,10 +20,24 @@ pub struct Subject {
     pub aliases: Vec<&'static str>,
     pub related: Vec<&'static str>,
     pub arxiv: Vec<&'static str>,
+    pub repositories: Vec<RepositoryScope>,
     pub europe_pmc: Option<&'static str>,
     pub europe_terms: Vec<&'static str>,
     pub openalex_key: Option<&'static str>,
     pub openalex: Option<OpenAlexFilter>,
+}
+
+#[derive(Debug)]
+pub struct RepositoryScope {
+    pub repository: Repository,
+    pub key: &'static str,
+    pub filters: Vec<&'static str>,
+}
+
+impl RepositoryScope {
+    pub fn route(&self) -> Route {
+        Route::Repository(self.repository, Some(self.key))
+    }
 }
 
 #[derive(Debug)]
@@ -79,6 +93,10 @@ impl Catalog {
         self.subjects.iter().find(|subject| {
             subject.code.eq_ignore_ascii_case(code)
                 || subject
+                    .repositories
+                    .iter()
+                    .any(|scope| scope.key.eq_ignore_ascii_case(code))
+                || subject
                     .europe_pmc
                     .is_some_and(|key| key.eq_ignore_ascii_case(code))
                 || subject
@@ -111,7 +129,16 @@ impl Catalog {
                 .subjects
                 .iter()
                 .find(|subject| subject.europe_pmc == Some(key)),
-            Route::Arxiv(None) | Route::OpenAlex(None) | Route::EuropePmc(None) => None,
+            Route::Repository(_, Some(_)) => self.subjects.iter().find(|subject| {
+                subject
+                    .repositories
+                    .iter()
+                    .any(|scope| scope.route() == route)
+            }),
+            Route::Arxiv(None)
+            | Route::OpenAlex(None)
+            | Route::EuropePmc(None)
+            | Route::Repository(_, None) => None,
         }
     }
 
@@ -119,7 +146,9 @@ impl Catalog {
     pub fn alternate(&self, route: Route, feed: Feed) -> Option<Route> {
         if matches!(
             route,
-            Route::EuropePmc(_) | Route::OpenAlex(Some(OpenAlexFilter::Topic(_)))
+            Route::EuropePmc(_)
+                | Route::Repository(..)
+                | Route::OpenAlex(Some(OpenAlexFilter::Topic(_)))
         ) || !route.provider().supports(feed)
         {
             return None;
@@ -132,7 +161,7 @@ impl Catalog {
 
         // A keyword scope is selectable independently, never an automatic equivalent.
         subject.route_with(feed, |provider| {
-            provider != route.provider() && provider != Provider::EuropePmc
+            provider != route.provider() && matches!(provider, Provider::Arxiv | Provider::OpenAlex)
         })
     }
 }
@@ -172,7 +201,10 @@ impl Subject {
             return Some(Route::EuropePmc(Some(key)));
         }
 
-        None
+        self.repositories
+            .iter()
+            .map(RepositoryScope::route)
+            .find(|route| route.provider().supports(feed) && available(route.provider()))
     }
 
     pub(crate) fn interchangeable(&self) -> bool {

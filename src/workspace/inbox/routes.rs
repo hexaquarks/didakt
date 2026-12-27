@@ -3,7 +3,7 @@ use ratatui::{Frame, layout::Rect};
 
 use crate::{
     arxiv::{CoverageCompletion, CoverageRequest},
-    discovery::{ArrivalCompletion, ArrivalRequest, OpenAlexQuota},
+    discovery::{ArrivalCompletion, ArrivalRequest, OpenAlexQuota, Sources},
     paper::Paper,
     scrollbar::is_wheel,
     workspace::{Focus, Workspace, navigation::ReaderOrigin, sidebar::Destination},
@@ -215,13 +215,19 @@ impl Workspace {
     pub(in crate::workspace) fn observe_follow_changes(&mut self) {
         while let Some(subject) = self.discovery.take_follow_change() {
             self.inbox.following_changed(subject);
-            let followed = self.discovery.followed_in(crate::discovery::Sources::All);
+            let followed = self.discovery.followed_in(crate::discovery::Sources::ALL);
             self.all_notes.retain_followed(&followed);
         }
     }
 
     pub fn update_inbox_quota(&mut self, quota: OpenAlexQuota) -> bool {
-        self.inbox.update_quota(quota)
+        let paused = self
+            .pdf_loads
+            .as_ref()
+            .map_or(Sources::UNAVAILABLE, |loads| {
+                loads.cache().repositories.paused()
+            });
+        self.inbox.update_quota(quota, paused)
     }
 
     pub fn take_arrival_request(&mut self) -> Option<ArrivalRequest> {

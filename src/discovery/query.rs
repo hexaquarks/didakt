@@ -79,7 +79,7 @@ impl Query {
     }
 
     pub fn new(route: Route, text: &str) -> Option<Self> {
-        let feed = if Self::has_keywords(text) {
+        let feed = if Self::has_keywords(text) && route.provider().supports(Feed::BestMatch) {
             Feed::BestMatch
         } else {
             Feed::Recent
@@ -118,7 +118,10 @@ impl Query {
 
         if matches!(
             route,
-            Route::Arxiv(None) | Route::OpenAlex(None) | Route::EuropePmc(None)
+            Route::Arxiv(None)
+                | Route::OpenAlex(None)
+                | Route::EuropePmc(None)
+                | Route::Repository(_, None)
         ) && terms.is_empty()
             && feed == Feed::Recent
             && window == PublicationWindow::Any

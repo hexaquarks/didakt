@@ -20,7 +20,7 @@ pub(crate) mod outline;
 mod preview;
 mod revision;
 pub(crate) mod search;
-pub(crate) use external::{ArchiveRestriction, check_edition, external_url};
+pub(crate) use external::{ArchiveRestriction, MAX_PDF_BYTES, check_edition, external_url};
 pub(crate) use preview::PreviewPdf;
 pub(crate) use revision::CachedPdfRevision;
 
@@ -32,6 +32,7 @@ pub struct PdfCache {
     directory: PathBuf,
     previews: preview::StagedPreviews,
     pub(crate) europe: Arc<crate::openalex::EuropeAccess>,
+    pub(crate) repositories: Arc<crate::openalex::RepositoryAccess>,
 }
 
 impl PdfCache {
@@ -40,6 +41,7 @@ impl PdfCache {
             directory,
             previews: preview::StagedPreviews::default(),
             europe: Arc::default(),
+            repositories: Arc::default(),
         }
     }
 
@@ -133,7 +135,7 @@ impl PdfCache {
     }
 
     fn stage_download(&self, id: &PaperId, url: &str) -> io::Result<(NamedTempFile, PageGeometry)> {
-        if matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
+        if id.pdf_digest().is_some() {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;

@@ -21,9 +21,10 @@ pub(crate) fn subscription_route(key: &str) -> Option<Route> {
 pub(crate) fn subscription_label(key: &str) -> String {
     match subscription(key) {
         Some((node, route @ Route::Arxiv(_))) => node.scope_code(Some(route)).to_owned(),
-        Some((node, route @ (Route::OpenAlex(_) | Route::EuropePmc(_)))) => {
-            node.scope_name(Some(route)).to_owned()
-        }
+        Some((
+            node,
+            route @ (Route::OpenAlex(_) | Route::EuropePmc(_) | Route::Repository(..)),
+        )) => node.scope_name(Some(route)).to_owned(),
         _ => "Unknown subject".to_owned(),
     }
 }
@@ -31,7 +32,10 @@ pub(crate) fn subscription_label(key: &str) -> String {
 /// Keep shared subscriptions distinct without exposing provider IDs as field codes.
 pub(crate) fn subscription_details(key: &str, shown: &[&str]) -> (String, String) {
     match subscription(key) {
-        Some((node, route @ (Route::OpenAlex(_) | Route::EuropePmc(_)))) => (
+        Some((
+            node,
+            route @ (Route::OpenAlex(_) | Route::EuropePmc(_) | Route::Repository(..)),
+        )) => (
             node.display_scope_code(Some(route), |other| shown.contains(&other))
                 .into_owned(),
             node.scope_name(Some(route)).to_owned(),

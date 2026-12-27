@@ -961,6 +961,65 @@ fn notebook_citations_validate_pages_and_export_only_live_editions_after_restart
 }
 
 #[test]
+fn repository_notebook_page_and_notes_keep_the_original_copy_after_replacement() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let library = Library::new(profile.library_dir());
+    let notes = PaperNotes::with_profile(&profile.library_dir(), &profile.cache_dir());
+
+    let save_copy = |bytes: &[u8]| {
+        let digest = blake3::hash(bytes).to_string();
+        let paper = Paper {
+            id: PaperId::Repository {
+                repository_id: "PSY-4gtzd".into(),
+                version: std::num::NonZeroU32::new(1),
+                pdf_digest: digest.clone(),
+            },
+            categories: vec!["psyarxiv:education".into()],
+            title: "Reading practice".into(),
+            pdf_url: "offline".into(),
+            ..profile.paper(1)
+        };
+        let file = format!("repository-PSY-4gtzd.1-{digest}.pdf");
+        fs::write(profile.cache_dir().join(file), bytes).unwrap();
+        library.ensure_saved(paper.clone()).unwrap();
+        paper
+    };
+
+    let original = save_copy(PDF);
+    fs::write(notes.path(&original.id).unwrap(), "Page reference").unwrap();
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Write first note");
+    press(&mut workspace, KeyCode::Enter);
+    select_citation_paper(&mut workspace, &original);
+    choose_page(&mut workspace, '2');
+    wait_for_text(&mut workspace, "p. 2");
+    workspace.finish_notes().unwrap();
+    drop(workspace);
+
+    let digest = blake3::hash(PDF);
+    let link = fs::read_to_string(profile.notebook_path(project)).unwrap();
+    assert!(
+        link.contains(&format!("didakt://repository/PSY-4gtzd.1/{digest}?p=2")),
+        "{link}"
+    );
+
+    let replacement = save_copy(&[PDF, b"\n"].concat());
+    assert_eq!(notes.read(&replacement.id).unwrap(), None);
+    let listed = notes.list().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].paper.id, original.id);
+
+    let mut restarted = profile.workspace();
+    open_notebook(&mut restarted);
+    wait_for_text(&mut restarted, "p. 2");
+    click_label_at(&mut restarted, "p. 2", Rect::new(0, 0, 58, 18));
+    wait_for_document(&mut restarted, &original.id);
+    assert_eq!(restarted.active_document().unwrap().2.page, 2);
+}
+
+#[test]
 fn notebook_sources_keep_identically_titled_editions_separate_at_both_widths() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();

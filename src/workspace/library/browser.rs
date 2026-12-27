@@ -87,7 +87,9 @@ impl ProjectSort {
             Self::Title => rows.sort_by_cached_key(|row| {
                 let paper = paper(row);
                 // OpenAlex uses the record label when the source has no title.
-                if paper.id.work_id().starts_with('W') && paper.title == paper.id.label() {
+                if paper.id.provider() == crate::discovery::Provider::OpenAlex
+                    && paper.title == paper.id.label()
+                {
                     return text_key("");
                 }
 
