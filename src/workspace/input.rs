@@ -860,6 +860,13 @@ impl Workspace {
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if matches!(mouse.kind, MouseEventKind::Down(_))
+            && (mouse.kind != MouseEventKind::Down(MouseButton::Left)
+                || !self.over_reader(mouse, screen))
+        {
+            self.graphics.get_mut().end_drag();
+        }
+
         if self.tabs.consume_former_menu_click(mouse, screen) {
             self.prefix.cancel();
             return true;
@@ -1386,6 +1393,7 @@ impl Workspace {
         let point = Position::new(mouse.column, mouse.row);
 
         match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => false,
             MouseEventKind::Drag(MouseButton::Left) => graphics.drag_to(point),
             MouseEventKind::Up(MouseButton::Left) => {
                 if mouse.modifiers.is_empty()
@@ -1761,6 +1769,8 @@ impl Workspace {
     }
 
     fn activate_reader_control(&mut self, key: KeyCode) {
+        self.graphics.get_mut().end_drag();
+
         // The square opens the same menu as the arrow when there is nothing to mark.
         if key == KeyCode::Char('h') && !self.pdf_selection_active() {
             self.highlight_key(KeyCode::Char('c'));
