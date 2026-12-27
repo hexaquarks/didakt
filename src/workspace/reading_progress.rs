@@ -71,7 +71,7 @@ impl Workspace {
         };
 
         // A paper opened from Browse can be saved while this page stays on screen.
-        if self.dashboard.saved().position(&reader.paper.id).is_none() {
+        if self.dashboard.save_status(&reader.paper.id).is_none() {
             self.page_visit = None;
             return;
         }

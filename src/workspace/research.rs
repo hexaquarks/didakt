@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::NamedTempFile;
 use time::OffsetDateTime;
 
-use crate::library::{Library, ReadingPosition, SaveOutcome, SavedPaper};
+use crate::library::{Library, ReadingPosition, ReadingProgress, SaveOutcome, SavedPaper};
 use crate::paper::{Paper, PaperId};
 use crate::projects::{Project, ProjectCommand, ProjectId, ProjectMemberships, Projects};
 
@@ -31,6 +31,13 @@ pub struct ResearchStore {
 pub struct QueueUpdate {
     pub queue: ReadingQueue,
     pub outcome: QueueOutcome,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ProgressUpdate {
+    Recorded(ReadingProgress),
+    Finished,
+    BookmarkChanged,
 }
 
 #[derive(Debug)]
@@ -169,6 +176,25 @@ impl ResearchStore {
             .ok()
             .flatten()
             .map_or_else(|| id.label(), |paper| paper.title)
+    }
+
+    pub(super) fn record_pages(
+        &self,
+        id: &PaperId,
+        save_id: uuid::Uuid,
+        pages: &ReadingProgress,
+    ) -> io::Result<ProgressUpdate> {
+        // Another window can finish or requeue the edition after the reader opened it.
+        let _lock = self.library.lock_writes()?;
+        if self.read_and_recover()?.queue.is_finished(id) {
+            return Ok(ProgressUpdate::Finished);
+        }
+
+        let progress = self.library.record_pages_locked(id, save_id, pages)?;
+        Ok(match progress {
+            Some(progress) => ProgressUpdate::Recorded(progress),
+            None => ProgressUpdate::BookmarkChanged,
+        })
     }
 
     pub fn load_queue(&self) -> io::Result<ReadingQueue> {

@@ -15,7 +15,7 @@ use crate::projects::{ProjectCommand, Projects};
 use super::library::browser::Bookmark;
 use super::projects::ProjectWrite;
 use super::queue_worker::{QueueJob, QueuePdfChecks, QueuePdfStatus, QueueReply};
-use super::research::{RemovalConsent, ResearchStore};
+use super::research::{ProgressUpdate, RemovalConsent, ResearchStore};
 use super::workspace_state::{self, PaneSizes, WorkspaceSave};
 
 pub(super) struct LibraryWorker {
@@ -44,12 +44,12 @@ pub(super) enum Request {
     Remove(PaperId, RemovalConsent),
     CheckCachedPdf(PaperId, PathBuf),
     CheckSource(PaperId, Sender<bool>),
-    RecordPage {
+    RecordPages {
         id: PaperId,
-        page: usize,
-        page_count: usize,
+        save_id: uuid::Uuid,
+        pages: ReadingProgress,
     },
-    UpdatePosition(PaperId, ReadingPosition),
+    UpdatePosition(PaperId, uuid::Uuid, ReadingPosition),
     AdvancePosition(SavedPaper, ReadingPosition),
     LoadChat(PaperId, usize),
     CheckpointChat(PaperId, Vec<CompletedTurn>),
@@ -71,7 +71,7 @@ pub(super) enum Reply {
     Removed(PaperId),
     RemovalFailed(PaperId, io::Error, io::Result<SavedPapers>),
     Missing(PaperId),
-    ProgressUpdated(PaperId, io::Result<Option<ReadingProgress>>),
+    ProgressUpdated(PaperId, uuid::Uuid, io::Result<ProgressUpdate>),
     PositionUpdated(PaperId, io::Result<ReadingPosition>),
     PositionAdvanced(PaperId, SavedPaper),
     ChatLoaded(PaperId, io::Result<Vec<CompletedTurn>>),
@@ -248,18 +248,18 @@ fn run(
                 continue;
             }
             Request::CheckCachedPdf(id, path) => Reply::CachedPdfChecked(id, path.is_file()),
-            Request::RecordPage {
-                id,
-                page,
-                page_count,
-            } => {
-                let result = library.record_page(&id, page, page_count);
-                Reply::ProgressUpdated(id, result)
+            Request::RecordPages { id, save_id, pages } => {
+                let result = research.record_pages(&id, save_id, &pages);
+                Reply::ProgressUpdated(id, save_id, result)
             }
-            Request::UpdatePosition(id, position) => {
-                match library.update_position_if_saved(&id, position) {
-                    Ok(false) => Reply::Missing(id),
-                    result => Reply::PositionUpdated(id, result.map(|_| position)),
+            Request::UpdatePosition(id, save_id, position) => {
+                match library.update_bookmark_position(&id, save_id, position) {
+                    Ok(Some(record)) if record.save_id == save_id => {
+                        Reply::PositionUpdated(id, Ok(position))
+                    }
+                    Ok(Some(replacement)) => Reply::PositionAdvanced(id, replacement),
+                    Ok(None) => Reply::Missing(id),
+                    Err(error) => Reply::PositionUpdated(id, Err(error)),
                 }
             }
             Request::AdvancePosition(expected, position) => {

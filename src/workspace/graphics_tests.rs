@@ -332,6 +332,89 @@ fn reading_progress_requires_one_continuous_foreground_visit() {
 }
 
 #[test]
+fn chat_recovery_after_unbookmark_counts_a_new_visit_to_a_previously_finished_edition() {
+    use super::research::{QueueCommand, ResearchStore};
+    use crate::conversation_storage::{CompletedTurn, ConversationStorage};
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("library");
+    let pdf = profile.path().join("pdf");
+    fs::create_dir_all(&pdf).unwrap();
+    let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    let sibling = PaperId::new(id.work_id(), NonZeroU32::new(2).unwrap());
+    fs::write(pdf.join(format!("{id}.pdf")), PDF).unwrap();
+
+    let library = Library::new(root.clone());
+    let other = library.ensure_saved(test_paper(sibling.clone())).unwrap();
+    library.ensure_saved(test_paper(id.clone())).unwrap();
+    let store = ResearchStore::new(root.clone());
+    store
+        .apply_queue(QueueCommand::Add {
+            id: id.clone(),
+            queued_at: OffsetDateTime::UNIX_EPOCH,
+            opened_at: None,
+        })
+        .unwrap();
+    store.apply_queue(QueueCommand::Finish(id.clone())).unwrap();
+
+    let open = || {
+        let mut workspace = Workspace::with_profile(root.clone(), pdf.clone()).unwrap();
+        *workspace.graphics.get_mut() = PageGraphics::for_test();
+        workspace.open(test_paper(id.clone()));
+        workspace
+    };
+    let mut reader = open();
+    assert!(wait_for_pdf(&mut reader).contains("1/2"));
+    reader.record_pdf_presentation();
+    let chats = ConversationStorage::new(&root);
+    let turn = CompletedTurn {
+        question: "Which page shows the first figure?".into(),
+        answer: "The first physical page.".into(),
+        cited_pages: vec![1],
+    };
+
+    let conversations = root.join("conversations");
+    fs::create_dir_all(&conversations).unwrap();
+    let lock = fs::File::create(conversations.join(".lock")).unwrap();
+    lock.lock().unwrap();
+    reader.assistant.restore_chat(&id, vec![turn.clone()]);
+    reader.checkpoint_chat(&id);
+    wait_for_frame(&mut reader, |frame| frame.contains("Could not save chat"));
+    assert!(reader.dashboard.queue.is_finished(&id));
+    assert!(chats.load(&id).unwrap().is_empty());
+    drop(lock);
+
+    store.unlink_saved(&id).unwrap();
+    assert!(!store.load_queue().unwrap().is_finished(&id));
+    press(&mut reader, KeyCode::Char('s'));
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while reader.dashboard.persisted_chat_turns(&id) != 1 {
+        reader.poll();
+        assert!(Instant::now() < deadline, "{}", render(&reader));
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    press(&mut reader, KeyCode::Right);
+    wait_for_frame(&mut reader, |frame| frame.contains("2/2"));
+    reader.record_pdf_presentation();
+    let now = Instant::now();
+    for second in 0..=6 {
+        reader.poll_reading_progress(now + Duration::from_secs(second));
+    }
+    drop(reader);
+
+    let saved = Library::new(root.clone()).load().unwrap();
+    assert_eq!(saved.record(&sibling), Some(&other));
+    assert!(chats.load(&sibling).unwrap().is_empty());
+    assert_eq!(chats.load(&id).unwrap(), [turn]);
+    assert!(wait_for_pdf(&mut open()).contains("2/2"));
+    let record = saved.record(&id).unwrap();
+    assert_eq!(record.position.page, 2);
+    assert_eq!(record.progress.viewed, [2].into());
+    assert_eq!(record.progress.page_count, 2);
+}
+
+#[test]
 fn discovery_opens_pdf_graphics_and_restores_the_selected_result() {
     let (_profile, mut workspace, id) = open_graphics_fixture();
     let first = wait_for_pdf(&mut workspace);
