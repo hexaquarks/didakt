@@ -33,18 +33,35 @@ struct Glyph {
 
 #[derive(Default)]
 struct Block {
-    lines: Vec<(String, Vec<Region>)>,
+    lines: Vec<Line>,
+}
+
+#[derive(Default)]
+struct Line {
+    value: String,
+    bounds: Vec<Region>,
+    font_size: Option<f32>,
 }
 
 impl text::TextBlock for Block {
-    fn line_break(&mut self) {
-        self.lines.push(Default::default());
+    fn line_break(&mut self, line: roxmltree::Node<'_, '_>) {
+        // Use the longest run so a short superscript does not split a paragraph.
+        let font_size = line
+            .children()
+            .filter(|node| node.has_tag_name("font"))
+            .max_by_key(|font| font.children().count())
+            .and_then(|font| font.attribute("size")?.parse::<f32>().ok());
+
+        self.lines.push(Line {
+            font_size,
+            ..Line::default()
+        });
     }
 
     fn push(&mut self, value: &str, _: usize, region: Region) {
-        let (line, bounds) = self.lines.last_mut().expect("line before glyph");
-        line.push_str(value);
-        bounds.extend(value.chars().map(|_| region));
+        let line = self.lines.last_mut().expect("line before glyph");
+        line.value.push_str(value);
+        line.bounds.extend(value.chars().map(|_| region));
     }
 }
 
@@ -55,6 +72,16 @@ fn line_region(line: &[Glyph]) -> Region {
         region.include(glyph.region.right, glyph.region.bottom);
     }
     region
+}
+
+// A heading can share a text block with the first few lines of body text.
+fn similar_font_size(previous: Option<f32>, next: Option<f32>) -> bool {
+    const MAX_SIZE_RATIO: f32 = 1.15;
+
+    match (previous, next) {
+        (Some(a), Some(b)) => a.max(b) <= a.min(b) * MAX_SIZE_RATIO,
+        _ => true,
+    }
 }
 
 // MuPDF can group separate columns or indented paragraphs in one block.
@@ -79,10 +106,10 @@ impl Page {
     pub(crate) fn parse(xml: &str) -> io::Result<Self> {
         let mut page = Self::default();
         text::visit_blocks(xml, |block: Block| {
-            let mut previous = None;
-            for (line, bounds) in block.lines {
+            let mut previous: Option<(Region, Option<f32>)> = None;
+            for line in block.lines {
                 let start = page.len();
-                page.append_line(&line, bounds);
+                page.append_line(&line.value, line.bounds);
                 if page.len() == start {
                     previous = None;
                     continue;
@@ -92,12 +119,17 @@ impl Page {
                 let glyphs = &page.glyphs[span.first..=span.last];
                 let region = line_region(glyphs);
 
-                if previous.is_some_and(|prior| continues_paragraph(prior, region, glyphs.len())) {
+                let continues = previous.is_some_and(|(prior, size)| {
+                    similar_font_size(size, line.font_size)
+                        && continues_paragraph(prior, region, glyphs.len())
+                });
+
+                if continues {
                     page.paragraphs.last_mut().unwrap().last = span.last;
                 } else {
                     page.paragraphs.push(span);
                 }
-                previous = Some(region);
+                previous = Some((region, line.font_size));
             }
         })?;
 
@@ -272,6 +304,26 @@ impl Page {
 mod tests {
     use super::*;
     use crossterm::event::KeyCode;
+
+    #[test]
+    fn paragraph_excludes_a_larger_heading_inside_the_same_block() {
+        let page = Page::parse(
+            r#"<page width="200" height="100">
+                <block>
+                    <line><font size="16"><char quad="30 28 96 28 30 43 96 43" c="Findings"/></font></line>
+                    <line><font size="12"><char quad="30 48 180 48 30 59 180 59" c="First line"/></font></line>
+                    <line><font size="12"><char quad="30 62 180 62 30 71 180 71" c="Next line"/></font></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+
+        assert_eq!(page.text(page.paragraph(0).unwrap()), "Findings");
+        assert_eq!(
+            page.text(page.paragraph(8).unwrap()),
+            "First line\nNext line"
+        );
+    }
 
     #[test]
     fn paragraph_stops_at_blank_lines_gaps_indents_columns_and_blocks() {

@@ -1765,6 +1765,8 @@ impl Workspace {
     }
 
     fn activate_reader_control(&mut self, key: KeyCode) {
+        self.graphics.get_mut().end_drag();
+
         // The square opens the same menu as the arrow when there is nothing to mark.
         if key == KeyCode::Char('h') && !self.pdf_selection_active() {
             self.highlight_key(KeyCode::Char('c'));
