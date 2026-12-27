@@ -610,6 +610,23 @@ mod tests {
     }
 
     #[test]
+    fn pending_release_and_escape_are_delivered_once_without_reading_more_input() {
+        let release = MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..wheel_down()
+        };
+
+        for boundary in [
+            Event::Mouse(release),
+            Event::Key(event::KeyCode::Esc.into()),
+        ] {
+            let mut pending = Some(boundary.clone());
+            assert_eq!(read_input(&mut pending, true).unwrap(), boundary);
+            assert!(pending.is_none());
+        }
+    }
+
+    #[test]
     fn only_established_text_drags_skip_stale_positions_before_release_or_cancel() {
         let drag = MouseEvent {
             kind: MouseEventKind::Drag(MouseButton::Left),

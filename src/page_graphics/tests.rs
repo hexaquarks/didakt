@@ -1523,6 +1523,50 @@ fn double_click_paints_only_the_word_rows_on_the_second_press() {
 }
 
 #[test]
+fn disconnected_tmux_viewer_keeps_drag_rows_until_the_reader_closes() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("viewer.sock");
+    backend.tmux = true;
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    graphics.begin_drag(Position::new(2, 0), None);
+    assert!(graphics.drag_to(Position::new(11, 0)));
+
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    terminal
+        .draw(|frame| {
+            graphics.draw(frame, VIEWPORT, &pdf.document, home);
+        })
+        .unwrap();
+
+    let span = graphics.selection.span(1).unwrap();
+    let mut output = Vec::new();
+    assert!(!graphics.recover_uploads(&mut output).unwrap());
+    assert!(output.is_empty());
+    assert_eq!(graphics.drag_pages[&key].painted_span, Some(span));
+
+    graphics.clear();
+    assert!(graphics.drag_pages.is_empty());
+    assert!(!graphics.recover_uploads(&mut output).unwrap());
+}
+
+#[test]
 fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
     let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
     let mut terminal = new_terminal();
