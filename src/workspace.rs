@@ -332,7 +332,9 @@ impl Workspace {
     }
 
     pub fn recover_pdf_uploads(&mut self, writer: &mut impl Write) -> io::Result<bool> {
-        self.graphics.get_mut().recover_uploads(writer)
+        let pages = self.graphics.get_mut().recover_uploads(writer)?;
+        let strip = self.dashboard.thumbnails.get_mut().recover_upload(writer)?;
+        Ok(pages || strip)
     }
 
     /// Record the reading position after the terminal publishes the frame.

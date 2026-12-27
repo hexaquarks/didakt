@@ -11,7 +11,10 @@ use std::{
 };
 
 use image::{DynamicImage, Rgb, RgbImage, imageops};
-use kitty_graphics_protocol::{Action, Command as GraphicsCommand, DeleteTarget, ESC};
+use kitty_graphics_protocol::{
+    Action, Command as GraphicsCommand, Compression, DeleteTarget, ESC, ImageFormat,
+    TransmissionMedium,
+};
 use ratatui::crossterm::{
     Command as TerminalCommand, SynchronizedUpdate,
     style::Colored,
@@ -132,6 +135,7 @@ impl GraphicsBackend {
         &self,
         raster: &DynamicImage,
         cells: Size,
+        reader_page: bool,
     ) -> io::Result<(PreparedPage, Option<PreparedPage>)> {
         let bounds = bitmap_bounds(cells, self.cell(), MAX_THUMBNAIL_UPLOAD_EDGE_PIXELS);
         if let Self::Kitty(terminal) = self {
@@ -139,8 +143,13 @@ impl GraphicsBackend {
             let image = fit_bitmap(raster, cells, terminal.cell, bounds, None);
             let dimmed = dim_bitmap(image.clone());
 
-            let page = terminal.prepare_page(image, cells)?;
-            let backdrop = terminal.prepare_page(dimmed, cells)?;
+            let inline = terminal.inline_thumbnail();
+            let page = if reader_page && terminal.supports_local_files() {
+                terminal.prepare_staged_page(image, cells)?
+            } else {
+                inline.prepare_page(image, cells)?
+            };
+            let backdrop = inline.prepare_page(dimmed, cells)?;
             return Ok((page, Some(backdrop)));
         }
 
@@ -165,6 +174,21 @@ impl GraphicsBackend {
             }
             _ => unreachable!("only Kitty terminals retain backdrop uploads"),
         }
+    }
+
+    pub(super) fn prepare_reader_page(
+        &self,
+        raster: &DynamicImage,
+        cells: Size,
+        crop: Option<ColumnCrop>,
+        bounds: (u32, u32),
+    ) -> io::Result<PreparedPage> {
+        if let Self::Kitty(terminal) = self {
+            let image = fit_bitmap(raster, cells, terminal.cell, bounds, None);
+            return terminal.prepare_staged_page(image, cells);
+        }
+
+        self.prepare_region(raster, cells, crop, bounds)
     }
 
     pub(super) fn prepare_region(
@@ -394,7 +418,7 @@ pub(super) enum PreparedPage {
 }
 
 #[derive(PartialEq, Eq)]
-pub(super) enum UploadCheck {
+pub(crate) enum UploadCheck {
     Waiting,
     Replayed,
     Settled,
@@ -435,10 +459,10 @@ impl PreparedPage {
             return watch.check_upload(writer, now, scrolling);
         }
 
-        let Poll::Ready(viewer) = watch.poll_discarded_output(scrolling) else {
+        let Poll::Ready(viewer) = watch.poll_viewer(scrolling) else {
             return Ok(UploadCheck::Waiting);
         };
-        let Some(discarded) = viewer else {
+        let Some(viewer) = viewer else {
             // The original viewer is gone. Leave the first upload to the
             // regular draw path for configurations without discard reporting.
             *recovery = None;
@@ -455,12 +479,20 @@ impl PreparedPage {
             .split_once(KITTY_PLACEHOLDER)
             .expect("Kitty upload precedes the first placeholder");
 
-        // A prior failed upload may have left the decoder waiting for its tail.
-        finish_incomplete_upload(writer)?;
+        // A split shares the decoder with other applications. Never send
+        // a standalone final chunk that could end a sibling pane's upload.
+        if !viewer.split {
+            finish_incomplete_upload(writer)?;
+        }
         let sequence = batch_tmux_upload(sequence, watch.client.input_limit);
-        writer.write_all(sequence.as_bytes())?;
+        // Keep the inline sequence for recovery if the client misses the file.
+        let upload = watch
+            .local
+            .as_ref()
+            .map_or(sequence.as_ref(), |file| &file.sequence);
+        writer.write_all(upload.as_bytes())?;
         writer.flush()?;
-        watch.watch_transfer(&sequence, discarded);
+        watch.watch_transfer(&sequence, viewer.discarded);
         *uploaded = true;
         Ok(UploadCheck::Waiting)
     }
@@ -651,8 +683,44 @@ impl KittyTerminal {
         image: DynamicImage,
         cells: Size,
     ) -> io::Result<PreparedPage> {
+        self.prepare_upload(image, cells, None)
+    }
+
+    pub(super) fn inline_thumbnail(&self) -> Self {
+        Self {
+            recovery_client: None,
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn supports_local_files(&self) -> bool {
+        self.recovery_client
+            .as_ref()
+            .is_some_and(|client| client.local_files)
+    }
+
+    fn prepare_staged_page(&self, image: DynamicImage, cells: Size) -> io::Result<PreparedPage> {
+        let file = image
+            .as_rgb8()
+            .filter(|_| self.supports_local_files())
+            .and_then(|rgb| write_page_file(rgb.as_raw()).ok());
+
+        self.prepare_upload(image, cells, file)
+    }
+
+    fn prepare_upload(
+        &self,
+        image: DynamicImage,
+        cells: Size,
+        local: Option<tempfile::TempPath>,
+    ) -> io::Result<PreparedPage> {
         let fallback = native_image_fallback(&image, cells)?;
         let id = rand::random::<NonZeroU32>();
+        let mut recovery = self.recovery_client.clone().map(UploadRecovery::new);
+        if let (Some(watch), Some(path)) = (&mut recovery, local) {
+            watch.local = LocalUpload::page(path, &image, cells, id);
+        }
+
         let kitty = Kitty::new(image, cells, id.get(), self.tmux, self.compress, false)
             .map_err(io::Error::other)?;
 
@@ -661,7 +729,7 @@ impl KittyTerminal {
             fallback,
             id,
             uploaded: false,
-            recovery: self.recovery_client.clone().map(UploadRecovery::new),
+            recovery,
         })
     }
 
@@ -795,10 +863,15 @@ fn detect_multiplexer(
         (None, None)
     };
 
-    let mut terminal =
-        query_multiplexer(in_tmux, options).filter(|terminal| valid_cell_size(terminal.cell))?;
+    // A tmux client can be on a different host. Test a disposable pixel before
+    // sending any page by file, then restrict that path to a single Ghostty viewer.
+    let probe = (cfg!(unix) && in_tmux).then(LocalUpload::probe).flatten();
+    let mut terminal = query_multiplexer(in_tmux, options, probe.as_ref())
+        .filter(|terminal| valid_cell_size(terminal.cell))?;
+    let local_files = terminal.compress && probe.is_some_and(|file| file.consumed());
+
     // The client can arrive while tmux starts the app and runs the probe.
-    terminal.recovery_client = pane.and_then(|pane| pane.graphics_client());
+    terminal.recovery_client = pane.and_then(|pane| pane.graphics_client(local_files));
 
     let backend = if in_tmux {
         GraphicsBackend::Kitty(terminal)
@@ -816,18 +889,29 @@ fn valid_cell_size(cell: FontSize) -> bool {
 }
 
 #[cfg(not(unix))]
-fn query_multiplexer(_: bool, _: QueryStdioOptions) -> Option<KittyTerminal> {
+fn query_multiplexer(
+    _: bool,
+    _: QueryStdioOptions,
+    _: Option<&LocalUpload>,
+) -> Option<KittyTerminal> {
     None
 }
 
 #[cfg(unix)]
-fn query_multiplexer(tmux: bool, options: QueryStdioOptions) -> Option<KittyTerminal> {
+fn query_multiplexer(
+    tmux: bool,
+    options: QueryStdioOptions,
+    probe: Option<&LocalUpload>,
+) -> Option<KittyTerminal> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
     let timeout = Duration::from_millis(options.timeout_ms.try_into().ok()?);
     let query = Parser::query(tmux, options);
     {
         let mut output = io::stdout().lock();
+        if let Some(file) = probe {
+            output.write_all(file.sequence.as_bytes()).ok()?;
+        }
         output.write_all(query.as_bytes()).ok()?;
         output.flush().ok()?;
     }
@@ -944,8 +1028,11 @@ impl TmuxPane {
         Some(clients.lines().any(|client| client == matching_client))
     }
 
-    fn graphics_client(&self) -> Option<TmuxGraphicsClient> {
-        let (pid, _) = self.sole_ghostty_viewer()?;
+    fn graphics_client(&self, local_files: bool) -> Option<TmuxGraphicsClient> {
+        let viewer = self.sole_ghostty_viewer()?;
+        if viewer.split && !local_files {
+            return None;
+        }
 
         let input_limit = self
             .run(&["show-options", "-sv", "input-buffer-size"])
@@ -954,12 +1041,13 @@ impl TmuxPane {
 
         Some(TmuxGraphicsClient {
             pane: self.clone(),
-            pid,
+            pid: viewer.pid,
             input_limit,
+            local_files,
         })
     }
 
-    fn sole_ghostty_viewer(&self) -> Option<(u32, u64)> {
+    fn sole_ghostty_viewer(&self) -> Option<GhosttyViewer> {
         let output = self.run(&[
             "display-message",
             "-p",
@@ -973,12 +1061,6 @@ impl TmuxPane {
         ])?;
         let (window_info, clients) = output.split_once('\n')?;
         let (window, pane_count) = window_info.split_once(' ')?;
-        // A Ghostty client has one Kitty upload stream. A recovery final chunk
-        // could end a different application's upload when the window is split.
-        if pane_count != "1" {
-            return None;
-        }
-
         let mut viewers = clients.lines().filter_map(|line| {
             let mut fields = line.split_whitespace();
             (fields.next() == Some(window)).then_some(fields)
@@ -990,7 +1072,11 @@ impl TmuxPane {
 
         let pid = viewer.next()?.parse().ok()?;
         let discarded = viewer.next()?.parse().ok()?;
-        Some((pid, discarded))
+        Some(GhosttyViewer {
+            pid,
+            discarded,
+            split: pane_count != "1",
+        })
     }
 
     fn option(&self, flags: &str) -> Option<String> {
@@ -1013,24 +1099,100 @@ impl TmuxPane {
     }
 }
 
+struct GhosttyViewer {
+    pid: u32,
+    discarded: u64,
+    split: bool,
+}
+
 #[derive(Clone)]
 pub(super) struct TmuxGraphicsClient {
     pane: TmuxPane,
     pid: u32,
     input_limit: usize,
+    local_files: bool,
 }
 
 impl TmuxGraphicsClient {
-    fn discarded_output(&self) -> Option<u64> {
-        let (pid, discarded) = self.pane.sole_ghostty_viewer()?;
-        (pid == self.pid).then_some(discarded)
+    fn viewer(&self) -> Option<GhosttyViewer> {
+        let viewer = self.pane.sole_ghostty_viewer()?;
+        (viewer.pid == self.pid && (!viewer.split || self.local_files)).then_some(viewer)
+    }
+}
+
+// The Kitty temporary-file medium lets a local viewer read a page without
+// blocking the stream carrying scroll updates. The worker writes the pixels.
+// TempPath also removes a page cancelled before the terminal reads it.
+fn write_page_file(rgb: &[u8]) -> io::Result<tempfile::TempPath> {
+    // Ghostty accepts /tmp even when the app and client have different
+    // per-process temporary directories (e.g. a detached server on macOS).
+    let file = tempfile::Builder::new()
+        .prefix("tty-graphics-protocol-")
+        .tempfile_in("/tmp")?;
+    let mut encoder = flate2::write::ZlibEncoder::new(file, flate2::Compression::fast());
+    encoder.write_all(rgb)?;
+
+    Ok(encoder.finish()?.into_temp_path())
+}
+
+struct LocalUpload {
+    path: tempfile::TempPath,
+    sequence: String,
+}
+
+impl LocalUpload {
+    fn probe() -> Option<Self> {
+        let path = write_page_file(&[0, 0, 0]).ok()?;
+        let command = GraphicsCommand::builder()
+            .action(Action::Query)
+            .image_id(34)
+            .dimensions(1, 1);
+
+        Self::new(path, command)
+    }
+
+    fn page(
+        path: tempfile::TempPath,
+        image: &DynamicImage,
+        cells: Size,
+        id: NonZeroU32,
+    ) -> Option<Self> {
+        let command = GraphicsCommand::builder()
+            .action(Action::TransmitAndDisplay)
+            .image_id(id.get())
+            .dimensions(image.width(), image.height())
+            .display_area(u32::from(cells.width), u32::from(cells.height))
+            .unicode_placeholder(cells.width, cells.height);
+
+        Self::new(path, command)
+    }
+
+    fn new(
+        path: tempfile::TempPath,
+        command: kitty_graphics_protocol::CommandBuilder,
+    ) -> Option<Self> {
+        let command = command
+            .medium(TransmissionMedium::TempFile)
+            .format(ImageFormat::Rgb)
+            .compression(Compression::Zlib)
+            .quiet(NO_PROTOCOL_REPLIES)
+            .path(path.to_str()?)
+            .build();
+        let sequence = wrap_passthrough(&command.serialize_with_path().ok()?, true);
+
+        Some(Self { path, sequence })
+    }
+
+    fn consumed(&self) -> bool {
+        matches!(self.path.try_exists(), Ok(false))
     }
 }
 
 pub(super) struct UploadRecovery {
     client: TmuxGraphicsClient,
+    local: Option<LocalUpload>,
     pending: Option<PendingUpload>,
-    probe: Option<JoinHandle<(Instant, Option<u64>)>>,
+    probe: Option<JoinHandle<(Instant, Option<GhosttyViewer>)>>,
 }
 
 struct PendingUpload {
@@ -1046,6 +1208,7 @@ impl UploadRecovery {
     fn new(client: TmuxGraphicsClient) -> Self {
         Self {
             client,
+            local: None,
             pending: None,
             probe: None,
         }
@@ -1053,7 +1216,7 @@ impl UploadRecovery {
 
     // Querying the tmux server can take several frames. Only the counter
     // read runs in the background. The renderer still owns every PTY write.
-    fn poll_discarded_output(&mut self, scrolling: bool) -> Poll<Option<u64>> {
+    fn poll_viewer(&mut self, scrolling: bool) -> Poll<Option<GhosttyViewer>> {
         if self
             .probe
             .as_ref()
@@ -1063,29 +1226,29 @@ impl UploadRecovery {
         }
 
         if let Some(probe) = self.probe.take()
-            && let Ok((finished, discarded)) = probe.join()
+            && let Ok((finished, viewer)) = probe.join()
             && finished.elapsed() < TMUX_UPLOAD_CHECK_INTERVAL
         {
-            return Poll::Ready(discarded);
+            return Poll::Ready(viewer);
         }
 
         if !scrolling {
-            return Poll::Ready(self.client.discarded_output());
+            return Poll::Ready(self.client.viewer());
         }
 
         let client = self.client.clone();
         let probe = thread::Builder::new()
             .name("tmux-upload-check".into())
             .spawn(move || {
-                let discarded = client.discarded_output();
-                (Instant::now(), discarded)
+                let viewer = client.viewer();
+                (Instant::now(), viewer)
             });
         match probe {
             Ok(probe) => {
                 self.probe = Some(probe);
                 Poll::Pending
             }
-            Err(_) => Poll::Ready(self.client.discarded_output()),
+            Err(_) => Poll::Ready(self.client.viewer()),
         }
     }
 
@@ -1097,9 +1260,12 @@ impl UploadRecovery {
 
     fn watch_upload(&mut self, sequence: &str) {
         // An immediate page turn can supersede a speculative preflight.
+        self.local = None;
         self.finish_probe();
-        if let Some(discarded) = self.client.discarded_output() {
-            self.watch_transfer(sequence, discarded);
+        if let Some(viewer) = self.client.viewer()
+            && !viewer.split
+        {
+            self.watch_transfer(sequence, viewer.discarded);
         }
     }
 
@@ -1124,18 +1290,26 @@ impl UploadRecovery {
         let Some(pending) = &self.pending else {
             return Ok(UploadCheck::Settled);
         };
+        if self.local.as_ref().is_some_and(LocalUpload::consumed) {
+            self.local = None;
+            self.pending = None;
+            return Ok(UploadCheck::Settled);
+        }
         if now < pending.check_at {
             return Ok(UploadCheck::Waiting);
         }
-        let Poll::Ready(viewer) = self.poll_discarded_output(scrolling) else {
+        let Poll::Ready(viewer) = self.poll_viewer(scrolling) else {
             return Ok(UploadCheck::Waiting);
         };
 
         let mut pending = self.pending.take().unwrap();
-        let Some(discarded) = viewer else {
+        let Some(viewer) = viewer else {
             return Ok(UploadCheck::Failed);
         };
-        if discarded == pending.discarded && !pending.waiting_for_quiet {
+        let discarded = viewer.discarded;
+        // The client may have stopped accepting files without dropping PTY bytes.
+        let missed_file = self.local.take().is_some();
+        if discarded == pending.discarded && !missed_file && !pending.waiting_for_quiet {
             return Ok(UploadCheck::Settled);
         }
         if now >= pending.expires_at || pending.remaining == 0 {
@@ -1152,11 +1326,15 @@ impl UploadRecovery {
             return Ok(UploadCheck::Waiting);
         }
 
-        finish_incomplete_upload(writer)?;
+        if !viewer.split {
+            finish_incomplete_upload(writer)?;
+        }
         writer.write_all(pending.sequence.as_bytes())?;
-        // The discarded output can include the end of the original frame.
-        // Release Ghostty even if the reader gets no further input.
-        write_tmux_command(writer, EndSynchronizedUpdate)?;
+        if !viewer.split {
+            // The discarded output can include the end of the original frame.
+            // Release Ghostty even if the reader gets no further input.
+            write_tmux_command(writer, EndSynchronizedUpdate)?;
+        }
 
         pending.remaining -= 1;
         pending.waiting_for_quiet = false;
@@ -1204,7 +1382,7 @@ impl Drop for TmuxPassthrough {
 
 #[cfg(test)]
 impl TmuxGraphicsClient {
-    pub(super) fn disconnected(socket: &std::path::Path) -> Self {
+    pub(super) fn disconnected(socket: &std::path::Path, local_files: bool) -> Self {
         Self {
             pane: TmuxPane {
                 socket: socket.to_string_lossy().into_owned(),
@@ -1212,6 +1390,7 @@ impl TmuxGraphicsClient {
             },
             pid: std::process::id(),
             input_limit: 0,
+            local_files,
         }
     }
 }
@@ -1239,6 +1418,44 @@ mod tests {
     use image::{Rgb, RgbImage};
 
     use super::{batch_tmux_upload, fit_reader_pixels, wrap_passthrough};
+
+    #[cfg(unix)]
+    #[test]
+    fn only_reader_thumbnails_stage_files_and_cancellation_removes_them() {
+        use super::{
+            DEFAULT_CELL_SIZE, GraphicsBackend, KittyTerminal, PreparedPage, TmuxGraphicsClient,
+        };
+        use image::DynamicImage;
+        use ratatui::layout::Size;
+
+        let directory = tempfile::tempdir().unwrap();
+        let client = TmuxGraphicsClient::disconnected(directory.path(), true);
+        let backend = GraphicsBackend::Kitty(KittyTerminal {
+            cell: DEFAULT_CELL_SIZE,
+            tmux: true,
+            compress: true,
+            recovery_client: Some(client),
+        });
+        let raster = DynamicImage::new_rgb8(60, 80);
+        let cells = Size::new(6, 4);
+        let (saved, _) = backend.prepare_thumbnail(&raster, cells, false).unwrap();
+        assert!(!saved.needs_staged_upload());
+
+        let (reader, backdrop) = backend.prepare_thumbnail(&raster, cells, true).unwrap();
+        assert!(!backdrop.unwrap().needs_staged_upload());
+        let PreparedPage::Kitty {
+            recovery: Some(watch),
+            ..
+        } = &reader
+        else {
+            panic!("reader thumbnail should have a recoverable upload");
+        };
+        let path = watch.local.as_ref().unwrap().path.to_path_buf();
+        assert!(path.exists());
+
+        drop(reader);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn batching_respects_the_tmux_limit_and_preserves_each_kitty_command() {

@@ -1048,6 +1048,42 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
 }
 
 #[test]
+fn tmux_can_reuse_a_slow_page_on_return_without_growing_history() {
+    let pdf = load_pdf(RETENTION_FIXTURE);
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+    backend.tmux = true;
+
+    let start = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+    let original = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let source = Arc::clone(&graphics.rasters[&original.page]);
+    graphics.slowest_raster = Some((original, super::MAX_WHEEL_DURATION * 2));
+
+    for page in [3, 5, 7, 9, 1] {
+        let position = ReadingPosition { page, ..start };
+        settle_viewport(
+            &mut terminal,
+            &mut graphics,
+            &pdf.document,
+            VIEWPORT,
+            position,
+        );
+        let visible = graphics.displayed.as_ref().unwrap().slices.len();
+        let limit = visible + 2 + super::PREPARED_HISTORY_PAGES;
+        assert!(graphics.prepared.len() <= limit);
+        assert!(Arc::ptr_eq(&source, &graphics.rasters[&original.page]));
+    }
+
+    graphics.clear();
+    assert!(graphics.slowest_raster.is_none());
+    assert!(graphics.rasters.is_empty());
+}
+
+#[test]
 fn tmux_stages_two_nearby_seams_in_order_and_keeps_the_second_across_the_first() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();
@@ -1166,6 +1202,36 @@ fn tmux_defers_uploads_beyond_a_short_flick_but_feeds_sustained_motion() {
 }
 
 #[test]
+fn tmux_cold_seam_prefetch_follows_input_when_a_frame_restarts() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let first = graphics.scroll(start, 12);
+    let farther = graphics.scroll(first, 4);
+    assert_ne!(first, farther);
+    let early = graphics.scroll(start, 2);
+    let late = graphics.scroll(start, 5);
+    let layout = graphics.layout.as_ref().unwrap();
+    let late_frame = layout.viewport(late);
+    let early_frame = layout.viewport(early);
+
+    graphics.animate_wheel(start, first);
+    graphics.candidate_pages(&late_frame);
+    graphics.animate_wheel(first, farther);
+    graphics.candidate_pages(&early_frame);
+    assert!(!graphics.prefetch_previous);
+
+    // A real reversal still reprioritizes the preceding page immediately.
+    graphics.animate_wheel(farther, first);
+    graphics.candidate_pages(&early_frame);
+    assert!(graphics.prefetch_previous);
+}
+
+#[test]
 fn tmux_swipe_starts_both_cold_rasters_and_limits_late_frames() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();
@@ -1193,6 +1259,12 @@ fn tmux_swipe_starts_both_cold_rasters_and_limits_late_frames() {
     graphics.wheel_scroll.as_mut().unwrap().started -= super::MAX_WHEEL_DURATION;
     let next = graphics.wheel_frame(target);
     assert_eq!(next, graphics.scroll(start, 2));
+
+    // Only a continuing stream can use the faster catch-up rate.
+    let scroll = graphics.wheel_scroll.as_mut().unwrap();
+    scroll.burst_started = scroll.started - super::MAX_WHEEL_DURATION;
+    let sustained = graphics.wheel_frame(target);
+    assert_eq!(sustained, graphics.scroll(start, 4));
 
     graphics.animate_wheel(target, start);
     assert_eq!(graphics.wheel_frame(start), start);
@@ -1294,6 +1366,39 @@ fn wheel_animation_requires_a_matching_visible_start_and_destination() {
     let jump = ReadingPosition { page: 2, ..home };
     assert_eq!(graphics.wheel_frame(jump), jump);
     assert!(!graphics.finish_wheel_scroll());
+}
+
+#[test]
+fn tmux_wheel_can_cross_a_whole_seam_without_an_inline_page_turn() {
+    let pdf = load_pdf(RETENTION_FIXTURE);
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+    let socket = directory.path().join("viewer.sock");
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(
+        &socket, true,
+    ));
+
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let target = ReadingPosition { page: 2, ..home };
+    let next = graphics.layout.as_ref().unwrap().viewport(target);
+    assert_eq!(next.slices.len(), 1);
+
+    graphics.animate_wheel(home, target);
+    assert!(!graphics.can_present(&next));
+    assert!(
+        graphics
+            .staged_uploads
+            .iter()
+            .any(|upload| { upload.key == next.slices[0].key && upload.required })
+    );
+
+    graphics.finish_wheel_scroll();
+    assert!(graphics.can_present(&next));
 }
 
 #[test]

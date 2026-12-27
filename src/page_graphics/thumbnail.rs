@@ -5,7 +5,7 @@ use std::{
     ops::Range,
     path::Path,
     sync::atomic::AtomicBool,
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 #[cfg(unix)]
@@ -22,7 +22,7 @@ use ratatui::{
 
 use super::{
     raster,
-    terminal::{GraphicsBackend, PreparedPage},
+    terminal::{GraphicsBackend, PreparedPage, UploadCheck},
     worker::PageSource,
 };
 
@@ -91,9 +91,7 @@ impl ThumbnailRenderer {
         // Kitty's placeholders and half blocks stay inside the dialog's cells.
         match backend {
             GraphicsBackend::Kitty(terminal) | GraphicsBackend::Herdr(terminal) => {
-                let mut terminal = terminal.clone();
-                terminal.recovery_client = None;
-                Self(GraphicsBackend::Kitty(terminal))
+                Self(GraphicsBackend::Kitty(terminal.clone()))
             }
             _ => Self(GraphicsBackend::Halfblocks(backend.cell())),
         }
@@ -106,6 +104,7 @@ impl ThumbnailRenderer {
             return None;
         };
 
+        let terminal = terminal.inline_thumbnail();
         let cell = terminal.cell;
         let edge = u32::from(rows) * u32::from(cell.height);
         let cell_width = u32::from(cell.width);
@@ -158,7 +157,7 @@ impl ThumbnailRenderer {
         for bounds in sizes {
             raster::check_cancelled(cancelled)?;
             if !thumbnails.iter().any(|page| page.matches_bounds(bounds)) {
-                thumbnails.push(self.prepare(&raster, bounds)?);
+                thumbnails.push(self.prepare(&raster, bounds, false)?);
             }
         }
 
@@ -174,7 +173,7 @@ impl ThumbnailRenderer {
         cancelled: &AtomicBool,
     ) -> io::Result<Thumbnail> {
         let raster = cached_raster(pdf, cached_image, revision, cancelled)?;
-        self.prepare(&raster, bounds)
+        self.prepare(&raster, bounds, false)
     }
 
     pub(crate) fn render(
@@ -184,7 +183,7 @@ impl ThumbnailRenderer {
         cancelled: &AtomicBool,
     ) -> io::Result<Thumbnail> {
         let raster = first_page(pdf, cancelled)?;
-        self.prepare(&raster, bounds)
+        self.prepare(&raster, bounds, false)
     }
 
     pub(crate) fn render_page(
@@ -199,15 +198,20 @@ impl ThumbnailRenderer {
         let raster = page_raster(pdf, page, cancelled)?;
         revision.check(pdf)?;
 
-        self.prepare(&raster, bounds)
+        self.prepare(&raster, bounds, true)
     }
 
-    fn prepare(&self, raster: &DynamicImage, bounds: Size) -> io::Result<Thumbnail> {
+    fn prepare(
+        &self,
+        raster: &DynamicImage,
+        bounds: Size,
+        reader_page: bool,
+    ) -> io::Result<Thumbnail> {
         let cell = self.0.cell();
         let rows_per_column = f64::from(raster.height()) * f64::from(cell.width)
             / (f64::from(raster.width()) * f64::from(cell.height));
         let size = fitted_size(bounds, rows_per_column);
-        let (page, backdrop) = self.0.prepare_thumbnail(raster, size)?;
+        let (page, backdrop) = self.0.prepare_thumbnail(raster, size, reader_page)?;
 
         Ok(Thumbnail {
             page,
@@ -327,6 +331,15 @@ pub(crate) struct Thumbnail {
 }
 
 impl Thumbnail {
+    pub(crate) fn needs_staged_upload(&self) -> bool {
+        self.page.needs_staged_upload()
+    }
+
+    pub(crate) fn stage_upload(&mut self, writer: &mut impl io::Write) -> io::Result<UploadCheck> {
+        self.page
+            .advance_staged_upload(writer, Instant::now(), true)
+    }
+
     pub(crate) fn fits(&self, bounds: Size) -> bool {
         self.size.width <= bounds.width && self.size.height <= bounds.height
     }
@@ -379,7 +392,10 @@ impl Thumbnail {
             return take_upload(&mut frame.buffer_mut()[area.as_position()]);
         }
 
-        self.page.draw(frame, area, top - image_top, left);
+        // A thumbnail can be partly covered by the drawer. Keep explicit
+        // source columns even when the page was uploaded ahead of the draw.
+        self.page
+            .draw_slice(frame, area, top - image_top, left, true);
         None
     }
 
@@ -420,7 +436,7 @@ mod tests {
         let bounds = Rect::new(2, 1, 8, 8);
         let raster = DynamicImage::new_rgb8(8, 16);
         let mut thumbnail = ThumbnailRenderer::default()
-            .prepare(&raster, bounds.as_size())
+            .prepare(&raster, bounds.as_size(), false)
             .unwrap();
         let mut terminal = Terminal::new(TestBackend::new(12, 10)).unwrap();
         let drawer_right = 6;

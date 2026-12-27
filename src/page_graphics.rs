@@ -55,8 +55,8 @@ use herdr::HerdrPlacement;
 use layout::{DocumentLayout, PageHit, PageKey, Viewport, Zoom};
 pub(crate) use picker::PaletteAction;
 pub(crate) use selection::PassageAction;
-use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough, UploadCheck};
-pub(crate) use terminal::{KITTY_PLACEHOLDER, sync_frame};
+use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough};
+pub(crate) use terminal::{KITTY_PLACEHOLDER, UploadCheck, sync_frame};
 pub(crate) use thumbnail::{PdfRevision, Thumbnail, ThumbnailRenderer};
 use worker::RasterJob;
 
@@ -117,6 +117,12 @@ struct WheelScroll {
     started: Instant,
 }
 
+impl WheelScroll {
+    fn sustained(&self) -> bool {
+        self.started.duration_since(self.burst_started) >= MAX_WHEEL_DURATION
+    }
+}
+
 struct StagedUpload {
     key: PageKey,
     required: bool,
@@ -149,6 +155,7 @@ pub struct PageGraphics {
     picker_image: Option<picker::PickerImage>,
     wheel_anchor: Option<(Position, PageHit)>,
     rasters: HashMap<usize, Arc<DynamicImage>>,
+    slowest_raster: Option<(PageKey, Duration)>,
     prepared: LruCache<PageKey, PreparedPage>,
     failed: HashSet<PageKey>,
     can_retry: bool,
@@ -207,6 +214,7 @@ impl PageGraphics {
             picker_image: None,
             wheel_anchor: None,
             rasters: HashMap::new(),
+            slowest_raster: None,
             prepared: LruCache::unbounded(),
             failed: HashSet::new(),
             can_retry: false,
@@ -241,7 +249,7 @@ impl PageGraphics {
 
         let socket = directory.join("viewer.sock");
         backend.tmux = true;
-        backend.recovery_client = Some(terminal::TmuxGraphicsClient::disconnected(&socket));
+        backend.recovery_client = Some(terminal::TmuxGraphicsClient::disconnected(&socket, false));
         graphics
     }
 
@@ -365,7 +373,14 @@ impl PageGraphics {
         // Include one tick immediately. A delayed tmux frame must not spend
         // the whole remaining swipe catching up in a single placement.
         let elapsed = scroll.started.elapsed().min(MAX_WHEEL_DURATION);
-        let progress_ms = elapsed.as_millis() as u64 + WHEEL_ROW_MS;
+        let mut progress_ms = elapsed.as_millis() as u64 + WHEEL_ROW_MS;
+        // Repeated batches restart interpolation from the last visible row.
+        // Shorten the catch-up time once input outlasts a single swipe.
+        let sustained = self.uses_ghostty_tmux() && scroll.sustained();
+        if sustained {
+            progress_ms *= 2;
+        }
+
         let layout = self.layout.as_ref().expect("reader layout");
         let frame = layout.scroll_frame(scroll.from, position, progress_ms);
 
@@ -380,6 +395,7 @@ impl PageGraphics {
                 position,
                 displayed.requested_position,
                 frame,
+                sustained,
             );
         }
 
@@ -699,6 +715,7 @@ impl PageGraphics {
         self.retire_picker();
         self.retry();
         self.rasters.clear();
+        self.slowest_raster = None;
 
         self.last_requested = ReadingPosition::default();
         self.prefetch_previous = false;
@@ -1154,9 +1171,7 @@ impl PageGraphics {
         if let Some(scroll) = &self.wheel_scroll {
             // Keep feeding a sustained swipe. A brief flick can finish on a cached
             // page without blocking those frames on a transfer past its destination.
-            if near_seam
-                || scroll.started.duration_since(scroll.burst_started) >= MAX_WHEEL_DURATION
-            {
+            if near_seam || scroll.sustained() {
                 return now;
             }
 
@@ -1192,10 +1207,19 @@ impl PageGraphics {
                 .all(|slice| self.prepared.contains(&slice.key));
         }
 
+        // A fast swipe can cross a seam in one frame. Keep a file transfer
+        // off the draw path even if only the incoming page now fits.
+        let local_files = matches!(
+            &self.backend,
+            GraphicsBackend::Kitty(terminal) if terminal.supports_local_files()
+        );
+        let stage_before_draw =
+            desired.slices.len() > 1 || (local_files && self.wheel_scroll.is_some());
+
         self.staged_uploads.retain_mut(|upload| {
             let visible = desired.slices.iter().any(|slice| slice.key == upload.key);
-            upload.required = visible && desired.slices.len() > 1;
-            // A full-page turn uses normal visible-page recovery, even mid-upload.
+            upload.required = visible && stage_before_draw;
+            // Explicit page turns still use normal visible-page recovery.
             !visible || upload.required
         });
         if self.staged_uploads.iter().any(|upload| upload.required) {
@@ -1214,7 +1238,7 @@ impl PageGraphics {
         // tmux forwards the new bitmap and checks for discarded output.
         if let Some(displayed) = &self.displayed
             && displayed.size == desired.size
-            && desired.slices.len() > 1
+            && stage_before_draw
             && let Some(incoming) = desired.slices.iter().find(|slice| {
                 let already_visible = displayed.slices.iter().any(|page| page.key == slice.key);
                 !already_visible
@@ -1359,15 +1383,20 @@ impl PageGraphics {
     }
 
     fn candidate_pages(&mut self, desired: &Viewport) -> Vec<PageKey> {
-        // A fast swipe can return to the displayed frame without ever painting
-        // the far page. Remember the last motion across worker completion redraws.
+        // Interpolation restarts at the last painted row on each wheel report.
+        // While a seam is cold, successive frames can move backwards even as
+        // the target advances. Don't cancel the next raster on a false reversal.
+        let requested = match &self.wheel_scroll {
+            Some(scroll) if self.uses_ghostty_tmux() => scroll.target,
+            _ => desired.position,
+        };
         let last = self.last_requested;
         let previous_position = (last.page, last.pdf_scroll_row);
-        let requested_position = (desired.position.page, desired.position.pdf_scroll_row);
+        let requested_position = (requested.page, requested.pdf_scroll_row);
 
         if requested_position != previous_position {
             self.prefetch_previous = requested_position < previous_position;
-            self.last_requested = desired.position;
+            self.last_requested = requested;
         }
 
         let mut keys: Vec<_> = desired.slices.iter().map(|slice| slice.key).collect();
@@ -1408,7 +1437,10 @@ impl PageGraphics {
         if let GraphicsBackend::Kitty(terminal) = &self.backend
             && terminal.tmux
         {
-            history.sort_by_key(|(_, uploaded)| !uploaded);
+            // A complex page can take longer to render than the entire lead
+            // on a return swipe. Give it one of the existing history slots.
+            let slowest = self.slowest_raster.map(|(key, _)| key);
+            history.sort_by_key(|(key, uploaded)| (!uploaded, Some(*key) != slowest));
         }
 
         for (key, _) in history.into_iter().skip(PREPARED_HISTORY_PAGES) {
@@ -1426,6 +1458,7 @@ impl PageGraphics {
     }
 
     fn retire_page(&mut self, key: PageKey) {
+        self.slowest_raster.take_if(|(slowest, _)| *slowest == key);
         self.staged_uploads.retain(|upload| upload.key != key);
         self.backdrop.sources.remove(&key);
 
@@ -1458,6 +1491,7 @@ impl PageGraphics {
             .take_if(|deadline| Instant::now() >= *deadline)
             .is_some();
         let outstanding = self.jobs.len();
+        let tmux = self.uses_ghostty_tmux();
 
         self.jobs.retain(|job| {
             let Some(output) = job.try_finish() else {
@@ -1469,10 +1503,19 @@ impl PageGraphics {
             }
 
             match output {
-                Ok((raster, pixels, prepared)) => {
-                    self.backdrop.sources.insert(job.key, pixels);
-                    self.rasters.insert(job.key.page, raster);
-                    self.prepared.put(job.key, prepared);
+                Ok(result) => {
+                    if tmux
+                        && result.raster_time > MAX_WHEEL_DURATION
+                        && self
+                            .slowest_raster
+                            .is_none_or(|(_, time)| result.raster_time > time)
+                    {
+                        self.slowest_raster = Some((job.key, result.raster_time));
+                    }
+
+                    self.backdrop.sources.insert(job.key, result.pixels);
+                    self.rasters.insert(job.key.page, result.raster);
+                    self.prepared.put(job.key, result.page);
                 }
                 Err(_) => {
                     self.failed.insert(job.key);
@@ -1484,7 +1527,7 @@ impl PageGraphics {
 
         // Expire even if the reader is hidden or too small to paint.
         let scrolling = self.wheel_scroll.is_some();
-        let timeout = if self.uses_ghostty_tmux() {
+        let timeout = if tmux {
             // Allow bounded catch-up after a delayed frame, even across a seam.
             MAX_WHEEL_DURATION * 2
         } else {

@@ -20,7 +20,7 @@ use ratatui::{
 };
 
 use crate::{
-    page_graphics::{PdfRevision, Thumbnail, ThumbnailRenderer},
+    page_graphics::{PdfRevision, Thumbnail, ThumbnailRenderer, UploadCheck},
     paper::{Paper, PaperId},
     pdf::{PdfCache, PreviewPdf},
     theme,
@@ -121,6 +121,7 @@ pub(in crate::workspace) struct Thumbnails {
     unavailable: HashMap<PaperId, Cover>,
     failed_pages: Vec<Key>,
     active: Option<Job>,
+    staged: Option<(Key, Thumbnail)>,
     retired: Vec<NonZeroU32>,
     dimmed: bool,
     uploads: Vec<String>,
@@ -137,6 +138,7 @@ impl Default for Thumbnails {
             unavailable: HashMap::new(),
             failed_pages: Vec::new(),
             active: None,
+            staged: None,
             retired: Vec::new(),
             dimmed: false,
             uploads: Vec::new(),
@@ -284,7 +286,7 @@ impl Thumbnails {
     }
 
     pub(in crate::workspace) fn is_pending(&self) -> bool {
-        self.active.is_some() || self.next_key().is_some()
+        self.active.is_some() || self.staged.is_some() || self.next_key().is_some()
     }
 
     fn next_key(&self) -> Option<&Key> {
@@ -310,6 +312,14 @@ impl Thumbnails {
     }
 
     pub(in crate::workspace) fn poll(&mut self) -> bool {
+        if let Some((key, _)) = &self.staged {
+            if self.visible.contains(key) {
+                return false;
+            }
+            self.cancel_upload();
+            return true;
+        }
+
         // Retry failed pages when revisited. Never queue a whole document or
         // wait for an obsolete raster on the input thread.
         self.failed_pages.retain(|key| self.visible.contains(key));
@@ -370,12 +380,49 @@ impl Thumbnails {
                 self.unavailable.remove(&key.id);
                 cover.revision = revision;
             }
-            self.keep(key, thumbnail);
+            if thumbnail.needs_staged_upload() {
+                self.staged = Some((key, thumbnail));
+            } else {
+                self.keep(key, thumbnail);
+            }
         } else {
             self.record_failure(key);
         }
 
         true
+    }
+
+    fn cancel_upload(&mut self) {
+        if let Some((_, thumbnail)) = self.staged.take() {
+            self.retired.extend(thumbnail.uploaded_ids());
+        }
+    }
+
+    // The page strip changes at every seam. Send the next thumbnail outside
+    // the synchronized draw so it cannot hold back motion in the reader.
+    pub(in crate::workspace) fn recover_upload(
+        &mut self,
+        writer: &mut impl io::Write,
+    ) -> io::Result<bool> {
+        let Some((_, thumbnail)) = &mut self.staged else {
+            return Ok(false);
+        };
+
+        match thumbnail.stage_upload(writer)? {
+            UploadCheck::Waiting => return Ok(false),
+            UploadCheck::Replayed => writer.flush()?,
+            UploadCheck::Settled => {
+                let (key, thumbnail) = self.staged.take().unwrap();
+                self.keep(key, thumbnail);
+            }
+            UploadCheck::Failed => {
+                let (key, thumbnail) = self.staged.take().unwrap();
+                self.retired.extend(thumbnail.uploaded_ids());
+                self.record_failure(key);
+            }
+        }
+
+        Ok(true)
     }
 
     fn keep(&mut self, key: Key, thumbnail: Thumbnail) {
@@ -404,6 +451,7 @@ impl Thumbnails {
 
     pub(in crate::workspace) fn shutdown(&mut self, writer: &mut impl io::Write) -> io::Result<()> {
         self.active = None;
+        self.cancel_upload();
         if let Some(icon) = self.missing_pdf.take() {
             self.retired.extend(icon.uploaded_ids());
         }

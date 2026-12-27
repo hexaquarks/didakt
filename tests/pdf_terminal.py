@@ -14,6 +14,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1218,7 +1219,7 @@ def test_tmux_passthrough(binary, profile):
 
 
 @contextmanager
-def ghostty_tmux_session(binary, profile, extra_path=None):
+def ghostty_tmux_session(binary, profile, extra_path=None, rows=20):
     base = ["tmux", "-L", f"didakt-ghostty-{os.getpid()}", "-f", "/dev/null"]
     environment = terminal_environment("xterm-ghostty")
     environment["TERM_PROGRAM"] = "ghostty"
@@ -1233,7 +1234,7 @@ def ghostty_tmux_session(binary, profile, extra_path=None):
 
     try:
         with run_in_pty([*base, "new-session", "-s", "graphics", command],
-                        environment, rows=20, columns=108) as (terminal, _):
+                        environment, rows=rows, columns=108) as (terminal, _):
             terminal.wait(b"READY")
             yield terminal, base, pid_file
     finally:
@@ -1328,6 +1329,86 @@ def test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded(binary, 
         terminal.wait(b"DIDAKT_EXIT=0")
         assert_tmux_passthrough(base, "off", inherited=True)
         assert_default_tmux_global_option(base)
+
+
+def local_kitty_file(data, action):
+    for command in KITTY_COMMAND.finditer(data):
+        header = dict(field.split(b"=", 1) for field in command[1].split(b",") if b"=" in field)
+        if header.get(b"t") != b"t" or header.get(b"a") != action:
+            continue
+
+        name = base64.b64decode(command[2], validate=True)
+        assert re.fullmatch(rb"/tmp/tty-graphics-protocol-[a-zA-Z0-9_-]+", name)
+        path = Path(os.fsdecode(name))
+        info = path.lstat()
+        assert stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+        assert stat.S_IMODE(info.st_mode) == 0o600
+        return header, path
+
+    return None
+
+
+def test_ghostty_tmux_replays_an_unread_local_page_inline(binary, profile):
+    check_unread_page(binary, profile, split=False)
+
+
+def test_ghostty_tmux_split_never_finishes_another_panes_upload(binary, profile):
+    check_unread_page(binary, profile, split=True)
+
+
+def check_unread_page(binary, profile, split):
+    create_profile(profile, source="continuous-pages.pdf", scroll_row=SEAM_ROW - 4)
+    _, shim = tmux_discard_counter(profile)
+    # Keep the reader at 19 rows with or without a four-row neighbor.
+    rows = 25 if split else 20
+    with ghostty_tmux_session(binary, profile, extra_path=shim, rows=rows) as (terminal, base, _):
+        if split:
+            subprocess.run(
+                [*base, "split-window", "-d", "-v", "-l", "4", "-t", "graphics",
+                 "printf NEIGHBOR; read hold"],
+                check=True, timeout=TIMEOUT,
+            )
+            terminal.wait(b"NEIGHBOR")
+
+        terminal.send(b"\r")
+        startup = terminal.wait(PROBE)
+        query, probe = local_kitty_file(startup, b"q")
+        assert query[b"s"] == query[b"v"] == b"1"
+        assert zlib.decompress(probe.read_bytes()) == bytes(3)
+        probe.unlink()
+
+        terminal.send(KITTY_REPLY)
+        terminal.wait(lambda data: b"Saved papers" in data and FRAME_END in data)
+        terminal.send(FOCUS_PDF + b"\r")
+
+        # A client can accept the probe but miss the next file without tmux
+        # dropping any bytes. Leave the page on disk until the recovery check.
+        opened = terminal.wait(lambda data: local_kitty_file(data, b"T"))
+        staged, path = local_kitty_file(opened, b"T")
+        rgb = zlib.decompress(path.read_bytes())
+        assert staged[b"f"] == b"24"
+        assert int(staged[b"c"]) >= MIN_READER_COLUMNS
+
+        def replay(data):
+            pages = graphics(data, frame_end=b"")
+            return next(((h, pixels) for h, pixels in pages if h[b"i"] == staged[b"i"]), None)
+
+        recovered = terminal.wait(replay)
+        inline, rgba = replay(recovered)
+        resets = [cmd for cmd in KITTY_COMMAND.finditer(opened + recovered)
+                  if b"m=0" in cmd[1] and not cmd[2]]
+        assert bool(resets) == (not split)
+
+        assert not path.exists()
+        for field in (b"s", b"v", b"c", b"r"):
+            assert staged[field] == inline[field]
+        for channel in range(3):
+            assert rgb[channel::3] == rgba[channel::4]
+
+        terminal.send(DOWN * 4)
+        terminal.wait(kitty_row(0))
+        terminal.send(b"q")
+        terminal.wait(b"DIDAKT_EXIT=0")
 
 
 def test_ghostty_tmux_stages_the_next_page_before_the_first_scroll(binary, profile):
@@ -1606,6 +1687,8 @@ if __name__ == "__main__":
         ghostty_tmux_tests = (
             test_ghostty_tmux_forwards_the_direct_page_raster,
             test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded,
+            test_ghostty_tmux_replays_an_unread_local_page_inline,
+            test_ghostty_tmux_split_never_finishes_another_panes_upload,
             test_ghostty_tmux_stages_the_next_page_before_the_first_scroll,
             test_ghostty_tmux_stages_a_page_beyond_half_a_viewport,
             test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles,

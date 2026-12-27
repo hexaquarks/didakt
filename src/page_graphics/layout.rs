@@ -448,6 +448,7 @@ impl DocumentLayout {
         target: ReadingPosition,
         displayed: ReadingPosition,
         frame: ReadingPosition,
+        sustained: bool,
     ) -> ReadingPosition {
         let distance = self
             .content_offset(from)
@@ -455,9 +456,9 @@ impl DocumentLayout {
         let current = self.content_offset(displayed);
         let next = self.content_offset(frame);
 
-        // Allow two normal ticks for a late frame. Use the last complete
+        // Allow two ticks at the current speed. Use the last complete
         // viewport, since an intervening seam may still be waiting on pixels.
-        let step = distance.div_ceil(8);
+        let step = distance.div_ceil(if sustained { 4 } else { 8 });
         if current.abs_diff(next) <= step {
             return frame;
         }
