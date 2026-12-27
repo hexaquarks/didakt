@@ -655,6 +655,45 @@ fn wrapped_clicks_map_terminal_cells_to_the_original_unicode_bytes() {
 }
 
 #[test]
+fn tall_chat_keeps_the_input_padded_across_width_changes() {
+    let conversation = Conversation::default();
+
+    for width in [34, 37, 38, 41, 42, 68] {
+        let area = Rect::new(5, 2, width, 40);
+        let inner = theme::paper_side_content(area);
+        let layout = ChatLayout::new(inner, 0, &conversation, false, false);
+
+        assert_eq!(inner, area.inner(Margin::new(2, 1)), "width {width}");
+        assert_eq!(layout.input.height, 3, "width {width}");
+        assert_eq!(layout.input.bottom(), layout.status.top());
+        assert_eq!(layout.status.bottom(), inner.bottom());
+    }
+}
+
+#[test]
+fn wrapped_draft_clicks_follow_the_text_after_resizing() {
+    let mut conversation = Conversation::default();
+    conversation.draft = "abcdefghijklmnopqrstuvwxyz".repeat(3);
+    conversation.caret = conversation.draft.len();
+
+    for width in [68, 34, 37, 38, 68] {
+        let inner = theme::paper_side_content(Rect::new(0, 0, width, 40));
+        let layout = ChatLayout::new(inner, 0, &conversation, false, false);
+        let content = composer::input_block(layout.padding).inner(layout.input);
+
+        let second_row = Position::new(content.x, content.y + 1);
+        assert_eq!(
+            layout
+                .draft
+                .byte_at(layout.input, layout.padding, second_row),
+            Some(usize::from(content.width))
+        );
+        assert_eq!(layout.input.height, content.height + 2);
+        assert_eq!(layout.draft.height(), usize::from(content.height));
+    }
+}
+
+#[test]
 fn draft_height_leaves_history_visible_at_compact_and_large_sizes() {
     let mut conversation = Conversation::default();
     conversation.draft = "long draft ".repeat(400);

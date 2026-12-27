@@ -39,7 +39,8 @@ const MIN_TRANSCRIPT_ROWS: u16 = MIN_HISTORY_ROWS + COMPOSER_GAP_ROWS;
 const MIN_TRANSCRIPT_WITH_HEADING_ROWS: u16 = HEADING_ROWS + HEADER_GAP_ROWS + MIN_TRANSCRIPT_ROWS;
 const INPUT_VERTICAL_PADDING: u16 = 1;
 const MIN_SPARE_ROWS_FOR_HEADER_GAP: u16 = 11;
-const MIN_PADDED_COMPOSER_WIDTH: u16 = 38;
+const MIN_PADDED_COMPOSER_WIDTH: u16 = 24;
+const MIN_PADDED_STATUS_WIDTH: u16 = 29;
 const HISTORY_ROWS_BEFORE_PADDING: u16 = 6;
 const MIN_HISTORY_ROWS: u16 = 1;
 const CHAT_TAB_SPACES: &str = "    ";
@@ -299,23 +300,22 @@ impl<'a> ChatLayout<'a> {
         } else {
             0
         };
-        let padded =
-            inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows > HISTORY_ROWS_BEFORE_PADDING;
+
+        let padding = if inner.width >= MIN_PADDED_COMPOSER_WIDTH
+            && spare_rows >= HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2
+        {
+            INPUT_VERTICAL_PADDING
+        } else {
+            0
+        };
 
         let header_gap = if heading_height > 0
-            && (has_transcript || (padded && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP))
+            && (has_transcript || (padding > 0 && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP))
         {
             HEADER_GAP_ROWS
         } else {
             0
         };
-
-        let padding =
-            if padded && spare_rows >= HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2 {
-                INPUT_VERTICAL_PADDING
-            } else {
-                0
-            };
 
         let composer_spare_rows = spare_rows.saturating_sub(header_gap + composer_gap);
         let extra_rows = composer_spare_rows.saturating_sub(MIN_HISTORY_ROWS + padding * 2);
@@ -379,7 +379,7 @@ pub(super) fn draw_chat_status(
     usage: Usage,
 ) {
     // Anchor the label independently of the draft height, including while the picker is open.
-    let inset = u16::from(area.width >= MIN_PADDED_COMPOSER_WIDTH);
+    let inset = u16::from(area.width >= MIN_PADDED_STATUS_WIDTH);
     let area = area.inner(Margin::new(inset, 0));
     let available = area.width.saturating_sub(model.cell_width());
     let level = selected_level.map(|level| status_level_label(level, available));
