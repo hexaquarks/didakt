@@ -13,10 +13,11 @@
     let menuButton: HTMLButtonElement;
     let navigation: HTMLElement;
 
-    const session = $state({ current: new Workspace() });
+    const session = $state({ current: new Workspace(), ready: false });
     setSession(session);
 
     afterNavigate(() => {
+        session.ready = true;
         menuOpen = false;
         session.current.expanded = false;
     });
@@ -71,6 +72,7 @@
     </a>
     <button
         class="menu"
+        disabled={!session.ready}
         aria-label={menuOpen ? 'Close menu' : 'Open menu'}
         aria-controls="navigation"
         aria-expanded={menuOpen}

@@ -331,4 +331,4 @@ export class Workspace {
 
 export const [useWorkspace, setWorkspace] = createContext<Workspace>();
 
-export const [useSession, setSession] = createContext<{ current: Workspace }>();
+export const [useSession, setSession] = createContext<{ current: Workspace; ready: boolean }>();

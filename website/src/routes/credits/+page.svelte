@@ -38,8 +38,9 @@
         </p>
         <p>
             The <a href="/#playground">playground</a> uses the original PDFs and smaller previews of their pages.
-            The homepage reproduces figure 1 from Jelbert et al. (2014) under CC BY 4.0. We selected the subjects
-            and citation links for this sample. The summaries and chat replies are our own descriptions of the studies.
+            We added labels and results to figure 1 from Jelbert et al. (2014) under CC BY 4.0. We selected the
+            subjects and citation links for this sample. The summaries and chat replies are our own descriptions
+            of the studies.
         </p>
 
         {#each papers as paper}

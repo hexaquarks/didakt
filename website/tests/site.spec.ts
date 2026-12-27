@@ -62,13 +62,43 @@ test('the static site uses the original wordmark and links to real local pages a
     }
 });
 
+test('controls wait for scripts while guide links stay available', async ({ page }) => {
+    const scripts = Promise.withResolvers<void>();
+
+    await page.route('**/*.js', async (route) => {
+        await scripts.promise;
+        await route.fallback();
+    });
+
+    const install = page.locator('#install');
+    const cargo = button(install, 'Cargo');
+
+    try {
+        await page.goto('/#install', { waitUntil: 'commit' });
+        await expect(cargo).toBeDisabled();
+        await expect(button(install, 'Copy command')).toBeDisabled();
+        await expect(button(page, 'Try the playground')).toBeDisabled();
+        await expect(install.getByRole('link', { name: 'Setup and terminal support' })).toBeVisible();
+    } finally {
+        scripts.resolve();
+    }
+
+    await cargo.click();
+    await expect(install.locator('.command code')).toContainText('cargo install --locked');
+    await expect(button(page, 'Try the playground')).toBeEnabled();
+});
+
 test('installation methods copy the right command and explain unavailable copying', async ({ page }) => {
     await page.goto('/#install');
     const install = page.locator('#install');
     await button(install, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute('data-copied', 'brew install hexaquarks/tap/didakt');
     await button(install, 'Cargo').click();
+
+    const command = await install.locator('.command code').textContent();
+
     await button(install, 'Copy command').click();
+    expect(command).toBe(await page.locator('html').getAttribute('data-copied'));
     await expect(page.locator('html')).toHaveAttribute(
         'data-copied',
         /^cargo install --locked --git https:.+ --tag v[\d.]+$/
@@ -215,4 +245,40 @@ test('keyboard focus remains visible on selected paper and compact pane controls
         await expect(control).toHaveCSS('outline-style', 'solid');
         await expect(control).toHaveCSS('outline-color', 'rgb(0, 0, 0)');
     }
+});
+
+test('the field guide pairs each experiment with its source in the reader', async ({ page, isMobile }) => {
+    await start(page);
+    const plate = page.getByRole('group', { name: 'Water displacement experiments' });
+    const choices = plate.getByRole('radio');
+    const result = page.locator('figcaption [aria-live]');
+    const findings = ['76%', '88%', '89%', 'two drops', '87%', 'about half'];
+
+    await expect(choices).toHaveCount(findings.length);
+    for (const [index, finding] of findings.entries()) {
+        const label = plate.locator('label').nth(index);
+        if (isMobile) {
+            await label.tap();
+        } else {
+            await label.click();
+        }
+
+        await expect(choices.nth(index)).toBeChecked();
+        await expect(result).toContainText(finding);
+        await expect(button(result, 'Page ' + (index ? 5 : 4) + ', read the result')).toBeVisible();
+    }
+
+    await choices.last().press('ArrowLeft');
+    await expect(choices.nth(4)).toBeChecked();
+    await expect(result).toContainText('87%');
+    await button(page, 'Ravens and keas').click();
+    await button(result, 'Page 5, read the result').click();
+    await expect(page.locator('.count')).toHaveText('5/9');
+    await expect(page.locator('.pdf-scroll [data-page="5"] .pdf-text')).toContainText('Experiment 5');
+
+    await button(page, 'Find Jelbert’s papers').click();
+    await expect(page.getByRole('textbox', { name: 'Search papers' })).toHaveValue('Jelbert');
+    await expect(page.locator('.open-paper')).toHaveCount(2);
+    await button(page, 'Clear search').click();
+    await expect(page.locator('.open-paper')).toHaveCount(6);
 });

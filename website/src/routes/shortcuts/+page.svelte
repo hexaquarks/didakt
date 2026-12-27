@@ -1,8 +1,10 @@
 <script lang="ts">
     import { Search, X } from '@lucide/svelte';
     import Guide from '../../lib/components/Guide.svelte';
+    import { useSession } from '../../lib/playground/workspace.svelte';
     import { shortcuts } from '../../lib/shortcuts';
 
+    const session = useSession();
     let search = $state('');
     let input: HTMLInputElement;
 
@@ -57,6 +59,7 @@
             <Search size={21} />
             <input
                 type="search"
+                disabled={!session.ready}
                 bind:this={input}
                 bind:value={search}
                 placeholder="Search keys, actions or panes"

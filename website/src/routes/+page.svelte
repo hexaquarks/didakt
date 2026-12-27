@@ -2,6 +2,7 @@
     import { ArrowDown, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
     import { tick } from 'svelte';
     import Command from '../lib/components/Command.svelte';
+    import StudyFigure from '../lib/components/StudyFigure.svelte';
     import { openingPaper } from '../lib/playground/papers';
     import Terminal from '../lib/playground/Terminal.svelte';
     import { useSession, Workspace } from '../lib/playground/workspace.svelte';
@@ -13,12 +14,13 @@
     let playground: HTMLElement;
     let install = $state('Homebrew');
 
-    async function start(action?: 'browse' | 'citations' | 'notes' | 'figure') {
+    async function start(action?: 'browse' | 'citations' | 'notes' | number) {
         if (action === 'browse') {
             workspace.showCollection('Browse');
-        } else if (action) {
+            workspace.search = 'Jelbert';
+        } else if (action !== undefined) {
             workspace.openPaper(openingPaper.id);
-            workspace.goTo(4);
+            workspace.goTo(typeof action === 'number' ? action : 4);
 
             if (action === 'citations') {
                 workspace.showSide('Citations');
@@ -56,23 +58,25 @@
             paper.
         </p>
         <div class="start">
-            <button class="button" onclick={() => start()}>Try the playground <ArrowDown size={18} /></button>
+            <button class="button" disabled={!session.ready} onclick={() => start()}>
+                Try the playground <ArrowDown size={18} />
+            </button>
             <Command command={brew} />
         </div>
     </div>
     <figure class="raven">
-        <img
-            src="/raven.webp"
-            width="920"
-            height="775"
-            alt="A raven perched above a rocky coastline, from an 1849 natural history book"
-        />
+        <img src="/raven.webp" width="920" height="775" alt="A raven perched above a rocky coastline" />
+        <figcaption>
+            <i lang="la">Corvus corax</i>
+            <span>P. H. Gosse, 1849</span>
+        </figcaption>
     </figure>
 </section>
 
 <section
     class={['wrap', 'playground', { expanded: workspace.expanded }]}
     id="playground"
+    inert={!session.ready}
     aria-label="Playground"
     bind:this={playground}
 >
@@ -108,60 +112,37 @@
 <div class="wrap below" inert={workspace.expanded}>
     <section class="paths" aria-labelledby="paths-title">
         <div class="experiment">
-            <h2 id="paths-title">Which objects<br /> <em>raise the water?</em></h2>
-            <figure>
-                <button onclick={() => start('figure')} aria-label="Read figure 1 on page 4">
-                    <img
-                        src="/papers/experiments.jpg"
-                        width="1345"
-                        height="1266"
-                        loading="lazy"
-                        alt="Six setups for testing how crows use objects to raise a floating reward in a tube of water"
-                    />
-                </button>
-                <figcaption>
-                    Figure 1 from <a
-                        href="https://doi.org/10.1371/journal.pone.0092895"
-                        target="_blank"
-                        rel="noreferrer"
-                    >
-                        Jelbert et al. (2014)
-                    </a>,
-                    <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">
-                        CC BY 4.0
-                    </a>
-                </figcaption>
-            </figure>
+            <h2 id="paths-title">Can crows solve<br /> <em>Aesop’s puzzle?</em></h2>
+            <StudyFigure openPage={start} />
         </div>
         <div class="descriptions">
             <article>
                 <h3>Find a study</h3>
                 <p>
-                    A crow can reach floating food by dropping stones into a tube of water. Can it tell which
-                    objects will sink? Search for “Jelbert” to find the experiment.
+                    Aesop’s crow dropped stones into a pitcher to get a drink. In Sarah Jelbert’s study, six
+                    New Caledonian crows worked for a cube of meat on a cork.
                 </p>
-                <button class="text-link" onclick={() => start('browse')}>
-                    Browse the sample library <ArrowRight size={18} />
+                <button class="text-link" disabled={!session.ready} onclick={() => start('browse')}>
+                    Find Jelbert’s papers <ArrowRight size={18} />
                 </button>
             </article>
             <article>
                 <h3>Follow a citation</h3>
                 <p>
-                    Jelbert’s team hid the connection between two tubes. The crows struggled. Open <strong>
-                        Cited by
-                    </strong> to see how Logan’s team changed the test.
+                    In experiment F, a hidden pipe connected two tubes. The birds did no better than chance.
+                    Corina Logan’s team changed the test. Did any of the crows solve it?
                 </p>
-                <button class="text-link" onclick={() => start('citations')}>
+                <button class="text-link" disabled={!session.ready} onclick={() => start('citations')}>
                     Explore citations <ArrowRight size={18} />
                 </button>
             </article>
             <article>
                 <h3>Compare the results</h3>
                 <p>
-                    Keep a note beside the figure. Add both papers to a project and export the references as
-                    BibTeX.
+                    Note what changed between the two studies. Save both papers in a project to export their
+                    references as BibTeX.
                 </p>
-                <button class="text-link" onclick={() => start('notes')}>
+                <button class="text-link" disabled={!session.ready} onclick={() => start('notes')}>
                     Open paper notes <ArrowRight size={18} />
                 </button>
             </article>
@@ -176,7 +157,11 @@
         <div class="methods">
             <div class="choices" role="group" aria-label="Installation method">
                 {#each ['Homebrew', 'Cargo', 'Download'] as method}
-                    <button aria-pressed={method === install} onclick={() => (install = method)}>
+                    <button
+                        disabled={!session.ready}
+                        aria-pressed={method === install}
+                        onclick={() => (install = method)}
+                    >
                         {method}
                     </button>
                 {/each}
@@ -251,37 +236,41 @@
     }
 
     .raven {
-        width: 36%;
-        max-width: 425px;
-        margin: -12px 3% -12px 2%;
+        width: 34%;
+        max-width: 400px;
+        margin: -15px 3% -15px 2%;
         mix-blend-mode: multiply;
     }
 
-    figure img {
-        height: auto;
-        width: 100%;
+    .raven figcaption {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        margin-top: 12px;
+        font: 18px/1.2 var(--serif);
+        color: var(--ink);
+        white-space: nowrap;
     }
 
-    .experiment figure {
-        margin: 28px 0 0;
-        max-width: 410px;
-    }
-
-    .experiment button {
-        mix-blend-mode: multiply;
-        display: block;
-        padding: 0;
-    }
-
-    figcaption {
-        margin-top: 14px;
-        font-size: 16px;
+    .raven span {
+        display: flex;
+        align-items: center;
+        font: 12px var(--mono);
         color: var(--secondary);
     }
 
-    figcaption a {
-        color: var(--jade);
-        text-underline-offset: 3px;
+    .raven span::before {
+        content: '';
+        width: clamp(18px, 4vw, 50px);
+        height: 1px;
+        margin-inline: clamp(8px, 1vw, 14px);
+        background: var(--rule);
+    }
+
+    .raven img {
+        display: block;
+        height: auto;
+        width: 100%;
     }
 
     .playground {
@@ -452,6 +441,10 @@
     }
 
     @media (max-width: 900px) {
+        .raven span {
+            display: none;
+        }
+
         .demo-heading {
             flex-wrap: wrap;
             gap: 2px 10px;
@@ -467,48 +460,66 @@
         }
 
         .below section {
+            gap: 32px;
+        }
+
+        #install {
             grid-template-columns: 1fr;
-            gap: 28px;
         }
 
-        .experiment {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 18px;
+        .below p {
+            font-size: 18px;
         }
 
-        .experiment figure {
-            flex: none;
-            width: 40%;
-            margin: 0;
+        h3 {
+            font-size: 28px;
         }
 
-        .below h2 br {
-            display: none;
+        article + article {
+            margin-top: 24px;
+            padding-top: 24px;
         }
     }
 
     @media (max-width: 740px) {
-        .raven {
-            display: none;
+        .intro {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 31%;
+            column-gap: 4%;
+            padding-block: 28px 23px;
         }
 
         .summary {
-            min-width: 0;
-        }
-
-        .summary p {
-            max-width: 520px;
-            margin-block: 10px 21px;
-            font-size: 19px;
+            display: contents;
         }
 
         h1 {
-            font-size: clamp(42px, 11.6vw, 68px);
+            font-size: clamp(43px, 8.65vw, 61px);
+            padding-top: 6px;
+        }
+
+        .summary p {
+            grid-column: 1;
+            margin: 15px 0 20px;
+            font-size: clamp(17px, 4.6vw, 19px);
+            line-height: 1.32;
+            text-wrap: pretty;
+        }
+
+        .raven {
+            grid-column: 2;
+            grid-row: 1 / span 2;
+            margin: 0;
+            width: 100%;
+        }
+
+        .raven figcaption {
+            margin-top: 6px;
+            font-size: clamp(14px, 3.65vw, 18px);
         }
 
         .start {
+            grid-column: 1 / -1;
             gap: 10px;
         }
 
@@ -538,16 +549,19 @@
         .expanded {
             width: 100%;
         }
+
+        .below .paths {
+            grid-template-columns: 1fr;
+        }
+
+        .below h2 br {
+            display: none;
+        }
     }
 
     @media (max-width: 560px) {
-        .experiment {
-            display: block;
-        }
-
-        .experiment figure {
-            width: 100%;
-            margin-top: 26px;
+        .start :global(.command) {
+            display: none;
         }
 
         .tools span {
@@ -561,9 +575,16 @@
         .start > :global(*) {
             width: 100%;
         }
+    }
 
-        .below p {
-            font-size: 18px;
+    @media (max-width: 499px) {
+        h1 {
+            grid-column: 1 / -1;
+            font-size: clamp(42px, 11.6vw, 58px);
+        }
+
+        .raven {
+            grid-row: 2;
         }
     }
 

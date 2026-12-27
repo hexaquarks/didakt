@@ -6,7 +6,11 @@
 
 <div class="command">
     <span aria-hidden="true">$</span>
-    <code>{command}</code>
+    <code>
+        {#each command.split(/(?<=\w\/)/) as segment, index}
+            {#if index}<wbr />{/if}{segment}
+        {/each}
+    </code>
     <CopyButton value={command} />
 </div>
 

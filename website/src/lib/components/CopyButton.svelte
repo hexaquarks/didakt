@@ -1,6 +1,9 @@
 <script lang="ts">
     import { Check, Copy, X } from '@lucide/svelte';
     import { onDestroy } from 'svelte';
+    import { useSession } from '../playground/workspace.svelte';
+
+    const session = useSession();
 
     let { value, label = 'Copy command' }: { value: string; label?: string } = $props();
     let feedback = $state('');
@@ -24,7 +27,7 @@
     onDestroy(() => clearTimeout(timeout));
 </script>
 
-<button class="copy" type="button" aria-label={label} title={label} onclick={copy}>
+<button disabled={!session.ready} class="copy" type="button" aria-label={label} title={label} onclick={copy}>
     {#if feedback === 'Copied'}
         <Check size={17} />
     {:else if feedback}
