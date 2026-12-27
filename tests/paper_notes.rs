@@ -271,6 +271,7 @@ fn project_notebooks_share_one_paper_note_without_sharing_synthesis() {
     press(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "x  Remove");
     press(&mut workspace, KeyCode::Char('x'));
+    assert!(screen(&workspace).contains("Remove from project?"));
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Enter);
     wait_for_text(&mut workspace, "No papers in this project");
@@ -851,7 +852,9 @@ fn notebook_opens_the_exact_edition_from_a_bracketed_citation() {
     press(&mut export, KeyCode::Char('g'));
     assert!(screen(&export).contains("Atlas [x]"));
     press(&mut export, KeyCode::Char('e'));
+    assert!(screen(&export).contains("Bibliography format"));
     press(&mut export, KeyCode::Enter);
+    assert!(screen(&export).contains("Save bibliography as"));
 
     let file = profile.0.path().join("atlas.bib");
     assert!(export.handle_paste(file.display().to_string()));
@@ -1100,8 +1103,10 @@ fn keyboard_citation_can_be_followed_from_the_active_line_and_undone() {
     change_notes_mode(&mut workspace, KeyCode::Right);
     type_text(&mut workspace, "i");
     prefix(&mut workspace, 'i');
+    assert!(screen(&workspace).contains("Insert source"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("Whole paper"));
     press(&mut workspace, KeyCode::Enter);
     click_label(&mut workspace, "Chen & Rao");
     wait_for_document(&mut workspace, &other.id);

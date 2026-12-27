@@ -916,13 +916,16 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
 }
 
 #[test]
-fn general_shortcuts_reveal_the_staged_mode_after_scrolling() {
+fn general_shortcuts_change_only_the_visible_row_after_scrolling() {
     let mut workspace = Workspace::default();
     let screen = Rect::new(0, 0, 28, 6);
     prefix(&mut workspace, 's');
 
     press(&mut workspace, KeyCode::Enter);
-    for (key, value) in [(KeyCode::Right, "‹ Vim ›"), (KeyCode::Left, "‹ Standard ›")] {
+    for (key, auto_copy, previous, value) in [
+        (KeyCode::Right, "‹ Off ›", "‹ Standard ›", "‹ Vim ›"),
+        (KeyCode::Left, "‹ On ›", "‹ Vim ›", "‹ Standard ›"),
+    ] {
         let settings = draw(&workspace, screen.width, screen.height);
         let (column, row) = label_location(&settings, "Mode");
         let wheel = MouseEvent {
@@ -934,6 +937,17 @@ fn general_shortcuts_reveal_the_staged_mode_after_scrolling() {
 
         assert!(workspace.handle_mouse(wheel, screen));
         assert!(!text(&draw(&workspace, screen.width, screen.height)).contains("Mode"));
+
+        press(&mut workspace, key);
+        let visible = text(&draw(&workspace, screen.width, screen.height));
+        assert!(
+            visible.contains("Auto-copy") && visible.contains(auto_copy),
+            "{visible}"
+        );
+
+        press(&mut workspace, KeyCode::Up);
+        let mode = text(&draw(&workspace, screen.width, screen.height));
+        assert!(mode.contains(previous), "{mode}");
 
         press(&mut workspace, key);
         let staged = text(&draw(&workspace, screen.width, screen.height));
