@@ -538,6 +538,12 @@ impl Workspace {
 
     pub(super) fn follow_note_link(&mut self, link: SourceLink) {
         let notes = &self.all_notes;
+        // Keep the in-place editor open on return, just as the Sources picker does.
+        if notes.mode.editing_from_list() {
+            self.visit_note_source(link);
+            return;
+        }
+
         let editing = notes.editing();
         let paper = if editing {
             notes.editor.link_paper().cloned()

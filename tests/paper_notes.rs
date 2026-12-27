@@ -4479,6 +4479,39 @@ fn all_notes_renders_short_page_links_and_opens_the_clicked_page() {
 }
 
 #[test]
+fn clicking_a_page_from_all_notes_returns_to_the_editor_at_the_same_caret() {
+    let profile = Profile::new();
+    let paper = save_citation_paper(&profile, 1);
+    let path = profile.notes_path(1);
+    let original = "Cloud cover\n[Chart](didakt://arxiv/astro-ph%2F0601001/v1?p=2)";
+    fs::write(&path, original).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "Cloud cover");
+    press(&mut workspace, KeyCode::Char('e'));
+    type_text(&mut workspace, "Compare ");
+
+    click_label(&mut workspace, "p. 2");
+    wait_for_document(&mut workspace, &paper.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Compare Cloud cover");
+
+    assert!(workspace.handle_paste("tonight. ".into()));
+    assert!(screen(&workspace).contains("Compare tonight. Cloud cover"));
+
+    press_control(&mut workspace, 'u');
+    assert!(screen(&workspace).contains("Compare Cloud cover"));
+    press_control(&mut workspace, 'u');
+    assert!(workspace.flush_notes_before_leaving());
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("Compare{original}")
+    );
+}
+
+#[test]
 fn detached_note_links_carry_the_caret_and_undo_history_into_the_reader() {
     let profile = Profile::new();
     let paper = profile.paper(1);
