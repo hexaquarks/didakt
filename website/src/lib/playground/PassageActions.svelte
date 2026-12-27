@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { inks, intersects, selectedPassage, type Ink, type Passage } from './highlights';
+    import { inks, intersects, samePassage, selectedPassage, type Ink, type Passage } from './highlights';
     import { useWorkspace } from './workspace.svelte';
 
     let { scroll }: { scroll?: HTMLElement } = $props();
@@ -7,10 +7,19 @@
     const palette = Object.keys(inks) as Ink[];
     let passage = $state.raw<Passage>();
     let choosing = $state(false);
-    let overlap = $derived(passage && overlappingMarks(passage));
+    let exact = $derived(passage && matchingMark(passage));
+    let removable = $derived(exact ?? (passage && lastOverlap(passage)));
 
-    function overlappingMarks(selected: Passage) {
-        return w.reading.annotations.filter((mark) => intersects(mark, selected));
+    function matchingMark(selected: Passage) {
+        return w.reading.annotations.find((mark) => samePassage(mark, selected));
+    }
+
+    function lastOverlap(selected: Passage) {
+        return w.reading.annotations.findLast((mark) => intersects(mark, selected));
+    }
+
+    export function hasSelection() {
+        return Boolean(passage);
     }
 
     function selectionChanged() {
@@ -30,7 +39,10 @@
             return;
         }
 
-        const retained = w.reading.annotations.filter((mark) => !overlap?.includes(mark));
+        // Recolor only an exact match. Removal may also target the last overlapping highlight.
+        const target = color ? exact : removable;
+        const retained = w.reading.annotations.filter((mark) => mark !== target);
+
         if (color) {
             w.ink = color;
             retained.push({ ...passage, color });
@@ -64,7 +76,7 @@
             choosing = !choosing;
         } else if (choosing && palette[Number(key) - 1]) {
             apply(palette[Number(key) - 1]);
-        } else if (key === 'u' && overlap?.length) {
+        } else if (key === 'u' && removable) {
             apply();
         } else if (key === 'Escape' && choosing) {
             choosing = false;
@@ -111,7 +123,7 @@
     >
         <kbd>c</kbd> <span class="swatch"></span>
     </button>
-    {#if overlap?.length}
+    {#if removable}
         <button onmousedown={keepSelection} class="compact" onclick={() => apply()}>
             <kbd>u</kbd> Remove
         </button>

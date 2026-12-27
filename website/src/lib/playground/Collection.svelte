@@ -526,12 +526,12 @@
                 </div>
                 <div class="paper-list" bind:this={list}>
                     {#each results as paper (paper.id)}
-                        <div class="result" aria-current={paper === current ? 'true' : undefined}>
-                            <button
-                                class="open-paper"
-                                onfocus={() => (w.selectedId = paper.id)}
-                                onclick={() => open(paper.id)}
-                            >
+                        <div
+                            class="result"
+                            aria-current={paper === current ? 'true' : undefined}
+                            onfocusin={() => (w.selectedId = paper.id)}
+                        >
+                            <button class="open-paper" onclick={() => open(paper.id)}>
                                 <span class="sr-only">Open </span>
                                 <img
                                     src={'/papers/covers/' + paper.id + '.webp'}

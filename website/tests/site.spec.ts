@@ -183,3 +183,36 @@ test('the compact menu supports keyboard navigation, dismissal and same-site lin
     await expect(page).toHaveURL(/\/docs\/$/);
     await expect(navigation).toBeHidden();
 });
+
+test('toolbar focus returns after cancelling reset or paper details', async ({ page }) => {
+    await start(page);
+    const reset = button(page, 'Reset playground');
+    await reset.press('Enter');
+    await button(page.getByRole('dialog'), 'Cancel').press('Enter');
+    await expect(reset).toBeFocused();
+
+    await page.setViewportSize({ width: 320, height: 568 });
+    const title = page.locator('.paper-title button').first();
+    await title.press('Enter');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveJSProperty('scrollTop', 0);
+    await expect(button(dialog, 'Close dialog')).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(title).toBeFocused();
+});
+
+test('keyboard focus remains visible on selected paper and compact pane controls', async ({ page }) => {
+    await start(page);
+    const active = page.locator('.paper-tab:has([aria-pressed="true"])');
+    const controls = [active.locator('.select-tab'), active.locator('.close-tab')];
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    controls.push(page.locator('.mobile-nav [aria-pressed="true"]'));
+    for (const control of controls) {
+        // WebKit treats programmatic focus as a pointer interaction until a non-modifier key.
+        await control.press('F2');
+        await expect(control).toHaveCSS('outline-style', 'solid');
+        await expect(control).toHaveCSS('outline-color', 'rgb(0, 0, 0)');
+    }
+});

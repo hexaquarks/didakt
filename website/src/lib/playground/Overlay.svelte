@@ -67,8 +67,12 @@
 
     onMount(() => {
         dialog.showModal();
-        const first = dialog.querySelector<HTMLElement>('input, .choices button, .options button');
-        first?.focus();
+
+        // Paper details can be taller than the screen. Leave focus on Close at the top.
+        if (kind !== 'paper') {
+            const first = dialog.querySelector<HTMLElement>('input, .choices button, .options button');
+            first?.focus();
+        }
 
         return () => dialog.close();
     });

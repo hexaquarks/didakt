@@ -45,25 +45,32 @@
     }
 
     let handledFocus = untrack(() => w.focusChange);
-    let dialogOpen = false;
+    let dialogOrigin: HTMLElement | undefined;
 
-    $effect(() => {
+    $effect.pre(() => {
         if (w.dialog) {
-            dialogOpen = true;
+            // Keep the original control while a menu opens a second dialog.
+            if (!dialogOrigin && document.activeElement instanceof HTMLElement) {
+                dialogOrigin = document.activeElement;
+            }
             return;
         }
 
         const requested = w.focusChange !== handledFocus;
-        const closing = dialogOpen;
+        const origin = dialogOrigin;
         handledFocus = w.focusChange;
-        dialogOpen = false;
+        dialogOrigin = undefined;
 
-        tick().then(() => {
-            // Closing a dialog can remove its trigger, for example after deleting a row.
-            if (requested || (closing && document.activeElement === document.body)) {
-                focusPane();
-            }
-        });
+        if (requested || origin) {
+            tick().then(() => {
+                if (!requested && origin?.isConnected && origin !== document.body) {
+                    origin.focus({ preventScroll: true });
+                } else {
+                    // A command may have changed panes or removed the originating row.
+                    focusPane();
+                }
+            });
+        }
     });
 
     function measureTabEdges() {
@@ -214,7 +221,9 @@
 
     function paneKey(event: KeyboardEvent) {
         const key = event.key;
-        if (event.target instanceof HTMLButtonElement && (key === 'Enter' || key === ' ')) {
+        const control =
+            event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement;
+        if (control && (key === 'Enter' || key === ' ')) {
             return false;
         }
 
@@ -257,7 +266,7 @@
             event.key === 'Escape' &&
             w.expanded &&
             !w.prefix &&
-            !reader?.searchOpen() &&
+            !reader?.hasActiveTool() &&
             !collection?.subjectsOpen()
         ) {
             w.expanded = false;

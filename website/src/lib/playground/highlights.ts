@@ -16,6 +16,8 @@ interface Region {
 
 interface Fragment {
     page: number;
+    start: number;
+    end: number;
     regions: Region[];
 }
 
@@ -29,14 +31,23 @@ export interface Annotation extends Passage {
 }
 
 // Like Didakt's PDF annotations, each box is a fraction of a page at any zoom.
-function selectedRegions(layer: HTMLElement, selection: Range) {
+function selectedFragment(layer: HTMLElement, selection: Range): Fragment | undefined {
     const bounds = layer.getBoundingClientRect();
     const nodes = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
     const regions: Region[] = [];
     const range = document.createRange();
 
+    // Offsets identify a passage even if the page is resized or search splits a text node.
+    let position = 0;
+    let start: number | undefined;
+    let end = 0;
+
     for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-        if (!selection.intersectsNode(node) || !node.textContent?.trim()) {
+        const text = node.textContent ?? '';
+        const nodeStart = position;
+        position += text.length;
+
+        if (!selection.intersectsNode(node) || !text.trim()) {
             continue;
         }
 
@@ -47,6 +58,13 @@ function selectedRegions(layer: HTMLElement, selection: Range) {
         if (node === selection.endContainer) {
             range.setEnd(node, selection.endOffset);
         }
+
+        if (range.collapsed) {
+            continue;
+        }
+
+        start ??= nodeStart + range.startOffset;
+        end = nodeStart + range.endOffset;
 
         for (const rect of range.getClientRects()) {
             if (rect.width && rect.height) {
@@ -60,7 +78,10 @@ function selectedRegions(layer: HTMLElement, selection: Range) {
         }
     }
 
-    return regions;
+    if (regions.length && start !== undefined) {
+        const page = Number(layer.closest<HTMLElement>('[data-page]')?.dataset.page);
+        return { page, start, end, regions };
+    }
 }
 
 export function selectedPassage(reader: HTMLElement): Passage | undefined {
@@ -86,10 +107,9 @@ export function selectedPassage(reader: HTMLElement): Passage | undefined {
             continue;
         }
 
-        const regions = selectedRegions(layer, range);
-        if (regions.length) {
-            const page = Number(layer.closest<HTMLElement>('[data-page]')?.dataset.page);
-            fragments.push({ page, regions });
+        const fragment = selectedFragment(layer, range);
+        if (fragment) {
+            fragments.push(fragment);
         }
     }
 
@@ -98,14 +118,20 @@ export function selectedPassage(reader: HTMLElement): Passage | undefined {
     }
 }
 
-function overlaps(a: Region, b: Region) {
-    const onSameLine = Math.abs(a.top - b.top) < Math.max(a.height, b.height) / 2;
-    return onSameLine && a.left < b.left + b.width && b.left < a.left + a.width;
+export function samePassage(mark: Annotation, passage: Passage) {
+    if (mark.fragments.length !== passage.fragments.length) {
+        return false;
+    }
+
+    return mark.fragments.every(({ page, start, end }, index) => {
+        const selected = passage.fragments[index];
+        return selected.page === page && selected.start === start && selected.end === end;
+    });
 }
 
 export function intersects(mark: Annotation, passage: Passage) {
-    return mark.fragments.some((fragment) => {
-        const selected = passage.fragments.find((other) => other.page === fragment.page);
-        return selected && fragment.regions.some((a) => selected.regions.some((b) => overlaps(a, b)));
+    return mark.fragments.some(({ page, start, end }) => {
+        const selected = passage.fragments.find((other) => other.page === page);
+        return selected && start < selected.end && selected.start < end;
     });
 }

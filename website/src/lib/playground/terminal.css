@@ -45,6 +45,13 @@
     border-radius: 0;
 }
 
+.terminal .paper-tab:has([aria-pressed='true']) button:focus-visible,
+.terminal .mobile-nav [aria-pressed='true']:focus-visible {
+    background: var(--cyan);
+    color: black;
+    outline-color: black;
+}
+
 .terminal input::placeholder,
 .terminal textarea::placeholder,
 .terminal .muted {

@@ -200,8 +200,8 @@
         reading.zoom = Math.min(maxZoom, Math.max(minZoom, percentage / 100));
     }
 
-    export function searchOpen() {
-        return find;
+    export function hasActiveTool() {
+        return find || actions.hasSelection();
     }
 
     async function toggleSearch() {

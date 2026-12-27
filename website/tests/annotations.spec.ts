@@ -79,3 +79,83 @@ test('adding a passage saves a note with the original page number', async ({ pag
     await page.keyboard.press('h');
     await expect(page.locator('.count')).toHaveText('3/9');
 });
+
+async function enlargePage(page: Page, control: string) {
+    const original = (await caption(page).boundingBox())!;
+    await button(page, control).click();
+    // PDF.js swaps in a new text layer after repainting the resized page.
+    await expect.poll(async () => (await caption(page).boundingBox())?.width).toBeGreaterThan(original.width);
+}
+
+async function selectWords(page: Page, from: number, to: number) {
+    await caption(page).scrollIntoViewIfNeeded();
+    await page.locator('.pdf-scroll').focus();
+    await caption(page).evaluate(
+        (span, [start, end]) => {
+            const range = document.createRange();
+            range.setStart(span.firstChild!, start);
+            range.setEnd(span.firstChild!, end);
+
+            const selection = document.getSelection()!;
+            selection.removeAllRanges();
+            selection.addRange(range);
+        },
+        [from, to]
+    );
+    await expect(button(page, 'Add to notes')).toBeVisible();
+}
+
+test('overlapping highlights can be recolored or removed one at a time', async ({ page }) => {
+    await start(page);
+    const marks = rendered(page, 4).locator('.highlight');
+    await selectWords(page, 0, 18);
+    await page.keyboard.press('h');
+    await expect(marks).toHaveCount(1);
+
+    await selectWords(page, 10, 18);
+    await page.keyboard.press('h');
+    await expect(marks).toHaveCount(2);
+
+    await enlargePage(page, 'Zoom in');
+    await selectWords(page, 0, 18);
+    await page.keyboard.press('c');
+    await page.keyboard.press('2');
+    await expect(marks).toHaveCount(2);
+    await expect(marks.last()).toHaveCSS('background-color', 'rgb(119, 232, 146)');
+
+    // An exact match wins over a newer, overlapping mark.
+    await selectWords(page, 10, 18);
+    await page.keyboard.press('u');
+    await expect(marks).toHaveCount(1);
+    await expect(marks).toHaveCSS('background-color', 'rgb(119, 232, 146)');
+
+    await selectWords(page, 10, 18);
+    await page.keyboard.press('c');
+    await page.keyboard.press('4');
+    await expect(marks).toHaveCount(2);
+    await selectWords(page, 0, 20);
+    await page.keyboard.press('u');
+    await expect(marks).toHaveCount(1);
+    await expect(marks).toHaveCSS('background-color', 'rgb(119, 232, 146)');
+});
+
+test('Escape dismisses the palette and selection before leaving expanded view', async ({ page }) => {
+    await start(page);
+    await enlargePage(page, 'Expand playground');
+    await selectWords(page, 0, 18);
+    await page.keyboard.press('c');
+    const purple = button(page, 'Highlight in Purple');
+    const expanded = button(page, 'Exit expanded view');
+    await expect(purple).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(purple).toBeHidden();
+    await expect(button(page, 'Add to notes')).toBeVisible();
+    await expect(expanded).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(button(page, 'Add to notes')).toBeHidden();
+    await expect(expanded).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(expanded).toBeHidden();
+});

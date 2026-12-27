@@ -164,3 +164,58 @@ test('closing the last reader tab and reopening notes keeps one valid active pap
     await expect(page.locator('.select-tab')).toHaveCount(1);
     await expect(rendered(page, 1)).toContainText('Wimpenny');
 });
+
+test('row shortcuts act on the paper whose tools have focus', async ({ page, browserName }) => {
+    await start(page);
+    await button(await openTree(page), /Corvid cognition/).click();
+    const papers = page.locator('.open-paper');
+    await papers.nth(1).focus();
+    const actions = button(page, 'Actions for Water displacement');
+
+    if (browserName === 'chromium') {
+        await page.keyboard.press('Shift+Tab');
+    } else {
+        // WebKit's default Tab order skips buttons.
+        await actions.focus();
+    }
+
+    await expect(actions).toBeFocused();
+    await page.keyboard.press('x');
+    await expect(papers).toHaveCount(1);
+    await expect(papers).toContainText('What You See Is What You Get', { ignoreCase: true });
+});
+
+test('Enter exports a project bibliography without opening a paper', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /Corvid cognition/).click();
+    const link = page.getByRole('link', { name: 'Export bibliography as BibTeX' });
+    const download = page.waitForEvent('download', { timeout: 4000 });
+    await link.press('Enter');
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('Corvid cognition.bib');
+    const bibtex = await readFile(await file.path(), 'utf8');
+    expect(bibtex.match(/@article/g)).toHaveLength(2);
+    await expect(page.locator('.open-paper')).toHaveCount(2);
+});
+
+test('closing actions or a nested dialog restores keyboard focus to its opener', async ({ page }) => {
+    await browse(page);
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await search.fill('Logan');
+    await search.press('ArrowDown');
+    const row = page.locator('.open-paper');
+    await expect(row).toBeFocused();
+    await row.press('a');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(row).toBeFocused();
+
+    const actions = button(page, 'Actions for The U-tube test');
+    await actions.press('Enter');
+    await button(dialog, 'Add to project').click();
+    await button(dialog, 'New project').click();
+    await expect(dialog.getByRole('textbox')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(actions).toBeFocused();
+});
