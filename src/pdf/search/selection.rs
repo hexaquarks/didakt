@@ -75,12 +75,37 @@ fn line_region(line: &[Glyph]) -> Region {
 }
 
 // A heading can share a text block with the first few lines of body text.
-fn similar_font_size(previous: Option<f32>, next: Option<f32>) -> bool {
-    const MAX_SIZE_RATIO: f32 = 1.15;
+struct LineStyle {
+    font_size: Option<f32>,
+    uppercase_title: bool,
+}
 
-    match (previous, next) {
-        (Some(a), Some(b)) => a.max(b) <= a.min(b) * MAX_SIZE_RATIO,
-        _ => true,
+impl LineStyle {
+    fn from_line(line: &Line) -> Self {
+        // A lone acronym or number can be part of a wrapped sentence.
+        let mut words = line
+            .value
+            .split_whitespace()
+            .filter(|word| word.chars().any(char::is_uppercase));
+        let uppercase_title = !line.value.chars().any(char::is_lowercase) && words.nth(1).is_some();
+
+        Self {
+            font_size: line.font_size,
+            uppercase_title,
+        }
+    }
+
+    fn similar_to(&self, other: &Self) -> bool {
+        const MAX_SIZE_RATIO: f32 = 1.15;
+
+        if self.uppercase_title != other.uppercase_title {
+            return false;
+        }
+
+        match (self.font_size, other.font_size) {
+            (Some(a), Some(b)) => a.max(b) <= a.min(b) * MAX_SIZE_RATIO,
+            _ => true,
+        }
     }
 }
 
@@ -106,8 +131,9 @@ impl Page {
     pub(crate) fn parse(xml: &str) -> io::Result<Self> {
         let mut page = Self::default();
         text::visit_blocks(xml, |block: Block| {
-            let mut previous: Option<(Region, Option<f32>)> = None;
+            let mut previous: Option<(Region, LineStyle)> = None;
             for line in block.lines {
+                let style = LineStyle::from_line(&line);
                 let start = page.len();
                 page.append_line(&line.value, line.bounds);
                 if page.len() == start {
@@ -119,8 +145,8 @@ impl Page {
                 let glyphs = &page.glyphs[span.first..=span.last];
                 let region = line_region(glyphs);
 
-                let continues = previous.is_some_and(|(prior, size)| {
-                    similar_font_size(size, line.font_size)
+                let continues = previous.is_some_and(|(prior, prior_style)| {
+                    style.similar_to(&prior_style)
                         && continues_paragraph(prior, region, glyphs.len())
                 });
 
@@ -129,7 +155,7 @@ impl Page {
                 } else {
                     page.paragraphs.push(span);
                 }
-                previous = Some((region, line.font_size));
+                previous = Some((region, style));
             }
         })?;
 
@@ -322,6 +348,29 @@ mod tests {
         assert_eq!(
             page.text(page.paragraph(8).unwrap()),
             "First line\nNext line"
+        );
+    }
+
+    #[test]
+    fn paragraph_separates_all_caps_headings_from_same_size_prose() {
+        let page = Page::parse(
+            r#"<page width="240" height="120">
+                <block>
+                    <line><char quad="30 0 215 0 30 10 215 10" c="Previous text."/></line>
+                    <line><char quad="40 14 223 14 40 24 223 24" c="MOUNTAINS AND WATERWAYS"/></line>
+                    <line><char quad="30 28 223 28 30 38 223 38" c="The sample was obtained last week."/></line>
+                    <line><char quad="30 42 165 42 30 52 165 52" c="The counter briefly failed."/></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+
+        let selected = |index| page.text(page.paragraph(index).unwrap());
+        assert_eq!(selected(0), "Previous text.");
+        assert_eq!(selected(14), "MOUNTAINS AND WATERWAYS");
+        assert_eq!(
+            selected(37),
+            "The sample was obtained last week.\nThe counter briefly failed."
         );
     }
 
