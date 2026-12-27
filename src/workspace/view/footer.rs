@@ -659,7 +659,11 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
 
     let available = usize::from(content.height - min_body_rows);
     let content = footer_content(content);
-    let max_rows = if paper_list {
+    let queued_project = project_papers && workspace.queue_shortcut_target().is_some();
+    let max_rows = if queued_project {
+        // Wrapped project actions can use both rows before a warning or Notes and Cite.
+        available.min(PAPER_LIST_FOOTER_ROWS + 1)
+    } else if paper_list {
         available.min(PAPER_LIST_FOOTER_ROWS)
     } else {
         available.min(1)

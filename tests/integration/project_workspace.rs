@@ -369,8 +369,7 @@ fn project_papers_show_reading_status_and_resume_from_the_card_list() {
     app.press(KeyCode::Esc);
 }
 
-#[test]
-fn queued_project_papers_keep_their_shortcuts_paired_with_the_right_actions() {
+fn open_queued_project() -> Fixture {
     let mut app = Fixture::with_projects(|store, paper| {
         store
             .apply_project(ProjectCommand::Create {
@@ -390,6 +389,14 @@ fn queued_project_papers_keep_their_shortcuts_paired_with_the_right_actions() {
     app.click("Field notes", 0);
     app.wait("Open queue");
 
+    app
+}
+
+#[test]
+fn queued_project_papers_keep_their_shortcuts_paired_with_the_right_actions() {
+    let mut app = open_queued_project();
+    app.wait("n  Notes");
+
     for (width, height) in [(144, 43), (100, 24), (80, 24), (64, 19), (38, 16), (47, 16)] {
         app.terminal.backend_mut().resize(width, height);
         let screen = app.screen();
@@ -407,6 +414,13 @@ fn queued_project_papers_keep_their_shortcuts_paired_with_the_right_actions() {
             );
         }
     }
+
+    app.click("n  Notes", 0);
+    app.wait("Project paper notes");
+    app.press(KeyCode::Esc);
+    app.click("y  Cite", 0);
+    app.wait("Cite paper");
+    app.press(KeyCode::Esc);
 
     app.click("Actions", 0);
     app.wait("Add to project");
@@ -429,6 +443,32 @@ fn queued_project_papers_keep_their_shortcuts_paired_with_the_right_actions() {
     app.press(KeyCode::Esc);
     app.click("Open queue", 0);
     app.wait("Up next");
+}
+
+#[test]
+fn queued_project_restores_the_failed_open_notice_and_retry() {
+    let mut app = open_queued_project();
+    app.terminal.backend_mut().resize(53, 18);
+    app.wait("Open queue");
+
+    let path = app._profile.path().join("library/workspace/research.json");
+    let original = fs::read(&path).unwrap();
+    fs::write(&path, b"{broken").unwrap();
+    app.press(KeyCode::Enter);
+    app.wait("Could not record successful open");
+
+    fs::write(&path, original).unwrap();
+    app.press(KeyCode::Esc);
+    app.wait("Field notes / Papers");
+    app.wait("Could not record successful open");
+
+    app.click("Actions", 0);
+    app.wait("Retry recording open");
+    app.click("Retry recording open", 0);
+    app.wait_until("recorded open", |screen| {
+        screen.contains("Open queue") && !screen.contains("Could not record successful open")
+    });
+    assert_eq!(app.store.load_queue().unwrap().reading()[0].id, app.paper);
 }
 
 #[test]
