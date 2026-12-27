@@ -1,3 +1,5 @@
+import { initialHistory, activityEntry, seededNotes, cognition, memory, methods, savedIds } from './library';
+import { dateAgo } from './samples';
 import { createContext } from 'svelte';
 import { includesSubject, type Provider } from './catalog';
 import type { Annotation, Ink } from './highlights';
@@ -67,6 +69,7 @@ interface Project {
 
 function firstRead(paper: Paper): Reading {
     const opening = paper.id === openingPaper.id;
+    const resumed = Boolean(seededNotes[paper.id] && paper.id !== '0009345');
     const chat = opening
         ? questions(paper)
               .slice(0, 2)
@@ -77,8 +80,8 @@ function firstRead(paper: Paper): Reading {
         : [];
 
     return {
-        page: opening ? 4 : 1,
-        viewed: opening ? [1, 2, 3, 4] : [],
+        page: opening ? 4 : resumed ? 2 : 1,
+        viewed: opening ? [1, 2, 3, 4] : resumed ? [1, 2] : [],
         zoom: 1,
         offset: 0,
         left: 0,
@@ -89,7 +92,7 @@ function firstRead(paper: Paper): Reading {
         annotations: [],
         note: opening
             ? 'Figure 1 (p. 4) — Compare the visible water level with the hidden connection in the U-tube.'
-            : '',
+            : (seededNotes[paper.id] ?? ''),
         draft: '',
         chat
     };
@@ -106,7 +109,9 @@ export class Workspace {
     ink = $state<Ink>('Yellow');
     expanded = $state(false);
     prefix = $state(false);
-    history = $state<string[]>([]);
+    history = $state(initialHistory());
+    noteEdited = $state<Record<string, number>>({});
+    activityCursor = $state(0);
     dialog = $state<Dialog>();
     status = $state('');
     subject = $state<Subject>();
@@ -125,21 +130,40 @@ export class Workspace {
     activeId = $state(openingPaper.id);
     tabIds = $state(['0009345', '0006368', openingPaper.id]);
     selectedId = $state(openingPaper.id);
-    saved = $state([openingPaper.id, '0009345', '0006368']);
+    saved = $state([...savedIds]);
     queue = $state(['0006368', '0009345']);
     lastOpened = $state([openingPaper.id]);
-    finished = $state<string[]>([]);
+    finished = $state<string[]>([methods[0], methods[2]]);
     continuing = $derived(this.lastOpened.filter((id) => this.queue.includes(id)));
     upNext = $derived(this.queue.filter((id) => !this.lastOpened.includes(id)));
     undoQueue = $state<{ id: string; index: number }>();
     following = $state<Subject[]>(['bio.ASZ', 'psy.ECP']);
-    projects = $state<Project[]>([{ name: 'Corvid cognition', ids: [openingPaper.id, '0006368'] }]);
+    projects = $state<Project[]>([
+        {
+            name: 'Corvid cognition',
+            ids: [...cognition],
+            notebook:
+                '# Visible feedback\n\nCompare the water level in the clear tube with the hidden connection. Which changes can the bird see before its next choice?\n\n- Check the U-tube results on p. 5.\n- Compare the string-pulling task.'
+        },
+        {
+            name: 'Memory & caching',
+            ids: [...memory],
+            notebook:
+                '# Reading group\n\nWhat changes when another bird watches? Separate the role of memory from the cost of moving food.'
+        },
+        {
+            name: 'Replication methods',
+            ids: [...methods],
+            notebook:
+                '# Review protocol\n\nTwo readers code every paper independently. Keep a separate column for unresolved disagreements.'
+        }
+    ]);
     projectIndex = $state(0);
     showArchived = $state(false);
     activeProjects = $derived(this.projects.filter((entry) => !entry.archived));
     managerProjects = $derived(this.projects.filter((entry) => !!entry.archived === this.showArchived));
     readings = $state<Record<string, Reading>>(
-        Object.fromEntries(papers.map((paper) => [paper.id, firstRead(paper)]))
+        Object.fromEntries(savedIds.map((id) => [id, firstRead(paperById(id))]))
     );
 
     paper = $derived(paperById(this.activeId));
@@ -147,11 +171,18 @@ export class Workspace {
     drawerOpen = $derived(this.screen === 'reader' && this.pane !== 'tree' && !!this.reading.drawer);
     selected = $derived(paperById(this.selectedId));
     project = $derived(this.projects[this.projectIndex]);
-    noted = $derived(papers.filter((paper) => this.readings[paper.id].note.trim()));
+    noted = $derived(
+        Object.keys(this.readings)
+            .filter((id) => this.readings[id].note.trim())
+            .map(paperById)
+    );
     feed = $derived(
         papers.filter((paper) => this.following.some((code) => includesSubject(code, paper.subjects)))
     );
 
+    newCount = $derived(
+        this.feed.filter((paper) => paper.published === dateAgo(0) && !this.readIds.includes(paper.id)).length
+    );
     unread = $derived(this.feed.filter((paper) => !this.readIds.includes(paper.id)));
 
     // A jump to the current page must also return the reader to the top of that page.
@@ -172,9 +203,10 @@ export class Workspace {
         this.dialog = dialog;
     }
 
-    record(message: string) {
+    record(message: string, id?: string, subject?: string) {
         this.status = message;
-        this.history.unshift(message);
+        const action = id ? message.split(' — ')[0] : message;
+        this.history.unshift(activityEntry(action, id, 0, subject));
     }
 
     toggleTree() {
@@ -189,6 +221,8 @@ export class Workspace {
         this.undoQueue = undefined;
         this.collectionVisit += 1;
         this.collection = collection;
+        if (collection === 'Activity') this.activityCursor = 0;
+        if (collection === 'What’s new') this.selectedId = this.feed[0]?.id ?? this.activeId;
         if (collection === 'Manage projects') {
             this.showArchived = false;
             this.selectVisibleProject();
@@ -221,6 +255,8 @@ export class Workspace {
     }
 
     openPaper(id: string) {
+        this.readings[id] ??= firstRead(paperById(id));
+        this.history.unshift(activityEntry('Opened', id));
         this.lastOpened = [id, ...this.lastOpened.filter((paper) => paper !== id)];
         this.undoQueue = undefined;
         if (!this.tabIds.includes(id)) {
@@ -311,6 +347,7 @@ export class Workspace {
     }
 
     save(id: string) {
+        this.readings[id] ??= firstRead(paperById(id));
         if (!this.saved.includes(id)) {
             this.saved.unshift(id);
         }
@@ -324,7 +361,7 @@ export class Workspace {
         }
 
         this.save(id);
-        this.record('Saved to library — ' + paperById(id).shortTitle);
+        this.record('Saved to library — ' + paperById(id).shortTitle, id);
     }
 
     removeSaved() {
@@ -338,7 +375,7 @@ export class Workspace {
         }
 
         this.undoQueue = undefined;
-        this.record('Removed from saved papers — ' + this.selected.shortTitle);
+        this.record('Removed from saved papers — ' + this.selected.shortTitle, this.selectedId);
         this.dialog = undefined;
     }
 
@@ -349,7 +386,10 @@ export class Workspace {
             this.queue.splice(index, 1);
             if (finished) this.finished.push(id);
             this.undoQueue = { id, index };
-            this.record((finished ? 'Finished' : 'Removed from queue') + ' — ' + paperById(id).shortTitle);
+            this.record(
+                (finished ? 'Finished' : 'Removed from queue') + ' — ' + paperById(id).shortTitle,
+                id
+            );
             return;
         }
 
@@ -357,7 +397,7 @@ export class Workspace {
         this.finished = this.finished.filter((entry) => entry !== id);
         this.queue.push(id);
         this.undoQueue = undefined;
-        this.record('Added to reading queue — ' + paperById(id).shortTitle);
+        this.record('Added to reading queue — ' + paperById(id).shortTitle, id);
     }
 
     moveInQueue(id: string, step: number) {
@@ -383,7 +423,7 @@ export class Workspace {
         this.queue.splice(index, 0, id);
         this.selectedId = id;
         this.undoQueue = undefined;
-        this.record('Restored to queue — ' + paperById(id).shortTitle);
+        this.record('Restored to queue — ' + paperById(id).shortTitle, id);
     }
 
     selectVisibleProject() {
@@ -404,7 +444,7 @@ export class Workspace {
 
     removeMember() {
         this.project.ids = this.project.ids.filter((id) => id !== this.selectedId);
-        this.record('Removed from ' + this.project.name + ' — ' + this.selected.shortTitle);
+        this.record('Removed from ' + this.project.name + ' — ' + this.selected.shortTitle, this.selectedId);
         this.dialog = undefined;
         this.focus('main');
     }
@@ -415,31 +455,32 @@ export class Workspace {
 
         this.save(id);
         project.ids.push(id);
-        this.record('Added to ' + project.name + ' — ' + paperById(id).shortTitle);
+        this.record('Added to ' + project.name + ' — ' + paperById(id).shortTitle, id);
     }
 
     toggleRead(id: string) {
         if (this.readIds.includes(id)) {
             this.readIds = this.readIds.filter((entry) => entry !== id);
-            this.record('Marked unread — ' + paperById(id).shortTitle);
+            this.record('Marked unread — ' + paperById(id).shortTitle, id);
         } else {
             this.readIds.push(id);
-            this.record('Marked read — ' + paperById(id).shortTitle);
+            this.record('Marked read — ' + paperById(id).shortTitle, id);
         }
     }
 
     toggleSubject(subject: Subject) {
         if (this.following.includes(subject)) {
             this.following = this.following.filter((entry) => entry !== subject);
-            this.record('Unfollowed ' + subject);
+            this.record('Unfollowed', undefined, subject);
         } else {
             this.following.push(subject);
-            this.record('Following ' + subject);
+            this.record('Following', undefined, subject);
         }
     }
 
     appendNote(page: number, text = '') {
         const separator = this.reading.note && !this.reading.note.endsWith('\n') ? '\n' : '';
+        this.noteEdited[this.activeId] = Date.now();
         this.reading.note += separator + 'p. ' + page + ' — ' + text;
         this.save(this.activeId);
         this.showSide('Notes');

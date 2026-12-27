@@ -107,6 +107,7 @@
 
     function writeNote() {
         w.save(w.activeId);
+        w.noteEdited[w.activeId] = Date.now();
         w.status = '';
     }
 

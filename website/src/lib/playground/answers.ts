@@ -131,7 +131,24 @@ const studies: Record<string, Answer[]> = {
 
 export function questions(paper: Paper): Answer[] {
     return [
-        ...studies[paper.id],
+        ...(paper.sample
+            ? [
+                  {
+                      question: 'What did the reviewers check?',
+                      lead: 'In this fictional study',
+                      detail: 'Two readers checked whether the authors ' + paper.sample.criterion + '.',
+                      page: 1,
+                      keywords: 'methods reviewers check'
+                  },
+                  {
+                      question: 'What limits the result?',
+                      lead: 'One limitation',
+                      detail: paper.sample.limitation,
+                      page: 2,
+                      keywords: 'limits limitations weakness'
+                  }
+              ]
+            : studies[paper.id]),
         {
             question: 'Summarize this paper.',
             lead: 'In brief',
@@ -153,6 +170,22 @@ export function answerFor(paper: Paper, question: string, currentPage: number): 
             return;
         }
 
+        if (paper.sample) {
+            return {
+                lead: 'Fictional sample',
+                detail:
+                    page === 1
+                        ? paper.summary
+                        : paper.sample.found +
+                          ' of ' +
+                          paper.sample.count +
+                          ' reports met the criterion. ' +
+                          paper.sample.limitation,
+                page,
+                question,
+                keywords: ''
+            };
+        }
         return { ...explainPage(paper.id, page), question, keywords: '' };
     }
 

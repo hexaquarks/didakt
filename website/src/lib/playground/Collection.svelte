@@ -1,10 +1,20 @@
 <script lang="ts">
     import { ArrowDownAZ, Bookmark, Download, Folder, Plus, Search, FileText, X } from '@lucide/svelte';
     import { onMount, tick, untrack } from 'svelte';
+    import PaperPreview from './PaperPreview.svelte';
     import SubjectTree from './SubjectTree.svelte';
     import { subjects, includesSubject } from './catalog';
-    import { citations } from './citations';
-    import { byline, matchesPaper, paperById, papers, type Paper, type Subject } from './papers';
+    import { citationFor } from './citations';
+    import {
+        citing,
+        fromProvider,
+        byline,
+        matchesPaper,
+        paperById,
+        papers,
+        type Paper,
+        type Subject
+    } from './papers';
     import { useWorkspace } from './workspace.svelte';
 
     const w = useWorkspace();
@@ -29,7 +39,7 @@
     let showNotes = $state(false);
     let manager = $state<HTMLDivElement>();
     let choosing = $derived(w.collection === 'Manage projects');
-    let activity = $derived(w.collection === 'Activity');
+    let abstract = $state(false);
     let saved = $derived(w.collection === 'Saved papers');
     let results = $derived(
         ordered(source()).filter((paper) => {
@@ -41,7 +51,7 @@
                 return false;
             }
 
-            const text = w.readings[paper.id].note.toLowerCase();
+            const text = notes ? w.readings[paper.id].note.toLowerCase() : '';
             return matchesPaper(paper, w.search) || (notes && text.includes(w.search.trim().toLowerCase()));
         })
     );
@@ -49,7 +59,7 @@
     let current = $derived(results.find((paper) => paper.id === w.selectedId) ?? results[0]);
 
     const sorts = ['Original', 'Title', 'Author', 'Newest'] as const;
-    let bibliography = $derived(w.project.ids.map((id) => citations[id].BibTeX).join('\n\n'));
+    let bibliography = $derived(w.project.ids.map((id) => citationFor(id, 'BibTeX')).join('\n\n'));
     let exportLink = $state<HTMLAnchorElement>()!;
 
     onMount(revealSelection);
@@ -90,15 +100,21 @@
     }
 
     function browseResults() {
-        if ((!w.subject && !w.search.trim()) || w.provider === 'arXiv') return [];
-        const newest = papers.toSorted((a, b) => b.published.localeCompare(a.published));
+        if (!w.subject && !w.search.trim()) return [];
+        const newest = papers
+            .filter(
+                (paper) =>
+                    fromProvider(paper, w.provider) &&
+                    (!w.subject || includesSubject(w.subject, paper.subjects))
+            )
+            .toSorted((a, b) => b.published.localeCompare(a.published));
         if (w.feedSort === 'Newest') return newest;
 
         // Rank only the bundled papers and citations. No provider runs in this demo.
         const words = w.search.toLowerCase().split(/\s+/);
         function score(paper: Paper) {
             if (w.feedSort === 'Most cited') {
-                return papers.filter((source) => source.references.includes(paper.id)).length;
+                return citing(paper.id).length;
             }
             return words.filter((term) => paper.title.toLowerCase().includes(term)).length;
         }
@@ -198,7 +214,9 @@
     export function hasActiveFilter() {
         return (
             browsing &&
-            Boolean((subjectPane && w.subjectFilter) || editingFilter || searchDraft !== undefined)
+            Boolean(
+                abstract || (subjectPane && w.subjectFilter) || editingFilter || searchDraft !== undefined
+            )
         );
     }
 
@@ -280,6 +298,13 @@
     }
 
     export function key(key: string) {
+        if (abstract) {
+            if (key === 'Escape' || key === 'b') {
+                abstract = false;
+                w.focus('main');
+            } else if (key === 'y' && current) w.actionFor(current.id, 'cite');
+            return key !== 'Tab';
+        }
         if (browsing && tree.key(key)) return true;
         if (browsing && key === 'Tab') {
             switchPane();
@@ -301,7 +326,7 @@
         }
 
         if (choosing) return manageProject(key);
-        if (activity) return false;
+
         if (notebook) {
             if (key === 'e') editor.focus();
             else if (key === 'p') showNotes = !showNotes;
@@ -422,7 +447,10 @@
                 w.actionFor(current.id);
                 break;
             case 'b':
-                w.actionFor(current.id, 'paper');
+                if (browsing) {
+                    abstract = true;
+                    w.focus('main');
+                } else w.actionFor(current.id, 'paper');
                 break;
             case 'x':
                 if (queue) {
@@ -466,7 +494,7 @@
         {#if choosing}
             <span class="muted">{w.managerProjects.length} {w.showArchived ? 'archived' : 'active'}</span>
             <button class="accent" onclick={() => manageProject('n')}><kbd>n</kbd> New project</button>
-        {:else if !activity && !notebook}
+        {:else if !notebook}
             {#if !browsing}
                 <span class="muted">{results.length} {results.length === 1 ? 'paper' : 'papers'}</span>
             {/if}
@@ -554,14 +582,6 @@
                 {/each}
             </div>
         {/if}
-    {:else if activity}
-        <div class="simple-list">
-            {#each w.history as action}
-                <p>{action}</p>
-            {:else}
-                <p class="muted">No library changes this session.</p>
-            {/each}
-        </div>
     {:else}
         <div class="results">
             {#if browsing}
@@ -597,7 +617,16 @@
                 {:else if browsing}
                     <div class="column-title"><FileText size={13} /> All subjects</div>
                 {/if}
-                <div class="filter">
+                {#if abstract && current}
+                    <div class="abstract">
+                        <p class="accent">Abstract</p>
+                        <p>{current.title}</p>
+                        <p class="muted">{current.authors.join(', ')} {current.published}</p>
+                        {#if current.sample}<p>Fictional sample</p>{/if}
+                        <p>{current.summary}</p>
+                    </div>
+                {/if}
+                <div class={['filter', { concealed: abstract }]}>
                     <Search size={15} />
                     <input
                         placeholder={notes ? 'Search notes' : 'Search'}
@@ -643,7 +672,7 @@
                         </button>
                     {/if}
                 </div>
-                <div class="paper-list" bind:this={list}>
+                <div class={['paper-list', { concealed: abstract }]} bind:this={list}>
                     {#each results as paper, position (paper.id)}
                         {const upcoming = $derived(queue && position >= startedCount)}
                         {#if queue && position === 0 && startedCount}
@@ -674,7 +703,7 @@
                             >
                                 {#if upcoming}
                                     <span class="muted">{position - startedCount + 1}.</span>
-                                {:else if !browsing && !inbox && !project}
+                                {:else if !browsing && !inbox && !project && !paper.sample}
                                     <img
                                         src={'/papers/covers/' + paper.id + '.webp'}
                                         alt=""
@@ -683,12 +712,16 @@
                                     />
                                 {/if}
                                 <span class="row-title">
-                                    {paper.title}
+                                    <span class="title-text">
+                                        {#if paper.sample}<span class="accent">
+                                                Sample
+                                            </span>{/if}{paper.title}
+                                    </span>
                                     <span class="metadata">
                                         <span class="authors" title={paper.authors.join(', ')}>
                                             {paper.authors[0]}{paper.authors.length > 1 ? ' et al.' : ''}
                                         </span>
-                                        <span class="muted">{paper.pmcid}</span>
+                                        {#if !browsing && !inbox}<span class="muted">{paper.pmcid}</span>{/if}
                                         <time class="muted" datetime={paper.published}>
                                             {paper.published}
                                         </time>
@@ -696,7 +729,9 @@
                                     {#if notes}
                                         <span class="note">{w.readings[paper.id].note}</span>
                                     {:else}
-                                        <small class="accent">{paper.subjects.join('  ')}</small>
+                                        {#if !browsing}<small class="accent">
+                                                {paper.subjects.join('  ')}
+                                            </small>{/if}
                                         {#if upcoming}
                                             <small class="muted">Page {w.readings[paper.id].page}</small>
                                         {:else if project && w.finished.includes(paper.id)}
@@ -756,6 +791,9 @@
                     {/each}
                 </div>
             </div>
+            {#if browsing && current}
+                <aside class="discovery-preview"><PaperPreview paper={current} /></aside>
+            {/if}
         </div>
     {/if}
 
@@ -784,6 +822,9 @@
         {:else if notebook}
             <button onclick={() => key('e')}><kbd>e</kbd> Edit</button>
             <button onclick={() => key('p')}><kbd>p</kbd> Paper notes</button>
+        {:else if abstract && current}
+            <button onclick={() => key('Escape')}><kbd>Esc</kbd> Papers</button>
+            <button onclick={() => key('y')}><kbd>y</kbd> Cite</button>
         {:else if browsing && editingFilter}
             <button onmousedown={(event) => event.preventDefault()} onclick={() => tree.key('Enter')}>
                 <kbd>Enter</kbd> Apply
@@ -815,7 +856,7 @@
                 <kbd>Enter</kbd> Browse saved papers
             </button>
         {:else if current}
-            {const page = $derived(w.readings[current.id].page)}
+            {const page = $derived(w.readings[current.id]?.page ?? 1)}
             <button onclick={() => open(current.id)}>
                 <kbd>Enter</kbd>
                 {(saved || queue || project) && page > 1 ? 'Resume p. ' + page : 'Open'}
@@ -840,11 +881,11 @@
             {#if !notes}
                 <button onclick={() => w.actionFor(current.id)}><kbd>a</kbd> Actions</button>
             {/if}
-            {#if saved || queue || project}
+            {#if saved || queue || project || browsing}
                 <button onclick={() => key('y')}><kbd>y</kbd> Cite</button>
             {/if}
         {/if}
-        {#if w.tabIds.length}
+        {#if w.tabIds.length && !browsing}
             <button onclick={() => key('Escape')}><kbd>Esc</kbd> Back</button>
         {/if}
     </div>
@@ -1010,6 +1051,38 @@
         gap: 1.4em;
     }
 
+    .abstract {
+        overflow: auto;
+        white-space: normal;
+    }
+    .abstract p {
+        margin-bottom: 1em;
+    }
+    .browsing .open-paper {
+        padding: 0.45em 1ch;
+        line-height: 1.3;
+    }
+    .browsing .title-text {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
+        overflow: hidden;
+    }
+    .discovery-preview {
+        width: 24%;
+        min-width: 0;
+        padding-top: 2.65em;
+        overflow: hidden;
+    }
+    @container (max-width:925px) {
+        .discovery-preview {
+            display: none;
+        }
+    }
+    .collection .concealed {
+        display: none;
+    }
     .result {
         position: relative;
         border-left: 4px solid transparent;

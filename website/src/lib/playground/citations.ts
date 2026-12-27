@@ -1,3 +1,22 @@
+import { paperById } from './papers';
+
+export function citationFor(id: string, style: Style) {
+    if (citations[id]) return citations[id][style];
+    const paper = paperById(id);
+    const [first, second] = paper.authors;
+    const label = 'Fictional sample, Didakt playground';
+    switch (style) {
+        case 'BibTeX':
+            return `@misc{${id},\n  title = {{${paper.title}}},\n  author = {${first} and ${second}},\n  year = {${paper.year}},\n  note = {${label}}\n}`;
+        case 'APA 7':
+            return `${first} & ${second} (${paper.year}). ${paper.title}. [${label}]`;
+        case 'IEEE':
+            return `[1] ${first} and ${second}, “${paper.title},” ${paper.year}. [${label}]`;
+        case 'Chicago author-date':
+            return `${first} and ${second}. ${paper.year}. “${paper.title}.” [${label}]`;
+    }
+}
+
 // Generated from the sample records with didakt::citation::format_set.
 export const styles = ['APA 7', 'BibTeX', 'IEEE', 'Chicago author-date'] as const;
 export type Style = (typeof styles)[number];

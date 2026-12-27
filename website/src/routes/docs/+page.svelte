@@ -246,8 +246,8 @@
             <kbd>Ctrl-x</kbd> <kbd>f</kbd> focuses the citations in a reply.
         </p>
         <p>
-            The <a href="/#playground">browser playground</a> uses six sample papers and scripted answers. It never
-            contacts an assistant. Reloading clears your changes.
+            The <a href="/#playground">browser playground</a> includes six published papers, fictional studies labeled
+            “Sample” and scripted answers. It never contacts an assistant. Reloading clears your changes.
         </p>
     </section>
 

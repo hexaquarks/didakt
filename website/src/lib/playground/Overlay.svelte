@@ -3,7 +3,7 @@
     import { onMount, untrack } from 'svelte';
     import CopyButton from '../components/CopyButton.svelte';
     import { providers, type Provider } from './catalog';
-    import { citations, styles, type Style } from './citations';
+    import { citationFor, styles, type Style } from './citations';
     import { doi, matchesPaper, paperById } from './papers';
     import { useWorkspace, type Dialog } from './workspace.svelte';
 
@@ -21,7 +21,7 @@
     const renaming = untrack(() => kind === 'rename-project');
     const includePaper = untrack(() => kind === 'project-name' && w.screen !== 'Manage projects');
     let projectName = $state(untrack(() => (renaming ? w.project.name : '')));
-    const exportData = $derived(w.project.ids.map((id) => citations[id].BibTeX).join('\n\n'));
+    const exportData = $derived(w.project.ids.map((id) => citationFor(id, 'BibTeX')).join('\n\n'));
     let projectError = $state('');
     let additions = $state<string[]>([]);
     let savedQuery = $state('');
@@ -29,7 +29,7 @@
     const affected = $derived(w.activeProjects.filter((project) => project.ids.includes(w.selectedId)));
     let format = $state<Style>('APA 7');
     let paper = $derived(w.selected);
-    let reference = $derived(citations[paper.id][format]);
+    let reference = $derived(citationFor(paper.id, format));
     let saved = $derived(w.saved.includes(paper.id));
     const pendingIndex = $derived(w.upNext.indexOf(paper.id));
     let queueIndex = $derived(w.queue.indexOf(paper.id));
@@ -239,7 +239,9 @@
             if (event.target === search) {
                 if (event.key === 'Enter' || event.key === 'Tab' || event.key === 'ArrowDown') {
                     event.preventDefault();
-                    dialog.querySelector<HTMLElement>('.addition input:enabled, .choices button')?.focus();
+                    const row = dialog.querySelector<HTMLElement>('.addition input:enabled');
+                    const fallback = additions.length ? '.choices .t-action' : '.choices button';
+                    (row ?? dialog.querySelector<HTMLElement>(fallback))?.focus();
                 }
                 return;
             }
@@ -309,7 +311,7 @@
             </button>
         </div>
     {:else if kind === 'reset'}
-        <p>This clears notes, highlights, chats and library changes and restores the six sample papers.</p>
+        <p>This clears notes, highlights, chats and library changes and restores the sample library.</p>
         <div class="choices">
             <button onclick={close}>Cancel</button>
             <button class="t-action" onclick={onreset}>Reset playground</button>
@@ -347,14 +349,14 @@
                     <button onclick={queueAction}>{queueIndex >= 0 ? 'Open queue' : queueLabel}</button>
                 {/if}
                 {#if citation}
-                    <a
-                        href={'https://doi.org/' + doi(paper)}
-                        target="_blank"
-                        rel="noreferrer"
-                        onclick={close}
-                    >
-                        Open externally
-                    </a>
+                    {#if !paper.sample}<a
+                            href={'https://doi.org/' + doi(paper)}
+                            target="_blank"
+                            rel="noreferrer"
+                            onclick={close}
+                        >
+                            Open externally
+                        </a>{/if}
                     <button
                         onclick={() => {
                             w.openPaper(paper.id);
@@ -398,8 +400,9 @@
             {#each w.activeProjects as project}
                 {const member = $derived(project.ids.includes(paper.id))}
                 <button
-                    disabled={member}
+                    aria-disabled={member}
                     onclick={() => {
+                        if (member) return;
                         w.addToProject(w.projects.indexOf(project), paper.id);
                         close();
                     }}
@@ -422,7 +425,17 @@
             {#each available as entry (entry.id)}
                 {const added = $derived(w.project.ids.includes(entry.id))}
                 <label class="addition">
-                    <input type="checkbox" value={entry.id} disabled={added} bind:group={additions} />
+                    <input
+                        type="checkbox"
+                        value={entry.id}
+                        disabled={added}
+                        checked={additions.includes(entry.id)}
+                        onchange={(event) => {
+                            additions = event.currentTarget.checked
+                                ? [...additions, entry.id]
+                                : additions.filter((id) => id !== entry.id);
+                        }}
+                    />
                     <span>
                         {#if added}<strong class="member">[Added]</strong>
                         {/if}{entry.pmcid}
@@ -493,18 +506,18 @@
     {:else if kind === 'paper'}
         <p>{paper.title}</p>
         <p class="authors">{paper.authors.join(', ')}</p>
-        <p>PLOS ONE {paper.issue}, {paper.year}</p>
+        <p>{paper.sample ? 'Fictional sample' : 'PLOS ONE ' + paper.issue}, {paper.year}</p>
         <p class="summary">{paper.summary}</p>
-        <a href={'https://doi.org/' + doi(paper)} target="_blank" rel="noreferrer">
-            {doi(paper)}
-            <ArrowUpRight size={14} />
-        </a>
+        {#if !paper.sample}<a href={'https://doi.org/' + doi(paper)} target="_blank" rel="noreferrer">
+                {doi(paper)}
+                <ArrowUpRight size={14} />
+            </a>{/if}
         <div class="choices">
             <button onclick={() => (w.dialog = 'cite')}>Cite paper</button>
             <button class="t-action" onclick={() => w.openPaper(paper.id)}>Open paper</button>
         </div>
     {:else if kind === 'cite'}
-        <p class="muted">Europe PMC {paper.pmcid}</p>
+        <p class="muted">{paper.sample ? 'Fictional sample' : 'Europe PMC ' + paper.pmcid}</p>
         <div class="choices formats">
             {#each styles as style}
                 <button aria-pressed={format === style} onclick={() => (format = style)}>{style}</button>

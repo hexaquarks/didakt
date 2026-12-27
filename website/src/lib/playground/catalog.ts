@@ -60,7 +60,7 @@ function catalog() {
     return flatten(roots);
 }
 
-const ordered = catalog();
+export const ordered = catalog();
 const byCode = new Map(ordered.map((row) => [row.code, row]));
 export const subjects: Record<string, string> = Object.fromEntries(
     ordered.map((row) => [row.code, row.name])

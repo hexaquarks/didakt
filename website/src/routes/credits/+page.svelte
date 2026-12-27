@@ -1,7 +1,7 @@
 <script lang="ts">
     import { ArrowUpRight } from '@lucide/svelte';
     import Guide from '../../lib/components/Guide.svelte';
-    import { doi, papers } from '../../lib/playground/papers';
+    import { doi, publishedPapers as papers } from '../../lib/playground/papers';
     import { repository } from '../../lib/site';
 
     const chapters = [
@@ -23,6 +23,16 @@
 >
     <section id="papers">
         <h2>Sample library</h2>
+        <p>
+            Only the six studies below are published papers. Entries marked “Sample” are fictional. Didakt
+            generates their PDFs in your browser with <a
+                href="https://github.com/Hopding/pdf-lib"
+                target="_blank"
+                rel="noreferrer"
+            >
+                pdf-lib
+            </a>. Their authors, results and citations are invented.
+        </p>
         <p>
             The authors published these papers in <em>PLOS ONE</em> under the
             <a

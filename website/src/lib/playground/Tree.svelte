@@ -79,7 +79,11 @@
     </button>
     <button aria-current={isActive('What’s new')} onclick={() => w.showCollection('What’s new')}>
         <Bell size={14} fill="currentColor" />
-        <span>What’s new<small class="attention">{w.unread.length} unread</small></span>
+        <span>
+            What’s new<small class="attention">
+                {w.newCount} new {w.newCount === 1 ? 'paper' : 'papers'}
+            </small>
+        </span>
     </button>
     <button aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
         <Eye size={15} />

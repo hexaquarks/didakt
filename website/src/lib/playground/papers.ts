@@ -1,3 +1,6 @@
+import { makeSamples } from './samples';
+import type { Provider } from './catalog';
+
 export type Subject = string;
 
 // The published files have no bookmarks. Positions are fractions of the original page.
@@ -14,6 +17,14 @@ export interface Section extends Destination {
 }
 
 export interface Paper {
+    sample?: {
+        routes: Provider[];
+        count: number;
+        found: number;
+        topic: string;
+        limitation: string;
+        criterion: string;
+    };
     id: string;
     pmcid: string;
     published: string;
@@ -29,7 +40,7 @@ export interface Paper {
     summary: string;
 }
 
-export const papers: Paper[] = [
+export const publishedPapers: Paper[] = [
     {
         id: '0092895',
         pmcid: 'PMC3966847',
@@ -327,10 +338,28 @@ export const papers: Paper[] = [
     }
 ];
 
-export const openingPaper = papers[0];
+export const openingPaper = publishedPapers[0];
+export const papers = [...publishedPapers, ...makeSamples()];
+const index = new Map(papers.map((paper) => [paper.id, paper]));
+const cited = new Map<string, Paper[]>();
+for (const paper of papers) {
+    for (const id of paper.references) {
+        const entries = cited.get(id) ?? [];
+        entries.push(paper);
+        cited.set(id, entries);
+    }
+}
+export function citing(id: string) {
+    return cited.get(id) ?? [];
+}
+
+export function fromProvider(paper: Paper, provider: Provider) {
+    if (provider === 'All providers') return true;
+    return paper.sample ? paper.sample.routes.includes(provider) : provider !== 'arXiv';
+}
 
 export function paperById(id: string) {
-    const paper = papers.find((entry) => entry.id === id);
+    const paper = index.get(id);
 
     if (!paper) {
         throw new Error('Unknown paper in the sample library');
@@ -340,7 +369,7 @@ export function paperById(id: string) {
 }
 
 export function doi(paper: Paper) {
-    return '10.1371/journal.pone.' + paper.id;
+    return paper.sample ? '' : '10.1371/journal.pone.' + paper.id;
 }
 
 export function byline(paper: Paper) {
@@ -353,6 +382,7 @@ export function byline(paper: Paper) {
 }
 
 export function matchesPaper(paper: Paper, query: string) {
+    if (!query.trim()) return true;
     const terms = query.trim().toLowerCase().replaceAll("'", '’').split(/\s+/);
     const text = [
         paper.title,
@@ -366,5 +396,9 @@ export function matchesPaper(paper: Paper, query: string) {
         .join(' ')
         .toLowerCase();
 
-    return terms.every((word) => text.includes(word));
+    return terms.every((word) => {
+        if (word.startsWith('author:')) return paper.authors.join(' ').toLowerCase().includes(word.slice(7));
+        if (word.startsWith('year:')) return String(paper.year) === word.slice(5);
+        return text.includes(word);
+    });
 }

@@ -6,6 +6,7 @@
     import Tree from './Tree.svelte';
     import Reader from './Reader.svelte';
     import Collection from './Collection.svelte';
+    import Activity from './Activity.svelte';
     import Side from './Side.svelte';
     import Overlay from './Overlay.svelte';
     import './terminal.css';
@@ -22,7 +23,7 @@
     let treeWidth = $state(0);
     let reader = $state<Reader>()!;
     let side = $state<Side>()!;
-    let collection = $state<Collection>()!;
+    let collection = $state<{ key: (key: string) => boolean; hasActiveFilter: () => boolean }>()!;
     let reading = $derived(w.screen === 'reader');
     let tabList: HTMLDivElement;
     let clippedStart = $state(false);
@@ -432,7 +433,9 @@
                 {/key}
             {:else}
                 {#key w.collectionVisit}
-                    <Collection bind:this={collection} />
+                    {#if w.collection === 'Activity'}<Activity bind:this={collection} />{:else}<Collection
+                            bind:this={collection}
+                        />{/if}
                 {/key}
             {/if}
         </div>

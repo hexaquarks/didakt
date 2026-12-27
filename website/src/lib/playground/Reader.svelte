@@ -105,11 +105,12 @@
 
         async function fetchDocument() {
             const { loadPdf } = await import('./pdf');
+            const data = paper.sample ? await (await import('./sample-pdf')).samplePdf(paper) : undefined;
             if (disposed) {
                 return;
             }
 
-            task = loadPdf(paper.id);
+            task = loadPdf(paper.id, data);
             const document = await task.promise;
 
             if (!disposed) {
@@ -499,7 +500,9 @@
     aria-label="PDF reader"
 >
     <div class="paper-title">
-        <button title={paper.title} onclick={() => w.actionFor(paper.id, 'paper')}>{paper.title}</button>
+        <button title={paper.title} onclick={() => w.actionFor(paper.id, 'paper')}>
+            {paper.sample ? 'Sample — ' : ''}{paper.title}
+        </button>
         <button
             class="save"
             aria-pressed={saved}
@@ -642,7 +645,7 @@
         <div class="failure">
             <p role="alert">Couldn’t display the PDF.</p>
             <button class="t-action" onclick={retry}>Retry</button>
-            <a href={pdfUrl} target="_blank" rel="noreferrer">Open original PDF</a>
+            {#if !paper.sample}<a href={pdfUrl} target="_blank" rel="noreferrer">Open original PDF</a>{/if}
         </div>
     {:else}
         <div class={['viewport', { collapsed: !w.thumbnails }]}>

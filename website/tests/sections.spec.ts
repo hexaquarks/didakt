@@ -94,7 +94,13 @@ test('the section filter handles no matches, Escape, pane changes and a zoomed t
     await expect(filter).toHaveValue('U-tube');
     await button(drawer, /U-tube/).press('Enter');
     await expect(page.locator('.count')).toHaveText('5/9');
-    await expect.poll(() => page.locator('.pdf-scroll').evaluate((el) => el.scrollLeft)).toBeGreaterThan(200);
+    await expect
+        .poll(() =>
+            page
+                .locator('.pdf-scroll')
+                .evaluate((el) => el.scrollLeft / Math.max(1, el.scrollWidth - el.clientWidth))
+        )
+        .toBeGreaterThan(0.9);
     await expect(rendered(page, 5)).toBeAttached();
     await page.keyboard.press('b');
     await expect(page.locator('.count')).toHaveText('4/9');

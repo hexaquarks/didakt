@@ -3,9 +3,9 @@ import { getDocument, GlobalWorkerOptions, TextLayer, type PDFDocumentProxy } fr
 
 GlobalWorkerOptions.workerSrc = worker;
 
-export function loadPdf(id: string) {
+export function loadPdf(id: string, data?: Uint8Array) {
     return getDocument({
-        url: '/papers/' + id + '.pdf',
+        ...(data ? { data } : { url: '/papers/' + id + '.pdf' }),
         wasmUrl: new URL('/decoders/', location.origin).href,
         useWorkerFetch: true
     });

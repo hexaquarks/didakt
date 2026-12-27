@@ -104,7 +104,7 @@
 >
     <div class="demo-heading">
         <h2>Playground</h2>
-        <p>Six sample papers. Scripted answers. Reload to reset.</p>
+        <p>Six published papers. Fictional samples and scripted answers. Reload to reset.</p>
         <div class="tools">
             <button
                 aria-label="Reset playground"

@@ -102,7 +102,7 @@
         leaving.scroll = branches.scrollTop;
         const returning = favorites ? positions.favorites : positions.all;
         w.favoritesOnly = favorites;
-        w.subjectCursor = returning.code;
+        w.subjectCursor = favorites && w.following.includes(leaving.code) ? leaving.code : returning.code;
         tick().then(() => {
             branches.scrollTop = returning.scroll;
             reveal();
@@ -359,7 +359,7 @@
 
 <style>
     .subject-list {
-        width: clamp(29ch, 26%, 41ch);
+        width: clamp(32ch, 31%, 41ch);
         flex: none;
         display: flex;
         flex-direction: column;
