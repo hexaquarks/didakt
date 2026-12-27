@@ -126,6 +126,22 @@ pub(super) fn save(
 }
 
 #[cfg(test)]
+pub(super) fn save_and_check_destination(
+    storage: &Storage,
+    path: &Path,
+    contents: &str,
+    confirmed: Option<&ExistingFile>,
+) -> io::Result<Option<ExistingFile>> {
+    match save(storage, path, contents, confirmed)? {
+        SaveOutcome::Replace(existing) => Ok(Some(existing)),
+        SaveOutcome::Saved(destination) => {
+            assert_eq!(destination, path.canonicalize()?);
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -134,13 +150,7 @@ mod tests {
         contents: &str,
         confirmed: Option<&ExistingFile>,
     ) -> io::Result<Option<ExistingFile>> {
-        match super::save(&Storage::default(), path, contents, confirmed)? {
-            SaveOutcome::Replace(existing) => Ok(Some(existing)),
-            SaveOutcome::Saved(destination) => {
-                assert_eq!(destination, path.canonicalize()?);
-                Ok(None)
-            }
-        }
+        save_and_check_destination(&Storage::default(), path, contents, confirmed)
     }
 
     #[cfg(unix)]

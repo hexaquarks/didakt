@@ -150,7 +150,7 @@ fn resolve_root(root: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::projects::bibliography::file::{SaveOutcome, save};
+    use crate::workspace::projects::bibliography::file::save_and_check_destination as save;
 
     #[test]
     fn reserves_missing_directories_without_creating_files() {
@@ -193,10 +193,7 @@ mod tests {
 
         let output = sibling.join("research.json");
         save(&storage, &output, "first", None).unwrap();
-        let SaveOutcome::Replace(approval) = save(&storage, &output, "second", None).unwrap()
-        else {
-            panic!("expected replacement confirmation");
-        };
+        let approval = save(&storage, &output, "second", None).unwrap().unwrap();
         assert_eq!(fs::read_to_string(&output).unwrap(), "first");
         save(&storage, &output, "second", Some(&approval)).unwrap();
         assert_eq!(fs::read_to_string(output).unwrap(), "second");
@@ -222,9 +219,7 @@ mod tests {
         };
         let output = alias.join("survey.bib");
         save(&storage, &output, "original", None).unwrap();
-        let SaveOutcome::Replace(approval) = save(&storage, &output, "new", None).unwrap() else {
-            panic!("expected replacement confirmation");
-        };
+        let approval = save(&storage, &output, "new", None).unwrap().unwrap();
 
         fs::remove_file(&alias).unwrap();
         symlink(&managed, &alias).unwrap();
@@ -257,9 +252,7 @@ mod tests {
         let name = "2611.34934v1.notes.md";
         let copy = target.join(name);
         fs::write(&copy, "original notes").unwrap();
-        let SaveOutcome::Replace(approval) = save(&storage, &copy, "export", None).unwrap() else {
-            panic!("expected replacement confirmation");
-        };
+        let approval = save(&storage, &copy, "export", None).unwrap().unwrap();
 
         symlink(&target, &conflicts).unwrap();
         assert!(save(&storage, &copy, "export", Some(&approval)).is_err());
@@ -303,10 +296,7 @@ mod tests {
             };
             let existing = folder.join("notebook.md");
             fs::write(&existing, "draft").unwrap();
-            let SaveOutcome::Replace(approval) = save(&storage, &existing, "export", None).unwrap()
-            else {
-                panic!("expected replacement confirmation");
-            };
+            let approval = save(&storage, &existing, "export", None).unwrap().unwrap();
 
             let link = if redirect_collection {
                 &projects

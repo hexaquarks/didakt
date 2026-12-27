@@ -86,6 +86,9 @@ fn export_history_records_only_completed_writes_and_keeps_replacements_distinct(
         assert_eq!(event.label, path.canonicalize().unwrap().to_string_lossy());
     }
 
+    let result = reopened.activity.recorder.resolve(events[0].clone());
+    assert!(result.recv().unwrap().is_none());
+
     assert!(!reopened.activity.can_open());
     press(&mut reopened, KeyCode::Enter);
     assert!(reopened.activity.pending.is_none());
