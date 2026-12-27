@@ -22,6 +22,7 @@ pub(crate) struct Span {
 pub(crate) struct Page {
     value: String,
     glyphs: Vec<Glyph>,
+    paragraphs: Vec<Span>,
 }
 
 struct Glyph {
@@ -47,12 +48,56 @@ impl text::TextBlock for Block {
     }
 }
 
+fn line_region(line: &[Glyph]) -> Region {
+    let mut region = line[0].region;
+    for glyph in &line[1..] {
+        region.include(glyph.region.left, glyph.region.top);
+        region.include(glyph.region.right, glyph.region.bottom);
+    }
+    region
+}
+
+// MuPDF can group separate columns or indented paragraphs in one block.
+// Compare offsets in the same axis as the glyphs since coordinates are normalized.
+fn continues_paragraph(previous: Region, next: Region, glyph_count: usize) -> bool {
+    const MAX_LINE_STEP: f32 = 2.0;
+    const INDENT_GLYPHS: f32 = 2.0;
+
+    let height = previous.bottom - previous.top;
+    let step = next.top - previous.top;
+    let indent = next.left - previous.left;
+    let width = (next.right - next.left) / glyph_count as f32;
+
+    step > 0.0
+        && step <= height * MAX_LINE_STEP
+        && previous.left < next.right
+        && next.left < previous.right
+        && indent <= width * INDENT_GLYPHS
+}
+
 impl Page {
     pub(crate) fn parse(xml: &str) -> io::Result<Self> {
         let mut page = Self::default();
         text::visit_blocks(xml, |block: Block| {
+            let mut previous = None;
             for (line, bounds) in block.lines {
+                let start = page.len();
                 page.append_line(&line, bounds);
+                if page.len() == start {
+                    previous = None;
+                    continue;
+                }
+
+                let span = page.trim_line(start);
+                let glyphs = &page.glyphs[span.first..=span.last];
+                let region = line_region(glyphs);
+
+                if previous.is_some_and(|prior| continues_paragraph(prior, region, glyphs.len())) {
+                    page.paragraphs.last_mut().unwrap().last = span.last;
+                } else {
+                    page.paragraphs.push(span);
+                }
+                previous = Some(region);
             }
         })?;
 
@@ -130,6 +175,33 @@ impl Page {
             .map(|(index, _)| index)
     }
 
+    fn is_space(&self, index: usize) -> bool {
+        self.value[self.glyphs[index].bytes.clone()]
+            .trim()
+            .is_empty()
+    }
+
+    fn trim_line(&self, mut first: usize) -> Span {
+        let mut last = self.len() - 1;
+        while self.is_space(first) {
+            first += 1;
+        }
+        while self.is_space(last) {
+            last -= 1;
+        }
+
+        Span { first, last }
+    }
+
+    pub fn paragraph(&self, index: usize) -> Option<Span> {
+        if self.is_space(index) {
+            return None;
+        }
+
+        let paragraph = self.paragraphs.partition_point(|span| span.last < index);
+        self.paragraphs.get(paragraph).copied()
+    }
+
     pub fn word(&self, index: usize) -> Span {
         let offset = self.glyphs[index].bytes.start;
         let (start, word) = self
@@ -156,14 +228,7 @@ impl Page {
     pub fn highlights(&self, span: Span) -> Vec<Region> {
         self.glyphs[span.first..=span.last]
             .chunk_by(|a, b| a.line_start == b.line_start)
-            .map(|line| {
-                let mut region = line[0].region;
-                for glyph in &line[1..] {
-                    region.include(glyph.region.left, glyph.region.top);
-                    region.include(glyph.region.right, glyph.region.bottom);
-                }
-                region
-            })
+            .map(line_region)
             .collect()
     }
 
@@ -207,6 +272,41 @@ impl Page {
 mod tests {
     use super::*;
     use crossterm::event::KeyCode;
+
+    #[test]
+    fn paragraph_stops_at_blank_lines_gaps_indents_columns_and_blocks() {
+        let page = Page::parse(
+            r#"<page width="100" height="160">
+                <block>
+                    <line><char quad="0 0 40 0 0 10 40 10" c=" First "/></line>
+                    <line><char quad="0 12 40 12 0 22 40 22" c="second "/></line>
+                    <line><char quad="18 24 40 24 18 34 40 34" c="indent"/></line>
+                    <line><char quad="0 36 40 36 0 46 40 46" c="wrap"/></line>
+                    <line><char quad="0 48 40 48 0 58 40 58" c=" "/></line>
+                    <line><char quad="0 54 40 54 0 64 40 64" c="after"/></line>
+                    <line><char quad="0 90 40 90 0 100 40 100" c="gap"/></line>
+                    <line><char quad="60 90 95 90 60 100 95 100" c="right"/></line>
+                    <line><char quad="0 102 40 102 0 112 40 112" c="left"/></line>
+                </block>
+                <block>
+                    <line><char quad="0 114 40 114 0 124 40 124" c="end"/></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+
+        assert_eq!(page.paragraph(0), None);
+        assert_eq!(page.paragraph(13), None);
+        let selected = |index| page.text(page.paragraph(index).unwrap());
+        assert_eq!(selected(1), "First \nsecond");
+        assert_eq!(selected(12), selected(1));
+        assert_eq!(selected(14), "indent\nwrap");
+        assert_eq!(selected(24), "after");
+        assert_eq!(selected(29), "gap");
+        assert_eq!(selected(32), "right");
+        assert_eq!(selected(37), "left");
+        assert_eq!(selected(41), "end");
+    }
 
     #[test]
     fn selection_preserves_combining_marks_case_and_separate_columns() {

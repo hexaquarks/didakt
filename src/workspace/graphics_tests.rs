@@ -1933,6 +1933,56 @@ fn drag_without_auto_copy(workspace: &mut Workspace, start: Position, end: Posit
 }
 
 #[test]
+fn triple_click_copies_wrapped_text_only_in_the_clicked_column() {
+    let pdf = include_bytes!("../../tests/fixtures/reading-order.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    // Locate a painted cell in the first word independently of terminal dimensions.
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+    let graphics = workspace.graphics.get_mut();
+    let point = workspace
+        .reader_pane
+        .get()
+        .positions()
+        .find(|&point| graphics.open_picker(point, true))
+        .expect("selected first word");
+    graphics.dismiss_picker();
+    graphics.hold_clipboard_writes();
+
+    let left = MouseButton::Left;
+    for _ in 0..3 {
+        mouse(
+            &mut workspace,
+            point,
+            MouseEventKind::Down(left),
+            KeyModifiers::NONE,
+        );
+        mouse(
+            &mut workspace,
+            point,
+            MouseEventKind::Up(left),
+            KeyModifiers::NONE,
+        );
+    }
+
+    let graphics = workspace.graphics.get_mut();
+    let paragraph = graphics.selected_passage().unwrap();
+    assert!(paragraph.starts_with("Left column:"));
+    assert!(paragraph.ends_with("L/16 with baseline."));
+    assert!(!paragraph.contains("Right column"));
+    assert_eq!(graphics.take_clipboard_writes(), [paragraph.as_str()]);
+
+    // The picker only accepts the selection on the painted frame.
+    wait_for_frame(&mut workspace, |_| true);
+    let graphics = workspace.graphics.get_mut();
+    assert!(graphics.open_picker(point, true));
+    graphics.request_note();
+    assert_eq!(graphics.take_requested_note(), Some(paragraph));
+}
+
+#[test]
 fn auto_copy_off_keeps_explicit_pdf_copy_after_apply() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (_profile, mut workspace, _) = open_reader_fixture(pdf);
