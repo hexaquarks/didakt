@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { answerFor, questions } from '../src/lib/playground/answers';
-import { papers } from '../src/lib/playground/papers';
+import { publishedPapers as papers } from '../src/lib/playground/published';
 import { test, expect, button, prefix, rendered, selectTool, start } from './fixtures';
 
 test('read the PDF, change scale, follow a section and search actual page text', async ({ page }) => {
@@ -136,7 +136,8 @@ test('chat sources and page notes follow the paper through navigation', async ({
     await notes.pressSequentially('Hidden connection');
     await prefix(page, ']');
     await selectTool(page, 'Notes');
-    await expect(notes).toHaveValue('');
+    await expect(notes).toHaveValue(/^# Looking below the perch/);
+    await expect(notes).not.toHaveValue(/Hidden connection/);
 
     await notes.fill('A different study');
     await prefix(page, '[');

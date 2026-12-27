@@ -7,7 +7,7 @@ async function browse(page: Page) {
     await button(page, 'Browse papers').click();
     await expect(page.locator('[data-subject="bio"]')).toBeVisible();
     await page.keyboard.press('Enter');
-    await expect(page.locator('.open-paper')).toHaveCount(6);
+    await expect(page.locator('.open-paper')).toHaveCount(86);
 }
 
 test('search papers, recover from zero results and return from the reader', async ({ page }) => {
@@ -36,7 +36,7 @@ test('search papers, recover from zero results and return from the reader', asyn
     await expect(search).toHaveValue('10.1371/journal.pone.0006471');
     await page.keyboard.press('x');
     await expect(search).toHaveValue('');
-    await expect(page.locator('.open-paper')).toHaveCount(6);
+    await expect(page.locator('.open-paper')).toHaveCount(86);
 });
 
 test('follow a filtered subject and manage unread papers', async ({ page }) => {
@@ -49,18 +49,36 @@ test('follow a filtered subject and manage unread papers', async ({ page }) => {
     await page.keyboard.press('s');
     await expect(button(page, 'Unfollow Modeling and Simulation')).toBeVisible();
     await page.keyboard.press('Enter');
-    await expect(page.locator('.open-paper')).toHaveCount(1);
-    await expect(page.locator('.open-paper')).toContainText('Re-Caching', { ignoreCase: true });
+    const subjectPapers = page.locator('.open-paper');
+    await expect(subjectPapers).toHaveCount(6);
+    await expect(subjectPapers.filter({ hasText: 'Re-Caching' })).toHaveCount(1);
+    await expect(subjectPapers.filter({ hasText: 'seasonal demand in bike share networks' })).toHaveCount(5);
     await button(await openTree(page), /What’s new/).click();
-    const initial = await page.locator('.open-paper').count();
+    const updates = page.locator('.open-paper');
+    const followedSample = updates.filter({ hasText: 'A replication checklist for seasonal demand' });
+    await expect(followedSample).toHaveCount(1);
+    await expect(page.locator('.updates .day').first()).toBeVisible();
+    await expect(button(page, 'f All updates')).toBeVisible();
+
+    const initial = await updates.count();
     await page.keyboard.press('f');
+    await expect(button(page, 'f Unread only')).toBeVisible();
+    await followedSample.focus();
     await page.keyboard.press('m');
-    await expect(page.locator('.open-paper')).toHaveCount(initial - 1);
-    await button(page, 'Unread only').click();
-    await expect(page.locator('.open-paper')).toHaveCount(initial);
-    await page.locator('.open-paper').first().click();
+    await expect(updates).toHaveCount(initial - 1);
+    await expect(followedSample).toHaveCount(0);
+
+    await button(page, 'f Unread only').click();
+    await expect(button(page, 'f All updates')).toBeVisible();
+    await expect(updates).toHaveCount(initial);
+    await followedSample.click();
     await button(page, 'm Mark unread').click();
     await expect(button(page, 'm Mark read')).toBeVisible();
+    await button(page, 'y Cite').click();
+    await expect(page.getByRole('dialog').locator('pre')).toContainText('seasonal demand');
+    await page.keyboard.press('Escape');
+    await button(page, 'Enter Open').click();
+    await expect(page.locator('.paper-title')).toContainText('seasonal demand');
 });
 
 test('save, queue, finish and undo, then remove with confirmation', async ({ page }) => {
@@ -72,7 +90,7 @@ test('save, queue, finish and undo, then remove with confirmation', async ({ pag
     await logan.click();
     await expect(logan).toHaveAttribute('aria-pressed', 'true');
     await expect(logan.locator('time')).toHaveText('2014-07-23');
-    await expect(logan).toContainText('PMC4108369');
+    await expect(logan).toContainText('Corina J. Logan');
     await expect(page.locator('.result button:not(.open-paper)')).toHaveCount(0);
 
     await actions.click();
@@ -99,10 +117,12 @@ test('save, queue, finish and undo, then remove with confirmation', async ({ pag
     await button(page, 'x Remove').click();
     await expect(dialog).toHaveAccessibleName('Remove from library?');
     await button(dialog, 'Cancel').click();
-    await expect(papers).toHaveCount(4);
+    await expect(papers).toHaveCount(14);
+    await expect(logan).toBeVisible();
     await button(page, 'x Remove').click();
     await button(dialog, 'Remove').click();
-    await expect(papers).toHaveCount(3);
+    await expect(papers).toHaveCount(13);
+    await expect(logan).toHaveCount(0);
     await button(await openTree(page), /Reading queue/).click();
     await expect(papers).toHaveCount(2);
 });
@@ -179,7 +199,7 @@ test('closing the last reader tab and reopening notes keeps one valid active pap
         await button(page, 'Close ' + paper).click();
     }
 
-    await expect(page.locator('.open-paper')).toHaveCount(3);
+    await expect(page.locator('.open-paper')).toHaveCount(13);
     await prefix(page, '2');
     await expect(page.getByRole('textbox', { name: 'Paper notes' })).toBeVisible();
     await prefix(page, 'p');
@@ -245,17 +265,24 @@ test('clearing a filter and toggling unread leave actions on the focused result'
     await page.keyboard.press('Escape');
 
     await button(await openTree(page), /What’s new/).click();
-    const second = page.locator('.open-paper').nth(1);
-    await second.press('f');
-    await expect(second).toBeFocused();
+    const sample = page.locator('.open-paper').filter({ hasText: 'reproduce the coding of food caching' });
+    await sample.press('f');
+    await expect(button(page, 'f Unread only')).toBeVisible();
+    await expect(sample).toBeFocused();
     await expect(page.locator('.result[aria-current] .open-paper')).toBeFocused();
 
-    await second.press('m');
-    await page.keyboard.press('f');
-    await second.press('f');
+    await sample.press('f');
+    await expect(button(page, 'f All updates')).toBeVisible();
+    await sample.press('m');
+    await expect(sample).toBeFocused();
+    await sample.press('f');
+    await expect(sample).toHaveCount(0);
     await expect(page.locator('.main-pane')).toBeFocused();
-    await page.keyboard.press('a');
-    await expect(page.getByRole('dialog')).toContainText('Using the Aesop');
+
+    const current = page.locator('.result[aria-current] .title-text');
+    const title = (await current.innerText()).replace(/^Sample\s*/, '');
+    await page.keyboard.press('y');
+    await expect(page.getByRole('dialog').locator('pre')).toContainText(title);
 });
 
 test('Enter exports a project bibliography without opening a paper', async ({ page }) => {
@@ -316,7 +343,8 @@ test('queue movement respects boundaries and selection', async ({ page }) => {
 
 test('publication dates follow the source and selecting a result does not open it', async ({ page }) => {
     await browse(page);
-    await expect(page.locator('.open-paper time')).toHaveText([
+    const published = page.locator('.open-paper').filter({ hasNot: page.locator('.title-text .accent') });
+    await expect(published.locator('time')).toHaveText([
         '2014-07-23',
         '2014-03-26',
         '2012-03-01',
@@ -327,7 +355,7 @@ test('publication dates follow the source and selecting a result does not open i
     const stringPulling = page.locator('.open-paper').filter({ hasText: 'String Pulling' });
     await stringPulling.click();
     await expect(stringPulling).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('.open-paper')).toHaveCount(6);
+    await expect(page.locator('.open-paper')).toHaveCount(86);
     await button(page, 'Enter Open').click();
     await expect(page.locator('.paper-title')).toContainText('String Pulling');
     await button(page, 'a Actions').click();
@@ -378,11 +406,44 @@ test('open a project notebook, rename, archive and restore the project', async (
     await button(dialog, 'Archive…').click();
     await expect(button(dialog, 'Cancel')).toBeFocused();
     await button(dialog, 'Archive').click();
-    await expect(page.locator('.simple-list')).toContainText('No active projects');
+    const projects = page.locator('.simple-list');
+    await expect(projects).not.toContainText('Tool use');
+    await expect(projects).toContainText('Memory & caching');
+    await expect(projects).toContainText('Replication methods');
     await page.keyboard.press('f');
     await page.keyboard.press('a');
     await button(dialog, 'Restore').click();
     await expect(page.locator('.simple-list')).toContainText('No archived projects');
     await button(await openTree(page), /Tool use/).click();
     await expect(page.locator('.open-paper')).toHaveCount(2);
+});
+
+test('All notes search stays in the collection and Enter edits the matching note', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), 'All notes').click();
+    const notes = page.locator('.main-pane');
+    const stringPulling = button(notes, /String Pulling/);
+    await expect(stringPulling).toBeVisible();
+    await button(notes, '/ Search').click();
+    const search = notes.getByRole('textbox', { name: 'Search notes' });
+    await search.fill('Looking below the perch');
+    await search.press('Enter');
+    await expect(stringPulling).toBeVisible();
+    await expect(page.locator('.pdf-scroll')).toHaveCount(0);
+
+    await button(notes, '/ Looking below the perch').click();
+    await search.fill('No such seeded note');
+    await expect(stringPulling).toHaveCount(0);
+    await search.press('Escape');
+    await expect(button(notes, '/ Looking below the perch')).toBeVisible();
+    await expect(stringPulling).toBeVisible();
+    await expect(button(notes, /Sequential Tool Use/)).toHaveCount(0);
+
+    await stringPulling.click();
+    await button(notes, 'Enter Edit').click();
+    const editor = notes.getByRole('textbox', { name: 'Paper notes' });
+    await expect(editor).toHaveValue(/Looking below the perch/);
+    await editor.fill('# Looking below the perch\n\nLook at p. 2 before comparing the trials.');
+    await editor.press('Escape');
+    await expect(notes).toContainText('Look at p. 2 before comparing the trials.');
 });

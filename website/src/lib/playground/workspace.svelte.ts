@@ -173,15 +173,18 @@ export class Workspace {
     project = $derived(this.projects[this.projectIndex]);
     noted = $derived(
         Object.keys(this.readings)
-            .filter((id) => this.readings[id].note.trim())
+            .filter((id) => this.saved.includes(id) && this.readings[id].note.trim())
             .map(paperById)
     );
     feed = $derived(
         papers.filter((paper) => this.following.some((code) => includesSubject(code, paper.subjects)))
     );
 
+    // Discovery is grouped by the day a paper reached the library, not its publication year.
+    arrivals = $derived(this.feed.map((paper, index) => ({ paper, date: dateAgo(Math.floor(index / 3)) })));
     newCount = $derived(
-        this.feed.filter((paper) => paper.published === dateAgo(0) && !this.readIds.includes(paper.id)).length
+        this.arrivals.filter(({ paper, date }) => date === dateAgo(0) && !this.readIds.includes(paper.id))
+            .length
     );
     unread = $derived(this.feed.filter((paper) => !this.readIds.includes(paper.id)));
 
@@ -256,7 +259,14 @@ export class Workspace {
 
     openPaper(id: string) {
         this.readings[id] ??= firstRead(paperById(id));
+        const previous = this.history[0];
+        const repeated =
+            previous?.action === 'Opened' &&
+            previous.paperId === id &&
+            Date.now() - previous.timestamp < 300_000;
+        if (repeated) this.history.shift();
         this.history.unshift(activityEntry('Opened', id));
+        if (this.screen === 'What’s new' && !this.readIds.includes(id)) this.readIds.push(id);
         this.lastOpened = [id, ...this.lastOpened.filter((paper) => paper !== id)];
         this.undoQueue = undefined;
         if (!this.tabIds.includes(id)) {

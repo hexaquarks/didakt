@@ -5,6 +5,7 @@ import type { EntryGenerator, RequestHandler } from './$types';
 
 // PDF.js uses the JBIG2 decoder for the CCITT images in the earlier PLOS issues.
 const decoders = [
+    { filename: 'qcms_bg.wasm', type: 'application/wasm' },
     { filename: 'jbig2.wasm', type: 'application/wasm' },
     { filename: 'jbig2_nowasm_fallback.js', type: 'text/javascript' }
 ];

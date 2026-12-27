@@ -7,6 +7,8 @@
     import Reader from './Reader.svelte';
     import Collection from './Collection.svelte';
     import Activity from './Activity.svelte';
+    import AllNotes from './AllNotes.svelte';
+    import Inbox from './Inbox.svelte';
     import Side from './Side.svelte';
     import Overlay from './Overlay.svelte';
     import './terminal.css';
@@ -306,6 +308,7 @@
             return;
         }
 
+        if (target instanceof HTMLSelectElement) return;
         const editing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
         if (w.prefix && !['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
             event.preventDefault();
@@ -433,9 +436,10 @@
                 {/key}
             {:else}
                 {#key w.collectionVisit}
-                    {#if w.collection === 'Activity'}<Activity bind:this={collection} />{:else}<Collection
-                            bind:this={collection}
-                        />{/if}
+                    {#if w.collection === 'Activity'}<Activity bind:this={collection} />
+                    {:else if w.collection === 'All notes'}<AllNotes bind:this={collection} />
+                    {:else if w.collection === 'What’s new'}<Inbox bind:this={collection} />
+                    {:else}<Collection bind:this={collection} />{/if}
                 {/key}
             {/if}
         </div>

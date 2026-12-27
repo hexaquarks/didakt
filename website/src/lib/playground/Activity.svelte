@@ -5,11 +5,16 @@
     const w = useWorkspace();
     let list: HTMLDivElement;
     const current = $derived(w.history[w.activityCursor]);
+    let unavailable = $state(false);
+    const canOpen = $derived(
+        current && !current.action.startsWith('Removed') && (current.paperId || current.subject)
+    );
     function reveal() {
         list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
     }
     onMount(reveal);
     function select(index: number) {
+        unavailable = false;
         w.activityCursor = index;
         w.focus('main');
         tick().then(reveal);
@@ -28,6 +33,16 @@
             case 'k':
                 select(Math.max(0, w.activityCursor - 1));
                 break;
+            case 'PageDown':
+            case 'PageUp': {
+                const stride = Math.floor(
+                    list.clientHeight / (list.querySelector('button')?.offsetHeight || 24)
+                );
+                select(
+                    Math.min(last, Math.max(0, w.activityCursor + (key === 'PageDown' ? stride : -stride)))
+                );
+                break;
+            }
             case 'Home':
                 select(0);
                 break;
@@ -35,10 +50,22 @@
                 select(last);
                 break;
             case 'Enter':
+                if (!canOpen) break;
                 if (current.paperId) {
-                    const id = current.paperId;
-                    w.activityCursor++;
+                    const entry = current;
+                    const id = entry.paperId!;
+                    if (
+                        !w.saved.includes(id) &&
+                        w.history.some(
+                            (event) => event.paperId === id && event.action === 'Removed from saved papers'
+                        )
+                    ) {
+                        unavailable = true;
+                        break;
+                    }
                     w.openPaper(id);
+                    w.activityCursor = Math.max(0, w.history.indexOf(entry));
+                    if (entry.action === 'Edited note') w.showSide('Notes');
                 } else if (current.subject) w.showCollection('Browse', current.subject);
                 break;
             case 'Escape':
@@ -52,7 +79,14 @@
 </script>
 
 <div class="shelf">
-    <div class="shelf-title"><History size={15} /> Activity <span class="muted">UTC</span></div>
+    <div class="shelf-title">
+        <History size={15} /> Activity <span class="muted">UTC</span>{#if unavailable}<span
+                role="status"
+                style="color:#f9be55"
+            >
+                Target unavailable
+            </span>{/if}
+    </div>
     <div class="rows" bind:this={list}>
         {#each w.history as event, index}
             {const Icon = $derived(
@@ -83,7 +117,7 @@
         {/each}
     </div>
     <div class="pane-footer">
-        {#if current?.paperId || current?.subject}<button onclick={() => key('Enter')}>
+        {#if canOpen}<button onclick={() => key('Enter')}>
                 <kbd>Enter</kbd> <strong>Open</strong>
             </button>{/if}
     </div>

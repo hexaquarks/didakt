@@ -714,7 +714,7 @@
                                 <span class="row-title">
                                     <span class="title-text">
                                         {#if paper.sample}<span class="accent">
-                                                Sample
+                                                Sample&nbsp;
                                             </span>{/if}{paper.title}
                                     </span>
                                     <span class="metadata">
@@ -763,8 +763,8 @@
                         <div class="empty">
                             {#if browsing && !w.subject && !w.search}
                                 <p class="muted">Choose a subject or search papers</p>
-                            {:else if browsing && w.provider === 'arXiv'}
-                                <p>No arXiv papers in this sample.</p>
+                            {:else if browsing && w.provider !== 'All providers' && !browseResults().length}
+                                <p>No {w.provider} papers in this sample.</p>
                             {:else if browsing && days}
                                 <p>No sample papers in the last {days} days.</p>
                             {:else if w.search}

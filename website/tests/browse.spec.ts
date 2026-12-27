@@ -27,7 +27,10 @@ test('browse the native catalog, collapse to a parent and choose a field', async
     await page.keyboard.press('h');
     await expect(rows).toHaveCount(26);
     await page.keyboard.press('Enter');
-    await expect(page.locator('.open-paper:visible')).toHaveCount(6);
+    const papers = page.locator('.open-paper:visible');
+    await expect(papers).toHaveCount(86);
+    await expect(papers.filter({ hasText: 'nesting site selection in urban sparrows' })).not.toHaveCount(0);
+    await expect(papers.filter({ hasText: 'Water Displacement' })).toHaveCount(1);
 });
 
 test('filter drafts, keyboard traversal and favorites keep a separate selection', async ({ page }) => {
@@ -103,7 +106,9 @@ test('a filtered subject tap commits the filter and scopes results', async ({ pa
     await expect(animal).toHaveAttribute('aria-pressed', 'true');
     await expect(filter).toHaveValue('Animal Science');
     await page.keyboard.press('Tab');
-    await expect(page.locator('.open-paper:visible')).toHaveCount(5);
+    const papers = page.locator('.open-paper:visible');
+    await expect(papers).toHaveCount(10);
+    await expect(papers.filter({ hasText: 'food caching in urban crows' })).toHaveCount(5);
 });
 
 test('provider visibility and toggling agree with the native tree', async ({ page }) => {

@@ -39,6 +39,7 @@ export const seededNotes: Record<string, string> = {
 export interface LibraryEvent {
     action: string;
     time: string;
+    timestamp: number;
     title: string;
     paperId?: string;
     subject?: string;
@@ -50,12 +51,14 @@ export function activityEntry(
     minutesAgo = 0,
     subject?: string
 ): LibraryEvent {
+    const timestamp = Date.now() - minutesAgo * 60_000;
     return {
+        timestamp,
         action,
         paperId,
         subject,
         title: paperId ? paperById(paperId).title : (subject ?? ''),
-        time: new Date(Date.now() - minutesAgo * 60_000).toISOString().slice(0, 16).replace('T', ' ')
+        time: new Date(timestamp).toISOString().slice(0, 16).replace('T', ' ')
     };
 }
 
