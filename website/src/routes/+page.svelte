@@ -1,12 +1,13 @@
 <script lang="ts">
     import { ArrowDown, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
     import { tick } from 'svelte';
+    import { afterNavigate } from '$app/navigation';
     import Command from '../lib/components/Command.svelte';
     import StudyFigure from '../lib/components/StudyFigure.svelte';
     import { openingPaper } from '../lib/playground/papers';
     import Terminal from '../lib/playground/Terminal.svelte';
     import { useSession, Workspace } from '../lib/playground/workspace.svelte';
-    import { brew, cargo, release, repository } from '../lib/site';
+    import { brew, cargo, examples, release, repository, type Example } from '../lib/site';
 
     const session = useSession();
     let workspace = $derived(session.current);
@@ -14,15 +15,29 @@
     let playground: HTMLElement;
     let install = $state('Homebrew');
 
-    async function start(action?: 'browse' | 'citations' | 'notes' | number) {
+    afterNavigate(({ to, type }) => {
+        if (type === 'popstate' || to?.url.hash !== '#playground') {
+            return;
+        }
+        const example = examples.find((name) => name === to.url.searchParams.get('demo'));
+        if (example) {
+            void start(example);
+        }
+    });
+
+    async function start(action?: Example | number) {
         if (action === 'browse') {
             workspace.showCollection('Browse');
             workspace.search = 'Jelbert';
         } else if (action !== undefined) {
             workspace.openPaper(openingPaper.id);
+            workspace.reading.drawer = undefined;
             workspace.goTo(typeof action === 'number' ? action : 4);
 
-            if (action === 'citations') {
+            if (action === 'sections') {
+                workspace.reading.filter = '';
+                workspace.reading.drawer = 'Sections';
+            } else if (action === 'citations') {
                 workspace.showSide('Citations');
             } else if (action === 'notes') {
                 workspace.showSide('Notes');

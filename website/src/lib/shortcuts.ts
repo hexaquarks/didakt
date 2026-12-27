@@ -123,6 +123,11 @@ export const shortcuts: ShortcutSection[] = [
                     ['←/→, PgUp/PgDn or h/l', 'Turn page'],
                     ['↑/↓ or j/k', 'Scroll page'],
                     ['+ or = / -', 'Zoom in or out'],
+                    ['t / A', 'Open sections or annotations'],
+                    ['p', 'Show or hide page thumbnails'],
+                    ['b / f', 'Jump back or forward'],
+                    ['/', 'Find text in the PDF'],
+                    ['i', 'Show paper details'],
                     ['v / V', 'Select the next or previous visible link'],
                     ['Enter', 'Follow PDF link, focus toolbar or activate control'],
                     ['h', 'Highlight selected text'],
@@ -135,6 +140,16 @@ export const shortcuts: ShortcutSection[] = [
                     ['o', 'Open queue for the selected paper'],
                     ['a', 'Actions for the displayed PDF page'],
                     ['r / Esc', 'Retry or return to results']
+                ]
+            },
+            {
+                name: 'Sections',
+                bindings: [
+                    ['/', 'Filter headings'],
+                    ['↑/↓ or k/j', 'Move between headings'],
+                    ['←/→ or h/l', 'Fold or expand a section'],
+                    ['Enter', 'Jump to a heading'],
+                    ['Esc', 'Clear the filter while editing or close the panel']
                 ]
             },
             {

@@ -132,7 +132,51 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page.getByText('No shortcuts found')).toBeVisible();
     await button(page, 'Show all shortcuts').click();
     await expect(filter).toBeFocused();
-    await expect(page.locator('.binding')).toHaveCount(122);
+    await expect(page.locator('.binding')).toHaveCount(132);
+});
+
+test('illustrated examples open their playground panes and preserve edits', async ({ page }) => {
+    await page.goto('/docs/#notes');
+    const notes = page.getByRole('textbox', { name: 'Paper notes' });
+    const draft = 'Compare the U-tube in the two studies.';
+
+    for (const feature of ['notes', 'browse', 'sections', 'citations']) {
+        const link = page.locator('figure a[href="/?demo=' + feature + '#playground"]');
+        const image = page.locator('figure img[src="/guide/' + feature + '.webp"]');
+        await link.scrollIntoViewIfNeeded();
+        await expect
+            .poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+            .toBeGreaterThan(0);
+        await link.click();
+        await expect(page.locator('#playground')).toBeInViewport();
+        if (feature === 'notes') {
+            await expect(notes).toBeVisible();
+            await notes.fill(draft);
+        } else if (feature === 'sections') {
+            await expect(page.getByRole('complementary', { name: 'Paper navigation' })).toBeVisible();
+            await expect(page.locator('.count')).toHaveText('4/9');
+        } else if (feature === 'browse') {
+            await expect(page.locator('.papers .result')).toHaveCount(2);
+        } else {
+            await expect(button(page, 'References 1')).toBeVisible();
+        }
+        await page.goBack();
+        await expect(page.locator('h1')).toHaveText('Getting started');
+    }
+    await page.locator('figure a[href="/?demo=notes#playground"]').click();
+    await expect(notes).toHaveValue(draft);
+});
+
+test('direct example links open Sections and ignore unknown features', async ({ page }) => {
+    await page.goto('/?demo=sections#playground');
+    const drawer = page.getByRole('complementary', { name: 'Paper navigation' });
+    await expect(drawer).toBeVisible();
+    await expect(button(drawer, /The six experiments/)).toBeFocused();
+    await checkAccessibility(page);
+
+    await page.goto('/?demo=unknown#playground');
+    await expect(page.locator('.pdf-scroll')).toBeVisible();
+    await expect(drawer).toBeHidden();
 });
 
 test('expand, reset and return from documentation without losing draft notes', async ({ page }) => {

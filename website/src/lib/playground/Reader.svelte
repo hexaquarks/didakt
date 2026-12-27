@@ -11,13 +11,16 @@
         PanelLeft,
         Plus,
         Search,
+        Undo2,
+        Redo2,
         X
     } from '@lucide/svelte';
     import { onMount, tick, untrack } from 'svelte';
     import type { PDFDocumentProxy, PDFDocumentLoadingTask } from 'pdfjs-dist';
     import { searchPattern } from './find';
     import { openingPaper } from './papers';
-    import { useWorkspace } from './workspace.svelte';
+    import { useWorkspace, type DrawerTab } from './workspace.svelte';
+    import Drawer from './Drawer.svelte';
     import PassageActions from './PassageActions.svelte';
     import PdfPage from './PdfPage.svelte';
 
@@ -35,12 +38,18 @@
     let requests = $state(0);
     let reader: HTMLElement;
     let actions: PassageActions;
+    let drawer = $state<Drawer>();
+    let toolbarHeight = $state(29);
     let scroll = $state<HTMLDivElement>()!;
     let strip = $state<HTMLDivElement>()!;
     let width = $state(0);
     let height = $state(0);
     // Leave room to align the last sheet at the top, even when two sheets fit.
-    const endSpace = $derived(Math.max(0, height - width * reading.zoom * pageRatio));
+    const lastAnchor = $derived.by(() => {
+        w.jump;
+        return untrack(() => (reading.page === paper.pages ? reading.offset : 0));
+    });
+    const endSpace = $derived(Math.max(0, height - width * reading.zoom * pageRatio * (1 - lastAnchor)));
     let saved = $derived(w.saved.includes(paper.id));
     let find = $state(false);
     let searchInput = $state<HTMLInputElement>()!;
@@ -134,6 +143,7 @@
 
     function fail() {
         loadFailed = true;
+        reading.drawer = undefined;
         find = false;
     }
 
@@ -157,6 +167,8 @@
             const page = scroll.querySelector<HTMLElement>('[data-page="' + reading.page + '"]');
             if (page) {
                 scroll.scrollTop = page.offsetTop + page.offsetHeight * reading.offset;
+                scroll.scrollLeft = page.offsetWidth * reading.left;
+                trackPage();
             }
         });
     });
@@ -193,6 +205,7 @@
 
         reading.page = Number(current.dataset.page);
         reading.offset = Math.max(0, (top - current.offsetTop) / current.offsetHeight);
+        reading.left = scroll.scrollLeft / current.offsetWidth;
     }
 
     function zoom(amount: number) {
@@ -201,7 +214,26 @@
     }
 
     export function hasActiveTool() {
-        return find || actions.hasSelection();
+        return find || w.drawerOpen || actions.hasSelection();
+    }
+
+    function closeDrawer() {
+        reading.drawer = undefined;
+        w.focus('main');
+    }
+
+    async function toggleDrawer(tab: DrawerTab) {
+        if (reading.drawer === tab) {
+            closeDrawer();
+            return;
+        }
+
+        find = false;
+        query = '';
+        revealPage = undefined;
+        reading.drawer = tab;
+        await tick();
+        drawer?.focusCurrent();
     }
 
     async function toggleSearch() {
@@ -210,6 +242,7 @@
         revealPage = undefined;
 
         if (find) {
+            reading.drawer = undefined;
             searchFailed = false;
             await tick();
             searchInput?.focus();
@@ -257,6 +290,33 @@
         }
     }
 
+    export function focusDrawer() {
+        drawer?.focusCurrent();
+    }
+
+    function toolbarKey(key: string) {
+        const current = document.activeElement;
+        if (!(current instanceof HTMLButtonElement) || !current.closest('.toolbar')) {
+            return false;
+        }
+
+        if (key === 'Escape') {
+            w.focus('main');
+            return true;
+        }
+        if (key !== 'ArrowRight' && key !== 'ArrowLeft') {
+            return false;
+        }
+
+        const controls = Array.from(
+            reader.querySelectorAll<HTMLButtonElement>('.toolbar button:enabled')
+        ).filter((control) => control.offsetWidth > 0);
+        const step = key === 'ArrowRight' ? 1 : -1;
+        const index = (controls.indexOf(current) + step + controls.length) % controls.length;
+        controls[index]?.focus({ preventScroll: true });
+        return true;
+    }
+
     export function key(key: string) {
         if (actions.key(key)) {
             return true;
@@ -271,16 +331,38 @@
             return false;
         }
 
+        if (drawer?.key(key) || toolbarKey(key)) {
+            return true;
+        }
+
         switch (key) {
+            case 't':
+            case 'A':
+                toggleDrawer(key === 't' ? 'Sections' : 'Annotations');
+                break;
+            case 'p':
+                closeDrawer();
+                w.thumbnails = !w.thumbnails;
+                break;
+            case '?':
+                w.dialog = 'shortcuts';
+                break;
+            case 'i':
+                w.actionFor(paper.id, 'paper');
+                break;
+            case 'b':
+            case 'f':
+                w.traverse(key === 'b' ? 'back' : 'forward');
+                break;
             case 'ArrowLeft':
             case 'PageUp':
             case 'h':
-                w.goTo(reading.page - 1);
+                w.turnPage(reading.page - 1);
                 break;
             case 'ArrowRight':
             case 'PageDown':
             case 'l':
-                w.goTo(reading.page + 1);
+                w.turnPage(reading.page + 1);
                 break;
             case 'ArrowUp':
             case 'k':
@@ -309,7 +391,7 @@
                     return false;
                 }
                 reading.zoom = Math.min(1, height / width / pageRatio);
-                w.goTo(reading.page);
+                w.turnPage(reading.page);
                 break;
             case '/':
                 toggleSearch();
@@ -320,6 +402,8 @@
             case 'Escape':
                 if (find) {
                     toggleSearch();
+                } else if (w.drawerOpen) {
+                    closeDrawer();
                 } else {
                     w.returnToCollection();
                 }
@@ -332,7 +416,12 @@
     }
 </script>
 
-<section class="reader" bind:this={reader} aria-label="PDF reader">
+<section
+    class="reader"
+    bind:this={reader}
+    style:--toolbar-height={toolbarHeight + 'px'}
+    aria-label="PDF reader"
+>
     <div class="paper-title">
         <button title={paper.title} onclick={() => w.actionFor(paper.id, 'paper')}>{paper.title}</button>
         <button
@@ -346,16 +435,45 @@
             <Bookmark size={16} fill={saved ? 'currentColor' : 'none'} />
         </button>
     </div>
-    <div class="toolbar" inert={loadFailed} role="group" aria-label="PDF controls">
-        <button aria-label="Sections" title="Sections" onclick={() => (w.dialog = 'sections')}>
+    <div
+        class="toolbar"
+        bind:offsetHeight={toolbarHeight}
+        inert={loadFailed}
+        role="group"
+        aria-label="PDF controls"
+    >
+        <button
+            aria-label="Sections"
+            title="Sections"
+            aria-expanded={reading.drawer === 'Sections'}
+            onclick={() => toggleDrawer('Sections')}
+        >
             <List size={15} /> <span class="optional">Sections</span>
         </button>
+        <div class="control-group history">
+            <button
+                aria-label="Jump back"
+                title="Jump back"
+                disabled={!reading.back.length}
+                onclick={() => w.traverse('back')}
+            >
+                <Undo2 size={15} />
+            </button>
+            <button
+                aria-label="Jump forward"
+                title="Jump forward"
+                disabled={!reading.forward.length}
+                onclick={() => w.traverse('forward')}
+            >
+                <Redo2 size={15} />
+            </button>
+        </div>
         <div class="control-group">
             <button
                 title="Previous page"
                 aria-label="Previous page"
                 disabled={reading.page === 1}
-                onclick={() => w.goTo(reading.page - 1)}
+                onclick={() => w.turnPage(reading.page - 1)}
             >
                 <ArrowLeft size={15} />
             </button>
@@ -366,7 +484,7 @@
                 title="Next page"
                 aria-label="Next page"
                 disabled={reading.page === paper.pages}
-                onclick={() => w.goTo(reading.page + 1)}
+                onclick={() => w.turnPage(reading.page + 1)}
             >
                 <ArrowRight size={15} />
             </button>
@@ -450,9 +568,12 @@
             <a href={pdfUrl} target="_blank" rel="noreferrer">Open original PDF</a>
         </div>
     {:else}
-        <div class="viewport">
+        <div class={['viewport', { collapsed: !w.thumbnails }]}>
+            {#if w.drawerOpen}
+                <Drawer bind:this={drawer} {scroll} close={closeDrawer} />
+            {/if}
             {#if w.thumbnails}
-                <div class="rail">
+                <div class="rail" inert={w.drawerOpen}>
                     <div>
                         Pages
                         <button
@@ -486,6 +607,7 @@
             {:else}
                 <button
                     class="open-thumbs"
+                    inert={w.drawerOpen}
                     aria-label="Show thumbnails"
                     title="Show thumbnails"
                     onclick={() => (w.thumbnails = true)}
@@ -538,9 +660,11 @@
         height: 100%;
         padding: 0 4px;
         container: pdf / inline-size;
+        margin-left: var(--extension);
     }
 
     .paper-title {
+        margin-left: calc(0px - var(--extension));
         display: flex;
         gap: 6px;
         align-items: flex-start;
@@ -617,18 +741,35 @@
         color: var(--meta);
     }
 
+    .toolbar [aria-expanded='true'] {
+        color: var(--cyan);
+        background: #314252;
+    }
+
     .viewport {
+        --gap: min(2.5cqw, 16px);
+        --rail: 22%;
+        position: relative;
         display: flex;
         flex: 1;
         gap: 5px;
         min-height: 0;
-        margin-top: min(2.5cqw, 16px);
+        margin-top: var(--gap);
+    }
+
+    .viewport.collapsed {
+        --rail: 24px;
+    }
+
+    .rail[inert],
+    .open-thumbs[inert] {
+        visibility: hidden;
     }
 
     .rail {
         display: flex;
         flex-direction: column;
-        width: 22%;
+        width: var(--rail);
         border-right: 1px solid var(--line);
     }
 
@@ -667,7 +808,7 @@
     }
 
     .open-thumbs {
-        width: 24px;
+        width: var(--rail);
         align-self: start;
         min-height: 32px;
     }
@@ -713,7 +854,20 @@
         color: var(--cyan);
     }
 
+    @media (min-width: 1101px) {
+        .paper-title {
+            min-height: 5.18em;
+            align-items: center;
+        }
+    }
+
     @container pdf (max-width: 475px) {
+        .viewport,
+        .viewport.collapsed {
+            --rail: 0px;
+        }
+
+        .history,
         .rail,
         .open-thumbs,
         .optional,

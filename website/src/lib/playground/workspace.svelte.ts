@@ -1,7 +1,7 @@
 import { createContext } from 'svelte';
 import type { Annotation, Ink } from './highlights';
 import { answerFor, questions, type Answer } from './answers';
-import { openingPaper, paperById, papers, type Paper, type Subject } from './papers';
+import { openingPaper, paperById, papers, type Destination, type Paper, type Subject } from './papers';
 
 export type Pane = 'tree' | 'main' | 'side';
 export type Side = 'AI Chat' | 'Notes' | 'Citations';
@@ -23,7 +23,6 @@ export type Dialog =
     | 'remove'
     | 'settings'
     | 'cite'
-    | 'sections'
     | 'project-name'
     | 'add-papers';
 
@@ -32,10 +31,18 @@ interface Exchange {
     answer?: Answer;
 }
 
+export type DrawerTab = 'Sections' | 'Annotations';
+
 interface Reading {
     page: number;
     zoom: number;
     offset: number;
+    left: number;
+    back: Destination[];
+    forward: Destination[];
+    drawer?: DrawerTab;
+    filter: string;
+    folded: string[];
     annotations: Annotation[];
     note: string;
     draft: string;
@@ -62,6 +69,11 @@ function firstRead(paper: Paper): Reading {
         page: opening ? 4 : 1,
         zoom: 1,
         offset: 0,
+        left: 0,
+        back: [],
+        forward: [],
+        filter: '',
+        folded: [],
         annotations: [],
         note: opening
             ? 'Figure 1 (p. 4) — Compare the visible water level with the hidden connection in the U-tube.'
@@ -105,6 +117,7 @@ export class Workspace {
 
     paper = $derived(paperById(this.activeId));
     reading = $derived(this.readings[this.activeId]);
+    drawerOpen = $derived(this.screen === 'reader' && this.pane !== 'tree' && !!this.reading.drawer);
     selected = $derived(paperById(this.selectedId));
     project = $derived(this.projects[this.projectIndex]);
     noted = $derived(papers.filter((paper) => this.readings[paper.id].note.trim()));
@@ -205,9 +218,50 @@ export class Workspace {
         }
     }
 
-    goTo(page: number, focus = true) {
-        this.reading.page = Math.max(1, Math.min(this.paper.pages, page));
-        this.reading.offset = 0;
+    private position(): Destination {
+        const { page, offset, left } = this.reading;
+        return { page, top: offset, left };
+    }
+
+    // Like the native reader, remember deliberate jumps separately from page turns and scrolling.
+    goTo(target: number | Destination, focus = true) {
+        const reading = this.reading;
+        const next = typeof target === 'number' ? { page: target, top: 0 } : target;
+        if (
+            reading.page !== next.page ||
+            Math.abs(reading.offset - next.top) > 0.003 ||
+            Math.abs(reading.left - (next.left ?? 0)) > 0.003
+        ) {
+            reading.back.push(this.position());
+            if (reading.back.length > 100) {
+                reading.back.shift();
+            }
+            reading.forward = [];
+        }
+
+        this.move(next, focus);
+    }
+
+    turnPage(page: number) {
+        if (page >= 1 && page <= this.paper.pages) {
+            this.move({ page, top: 0 }, true);
+        }
+    }
+
+    traverse(direction: 'back' | 'forward') {
+        const reading = this.reading;
+        const next = reading[direction].pop();
+        if (next) {
+            const reverse = direction === 'back' ? reading.forward : reading.back;
+            reverse.push(this.position());
+            this.move(next, true);
+        }
+    }
+
+    private move(destination: Destination, focus: boolean) {
+        this.reading.page = destination.page;
+        this.reading.offset = destination.top;
+        this.reading.left = destination.left ?? 0;
         this.jump += 1;
         if (focus) {
             this.focus('main');

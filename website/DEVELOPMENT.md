@@ -44,7 +44,9 @@ The older papers use CCITT images. The build copies the matching decoder from PD
 - The six PLOS ONE papers live in `static/papers/`. See [Papers and credits](src/routes/credits/+page.svelte)
   for attribution. Check the article and figure licenses before replacing a paper.
 - Keep titles, authors, page counts, section locations and citation links in `src/lib/playground/papers.ts`
-  consistent with the PDFs. These editions all use the same page dimensions.
+  consistent with the PDFs. These editions have the same page dimensions and no embedded bookmarks.
+  The sample outline measures headings from the top and left as fractions of the page.
+  The images in `static/guide/` show the linked playground examples at double resolution.
   The four citation formats in `citations.ts` come from `format_set` in `../src/citation.rs`.
 - Check each answer in `answers.ts` and `explanations.ts` against the cited page.
   The playground uses scripted answers and sends no questions to a provider.

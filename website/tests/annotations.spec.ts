@@ -58,6 +58,27 @@ test('highlights follow the passage through zoom, tab switches and removal', asy
     await expect(mark).toHaveCount(0);
 });
 
+test('Annotations returns to the highlighted passage and follows removals', async ({ page, isMobile }) => {
+    await start(page);
+    await selectCaption(page, isMobile);
+    await page.keyboard.press('h');
+    await expect(rendered(page, 4).locator('.highlight')).toBeVisible();
+    await button(page, 'Next page').click();
+    await page.keyboard.press('Shift+A');
+
+    const panel = page.getByRole('complementary', { name: 'Paper navigation' });
+    await button(panel, /Figure 1. Diagrams/).click();
+    await expect(page.locator('.count')).toHaveText('4/9');
+    await expect(rendered(page, 4).locator('.highlight')).toBeInViewport();
+    if (!isMobile) {
+        await button(panel, 'Close paper navigation').click();
+    }
+    await selectCaption(page, isMobile);
+    await page.keyboard.press('u');
+    await page.keyboard.press('Shift+A');
+    await expect(panel.getByRole('status')).toHaveText('No highlights');
+});
+
 test('adding a passage saves a note with the original page number', async ({ page, isMobile }) => {
     await start(page);
     await button(page, 'Find in PDF').click();

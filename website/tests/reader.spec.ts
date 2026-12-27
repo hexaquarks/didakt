@@ -17,7 +17,7 @@ test('read the PDF, change scale, follow a section and search actual page text',
     await expect(button(reader, /^Fit width/)).toHaveText('100%');
 
     await button(reader, 'Sections').click();
-    await button(page.getByRole('dialog'), /Discussion/).click();
+    await button(reader, /Discussion/).click();
     await expect(reader.locator('.count')).toHaveText('5/9');
     await expect(rendered(page, 5)).toContainText('Discussion');
 

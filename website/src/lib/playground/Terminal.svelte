@@ -19,6 +19,7 @@
 
     let terminal: HTMLElement;
     let tree: Tree;
+    let treeWidth = $state(0);
     let reader = $state<Reader>()!;
     let side = $state<Side>()!;
     let collection = $state<Collection>()!;
@@ -42,6 +43,9 @@
         }
 
         target.focus({ preventScroll: true });
+        if (w.pane === 'main' && w.drawerOpen) {
+            reader?.focusDrawer();
+        }
     }
 
     let handledFocus = untrack(() => w.focusChange);
@@ -76,6 +80,11 @@
     });
 
     function measureTabEdges() {
+        // WebKit can deliver a queued scroll while navigating back to the guide.
+        if (!tabList) {
+            return;
+        }
+
         clippedStart = tabList.scrollLeft > 1;
         clippedEnd = tabList.scrollLeft + tabList.clientWidth < tabList.scrollWidth - 1;
     }
@@ -254,7 +263,7 @@
             return true;
         }
 
-        if (key === 'y' || key === 'a' || key === 'b') {
+        if (key === 'y' || key === 'a' || (key === 'b' && w.pane === 'side')) {
             w.actionFor(w.activeId, paperActions[key]);
             return true;
         }
@@ -345,7 +354,8 @@
 <svelte:window onkeydown={handleKey} onfocusin={selectPane} onpointerdown={selectPane} />
 
 <section
-    class={['terminal', { 'no-tree': w.treeHidden, reading }]}
+    class={['terminal', { 'no-tree': w.treeHidden, 'with-drawer': w.drawerOpen, reading }]}
+    style:--tree-size={treeWidth + 'px'}
     data-pane-active={w.pane}
     aria-label="Interactive Didakt sample"
     bind:this={terminal}
@@ -362,7 +372,7 @@
         {/each}
     </div>
     <div class="terminal-workspace">
-        <div class="tree" data-pane="tree" tabindex="-1">
+        <div class="tree" data-pane="tree" tabindex="-1" bind:offsetWidth={treeWidth} inert={w.drawerOpen}>
             <Tree bind:this={tree} />
         </div>
         <div class="tab-line">

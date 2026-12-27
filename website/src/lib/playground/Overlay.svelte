@@ -39,7 +39,6 @@
         shortcuts: 'Playground keys',
         paper: 'Paper details',
         remove: 'Remove saved paper?',
-        sections: 'Sections',
         cite: 'Cite paper',
         settings: 'Playground settings',
         reset: 'Reset playground?'
@@ -55,7 +54,11 @@
         ['h / l', 'Previous / next page'],
         ['+ / -', 'Zoom in / out'],
         ['w / 0', 'Fit width / page'],
-        ['/', 'Find'],
+        ['t / A', 'Sections / Annotations'],
+        ['p', 'Show or hide thumbnails'],
+        ['b / f', 'Jump back / forward'],
+        ['i', 'Paper details'],
+        ['/', 'Find in the PDF or filter sections'],
         ['h / c / u', 'Highlight selection / choose color / remove'],
         ['Ctrl-x e', 'Explain page in chat or export a note'],
         ['Ctrl-x f', 'Focus a page link in chat'],
@@ -248,19 +251,6 @@
                 <button class="t-action">Create project</button>
             </div>
         </form>
-    {:else if kind === 'sections'}
-        <div class="options">
-            {#each w.paper.sections as [name, page]}
-                <button
-                    onclick={() => {
-                        w.goTo(page);
-                        close();
-                    }}
-                >
-                    {name}<span>p. {page}</span>
-                </button>
-            {/each}
-        </div>
     {:else if kind === 'paper'}
         <p>{paper.title}</p>
         <p class="authors">{paper.authors.join(', ')}</p>

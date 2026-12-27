@@ -1,7 +1,8 @@
 <script lang="ts">
+    import { ArrowRight } from '@lucide/svelte';
     import Guide from '../../lib/components/Guide.svelte';
     import Command from '../../lib/components/Command.svelte';
-    import { brew, cargo, release, repository } from '../../lib/site';
+    import { brew, cargo, release, repository, type Example } from '../../lib/site';
 
     const chapters = [
         { id: 'install', title: 'Installation' },
@@ -22,6 +23,18 @@
         content="Install Didakt on macOS or Linux. Find research papers, read PDFs, save notes and export a bibliography from the terminal."
     />
 </svelte:head>
+
+{#snippet example(feature: Example, caption: string, alt: string, width: number, height: number)}
+    <figure>
+        <img src={'/guide/' + feature + '.webp'} {width} {height} {alt} loading="lazy" />
+        <figcaption>
+            <span>{caption}</span>
+            <a href={'/?demo=' + feature + '#playground'} aria-label={'Open in playground — ' + caption}>
+                Open in playground <ArrowRight size={17} />
+            </a>
+        </figcaption>
+    </figure>
+{/snippet}
 
 <Guide
     {chapters}
@@ -96,6 +109,13 @@
             fields. Open Settings with <kbd>Ctrl-x</kbd> <kbd>s</kbd> to choose sources or limit results to papers
             with readable PDFs.
         </p>
+        {@render example(
+            'browse',
+            'Papers by Sarah Jelbert',
+            'Two crow studies in Browse match the author search for Jelbert.',
+            1582,
+            720
+        )}
         <h3>Follow a subject</h3>
         <p>
             Select a subject and press <kbd>s</kbd> to star it. Open <strong>What’s new</strong>
@@ -113,12 +133,27 @@
         </p>
         <p>
             Scroll with the wheel or <kbd>j</kbd> and <kbd>k</kbd>. Turn a page with the left and right
-            arrows. Press <kbd>w</kbd> to fit the width or <kbd>0</kbd> to see a whole page. Select a
-            thumbnail to jump to a figure. Use <strong>Sections</strong> when the paper has an outline.
+            arrows. Press <kbd>w</kbd> to fit the width or <kbd>0</kbd> to see a whole page. Select a thumbnail
+            to jump to a figure.
         </p>
+        <h3>Jump to a section</h3>
         <p>
-            To mark a passage, select the text and press <kbd>h</kbd>. Press <kbd>c</kbd> to choose a color or
-            <kbd>u</kbd> to remove a highlight at the selection.
+            Press <kbd>t</kbd> to open <strong>Sections</strong>. If the PDF has an outline, type <kbd>/</kbd>
+            to filter its headings. Press <kbd>Enter</kbd> to jump to a heading and <kbd>b</kbd> to go back. The
+            playground includes a hand-built outline for each sample paper.
+        </p>
+        {@render example(
+            'sections',
+            'The six experiments in Figure 1',
+            'The Sections panel beside the crow experiment diagrams on page 4.',
+            1538,
+            908
+        )}
+        <h3>Mark a passage</h3>
+        <p>
+            Select text and press <kbd>h</kbd> to highlight it. Press <kbd>c</kbd> to choose a color or
+            <kbd>u</kbd> to remove the highlight. Press <kbd>Shift</kbd> + <kbd>A</kbd>
+            to open <strong>Annotations</strong> and return to a passage.
         </p>
     </section>
 
@@ -151,6 +186,13 @@
             <strong>Insert link to PDF page</strong> from <kbd>Ctrl-x</kbd> <kbd>a</kbd>. Find your paper
             notes together in <strong>All notes</strong>.
         </p>
+        {@render example(
+            'notes',
+            'A note about the U-tube',
+            'A note compares the water level and the hidden connection in the U-tube on page 4.',
+            1920,
+            710
+        )}
         <p>
             Use a project notebook to compare findings across papers. While editing, press
             <kbd>Ctrl-x</kbd> <kbd>i</kbd> to insert a source and <kbd>Ctrl-x</kbd> <kbd>g</kbd>
@@ -170,6 +212,13 @@
             <strong>Cited by</strong> looks forward to papers that cite this one. Coverage depends on the
             source. Press <kbd>Space</kbd> to filter for available PDFs.
         </p>
+        {@render example(
+            'citations',
+            'References from the crow study',
+            'Citations shows the earlier string-pulling study under References.',
+            1920,
+            710
+        )}
         <p>
             To cite one paper, choose <strong>Cite</strong> in Actions. Didakt formats the selected edition as APA
             7, BibTeX, IEEE or Chicago author-date. Check the authors and publication details against the PDF before
@@ -228,3 +277,38 @@
         </p>
     </section>
 </Guide>
+
+<style>
+    figure {
+        margin-block: 26px 30px;
+    }
+
+    figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+        background: black;
+        border-radius: 7px;
+    }
+
+    figcaption {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px 18px;
+        margin-top: 10px;
+        color: var(--secondary);
+        line-height: 1.35;
+        font-size: 17px;
+    }
+
+    figcaption a {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 620;
+        color: var(--jade);
+        min-height: 32px;
+    }
+</style>

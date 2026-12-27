@@ -7,6 +7,18 @@ export const subjects = {
 
 export type Subject = keyof typeof subjects;
 
+// The published files have no bookmarks. Positions are fractions of the original page.
+export interface Destination {
+    page: number;
+    top: number;
+    left?: number;
+}
+
+export interface Section extends Destination {
+    title: string;
+    children?: Section[];
+}
+
 export interface Paper {
     id: string;
     shortTitle: string;
@@ -16,7 +28,7 @@ export interface Paper {
     issue: string;
     subjects: Subject[];
     pages: number;
-    sections: [string, number][];
+    sections: Section[];
     references: string[];
     summary: string;
 }
@@ -38,12 +50,38 @@ export const papers: Paper[] = [
         subjects: ['bio.ASZ', 'psy.ECP'],
         pages: 9,
         sections: [
-            ['Abstract and introduction', 1],
-            ['Methods', 3],
-            ['The six experiments', 4],
-            ['Results', 4],
-            ['Discussion', 5],
-            ['References', 8]
+            { title: 'Abstract', page: 1, top: 0.213 },
+            { title: 'Introduction', page: 1, top: 0.529 },
+            {
+                title: 'Methods',
+                page: 3,
+                top: 0.267,
+                children: [
+                    { title: 'Ethics statement', page: 3, top: 0.29 },
+                    { title: 'Subjects', page: 3, top: 0.345 },
+                    { title: 'Initial training', page: 3, top: 0.506 },
+                    { title: 'General procedure', page: 3, top: 0.747 },
+                    { title: 'Specific procedure and materials', page: 3, top: 0.321, left: 0.5 }
+                ]
+            },
+            { title: 'Figure 1. The six experiments', page: 4, top: 0 },
+            {
+                title: 'Results',
+                page: 4,
+                top: 0.701,
+                left: 0.5,
+                children: [
+                    { title: 'Water or sand', page: 4, top: 0.848, left: 0.5 },
+                    { title: 'Sinking or floating', page: 5, top: 0.461 },
+                    { title: 'Solid or hollow', page: 5, top: 0.623 },
+                    { title: 'Narrow or wide tubes', page: 5, top: 0.784 },
+                    { title: 'Different water levels', page: 5, top: 0.175, left: 0.5 },
+                    { title: 'U-tube', page: 5, top: 0.282, left: 0.5 }
+                ]
+            },
+            { title: 'Discussion', page: 5, top: 0.442, left: 0.5 },
+            { title: 'Supporting information', page: 8, top: 0.162 },
+            { title: 'References', page: 8, top: 0.306 }
         ],
         references: ['0009345'],
         summary:
@@ -65,12 +103,36 @@ export const papers: Paper[] = [
         subjects: ['bio.ASZ', 'psy.ECP'],
         pages: 9,
         sections: [
-            ['Abstract and introduction', 1],
-            ['Methods', 2],
-            ['Test apparatus', 3],
-            ['Results', 5],
-            ['Discussion', 7],
-            ['References', 9]
+            { title: 'Abstract', page: 1, top: 0.211 },
+            { title: 'Introduction', page: 1, top: 0.572 },
+            {
+                title: 'Methods',
+                page: 2,
+                top: 0.161,
+                left: 0.5,
+                children: [
+                    { title: 'Subjects', page: 2, top: 0.266, left: 0.5 },
+                    { title: 'Stone dropping', page: 2, top: 0.559, left: 0.5 },
+                    { title: 'Multi-stone training', page: 2, top: 0.72, left: 0.5 },
+                    { title: 'Water or sand', page: 3, top: 0.585 },
+                    { title: 'Colored U-tube', page: 4, top: 0.493, left: 0.5 },
+                    { title: 'Uncovered U-tube', page: 5, top: 0.257 },
+                    { title: 'Analysis', page: 5, top: 0.235, left: 0.5 }
+                ]
+            },
+            {
+                title: 'Results',
+                page: 5,
+                top: 0.574,
+                left: 0.5,
+                children: [
+                    { title: 'Colored U-tube', page: 6, top: 0.42, left: 0.5 },
+                    { title: 'Uncovered U-tube', page: 6, top: 0.541, left: 0.5 },
+                    { title: 'First choices', page: 6, top: 0.826, left: 0.5 }
+                ]
+            },
+            { title: 'Discussion', page: 7, top: 0.459 },
+            { title: 'References', page: 9, top: 0.178 }
         ],
         references: ['0092895', '0009345'],
         summary:
@@ -93,12 +155,31 @@ export const papers: Paper[] = [
         subjects: ['bio.ASZ', 'psy.ECP'],
         pages: 7,
         sections: [
-            ['Abstract and introduction', 1],
-            ['Materials and methods', 2],
-            ['Results', 4],
-            ['Performance graphs', 5],
-            ['Discussion', 6],
-            ['References', 7]
+            { title: 'Abstract', page: 1, top: 0.203 },
+            { title: 'Introduction', page: 1, top: 0.547 },
+            {
+                title: 'Materials and methods',
+                page: 2,
+                top: 0.392,
+                left: 0.5,
+                children: [
+                    { title: 'Subjects', page: 2, top: 0.471, left: 0.5 },
+                    { title: 'Materials', page: 3, top: 0.068 },
+                    { title: 'General procedure', page: 3, top: 0.506 },
+                    { title: 'Data analysis', page: 3, top: 0.772, left: 0.5 }
+                ]
+            },
+            {
+                title: 'Results',
+                page: 4,
+                top: 0.428,
+                children: [
+                    { title: 'Standard string pulling', page: 4, top: 0.452 },
+                    { title: 'String discrimination', page: 5, top: 0.552, left: 0.5 }
+                ]
+            },
+            { title: 'Discussion', page: 6, top: 0.403 },
+            { title: 'References', page: 7, top: 0.491 }
         ],
         references: [],
         summary:
@@ -121,12 +202,31 @@ export const papers: Paper[] = [
         subjects: ['bio.ASZ', 'bio.EEBS', 'psy.ECP'],
         pages: 12,
         sections: [
-            ['Abstract and introduction', 1],
-            ['Materials and methods', 2],
-            ['Tube designs', 3],
-            ['Results', 5],
-            ['Discussion', 8],
-            ['References', 11]
+            { title: 'Abstract', page: 1, top: 0.228 },
+            { title: 'Introduction', page: 1, top: 0.665 },
+            {
+                title: 'Materials and methods',
+                page: 2,
+                top: 0.148,
+                left: 0.5,
+                children: [
+                    { title: 'Food hidden in tubes', page: 2, top: 0.172, left: 0.5 },
+                    { title: 'Food hidden under bowls', page: 4, top: 0.429, left: 0.5 },
+                    { title: 'Analysis', page: 5, top: 0.595 }
+                ]
+            },
+            {
+                title: 'Results',
+                page: 5,
+                top: 0.108,
+                left: 0.5,
+                children: [
+                    { title: 'Tubes', page: 5, top: 0.132, left: 0.5 },
+                    { title: 'Bowls', page: 8, top: 0.112, left: 0.5 }
+                ]
+            },
+            { title: 'Discussion', page: 8, top: 0.765, left: 0.5 },
+            { title: 'References', page: 11, top: 0.421 }
         ],
         references: [],
         summary:
@@ -142,12 +242,28 @@ export const papers: Paper[] = [
         subjects: ['bio.ASZ', 'psy.ECP'],
         pages: 16,
         sections: [
-            ['Abstract and introduction', 1],
-            ['Experiment 1', 4],
-            ['Experiment 2', 6],
-            ['Discussion', 10],
-            ['Materials and methods', 13],
-            ['References', 15]
+            { title: 'Abstract', page: 1, top: 0.185 },
+            { title: 'Introduction', page: 1, top: 0.733 },
+            {
+                title: 'Results and discussion',
+                page: 4,
+                top: 0.378,
+                children: [
+                    { title: 'Experiment 1', page: 4, top: 0.402 },
+                    { title: 'Experiment 2', page: 6, top: 0.56, left: 0.5 },
+                    { title: 'Concluding remarks', page: 10, top: 0.746 }
+                ]
+            },
+            {
+                title: 'Materials and methods',
+                page: 13,
+                top: 0.242,
+                children: [
+                    { title: 'Experiment 1', page: 13, top: 0.265 },
+                    { title: 'Experiment 2', page: 14, top: 0.428 }
+                ]
+            },
+            { title: 'References', page: 15, top: 0.878 }
         ],
         references: [],
         summary:
@@ -163,12 +279,39 @@ export const papers: Paper[] = [
         subjects: ['bio.EEBS', 'math.MS'],
         pages: 8,
         sections: [
-            ['Abstract and introduction', 1],
-            ['Results', 2],
-            ['Discussion', 3],
-            ['Methods', 4],
-            ['Model diagram', 5],
-            ['References', 7]
+            { title: 'Abstract', page: 1, top: 0.17 },
+            { title: 'Introduction', page: 1, top: 0.58 },
+            {
+                title: 'Results',
+                page: 2,
+                top: 0.844,
+                children: [
+                    { title: 'Watched by a conspecific', page: 2, top: 0.297, left: 0.5 },
+                    { title: 'Onlooker distance and social status', page: 3, top: 0.202 }
+                ]
+            },
+            {
+                title: 'Discussion',
+                page: 3,
+                top: 0.243,
+                left: 0.5,
+                children: [
+                    { title: 'Empirical predictions', page: 3, top: 0.588, left: 0.5 },
+                    { title: 'The larger debate', page: 4, top: 0.241, left: 0.5 }
+                ]
+            },
+            {
+                title: 'Methods',
+                page: 4,
+                top: 0.576,
+                left: 0.5,
+                children: [
+                    { title: 'Memory chunks', page: 4, top: 0.826, left: 0.5 },
+                    { title: 'Model flowchart', page: 5, top: 0 },
+                    { title: 'Behavioral rules', page: 5, top: 0.746, left: 0.5 }
+                ]
+            },
+            { title: 'References', page: 7, top: 0.317 }
         ],
         references: [],
         summary:
