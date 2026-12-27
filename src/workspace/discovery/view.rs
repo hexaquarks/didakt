@@ -526,7 +526,12 @@ fn draw_tree(
             hits.branches.push((disclosure.intersection(row), index));
         }
 
-        if first_line_visible && column + STAR_TARGET_COLUMNS <= row.width {
+        if first_line_visible
+            && column + STAR_TARGET_COLUMNS <= row.width
+            && tree
+                .available_route_for_filter(subject_row, filter)
+                .is_some()
+        {
             let star = Rect::new(row.x + column, row.y, STAR_TARGET_COLUMNS, 1);
             hits.stars.push((star, position));
         }
@@ -809,7 +814,6 @@ fn tree_item(
     let node = tree.node(index);
     let current = is_current_subject(discovery, row);
     let filter = visible_filter(discovery);
-    let favorite = tree.is_favorite_for_filter(row, filter);
     let indent = star_column(tree, index);
 
     let mut style = theme::title(active);
@@ -846,7 +850,11 @@ fn tree_item(
 
     let mut prefix = line_start(indent, true);
 
-    prefix.spans.push(subject_star(favorite));
+    if let Some(favorite) = tree.favorite_for_filter(row, filter) {
+        prefix.spans.push(subject_star(favorite));
+    } else {
+        prefix.push_span(" ");
+    }
     prefix.push_span(" ");
 
     let code = label.code.clone();
@@ -1249,7 +1257,7 @@ fn draw_results_header(
     let area = column.area;
 
     let sort_enabled = discovery.next_sort().is_some();
-    let sort_key_available = sort_enabled && focused && discovery.subject_for_star().is_none();
+    let sort_key_available = sort_enabled && focused && discovery.focused_subject().is_none();
     let controls = FeedControls::new(discovery, sort_key_available, area.width);
     let controls_width = controls.width().max(MIN_FEED_COLUMNS);
     let top_toolbar = discovery.findings.is_none()
@@ -2601,17 +2609,7 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
         }
 
         if discovery.pane == Pane::Categories {
-            if let Some(index) = discovery.subject_for_star() {
-                let star = if discovery.tree.is_favorite(index) {
-                    "Unstar"
-                } else {
-                    "Star"
-                };
-                footer.subject_controls(star);
-            } else {
-                footer.shortcut(StatusCommand::Key(KeyCode::Char('f')), "f", "Filter");
-                footer.shortcut(StatusCommand::Key(KeyCode::Char('v')), "v", "Lists");
-            }
+            subject_controls(&discovery.tree, footer);
         }
     }
 
@@ -2625,6 +2623,21 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
     if paper_selected && let Some(column) = preview_column {
         footer.preview_findings(column);
     }
+}
+
+fn subject_controls(tree: &SubjectTree, footer: &mut PaneFooter) {
+    if let Some(row) = tree.cursor {
+        if let Some(favorite) = tree.favorite_for_filter(row, &tree.filter) {
+            footer.subject_controls(if favorite { "Unstar" } else { "Star" });
+            return;
+        }
+
+        let expanded = tree.filter.is_empty() && tree.is_expanded(row.index);
+        footer.open_shortcut(if expanded { "Collapse" } else { "Expand" });
+    }
+
+    footer.shortcut(StatusCommand::Key(KeyCode::Char('f')), "f", "Filter");
+    footer.shortcut(StatusCommand::Key(KeyCode::Char('v')), "v", "Lists");
 }
 
 #[cfg(test)]

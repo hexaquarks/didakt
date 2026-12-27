@@ -7862,6 +7862,61 @@ fn clicking_a_star_after_scrolling_stars_that_row_and_reveals_the_keyboard_curso
 }
 
 #[test]
+fn filtered_provider_branches_expand_to_available_subjects_without_offering_a_star() {
+    for (width, height, key) in [
+        (144, 43, None),
+        (58, 18, Some(KeyCode::Enter)),
+        (58, 18, Some(KeyCode::Right)),
+    ] {
+        let mut workspace = Workspace::default();
+        open_from_navigation(&mut workspace);
+        press(&mut workspace, KeyCode::Char('u'));
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Char(' '));
+        press(&mut workspace, KeyCode::Enter);
+        workspace.take_discovery_update();
+
+        filter_subjects(&mut workspace, "astronomy");
+        press(&mut workspace, KeyCode::Down);
+        let filtered = render(&workspace, width, height);
+        assert!(filtered.contains("Expand"), "{filtered}");
+        assert!(!filtered.contains("☆ astro"), "{filtered}");
+        assert!(!filtered.contains("Star"), "{filtered}");
+
+        if let Some(key) = key {
+            press(&mut workspace, key);
+        } else {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            assert!(mouse_at(
+                &mut workspace,
+                &mut terminal,
+                "Astrophysics",
+                LEFT_CLICK
+            ));
+        }
+
+        assert!(workspace.take_discovery_update().is_none());
+        let expanded = render(&workspace, width, height);
+        assert!(expanded.contains("Collapse"), "{expanded}");
+        assert!(expanded.contains("☆ astro.GA"), "{expanded}");
+
+        press(&mut workspace, KeyCode::Down);
+        let child = render(&workspace, width, height);
+        assert!(child.contains("☆ astro.GA"), "{child}");
+        press(&mut workspace, KeyCode::Char('s'));
+        let starred = render(&workspace, width, height);
+        assert!(starred.contains("★ astro.GA"), "{starred}");
+
+        press(&mut workspace, KeyCode::Enter);
+        let request = workspace.take_discovery_update().unwrap();
+        assert_eq!(
+            request.query.unwrap().route(),
+            Route::Arxiv(Some("astro-ph.GA"))
+        );
+    }
+}
+
+#[test]
 fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_results() {
     for (width, height) in [(120, 28), (58, 18)] {
         let mut workspace = Workspace::default();

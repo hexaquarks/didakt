@@ -750,7 +750,7 @@ impl Discovery {
         }
     }
 
-    fn subject_for_star(&self) -> Option<SubjectRow> {
+    fn focused_subject(&self) -> Option<SubjectRow> {
         if self.pane == Pane::Categories {
             self.tree.cursor
         } else {
@@ -915,7 +915,7 @@ impl Discovery {
             KeyCode::Char('f') => self.begin_input(Pane::Categories),
             KeyCode::Char('v') => self.show_category_list(self.tree.list.other()),
             KeyCode::Char('s') => {
-                if let Some(row) = self.subject_for_star() {
+                if let Some(row) = self.focused_subject() {
                     self.tree.toggle_favorite(row);
                 } else {
                     self.cycle_feed();
@@ -985,6 +985,18 @@ impl Discovery {
     }
 
     fn handle_tree_key(&mut self, key: KeyCode, focus_after_choice: Pane) {
+        if matches!(key, KeyCode::Enter | KeyCode::Right | KeyCode::Char('l'))
+            && let Some(record) = self.tree.open_filtered_branch()
+        {
+            // Start at the branch so its children are visible even in a short pane.
+            self.unfiltered_all = None;
+            self.hits.get_mut().categories.scroll = ListScroll::at(ListPosition {
+                record,
+                ..ListPosition::default()
+            });
+            return;
+        }
+
         if let Some(row) = self.tree.handle_key(key) {
             let native = self.tree.requested_route(row);
             self.choose_subject(row.index, native, focus_after_choice);
