@@ -261,7 +261,11 @@
         aria-label="Subject tree"
         bind:this={branches}
         onpointerdown={() => (interactingWithResults = true)}
-        onpointerup={() => (interactingWithResults = false)}
+        onpointerup={() => {
+            // Touch browsers can blur the filter after pointerup, just before the synthetic click.
+            if (editing && interactingWithResults) applyFilter(draft.trim());
+            interactingWithResults = false;
+        }}
         onpointercancel={() => (interactingWithResults = false)}
         onscroll={() => {
             if (!editing) w.subjectScroll = branches.scrollTop;

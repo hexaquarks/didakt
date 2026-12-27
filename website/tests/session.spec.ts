@@ -41,3 +41,16 @@ test('Activity starts populated and returns to the selected event after reading'
     await expect(page.locator('.rows [aria-current]')).toHaveText(event!);
     await expect(rows.first()).toContainText('Opened');
 });
+
+test('Activity opens the note itself and returns to the same row with one Escape', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), 'Activity').click();
+    const row = page.locator('.rows button').filter({ hasText: 'Edited note' }).first();
+    await row.click();
+    await page.keyboard.press('Enter');
+    const editor = page.getByRole('textbox', { name: 'Paper notes' });
+    await expect(editor).toBeFocused();
+    await expect(page.locator('.pdf-scroll')).toHaveCount(0);
+    await editor.press('Escape');
+    await expect(row).toHaveAttribute('aria-current', 'true');
+});

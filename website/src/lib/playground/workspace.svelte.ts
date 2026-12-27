@@ -181,7 +181,14 @@ export class Workspace {
     );
 
     // Discovery is grouped by the day a paper reached the library, not its publication year.
-    arrivals = $derived(this.feed.map((paper, index) => ({ paper, date: dateAgo(Math.floor(index / 3)) })));
+    arrivals = $derived(
+        this.feed
+            .map((paper, index) => {
+                const arrival = dateAgo(Math.floor(index / 3));
+                return { paper, date: paper.published > arrival ? paper.published : arrival };
+            })
+            .sort((a, b) => b.date.localeCompare(a.date))
+    );
     newCount = $derived(
         this.arrivals.filter(({ paper, date }) => date === dateAgo(0) && !this.readIds.includes(paper.id))
             .length

@@ -178,8 +178,9 @@
     }
 </script>
 
-<div class="shelf">
-    <div class="shelf-title">
+<div class={['shelf', { editing }]}>
+    {#if editing}<div class="shelf-title">{current.title}</div>{/if}
+    <div class="shelf-title heading">
         <SquarePen size={15} /> All notes
         <span class="muted">
             {visible.length}
@@ -288,7 +289,7 @@
     <div class="pane-footer">
         {#if current}
             {#if editing}<button onpointerdown={(e) => e.preventDefault()} onclick={() => key('Escape')}>
-                    <kbd>Esc</kbd> <strong>Done</strong>
+                    <kbd>Esc</kbd> Back
                 </button>
             {:else}
                 <button onclick={() => key('Enter')}><kbd>Enter</kbd> <strong>Edit</strong></button>
@@ -302,6 +303,18 @@
 </div>
 
 <style>
+    .shelf.editing .heading,
+    .shelf.editing .shelf-filters,
+    .editing .entries {
+        display: none;
+    }
+    .editing .split {
+        display: flex;
+    }
+    .editing .note-preview {
+        flex: 1;
+        padding: 0;
+    }
     .shelf-title input,
     .shelf-title button {
         max-width: 36%;

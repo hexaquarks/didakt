@@ -3,14 +3,28 @@
     import { onMount, tick } from 'svelte';
     import { useWorkspace } from './workspace.svelte';
     const w = useWorkspace();
-    let list: HTMLDivElement;
+    let list = $state<HTMLDivElement>()!;
     const current = $derived(w.history[w.activityCursor]);
     let unavailable = $state(false);
+    let editing = $state('');
+    let editor = $state<HTMLTextAreaElement>();
+    let initial = '';
+    function finishEdit() {
+        const id = editing;
+        if (!id) return;
+        editing = '';
+        if (w.readings[id].note !== initial) {
+            w.noteEdited[id] = Date.now();
+            w.record('Edited note — ' + current.title, id);
+            w.activityCursor++;
+        }
+        select(w.activityCursor);
+    }
     const canOpen = $derived(
         current && !current.action.startsWith('Removed') && (current.paperId || current.subject)
     );
     function reveal() {
-        list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+        list?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
     }
     onMount(reveal);
     function select(index: number) {
@@ -20,9 +34,13 @@
         tick().then(reveal);
     }
     export function hasActiveFilter() {
-        return false;
+        return !!editing;
     }
     export function key(key: string) {
+        if (editing) {
+            if (key === 'Escape') finishEdit();
+            return key === 'Escape';
+        }
         const last = w.history.length - 1;
         switch (key) {
             case 'ArrowDown':
@@ -63,9 +81,14 @@
                         unavailable = true;
                         break;
                     }
+                    if (entry.action === 'Edited note') {
+                        editing = id;
+                        initial = w.readings[id].note;
+                        tick().then(() => editor?.focus());
+                        break;
+                    }
                     w.openPaper(id);
                     w.activityCursor = Math.max(0, w.history.indexOf(entry));
-                    if (entry.action === 'Edited note') w.showSide('Notes');
                 } else if (current.subject) w.showCollection('Browse', current.subject);
                 break;
             case 'Escape':
@@ -79,51 +102,74 @@
 </script>
 
 <div class="shelf">
-    <div class="shelf-title">
-        <History size={15} /> Activity <span class="muted">UTC</span>{#if unavailable}<span
-                role="status"
-                style="color:#f9be55"
-            >
-                Target unavailable
-            </span>{/if}
-    </div>
-    <div class="rows" bind:this={list}>
-        {#each w.history as event, index}
-            {const Icon = $derived(
-                event.action === 'Opened'
-                    ? Eye
-                    : event.action === 'Saved'
-                      ? Bookmark
-                      : event.action === 'Edited note'
-                        ? FilePenLine
-                        : CirclePlus
-            )}
-            <button
-                aria-current={index === w.activityCursor ? 'true' : undefined}
-                onclick={() => select(index)}
-                onkeydown={(e) => {
-                    if (e.key === 'Enter') {
-                        e.preventDefault();
-                        w.activityCursor = index;
-                        key('Enter');
-                    }
-                }}
-            >
-                <Icon size={14} class="accent" /><span class="muted">{event.action}</span><span>
-                    {event.title}
-                </span>
-                <time class="muted"><span>{event.time.slice(0, 5)}</span>{event.time.slice(5)}</time>
-            </button>
-        {/each}
-    </div>
-    <div class="pane-footer">
-        {#if canOpen}<button onclick={() => key('Enter')}>
-                <kbd>Enter</kbd> <strong>Open</strong>
-            </button>{/if}
-    </div>
+    {#if editing}
+        <div class="shelf-title">{current.title}</div>
+        <textarea
+            bind:this={editor}
+            aria-label="Paper notes"
+            bind:value={w.readings[editing].note}
+            onkeydown={(e) => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    finishEdit();
+                }
+            }}></textarea>
+        <div class="pane-footer"><button onclick={finishEdit}><kbd>Esc</kbd> Back</button></div>
+    {:else}
+        <div class="shelf-title">
+            <History size={15} /> Activity {#if !unavailable}<span class="muted">
+                    UTC
+                </span>{/if}{#if unavailable}<span role="status" style="color:#f9be55">
+                    Target unavailable
+                </span>{/if}
+        </div>
+        <div class="rows" bind:this={list}>
+            {#each w.history as event, index}
+                {const Icon = $derived(
+                    event.action === 'Opened'
+                        ? Eye
+                        : event.action === 'Saved'
+                          ? Bookmark
+                          : event.action === 'Edited note'
+                            ? FilePenLine
+                            : CirclePlus
+                )}
+                <button
+                    aria-current={index === w.activityCursor ? 'true' : undefined}
+                    onclick={() => select(index)}
+                    onkeydown={(e) => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            w.activityCursor = index;
+                            key('Enter');
+                        }
+                    }}
+                >
+                    <Icon size={14} class="accent" /><span class="muted">{event.action}</span><span>
+                        {event.title}
+                    </span>
+                    <time class="muted"><span>{event.time.slice(0, 5)}</span>{event.time.slice(5)}</time>
+                </button>
+            {/each}
+        </div>
+        <div class="pane-footer">
+            {#if canOpen}<button onclick={() => key('Enter')}>
+                    <kbd>Enter</kbd> <strong>Open</strong>
+                </button>{/if}
+        </div>
+    {/if}
 </div>
 
 <style>
+    textarea {
+        flex: 1;
+        min-height: 0;
+        resize: none;
+        background: black;
+        border: 0;
+        color: inherit;
+        font: inherit;
+    }
     .rows {
         overflow: auto;
         flex: 1;
