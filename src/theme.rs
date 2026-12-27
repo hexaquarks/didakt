@@ -50,6 +50,7 @@ pub const TEAL: Color = TEXO.tertiary;
 pub const ERROR: Color = TEXO.error;
 pub(crate) const SCROLLBAR: Color = Color::Indexed(4);
 pub(crate) const MENU: Color = Color::Indexed(5);
+pub(crate) const PICKER_SELECTION: Color = Color::Indexed(13);
 pub const PANEL_PADDING: u16 = 2;
 pub(crate) const LIST_POINTER: &str = "❯";
 

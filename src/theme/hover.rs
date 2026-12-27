@@ -90,7 +90,7 @@ impl Hover {
                 color => color,
             };
             cell.fg = match cell.fg {
-                MUTED if cell.bg != super::SELECTION => TEXT,
+                MUTED if !matches!(cell.bg, super::SELECTION | super::PICKER_SELECTION) => TEXT,
                 TEXT => HOVER_TEXT,
                 color => color,
             };

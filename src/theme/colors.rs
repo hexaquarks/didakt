@@ -15,7 +15,7 @@ impl Theme {
         match role {
             CANVAS => self.background,
             ELEVATED => self.elevated,
-            SELECTION => self.selection,
+            SELECTION | PICKER_SELECTION => self.selection,
             MENU if self.selection == self.elevated => self.background,
             MENU => self.selection,
             FOCUS_TINT => self.hover,
@@ -145,7 +145,9 @@ impl Theme {
             cell.modifier.insert(Modifier::UNDERLINED);
         }
 
-        if filled {
+        if surface == PICKER_SELECTION && self.selection == self.elevated {
+            (cell.fg, cell.bg) = self.filled(self.primary);
+        } else if filled {
             (cell.fg, cell.bg) = self.filled(cell.bg);
         } else if matches!(cell.symbol(), "▏" | "▌" | "▐" | "▕" | "❯" | "›") {
             if contrast(cell.fg, cell.bg) < INDICATOR_CONTRAST {
@@ -182,7 +184,7 @@ fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool, hovered
         cell.fg = Color::Reset;
         cell.bg = Color::Reset;
         cell.modifier.insert(Modifier::REVERSED | Modifier::BOLD);
-    } else if matches!(surface, SELECTION | KEYCAP | MENU) {
+    } else if matches!(surface, SELECTION | PICKER_SELECTION | KEYCAP | MENU) {
         cell.fg = Color::White;
     } else if surface == HOVER_KEYCAP {
         cell.fg = Color::Black;
