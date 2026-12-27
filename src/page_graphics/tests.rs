@@ -1505,6 +1505,20 @@ fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
     assert_ne!(graphics.selection.span(1).unwrap(), held);
     assert!(graphics.selected_passage().unwrap().contains("SURVEY"));
 
+    // Until the next draw the blue rows still show the old endpoint.
+    let inside = Position::new(5, 0);
+    assert!(!graphics.open_picker(inside, false));
+    draw(&mut graphics);
+    assert!(!graphics.open_picker(Position::new(18, 4), false));
+    assert!(graphics.open_picker(inside, false));
+    assert!(
+        graphics
+            .selection
+            .picker_label
+            .starts_with("Highlight\nCopy")
+    );
+    graphics.dismiss_picker();
+
     graphics.clear_selection();
     draw(&mut graphics);
     assert!(graphics.drag_pages.is_empty());

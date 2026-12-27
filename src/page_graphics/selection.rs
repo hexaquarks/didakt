@@ -528,12 +528,18 @@ impl PageGraphics {
             return false;
         };
 
-        // A previous raster can still be visible while the new one is being painted.
+        // Immediately after release the drag rows may still be covering the
+        // base page. Only accept the range actually drawn at this position.
         let target = Point::from(hit);
+        let mut painted = hit.key;
+        if let Some(page) = self.drag_pages.get(&hit.key) {
+            painted.selection = page.painted_span;
+        }
+
         let selected = selection.has_selected_text()
-            && hit.key.selection == selection.span(target.page)
+            && painted.selection == selection.span(target.page)
             && selection
-                .highlights(hit.key)
+                .highlights(painted)
                 .iter()
                 .any(|line| line.intersects(target.cell));
         let saved = hit.key.annotations == self.annotations.revision(target.page)

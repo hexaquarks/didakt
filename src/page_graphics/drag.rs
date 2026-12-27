@@ -17,7 +17,7 @@ use super::{
     GraphicsBackend, PageGraphics, PageKey, PreparedPage, UploadCheck, highlights,
     layout::PageSlice, terminal, thumbnail,
 };
-use crate::pdf::search::Region;
+use crate::pdf::search::{Region, selection::Span};
 
 struct DragRow {
     marks: Vec<Rect>,
@@ -25,6 +25,7 @@ struct DragRow {
 }
 
 pub(super) struct DragPage {
+    pub(super) painted_span: Option<Span>,
     clean: Arc<RgbImage>,
     marked: Arc<RgbImage>,
     content_height: u32,
@@ -92,6 +93,7 @@ impl PageGraphics {
             }
 
             page.draw(frame, area, slice, &self.backend, &lines, &mut self.retired);
+            page.painted_span = Some(span);
             self.drag_pages.insert(key, page);
         }
 
@@ -123,6 +125,7 @@ impl DragPage {
         };
 
         Self {
+            painted_span: None,
             clean,
             marked,
             content_height,
@@ -234,6 +237,7 @@ mod tests {
         let clean = Rgb([80, 77, 55]);
         let saved = Rgb([80, 64, 20]);
         let page = DragPage {
+            painted_span: None,
             clean: Arc::new(RgbImage::from_pixel(10, 20, clean)),
             marked: Arc::new(RgbImage::from_pixel(10, 20, saved)),
             content_height: 20,
