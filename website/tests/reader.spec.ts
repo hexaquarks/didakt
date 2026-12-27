@@ -221,7 +221,7 @@ test('a pointer can finish or cancel a keyboard prefix before editing notes', as
     await start(page);
     await page.keyboard.press('Control+x');
     await button(page.locator('.terminal-status'), /Browse/).click();
-    await expect(page.locator('.open-paper')).toHaveCount(6);
+    await expect(page.locator('[data-subject="bio"]')).toBeVisible();
     await page.keyboard.press('Escape');
     await page.keyboard.press('Control+x');
     await selectTool(page, 'Notes');

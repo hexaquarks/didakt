@@ -11,7 +11,7 @@
         Search,
         SquarePen
     } from '@lucide/svelte';
-    import { subjects } from './papers';
+    import { subjects } from './catalog';
     import { useWorkspace, type Collection } from './workspace.svelte';
 
     const w = useWorkspace();

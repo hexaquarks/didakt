@@ -1,11 +1,4 @@
-export const subjects = {
-    'bio.ASZ': 'Animal Science and Zoology',
-    'psy.ECP': 'Experimental and Cognitive Psychology',
-    'bio.EEBS': 'Ecology, Evolution, Behavior and Systematics',
-    'math.MS': 'Modeling and Simulation'
-};
-
-export type Subject = keyof typeof subjects;
+export type Subject = string;
 
 // The published files have no bookmarks. Positions are fractions of the original page.
 export interface Destination {

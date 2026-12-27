@@ -278,7 +278,7 @@
             return true;
         }
 
-        return w.pane === 'main' && reader.key(key);
+        return w.pane === 'main' && reader.key(key, event.shiftKey);
     }
 
     function handleKey(event: KeyboardEvent) {
@@ -292,7 +292,7 @@
             event.preventDefault();
             if (reader?.hasActiveTool()) {
                 reader.key('Escape');
-            } else if (collection?.subjectsOpen()) {
+            } else if (collection?.hasActiveFilter()) {
                 collection.key('Escape');
             } else {
                 w.expanded = false;
@@ -334,6 +334,11 @@
         }
 
         if (event.ctrlKey) {
+            if (reading && w.pane === 'main' && !editing && ['n', 'p'].includes(event.key)) {
+                if (reader.searchShortcut(event.key === 'n')) {
+                    event.preventDefault();
+                }
+            }
             return;
         }
 

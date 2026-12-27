@@ -1,4 +1,5 @@
 import { createContext } from 'svelte';
+import { includesSubject, type Provider } from './catalog';
 import type { Annotation, Ink } from './highlights';
 import { answerFor, questions, type Answer } from './answers';
 import { openingPaper, paperById, papers, type Destination, type Paper, type Subject } from './papers';
@@ -22,6 +23,7 @@ export type Dialog =
     | 'paper'
     | 'remove'
     | 'settings'
+    | 'providers'
     | 'cite'
     | 'project-name'
     | 'add-papers';
@@ -100,8 +102,16 @@ export class Workspace {
     dialog = $state<Dialog>();
     status = $state('');
     subject = $state<Subject>();
+    provider = $state<Provider>('All providers');
+    expandedSubjects = $state<string[]>([]);
+    subjectCursor = $state('');
+    subjectScroll = $state(0);
+    subjectFilter = $state('');
+    favoritesOnly = $state(false);
+    publicationWindow = $state(0);
     readIds = $state<string[]>([]);
     unreadOnly = $state(false);
+    feedSort = $state<'Newest' | 'Best match' | 'Most cited'>('Newest');
     sort = $state<'Original' | 'Title' | 'Author' | 'Newest'>('Original');
     search = $state('');
     activeId = $state(openingPaper.id);
@@ -124,7 +134,7 @@ export class Workspace {
     project = $derived(this.projects[this.projectIndex]);
     noted = $derived(papers.filter((paper) => this.readings[paper.id].note.trim()));
     feed = $derived(
-        papers.filter((paper) => paper.subjects.some((subject) => this.following.includes(subject)))
+        papers.filter((paper) => this.following.some((code) => includesSubject(code, paper.subjects)))
     );
 
     unread = $derived(this.feed.filter((paper) => !this.readIds.includes(paper.id)));
@@ -164,8 +174,14 @@ export class Workspace {
         this.collectionVisit += 1;
         this.collection = collection;
         this.subject = subject;
+        this.subjectFilter = '';
+        this.subjectCursor = subject ?? '';
+        this.subjectScroll = 0;
+        this.favoritesOnly = false;
+        this.publicationWindow = 0;
         this.search = '';
         this.sort = 'Original';
+        this.feedSort = 'Newest';
         this.returnToCollection();
     }
 

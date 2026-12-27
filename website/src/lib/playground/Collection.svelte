@@ -1,22 +1,22 @@
 <script lang="ts">
-    import { ArrowDownAZ, Bookmark, Download, Folder, Plus, Search, Star, X } from '@lucide/svelte';
-    import { onMount, tick } from 'svelte';
+    import { ArrowDownAZ, Bookmark, Download, Folder, Plus, Search, FileText, X } from '@lucide/svelte';
+    import { onMount, tick, untrack } from 'svelte';
+    import SubjectTree from './SubjectTree.svelte';
+    import { subjects, includesSubject } from './catalog';
     import { citations } from './citations';
-    import { byline, matchesPaper, paperById, papers, subjects, type Paper, type Subject } from './papers';
+    import { byline, matchesPaper, paperById, papers, type Paper, type Subject } from './papers';
     import { useWorkspace } from './workspace.svelte';
 
     const w = useWorkspace();
-    const codes = Object.keys(subjects) as Subject[];
+    let tree = $state<SubjectTree>()!;
+    let subjectPane = $state(untrack(() => w.collection === 'Browse' && !w.subject && !w.search));
+    let editingFilter = $state(false);
+    let searchDraft = $state<string>();
+    let provider = $state(w.provider);
     let list = $state<HTMLDivElement>()!;
     let search = $state<HTMLInputElement>()!;
-    let subjectSearch = $state<HTMLInputElement>()!;
-    let subjectToggle = $state<HTMLButtonElement>()!;
-    let favorites = $state(false);
-    let compactSubjects = $state(false);
-    let subjectFilter = $state('');
     const windows = [0, 7, 30];
-    let windowIndex = $state(0);
-    let days = $derived(windows[windowIndex]);
+    let days = $derived(windows[w.publicationWindow]);
     let cutoff = $derived(Date.now() - days * 86_400_000);
 
     let browsing = $derived(w.collection === 'Browse');
@@ -26,19 +26,10 @@
     let notes = $derived(w.collection === 'All notes');
     let choosing = $derived(w.collection === 'Manage projects');
     let activity = $derived(w.collection === 'Activity');
-    let subjectList = $derived(
-        codes.filter((code) => {
-            const name = subjects[code] + ' ' + code;
-            return (
-                (!favorites || w.following.includes(code)) &&
-                name.toLowerCase().includes(subjectFilter.trim().toLowerCase())
-            );
-        })
-    );
-
+    let saved = $derived(w.collection === 'Saved papers');
     let results = $derived(
         ordered(source()).filter((paper) => {
-            if (browsing && w.subject && !paper.subjects.includes(w.subject)) {
+            if (browsing && w.subject && !includesSubject(w.subject, paper.subjects)) {
                 return false;
             }
 
@@ -58,6 +49,13 @@
 
     onMount(revealSelection);
 
+    $effect(() => {
+        if (browsing && provider !== w.provider) {
+            provider = w.provider;
+            selectAfterFilter();
+        }
+    });
+
     function revealSelection() {
         const row = list?.querySelector<HTMLElement>('[aria-current]');
         if (!row) {
@@ -71,6 +69,35 @@
         } else if (bottom > bounds.bottom) {
             list.scrollTop += bottom - bounds.bottom;
         }
+    }
+
+    function sortFeed() {
+        if (w.feedSort === 'Newest' && w.search) {
+            w.feedSort = 'Best match';
+        } else if (w.feedSort !== 'Most cited' && w.provider !== 'arXiv') {
+            w.feedSort = 'Most cited';
+        } else {
+            w.feedSort = 'Newest';
+        }
+        subjectPane = false;
+        selectAfterFilter();
+        w.focus('main');
+    }
+
+    function browseResults() {
+        if ((!w.subject && !w.search.trim()) || w.provider === 'arXiv') return [];
+        const newest = papers.toSorted((a, b) => b.published.localeCompare(a.published));
+        if (w.feedSort === 'Newest') return newest;
+
+        // Rank only the bundled papers and citations. No provider runs in this demo.
+        const words = w.search.toLowerCase().split(/\s+/);
+        function score(paper: Paper) {
+            if (w.feedSort === 'Most cited') {
+                return papers.filter((source) => source.references.includes(paper.id)).length;
+            }
+            return words.filter((term) => paper.title.toLowerCase().includes(term)).length;
+        }
+        return newest.sort((a, b) => score(b) - score(a));
     }
 
     function ordered(entries: Paper[]) {
@@ -118,6 +145,8 @@
 
     function filterPapers(query: string) {
         w.search = query;
+        if (browsing) w.feedSort = query ? 'Best match' : 'Newest';
+        searchDraft = undefined;
         selectAfterFilter();
     }
 
@@ -134,7 +163,7 @@
             case 'What’s new':
                 return w.unreadOnly ? w.unread : w.feed;
             case 'Browse':
-                return papers.toSorted((a, b) => b.published.localeCompare(a.published));
+                return browseResults();
             default:
                 return [];
         }
@@ -152,70 +181,30 @@
         }
     }
 
-    function chooseSubject(code?: Subject) {
+    function chooseSubject(code?: Subject, keyboard = true) {
         w.subject = code;
-        compactSubjects = false;
+        subjectPane = !keyboard;
         w.status = '';
-        filterPapers('');
+        selectAfterFilter();
         w.focus('main');
     }
 
-    export function subjectsOpen() {
-        return Boolean(compactSubjects && subjectToggle?.offsetWidth);
+    export function hasActiveFilter() {
+        return (
+            browsing &&
+            Boolean((subjectPane && w.subjectFilter) || editingFilter || searchDraft !== undefined)
+        );
     }
 
-    async function openSubjects() {
-        compactSubjects = true;
+    async function searchPapers() {
+        subjectPane = false;
         await tick();
-        subjectSearch.focus();
+        search.focus();
     }
 
-    function subjectSearchKey(event: KeyboardEvent) {
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            subjectFilter = '';
-            compactSubjects = false;
-            w.focus('main');
-        } else if (event.key === 'Enter' && subjectList.length) {
-            event.preventDefault();
-            chooseSubject(subjectList[0]);
-        } else if (event.key === 'ArrowDown') {
-            event.preventDefault();
-            subjectSearch
-                .closest('.subject-list')
-                ?.querySelector<HTMLButtonElement>('.subject-name')
-                ?.focus();
-        }
-    }
-
-    function subjectKey(key: string) {
-        const focused = document.activeElement;
-        const panel = focused?.closest('.subject-list');
-        if (!panel) {
-            return false;
-        }
-
-        const choices = Array.from(panel.querySelectorAll<HTMLButtonElement>('.subject-name'));
-        const index = choices.findIndex((button) => button.parentElement?.contains(focused));
-        if (key === 's' && index >= 0) {
-            w.toggleSubject(subjectList[index]);
-            if (favorites) {
-                subjectSearch.focus();
-            }
-            return true;
-        }
-
-        if (key === 'ArrowDown' || key === 'j') {
-            choices[Math.min(index + 1, choices.length - 1)]?.focus();
-            return true;
-        }
-
-        if (key === 'ArrowUp' || key === 'k') {
-            choices[Math.max(index - 1, 0)]?.focus();
-            return true;
-        }
-
-        return false;
+    function switchPane() {
+        subjectPane = !subjectPane;
+        w.focus('main');
     }
 
     async function move(direction: number) {
@@ -229,10 +218,24 @@
     }
 
     function searchKey(event: KeyboardEvent) {
+        if (event.isComposing) return;
         if (event.key === 'Escape') {
             event.preventDefault();
-            filterPapers('');
+            if (!browsing) filterPapers('');
+            searchDraft = undefined;
             w.focus('main');
+        } else if (browsing && event.key === 'Tab') {
+            event.preventDefault();
+            tree.focusFilter();
+        } else if (browsing && event.ctrlKey && event.key === 'u') {
+            event.preventDefault();
+            searchDraft = '';
+        } else if (browsing && event.key === 'Enter') {
+            event.preventDefault();
+            filterPapers((searchDraft ?? w.search).trim());
+            w.focus('main');
+        } else if (browsing) {
+            return;
         } else if (event.key === 'Enter' && current) {
             event.preventDefault();
             open(current.id);
@@ -243,11 +246,17 @@
     }
 
     export function key(key: string) {
+        if (browsing && tree.key(key)) return true;
+        if (browsing && key === 'Tab') {
+            switchPane();
+            return true;
+        }
+        if (browsing && key === 'u') {
+            w.dialog = 'providers';
+            return true;
+        }
         if (key === 'Escape') {
-            if (subjectsOpen()) {
-                compactSubjects = false;
-                w.focus('main');
-            } else if (w.search) {
+            if (!browsing && w.search) {
                 filterPapers('');
             } else if (w.tabIds.length) {
                 w.openPaper(w.activeId);
@@ -266,24 +275,13 @@
             return false;
         }
 
-        if (browsing && subjectKey(key)) {
-            return true;
-        }
-
         if (browsing && key === 'f') {
-            openSubjects();
+            tree.focusFilter();
             return true;
         }
 
         if (browsing && key === 'g') {
-            w.subject = undefined;
-            selectAfterFilter();
-            w.focus('main');
-            return true;
-        }
-
-        if (browsing && key === 'v') {
-            favorites = !favorites;
+            chooseSubject();
             return true;
         }
 
@@ -293,20 +291,23 @@
         }
 
         if (browsing && key === 'd') {
-            windowIndex = (windowIndex + 1) % windows.length;
+            subjectPane = false;
+            w.publicationWindow = (w.publicationWindow + 1) % windows.length;
             selectAfterFilter();
             w.focus('main');
             return true;
         }
 
         if (key === '/') {
-            compactSubjects = false;
-            tick().then(() => search.focus());
+            searchPapers();
             return true;
         }
 
-        if (subjectsOpen()) {
-            return false;
+        if (browsing && subjectPane) return false;
+
+        if (key === 's' && browsing) {
+            sortFeed();
+            return true;
         }
 
         if (key === 's' && project) {
@@ -340,6 +341,11 @@
             return true;
         }
 
+        if (!current && queue && key === 'Enter' && !w.search) {
+            w.showCollection('Saved papers');
+            return true;
+        }
+
         if (!current) {
             return false;
         }
@@ -368,6 +374,10 @@
                 }
                 w.toggleRead(current.id);
                 w.focus('main');
+                break;
+            case 'y':
+                if (notes) return false;
+                w.actionFor(current.id, 'cite');
                 break;
             case 'a':
                 w.actionFor(current.id);
@@ -403,7 +413,7 @@
     }
 </script>
 
-<div class="collection">
+<div class={['collection', { browsing }]}>
     <div class="collection-title">
         {#if browsing}
             <Search size={16} />
@@ -416,15 +426,16 @@
                 <Plus size={15} /> New project
             </button>
         {:else if !activity}
-            <span class="muted">{results.length} {results.length === 1 ? 'paper' : 'papers'}</span>
+            {#if !browsing}
+                <span class="muted">{results.length} {results.length === 1 ? 'paper' : 'papers'}</span>
+            {/if}
             {#if browsing}
-                <button
-                    class="small-subjects"
-                    aria-expanded={compactSubjects}
-                    bind:this={subjectToggle}
-                    onclick={() => (compactSubjects = !compactSubjects)}
-                >
-                    {compactSubjects ? 'Papers' : 'Subjects'}
+                <button class="small-subjects" onclick={switchPane}>
+                    <kbd>Tab</kbd>
+                    {subjectPane ? 'Papers' : 'Subjects'}
+                </button>
+                <button class="provider" onclick={() => key('u')}>
+                    <kbd>u</kbd> <span>{w.provider} ▾</span>
                 </button>
             {:else if project}
                 <button class="accent" onclick={() => (w.dialog = 'add-papers')}>
@@ -485,60 +496,24 @@
     {:else}
         <div class="results">
             {#if browsing}
-                <div class={['subject-list', { visible: compactSubjects }]}>
-                    <div class="filter-mode">
-                        <button aria-pressed={!favorites} onclick={() => (favorites = false)}>All</button>
-                        <button aria-pressed={favorites} onclick={() => (favorites = true)}>
-                            <Star size={14} /> Favorites
-                        </button>
-                    </div>
-                    <div class="column-title">Subjects</div>
-                    <label class="filter">
-                        <Search size={15} />
-                        <input
-                            aria-label="Filter subjects"
-                            placeholder="Filter"
-                            bind:value={subjectFilter}
-                            bind:this={subjectSearch}
-                            onkeydown={subjectSearchKey}
-                        />
-                    </label>
-                    <button class="all" aria-pressed={!w.subject} onclick={() => chooseSubject()}>
-                        All subjects
-                    </button>
-                    {#each subjectList as code}
-                        <div class="subject">
-                            <button
-                                class="star"
-                                aria-label={w.following.includes(code)
-                                    ? 'Unfollow ' + subjects[code]
-                                    : 'Follow ' + subjects[code]}
-                                aria-pressed={w.following.includes(code)}
-                                onclick={() => w.toggleSubject(code)}
-                            >
-                                <Star size={15} fill={w.following.includes(code) ? 'currentColor' : 'none'} />
-                            </button>
-                            <button
-                                class="subject-name"
-                                aria-pressed={w.subject === code}
-                                onclick={() => chooseSubject(code)}
-                            >
-                                {subjects[code]} <small class="accent">{code}</small>
-                            </button>
-                        </div>
-                    {:else}
-                        <p class="muted">
-                            {favorites && !w.following.length
-                                ? 'No starred subjects.'
-                                : 'No matching subjects.'}
-                        </p>
-                    {/each}
-                </div>
+                <SubjectTree
+                    bind:this={tree}
+                    bind:active={subjectPane}
+                    bind:editing={editingFilter}
+                    choose={chooseSubject}
+                    {searchPapers}
+                />
             {/if}
-            <div class="papers">
+            <div
+                class={['papers', { inactive: browsing && subjectPane }]}
+                onfocusin={() => (subjectPane = false)}
+            >
                 {#if browsing}
                     <div class="feed-order muted">
-                        Newest
+                        <button onclick={sortFeed} disabled={w.provider === 'arXiv' && !w.search}>
+                            <kbd>s</kbd>
+                            {w.feedSort}
+                        </button>
                         <button onclick={() => key('d')}>
                             <kbd>d</kbd>
                             {days ? 'Last ' + days + ' days' : 'Any date'}
@@ -551,7 +526,7 @@
                         <X size={15} />
                     </button>
                 {:else if browsing}
-                    <div class="column-title">All subjects</div>
+                    <div class="column-title"><FileText size={13} /> All subjects</div>
                 {/if}
                 <div class="filter">
                     <Search size={15} />
@@ -559,15 +534,27 @@
                         placeholder={notes ? 'Search notes' : 'Search'}
                         aria-label={notes ? 'Search notes' : 'Search papers'}
                         type="text"
-                        value={w.search}
+                        value={searchDraft ?? w.search}
                         bind:this={search}
+                        onfocus={() => {
+                            if (browsing) searchDraft = w.search;
+                        }}
+                        onblur={() => (searchDraft = undefined)}
                         onkeydown={searchKey}
-                        oninput={(event) => filterPapers(event.currentTarget.value)}
+                        oninput={(event) => {
+                            if (browsing) searchDraft = event.currentTarget.value;
+                            else filterPapers(event.currentTarget.value);
+                        }}
                     />
-                    {#if w.search}
+                    {#if searchDraft ?? w.search}
                         <button
                             aria-label="Clear search"
+                            onmousedown={(event) => event.preventDefault()}
                             onclick={() => {
+                                if (searchDraft !== undefined) {
+                                    searchDraft = '';
+                                    return;
+                                }
                                 filterPapers('');
                                 search.focus();
                             }}
@@ -649,10 +636,18 @@
                         </div>
                     {:else}
                         <div class="empty">
-                            {#if browsing && days}
+                            {#if browsing && !w.subject && !w.search}
+                                <p class="muted">Choose a subject or search papers</p>
+                            {:else if browsing && w.provider === 'arXiv'}
+                                <p>No arXiv papers in this sample.</p>
+                            {:else if browsing && days}
                                 <p>No sample papers in the last {days} days.</p>
                             {:else if w.search}
                                 <p>No matches for “{w.search}”.</p>
+                            {:else if browsing}
+                                <p>No sample papers in this subject.</p>
+                            {:else if queue}
+                                <p>Your reading queue is empty.</p>
                             {:else if inbox && w.unreadOnly}
                                 <p>No unread papers.</p>
                                 <button class="accent" onclick={() => (w.unreadOnly = false)}>
@@ -682,8 +677,45 @@
                 <kbd>u</kbd> Undo
             </button>
         {/if}
-        {#if current}
-            <button onclick={() => open(current.id)}><kbd>Enter</kbd> Open</button>
+        {#if browsing && editingFilter}
+            <button onmousedown={(event) => event.preventDefault()} onclick={() => tree.key('Enter')}>
+                <kbd>Enter</kbd> Apply
+            </button>
+        {:else if browsing && searchDraft !== undefined}
+            <button
+                onmousedown={(event) => event.preventDefault()}
+                onclick={() => {
+                    filterPapers((searchDraft ?? w.search).trim());
+                    w.focus('main');
+                }}
+            >
+                <kbd>Enter</kbd> Apply
+            </button>
+        {:else if browsing && subjectPane}
+            <button class="choose" onclick={() => tree.key('Enter')}>
+                <kbd>Enter</kbd> <strong>Choose</strong>
+            </button>
+            {#if tree?.canStar()}
+                <button onclick={() => tree.key('s')}>
+                    <kbd>s</kbd>
+                    {tree.starred() ? 'Unstar' : 'Star'}
+                </button>
+            {/if}
+            <button onclick={() => tree.focusFilter()}><kbd>f</kbd> Filter</button>
+            <button onclick={() => tree.key('v')}><kbd>v</kbd> Lists</button>
+        {:else if queue && !current && !w.search}
+            <button onclick={() => w.showCollection('Saved papers')}>
+                <kbd>Enter</kbd> Browse saved papers
+            </button>
+        {:else if current}
+            {const page = $derived(w.readings[current.id].page)}
+            <button onclick={() => open(current.id)}>
+                <kbd>Enter</kbd>
+                {(saved || queue || project) && page > 1 ? 'Resume p. ' + page : 'Open'}
+            </button>
+            {#if browsing}
+                <button onclick={() => key('b')}><kbd>b</kbd> Abstract</button>
+            {/if}
             {#if queue}
                 <button onclick={() => key('f')}><kbd>f</kbd> Finish</button>
             {/if}
@@ -698,9 +730,12 @@
             {#if !notes}
                 <button onclick={() => w.actionFor(current.id)}><kbd>a</kbd> Actions</button>
             {/if}
+            {#if saved || queue || project}
+                <button onclick={() => key('y')}><kbd>y</kbd> Cite</button>
+            {/if}
         {/if}
         {#if w.tabIds.length}
-            <button onclick={() => w.openPaper(w.activeId)}><kbd>Esc</kbd> Back</button>
+            <button onclick={() => key('Escape')}><kbd>Esc</kbd> Back</button>
         {/if}
     </div>
 </div>
@@ -716,9 +751,7 @@
 
     .collection-title,
     .simple-list button,
-    .filter-mode,
     .filter,
-    .subject,
     .result,
     .open-paper,
     .active-subject {
@@ -776,41 +809,46 @@
         flex-direction: column;
     }
 
-    .subject-list {
+    .browsing .feed-order,
+    .browsing .column-title,
+    .active-subject {
         flex: none;
-        width: 28%;
-        overflow-y: auto;
-        padding-right: 14px;
-        border-right: 1px solid var(--line);
+        height: 2em;
+        min-height: 0;
+        margin: 0;
+        gap: 0.6ch;
     }
-
-    .filter-mode {
-        gap: 10px;
-        margin-bottom: 14px;
+    .browsing .column-title,
+    .active-subject {
+        margin: 0.65em 0 1.2em;
     }
-
-    .filter-mode button,
-    .small-subjects,
-    .all,
-    .subject-name {
-        text-align: left;
-        padding: 5px 8px;
+    .browsing .filter {
+        min-height: 42px;
+        max-width: 52ch;
+        margin-bottom: 1.7em;
     }
-
-    .filter-mode button {
+    .browsing .empty {
+        margin: 0;
+    }
+    .browsing .papers {
+        gap: 0;
+    }
+    .provider {
         display: flex;
-        gap: 5px;
         align-items: center;
+        white-space: nowrap;
     }
-
-    .filter-mode [aria-pressed='true'],
-    .small-subjects,
-    .all[aria-pressed='true'],
-    .subject-name[aria-pressed='true'] {
+    .provider span {
+        padding: 0 1ch;
         color: var(--text);
         background: #354c66;
+        font-weight: 700;
     }
-
+    .choose strong {
+        padding: 0 1ch;
+        background: #a6da70;
+        color: #080808;
+    }
     .filter {
         color: var(--meta);
         padding: 2px 10px;
@@ -829,33 +867,12 @@
         min-height: 30px;
     }
 
-    .filter button,
-    .star {
+    .filter button {
         display: grid;
         place-items: center;
         width: 34px;
         height: 36px;
         flex: none;
-    }
-
-    .all {
-        width: 100%;
-        margin-block: 1em 0.6em;
-    }
-
-    .subject {
-        gap: 0;
-        align-items: flex-start;
-        margin-bottom: 4px;
-    }
-
-    .subject-name {
-        flex: 1;
-        overflow-wrap: anywhere;
-    }
-
-    .star[aria-pressed='true'] {
-        color: #f9bc60;
     }
 
     .paper-list,
@@ -1018,27 +1035,34 @@
             display: block;
         }
 
-        .subject-list {
+        .papers.inactive {
             display: none;
         }
-
-        .subject-list.visible + .papers {
-            display: none;
+        .small-subjects {
+            white-space: nowrap;
+            color: var(--meta);
         }
-
-        .subject-list.visible {
-            display: block;
-            position: absolute;
-            inset: 0;
-            width: 100%;
-            background: black;
-            z-index: 2;
-            padding-inline: 6px;
-            border: 0;
+        .collection-title .provider {
+            margin-left: 1ch;
+        }
+        .browsing .collection-title {
+            gap: 0.5ch;
         }
     }
 
+    @container (max-width: 345px) {
+        .browsing .collection-title {
+            font-size: 0.91em;
+            gap: 0.1ch;
+        }
+        .small-subjects kbd {
+            display: none;
+        }
+    }
     @container (max-width: 460px) {
+        .choose strong {
+            display: none;
+        }
         .export-label,
         .collection-title:has(a) .muted {
             display: none;

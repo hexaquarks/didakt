@@ -2,6 +2,7 @@
     import { ArrowUpRight, Check, Folder, Plus, X } from '@lucide/svelte';
     import { onMount } from 'svelte';
     import CopyButton from '../components/CopyButton.svelte';
+    import { providers, type Provider } from './catalog';
     import { citations, styles, type Style } from './citations';
     import { doi, paperById } from './papers';
     import { useWorkspace, type Dialog } from './workspace.svelte';
@@ -9,6 +10,14 @@
     let { kind, onreset }: { kind: Dialog; onreset: () => void } = $props();
     const w = useWorkspace();
     let dialog: HTMLDialogElement;
+    let provider = $state<Provider>('All providers');
+    let providerCursor = $state<Provider>('All providers');
+
+    function toggleProvider(name: Provider) {
+        providerCursor = name;
+        provider = provider === name ? 'All providers' : name;
+    }
+
     let projectName = $state('');
     let projectError = $state('');
     let additions = $state<string[]>([]);
@@ -24,6 +33,7 @@
     let queueLabel = $derived(!saved && canCite ? 'Bookmark & queue' : 'Add to queue');
 
     const titles: Record<Dialog, string> = {
+        providers: 'Providers',
         actions: 'Actions',
         projects: 'Add to project',
         'project-name': 'New project',
@@ -64,7 +74,12 @@
         dialog.showModal();
 
         // Paper details can be taller than the screen. Leave focus on Close at the top.
-        if (kind !== 'paper') {
+        if (kind === 'providers') {
+            provider = w.provider;
+            dialog
+                .querySelectorAll<HTMLButtonElement>('.providers button')
+                [providers.indexOf(provider)]?.focus();
+        } else if (kind !== 'paper') {
             const first = dialog.querySelector<HTMLElement>(
                 'input, .choices button, .options button:enabled'
             );
@@ -132,7 +147,26 @@
         close();
     }
 
+    function applyProvider() {
+        w.provider = provider;
+        close();
+        w.focus('main');
+    }
+
     function navigate(event: KeyboardEvent) {
+        if (kind === 'providers') {
+            const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.providers button'));
+            const current = options.findIndex((button) => document.activeElement === button);
+            if (event.key === 'Enter' && (current !== -1 || event.target === dialog)) {
+                event.preventDefault();
+                applyProvider();
+            } else if (['Tab', 'ArrowDown', 'ArrowUp', 'j', 'k'].includes(event.key)) {
+                event.preventDefault();
+                const reverse = event.shiftKey || event.key === 'ArrowUp' || event.key === 'k';
+                options[(current + (reverse ? -1 : 1) + options.length) % options.length]?.focus();
+            }
+            return;
+        }
         if (kind === 'remove' && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
             event.preventDefault();
             const choices = dialog.querySelectorAll<HTMLButtonElement>('.choices button');
@@ -140,20 +174,21 @@
             return;
         }
 
-        if (
-            kind === 'cite' &&
-            event.target instanceof HTMLButtonElement &&
-            event.target.closest('.formats')
-        ) {
-            if (event.key === 'Enter') {
+        if (kind === 'cite') {
+            if (
+                event.key === 'Enter' &&
+                event.target instanceof Element &&
+                event.target.closest('.formats')
+            ) {
                 event.preventDefault();
                 dialog.querySelector<HTMLButtonElement>('.copy')?.click();
                 return;
             }
 
-            if (['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+            if (['Tab', 'ArrowLeft', 'ArrowRight', 'h', 'l'].includes(event.key)) {
                 event.preventDefault();
-                const step = event.key === 'ArrowLeft' ? -1 : 1;
+                const reverse = event.shiftKey || event.key === 'ArrowLeft' || event.key === 'h';
+                const step = reverse ? -1 : 1;
                 const next = (styles.indexOf(format) + step + styles.length) % styles.length;
                 format = styles[next];
                 dialog.querySelectorAll<HTMLButtonElement>('.formats button')[next].focus();
@@ -196,7 +231,32 @@
         <button class="close" aria-label="Close dialog" onclick={close}><X size={17} /></button>
     </div>
 
-    {#if kind === 'reset'}
+    {#if kind === 'providers'}
+        <div class="options providers">
+            {#each providers as name}
+                <button
+                    aria-pressed={name === provider}
+                    onfocus={() => (providerCursor = name)}
+                    onclick={(event) => {
+                        toggleProvider(name);
+                        event.currentTarget.focus();
+                    }}
+                >
+                    <span aria-hidden="true">{name === provider ? '☑' : '☐'}</span>{name}
+                </button>
+            {/each}
+        </div>
+        <div class="dialog-footer">
+            <button onclick={applyProvider}><kbd>Enter</kbd> Apply</button>
+            <button onclick={close}><kbd>Esc</kbd> Cancel</button>
+            <button
+                onclick={() => toggleProvider(providerCursor)}
+                onmousedown={(event) => event.preventDefault()}
+            >
+                <kbd>Space</kbd> Toggle
+            </button>
+        </div>
+    {:else if kind === 'reset'}
         <p>This clears notes, highlights, chats and library changes and restores the six sample papers.</p>
         <div class="choices">
             <button onclick={close}>Cancel</button>
@@ -477,6 +537,26 @@
         color: var(--cyan);
     }
 
+    .providers span {
+        margin-left: 0;
+    }
+    .providers button {
+        display: flex;
+        align-items: center;
+        gap: 1ch;
+        min-height: 24px;
+        margin: 0;
+        padding: 0 0.5ch;
+    }
+    .providers + .dialog-footer {
+        justify-content: space-between;
+        gap: 0.5ch;
+    }
+    @media (max-width: 460px) {
+        .providers + .dialog-footer {
+            font-size: 0.88em;
+        }
+    }
     .choices {
         margin-top: 20px;
         justify-content: flex-end;

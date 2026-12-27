@@ -5,6 +5,14 @@ import { defineConfig } from 'vite';
 export default defineConfig({
     plugins: [sveltekit({ adapter: adapter() })],
     server: {
-        fs: { allow: ['.', '../assets/didakt-light.svg'] }
+        fs: {
+            allow: [
+                '.',
+                '../assets/didakt-light.svg',
+                '../data/catalog/subjects.tsv',
+                '../data/catalog/aliases.tsv',
+                '../data/catalog/europe-pmc.tsv'
+            ]
+        }
     }
 });

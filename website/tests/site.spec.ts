@@ -440,5 +440,5 @@ test('the field guide pairs each experiment with its source in the reader', asyn
     await expect(page.getByRole('textbox', { name: 'Search papers' })).toHaveValue('Jelbert');
     await expect(page.locator('.open-paper')).toHaveCount(2);
     await button(page, 'Clear search').click();
-    await expect(page.locator('.open-paper')).toHaveCount(6);
+    await expect(page.getByText('Choose a subject or search papers')).toBeVisible();
 });

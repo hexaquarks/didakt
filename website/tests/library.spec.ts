@@ -5,6 +5,8 @@ import { test, expect, button, openTree, prefix, rendered, start } from './fixtu
 async function browse(page: Page) {
     await start(page);
     await button(page, 'Browse papers').click();
+    await expect(page.locator('[data-subject="bio"]')).toBeVisible();
+    await page.keyboard.press('Enter');
     await expect(page.locator('.open-paper')).toHaveCount(6);
 }
 
@@ -12,24 +14,27 @@ test('search papers, recover from zero results and return from the reader', asyn
     await browse(page);
     const search = page.getByRole('textbox', { name: 'Search papers' });
     await search.fill('not a matching title');
+    await search.press('Enter');
     await expect(page.locator('.open-paper')).toHaveCount(0);
     await button(page, 'Reset playground').click();
     await button(page.getByRole('dialog'), 'Cancel').click();
     await button(page, 'Clear search').click();
     await expect(search).toBeFocused();
     await search.fill('logAn 2014');
-    await expect(page.locator('.open-paper')).toHaveCount(1);
     await search.press('Enter');
+    await expect(page.locator('.open-paper')).toHaveCount(1);
+    await page.keyboard.press('Enter');
     await expect(rendered(page, 1)).toContainText('Logan');
     await button(page, 'Esc Back').first().click();
     await expect(search).toHaveValue('logAn 2014');
     await button(page, 'Clear search').click();
     await search.fill('10.1371/journal.pone.0006471');
     await search.press('Enter');
+    await page.keyboard.press('Enter');
     await expect(rendered(page, 1)).toContainText('Wimpenny');
     await page.keyboard.press('Escape');
     await expect(search).toHaveValue('10.1371/journal.pone.0006471');
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('x');
     await expect(search).toHaveValue('');
     await expect(page.locator('.open-paper')).toHaveCount(6);
 });
@@ -39,8 +44,8 @@ test('follow a filtered subject and manage unread papers', async ({ page }) => {
     await page.keyboard.press('f');
     const filter = page.getByRole('textbox', { name: 'Filter subjects' });
     await expect(filter).toBeFocused();
-    await filter.fill('modeling');
-    await filter.press('ArrowDown');
+    await filter.fill('math.MS');
+    await filter.press('Enter');
     await page.keyboard.press('s');
     await expect(button(page, 'Unfollow Modeling and Simulation')).toBeVisible();
     await page.keyboard.press('Enter');
@@ -182,7 +187,9 @@ test('closing the last reader tab and reopening notes keeps one valid active pap
     await button(page, 'Close String pulling').click();
     await prefix(page, 'n');
     await expect(page.getByRole('group', { name: 'Open papers' })).toBeHidden();
-    await expect(page.locator('.open-paper')).toHaveCount(6);
+    await page.keyboard.press('/');
+    await page.getByRole('textbox', { name: 'Search papers' }).fill('Sequential');
+    await page.keyboard.press('Enter');
     await button(page, /Sequential/i).click();
     await button(page, 'Enter Open').click();
     await expect(page.locator('.select-tab')).toHaveCount(1);
@@ -218,8 +225,9 @@ test('clearing a filter and toggling unread leave actions on the focused result'
     await browse(page);
     const search = page.getByRole('textbox', { name: 'Search papers' });
     await search.fill('Logan');
-    await search.press('ArrowDown');
-    await page.keyboard.press('Escape');
+    await search.press('Enter');
+    await page.locator('.open-paper').focus();
+    await page.keyboard.press('x');
     await expect(search).toHaveValue('');
     await page.keyboard.press('a');
     await expect(page.getByRole('dialog')).toContainText('Modifications to the Aesop');
@@ -256,8 +264,9 @@ test('closing actions or a nested dialog restores keyboard focus to its opener',
     await browse(page);
     const search = page.getByRole('textbox', { name: 'Search papers' });
     await search.fill('Logan');
-    await search.press('ArrowDown');
+    await search.press('Enter');
     const row = page.locator('.open-paper');
+    await row.focus();
     await expect(row).toBeFocused();
     await row.press('a');
     const dialog = page.getByRole('dialog');

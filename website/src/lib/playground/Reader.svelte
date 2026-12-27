@@ -61,6 +61,9 @@
     let find = $state(false);
     let searchInput = $state<HTMLInputElement>()!;
     let query = $state('');
+    let submitted = $state('');
+    let editingFind = $state(false);
+    let toolbarMode = false;
     let pages = $state<string[]>([]);
     let revealPage = $state<number>();
     let searchFailed = $state(false);
@@ -235,27 +238,65 @@
             return;
         }
 
-        find = false;
-        query = '';
+        clearSearch();
         revealPage = undefined;
         reading.drawer = tab;
         await tick();
         drawer?.focusCurrent();
     }
 
-    async function toggleSearch() {
-        find = !find;
+    function clearSearch() {
+        find = false;
+        editingFind = false;
+        submitted = '';
         query = '';
         revealPage = undefined;
+    }
 
-        if (find) {
-            reading.drawer = undefined;
-            searchFailed = false;
-            await tick();
-            searchInput?.focus();
-        } else {
-            w.focus('main');
+    function closeSearch() {
+        clearSearch();
+        w.focus('main');
+    }
+
+    function cancelEdit() {
+        if (!submitted) {
+            closeSearch();
+            return;
         }
+
+        query = submitted;
+        editingFind = false;
+        w.focus('main');
+    }
+
+    async function editSearch() {
+        reading.drawer = undefined;
+        searchFailed = false;
+        find = true;
+        editingFind = true;
+        await tick();
+        searchInput?.focus();
+    }
+
+    function submitSearch() {
+        if (!query.trim()) {
+            closeSearch();
+            return;
+        }
+
+        submitted = query;
+        editingFind = false;
+        w.focus('main');
+        nextMatch();
+    }
+
+    export function searchShortcut(forward: boolean) {
+        if (!submitted || editingFind) {
+            return false;
+        }
+
+        nextMatch(forward ? 1 : -1);
+        return true;
     }
 
     function nextMatch(direction = 1) {
@@ -290,10 +331,10 @@
     function findKeys(event: KeyboardEvent) {
         if (event.key === 'Escape') {
             event.preventDefault();
-            toggleSearch();
+            cancelEdit();
         } else if (event.key === 'Enter') {
             event.preventDefault();
-            nextMatch(event.shiftKey ? -1 : 1);
+            submitSearch();
         }
     }
 
@@ -301,30 +342,33 @@
         drawer?.focusCurrent();
     }
 
-    function toolbarKey(key: string) {
+    function toolbarKey(key: string, shift: boolean) {
         const current = document.activeElement;
         if (!(current instanceof HTMLButtonElement) || !current.closest('.toolbar')) {
             return false;
         }
 
         if (key === 'Escape') {
+            toolbarMode = false;
             w.focus('main');
             return true;
         }
-        if (key !== 'ArrowRight' && key !== 'ArrowLeft') {
+
+        const tab = key === 'Tab' && toolbarMode;
+        if (!tab && key !== 'ArrowRight' && key !== 'ArrowLeft') {
             return false;
         }
 
         const controls = Array.from(
             reader.querySelectorAll<HTMLButtonElement>('.toolbar button:enabled')
         ).filter((control) => control.offsetWidth > 0);
-        const step = key === 'ArrowRight' ? 1 : -1;
+        const step = key === 'ArrowRight' || (tab && !shift) ? 1 : -1;
         const index = (controls.indexOf(current) + step + controls.length) % controls.length;
         controls[index]?.focus({ preventScroll: true });
         return true;
     }
 
-    export function key(key: string) {
+    export function key(key: string, shift = false) {
         if (actions.key(key)) {
             return true;
         }
@@ -338,7 +382,7 @@
             return false;
         }
 
-        if (drawer?.key(key) || toolbarKey(key)) {
+        if (drawer?.key(key) || toolbarKey(key, shift)) {
             return true;
         }
 
@@ -400,15 +444,21 @@
                 reading.zoom = Math.min(1, height / width / pageRatio);
                 w.turnPage(reading.page);
                 break;
+            case 'n':
+            case 'N':
+                return searchShortcut(key === 'n');
             case '/':
-                toggleSearch();
+                editSearch();
                 break;
             case 'Enter':
+                toolbarMode = true;
                 reader.querySelector<HTMLButtonElement>('.toolbar button')?.focus();
                 break;
             case 'Escape':
-                if (find) {
-                    toggleSearch();
+                if (editingFind) {
+                    cancelEdit();
+                } else if (find) {
+                    closeSearch();
                 } else if (w.drawerOpen) {
                     closeDrawer();
                 } else {
@@ -521,7 +571,7 @@
                 <Plus size={15} />
             </button>
         </div>
-        <button title="Find in PDF" aria-label="Find in PDF" aria-pressed={find} onclick={toggleSearch}>
+        <button title="Find in PDF" aria-label="Find in PDF" aria-pressed={find} onclick={editSearch}>
             <Search size={15} /> <span class="optional">Find</span>
         </button>
         <button
@@ -539,6 +589,7 @@
             <input
                 bind:this={searchInput}
                 bind:value={query}
+                onfocus={() => (editingFind = true)}
                 maxlength="500"
                 oninput={() => (revealPage = undefined)}
                 onkeydown={findKeys}
@@ -564,7 +615,7 @@
             <button aria-label="Next matching page" disabled={!matches.length} onclick={() => nextMatch()}>
                 <ChevronDown size={16} />
             </button>
-            <button aria-label="Close find" onclick={toggleSearch}><X size={16} /></button>
+            <button aria-label="Close find" onclick={closeSearch}><X size={16} /></button>
         </div>
     {/if}
 

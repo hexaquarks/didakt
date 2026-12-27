@@ -4,7 +4,11 @@ import { getDocument, GlobalWorkerOptions, TextLayer, type PDFDocumentProxy } fr
 GlobalWorkerOptions.workerSrc = worker;
 
 export function loadPdf(id: string) {
-    return getDocument({ url: '/papers/' + id + '.pdf', wasmUrl: '/decoders/' });
+    return getDocument({
+        url: '/papers/' + id + '.pdf',
+        wasmUrl: new URL('/decoders/', location.origin).href,
+        useWorkerFetch: true
+    });
 }
 
 export async function pageTexts(pdf: PDFDocumentProxy) {
