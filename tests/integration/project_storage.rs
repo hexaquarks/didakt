@@ -168,6 +168,90 @@ fn paper(version: NonZeroU32) -> Paper {
 
 #[cfg(unix)]
 #[test]
+fn a_failed_research_write_cannot_start_a_saved_removal() {
+    use std::process::Command;
+
+    const CHILD_LIBRARY: &str = "DIDAKT_LIMITED_UNLINK_LIBRARY";
+    if let Some(directory) = std::env::var_os(CHILD_LIBRARY) {
+        let directory = std::path::PathBuf::from(directory);
+        let store = ResearchStore::new(directory.clone());
+        let signal = directory.join("limited-writer");
+        assert_eq!(fs::read(&signal).unwrap(), b"ready");
+
+        let error = store.unlink_saved(&paper(NonZeroU32::MIN).id).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
+        fs::write(signal, b"rejected").unwrap();
+        return;
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    let directory = profile.path().join("library");
+    let library = Library::new(directory.clone());
+    let (first, second) = save_both_editions(&library);
+    let store = ResearchStore::new(directory.clone());
+    let project = store
+        .apply_project(ProjectCommand::Create {
+            name: "Long-term study ".repeat(200),
+            papers: vec![first.id.clone(), second.id.clone()],
+        })
+        .unwrap()
+        .id;
+    store
+        .apply_queue(QueueCommand::Add {
+            id: first.id.clone(),
+            queued_at: time::OffsetDateTime::UNIX_EPOCH,
+            opened_at: None,
+        })
+        .unwrap();
+    let before = library.load().unwrap();
+    let state = directory.join("workspace/research.json");
+    let bytes = fs::read(&state).unwrap();
+
+    // Limit just the child writer to one block. The OS rejects the rest of
+    // the staged JSON without consuming space or affecting the test runner.
+    let signal = directory.join("limited-writer");
+    fs::write(&signal, b"ready").unwrap();
+    let status = Command::new("sh")
+        .args([
+            "-c",
+            "trap '' XFSZ && ulimit -f 1 && exec \"$@\"",
+            "limited-writer",
+        ])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "project_storage::a_failed_research_write_cannot_start_a_saved_removal",
+        ])
+        .env(CHILD_LIBRARY, &directory)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(fs::read(signal).unwrap(), b"rejected");
+
+    assert_eq!(library.load().unwrap().entries(), before.entries());
+    assert_eq!(fs::read(&state).unwrap(), bytes);
+    assert!(
+        !directory
+            .join("workspace/pending-library-unlink.json")
+            .exists()
+    );
+
+    let reopened = ResearchStore::new(directory);
+    assert_eq!(reopened.load_queue().unwrap().up_next()[0].id, first.id);
+    let projects = reopened.load_projects().unwrap();
+    assert_eq!(
+        projects.get(project).unwrap().papers(),
+        &[first.id.clone(), second.id.clone()]
+    );
+
+    reopened.unlink_saved(&first.id).unwrap();
+    let projects = reopened.load_projects().unwrap();
+    assert_eq!(projects.get(project).unwrap().papers(), &[second.id]);
+    assert!(reopened.load_queue().unwrap().up_next().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn failed_state_replacement_preserves_the_previous_project_snapshot() {
     let profile = tempfile::tempdir().unwrap();
     let directory = profile.path().join("library");

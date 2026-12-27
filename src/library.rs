@@ -319,16 +319,15 @@ impl Library {
         fs::remove_file(path)
     }
 
-    /// Move the saved record into the unlink journal while holding the library write lock.
-    pub(crate) fn stage_unlink(
+    /// The caller holds the library write lock until both the record and its memberships are removed.
+    pub(crate) fn prepare_unlink(
         &self,
         id: &PaperId,
-        journal: &Path,
         expected_save: Option<uuid::Uuid>,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<(PathBuf, String)>> {
         let path = self.path(id)?;
         let Some(record) = read_optional_record(&path)? else {
-            return Ok(false);
+            return Ok(None);
         };
 
         if expected_save.is_some_and(|expected| record.save_id != expected) {
@@ -337,8 +336,7 @@ impl Library {
             ));
         }
 
-        fs::rename(path, journal)?;
-        Ok(true)
+        Ok(Some((path, record.paper.title)))
     }
 
     /// Merge with any pages read in another session without changing its resume position.

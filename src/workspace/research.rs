@@ -78,6 +78,14 @@ struct ResearchState {
     projects: Projects,
 }
 
+impl ResearchState {
+    fn unlink(&mut self, id: &PaperId, removing_record: bool) -> bool {
+        let queue_changed = self.queue.unlink(id, removing_record);
+        let projects_changed = self.projects.remove_saved_edition(id);
+        queue_changed || projects_changed
+    }
+}
+
 struct ProjectChange {
     action: Action,
     previous_name: Option<String>,
@@ -358,18 +366,18 @@ impl ResearchStore {
             ));
         }
 
-        fs::create_dir_all(&self.directory)?;
-        let journal = self.directory.join(UNLINK_JOURNAL);
-        let label = self.paper_label(id);
         let expected_save = expected.map(|consent| consent.save_id);
-        let removed = self.library.stage_unlink(id, &journal, expected_save)?;
-        self.finish_unlink(&mut state, id, removed)?;
-        if removed {
+        let record = self.library.prepare_unlink(id, expected_save)?;
+        let changed = state.unlink(id, record.is_some());
+        if let Some((path, label)) = record {
+            self.commit_unlink(&path, &state)?;
             self.activity.record(Event::new(
                 Action::Removed,
                 Target::Paper(id.clone()),
                 &label,
             ));
+        } else if changed {
+            self.write_state(&state)?;
         }
 
         Ok(state.queue)
@@ -394,37 +402,43 @@ impl ResearchStore {
             .projects
             .validate()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let pending: Option<SavedPaper> = read_optional_json(&self.directory.join(UNLINK_JOURNAL))?;
 
-        if let Some(record) = pending {
+        let journal = self.directory.join(UNLINK_JOURNAL);
+        if let Some(record) = read_optional_json::<SavedPaper>(&journal)? {
             // The moved record proves the unlink happened. A later save may have
             // created a new library record, which must survive this cleanup.
-            self.finish_unlink(&mut state, &record.paper.id, true)?;
+            state.unlink(&record.paper.id, true);
+            self.write_state(&state)?;
+            fs::remove_file(journal)?;
         }
 
         Ok(state)
     }
 
-    fn finish_unlink(
-        &self,
-        state: &mut ResearchState,
-        id: &PaperId,
-        library_record_removed: bool,
-    ) -> io::Result<()> {
-        let queue_changed = state.queue.unlink(id, library_record_removed);
-        let projects_changed = state.projects.remove_saved_edition(id);
-        if queue_changed || projects_changed {
-            self.write_state(state)?;
+    fn commit_unlink(&self, record: &Path, state: &ResearchState) -> io::Result<()> {
+        // A partial write must not leave a journal that commits the removal on restart.
+        let staged = self.stage_state(state)?;
+        let journal = self.directory.join(UNLINK_JOURNAL);
+        fs::rename(record, &journal)?;
+
+        if let Err(error) = staged.persist(self.directory.join(STATE_FILE)) {
+            // Still under the library lock. Restore the bookmark if publication failed.
+            if !record.try_exists()? {
+                fs::rename(&journal, record)?;
+            }
+            return Err(error.error);
         }
 
-        if library_record_removed {
-            fs::remove_file(self.directory.join(UNLINK_JOURNAL))?;
-        }
-
-        Ok(())
+        fs::remove_file(journal)
     }
 
     fn write_state(&self, state: &ResearchState) -> io::Result<()> {
+        self.stage_state(state)?
+            .persist(self.directory.join(STATE_FILE))?;
+        Ok(())
+    }
+
+    fn stage_state(&self, state: &ResearchState) -> io::Result<NamedTempFile> {
         fs::create_dir_all(&self.directory)?;
         let staged = NamedTempFile::new_in(&self.directory)?;
         {
@@ -434,9 +448,7 @@ impl ResearchStore {
         }
 
         staged.as_file().sync_all()?;
-        staged.persist(self.directory.join(STATE_FILE))?;
-
-        Ok(())
+        Ok(staged)
     }
 }
 
@@ -445,5 +457,38 @@ fn read_optional_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>>
         Ok(file) => Ok(Some(serde_json::from_reader(BufReader::new(file))?)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_publication_after_staging_restores_the_exact_bookmark() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = profile.path().join("library");
+        let store = ResearchStore::new(library.clone());
+        let paper = crate::arxiv::parse_feed(include_str!("../../tests/fixtures/arxiv/papers.xml"))
+            .unwrap()
+            .remove(0);
+        let saved = store.library.ensure_saved(paper).unwrap();
+        let lock = store.library.lock_writes().unwrap();
+        let (path, _) = store
+            .library
+            .prepare_unlink(&saved.paper.id, None)
+            .unwrap()
+            .unwrap();
+        let before = fs::read(&path).unwrap();
+
+        // A directory at the destination rejects the final rename after staging succeeds.
+        fs::create_dir_all(store.directory.join(STATE_FILE)).unwrap();
+        let result = store.commit_unlink(&path, &ResearchState::default());
+        drop(lock);
+
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!store.directory.join(UNLINK_JOURNAL).exists());
+        assert_eq!(Library::new(library).load().unwrap().entries(), &[saved]);
     }
 }
