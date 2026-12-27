@@ -33,12 +33,36 @@ const READER_BURST_GAP: Duration = Duration::from_millis(1);
 const RAPID_TICK_INTERVAL: Duration = Duration::from_millis(30);
 const RAPID_TICKS_PER_EXTRA_STEP: usize = 4;
 
-type AppTerminal = Terminal<CrosstermBackend<io::BufWriter<io::Stdout>>>;
+type AppTerminal = Terminal<CrosstermBackend<FrameWriter<io::Stdout>>>;
 
-fn frame_writer<W: io::Write>(output: W) -> io::BufWriter<W> {
-    // A page of Kitty placeholders exceeds stdout's line buffer. Give tmux
-    // the rows together when Ratatui flushes the draw.
-    io::BufWriter::with_capacity(64 * 1024, output)
+// Keep Kitty placeholder rows together until Ratatui flushes the draw.
+// Unlike BufWriter, a failed frame must never retry on drop after terminal cleanup.
+struct FrameWriter<W> {
+    output: W,
+    pending: Vec<u8>,
+}
+
+impl<W> FrameWriter<W> {
+    fn new(output: W) -> Self {
+        Self {
+            output,
+            pending: Vec::new(),
+        }
+    }
+}
+
+impl<W: io::Write> io::Write for FrameWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.pending.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let result = self.output.write_all(&self.pending);
+        self.pending.clear();
+        result?;
+        self.output.flush()
+    }
 }
 
 fn main() -> io::Result<()> {
@@ -50,7 +74,7 @@ fn main() -> io::Result<()> {
 
     let mut workspace = Workspace::local()?;
     let session = ratatui::try_init().and_then(|_| {
-        let backend = CrosstermBackend::new(frame_writer(io::stdout()));
+        let backend = CrosstermBackend::new(FrameWriter::new(io::stdout()));
         let terminal = Terminal::new(backend)?;
 
         // Preserve the original terminal mode before a graphics probe can time out.
@@ -566,7 +590,8 @@ fn disable_workspace_input(writer: &mut impl io::Write) -> io::Result<()> {
         writer,
         DisableMouseCapture,
         DisableFocusChange,
-        DisableBracketedPaste
+        DisableBracketedPaste,
+        crossterm::cursor::Show
     )
 }
 
@@ -579,15 +604,53 @@ mod tests {
     fn page_rows_reach_stdout_together_at_the_draw_boundary() {
         use std::io::Write;
 
-        let mut output = frame_writer(Vec::new());
+        let mut frame = FrameWriter::new(Vec::new());
         let row = [b'X'; 150];
         for _ in 0..58 {
-            output.write_all(&row).unwrap();
+            frame.write_all(&row).unwrap();
         }
 
-        assert!(output.get_ref().is_empty());
-        output.flush().unwrap();
-        assert_eq!(output.get_ref().len(), 58 * row.len());
+        assert!(frame.output.is_empty());
+        frame.flush().unwrap();
+        assert_eq!(frame.output.len(), 58 * row.len());
+    }
+
+    #[test]
+    fn failed_frame_is_discarded_before_cursor_cleanup() {
+        use std::io::Write;
+
+        #[derive(Default)]
+        struct FailOnce {
+            bytes: Vec<u8>,
+            failed: bool,
+        }
+
+        impl Write for FailOnce {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if !self.failed && bytes.len() > 1024 {
+                    self.failed = true;
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+
+                self.bytes.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut output = FailOnce::default();
+        let mut frame = FrameWriter::new(&mut output);
+        frame.write_all(&[b'X'; 4096]).unwrap();
+        let error = execute!(frame, crossterm::cursor::Hide).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+
+        disable_workspace_input(frame.output).unwrap();
+        frame.flush().unwrap();
+        drop(frame);
+        assert!(output.bytes.ends_with(b"\x1b[?25h"));
+        assert!(!output.bytes.contains(&b'X'));
     }
 
     #[test]
