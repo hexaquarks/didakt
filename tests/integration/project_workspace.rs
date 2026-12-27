@@ -370,6 +370,68 @@ fn project_papers_show_reading_status_and_resume_from_the_card_list() {
 }
 
 #[test]
+fn queued_project_papers_keep_their_shortcuts_paired_with_the_right_actions() {
+    let mut app = Fixture::with_projects(|store, paper| {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: "Field notes".into(),
+                papers: vec![paper.clone()],
+            })
+            .unwrap();
+        store
+            .apply_queue(QueueCommand::Add {
+                id: paper.clone(),
+                queued_at: time::OffsetDateTime::UNIX_EPOCH,
+                opened_at: None,
+            })
+            .unwrap();
+    });
+    app.wait("Field notes");
+    app.click("Field notes", 0);
+    app.wait("Open queue");
+
+    for (width, height) in [(144, 43), (100, 24), (80, 24), (64, 19), (38, 16), (47, 16)] {
+        app.terminal.backend_mut().resize(width, height);
+        let screen = app.screen();
+        let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        for label in [
+            "+ Add papers",
+            "e Export",
+            "x Remove",
+            "a Actions",
+            "o Open queue",
+        ] {
+            assert!(
+                controls.contains(label),
+                "Missing {label} at {width}: {screen}"
+            );
+        }
+    }
+
+    app.click("Actions", 0);
+    app.wait("Add to project");
+    app.click("Add to project", 0);
+    app.wait("Already added");
+    app.press(KeyCode::Enter);
+    app.wait("Already in Field notes");
+    app.press(KeyCode::Esc);
+    app.wait("Show archived");
+    app.press(KeyCode::Enter);
+    app.wait("Open queue");
+    app.click("Remove", 0);
+    app.wait("Remove from project?");
+    app.press(KeyCode::Esc);
+    app.click("Export", 0);
+    app.wait("Export bibliography");
+    app.press(KeyCode::Esc);
+    app.click("Add papers", 0);
+    app.wait("Add selected (0)");
+    app.press(KeyCode::Esc);
+    app.click("Open queue", 0);
+    app.wait("Up next");
+}
+
+#[test]
 fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
     let mut app = Fixture::new();
     let mut revision = app.cached_unsaved_paper("Budget Study");
