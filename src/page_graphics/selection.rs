@@ -378,7 +378,7 @@ impl Selection {
         if let (Some(text), Some(path)) = (result.ok().and_then(|mut pages| pages.pop()), path) {
             self.pages.insert(page, text);
             self.resolve(path);
-        } else {
+        } else if self.request.is_some() {
             self.fail("PDF text failed");
         }
         true
@@ -719,6 +719,16 @@ impl PageGraphics {
             document.and_then(|document| start.link(document))
         };
 
+        // Start collecting glyphs during the press. A click alone has no
+        // selection request, so a failed speculative read stays silent.
+        if !double
+            && link.is_none()
+            && !self.selection.pages.contains_key(&start.page)
+            && let Some(path) = &self.path
+        {
+            self.selection.job = selection::extract(path, start.page).ok();
+        }
+
         self.selection.drag = Some(Drag {
             link,
             start,
@@ -737,6 +747,10 @@ impl PageGraphics {
         let target = drag.link?;
         let hit = self.displayed.as_ref()?.hit(self.painted_area, point)?;
         (Point::from(hit) == drag.start).then_some(target)
+    }
+
+    pub(crate) fn dragging_text(&self) -> bool {
+        self.selection.drag.as_ref().is_some_and(|drag| drag.moved)
     }
 
     pub(crate) fn end_drag(&mut self) {

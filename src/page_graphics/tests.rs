@@ -1461,6 +1461,56 @@ fn source_rasters_survive_neighbor_prefetch_and_new_widths() {
     }
 }
 
+#[test]
+fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let original = graphics.prepared.peek(&key).unwrap().uploaded_id().unwrap();
+
+    graphics.begin_drag(Position::new(2, 0), None);
+    assert_eq!(graphics.selection_status(), None);
+    assert!(graphics.drag_to(Position::new(7, 1)));
+
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    let mut draw = |graphics: &mut PageGraphics| {
+        terminal
+            .draw(|frame| {
+                graphics.draw(frame, VIEWPORT, &pdf.document, home);
+            })
+            .unwrap();
+    };
+    for point in [Position::new(9, 1), Position::new(5, 1)] {
+        assert!(graphics.drag_to(point));
+        draw(&mut graphics);
+        assert!(graphics.drag_pages.contains_key(&key));
+        assert!(graphics.jobs.is_empty());
+        assert_eq!(
+            graphics.prepared.peek(&key).unwrap().uploaded_id(),
+            Some(original)
+        );
+    }
+
+    let held = graphics.selection.span(1).unwrap();
+    assert!(graphics.release_drag(Position::new(11, 0), false));
+    assert_ne!(graphics.selection.span(1).unwrap(), held);
+    assert!(graphics.selected_passage().unwrap().contains("SURVEY"));
+
+    graphics.clear_selection();
+    draw(&mut graphics);
+    assert!(graphics.drag_pages.is_empty());
+    assert!(!graphics.retired.contains(&original));
+}
+
 fn settle_viewport(
     terminal: &mut Terminal<TestBackend>,
     graphics: &mut PageGraphics,

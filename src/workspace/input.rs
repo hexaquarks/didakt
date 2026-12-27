@@ -1417,6 +1417,10 @@ impl Workspace {
             && self.active_document().is_some()
     }
 
+    pub fn dragging_pdf_text(&self) -> bool {
+        self.graphics.borrow().dragging_text()
+    }
+
     pub fn pdf_selection_active(&self) -> bool {
         self.graphics
             .borrow()

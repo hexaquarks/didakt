@@ -1,4 +1,5 @@
 use std::{
+    cell::OnceCell,
     env,
     io::{self, IsTerminal, Write},
     num::NonZeroU32,
@@ -300,17 +301,28 @@ fn bitmap_bounds(cells: Size, pixels_per_cell: FontSize, max_edge: u32) -> (u32,
     (scaled(width), scaled(height))
 }
 
-fn fit_bitmap(
+pub(super) fn content_height(
+    raster: &DynamicImage,
+    cells: Size,
+    font: FontSize,
+    height: u32,
+) -> u32 {
+    let terminal_width = f64::from(cells.width) * f64::from(font.width);
+    let terminal_height = terminal_width * f64::from(raster.height()) / f64::from(raster.width());
+    let image_rows = terminal_height / f64::from(font.height);
+    let image_height = (image_rows * f64::from(height) / f64::from(cells.height)).round() as u32;
+
+    image_height.clamp(1, height)
+}
+
+pub(super) fn fit_bitmap(
     raster: &DynamicImage,
     cells: Size,
     font: FontSize,
     (width, height): (u32, u32),
     crop: Option<ColumnCrop>,
 ) -> DynamicImage {
-    let terminal_width = f64::from(cells.width) * f64::from(font.width);
-    let terminal_height = terminal_width * f64::from(raster.height()) / f64::from(raster.width());
-    let image_rows = terminal_height / f64::from(font.height);
-    let image_height = (image_rows * f64::from(height) / f64::from(cells.height)).round() as u32;
+    let image_height = content_height(raster, cells, font, height);
 
     // Crop fixed protocols from the cached source before resampling. Both
     // edges use the full page grid so adjacent crops agree on the source pixels.
@@ -322,8 +334,6 @@ fn fit_bitmap(
     });
 
     let source = cropped.as_ref().unwrap_or(raster);
-    let image_height = image_height.clamp(1, height);
-
     let scratch_pixels = u64::from(source.width()) * u64::from(image_height);
 
     // Bilinear sampling covers a 2x2 neighborhood. Keep the wider Triangle
@@ -451,7 +461,7 @@ impl PreparedPage {
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect, skip: u16, left: u16) {
-        self.draw_slice(frame, area, skip, left, false);
+        self.draw_slice(frame, area, skip, left, false, &OnceCell::new());
     }
 
     pub(super) fn draw_slice(
@@ -461,6 +471,7 @@ impl PreparedPage {
         skip: u16,
         left: u16,
         behind_dialog: bool,
+        discarded: &OnceCell<Option<u64>>,
     ) {
         if area.is_empty() {
             return;
@@ -498,6 +509,7 @@ impl PreparedPage {
                         left,
                         recovery.as_mut(),
                         behind_dialog,
+                        discarded,
                     );
                     *uploaded = true;
                 }
@@ -559,12 +571,13 @@ impl PreparedPage {
         &mut self,
         writer: &mut impl Write,
         now: Instant,
+        discarded: &OnceCell<Option<u64>>,
     ) -> io::Result<UploadCheck> {
         match self {
             Self::Kitty {
                 recovery: Some(recovery),
                 ..
-            } => recovery.check_upload(writer, now),
+            } => recovery.check_upload(writer, now, discarded),
             _ => Ok(UploadCheck::Settled),
         }
     }
@@ -577,6 +590,7 @@ fn add_kitty_coordinates(
     left: u16,
     recovery: Option<&mut UploadRecovery>,
     behind_dialog: bool,
+    discarded: &OnceCell<Option<u64>>,
 ) {
     let buffer = frame.buffer_mut();
     let first = &buffer[area.as_position()];
@@ -594,7 +608,7 @@ fn add_kitty_coordinates(
     if !upload.is_empty()
         && let Some(recovery) = recovery
     {
-        recovery.watch_upload(upload);
+        recovery.watch_upload(upload, discarded);
     }
 
     if implicit_columns && left == 0 {
@@ -1009,8 +1023,8 @@ impl UploadRecovery {
         }
     }
 
-    fn watch_upload(&mut self, sequence: &str) {
-        if let Some(discarded) = self.client.discarded_output() {
+    fn watch_upload(&mut self, sequence: &str, discarded: &OnceCell<Option<u64>>) {
+        if let Some(discarded) = *discarded.get_or_init(|| self.client.discarded_output()) {
             self.watch_transfer(sequence, discarded);
         }
     }
@@ -1027,7 +1041,12 @@ impl UploadRecovery {
         });
     }
 
-    fn check_upload(&mut self, writer: &mut impl Write, now: Instant) -> io::Result<UploadCheck> {
+    fn check_upload(
+        &mut self,
+        writer: &mut impl Write,
+        now: Instant,
+        discarded: &OnceCell<Option<u64>>,
+    ) -> io::Result<UploadCheck> {
         if self
             .pending
             .as_ref()
@@ -1039,7 +1058,7 @@ impl UploadRecovery {
         let Some(mut pending) = self.pending.take() else {
             return Ok(UploadCheck::Settled);
         };
-        let Some(discarded) = self.client.discarded_output() else {
+        let Some(discarded) = *discarded.get_or_init(|| self.client.discarded_output()) else {
             return Ok(UploadCheck::Failed);
         };
         if discarded == pending.discarded && !pending.waiting_for_quiet {
