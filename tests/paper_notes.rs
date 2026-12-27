@@ -4939,6 +4939,48 @@ fn export_all_notes_uses_selected_entry_then_its_live_editor() {
 }
 
 #[test]
+fn a_citation_before_a_capture_exports_without_the_private_transfer_marker() {
+    let profile = Profile::new();
+    let project = profile.create_notebook_project();
+    let path = profile.notebook_path(project);
+    let marker = "<!-- didakt-transfer:12345678-1234-1234-1234-123456789abc -->";
+    let excerpt = "## Paper note\n\n> Earlier observation.\n";
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, format!("{marker}\n\n{excerpt}")).unwrap();
+
+    let mut workspace = profile.workspace();
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Earlier observation");
+    press(&mut workspace, KeyCode::Char('e'));
+    let citation = "[Sample, p. 9](didakt://arxiv/2612.90001/v1?p=9)";
+    assert!(workspace.handle_paste(citation.into()));
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "e  Edit");
+
+    let preview = screen(&workspace);
+    assert!(preview.contains("Sample, p. 9"));
+    assert!(!preview.contains("didakt-transfer"));
+
+    prefix(&mut workspace, 'e');
+    let copy = profile.0.path().join("review.md");
+    enter_export_path(&mut workspace, &copy);
+    assert_eq!(
+        fs::read_to_string(copy).unwrap(),
+        format!("{citation}\n\n{excerpt}")
+    );
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("{citation}{marker}\n\n{excerpt}")
+    );
+
+    drop(workspace);
+    let mut reopened = profile.workspace();
+    open_all_notes(&mut reopened);
+    wait_for_text(&mut reopened, "Sample, p. 9");
+    assert!(!screen(&reopened).contains("didakt-transfer"));
+}
+
+#[test]
 fn export_rejects_the_source_notebook_from_both_views_and_keeps_it_editable() {
     let profile = Profile::new();
     let project = profile.create_notebook_project();

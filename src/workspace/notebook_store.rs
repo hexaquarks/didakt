@@ -1,5 +1,6 @@
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{Event, Parser, Tag};
@@ -62,7 +63,9 @@ pub(super) fn append_recording(
 pub(super) fn append_to_text(text: &str, transfer: Uuid, markdown: &str) -> io::Result<String> {
     // Store the marker with the capture so retries still recognize it after restarting.
     let marker = format!("{TRANSFER_MARKER_PREFIX}{transfer}{TRANSFER_MARKER_SUFFIX}");
-    if text.lines().any(|line| line == marker) {
+    if text.contains(&marker)
+        && transfer_markers(text).any(|range| text[range].starts_with(&marker))
+    {
         return Ok(text.to_owned());
     }
 
@@ -110,27 +113,35 @@ pub(super) fn visible_markdown(text: &str) -> String {
         return text.to_owned();
     }
 
-    // Match the standalone block written by append_to_text. Examples in code are literal text.
     let mut visible = String::with_capacity(text.len());
     let mut start = 0;
-    for (event, range) in Parser::new_ext(text, markdown::parser_options()).into_offset_iter() {
-        if !matches!(event, Event::Start(Tag::HtmlBlock)) {
-            continue;
-        }
-        if range.start != 0 && !text[..range.start].ends_with('\n') {
-            continue;
-        }
-
-        let block = &text[range.clone()];
-        let line = block.strip_suffix('\n').unwrap_or(block);
-        if is_transfer_marker(line.strip_suffix('\r').unwrap_or(line)) {
-            visible.push_str(&text[start..range.start]);
-            start = range.end;
-        }
+    for range in transfer_markers(text) {
+        visible.push_str(&text[start..range.start]);
+        start = range.end;
     }
 
     visible.push_str(&text[start..]);
     visible
+}
+
+fn transfer_markers(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    // Typing before a capture can turn its comment into inline HTML. Code examples stay literal.
+    Parser::new_ext(text, markdown::parser_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            let raw = &text[range.clone()];
+            let comment = match event {
+                Event::InlineHtml(_) => raw,
+                Event::Start(Tag::HtmlBlock)
+                    if range.start == 0 || text[..range.start].ends_with('\n') =>
+                {
+                    raw.trim_end_matches(['\r', '\n'])
+                }
+                _ => return None,
+            };
+
+            is_transfer_marker(comment).then_some(range)
+        })
 }
 
 fn is_transfer_marker(line: &str) -> bool {
@@ -368,9 +379,27 @@ mod tests {
     }
 
     #[test]
-    fn hides_only_standalone_markers_and_preserves_markdown_examples() {
+    fn editing_before_a_capture_keeps_its_retry_marker_out_of_the_text() {
+        let transfer = Uuid::new_v4();
+        let excerpt = "## Paper note\n\n> Earlier observation.\n";
+        let capture = append_to_text("", transfer, excerpt).unwrap();
+        let citation = "[Sample, p. 9](didakt://arxiv/2612.90001/v1?p=9)";
+        let edited = format!("{citation}{capture}");
+
+        assert_eq!(
+            visible_markdown(&edited),
+            format!("{citation}\n\n{excerpt}")
+        );
+        assert_eq!(append_to_text(&edited, transfer, excerpt).unwrap(), edited);
+    }
+
+    #[test]
+    fn hides_transfer_comments_and_preserves_markdown_examples() {
         let marker = format!("<!-- didakt-transfer:{} -->", Uuid::new_v4());
         let examples = [
+            format!("Example: `{marker}`"),
+            format!("Literal: \\{marker}"),
+            "Label <!-- didakt-transfer:example -->".to_owned(),
             format!("```html\n{marker}\n```"),
             format!("  ~~~\r\n{marker}\r\n  ~~~"),
             format!("    {marker}\n\n>     {marker}"),
