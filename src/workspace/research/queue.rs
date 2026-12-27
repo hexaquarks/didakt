@@ -81,6 +81,19 @@ impl ReadingQueue {
         self.finished.contains(id)
     }
 
+    pub(in crate::workspace) fn active_since(&self, id: &PaperId) -> Option<OffsetDateTime> {
+        self.up_next
+            .iter()
+            .find(|entry| entry.id == *id)
+            .map(|entry| entry.active_since)
+            .or_else(|| {
+                self.reading
+                    .iter()
+                    .find(|entry| entry.id == *id)
+                    .map(|entry| entry.active_since)
+            })
+    }
+
     pub(super) fn apply(&mut self, command: QueueCommand) -> QueueOutcome {
         let changed = match command {
             QueueCommand::Add {
@@ -241,8 +254,7 @@ impl ReadingQueue {
     }
 
     fn contains_active(&self, id: &PaperId) -> bool {
-        self.up_next.iter().any(|entry| entry.id == *id)
-            || self.reading.iter().any(|entry| entry.id == *id)
+        self.active_since(id).is_some()
     }
 
     fn discard_active(&mut self, id: &PaperId) -> bool {

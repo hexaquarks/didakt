@@ -569,7 +569,7 @@ impl Workspace {
 
         let memberships = SavedMemberships {
             projects: self.project_ui.projects().memberships(&paper.id),
-            queued: self.dashboard.queue.contains(&paper.id),
+            queued_since: self.dashboard.queue.active_since(&paper.id),
             finished: self.dashboard.queue.is_finished(&paper.id),
         };
 

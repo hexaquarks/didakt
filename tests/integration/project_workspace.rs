@@ -1044,6 +1044,103 @@ fn check_identical_replacement(mut app: Fixture) {
 }
 
 #[test]
+fn saved_removal_rechecks_project_identity_when_the_count_stays_the_same() {
+    let mut app = Fixture::with_projects(|store, paper| {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: "Reading group".into(),
+                papers: vec![paper.clone()],
+            })
+            .unwrap();
+    });
+    app.wait("Reading group");
+    app.click("Budget Study", 25);
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from 1 active project");
+
+    let before = app.library.load().unwrap();
+    let original = app.store.load_projects().unwrap().records()[0].id();
+    app.store
+        .apply_project(ProjectCommand::Remove {
+            id: original,
+            paper: app.paper.clone(),
+        })
+        .unwrap();
+    let replacement = app
+        .store
+        .apply_project(ProjectCommand::Create {
+            name: "Replication".into(),
+            papers: vec![app.paper.clone()],
+        })
+        .unwrap()
+        .id;
+
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("Memberships changed");
+
+    let projects = app.store.load_projects().unwrap();
+    let moved = projects.get(replacement).unwrap();
+    assert_eq!(moved.papers(), std::slice::from_ref(&app.paper));
+    assert!(projects.get(original).unwrap().papers().is_empty());
+    assert_eq!(app.library.load().unwrap().entries(), before.entries());
+
+    app.wait("Replication");
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from 1 active project");
+    app.store
+        .apply_project(ProjectCommand::Rename {
+            id: original,
+            name: "Unrelated study".into(),
+        })
+        .unwrap();
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("No saved papers");
+    let projects = app.store.load_projects().unwrap();
+    assert_eq!(projects.get(original).unwrap().name(), "Unrelated study");
+    assert!(projects.get(replacement).unwrap().papers().is_empty());
+}
+
+#[test]
+fn saved_removal_cannot_erase_a_requeued_edition_without_fresh_consent() {
+    use time::{Duration, OffsetDateTime};
+
+    let mut app = Fixture::with_projects(|store, paper| {
+        store
+            .apply_queue(QueueCommand::Add {
+                id: paper.clone(),
+                queued_at: OffsetDateTime::UNIX_EPOCH,
+                opened_at: None,
+            })
+            .unwrap();
+    });
+    app.wait("Budget Study");
+    app.click("Budget Study", 25);
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from the reading queue");
+
+    app.store
+        .apply_queue(QueueCommand::Remove(app.paper.clone()))
+        .unwrap();
+    app.store
+        .apply_queue(QueueCommand::Add {
+            id: app.paper.clone(),
+            queued_at: OffsetDateTime::UNIX_EPOCH + Duration::hours(1),
+            opened_at: None,
+        })
+        .unwrap();
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("Memberships changed");
+
+    let queue = app.store.load_queue().unwrap();
+    assert_eq!(queue.up_next().len(), 1);
+    assert_eq!(queue.up_next()[0].id, app.paper);
+    assert!(app.library.load().unwrap().position(&app.paper).is_some());
+}
+
+#[test]
 fn saved_removal_rechecks_membership_counts_before_deleting() {
     let mut app = Fixture::new();
     app.wait("Budget Study");

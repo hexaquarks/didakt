@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::NamedTempFile;
+use time::OffsetDateTime;
 
 use crate::library::{Library, ReadingPosition, SaveOutcome, SavedPaper};
 use crate::paper::{Paper, PaperId};
@@ -38,14 +39,14 @@ pub struct ProjectUpdate {
     pub projects: Projects,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedMemberships {
     pub projects: ProjectMemberships,
-    pub queued: bool,
+    pub queued_since: Option<OffsetDateTime>,
     pub finished: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RemovalConsent {
     save_id: uuid::Uuid,
     memberships: SavedMemberships,
@@ -61,12 +62,10 @@ impl RemovalConsent {
 }
 
 impl SavedMemberships {
-    pub(super) fn count(id: &PaperId, projects: &Projects, queue: &ReadingQueue) -> Self {
-        let queued = queue.reading().iter().any(|entry| entry.id == *id)
-            || queue.up_next().iter().any(|entry| entry.id == *id);
+    fn snapshot(id: &PaperId, projects: &Projects, queue: &ReadingQueue) -> Self {
         Self {
             projects: projects.memberships(id),
-            queued,
+            queued_since: queue.active_since(id),
             finished: queue.is_finished(id),
         }
     }
@@ -183,15 +182,27 @@ impl ResearchStore {
             });
         }
 
-        self.apply_queue_with(|| command)
+        self.apply_queue_with(None, || command)
     }
 
     pub(super) fn apply_queue_with(
         &self,
+        expected_entry: Option<(&PaperId, OffsetDateTime)>,
         make_command: impl FnOnce() -> QueueCommand,
     ) -> io::Result<QueueUpdate> {
         let _lock = self.library.lock_writes()?;
         let mut state = self.read_and_recover()?;
+
+        // The same edition may have left and rejoined the queue in another window.
+        if let Some((id, since)) = expected_entry
+            && state.queue.active_since(id) != Some(since)
+        {
+            return Ok(QueueUpdate {
+                queue: state.queue,
+                outcome: QueueOutcome::Conflict,
+            });
+        }
+
         let command = make_command();
 
         if let QueueCommand::Add { id, .. } = &command {
@@ -339,8 +350,8 @@ impl ResearchStore {
     ) -> io::Result<ReadingQueue> {
         let _lock = self.library.lock_writes()?;
         let mut state = self.read_and_recover()?;
-        if let Some(expected) = expected
-            && expected.memberships != SavedMemberships::count(id, &state.projects, &state.queue)
+        if let Some(expected) = &expected
+            && expected.memberships != SavedMemberships::snapshot(id, &state.projects, &state.queue)
         {
             return Err(io::Error::other(
                 "Memberships changed. Review removal again.",

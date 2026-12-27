@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
 };
 
@@ -118,10 +118,12 @@ impl ProjectCommand {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectMemberships {
     pub active: usize,
     pub archived: usize,
+    // Removal consent must distinguish a move between projects with equal counts.
+    archived_by_id: HashMap<ProjectId, bool>,
 }
 
 impl Projects {
@@ -179,18 +181,23 @@ impl Projects {
     }
 
     pub fn memberships(&self, paper: &PaperId) -> ProjectMemberships {
-        let mut counts = ProjectMemberships::default();
+        let mut memberships = ProjectMemberships::default();
         for project in &self.records {
-            if project.papers.contains(paper) {
-                if project.archived {
-                    counts.archived += 1;
-                } else {
-                    counts.active += 1;
-                }
+            if !project.papers.contains(paper) {
+                continue;
+            }
+
+            memberships
+                .archived_by_id
+                .insert(project.id, project.archived);
+            if project.archived {
+                memberships.archived += 1;
+            } else {
+                memberships.active += 1;
             }
         }
 
-        counts
+        memberships
     }
 
     /// Remove library membership in every project during coordinated Saved removal.

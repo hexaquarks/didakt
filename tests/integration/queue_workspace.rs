@@ -1049,6 +1049,42 @@ fn both_failed_ready_updates_remain_retryable_for_their_own_editions() {
 }
 
 #[test]
+fn stale_finish_cannot_discard_a_new_queue_entry_for_the_same_edition() {
+    let profile = Profile::new();
+    let paper = profile.save_and_queue("2611.34934", "Original queue item", 1, false);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, "Original queue item");
+
+    let peer = ResearchStore::new(profile.library());
+    peer.apply_queue(QueueCommand::Remove(paper.id.clone()))
+        .unwrap();
+    peer.apply_queue(QueueCommand::Add {
+        id: paper.id.clone(),
+        queued_at: OffsetDateTime::UNIX_EPOCH + time::Duration::hours(1),
+        opened_at: None,
+    })
+    .unwrap();
+
+    key(&mut workspace, KeyCode::Char('f'));
+    wait(&mut workspace, "Queue changed. Review queue.");
+
+    let queue = ResearchStore::new(profile.library()).load_queue().unwrap();
+    assert!(!queue.is_finished(&paper.id));
+    assert_eq!(queue.up_next().len(), 1);
+    assert_eq!(queue.up_next()[0].id, paper.id);
+
+    // A fresh action on the same entry still works after an unrelated addition.
+    let other = profile.save_and_queue("2611.34935", "Independent study", 2, false);
+    key(&mut workspace, KeyCode::Char('f'));
+    wait(&mut workspace, "Undo");
+    let queue = peer.load_queue().unwrap();
+    assert!(queue.is_finished(&paper.id));
+    assert_eq!(queue.up_next().len(), 1);
+    assert_eq!(queue.up_next()[0].id, other.id);
+}
+
+#[test]
 fn undo_conflict_refreshes_a_new_exact_edition_saved_by_another_client() {
     let profile = Profile::new();
     profile.save_and_queue("2611.34934", "Original queue item", 1, false);

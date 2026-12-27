@@ -159,8 +159,6 @@ impl Confirmation {
 
     pub(super) fn remove(record: &SavedPaper, memberships: SavedMemberships) -> Self {
         let paper = &record.paper;
-        let consent = RemovalConsent::new(record, memberships);
-
         let mut affected = Vec::new();
         for (count, kind) in [
             (memberships.projects.active, "active"),
@@ -171,7 +169,7 @@ impl Confirmation {
                 affected.push(format!("{count} {kind} {noun}"));
             }
         }
-        if memberships.queued {
+        if memberships.queued_since.is_some() {
             affected.push("the reading queue".into());
         }
 
@@ -188,6 +186,7 @@ impl Confirmation {
         lines.push(String::new());
         lines.push("The PDF, notes, and chat are kept.".into());
 
+        let consent = RemovalConsent::new(record, memberships);
         Self {
             action: ConfirmedAction::Remove(paper.id.clone(), consent),
             message: lines.join("\n"),
