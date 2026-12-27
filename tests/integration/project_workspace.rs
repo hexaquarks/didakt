@@ -6,7 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use didakt::{
     discovery::{Completion, FeedResults},
     library::{Library, ReadingPosition},
@@ -655,6 +657,82 @@ fn saved_actions_can_cancel_or_create_a_destination_without_leaving_saved() {
 }
 
 #[test]
+fn saved_project_confirmation_belongs_to_the_added_edition() {
+    let mut app = Fixture::new();
+    let second = app.cached_unsaved_paper("Revised study");
+    app.library.ensure_saved(second).unwrap();
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.wait("Revised study");
+    app.click("Budget Study", 25);
+    app.open_create_and_add("Replication");
+    app.press(KeyCode::Enter);
+    app.wait("Added to Replication");
+
+    let release =
+        KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Release);
+    let _ = app.workspace.handle_key(release);
+    assert!(app.screen().contains("Added to Replication"));
+
+    let area = app.terminal.get_frame().area();
+    for kind in [MouseEventKind::Moved, MouseEventKind::Up(MouseButton::Left)] {
+        let mouse = MouseEvent {
+            kind,
+            column: 30,
+            row: 4,
+            modifiers: KeyModifiers::NONE,
+        };
+        app.workspace.handle_mouse(mouse, area);
+        assert!(app.screen().contains("Added to Replication"));
+    }
+
+    app.click("Revised study", 25);
+    assert!(!app.screen().contains("Added to Replication"));
+    app.actions();
+    app.click("Add to project", 0);
+    app.press(KeyCode::Esc);
+    assert!(!app.screen().contains("Added to Replication"));
+
+    let projects = app.store.load_projects().unwrap();
+    assert_eq!(
+        projects.records()[0].papers(),
+        std::slice::from_ref(&app.paper)
+    );
+}
+
+#[test]
+fn opening_actions_after_project_removal_dismisses_the_previous_confirmation() {
+    let mut app = Fixture::new();
+    let second = app.cached_unsaved_paper("Revised study");
+    app.library.ensure_saved(second.clone()).unwrap();
+    app.store
+        .apply_project(ProjectCommand::Create {
+            name: "Replication".into(),
+            papers: vec![app.paper.clone(), second.id],
+        })
+        .unwrap();
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.wait("Replication");
+    app.click("Replication", 0);
+    app.wait("Replication / Papers");
+    app.click("Revised study", 25);
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from project?");
+    app.press(KeyCode::Tab);
+    app.press(KeyCode::Enter);
+    app.wait("Removed from Replication");
+
+    app.actions();
+    app.press(KeyCode::Esc);
+    let screen = app.screen();
+    assert!(screen.contains("Budget Study"), "{screen}");
+    assert!(!screen.contains("Removed from Replication"), "{screen}");
+}
+
+#[test]
 fn compact_saved_names_the_destination_and_keeps_actions_clickable() {
     let mut app = Fixture::new();
     app.wait("Budget Study");
@@ -1262,7 +1340,7 @@ fn unsaved_browse_selection_is_saved_only_when_project_add_is_confirmed() {
     };
     app.workspace.finish_discovery(Completion {
         generation: request.generation,
-        result: Ok(FeedResults::Papers(vec![result])),
+        result: Ok(FeedResults::Papers(vec![result, initial.clone()])),
     });
     app.wait("Replication evidence");
 
@@ -1283,6 +1361,9 @@ fn unsaved_browse_selection_is_saved_only_when_project_add_is_confirmed() {
     app.press(KeyCode::Enter);
     app.wait("Added to Agent evaluations");
     app.wait("Replication evidence");
+
+    app.press(KeyCode::Down);
+    assert!(!app.screen().contains("Added to Agent evaluations"));
 
     let projects = app.store.load_projects().unwrap();
     assert_eq!(

@@ -239,6 +239,8 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
+        self.project_ui.clear_feedback();
+
         if let Some(dialog) = &mut self.export_dialog {
             if dialog.key(key) {
                 self.export_dialog = None;
@@ -915,6 +917,12 @@ impl Workspace {
         let handled = activated
             || (!menu_was_open && self.open_passage_picker(mouse, screen))
             || self.handle_mouse_action(mouse, screen);
+
+        // Hit-test the visible footer before dismissing a project confirmation.
+        // A release can belong to the click that submitted the project change.
+        if handled && !matches!(mouse.kind, MouseEventKind::Up(_)) {
+            self.project_ui.clear_feedback();
+        }
 
         let link_cleared = self.graphics.get_mut().clear_link_focus();
         self.prefix.cancel();
