@@ -122,7 +122,11 @@ impl Theme {
         if surface == FOCUS_TINT && self.hover == self.elevated {
             // Solarized uses the same color for hover, selection and dialog backgrounds.
             (cell.fg, cell.bg) = self.filled(self.primary);
-            cell.modifier.insert(Modifier::UNDERLINED);
+            // The filled surface already distinguishes focus from the toolbar.
+            cell.modifier.remove(Modifier::REVERSED);
+            if cell.symbol() != " " {
+                cell.modifier.insert(Modifier::UNDERLINED);
+            }
             return;
         }
 
@@ -236,6 +240,26 @@ mod tests {
             assert_ne!(cancel.bg, palette.elevated);
             assert!(cancel.modifier.contains(Modifier::UNDERLINED));
             assert!(contrast(cancel.fg, cancel.bg) >= TEXT_CONTRAST);
+        }
+    }
+
+    #[test]
+    fn solarized_keeps_toolbar_focus_visible_and_thumbnail_padding_clear() {
+        for name in [ThemeName::SolarizedDark, ThemeName::SolarizedLight] {
+            let palette = name.palette();
+            let mut arrow = Cell::new("→");
+            arrow.set_style(selected_control(TEXT).add_modifier(Modifier::REVERSED));
+            palette.paint_control(&mut arrow);
+
+            assert!(!arrow.modifier.contains(Modifier::REVERSED));
+            assert!(contrast(arrow.bg, palette.elevated) >= INDICATOR_CONTRAST);
+
+            let mut padding = Cell::new(" ");
+            padding.set_style(selected_control(TEXT));
+            palette.paint_control(&mut padding);
+
+            assert_eq!(padding.bg, arrow.bg);
+            assert!(!padding.modifier.contains(Modifier::UNDERLINED));
         }
     }
 
