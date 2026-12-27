@@ -3,8 +3,10 @@
 For release checks, pass --release followed by the flags from pdf_pixel_smoke.py --help.
 """
 
+import argparse
 import base64
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -57,23 +59,56 @@ SEAM_ROW = 78
 FOCUS_PDF = b"\x18p"
 
 
-def build_fixture_runner(directory, discovery_feed=None, *, source_root=ROOT, target=None):
-    # Run the production event loop with an isolated library and PDF cache.
-    name = "didakt-pdf-terminal-fixture"
+def build_fixture_runner(directory, discovery_feed=None, *, source_root=ROOT, target=None, dev=False):
+    if target is None:
+        target = Path(os.environ.get("CARGO_TARGET_DIR", source_root / "target")).resolve()
 
+    name = "didakt-pdf-terminal-fixture" if discovery_feed is None else "didakt-pdf-discovery-fixture"
+    if not dev:
+        return compile_fixture(directory, name, discovery_feed, source_root, target, dev=False)
+
+    # Cargo can treat an older generated source tree as fresh after another tree
+    # built the same package. Give each dev runner one stable source directory.
+    name += "-dev"
+    package = target / name
+    if package.resolve() != source_root.resolve() / "target" / name:
+        raise ValueError("Development fixtures require this checkout's target directory")
+    if os.environ.get("CARGO_BUILD_TARGET"):
+        raise ValueError("Development fixtures require a native Cargo build")
+
+    package.mkdir(parents=True, exist_ok=True)
+
+    # A second caller can supply a different feed. Keep its writes out of this
+    # build and give the current caller a private executable before unlocking.
+    with (package / "build.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        binary = compile_fixture(package, name, discovery_feed, source_root, target, dev=True)
+        return Path(shutil.copy2(binary, directory / name))
+
+
+def write_fixture_input(path, text, *, dev):
+    content = text.encode()
+    if dev and path.is_file() and path.read_bytes() == content:
+        return
+
+    path.write_bytes(content)
+
+
+def compile_fixture(directory, name, discovery_feed, source_root, target, *, dev):
+    # Run the production event loop with an isolated library and PDF cache.
     source = (source_root / "src/main.rs").read_text()
     local = "let mut workspace = Workspace::local()?;"
     isolated = """let profile = std::path::PathBuf::from(std::env::args_os().nth(1).unwrap());
     let mut workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf"))?;"""
-    assert source.count(local) == 1
+    if source.count(local) != 1:
+        raise ValueError("Could not isolate the terminal fixture's workspace")
+
     source = source.replace(local, isolated)
     if discovery_feed is not None:
-        name = "didakt-pdf-discovery-fixture"
         source = with_offline_browse(source)
-        (directory / "discovery.xml").write_text(discovery_feed)
+        write_fixture_input(directory / "discovery.xml", discovery_feed, dev=dev)
 
-    (directory / "main.rs").write_text(source)
-    (directory / "Cargo.toml").write_text(f"""
+    manifest = f"""
 [package]
 name = "{name}"
 version = "0.0.0"
@@ -92,16 +127,27 @@ zeroize = "1"
 
 [patch.crates-io]
 crossterm = {{ path = {json.dumps(str(source_root / "vendor/crossterm"))} }}
-""")
+"""
+    if dev:
+        # This generated package is its own workspace. Match Didakt's dev
+        # profile so the fixture can share dependencies with focused tests.
+        manifest += """
+[profile.dev]
+debug = "line-tables-only"
+"""
+
+    write_fixture_input(directory / "main.rs", source, dev=dev)
+    write_fixture_input(directory / "Cargo.toml", manifest, dev=dev)
     shutil.copyfile(source_root / "Cargo.lock", directory / "Cargo.lock")
-    if target is None:
-        target = Path(os.environ.get("CARGO_TARGET_DIR", source_root / "target")).resolve()
-    subprocess.run(
-        ["cargo", "build", "--release", "--offline", "--manifest-path", str(directory / "Cargo.toml"),
-         "--target-dir", str(target)],
-        check=True,
-    )
-    return target / "release" / name
+
+    command = ["cargo", "build", "--offline"]
+    if not dev:
+        command.append("--release")
+
+    command.extend(["--manifest-path", str(directory / "Cargo.toml"), "--target-dir", str(target)])
+    subprocess.run(command, check=True)
+
+    return target / ("debug" if dev else "release") / name
 
 
 def with_offline_browse(source):
@@ -1587,6 +1633,20 @@ def assert_tmux_passthrough(base, setting, inherited, pane="graphics:0.0"):
     assert effective_setting == setting
 
 
+def terminal_arguments(argv, tests):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--dev", action="store_true", help="Use an incremental build for local functional checks.")
+    parser.add_argument("tests", nargs="*", metavar="TEST")
+    args = parser.parse_args(argv)
+
+    available = {test.__name__ for test in tests}
+    unknown = set(args.tests) - available
+    if unknown:
+        parser.error(f"Unknown terminal tests: {', '.join(sorted(unknown))}")
+
+    return args
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--release"]:
         result = subprocess.run(
@@ -1642,9 +1702,11 @@ if __name__ == "__main__":
             *tmux_tests,
         )
 
+        scenarios = (*tests, nested_smoke)
+        args = terminal_arguments(sys.argv[1:], scenarios)
         runner = None
-        for test in (*tests, nested_smoke):
-            if sys.argv[1:] and test.__name__ not in sys.argv[1:]:
+        for test in scenarios:
+            if args.tests and test.__name__ not in args.tests:
                 continue
 
             if test in tmux_tests and not shutil.which("tmux"):
@@ -1664,10 +1726,10 @@ if __name__ == "__main__":
                     print(f"{test.__name__} skipped. Herdr and tmux are required.")
                     continue
 
-                test(directory / "nested")
+                test(directory / "nested", dev=args.dev)
             else:
                 if runner is None:
-                    runner = build_fixture_runner(directory)
+                    runner = build_fixture_runner(directory, dev=args.dev)
                 test(runner, directory / test.__name__)
 
             print(f"{test.__name__} passed")
