@@ -388,7 +388,7 @@ impl Stores<'_> {
             .and_then(|path| read_markdown(&path));
         match current {
             Ok(Some(text)) => {
-                if text != &*edition.notes {
+                if text != *edition.notes {
                     report.notices.item(
                         &paper.title,
                         "Kept existing notes. Skipped incoming notes and tags",

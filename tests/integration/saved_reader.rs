@@ -92,6 +92,33 @@ fn vim_reader_keys_turn_pages_and_scroll_at_document_bounds() {
 }
 
 #[test]
+fn zotero_import_preserves_the_selected_subject_when_the_header_is_full() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Galaxy paper"]);
+    let wide = Rect::new(0, 0, 120, 24);
+    let import = dashboard_label(&workspace, wide, "Import");
+    click(&mut workspace, wide, import);
+    assert!(render_at(&workspace, 120, 24).contains("Import from Zotero"));
+    press(&mut workspace, KeyCode::Esc);
+
+    for key in [
+        KeyCode::Char('f'),
+        KeyCode::Down,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+    ] {
+        press(&mut workspace, key);
+    }
+
+    let subject = "Cosmology and Nongalactic Astrophysics";
+    assert!(render_at(&workspace, 100, 24).contains(subject));
+    press(&mut workspace, KeyCode::Char('i'));
+    assert!(render_at(&workspace, 100, 24).contains("Import from Zotero"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render_at(&workspace, 100, 24).contains(subject));
+}
+
+#[test]
 fn vim_library_keys_filter_and_clear_unstarred_saved_subjects() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Galaxy paper"]);

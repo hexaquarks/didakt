@@ -24,6 +24,7 @@ use crate::workspace::{
 };
 
 const ALL: &str = "All subjects";
+const IMPORT: (KeyCode, &str, &str) = (KeyCode::Char('i'), "i", "Import");
 const HEADER_MIN_HEIGHT_WITH_GAP: u16 = 8;
 const CONTROL_GAP: usize = 2;
 const COMPACT_CONTROL_GAP: usize = 1;
@@ -124,6 +125,13 @@ impl Dashboard {
 
             fitted_subject = truncate(&subject, available);
             keys[index].2 = &fitted_subject;
+
+            // Keep the active subject readable before spending space on Import.
+            let with_import =
+                control_line(IMPORT).width() + CONTROL_GAP + controls_width(&keys, CONTROL_GAP);
+            if with_import <= usize::from(area.width) {
+                keys.insert(0, IMPORT);
+            }
         }
 
         let controls_width = controls_width(&keys, CONTROL_GAP);
@@ -188,7 +196,6 @@ impl Dashboard {
     }
 
     fn heading_controls(&self, width: u16) -> Vec<(KeyCode, &'static str, &str)> {
-        let import = (KeyCode::Char('i'), "i", "Import");
         match self.search {
             Some(_) => vec![
                 (KeyCode::Enter, "Enter", "Apply"),
@@ -223,17 +230,9 @@ impl Dashboard {
                     keys.push(clear);
                 }
 
-                if controls_width(&keys, CONTROL_GAP)
-                    + CONTROL_GAP
-                    + control_line(import).width()
-                    + ALL.len()
-                    <= width
-                {
-                    keys.insert(0, import);
-                }
                 keys
             }
-            None => vec![import],
+            None => vec![IMPORT],
         }
     }
 
