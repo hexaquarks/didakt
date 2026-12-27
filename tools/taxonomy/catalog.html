@@ -195,7 +195,7 @@ p { margin: 8px 0 }
     </aside>
 </main>
 <script>
-const {nodes, labels, codes, aliases, fields} = CATALOG_DATA;
+const {nodes, labels, codes, aliases, fields, provider_names: providerNames} = CATALOG_DATA;
 const tree = document.querySelector("#tree");
 const query = document.querySelector("#query");
 const favorites = document.querySelector("#favorites");
@@ -234,7 +234,7 @@ for (const node of subjects) {
     }
     for (const [source, keys] of Object.entries(node.native)) {
         for (const key of keys) {
-            if (source === "arxiv") {
+            if (source === "arxiv" || key.includes(":")) {
                 words.push(key);
             }
             words.push(labels[source][key]);
@@ -282,7 +282,7 @@ function inspect(node) {
 
     for (const [source, keys] of Object.entries(node.native)) {
         for (const key of keys) {
-            const line = element("p", {arxiv: "arXiv  ", openalex: "OpenAlex  ", europe_pmc: "Europe PMC  "}[source], details);
+            const line = element("p", providerNames[source] + "  ", details);
             element("code", key, line);
             if (labels[source][key] !== node.name) {
                 element("small", "  " + labels[source][key], line);

@@ -1,0 +1,394 @@
+code	name
+0.chim	Chemical Sciences
+1.chim.anal	Chemical Sciences/Analytical chemistry
+1.chim.cata	Chemical Sciences/Catalysis
+1.chim.chem	Chemical Sciences/Cheminformatics
+1.chim.coor	Chemical Sciences/Coordination chemistry
+1.chim.cris	Chemical Sciences/Cristallography
+1.chim.geni	Chemical Sciences/Chemical engineering
+1.chim.inor	Chemical Sciences/Inorganic chemistry
+1.chim.mate	Chemical Sciences/Material chemistry
+1.chim.orga	Chemical Sciences/Organic chemistry
+1.chim.othe	Chemical Sciences/Other
+1.chim.poly	Chemical Sciences/Polymers
+1.chim.radio	Chemical Sciences/Radiochemistry
+1.chim.theo	Chemical Sciences/Theoretical and/or physical chemistry
+1.chim.ther	Chemical Sciences/Medicinal Chemistry
+0.info	Computer Science [cs]
+1.info.eiah	Computer Science [cs]/Technology for Human Learning
+1.info.info-ai	Computer Science [cs]/Artificial Intelligence [cs.AI]
+1.info.info-ao	Computer Science [cs]/Computer Arithmetic
+1.info.info-ar	Computer Science [cs]/Hardware Architecture [cs.AR]
+1.info.info-au	Computer Science [cs]/Automatic Control Engineering
+1.info.info-bi	Computer Science [cs]/Bioinformatics [q-bio.QM]
+1.info.info-bt	Computer Science [cs]/Biotechnology
+1.info.info-cc	Computer Science [cs]/Computational Complexity [cs.CC]
+1.info.info-ce	Computer Science [cs]/Computational Engineering, Finance, and Science [cs.CE]
+1.info.info-cg	Computer Science [cs]/Computational Geometry [cs.CG]
+1.info.info-cl	Computer Science [cs]/Computation and Language [cs.CL]
+1.info.info-cr	Computer Science [cs]/Cryptography and Security [cs.CR]
+1.info.info-cv	Computer Science [cs]/Computer Vision and Pattern Recognition [cs.CV]
+1.info.info-cy	Computer Science [cs]/Computers and Society [cs.CY]
+1.info.info-db	Computer Science [cs]/Databases [cs.DB]
+1.info.info-dc	Computer Science [cs]/Distributed, Parallel, and Cluster Computing [cs.DC]
+1.info.info-dl	Computer Science [cs]/Digital Libraries [cs.DL]
+1.info.info-dm	Computer Science [cs]/Discrete Mathematics [cs.DM]
+1.info.info-ds	Computer Science [cs]/Data Structures and Algorithms [cs.DS]
+1.info.info-es	Computer Science [cs]/Embedded Systems
+1.info.info-et	Computer Science [cs]/Emerging Technologies [cs.ET]
+1.info.info-fl	Computer Science [cs]/Formal Languages and Automata Theory [cs.FL]
+1.info.info-gl	Computer Science [cs]/General Literature [cs.GL]
+1.info.info-gr	Computer Science [cs]/Graphics [cs.GR]
+1.info.info-gt	Computer Science [cs]/Computer Science and Game Theory [cs.GT]
+1.info.info-hc	Computer Science [cs]/Human-Computer Interaction [cs.HC]
+1.info.info-ia	Computer Science [cs]/Computer Aided Engineering
+1.info.info-im	Computer Science [cs]/Medical Imaging
+1.info.info-ir	Computer Science [cs]/Information Retrieval [cs.IR]
+1.info.info-it	Computer Science [cs]/Information Theory [cs.IT]
+1.info.info-iu	Computer Science [cs]/Ubiquitous Computing
+1.info.info-lg	Computer Science [cs]/Machine Learning [cs.LG]
+1.info.info-lo	Computer Science [cs]/Logic in Computer Science [cs.LO]
+1.info.info-ma	Computer Science [cs]/Multiagent Systems [cs.MA]
+1.info.info-mc	Computer Science [cs]/Mobile Computing
+1.info.info-mm	Computer Science [cs]/Multimedia [cs.MM]
+1.info.info-mo	Computer Science [cs]/Modeling and Simulation
+1.info.info-ms	Computer Science [cs]/Mathematical Software [cs.MS]
+1.info.info-na	Computer Science [cs]/Numerical Analysis [cs.NA]
+1.info.info-ne	Computer Science [cs]/Neural and Evolutionary Computing [cs.NE]
+1.info.info-ni	Computer Science [cs]/Networking and Internet Architecture [cs.NI]
+1.info.info-oh	Computer Science [cs]/Other [cs.OH]
+1.info.info-os	Computer Science [cs]/Operating Systems [cs.OS]
+1.info.info-pf	Computer Science [cs]/Performance [cs.PF]
+1.info.info-pl	Computer Science [cs]/Programming Languages [cs.PL]
+1.info.info-rb	Computer Science [cs]/Robotics [cs.RO]
+1.info.info-ro	Computer Science [cs]/Operations Research [cs.RO]
+1.info.info-sc	Computer Science [cs]/Symbolic Computation [cs.SC]
+1.info.info-sd	Computer Science [cs]/Sound [cs.SD]
+1.info.info-se	Computer Science [cs]/Software Engineering [cs.SE]
+1.info.info-si	Computer Science [cs]/Social and Information Networks [cs.SI]
+1.info.info-sy	Computer Science [cs]/Systems and Control [cs.SY]
+1.info.info-ti	Computer Science [cs]/Image Processing [eess.IV]
+1.info.info-ts	Computer Science [cs]/Signal and Image Processing
+1.info.info-tt	Computer Science [cs]/Document and Text Processing
+1.info.info-wb	Computer Science [cs]/Web
+0.math	Mathematics [math]
+1.math.math-ac	Mathematics [math]/Commutative Algebra [math.AC]
+1.math.math-ag	Mathematics [math]/Algebraic Geometry [math.AG]
+1.math.math-ap	Mathematics [math]/Analysis of PDEs [math.AP]
+1.math.math-at	Mathematics [math]/Algebraic Topology [math.AT]
+1.math.math-ca	Mathematics [math]/Classical Analysis and ODEs [math.CA]
+1.math.math-co	Mathematics [math]/Combinatorics [math.CO]
+1.math.math-ct	Mathematics [math]/Category Theory [math.CT]
+1.math.math-cv	Mathematics [math]/Complex Variables [math.CV]
+1.math.math-dg	Mathematics [math]/Differential Geometry [math.DG]
+1.math.math-ds	Mathematics [math]/Dynamical Systems [math.DS]
+1.math.math-fa	Mathematics [math]/Functional Analysis [math.FA]
+1.math.math-gm	Mathematics [math]/General Mathematics [math.GM]
+1.math.math-gn	Mathematics [math]/General Topology [math.GN]
+1.math.math-gr	Mathematics [math]/Group Theory [math.GR]
+1.math.math-gt	Mathematics [math]/Geometric Topology [math.GT]
+1.math.math-ho	Mathematics [math]/History and Overview [math.HO]
+1.math.math-it	Mathematics [math]/Information Theory [math.IT]
+1.math.math-kt	Mathematics [math]/K-Theory and Homology [math.KT]
+1.math.math-lo	Mathematics [math]/Logic [math.LO]
+1.math.math-mg	Mathematics [math]/Metric Geometry [math.MG]
+1.math.math-mp	Mathematics [math]/Mathematical Physics [math-ph]
+1.math.math-na	Mathematics [math]/Numerical Analysis [math.NA]
+1.math.math-nt	Mathematics [math]/Number Theory [math.NT]
+1.math.math-oa	Mathematics [math]/Operator Algebras [math.OA]
+1.math.math-oc	Mathematics [math]/Optimization and Control [math.OC]
+1.math.math-pr	Mathematics [math]/Probability [math.PR]
+1.math.math-qa	Mathematics [math]/Quantum Algebra [math.QA]
+1.math.math-ra	Mathematics [math]/Rings and Algebras [math.RA]
+1.math.math-rt	Mathematics [math]/Representation Theory [math.RT]
+1.math.math-sg	Mathematics [math]/Symplectic Geometry [math.SG]
+1.math.math-sp	Mathematics [math]/Spectral Theory [math.SP]
+1.math.math-st	Mathematics [math]/Statistics [math.ST]
+0.nlin	Nonlinear Sciences [physics]
+1.nlin.nlin-ao	Nonlinear Sciences [physics]/Adaptation and Self-Organizing Systems [nlin.AO]
+1.nlin.nlin-cd	Nonlinear Sciences [physics]/Chaotic Dynamics [nlin.CD]
+1.nlin.nlin-cg	Nonlinear Sciences [physics]/Cellular Automata and Lattice Gases [nlin.CG]
+1.nlin.nlin-ps	Nonlinear Sciences [physics]/Pattern Formation and Solitons [nlin.PS]
+1.nlin.nlin-si	Nonlinear Sciences [physics]/Exactly Solvable and Integrable Systems [nlin.SI]
+0.phys	Physics [physics]
+1.phys.astr	Physics [physics]/Astrophysics [astro-ph]
+2.phys.astr.co	Physics [physics]/Astrophysics [astro-ph]/Cosmology and Extra-Galactic Astrophysics [astro-ph.CO]
+2.phys.astr.ep	Physics [physics]/Astrophysics [astro-ph]/Earth and Planetary Astrophysics [astro-ph.EP]
+2.phys.astr.ga	Physics [physics]/Astrophysics [astro-ph]/Galactic Astrophysics [astro-ph.GA]
+2.phys.astr.he	Physics [physics]/Astrophysics [astro-ph]/High Energy Astrophysical Phenomena [astro-ph.HE]
+2.phys.astr.im	Physics [physics]/Astrophysics [astro-ph]/Instrumentation and Methods for Astrophysic [astro-ph.IM]
+2.phys.astr.sr	Physics [physics]/Astrophysics [astro-ph]/Solar and Stellar Astrophysics [astro-ph.SR]
+1.phys.cond	Physics [physics]/Condensed Matter [cond-mat]
+2.phys.cond.cm-ds-nn	Physics [physics]/Condensed Matter [cond-mat]/Disordered Systems and Neural Networks [cond-mat.dis-nn]
+2.phys.cond.cm-gen	Physics [physics]/Condensed Matter [cond-mat]/Other [cond-mat.other]
+2.phys.cond.cm-ms	Physics [physics]/Condensed Matter [cond-mat]/Materials Science [cond-mat.mtrl-sci]
+2.phys.cond.cm-msqhe	Physics [physics]/Condensed Matter [cond-mat]/Mesoscopic Systems and Quantum Hall Effect [cond-mat.mes-hall]
+2.phys.cond.cm-s	Physics [physics]/Condensed Matter [cond-mat]/Superconductivity [cond-mat.supr-con]
+2.phys.cond.cm-sce	Physics [physics]/Condensed Matter [cond-mat]/Strongly Correlated Electrons [cond-mat.str-el]
+2.phys.cond.cm-scm	Physics [physics]/Condensed Matter [cond-mat]/Soft Condensed Matter [cond-mat.soft]
+2.phys.cond.cm-sm	Physics [physics]/Condensed Matter [cond-mat]/Statistical Mechanics [cond-mat.stat-mech]
+2.phys.cond.gas	Physics [physics]/Condensed Matter [cond-mat]/Quantum Gases [cond-mat.quant-gas]
+1.phys.grqc	Physics [physics]/General Relativity and Quantum Cosmology [gr-qc]
+1.phys.hexp	Physics [physics]/High Energy Physics - Experiment [hep-ex]
+1.phys.hist	Physics [physics]/Physics archives
+1.phys.hlat	Physics [physics]/High Energy Physics - Lattice [hep-lat]
+1.phys.hphe	Physics [physics]/High Energy Physics - Phenomenology [hep-ph]
+1.phys.hthe	Physics [physics]/High Energy Physics - Theory [hep-th]
+1.phys.meca	Physics [physics]/Mechanics [physics]
+2.phys.meca.acou	Physics [physics]/Mechanics [physics]/Acoustics [physics.class-ph]
+2.phys.meca.biom	Physics [physics]/Mechanics [physics]/Biomechanics [physics.med-ph]
+2.phys.meca.geme	Physics [physics]/Mechanics [physics]/Mechanical engineering [physics.class-ph]
+2.phys.meca.mefl	Physics [physics]/Mechanics [physics]/Fluid mechanics [physics.class-ph]
+2.phys.meca.mema	Physics [physics]/Mechanics [physics]/Mechanics of materials [physics.class-ph]
+2.phys.meca.msmeca	Physics [physics]/Mechanics [physics]/Materials and structures in mechanics [physics.class-ph]
+2.phys.meca.solid	Physics [physics]/Mechanics [physics]/Solid mechanics [physics.class-ph]
+2.phys.meca.stru	Physics [physics]/Mechanics [physics]/Structural mechanics [physics.class-ph]
+2.phys.meca.ther	Physics [physics]/Mechanics [physics]/Thermics [physics.class-ph]
+2.phys.meca.vibr	Physics [physics]/Mechanics [physics]/Vibrations [physics.class-ph]
+1.phys.mphy	Physics [physics]/Mathematical Physics [math-ph]
+1.phys.nexp	Physics [physics]/Nuclear Experiment [nucl-ex]
+1.phys.nucl	Physics [physics]/Nuclear Theory [nucl-th]
+1.phys.phys	Physics [physics]/Physics [physics]
+2.phys.phys.phys-acc-ph	Physics [physics]/Physics [physics]/Accelerator Physics [physics.acc-ph]
+2.phys.phys.phys-ao-ph	Physics [physics]/Physics [physics]/Atmospheric and Oceanic Physics [physics.ao-ph]
+2.phys.phys.phys-atm-ph	Physics [physics]/Physics [physics]/Atomic and Molecular Clusters [physics.atm-clus]
+2.phys.phys.phys-atom-ph	Physics [physics]/Physics [physics]/Atomic Physics [physics.atom-ph]
+2.phys.phys.phys-bio-ph	Physics [physics]/Physics [physics]/Biological Physics [physics.bio-ph]
+2.phys.phys.phys-chem-ph	Physics [physics]/Physics [physics]/Chemical Physics [physics.chem-ph]
+2.phys.phys.phys-class-ph	Physics [physics]/Physics [physics]/Classical Physics [physics.class-ph]
+2.phys.phys.phys-comp-ph	Physics [physics]/Physics [physics]/Computational Physics [physics.comp-ph]
+2.phys.phys.phys-data-an	Physics [physics]/Physics [physics]/Data Analysis, Statistics and Probability [physics.data-an]
+2.phys.phys.phys-ed-ph	Physics [physics]/Physics [physics]/Physics Education [physics.ed-ph]
+2.phys.phys.phys-flu-dyn	Physics [physics]/Physics [physics]/Fluid Dynamics [physics.flu-dyn]
+2.phys.phys.phys-gen-ph	Physics [physics]/Physics [physics]/General Physics [physics.gen-ph]
+2.phys.phys.phys-geo-ph	Physics [physics]/Physics [physics]/Geophysics [physics.geo-ph]
+2.phys.phys.phys-hist-ph	Physics [physics]/Physics [physics]/History of Physics [physics.hist-ph]
+2.phys.phys.phys-ins-det	Physics [physics]/Physics [physics]/Instrumentation and Detectors [physics.ins-det]
+2.phys.phys.phys-med-ph	Physics [physics]/Physics [physics]/Medical Physics [physics.med-ph]
+2.phys.phys.phys-optics	Physics [physics]/Physics [physics]/Optics [physics.optics]
+2.phys.phys.phys-plasm-ph	Physics [physics]/Physics [physics]/Plasma Physics [physics.plasm-ph]
+2.phys.phys.phys-pop-ph	Physics [physics]/Physics [physics]/Popular Physics [physics.pop-ph]
+2.phys.phys.phys-soc-ph	Physics [physics]/Physics [physics]/Physics and Society [physics.soc-ph]
+2.phys.phys.phys-space-ph	Physics [physics]/Physics [physics]/Space Physics [physics.space-ph]
+1.phys.qphy	Physics [physics]/Quantum Physics [quant-ph]
+0.qfin	Quantitative Finance [q-fin]
+1.qfin.cp	Quantitative Finance [q-fin]/Computational Finance [q-fin.CP]
+1.qfin.gn	Quantitative Finance [q-fin]/General Finance [q-fin.GN]
+1.qfin.pm	Quantitative Finance [q-fin]/Portfolio Management [q-fin.PM]
+1.qfin.pr	Quantitative Finance [q-fin]/Pricing of Securities [q-fin.PR]
+1.qfin.rm	Quantitative Finance [q-fin]/Risk Management [q-fin.RM]
+1.qfin.st	Quantitative Finance [q-fin]/Statistical Finance [q-fin.ST]
+1.qfin.tr	Quantitative Finance [q-fin]/Trading and Market Microstructure [q-fin.TR]
+0.scco	Cognitive science
+1.scco.comp	Cognitive science/Computer science
+1.scco.ling	Cognitive science/Linguistics
+1.scco.neur	Cognitive science/Neuroscience
+1.scco.psyc	Cognitive science/Psychology
+0.sde	Environmental Sciences
+1.sde.be	Environmental Sciences/Biodiversity and Ecology
+1.sde.es	Environmental Sciences/Environmental and Society
+1.sde.ie	Environmental Sciences/Environmental Engineering
+1.sde.mcg	Environmental Sciences/Global Changes
+0.sdu	Sciences of the Universe [physics]
+1.sdu.astr	Sciences of the Universe [physics]/Astrophysics [astro-ph]
+2.sdu.astr.co	Sciences of the Universe [physics]/Astrophysics [astro-ph]/Cosmology and Extra-Galactic Astrophysics [astro-ph.CO]
+2.sdu.astr.ep	Sciences of the Universe [physics]/Astrophysics [astro-ph]/Earth and Planetary Astrophysics [astro-ph.EP]
+2.sdu.astr.ga	Sciences of the Universe [physics]/Astrophysics [astro-ph]/Galactic Astrophysics [astro-ph.GA]
+2.sdu.astr.he	Sciences of the Universe [physics]/Astrophysics [astro-ph]/High Energy Astrophysical Phenomena [astro-ph.HE]
+2.sdu.astr.im	Sciences of the Universe [physics]/Astrophysics [astro-ph]/Instrumentation and Methods for Astrophysic [astro-ph.IM]
+2.sdu.astr.sr	Sciences of the Universe [physics]/Astrophysics [astro-ph]/Solar and Stellar Astrophysics [astro-ph.SR]
+1.sdu.envi	Sciences of the Universe [physics]/Continental interfaces, environment
+1.sdu.ocean	Sciences of the Universe [physics]/Ocean, Atmosphere
+1.sdu.other	Sciences of the Universe [physics]/Other
+1.sdu.stu	Sciences of the Universe [physics]/Earth Sciences
+2.sdu.stu.ag	Sciences of the Universe [physics]/Earth Sciences/Applied geology
+2.sdu.stu.cl	Sciences of the Universe [physics]/Earth Sciences/Climatology
+2.sdu.stu.gc	Sciences of the Universe [physics]/Earth Sciences/Geochemistry
+2.sdu.stu.gl	Sciences of the Universe [physics]/Earth Sciences/Glaciology
+2.sdu.stu.gm	Sciences of the Universe [physics]/Earth Sciences/Geomorphology
+2.sdu.stu.gp	Sciences of the Universe [physics]/Earth Sciences/Geophysics [physics.geo-ph]
+2.sdu.stu.hy	Sciences of the Universe [physics]/Earth Sciences/Hydrology
+2.sdu.stu.me	Sciences of the Universe [physics]/Earth Sciences/Meteorology
+2.sdu.stu.mi	Sciences of the Universe [physics]/Earth Sciences/Mineralogy
+2.sdu.stu.oc	Sciences of the Universe [physics]/Earth Sciences/Oceanography
+2.sdu.stu.pe	Sciences of the Universe [physics]/Earth Sciences/Petrography
+2.sdu.stu.pg	Sciences of the Universe [physics]/Earth Sciences/Paleontology
+2.sdu.stu.pl	Sciences of the Universe [physics]/Earth Sciences/Planetology
+2.sdu.stu.st	Sciences of the Universe [physics]/Earth Sciences/Stratigraphy
+2.sdu.stu.te	Sciences of the Universe [physics]/Earth Sciences/Tectonics
+2.sdu.stu.vo	Sciences of the Universe [physics]/Earth Sciences/Volcanology
+0.sdv	Life Sciences [q-bio]
+1.sdv.aen	Life Sciences [q-bio]/Food and Nutrition
+1.sdv.ba	Life Sciences [q-bio]/Animal biology
+2.sdv.ba.mvsa	Life Sciences [q-bio]/Animal biology/Veterinary medicine and animal Health
+2.sdv.ba.zi	Life Sciences [q-bio]/Animal biology/Invertebrate Zoology
+2.sdv.ba.zv	Life Sciences [q-bio]/Animal biology/Vertebrate Zoology
+1.sdv.bbm	Life Sciences [q-bio]/Biochemistry, Molecular Biology
+2.sdv.bbm.bc	Life Sciences [q-bio]/Biochemistry, Molecular Biology/Biochemistry [q-bio.BM]
+2.sdv.bbm.bm	Life Sciences [q-bio]/Biochemistry, Molecular Biology/Molecular biology
+2.sdv.bbm.bp	Life Sciences [q-bio]/Biochemistry, Molecular Biology/Biophysics
+2.sdv.bbm.bs	Life Sciences [q-bio]/Biochemistry, Molecular Biology/Structural Biology [q-bio.BM]
+2.sdv.bbm.gtp	Life Sciences [q-bio]/Biochemistry, Molecular Biology/Genomics [q-bio.GN]
+2.sdv.bbm.mn	Life Sciences [q-bio]/Biochemistry, Molecular Biology/Molecular Networks [q-bio.MN]
+1.sdv.bc	Life Sciences [q-bio]/Cellular Biology
+2.sdv.bc.bc	Life Sciences [q-bio]/Cellular Biology/Subcellular Processes [q-bio.SC]
+2.sdv.bc.ic	Life Sciences [q-bio]/Cellular Biology/Cell Behavior [q-bio.CB]
+1.sdv.bdd	Life Sciences [q-bio]/Development Biology
+2.sdv.bdd.eo	Life Sciences [q-bio]/Development Biology/Embryology and Organogenesis
+2.sdv.bdd.gam	Life Sciences [q-bio]/Development Biology/Gametogenesis
+2.sdv.bdd.mor	Life Sciences [q-bio]/Development Biology/Morphogenesis
+1.sdv.bdlr	Life Sciences [q-bio]/Reproductive Biology
+2.sdv.bdlr.ra	Life Sciences [q-bio]/Reproductive Biology/Asexual reproduction
+2.sdv.bdlr.rs	Life Sciences [q-bio]/Reproductive Biology/Sexual reproduction
+1.sdv.bibs	Life Sciences [q-bio]/Quantitative Methods [q-bio.QM]
+1.sdv.bid	Life Sciences [q-bio]/Biodiversity
+2.sdv.bid.evo	Life Sciences [q-bio]/Biodiversity/Populations and Evolution [q-bio.PE]
+2.sdv.bid.spt	Life Sciences [q-bio]/Biodiversity/Systematics, Phylogenetics and taxonomy
+1.sdv.bio	Life Sciences [q-bio]/Biotechnology
+1.sdv.bv	Life Sciences [q-bio]/Vegetal Biology
+2.sdv.bv.ap	Life Sciences [q-bio]/Vegetal Biology/Plant breeding
+2.sdv.bv.bot	Life Sciences [q-bio]/Vegetal Biology/Botanics
+2.sdv.bv.pep	Life Sciences [q-bio]/Vegetal Biology/Phytopathology and phytopharmacy
+1.sdv.can	Life Sciences [q-bio]/Cancer
+1.sdv.ee	Life Sciences [q-bio]/Ecology, environment
+2.sdv.ee.bio	Life Sciences [q-bio]/Ecology, environment/Bioclimatology
+2.sdv.ee.eco	Life Sciences [q-bio]/Ecology, environment/Ecosystems
+2.sdv.ee.ieo	Life Sciences [q-bio]/Ecology, environment/Symbiosis
+2.sdv.ee.sant	Life Sciences [q-bio]/Ecology, environment/Health
+1.sdv.eth	Life Sciences [q-bio]/Ethics
+1.sdv.gen	Life Sciences [q-bio]/Genetics
+2.sdv.gen.ga	Life Sciences [q-bio]/Genetics/Animal genetics
+2.sdv.gen.gh	Life Sciences [q-bio]/Genetics/Human genetics
+2.sdv.gen.gpl	Life Sciences [q-bio]/Genetics/Plants genetics
+2.sdv.gen.gpo	Life Sciences [q-bio]/Genetics/Populations and Evolution [q-bio.PE]
+1.sdv.ib	Life Sciences [q-bio]/Bioengineering
+2.sdv.ib.bio	Life Sciences [q-bio]/Bioengineering/Biomaterials
+2.sdv.ib.ima	Life Sciences [q-bio]/Bioengineering/Imaging
+2.sdv.ib.mn	Life Sciences [q-bio]/Bioengineering/Nuclear medicine
+1.sdv.ida	Life Sciences [q-bio]/Food engineering
+1.sdv.imm	Life Sciences [q-bio]/Immunology
+2.sdv.imm.all	Life Sciences [q-bio]/Immunology/Allergology
+2.sdv.imm.ia	Life Sciences [q-bio]/Immunology/Adaptive immunology
+2.sdv.imm.ii	Life Sciences [q-bio]/Immunology/Innate immunity
+2.sdv.imm.imm	Life Sciences [q-bio]/Immunology/Immunotherapy
+2.sdv.imm.vac	Life Sciences [q-bio]/Immunology/Vaccinology
+1.sdv.mhep	Life Sciences [q-bio]/Human health and pathology
+2.sdv.mhep.aha	Life Sciences [q-bio]/Human health and pathology/Tissues and Organs [q-bio.TO]
+2.sdv.mhep.chi	Life Sciences [q-bio]/Human health and pathology/Surgery
+2.sdv.mhep.csc	Life Sciences [q-bio]/Human health and pathology/Cardiology and cardiovascular system
+2.sdv.mhep.derm	Life Sciences [q-bio]/Human health and pathology/Dermatology
+2.sdv.mhep.em	Life Sciences [q-bio]/Human health and pathology/Endocrinology and metabolism
+2.sdv.mhep.geg	Life Sciences [q-bio]/Human health and pathology/Geriatry and gerontology
+2.sdv.mhep.geo	Life Sciences [q-bio]/Human health and pathology/Gynecology and obstetrics
+2.sdv.mhep.heg	Life Sciences [q-bio]/Human health and pathology/Hépatology and Gastroenterology
+2.sdv.mhep.hem	Life Sciences [q-bio]/Human health and pathology/Hematology
+2.sdv.mhep.me	Life Sciences [q-bio]/Human health and pathology/Emerging diseases
+2.sdv.mhep.mi	Life Sciences [q-bio]/Human health and pathology/Infectious diseases
+2.sdv.mhep.os	Life Sciences [q-bio]/Human health and pathology/Sensory Organs
+2.sdv.mhep.ped	Life Sciences [q-bio]/Human health and pathology/Pediatrics
+2.sdv.mhep.phy	Life Sciences [q-bio]/Human health and pathology/Tissues and Organs [q-bio.TO]
+2.sdv.mhep.psm	Life Sciences [q-bio]/Human health and pathology/Psychiatrics and mental health
+2.sdv.mhep.psr	Life Sciences [q-bio]/Human health and pathology/Pulmonology and respiratory tract
+2.sdv.mhep.rsoa	Life Sciences [q-bio]/Human health and pathology/Rhumatology and musculoskeletal system
+2.sdv.mhep.un	Life Sciences [q-bio]/Human health and pathology/Urology and Nephrology
+1.sdv.mp	Life Sciences [q-bio]/Microbiology and Parasitology
+2.sdv.mp.bac	Life Sciences [q-bio]/Microbiology and Parasitology/Bacteriology
+2.sdv.mp.myc	Life Sciences [q-bio]/Microbiology and Parasitology/Mycology
+2.sdv.mp.par	Life Sciences [q-bio]/Microbiology and Parasitology/Parasitology
+2.sdv.mp.pro	Life Sciences [q-bio]/Microbiology and Parasitology/Protistology
+2.sdv.mp.vir	Life Sciences [q-bio]/Microbiology and Parasitology/Virology
+1.sdv.neu	Life Sciences [q-bio]/Neurons and Cognition [q-bio.NC]
+2.sdv.neu.nb	Life Sciences [q-bio]/Neurons and Cognition [q-bio.NC]/Neurobiology
+2.sdv.neu.pc	Life Sciences [q-bio]/Neurons and Cognition [q-bio.NC]/Psychology and behavior
+2.sdv.neu.sc	Life Sciences [q-bio]/Neurons and Cognition [q-bio.NC]/Cognitive Sciences
+1.sdv.ot	Life Sciences [q-bio]/Other [q-bio.OT]
+1.sdv.sa	Life Sciences [q-bio]/Agricultural sciences
+2.sdv.sa.aep	Life Sciences [q-bio]/Agricultural sciences/Agriculture, economy and politics
+2.sdv.sa.agro	Life Sciences [q-bio]/Agricultural sciences/Agronomy
+2.sdv.sa.hort	Life Sciences [q-bio]/Agricultural sciences/Horticulture
+2.sdv.sa.sds	Life Sciences [q-bio]/Agricultural sciences/Soil study
+2.sdv.sa.sf	Life Sciences [q-bio]/Agricultural sciences/Silviculture, forestry
+2.sdv.sa.spa	Life Sciences [q-bio]/Agricultural sciences/Animal production studies
+2.sdv.sa.sta	Life Sciences [q-bio]/Agricultural sciences/Sciences and technics of agriculture
+2.sdv.sa.stp	Life Sciences [q-bio]/Agricultural sciences/Sciences and technics of fishery
+2.sdv.sa.zoo	Life Sciences [q-bio]/Agricultural sciences/Zootechny
+1.sdv.sp	Life Sciences [q-bio]/Pharmaceutical sciences
+2.sdv.sp.med	Life Sciences [q-bio]/Pharmaceutical sciences/Medication
+2.sdv.sp.pg	Life Sciences [q-bio]/Pharmaceutical sciences/Galenic pharmacology
+2.sdv.sp.pharma	Life Sciences [q-bio]/Pharmaceutical sciences/Pharmacology
+1.sdv.spee	Life Sciences [q-bio]/Santé publique et épidémiologie
+1.sdv.tox	Life Sciences [q-bio]/Toxicology
+2.sdv.tox.eco	Life Sciences [q-bio]/Toxicology/Ecotoxicology
+2.sdv.tox.tca	Life Sciences [q-bio]/Toxicology/Toxicology and food chain
+2.sdv.tox.tvm	Life Sciences [q-bio]/Toxicology/Vegetal toxicology and mycotoxicology
+0.shs	Humanities and Social Sciences
+1.shs.anthro-bio	Humanities and Social Sciences/Biological anthropology
+1.shs.anthro-se	Humanities and Social Sciences/Social Anthropology and ethnology
+1.shs.archeo	Humanities and Social Sciences/Archaeology and Prehistory
+1.shs.archi	Humanities and Social Sciences/Architecture, space management
+1.shs.art	Humanities and Social Sciences/Art and art history
+1.shs.class	Humanities and Social Sciences/Classical studies
+1.shs.demo	Humanities and Social Sciences/Demography
+1.shs.droit	Humanities and Social Sciences/Law
+1.shs.eco	Humanities and Social Sciences/Economics and Finance
+1.shs.edu	Humanities and Social Sciences/Education
+1.shs.envir	Humanities and Social Sciences/Environmental studies
+1.shs.genre	Humanities and Social Sciences/Gender studies
+1.shs.geo	Humanities and Social Sciences/Geography
+1.shs.gestion	Humanities and Social Sciences/Business administration
+1.shs.hisphilso	Humanities and Social Sciences/History, Philosophy and Sociology of Sciences
+1.shs.hist	Humanities and Social Sciences/History
+1.shs.info	Humanities and Social Sciences/Library and information sciences
+1.shs.langue	Humanities and Social Sciences/Linguistics
+1.shs.litt	Humanities and Social Sciences/Literature
+1.shs.museo	Humanities and Social Sciences/Cultural heritage and museology
+1.shs.musiq	Humanities and Social Sciences/Musicology and performing arts
+1.shs.phil	Humanities and Social Sciences/Philosophy
+1.shs.psy	Humanities and Social Sciences/Psychology
+1.shs.relig	Humanities and Social Sciences/Religions
+1.shs.scipo	Humanities and Social Sciences/Political science
+1.shs.socio	Humanities and Social Sciences/Sociology
+1.shs.stat	Humanities and Social Sciences/Methods and statistics
+0.spi	Engineering Sciences [physics]
+1.spi.acou	Engineering Sciences [physics]/Acoustics [physics.class-ph]
+1.spi.auto	Engineering Sciences [physics]/Automatic
+1.spi.elec	Engineering Sciences [physics]/Electromagnetism
+1.spi.fluid	Engineering Sciences [physics]/Reactive fluid environment
+1.spi.gciv	Engineering Sciences [physics]/Civil Engineering
+2.spi.gciv.cd	Engineering Sciences [physics]/Civil Engineering/Construction durable
+2.spi.gciv.ch	Engineering Sciences [physics]/Civil Engineering/Construction hydraulique
+2.spi.gciv.dv	Engineering Sciences [physics]/Civil Engineering/Dynamique, vibrations
+2.spi.gciv.ec	Engineering Sciences [physics]/Civil Engineering/Eco-conception
+2.spi.gciv.gcn	Engineering Sciences [physics]/Civil Engineering/Génie civil nucléaire
+2.spi.gciv.geotech	Engineering Sciences [physics]/Civil Engineering/Géotechnique
+2.spi.gciv.it	Engineering Sciences [physics]/Civil Engineering/Infrastructures de transport
+2.spi.gciv.mat	Engineering Sciences [physics]/Civil Engineering/Matériaux composites et construction
+2.spi.gciv.rhea	Engineering Sciences [physics]/Civil Engineering/Rehabilitation
+2.spi.gciv.risq	Engineering Sciences [physics]/Civil Engineering/Risques
+2.spi.gciv.struct	Engineering Sciences [physics]/Civil Engineering/Structures
+1.spi.gproc	Engineering Sciences [physics]/Chemical and Process Engineering
+1.spi.mat	Engineering Sciences [physics]/Materials
+1.spi.meca	Engineering Sciences [physics]/Mechanics [physics.med-ph]
+2.spi.meca.biom	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Biomechanics [physics.med-ph]
+2.spi.meca.geme	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Mechanical engineering [physics.class-ph]
+2.spi.meca.mefl	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Fluids mechanics [physics.class-ph]
+2.spi.meca.mema	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Mechanics of materials [physics.class-ph]
+2.spi.meca.msmeca	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Materials and structures in mechanics [physics.class-ph]
+2.spi.meca.solid	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Solid mechanics [physics.class-ph]
+2.spi.meca.stru	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Structural mechanics [physics.class-ph]
+2.spi.meca.ther	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Thermics [physics.class-ph]
+2.spi.meca.vibr	Engineering Sciences [physics]/Mechanics [physics.med-ph]/Vibrations [physics.class-ph]
+1.spi.nano	Engineering Sciences [physics]/Micro and nanotechnologies/Microelectronics
+1.spi.nrj	Engineering Sciences [physics]/Electric power
+1.spi.opti	Engineering Sciences [physics]/Optics / Photonic
+1.spi.other	Engineering Sciences [physics]/Other
+1.spi.plasma	Engineering Sciences [physics]/Plasmas
+1.spi.signal	Engineering Sciences [physics]/Signal and Image processing
+1.spi.tron	Engineering Sciences [physics]/Electronics
+0.stat	Statistics [stat]
+1.stat.ap	Statistics [stat]/Applications [stat.AP]
+1.stat.co	Statistics [stat]/Computation [stat.CO]
+1.stat.me	Statistics [stat]/Methodology [stat.ME]
+1.stat.ml	Statistics [stat]/Machine Learning [stat.ML]
+1.stat.ot	Statistics [stat]/Other Statistics [stat.ML]
+1.stat.th	Statistics [stat]/Statistics Theory [stat.TH]

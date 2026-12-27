@@ -127,8 +127,22 @@ class CatalogTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "alias|duplicate key"):
                     catalog.build(registry)
 
+    def test_explorer_names_every_provider_with_a_route(self):
+        expected = {
+            "arxiv": "arXiv",
+            "openalex": "OpenAlex",
+            "europe_pmc": "Europe PMC",
+            "hal": "HAL",
+            "psyarxiv": "PsyArXiv",
+            "osti": "OSTI",
+            "worldbank": "World Bank",
+            "elife": "eLife",
+            "usgs": "USGS",
+        }
+        self.assertEqual(set(self.routes), set(expected))
+        self.assertEqual(self.data["provider_names"], expected)
+
     def test_complete_bidirectional_lookup(self):
-        self.assertEqual(set(self.routes), {"arxiv", "openalex", "europe_pmc"})
         self.assertEqual(len(self.routes["arxiv"]), 155)
         topics = [key for key in self.routes["openalex"] if key.startswith("topic:")]
         self.assertEqual(len(topics), 4516)
@@ -146,6 +160,57 @@ class CatalogTests(unittest.TestCase):
             topic = self.nodes[self.routes["openalex"][key]]
             self.assertIsNone(topic["code"])
             self.assertTrue(self.nodes[topic["parent"]]["code"])
+
+    def test_repository_scopes_keep_exact_native_categories(self):
+        cases = [
+            ("hal:soft-condensed-matter", "d361", "2.phys.cond.cm-scm"),
+            ("hal:statistical-mechanics", "d362", "2.phys.cond.cm-sm"),
+            ("hal:literature-and-literary-theory", "d227", "1.shs.litt"),
+            ("hal:aquatic-science", "d082", "2.sdv.sa.stp"),
+            ("psyarxiv:experimental-and-cognitive-psychology", "d256", "5b4e7427c6983001430b6c8c"),
+            ("osti:materials-science", "d191", "36"),
+            ("worldbank:development", "d266", "WPS"),
+            ("elife:neuroscience", "d110", "neuroscience"),
+            ("usgs:water-science-and-technology", "d190", "groundwater"),
+        ]
+        for key, subject_id, code in cases:
+            with self.subTest(key=key):
+                provider = key.split(":")[0]
+                self.assertEqual(self.routes[provider][key], subject_id)
+                self.assertIn(code, self.data["filters"][key])
+
+        for provider in ("hal", "psyarxiv", "osti", "worldbank", "elife", "usgs"):
+            self.assertTrue(self.routes[provider])
+            for key, subject_id in self.routes[provider].items():
+                node = self.nodes[subject_id]
+                self.assertTrue(node["code"])
+                self.assertTrue(node["parent"])
+                self.assertEqual(node["native"][provider], [key])
+                self.assertTrue(self.data["labels"][provider][key])
+
+    def test_one_policy_series_cannot_stand_in_for_an_econometrics_filter(self):
+        self.assertNotIn("worldbank:economics-and-econometrics", self.routes["worldbank"])
+        self.assertEqual(
+            [key for key in self.routes["worldbank"] if self.data["filters"][key] == ["WPS"]],
+            ["worldbank:development"],
+        )
+
+    def test_bad_repository_assignments_fail_offline(self):
+        registry = self.registry_copy()
+        path = registry / "repositories.tsv"
+        original = path.read_text()
+        for record in [
+            "d001\thal:domain\t0.phys",
+            "d002\thal:duplicate\t0.phys",
+            "d014\thal:invalid\t0.unknown",
+            "d014\tunknown:physics\t0.phys",
+            "d014\tosti:twice\t37,37",
+            "d014\tpsyarxiv:missing\t-",
+        ]:
+            with self.subTest(record=record):
+                path.write_text(original + record + "\n")
+                with self.assertRaisesRegex(ValueError, "repository"):
+                    catalog.build(registry)
 
     def test_unknown_labels_have_no_invented_destination(self):
         self.assertIsNone(self.routes["openalex"].get("topic:Tunknown"))
