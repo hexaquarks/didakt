@@ -62,6 +62,32 @@ pub(super) enum HighlightEdit {
     },
 }
 
+// Extraction can finish after earlier writes refresh the reader. Keep the marks
+// the reader saw when requesting this edit until its exact passage is available.
+pub(super) struct HighlightRequest {
+    visible: Arc<[Highlight]>,
+    pub(super) color: Option<Ink>,
+}
+
+impl HighlightRequest {
+    pub(super) fn prepare(&self, pages: Passage) -> HighlightEdit {
+        match self.color {
+            Some(color) => HighlightEdit::Paint {
+                previous: color_at(&self.visible, &pages),
+                pages,
+                color,
+            },
+            None => {
+                let target = Annotations::removal_target(&self.visible, &pages);
+                HighlightEdit::Remove {
+                    selected: pages,
+                    target: target.cloned(),
+                }
+            }
+        }
+    }
+}
+
 impl HighlightEdit {
     pub(super) fn matches(&self, passage: &Passage, ink: Option<Ink>) -> bool {
         match self {
@@ -74,7 +100,7 @@ impl HighlightEdit {
 #[derive(Default)]
 pub(super) struct Annotations {
     store: Option<(Library, PaperId)>,
-    marks: Vec<Highlight>,
+    marks: Arc<[Highlight]>,
     // Keep paint order intact when navigating in document order.
     order: Vec<usize>,
     pub(super) focused: Option<Arc<Passage>>,
@@ -99,7 +125,7 @@ impl Annotations {
         let mut annotations = Self {
             store: Some((library, id.clone())),
             unreadable: result.is_err(),
-            marks: result.unwrap_or_default(),
+            marks: result.unwrap_or_default().into(),
             revision: 1,
             ..Self::default()
         };
@@ -162,7 +188,7 @@ impl Annotations {
 
     pub(super) fn lines(&self, page: usize) -> Vec<(Region, Ink)> {
         let mut lines = Vec::new();
-        for mark in &self.marks {
+        for mark in self.marks.iter() {
             if let Some(regions) = mark.pages.get(&page) {
                 lines.extend(regions.iter().map(|line| (*line, mark.color)));
             }
@@ -204,25 +230,14 @@ impl Annotations {
     }
 
     pub(super) fn update(&mut self, pages: Passage, color: Option<Ink>) -> io::Result<bool> {
-        let edit = self.prepare(pages, color);
+        let edit = self.request(color).prepare(pages);
         self.apply(&edit)
     }
 
-    pub(super) fn prepare(&self, pages: Passage, color: Option<Ink>) -> HighlightEdit {
-        // Preserve the original target even if another edit refreshes the reader before retry.
-        match color {
-            Some(color) => HighlightEdit::Paint {
-                previous: color_at(&self.marks, &pages),
-                pages,
-                color,
-            },
-            None => {
-                let target = Self::removal_target(&self.marks, &pages);
-                HighlightEdit::Remove {
-                    selected: pages,
-                    target: target.cloned(),
-                }
-            }
+    pub(super) fn request(&self, color: Option<Ink>) -> HighlightRequest {
+        HighlightRequest {
+            visible: Arc::clone(&self.marks),
+            color,
         }
     }
 
@@ -294,7 +309,7 @@ impl Annotations {
         }
 
         // Even a skipped removal can reveal another reader's recolor.
-        self.marks = marks;
+        self.marks = marks.into();
         self.reindex();
         self.unreadable = false;
         self.revision += 1;
@@ -426,7 +441,7 @@ mod tests {
             let mut reader = Annotations::open(profile.path(), &id);
             reader.update(passage(1), Some(Ink::Yellow)).unwrap();
 
-            let edit = reader.prepare(passage(1), Some(Ink::Green));
+            let edit = reader.request(Some(Ink::Green)).prepare(passage(1));
             let library = Library::new(profile.path().to_owned());
             let lock = library.lock_writes().unwrap();
             assert_eq!(
