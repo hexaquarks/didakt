@@ -20,7 +20,7 @@ use crate::{
     theme,
 };
 
-use super::{ProjectSourceSave, ProjectWrite, list::Cursor};
+use super::{ProjectGuard, ProjectSourceSave, ProjectWrite, list::Cursor};
 
 const DIALOG_WIDTH: u16 = 80;
 const LIST_HEIGHT: u16 = 20;
@@ -56,7 +56,7 @@ pub(super) struct NameForm {
 
 enum NameTarget {
     Create,
-    Rename(ProjectId),
+    Rename(ProjectId, String),
     CreateAndAdd(Box<Destinations>),
 }
 
@@ -87,7 +87,7 @@ pub(super) struct Confirm {
 
 enum Confirmation {
     Archive(ProjectId),
-    Remove(ProjectId, PaperId),
+    Remove(ProjectId, PaperId, Option<uuid::Uuid>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -108,7 +108,7 @@ impl Dialog {
     }
 
     pub(super) fn rename(id: ProjectId, current: &str) -> Self {
-        Self::name(NameTarget::Rename(id), current)
+        Self::name(NameTarget::Rename(id, current.to_owned()), current)
     }
 
     pub(super) fn create_for_paper(picker: Box<Destinations>) -> Self {
@@ -178,7 +178,12 @@ impl Dialog {
         })
     }
 
-    pub(super) fn remove_paper(id: ProjectId, project: &str, paper: &Paper) -> Self {
+    pub(super) fn remove_paper(
+        id: ProjectId,
+        project: &str,
+        last_removal: Option<uuid::Uuid>,
+        paper: &Paper,
+    ) -> Self {
         Self::Confirm(Confirm {
             title: "Remove from project?",
             label: "Remove",
@@ -188,7 +193,7 @@ impl Dialog {
                 paper.title.clone(),
                 "The saved paper is kept.".into(),
             ],
-            command: Confirmation::Remove(id, paper.id.clone()),
+            command: Confirmation::Remove(id, paper.id.clone(), last_removal),
             submit_focused: Cell::default(),
         })
     }
@@ -499,7 +504,7 @@ impl NameForm {
     fn title(&self) -> &'static str {
         match &self.target {
             NameTarget::Create => "New project",
-            NameTarget::Rename(_) => "Rename project",
+            NameTarget::Rename(..) => "Rename project",
             NameTarget::CreateAndAdd(_) => "New project for this paper",
         }
     }
@@ -529,7 +534,13 @@ impl NameForm {
                 },
                 None,
             ),
-            NameTarget::Rename(id) => (ProjectCommand::Rename { id: *id, name }, None),
+            NameTarget::Rename(id, original) => {
+                return DialogAction::Submit(ProjectWrite {
+                    command: ProjectCommand::Rename { id: *id, name },
+                    ensure_saved: None,
+                    expected: Some(ProjectGuard::Name(original.clone())),
+                });
+            }
             NameTarget::CreateAndAdd(picker) => {
                 let papers = vec![picker.source.paper.id.clone()];
                 (
@@ -542,13 +553,14 @@ impl NameForm {
         DialogAction::Submit(ProjectWrite {
             command,
             ensure_saved,
+            expected: None,
         })
     }
 
     fn submit_label(&self) -> &'static str {
         match self.target {
             NameTarget::Create => "Create",
-            NameTarget::Rename(_) => "Save",
+            NameTarget::Rename(..) => "Save",
             NameTarget::CreateAndAdd(_) => "Create & add",
         }
     }
@@ -652,6 +664,7 @@ impl Destinations {
                     papers: vec![self.source.paper.id.clone()],
                 },
                 ensure_saved: self.source.ensure_saved(),
+                expected: None,
             }),
         }
     }
@@ -834,6 +847,7 @@ impl AddPicker {
                 papers: self.selected.clone(),
             },
             ensure_saved: None,
+            expected: None,
         })
     }
 
@@ -929,17 +943,21 @@ impl Confirm {
     }
 
     fn submit(&self) -> DialogAction {
-        let command = match &self.command {
-            Confirmation::Archive(id) => ProjectCommand::Archive(*id),
-            Confirmation::Remove(id, paper) => ProjectCommand::Remove {
-                id: *id,
-                paper: paper.clone(),
-            },
+        let (command, expected) = match &self.command {
+            Confirmation::Archive(id) => (ProjectCommand::Archive(*id), None),
+            Confirmation::Remove(id, paper, revision) => {
+                let remove = ProjectCommand::Remove {
+                    id: *id,
+                    paper: paper.clone(),
+                };
+                (remove, Some(ProjectGuard::LastRemoval(*revision)))
+            }
         };
 
         DialogAction::Submit(ProjectWrite {
             command,
             ensure_saved: None,
+            expected,
         })
     }
 
@@ -1225,7 +1243,7 @@ fn dialog_frame_and_keys() {
     };
     for dialog in [
         destinations(),
-        Dialog::remove_paper(id, "Language study", &paper),
+        Dialog::remove_paper(id, "Language study", None, &paper),
         Dialog::create_for_paper(picker),
         Dialog::create(),
         Dialog::rename(id, "Language study"),
@@ -1267,7 +1285,7 @@ fn dialog_removal_needs_visible_consequences() {
     let mut projects = Projects::default();
     let id = projects.create("Study").unwrap();
     let paper = crate::workspace::dialog_tests::paper();
-    let dialog = Dialog::remove_paper(id, "Study", &paper);
+    let dialog = Dialog::remove_paper(id, "Study", None, &paper);
 
     for height in [9, 10] {
         let layout = dialog.layout(Rect::new(0, 0, 80, height), false);

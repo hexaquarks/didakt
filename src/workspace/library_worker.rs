@@ -332,9 +332,10 @@ fn apply_project(
         .ensure_saved
         .map(|source| (source.paper, source.position));
     let mut source_outcome = None;
-    let result = research.try_apply_project_with_source(write.command, source, |saved| {
-        source_outcome = Some(saved);
-    });
+    let result =
+        research.try_apply_project_with_source(write.command, source, write.expected, |saved| {
+            source_outcome = Some(saved);
+        });
 
     // A successful library save survives a failed project write.
     let saved_source = source_outcome.is_some();
@@ -472,6 +473,7 @@ mod tests {
         worker
             .requests
             .send(Request::WriteProject(ProjectWrite {
+                expected: None,
                 command: ProjectCommand::Create {
                     name: "Agent evaluations".into(),
                     papers: vec![id.clone()],

@@ -853,6 +853,43 @@ fn duplicate_create_can_retry_the_same_draft_after_another_client_archives() {
 }
 
 #[test]
+fn stale_rename_does_not_replace_a_name_confirmed_by_another_window() {
+    let mut app = Fixture::with_projects(|store, paper| {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: "Atlas".into(),
+                papers: vec![paper.clone()],
+            })
+            .unwrap();
+    });
+    app.wait("Atlas");
+    app.click("Manage projects", 0);
+    app.click("Atlas", 25);
+    app.press(KeyCode::Char('a'));
+    app.wait("Rename");
+    app.press(KeyCode::Enter);
+    app.wait("Project name");
+    assert!(app.workspace.handle_paste(" draft".into()));
+
+    let id = app.store.load_projects().unwrap().records()[0].id();
+    app.store
+        .apply_project(ProjectCommand::Rename {
+            id,
+            name: "Independent study".into(),
+        })
+        .unwrap();
+    app.press(KeyCode::Enter);
+    app.wait("Project name changed");
+    app.wait("Atlas draft");
+    drop(app.workspace);
+
+    let reopened = app.store.load_projects().unwrap();
+    let project = reopened.get(id).unwrap();
+    assert_eq!(project.name(), "Independent study");
+    assert_eq!(project.papers(), &[app.paper]);
+}
+
+#[test]
 fn duplicate_rename_can_retry_the_same_draft_after_another_client_archives() {
     let mut app = Fixture::with_projects(|store, _| {
         for name in ["My draft", "Shared name"] {
@@ -1041,6 +1078,47 @@ fn check_identical_replacement(mut app: Fixture) {
     app.press(KeyCode::Enter);
     app.wait("No saved papers");
     assert!(app.library.load().unwrap().entries().is_empty());
+}
+
+#[test]
+fn saved_removal_rechecks_a_link_restored_in_the_same_project() {
+    let mut app = Fixture::with_projects(|store, paper| {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: "Reading group".into(),
+                papers: vec![paper.clone()],
+            })
+            .unwrap();
+    });
+    app.wait("Reading group");
+    app.click("Budget Study", 25);
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from 1 active project");
+
+    let id = app.store.load_projects().unwrap().records()[0].id();
+    app.store
+        .apply_project(ProjectCommand::Remove {
+            id,
+            paper: app.paper.clone(),
+        })
+        .unwrap();
+    app.store
+        .apply_project(ProjectCommand::Add {
+            id,
+            papers: vec![app.paper.clone()],
+        })
+        .unwrap();
+    app.press(KeyCode::Right);
+    app.press(KeyCode::Enter);
+    app.wait("Memberships changed");
+    drop(app.workspace);
+
+    let reopened = app.store.load_projects().unwrap();
+    assert_eq!(
+        reopened.get(id).unwrap().papers(),
+        std::slice::from_ref(&app.paper)
+    );
+    assert!(app.library.load().unwrap().position(&app.paper).is_some());
 }
 
 #[test]

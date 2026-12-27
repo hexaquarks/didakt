@@ -412,14 +412,19 @@ impl Library {
         Ok(Some(record))
     }
 
+    pub(crate) fn saved_record(&self, id: &PaperId) -> io::Result<Option<SavedPaper>> {
+        read_optional_record(&self.path(id)?)
+    }
+
     pub(crate) fn saved_paper(&self, id: &PaperId) -> io::Result<Option<Paper>> {
-        Ok(read_optional_record(&self.path(id)?)?
+        Ok(self
+            .saved_record(id)?
             .map(|entry| entry.paper)
             .filter(|paper| paper.id == *id))
     }
 
     pub(crate) fn is_saved(&self, id: &PaperId) -> io::Result<bool> {
-        Ok(read_optional_record(&self.path(id)?)?.is_some())
+        Ok(self.saved_record(id)?.is_some())
     }
 
     fn path(&self, id: &PaperId) -> io::Result<PathBuf> {

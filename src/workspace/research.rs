@@ -1,6 +1,7 @@
 mod queue;
 
 use super::activity::{Action, Event, Recorder, Target};
+use super::projects::ProjectGuard;
 
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
@@ -309,28 +310,34 @@ impl ResearchStore {
     pub fn apply_project(&self, command: ProjectCommand) -> io::Result<ProjectUpdate> {
         let _lock = self.library.lock_writes()?;
 
-        self.apply_project_locked(command, None, |_| {})
+        self.apply_project_locked(command, None, None, |_| {})
     }
 
     pub(super) fn try_apply_project_with_source(
         &self,
         command: ProjectCommand,
         source: Option<(Paper, ReadingPosition)>,
+        expected: Option<ProjectGuard>,
         on_saved: impl FnOnce(SaveOutcome),
     ) -> io::Result<ProjectUpdate> {
         // A busy library leaves the form available for an explicit retry.
         let _lock = self.library.try_lock_writes()?;
 
-        self.apply_project_locked(command, source, on_saved)
+        self.apply_project_locked(command, source, expected, on_saved)
     }
 
     fn apply_project_locked(
         &self,
         command: ProjectCommand,
         source: Option<(Paper, ReadingPosition)>,
+        expected: Option<ProjectGuard>,
         on_saved: impl FnOnce(SaveOutcome),
     ) -> io::Result<ProjectUpdate> {
         let mut state = self.read_and_recover()?;
+        if let Some(expected) = expected {
+            expected.check(&command, &state.projects)?;
+        }
+
         let source_id = source.as_ref().map(|(paper, _)| &paper.id);
         if source_id.is_some_and(|id| !command.saved_editions().contains(id)) {
             return Err(io::Error::new(
@@ -428,11 +435,23 @@ impl ResearchStore {
             .projects
             .validate()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        state.queue.validate()?;
 
         let journal = self.directory.join(UNLINK_JOURNAL);
         if let Some(record) = read_optional_json::<SavedPaper>(&journal)? {
-            // The moved record proves the unlink happened. A later save may have
-            // created a new library record, which must survive this cleanup.
+            // An interrupted rename cannot leave the same bookmark at both paths.
+            // A distinct save of the same edition is valid and must survive recovery.
+            if self
+                .library
+                .saved_record(&record.paper.id)?
+                .is_some_and(|live| live.save_id == record.save_id)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Removal journal matches a live bookmark",
+                ));
+            }
+
             state.unlink(&record.paper.id, true);
             self.write_state(&state)?;
             fs::remove_file(journal)?;
@@ -475,6 +494,33 @@ impl ResearchStore {
 
         staged.as_file().sync_all()?;
         Ok(staged)
+    }
+}
+
+impl ProjectGuard {
+    fn check(self, command: &ProjectCommand, projects: &Projects) -> io::Result<()> {
+        match (self, command) {
+            (Self::Name(before), ProjectCommand::Rename { id, name }) => {
+                if let Some(project) = projects.get(*id)
+                    && project.name() != before
+                    && project.name() != name.trim()
+                {
+                    return Err(io::Error::other("Project name changed. Reopen Rename."));
+                }
+            }
+            (Self::LastRemoval(revision), ProjectCommand::Remove { id, .. }) => {
+                if let Some(project) = projects.get(*id)
+                    && project.last_paper_removal() != revision
+                {
+                    return Err(io::Error::other(
+                        "Memberships changed. Review removal again.",
+                    ));
+                }
+            }
+            _ => return Err(io::Error::other("Unexpected project operation")),
+        }
+
+        Ok(())
     }
 }
 

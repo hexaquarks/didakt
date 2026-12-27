@@ -103,6 +103,42 @@ fn journal_recovery_removes_active_and_archived_membership_and_keeps_the_resaved
 }
 
 #[test]
+fn a_journal_cannot_remove_links_from_the_same_live_bookmark() {
+    let profile = tempfile::tempdir().unwrap();
+    let directory = profile.path().join("library");
+    let library = Library::new(directory.clone());
+    let (first, second) = save_both_editions(&library);
+    let store = ResearchStore::new(directory.clone());
+    let project = store
+        .apply_project(ProjectCommand::Create {
+            name: "Preserve both editions".into(),
+            papers: vec![first.id.clone(), second.id.clone()],
+        })
+        .unwrap()
+        .id;
+
+    let workspace = directory.join("workspace");
+    let state = workspace.join("research.json");
+    let before = fs::read(&state).unwrap();
+    let journal = workspace.join("pending-library-unlink.json");
+    let record = fs::read(directory.join(format!("{}.json", first.id))).unwrap();
+    fs::write(&journal, &record).unwrap();
+
+    assert!(store.load_projects().is_err());
+    assert!(store.unlink_saved(&second.id).is_err());
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(fs::read(&journal).unwrap(), record);
+
+    fs::remove_file(journal).unwrap();
+    let projects = store.load_projects().unwrap();
+    assert_eq!(
+        projects.get(project).unwrap().papers(),
+        &[first.id, second.id]
+    );
+    assert_eq!(library.load().unwrap().entries().len(), 2);
+}
+
+#[test]
 fn invalid_or_missing_editions_do_not_publish_a_staged_project() {
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path().join("library");
@@ -211,7 +247,8 @@ fn a_failed_research_write_cannot_start_a_saved_removal() {
     // the staged JSON without consuming space or affecting the test runner.
     let signal = directory.join("limited-writer");
     fs::write(&signal, b"ready").unwrap();
-    let status = Command::new("sh")
+    // Pipe the child's output so its file limit cannot apply to the parent test log.
+    let output = Command::new("sh")
         .args([
             "-c",
             "trap '' XFSZ && ulimit -f 1 && exec \"$@\"",
@@ -223,9 +260,15 @@ fn a_failed_research_write_cannot_start_a_saved_removal() {
             "project_storage::a_failed_research_write_cannot_start_a_saved_removal",
         ])
         .env(CHILD_LIBRARY, &directory)
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success());
+    assert!(
+        output.status.success(),
+        "Limited writer failed ({}): {}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(fs::read(signal).unwrap(), b"rejected");
 
     assert_eq!(library.load().unwrap().entries(), before.entries());

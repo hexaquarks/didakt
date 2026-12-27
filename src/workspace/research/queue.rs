@@ -1,3 +1,5 @@
+use std::{collections::HashSet, io};
+
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -69,6 +71,21 @@ pub struct QueueUndo {
 }
 
 impl ReadingQueue {
+    pub(super) fn validate(&self) -> io::Result<()> {
+        let upcoming = self.up_next.iter().map(|entry| &entry.id);
+        let started = self.reading.iter().map(|entry| &entry.id);
+        let mut seen = HashSet::new();
+        for id in upcoming.chain(started).chain(&self.finished) {
+            if !id.has_pdf() || !seen.insert(id) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid reading queue membership",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn up_next(&self) -> &[QueuedPaper] {
         &self.up_next
     }
