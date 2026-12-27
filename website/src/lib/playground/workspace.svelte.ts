@@ -76,6 +76,7 @@ export class Workspace {
     side = $state<Side>('AI Chat');
     screen = $state<Collection | 'reader'>('reader');
     collection = $state<Collection>('Saved papers');
+    collectionVisit = $state(0);
     treeHidden = $state(false);
     thumbnails = $state(true);
     ink = $state<Ink>('Yellow');
@@ -144,6 +145,8 @@ export class Workspace {
     }
 
     showCollection(collection: Collection, subject?: Subject) {
+        // A new visit also resets the subject picker when Browse is already open.
+        this.collectionVisit += 1;
         this.collection = collection;
         this.subject = subject;
         this.search = '';

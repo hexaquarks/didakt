@@ -139,6 +139,37 @@ test('overlapping highlights can be recolored or removed one at a time', async (
     await expect(marks).toHaveCSS('background-color', 'rgb(119, 232, 146)');
 });
 
+test('Escape from Reset still unwinds the active tools in expanded view', async ({ page, browserName }) => {
+    await start(page);
+    await enlargePage(page, 'Expand playground');
+    await selectWords(page, 0, 18);
+    await page.keyboard.press('c');
+    const purple = button(page, 'Highlight in Purple');
+    await expect(purple).toBeVisible();
+    const reset = button(page, 'Reset playground');
+    await reset.press('Enter');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(reset).toBeFocused();
+
+    if (browserName === 'webkit') {
+        // Moving focus into the dialog collapses WebKit’s native text range.
+        expect(await page.evaluate(() => document.getSelection()?.isCollapsed)).toBe(true);
+        await expect(purple).toBeHidden();
+    } else {
+        await expect(purple).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(purple).toBeHidden();
+        await expect(button(page, 'Add to notes')).toBeVisible();
+        await page.keyboard.press('Escape');
+    }
+
+    await expect(button(page, 'Add to notes')).toBeHidden();
+    await expect(button(page, 'Exit expanded view')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(button(page, 'Exit expanded view')).toBeHidden();
+});
+
 test('Escape dismisses the palette and selection before leaving expanded view', async ({ page }) => {
     await start(page);
     await enlargePage(page, 'Expand playground');

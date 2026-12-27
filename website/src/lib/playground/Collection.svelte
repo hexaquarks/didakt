@@ -61,14 +61,10 @@
     let bibliography = $derived(w.project.ids.map((id) => citations[id].BibTeX).join('\n\n'));
     let exportLink = $state<HTMLAnchorElement>()!;
 
-    onMount(() => {
-        if (list) {
-            revealSelection();
-        }
-    });
+    onMount(revealSelection);
 
     function revealSelection() {
-        const row = list.querySelector<HTMLElement>('[aria-current]');
+        const row = list?.querySelector<HTMLElement>('[aria-current]');
         if (!row) {
             return;
         }
@@ -95,19 +91,39 @@
         }
     }
 
-    function cycleOrder() {
+    async function cycleOrder() {
+        const focused = document.activeElement;
+        w.selectedId = current?.id ?? w.activeId;
         w.sort = sorts[(sorts.indexOf(w.sort) + 1) % sorts.length];
-        resetSelection();
+
+        // Moving a keyed row can blur its button even when the paper stays selected.
+        await tick();
+        if (
+            focused instanceof HTMLElement &&
+            list?.contains(focused) &&
+            document.activeElement === document.body
+        ) {
+            focused.focus({ preventScroll: true });
+        }
+        revealSelection();
     }
 
-    function resetSelection() {
+    function selectAfterFilter() {
+        if (list.contains(document.activeElement)) {
+            if (current?.id === w.selectedId) {
+                tick().then(revealSelection);
+                return;
+            }
+            w.focus('main');
+        }
+
         w.selectedId = results[0]?.id ?? w.activeId;
         list.scrollTop = 0;
     }
 
     function filterPapers(query: string) {
         w.search = query;
-        resetSelection();
+        selectAfterFilter();
     }
 
     function source(): Paper[] {
@@ -276,7 +292,7 @@
 
         if (inbox && key === 'f') {
             w.unreadOnly = !w.unreadOnly;
-            resetSelection();
+            selectAfterFilter();
             return true;
         }
 
@@ -397,7 +413,7 @@
                     aria-pressed={w.unreadOnly}
                     onclick={() => {
                         w.unreadOnly = !w.unreadOnly;
-                        resetSelection();
+                        selectAfterFilter();
                     }}
                 >
                     {w.unreadOnly ? 'Unread only' : 'All papers'}

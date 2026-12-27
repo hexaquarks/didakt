@@ -185,6 +185,43 @@ test('row shortcuts act on the paper whose tools have focus', async ({ page, bro
     await expect(papers).toContainText('What You See Is What You Get', { ignoreCase: true });
 });
 
+test('sorting a project keeps removal on the focused paper', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /Corvid cognition/).click();
+    const actions = button(page, 'Actions for Ravens and keas');
+    await actions.press('s');
+    await expect(button(page, 'Sort papers — Title')).toBeVisible();
+    await expect(actions).toBeFocused();
+    await page.keyboard.press('x');
+    await expect(page.locator('.open-paper')).toHaveCount(1);
+    await expect(button(page, 'Actions for Water displacement')).toBeVisible();
+});
+
+test('clearing a filter and toggling unread leave actions on the focused result', async ({ page }) => {
+    await browse(page);
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await search.fill('Logan');
+    await search.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveValue('');
+    await page.keyboard.press('a');
+    await expect(page.getByRole('dialog')).toContainText('Modifications to the Aesop');
+    await page.keyboard.press('Escape');
+
+    await button(await openTree(page), /What’s new/).click();
+    const second = page.locator('.open-paper').nth(1);
+    await second.press('f');
+    await expect(second).toBeFocused();
+    await expect(page.locator('.result[aria-current] .open-paper')).toBeFocused();
+
+    await second.press('m');
+    await page.keyboard.press('f');
+    await second.press('f');
+    await expect(page.locator('.main-pane')).toBeFocused();
+    await page.keyboard.press('a');
+    await expect(page.getByRole('dialog')).toContainText('Using the Aesop');
+});
+
 test('Enter exports a project bibliography without opening a paper', async ({ page }) => {
     await start(page);
     await button(await openTree(page), /Corvid cognition/).click();

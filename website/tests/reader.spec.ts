@@ -40,6 +40,25 @@ test('read the PDF, change scale, follow a section and search actual page text',
     await expect(page.locator('.main-pane')).toBeFocused();
 });
 
+test('Escape closes Find after a cancelled reset before leaving expanded view', async ({ page }) => {
+    await start(page);
+    await button(page, 'Expand playground').click();
+    await button(page, 'Find in PDF').click();
+    const search = page.getByRole('textbox', { name: 'Find text in PDF' });
+    await search.fill('puzzle');
+    const reset = button(page, 'Reset playground');
+    await reset.press('Enter');
+    await button(page.getByRole('dialog'), 'Cancel').press('Enter');
+
+    await expect(reset).toBeFocused();
+    await expect(search).toHaveValue('puzzle');
+    await page.keyboard.press('Escape');
+    await expect(search).toBeHidden();
+    await expect(button(page, 'Exit expanded view')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(button(page, 'Exit expanded view')).toBeHidden();
+});
+
 test('find split phrases at high zoom and treat punctuation literally', async ({ page }) => {
     await start(page);
     const reader = page.getByRole('region', { name: 'PDF reader' });

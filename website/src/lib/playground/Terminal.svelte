@@ -46,12 +46,14 @@
 
     let handledFocus = untrack(() => w.focusChange);
     let dialogOrigin: HTMLElement | undefined;
+    let pointerButton: HTMLButtonElement | null = null;
 
     $effect.pre(() => {
         if (w.dialog) {
             // Keep the original control while a menu opens a second dialog.
             if (!dialogOrigin && document.activeElement instanceof HTMLElement) {
-                dialogOrigin = document.activeElement;
+                // WebKit does not give pointer-activated buttons keyboard focus.
+                dialogOrigin = pointerButton ?? document.activeElement;
             }
             return;
         }
@@ -78,6 +80,19 @@
         clippedEnd = tabList.scrollLeft + tabList.clientWidth < tabList.scrollWidth - 1;
     }
 
+    // Only move the strip itself. The surrounding page may already be scrolled to the reader.
+    function revealTab(tab: HTMLElement) {
+        const edge = 14;
+        const left = tab.offsetLeft - edge;
+        const right = tab.offsetLeft + tab.offsetWidth + edge;
+        if (left < tabList.scrollLeft) {
+            tabList.scrollLeft = left;
+        } else if (right > tabList.scrollLeft + tabList.clientWidth) {
+            tabList.scrollLeft = right - tabList.clientWidth;
+        }
+        measureTabEdges();
+    }
+
     $effect(() => {
         if (!openPapers.length || !reading) {
             measureTabEdges();
@@ -91,17 +106,9 @@
             return;
         }
 
-        // Never scroll the surrounding document when revealing a tab on a narrow screen.
         const observer = new ResizeObserver(() => {
-            const edge = 14;
-            const left = tab.offsetLeft - edge;
-            const right = tab.offsetLeft + tab.offsetWidth + edge;
-            if (left < tabList.scrollLeft) {
-                tabList.scrollLeft = left;
-            } else if (right > tabList.scrollLeft + tabList.clientWidth) {
-                tabList.scrollLeft = right - tabList.clientWidth;
-            }
-            measureTabEdges();
+            const focused = tabList.querySelector<HTMLElement>('.paper-tab:focus-within');
+            revealTab(focused ?? tab);
         });
         observer.observe(tabList);
         observer.observe(tab);
@@ -121,8 +128,16 @@
             return;
         }
 
-        if (event.type === 'pointerdown' && !event.target.closest('.terminal-status')) {
-            w.prefix = false;
+        if (event.type === 'pointerdown') {
+            pointerButton = event.target.closest('button');
+            if (!event.target.closest('.terminal-status')) {
+                w.prefix = false;
+            }
+        }
+
+        const tab = event.target.closest<HTMLElement>('.paper-tab');
+        if (event.type === 'focusin' && tab) {
+            revealTab(tab);
         }
 
         const pane = event.target.closest<HTMLElement>('[data-pane]')?.dataset.pane;
@@ -258,19 +273,21 @@
     }
 
     function handleKey(event: KeyboardEvent) {
+        pointerButton = null;
         if (event.defaultPrevented || event.isComposing || w.dialog || event.metaKey || event.altKey) {
             return;
         }
 
-        if (
-            event.key === 'Escape' &&
-            w.expanded &&
-            !w.prefix &&
-            !reader?.hasActiveTool() &&
-            !collection?.subjectsOpen()
-        ) {
-            w.expanded = false;
+        // The expanded view includes Reset and Restore, which sit outside the terminal.
+        if (event.key === 'Escape' && w.expanded && !w.prefix) {
             event.preventDefault();
+            if (reader?.hasActiveTool()) {
+                reader.key('Escape');
+            } else if (collection?.subjectsOpen()) {
+                collection.key('Escape');
+            } else {
+                w.expanded = false;
+            }
             return;
         }
 
@@ -394,7 +411,7 @@
                     <Reader bind:this={reader} />
                 {/key}
             {:else}
-                {#key w.collection}
+                {#key w.collectionVisit}
                     <Collection bind:this={collection} />
                 {/key}
             {/if}

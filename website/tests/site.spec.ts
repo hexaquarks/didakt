@@ -232,6 +232,43 @@ test('toolbar focus returns after cancelling reset or paper details', async ({ p
     await expect(title).toBeFocused();
 });
 
+test('pointer cancellation restores each dialog opener', async ({ page, isMobile }) => {
+    await start(page);
+    const reset = button(page, 'Reset playground');
+    const title = page.locator('.paper-title button').first();
+    const dialog = page.getByRole('dialog');
+
+    for (const opener of [reset, title]) {
+        if (isMobile) {
+            await opener.tap();
+            await button(dialog, 'Close dialog').tap();
+        } else {
+            await opener.click();
+            await button(dialog, 'Close dialog').click();
+        }
+        await expect(opener).toBeFocused();
+    }
+});
+
+test('keyboard traversal reveals the entire focused tab at 320 px', async ({ page, browserName }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await start(page);
+    const tabs = page.locator('.paper-tab');
+    await expect(tabs).toHaveCount(3);
+    await tabs.first().locator('.select-tab').focus();
+
+    for (const control of await tabs.getByRole('button').all()) {
+        if (browserName === 'webkit') {
+            await control.focus();
+        }
+        await expect(control).toBeFocused();
+        await expect(control).toBeInViewport({ ratio: 1 });
+        if (browserName === 'chromium') {
+            await page.keyboard.press('Tab');
+        }
+    }
+});
+
 test('keyboard focus remains visible on selected paper and compact pane controls', async ({ page }) => {
     await start(page);
     const active = page.locator('.paper-tab:has([aria-pressed="true"])');
@@ -245,6 +282,21 @@ test('keyboard focus remains visible on selected paper and compact pane controls
         await expect(control).toHaveCSS('outline-style', 'solid');
         await expect(control).toHaveCSS('outline-color', 'rgb(0, 0, 0)');
     }
+});
+
+test('the field guide opens fresh results from the subject picker', async ({ page }) => {
+    await start(page);
+    await button(page, 'Browse papers').click();
+    await page.keyboard.press('g');
+    const filter = page.getByRole('textbox', { name: 'Filter subjects' });
+    await filter.fill('modeling');
+    await button(page, 'Find Jelbert’s papers').click();
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await expect(search).toBeVisible();
+    await expect(search).toHaveValue('Jelbert');
+    await expect(page.locator('.open-paper:visible')).toHaveCount(2);
+    await page.keyboard.press('g');
+    await expect(filter).toHaveValue('');
 });
 
 test('the field guide pairs each experiment with its source in the reader', async ({ page, isMobile }) => {
