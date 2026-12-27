@@ -1,0 +1,199 @@
+<script lang="ts">
+    import { page } from '$app/state';
+    import type { Snippet } from 'svelte';
+
+    interface Props {
+        title: string;
+        summary: string;
+        chapters: { id: string; title: string }[];
+        children: Snippet;
+    }
+
+    let { title, summary, chapters, children }: Props = $props();
+</script>
+
+<div class="guide wrap">
+    <nav aria-label="On this page">
+        {#each chapters as chapter}
+            <a
+                href={'#' + chapter.id}
+                aria-current={page.url.hash === '#' + chapter.id ? 'location' : undefined}
+            >
+                {chapter.title}
+            </a>
+        {/each}
+    </nav>
+    <article>
+        <header>
+            <h1>{title}</h1>
+            <p>{summary}</p>
+        </header>
+        {@render children()}
+    </article>
+</div>
+
+<style>
+    .guide {
+        display: grid;
+        grid-template-columns: minmax(175px, 1fr) minmax(0, 760px) minmax(0, 0.4fr);
+        gap: clamp(30px, 4vw, 64px);
+        padding-block: clamp(42px, 5.6vw, 82px) 90px;
+    }
+
+    nav {
+        position: sticky;
+        top: 35px;
+        align-self: start;
+        display: grid;
+        padding-top: 8px;
+        max-height: calc(100dvh - 55px);
+        overflow: auto;
+        font: 550 17px/1.3 var(--body);
+    }
+
+    nav a {
+        padding: 9px 16px;
+        border-left: 2px solid var(--rule);
+        color: var(--secondary);
+    }
+
+    nav a:focus-visible {
+        outline-offset: -3px;
+    }
+
+    nav a:hover,
+    nav a[aria-current] {
+        border-color: var(--jade);
+        color: var(--jade);
+        background: var(--tint);
+    }
+
+    article {
+        min-width: 0;
+        color: #283632;
+        font-size: clamp(18px, 1.6vw, 20px);
+        overflow-wrap: anywhere;
+    }
+
+    header {
+        margin-bottom: 36px;
+    }
+
+    h1 {
+        color: var(--ink);
+        font-size: clamp(50px, 5.8vw, 82px);
+        letter-spacing: -0.045em;
+        margin-bottom: 12px;
+    }
+
+    header p {
+        color: var(--secondary);
+        font-size: clamp(21px, 2.1vw, 25px);
+        line-height: 1.4;
+    }
+
+    article :global(section) {
+        padding: 36px 0 44px;
+        border-top: 1px solid var(--rule);
+        scroll-margin-top: 0;
+    }
+
+    article :global(h2) {
+        margin-bottom: 20px;
+        color: var(--ink);
+        font-size: clamp(34px, 3vw, 44px);
+    }
+
+    article :global(h3) {
+        margin: 27px 0 10px;
+        font: 620 1.11em/1.25 var(--body);
+        color: var(--ink);
+        letter-spacing: -0.012em;
+    }
+
+    article :global(p + p),
+    article :global(p + div),
+    article :global(div + p),
+    article :global(ol + p) {
+        margin-top: 15px;
+    }
+
+    article :global(p code),
+    article :global(li code) {
+        font-size: 0.85em;
+        color: #1a463f;
+    }
+
+    article :global(kbd) {
+        display: inline-block;
+        padding: 2px 5px;
+        color: var(--ink);
+        background: var(--page);
+        border: 1px solid var(--rule);
+        border-bottom-width: 2px;
+        border-radius: 5px;
+        font-size: 0.77em;
+        line-height: 1.35;
+        text-align: center;
+    }
+
+    article :global(ol),
+    article :global(ul) {
+        padding-left: 1.3em;
+    }
+
+    article :global(li + li) {
+        margin-top: 10px;
+    }
+
+    article :global(li::marker) {
+        color: var(--jade);
+        font-weight: 600;
+    }
+
+    article :global(a) {
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+    }
+
+    article :global(a:hover) {
+        text-decoration-thickness: 2px;
+    }
+
+    @media (max-width: 1100px) {
+        .guide {
+            grid-template-columns: minmax(170px, 1fr) minmax(0, 3fr);
+        }
+    }
+
+    @media (max-width: 760px) {
+        .guide {
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+            padding-block: 30px 48px;
+        }
+
+        nav {
+            position: static;
+            display: flex;
+            flex-wrap: wrap;
+            padding: 0;
+            gap: 2px 18px;
+            margin-bottom: 26px;
+            font-size: 16px;
+            max-height: none;
+        }
+
+        nav a {
+            padding: 6px 0;
+            border: 0;
+            color: var(--jade);
+        }
+
+        article :global(section) {
+            padding-block: 30px;
+        }
+    }
+</style>
