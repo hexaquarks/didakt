@@ -167,6 +167,51 @@ test('illustrated examples open their playground panes and preserve edits', asyn
     await expect(notes).toHaveValue(draft);
 });
 
+test('browser history restores the linked example in both directions', async ({ page }) => {
+    await page.goto('/docs/#read');
+    const drawer = page.getByRole('complementary', { name: 'Paper navigation' });
+    const results = page.locator('.papers .result');
+    const guide = page.getByRole('heading', { level: 1, name: 'Getting started' });
+    await page.locator('figure a[href="/?demo=sections#playground"]').click();
+    await expect(drawer).toBeVisible();
+    await page.locator('footer').getByRole('link', { name: 'Docs' }).click();
+    await page.locator('figure a[href="/?demo=browse#playground"]').click();
+    await expect(results).toHaveCount(2);
+
+    await page.goBack();
+    await expect(guide).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/demo=sections#playground$/);
+    await expect(drawer).toBeVisible();
+    await page.goForward();
+    await expect(guide).toBeVisible();
+    await page.goForward();
+    await expect(page).toHaveURL(/demo=browse#playground$/);
+    await expect(results).toHaveCount(2);
+});
+
+test('returning to the guide cancels a pending reset without discarding a draft', async ({ page }) => {
+    await page.goto('/docs/#read');
+    const openNotes = page.locator('figure a[href="/?demo=notes#playground"]');
+    const notes = page.getByRole('textbox', { name: 'Paper notes' });
+    await openNotes.click();
+    await notes.fill('Compare p. 4 with p. 8');
+    await page.goBack();
+    await page.locator('figure a[href="/?demo=sections#playground"]').click();
+    await expect(page.getByRole('complementary', { name: 'Paper navigation' })).toBeVisible();
+    await button(page, 'Reset playground').click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+
+    await page.goBack();
+    await page.locator('figure a[href="/?demo=browse#playground"]').click();
+    await expect(page.locator('.papers .result')).toHaveCount(2);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.locator('.papers .result .open-paper').first().click({ trial: true });
+    await page.goBack();
+    await openNotes.click();
+    await expect(notes).toHaveValue('Compare p. 4 with p. 8');
+});
+
 test('direct example links open Sections and ignore unknown features', async ({ page }) => {
     await page.goto('/?demo=sections#playground');
     const drawer = page.getByRole('complementary', { name: 'Paper navigation' });

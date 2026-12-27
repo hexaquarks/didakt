@@ -15,8 +15,8 @@
     let playground: HTMLElement;
     let install = $state('Homebrew');
 
-    afterNavigate(({ to, type }) => {
-        if (type === 'popstate' || to?.url.hash !== '#playground') {
+    afterNavigate(({ to }) => {
+        if (to?.url.hash !== '#playground') {
             return;
         }
         const example = examples.find((name) => name === to.url.searchParams.get('demo'));

@@ -1,4 +1,4 @@
-import { test, expect, button, prefix, rendered, start } from './fixtures';
+import { test, expect, button, prefix, rendered, selectTool, start } from './fixtures';
 
 test('Sections opens beside the article, folds branches and jumps to a two-column heading', async ({
     page,
@@ -44,6 +44,28 @@ test('Sections opens beside the article, folds branches and jumps to a two-colum
         await button(drawer, 'Close paper navigation').click();
         await expect(button(page, 'Go to page 5')).toHaveAttribute('aria-current', 'page');
     }
+});
+
+test('note and chat page links reveal the paper when Sections covers it', async ({ page, isMobile }) => {
+    await page.goto('/?demo=sections#playground');
+    const drawer = page.getByRole('complementary', { name: 'Paper navigation' });
+    await expect(drawer).toBeVisible();
+
+    await selectTool(page, 'Notes');
+    await page.getByRole('textbox', { name: 'Paper notes' }).fill('Recheck p. 8');
+    await button(page, '[p. 8]').click();
+    await expect(page.locator('.count')).toHaveText('8/9');
+    await expect(drawer).toHaveCount(isMobile ? 0 : 1);
+    await expect(rendered(page, 8)).toBeInViewport();
+
+    if (isMobile) {
+        await button(page, 'Sections').click();
+    }
+    await selectTool(page, 'AI Chat');
+    await button(page, 'Open [p. 5] in PDF').first().click();
+    await expect(page.locator('.count')).toHaveText('5/9');
+    await expect(drawer).toHaveCount(isMobile ? 0 : 1);
+    await expect(rendered(page, 5)).toBeInViewport();
 });
 
 test('the section filter handles no matches, Escape, pane changes and a zoomed target', async ({ page }) => {

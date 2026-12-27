@@ -20,6 +20,8 @@
         session.ready = true;
         menuOpen = false;
         session.current.expanded = false;
+        session.current.dialog = undefined;
+        session.current.prefix = false;
     });
 
     async function toggleMenu() {

@@ -1,6 +1,6 @@
 <script lang="ts">
     import { ChevronDown, ChevronRight, X } from '@lucide/svelte';
-    import { tick } from 'svelte';
+    import { tick, untrack } from 'svelte';
     import { inks } from './highlights';
     import { currentRow, highlights, outline, visibleSections, type Row } from './outline';
     import { useWorkspace, type DrawerTab } from './workspace.svelte';
@@ -56,20 +56,27 @@
         focusCurrent();
     }
 
+    // Jumps from Notes and Chat must uncover the article just like outline clicks do.
+    let previousJump = untrack(() => w.jump);
+    $effect(() => {
+        if (w.jump === previousJump) {
+            return;
+        }
+
+        previousJump = w.jump;
+        if (panel.getBoundingClientRect().right > scroll.getBoundingClientRect().left + 1) {
+            close();
+        }
+    });
+
     function jump(index: number) {
         const row = rows[index];
         if (!row) {
             return;
         }
 
-        // A narrow drawer covers the article. Move it aside to show the destination.
-        const coversPage = panel.getBoundingClientRect().right > scroll.getBoundingClientRect().left + 1;
-        if (coversPage) {
-            reading.drawer = undefined;
-        } else {
-            focusRow(index);
-        }
-        w.goTo(row, coversPage);
+        focusRow(index);
+        w.goTo(row, false);
     }
 
     function expanded(row: Row) {
