@@ -47,9 +47,8 @@ impl PageGraphics {
     }
 
     pub(super) fn draw_drag(&mut self, frame: &mut Frame, area: Rect) {
-        // Cover the final endpoint until the regular selected page takes over.
-        if !self.uses_selection_rows() && (self.occluded || self.drag_pages.is_empty()) {
-            self.retire_drag_pages();
+        // Keep the last rows, even behind dialogs, until the selected page takes over.
+        if !self.uses_selection_rows() && self.drag_pages.is_empty() {
             return;
         }
 
@@ -80,7 +79,7 @@ impl PageGraphics {
                 .remove(&key)
                 .unwrap_or_else(|| DragPage::new(&self.backend, key.cells, source, clean));
 
-            // A selected word stays on its own rows even behind a dialog.
+            // Repaint the rows to match the backdrop when a dialog opens or closes.
             if page.dimmed != self.occluded {
                 page.retire_rows(&mut self.retired);
                 page.dimmed = self.occluded;

@@ -1591,6 +1591,14 @@ fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
     );
     graphics.dismiss_picker();
 
+    graphics.set_occluded(true);
+    draw(&mut terminal, &mut graphics);
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
+    graphics.set_occluded(false);
+
     graphics.clear_selection();
     draw(&mut terminal, &mut graphics);
     assert!(graphics.drag_pages.is_empty());
