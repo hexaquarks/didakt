@@ -702,6 +702,60 @@ fn saved_project_confirmation_belongs_to_the_added_edition() {
 }
 
 #[test]
+fn project_confirmation_uses_membership_at_submission_even_if_the_picker_is_stale() {
+    let mut app = Fixture::with_projects(|store, _| {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: "Replication".into(),
+                papers: Vec::new(),
+            })
+            .unwrap();
+    });
+    let id = app.store.load_projects().unwrap().records()[0].id();
+
+    app.wait("Replication");
+    app.click("Budget Study", 25);
+    app.actions();
+    app.click("Add to project", 0);
+    app.wait("New project");
+
+    // A second window adds the same edition after the picker opens.
+    app.store
+        .apply_project(ProjectCommand::Add {
+            id,
+            papers: vec![app.paper.clone()],
+        })
+        .unwrap();
+    app.press(KeyCode::Enter);
+    app.wait("Already in Replication");
+
+    app.actions();
+    app.click("Add to project", 0);
+    app.wait("Already added");
+    app.click("Select", 0);
+    app.wait("Already in Replication");
+
+    // Conversely, a paper marked as present may have just been removed.
+    app.actions();
+    app.click("Add to project", 0);
+    app.wait("Already added");
+    app.store
+        .apply_project(ProjectCommand::Remove {
+            id,
+            paper: app.paper.clone(),
+        })
+        .unwrap();
+    app.press(KeyCode::Enter);
+    app.wait("Added to Replication");
+
+    let projects = app.store.load_projects().unwrap();
+    assert_eq!(
+        projects.get(id).unwrap().papers(),
+        std::slice::from_ref(&app.paper)
+    );
+}
+
+#[test]
 fn opening_actions_after_project_removal_dismisses_the_previous_confirmation() {
     let mut app = Fixture::new();
     let second = app.cached_unsaved_paper("Revised study");

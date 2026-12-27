@@ -342,15 +342,22 @@ fn apply_project(
         let _ = replies.send(Reply::Saved(saved.record.paper.id.clone(), Ok(saved)));
     }
 
-    let update = result.map_err(|error| ProjectWriteFailure {
+    let outcome = result.map_err(|error| ProjectWriteFailure {
         error,
         saved_source,
     })?;
+
+    let update = outcome.update;
     let name = update
         .projects
         .get(update.id)
         .expect("updated project")
         .name();
+    let action = if outcome.already_added {
+        "Already in"
+    } else {
+        action
+    };
     let message = format!("{action} {name}");
 
     Ok((update.projects, message))
