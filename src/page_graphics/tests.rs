@@ -1482,7 +1482,7 @@ fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
         thread::sleep(POLL_INTERVAL);
     }
 
-    let mut draw = |graphics: &mut PageGraphics| {
+    let draw = |terminal: &mut Terminal<TestBackend>, graphics: &mut PageGraphics| {
         terminal
             .draw(|frame| {
                 graphics.draw(frame, VIEWPORT, &pdf.document, home);
@@ -1491,7 +1491,7 @@ fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
     };
     for point in [Position::new(9, 1), Position::new(5, 1)] {
         assert!(graphics.drag_to(point));
-        draw(&mut graphics);
+        draw(&mut terminal, &mut graphics);
         assert!(graphics.drag_pages.contains_key(&key));
         assert!(graphics.jobs.is_empty());
         assert_eq!(
@@ -1508,7 +1508,7 @@ fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
     // Until the next draw the blue rows still show the old endpoint.
     let inside = Position::new(5, 0);
     assert!(!graphics.open_picker(inside, false));
-    draw(&mut graphics);
+    draw(&mut terminal, &mut graphics);
     assert!(!graphics.open_picker(Position::new(18, 4), false));
     assert!(graphics.open_picker(inside, false));
     assert!(
@@ -1517,10 +1517,21 @@ fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
             .picker_label
             .starts_with("Highlight\nCopy")
     );
+
+    // The picker can open before the selected raster is ready.
+    terminal
+        .draw(|frame| {
+            graphics.paint_displayed(frame, VIEWPORT);
+        })
+        .unwrap();
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
     graphics.dismiss_picker();
 
     graphics.clear_selection();
-    draw(&mut graphics);
+    draw(&mut terminal, &mut graphics);
     assert!(graphics.drag_pages.is_empty());
     assert!(!graphics.retired.contains(&original));
 }

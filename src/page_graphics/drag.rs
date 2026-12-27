@@ -47,10 +47,7 @@ impl PageGraphics {
 
     pub(super) fn draw_drag(&mut self, frame: &mut Frame, area: Rect) {
         // Cover the final endpoint until the regular selected page takes over.
-        if self.occluded
-            || !self.overlay_bounds().is_empty()
-            || (!self.live_drag() && self.drag_pages.is_empty())
-        {
+        if self.occluded || (!self.live_drag() && self.drag_pages.is_empty()) {
             self.retire_drag_pages();
             return;
         }
@@ -59,6 +56,8 @@ impl PageGraphics {
             return;
         };
 
+        let picker = self.overlay_bounds();
+        let discarded = OnceCell::new();
         let mut previous = std::mem::take(&mut self.drag_pages);
         for slice in &displayed.slices {
             let (slice, area) = slice.beside_drawer(area, self.drawer_right);
@@ -92,7 +91,26 @@ impl PageGraphics {
                 self.backdrop.uploads.push(upload);
             }
 
-            page.draw(frame, area, slice, &self.backend, &lines, &mut self.retired);
+            // A picker can interrupt a row before the selected page is ready.
+            // Keep the columns on its right and any upload under its first cell.
+            page.draw_rows(
+                area,
+                slice,
+                &self.backend,
+                &lines,
+                &mut self.retired,
+                |image, row| {
+                    let interrupted = picker.intersects(row);
+                    image.draw_slice(frame, row, 0, slice.left, interrupted, &discarded);
+
+                    if interrupted
+                        && let Some(upload) =
+                            thumbnail::take_upload(&mut frame.buffer_mut()[row.as_position()])
+                    {
+                        self.backdrop.uploads.push(upload);
+                    }
+                },
+            );
             page.painted_span = Some(span);
             self.drag_pages.insert(key, page);
         }
@@ -150,14 +168,14 @@ impl DragPage {
         Ok(replayed)
     }
 
-    fn draw(
+    fn draw_rows(
         &mut self,
-        frame: &mut Frame,
         area: Rect,
         slice: PageSlice,
         backend: &GraphicsBackend,
         lines: &[Region],
         retired: &mut Vec<NonZeroU32>,
+        mut draw: impl FnMut(&mut PreparedPage, Rect),
     ) {
         let GraphicsBackend::Kitty(terminal) = backend else {
             return;
@@ -174,7 +192,6 @@ impl DragPage {
             .collect();
 
         // The terminal receives these rows in a single synchronized frame.
-        let discarded = OnceCell::new();
         for (row, target) in (slice.skip..).zip(area.rows()) {
             let top = slice.source_row(row, page_height);
             let height = slice.source_row(row + 1, page_height) - top;
@@ -201,9 +218,7 @@ impl DragPage {
             }
 
             let current = self.rows.get_mut(&row).expect("prepared drag row");
-            current
-                .image
-                .draw_slice(frame, target, 0, slice.left, false, &discarded);
+            draw(&mut current.image, target);
         }
     }
 
