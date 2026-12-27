@@ -97,11 +97,10 @@
                 Open <strong>Browse</strong> from the library tree or press <kbd>Ctrl-x</kbd> <kbd>n</kbd>.
             </li>
             <li>
-                Pick a subject. Press <kbd>/</kbd> to search for papers or <kbd>g</kbd> to find a subject by name.
+                Pick a subject. Press <kbd>/</kbd> to search for papers or <kbd>f</kbd> to find a subject by name.
             </li>
             <li>
-                Move to the results with <kbd>Tab</kbd>. Read the abstract with <kbd>b</kbd> and open a paper
-                with <kbd>Enter</kbd>.
+                In the results, read the abstract with <kbd>b</kbd> and open a paper with <kbd>Enter</kbd>.
             </li>
         </ol>
         <p>

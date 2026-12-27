@@ -1,16 +1,5 @@
 <script lang="ts">
-    import {
-        Bell,
-        Bookmark,
-        ChevronDown,
-        ChevronRight,
-        Eye,
-        Folder,
-        History,
-        List,
-        Search,
-        SquarePen
-    } from '@lucide/svelte';
+    import { Bell, Bookmark, Eye, Folder, History, List, Search, SquarePen } from '@lucide/svelte';
     import { subjects } from './catalog';
     import { useWorkspace, type Collection } from './workspace.svelte';
 
@@ -18,9 +7,9 @@
     let expanded = $state(true);
     let tree: HTMLElement;
 
-    function openProject(index: number) {
+    function openProject(index: number, section: 'Project' | 'Notebook' = 'Project') {
         w.projectIndex = index;
-        w.showCollection('Project');
+        w.showCollection(section);
     }
 
     function isActive(collection: Collection) {
@@ -28,17 +17,28 @@
     }
 
     export function key(key: string) {
-        const items = Array.from(tree.querySelectorAll('button'));
+        const items = Array.from(tree.querySelectorAll<HTMLButtonElement>('button:not(.disclosure)'));
         const index = items.findIndex((button) => button === document.activeElement);
 
         switch (key) {
             case 'h':
             case 'ArrowLeft':
             case 'l':
-            case 'ArrowRight':
-                expanded = key === 'l' || key === 'ArrowRight';
-                tree.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus();
+            case 'ArrowRight': {
+                const expand = key === 'l' || key === 'ArrowRight';
+                const row = document.activeElement?.closest<HTMLElement>('.project');
+                if (row) {
+                    w.projects[Number(row.dataset.index)].expanded = expand;
+                    row.querySelector('button')?.focus();
+                } else if (
+                    items[index]?.closest('.following') ||
+                    items[index]?.hasAttribute('aria-expanded')
+                ) {
+                    expanded = expand;
+                    tree.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus();
+                }
                 break;
+            }
             case 'ArrowUp':
             case 'k':
                 items[Math.max(index - 1, 0)]?.focus();
@@ -67,7 +67,7 @@
     </button>
     <button aria-current={isActive('Reading queue')} onclick={() => w.showCollection('Reading queue')}>
         <List size={15} />
-        <span>Reading queue<small>{w.queue.length} to read</small></span>
+        <span>Reading queue<small>{w.upNext.length} to read</small></span>
     </button>
     <button aria-current={isActive('All notes')} onclick={() => w.showCollection('All notes')}>
         <SquarePen size={15} /> All notes
@@ -86,10 +86,10 @@
         <span>
             Following<small>{w.following.length} {w.following.length === 1 ? 'subject' : 'subjects'}</small>
         </span>
-        {#if expanded}<ChevronDown size={12} />{:else}<ChevronRight size={12} />{/if}
+        {expanded ? '▾' : '▸'}
     </button>
     {#if expanded}
-        <div class="branches">
+        <div class="branches following">
             {#each w.following as subject}
                 <button title={subjects[subject]} onclick={() => w.showCollection('Browse', subject)}>
                     <span>
@@ -105,25 +105,49 @@
         <Folder size={15} fill="currentColor" />
         <span>
             Manage projects<small>
-                {w.projects.length}
-                {w.projects.length === 1 ? 'project' : 'projects'}
+                {w.activeProjects.length}
+                {w.activeProjects.length === 1 ? 'project' : 'projects'}
             </small>
         </span>
     </button>
     <div class="branches">
-        {#each w.projects as project, index}
-            <button
-                aria-current={w.collection === 'Project' && w.projectIndex === index ? 'true' : undefined}
-                title={project.name}
-                onclick={() => openProject(index)}
-            >
-                <span>
-                    <span class="name">{project.name}</span><small>
-                        {project.ids.length}
-                        {project.ids.length === 1 ? 'paper' : 'papers'}
-                    </small>
-                </span>
-            </button>
+        {#each w.activeProjects as project}
+            {const index = $derived(w.projects.indexOf(project))}
+            <div class="project" data-index={index}>
+                <button
+                    aria-current={w.collection === 'Project' && w.projectIndex === index ? 'true' : undefined}
+                    title={project.name}
+                    onclick={() => openProject(index)}
+                >
+                    <span>
+                        <span class="name">{project.name}</span><small>
+                            {project.ids.length}
+                            {project.ids.length === 1 ? 'paper' : 'papers'}
+                        </small>
+                    </span>
+                </button>
+                <button
+                    class="disclosure"
+                    aria-expanded={!!project.expanded}
+                    aria-label={project.expanded ? 'Collapse project' : 'Expand project'}
+                    onclick={() => (project.expanded = !project.expanded)}
+                >
+                    {project.expanded ? '▾' : '▸'}
+                </button>
+                {#if project.expanded}
+                    <div class="branches">
+                        <button onclick={() => openProject(index)}>Papers</button>
+                        <button
+                            aria-current={w.collection === 'Notebook' && w.projectIndex === index
+                                ? 'true'
+                                : undefined}
+                            onclick={() => openProject(index, 'Notebook')}
+                        >
+                            Notebook
+                        </button>
+                    </div>
+                {/if}
+            </div>
         {/each}
     </div>
     <button class="activity" aria-current={isActive('Activity')} onclick={() => w.showCollection('Activity')}>
@@ -182,8 +206,27 @@
         stroke-width: 2.1;
     }
 
-    [aria-expanded] :global(svg:last-child) {
-        color: var(--text);
+    .project {
+        position: relative;
+    }
+    .project > button:first-child {
+        padding-right: 2em;
+    }
+    .project .disclosure {
+        position: absolute;
+        right: 0;
+        top: 0;
+        width: max(26px, 2em);
+        justify-content: center;
+        padding-inline: 0;
+    }
+    .project .disclosure::after,
+    .project .disclosure::before {
+        display: none;
+    }
+    button:focus-visible {
+        box-shadow: inset 2px 0 var(--cyan);
+        background: var(--select);
     }
 
     span {

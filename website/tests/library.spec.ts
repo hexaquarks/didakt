@@ -115,7 +115,7 @@ test('create a project, reject duplicates, add papers and export the whole bibli
     await button(page, 'a Actions').click();
     const dialog = page.getByRole('dialog');
     await button(dialog, 'Bookmark & add to project…').click();
-    await button(dialog, 'New project').click();
+    await button(dialog, 'New project…').click();
 
     const name = dialog.getByRole('textbox', { name: 'Project name' });
     await name.fill('  ');
@@ -130,7 +130,7 @@ test('create a project, reject duplicates, add papers and export the whole bibli
     await expect(page.locator('.open-paper')).toHaveCount(1);
     await button(page, 'Add papers').click();
     await dialog.getByRole('checkbox', { name: /Using the Aesop/ }).check();
-    await button(dialog, 'Add 1 paper').click();
+    await button(dialog, 'Add selected (1)').click();
     await expect(page.locator('.open-paper')).toHaveCount(2);
 
     await button(page, /Sort papers/).click();
@@ -157,6 +157,7 @@ test('build a project from multiple saved papers using the keyboard', async ({ p
     await name.fill('Field notes');
     await name.press('Enter');
     await button(page.locator('.simple-list'), /Field notes/).click();
+    await page.keyboard.press('Enter');
     await page.keyboard.press('+');
 
     const papers = dialog.getByRole('checkbox');
@@ -205,6 +206,9 @@ test('row shortcuts act on the paper selected before moving to the footer', asyn
     await expect(papers.first()).toBeFocused();
     await button(page, 'a Actions').focus();
     await page.keyboard.press('x');
+    await expect(page.getByRole('dialog')).toContainText('Remove from project?');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
     await expect(papers).toHaveCount(1);
     await expect(papers).toContainText('What You See Is What You Get', { ignoreCase: true });
 });
@@ -217,6 +221,13 @@ test('sorting a project keeps removal on the focused paper', async ({ page }) =>
     await expect(button(page, 'Sort papers — Title')).toBeVisible();
     await expect(actions).toBeFocused();
     await page.keyboard.press('x');
+    const confirmation = page.getByRole('dialog');
+    await expect(button(confirmation, 'Cancel')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.open-paper')).toHaveCount(2);
+    await actions.press('x');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
     await expect(page.locator('.open-paper')).toHaveCount(1);
     await expect(page.locator('.open-paper')).toContainText('Water Displacement');
 });
@@ -277,7 +288,7 @@ test('closing actions or a nested dialog restores keyboard focus to its opener',
     const actions = button(page, 'a Actions');
     await actions.press('Enter');
     await button(dialog, 'Bookmark & add to project…').click();
-    await button(dialog, 'New project').click();
+    await button(dialog, 'New project…').click();
     await expect(dialog.getByRole('textbox')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(actions).toBeFocused();
@@ -324,4 +335,54 @@ test('publication dates follow the source and selecting a result does not open i
         'Open queue',
         'Add to project…'
     ]);
+});
+
+test('project picker protects existing members and filters the full library', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /Corvid cognition/).click();
+    await page.keyboard.press('a');
+    const dialog = page.getByRole('dialog');
+    await button(dialog, 'Add to project…').click();
+    await expect(button(dialog, /Already added.*Corvid/)).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await button(page, 'Add papers').click();
+    await expect(dialog.getByRole('checkbox', { disabled: true })).toHaveCount(2);
+    await page.keyboard.press('/');
+    const filter = dialog.getByRole('textbox', { name: 'Search saved papers' });
+    await expect(filter).toBeFocused();
+    await filter.fill('Jelbert');
+    await expect(dialog.getByRole('checkbox')).toHaveCount(1);
+    await expect(dialog.getByRole('checkbox')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.open-paper')).toHaveCount(2);
+});
+
+test('open a project notebook, rename, archive and restore the project', async ({ page }) => {
+    await start(page);
+    const rail = await openTree(page);
+    const project = button(rail, /Corvid cognition/);
+    await project.press('ArrowRight');
+    await button(rail, 'Notebook').click();
+    await page.keyboard.press('e');
+    const note = page.getByRole('textbox', { name: 'Project notebook' });
+    await note.fill('Compare the two tasks.');
+    await note.press('Escape');
+    await button(await openTree(page), /Manage projects/).click();
+    await page.keyboard.press('a');
+    const dialog = page.getByRole('dialog');
+    await button(dialog, 'Rename…').click();
+    await dialog.getByRole('textbox').fill('Tool use');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.simple-list')).toContainText('Tool use');
+    await button(page, 'a Actions').click();
+    await button(dialog, 'Archive…').click();
+    await expect(button(dialog, 'Cancel')).toBeFocused();
+    await button(dialog, 'Archive').click();
+    await expect(page.locator('.simple-list')).toContainText('No active projects');
+    await page.keyboard.press('f');
+    await page.keyboard.press('a');
+    await button(dialog, 'Restore').click();
+    await expect(page.locator('.simple-list')).toContainText('No archived projects');
+    await button(await openTree(page), /Tool use/).click();
+    await expect(page.locator('.open-paper')).toHaveCount(2);
 });

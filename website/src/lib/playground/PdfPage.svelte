@@ -12,6 +12,7 @@
         preview?: boolean;
         annotations?: Annotation[];
         onerror: () => void;
+        matchIndex?: number;
         onmatch?: (mark: HTMLElement) => void;
     }
 
@@ -20,6 +21,7 @@
         number,
         thumbnail = false,
         pattern = '',
+        matchIndex,
         preview = false,
         annotations = [],
         onerror,
@@ -84,12 +86,14 @@
     });
 
     $effect(() => {
-        if (paintedLayers && onmatch) {
-            const mark = sheet.querySelector<HTMLElement>('mark.found');
-            if (mark) {
-                onmatch(mark);
-            }
-        }
+        if (!paintedLayers || thumbnail) return;
+        // A phrase can span multiple text elements. All its fragments share a match number.
+        pattern;
+        sheet.querySelectorAll('.current-hit').forEach((node) => node.classList.remove('current-hit'));
+        if (matchIndex === undefined) return;
+        const fragments = sheet.querySelectorAll<HTMLElement>('mark.found[data-match="' + matchIndex + '"]');
+        fragments.forEach((node) => node.classList.add('current-hit'));
+        if (fragments.length) onmatch?.(fragments[0]);
     });
 </script>
 
@@ -184,6 +188,11 @@
     .sheet :global(.pdf-text .found) {
         color: transparent;
         background: #ffdc286b;
+    }
+
+    .sheet :global(.pdf-text .current-hit) {
+        background: #ff93008f;
+        outline: 1px solid #b06700;
     }
 
     .sheet :global(.pdf-text span::selection) {

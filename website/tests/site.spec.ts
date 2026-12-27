@@ -298,6 +298,7 @@ test('the compact menu supports keyboard navigation, dismissal and same-site lin
     const menu = button(page, 'Open menu');
     const navigation = page.getByRole('navigation', { name: 'Main' });
 
+    await expect(menu).toBeEnabled();
     await menu.focus();
     await page.keyboard.press('Enter');
     await expect(navigation.getByRole('link', { name: 'Playground' })).toBeFocused();

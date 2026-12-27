@@ -11,7 +11,7 @@ test('read the PDF, change scale, follow a section and search actual page text',
     const before = await pdf.evaluate((element) => element.scrollTop);
 
     await button(reader, 'Zoom in').click();
-    await expect(button(reader, /^Fit width/)).toHaveText('125%');
+    await expect(button(reader, /^Fit width/)).toHaveText('110%');
     await expect.poll(() => pdf.evaluate((element) => element.scrollTop)).toBeGreaterThan(before);
     await button(reader, /^Fit width/).click();
     await expect(button(reader, /^Fit width/)).toHaveText('100%');
@@ -24,15 +24,21 @@ test('read the PDF, change scale, follow a section and search actual page text',
     await button(reader, 'Find in PDF').click();
     const search = page.getByRole('textbox', { name: 'Find text in PDF' });
     await search.fill('nonexistentword');
-    await expect(reader.getByRole('status')).toHaveText('0 pages');
-    await expect(button(reader, 'Next matching page')).toBeDisabled();
+    await expect(reader.getByRole('status')).toHaveText('0 matches');
+    await expect(button(reader, 'Next match')).toBeDisabled();
     await search.fill('water');
-    await expect(reader.getByRole('status')).toHaveText(/[1-9] pages/);
+    await expect(reader.getByRole('status')).toHaveText(/\d+ matches/);
     await search.press('Enter');
-    await expect(search).toBeFocused();
-    await expect(reader.locator('.count')).not.toHaveText('5/9');
-    await expect(pdf.locator('.found').first()).toBeAttached();
-    await search.press('Escape');
+    await expect(page.locator('.main-pane')).toBeFocused();
+    await expect(reader.locator('.count')).toHaveText('5/9');
+    await expect(pdf.locator('.current-hit').first()).toBeInViewport();
+    const counter = reader.getByRole('status');
+    const first = Number((await counter.innerText()).split('/')[0]);
+    await page.keyboard.press('n');
+    await expect(counter).toHaveText(new RegExp('^' + (first + 1) + '/'));
+    await page.keyboard.press('N');
+    await expect(counter).toHaveText(new RegExp('^' + first + '/'));
+    await page.keyboard.press('Escape');
     await expect(search).toBeHidden();
     await page.keyboard.press('l');
     await page.keyboard.press('h');
@@ -69,18 +75,20 @@ test('find split phrases at high zoom and treat punctuation literally', async ({
     const search = page.getByRole('textbox', { name: 'Find text in PDF' });
     const marks = rendered(page, 4).locator('mark.found');
     await search.fill('The    equivalent level');
-    await expect(reader.getByRole('status')).toHaveText('1 page');
+    await expect(reader.getByRole('status')).toHaveText('1 match');
     await search.press('Enter');
     await expect(marks.first()).toBeInViewport();
     const fragments = await marks.allTextContents();
     expect(fragments.join(' ').replace(/\s+/g, ' ')).toBe('The equivalent level');
 
     await search.fill('.*[bad(');
-    await expect(reader.getByRole('status')).toHaveText('0 pages');
+    await expect(reader.getByRole('status')).toHaveText('0 matches');
     await expect(marks).toHaveCount(0);
     await search.fill('water');
     await expect(marks.first()).toHaveText(/^water$/i);
     await search.press('Escape');
+    await expect(search).toHaveValue('The    equivalent level');
+    await page.keyboard.press('Escape');
     await expect(marks).toHaveCount(0);
 });
 
@@ -254,9 +262,10 @@ test('rotation, expansion and low zoom preserve the page through the end of a pa
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => pdf.evaluate((element) => element.clientHeight)).toBeGreaterThan(420);
     await expect(position).toHaveText('4/9');
+    await expect(button(page, 'Zoom out')).toBeDisabled();
+    await button(page, 'Zoom in').click();
     await button(page, 'Zoom out').click();
-    await button(page, 'Zoom out').click();
-    await expect(button(page, /^Fit width/)).toHaveText('50%');
+    await expect(button(page, /^Fit width/)).toHaveText('100%');
 
     for (let number = 5; number <= 9; number++) {
         await button(page, 'Next page').click();

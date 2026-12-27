@@ -306,6 +306,13 @@
         }
 
         const editing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+        if (w.prefix && !['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
+            event.preventDefault();
+            if (event.ctrlKey) w.prefix = false;
+            else prefixKey(event.key);
+            return;
+        }
+
         if (!editing && event.ctrlKey && event.key === 'd') {
             event.preventDefault();
             w.showCollection('Browse');
@@ -318,12 +325,6 @@
             }
             event.preventDefault();
             w.prefix = true;
-            return;
-        }
-
-        if (w.prefix && !['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
-            event.preventDefault();
-            prefixKey(event.key);
             return;
         }
 
@@ -350,6 +351,10 @@
             return;
         }
 
+        if (event.repeat && w.screen === 'Browse' && ['s', 'v', 'Enter'].includes(event.key)) {
+            event.preventDefault();
+            return;
+        }
         if (paneKey(event)) {
             event.preventDefault();
         }

@@ -37,7 +37,6 @@
     const pageNumbers = Array.from({ length: paper.pages }, (_, i) => i + 1);
     const pdfUrl = '/papers/' + paper.id + '.pdf';
     const maxZoom = 3;
-    const minZoom = 0.5;
     const pageRatio = 790.866 / 612.283;
 
     let pdf = $state.raw<PDFDocumentProxy>();
@@ -51,6 +50,7 @@
     let strip = $state<HTMLDivElement>()!;
     let width = $state(0);
     let height = $state(0);
+    const minZoom = $derived(width && height ? Math.min(1, height / width / pageRatio) : 0.5);
     // Leave room to align the last sheet at the top, even when two sheets fit.
     const lastAnchor = $derived.by(() => {
         w.jump;
@@ -66,6 +66,7 @@
     let toolbarMode = false;
     let pages = $state<string[]>([]);
     let revealPage = $state<number>();
+    let activeHit = $state(-1);
     let searchFailed = $state(false);
     const pattern = $derived(searchPattern(query));
     const matches = $derived.by(() => {
@@ -73,8 +74,10 @@
             return [];
         }
 
-        const phrase = new RegExp(pattern, 'iu');
-        return pageNumbers.filter((number) => phrase.test(pages[number - 1] ?? ''));
+        const phrase = new RegExp(pattern, 'giu');
+        return pageNumbers.flatMap((page) =>
+            Array.from((pages[page - 1] ?? '').matchAll(phrase), (_, index) => ({ page, index }))
+        );
     });
 
     onMount(() => {
@@ -138,6 +141,7 @@
             .then((texts) => {
                 if (!cancelled) {
                     pages = texts;
+                    if (submitted && !editingFind) nextMatch(1, true);
                 }
             })
             .catch(() => {
@@ -154,6 +158,7 @@
     function fail() {
         loadFailed = true;
         reading.drawer = undefined;
+        activeHit = -1;
         find = false;
     }
 
@@ -287,7 +292,7 @@
         submitted = query;
         editingFind = false;
         w.focus('main');
-        nextMatch();
+        nextMatch(1, true);
     }
 
     export function searchShortcut(forward: boolean) {
@@ -299,16 +304,29 @@
         return true;
     }
 
-    function nextMatch(direction = 1) {
-        const next =
-            direction > 0
-                ? (matches.find((number) => number > reading.page) ?? matches[0])
-                : (matches.findLast((number) => number < reading.page) ?? matches.at(-1));
-
-        if (next) {
-            w.goTo(next, false);
-            revealPage = next;
+    function nextMatch(direction = 1, first = false) {
+        if (!matches.length) {
+            activeHit = -1;
+            return;
         }
+
+        if (editingFind) {
+            submitted = query;
+            editingFind = false;
+            first = true;
+            w.focus('main');
+        }
+
+        if (first || activeHit < 0) {
+            const start = matches.findIndex((hit) => hit.page >= reading.page);
+            activeHit = start === -1 ? 0 : start;
+        } else {
+            activeHit = (activeHit + direction + matches.length) % matches.length;
+        }
+
+        const hit = matches[activeHit];
+        if (reading.page !== hit.page) w.goTo(hit.page, false);
+        revealPage = hit.page;
     }
 
     async function revealMatch(mark: HTMLElement) {
@@ -320,7 +338,7 @@
 
         const bounds = scroll.getBoundingClientRect();
         const hit = mark.getBoundingClientRect();
-        if (hit.bottom > bounds.bottom) {
+        if (hit.top < bounds.top || hit.bottom > bounds.bottom) {
             scroll.scrollTop += hit.top - bounds.top - bounds.height * 0.35;
         }
         if (hit.left < bounds.left || hit.right > bounds.right) {
@@ -429,13 +447,14 @@
                 break;
             case '=':
             case '+':
-                zoom(0.25);
+                zoom(0.1);
                 break;
             case '-':
-                zoom(-0.25);
+                zoom(-0.1);
                 break;
             case 'w':
                 reading.zoom = 1;
+                w.turnPage(reading.page);
                 break;
             case '0':
                 if (!width || !height) {
@@ -551,14 +570,14 @@
                 title="Zoom out"
                 aria-label="Zoom out"
                 disabled={reading.zoom <= minZoom}
-                onclick={() => zoom(-0.25)}
+                onclick={() => zoom(-0.1)}
             >
                 <Minus size={15} />
             </button>
             <button
                 title="Fit width"
                 aria-label={'Fit width — ' + Math.round(reading.zoom * 100) + '%'}
-                onclick={() => (reading.zoom = 1)}
+                onclick={() => key('w', false)}
             >
                 {Math.round(reading.zoom * 100)}%
             </button>
@@ -566,7 +585,7 @@
                 title="Zoom in"
                 aria-label="Zoom in"
                 disabled={reading.zoom >= maxZoom}
-                onclick={() => zoom(0.25)}
+                onclick={() => zoom(0.1)}
             >
                 <Plus size={15} />
             </button>
@@ -600,19 +619,19 @@
                 <span role="alert">Search unavailable</span>
             {:else if query.trim()}
                 <span role="status">
-                    {pages.length
-                        ? matches.length + (matches.length === 1 ? ' page' : ' pages')
-                        : 'Searching…'}
+                    {#if !pages.length}
+                        Searching…
+                    {:else if !editingFind && activeHit >= 0}
+                        {activeHit + 1}/{matches.length}
+                    {:else}
+                        {matches.length} {matches.length === 1 ? 'match' : 'matches'}
+                    {/if}
                 </span>
             {/if}
-            <button
-                aria-label="Previous matching page"
-                disabled={!matches.length}
-                onclick={() => nextMatch(-1)}
-            >
+            <button aria-label="Previous match" disabled={!matches.length} onclick={() => nextMatch(-1)}>
                 <ChevronUp size={16} />
             </button>
-            <button aria-label="Next matching page" disabled={!matches.length} onclick={() => nextMatch()}>
+            <button aria-label="Next match" disabled={!matches.length} onclick={() => nextMatch()}>
                 <ChevronDown size={16} />
             </button>
             <button aria-label="Close find" onclick={closeSearch}><X size={16} /></button>
@@ -695,6 +714,9 @@
                             {pdf}
                             number={n}
                             {pattern}
+                            matchIndex={!editingFind && matches[activeHit]?.page === n
+                                ? matches[activeHit].index
+                                : undefined}
                             onmatch={n === revealPage ? revealMatch : undefined}
                             annotations={reading.annotations}
                             onerror={fail}
@@ -925,7 +947,8 @@
             --rail: 0px;
         }
 
-        .history,
+        .history:not(:has(button:enabled)),
+        .history button:disabled,
         .rail,
         .open-thumbs,
         .optional,

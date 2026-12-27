@@ -28,7 +28,9 @@
     async function start(action?: Example | number) {
         if (action === 'browse') {
             workspace.showCollection('Browse');
+            workspace.provider = 'All providers';
             workspace.search = 'Jelbert';
+            workspace.feedSort = 'Best match';
         } else if (action !== undefined) {
             workspace.openPaper(openingPaper.id);
             workspace.reading.drawer = undefined;

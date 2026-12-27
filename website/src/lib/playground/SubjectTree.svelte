@@ -23,6 +23,8 @@
     let restoredCursor = '';
     let restoredScroll = 0;
     let draftScroll = 0;
+    let interactingWithResults = false;
+    const positions = { all: { code: '', scroll: 0 }, favorites: { code: '', scroll: 0 } };
     let query = $derived(editing ? draft : w.subjectFilter);
     let tree = $derived(
         subjectRows(w.expandedSubjects, query, w.favoritesOnly ? w.following : undefined, w.provider)
@@ -38,7 +40,7 @@
         if (!w.subjectScroll && w.subjectCursor) reveal();
     });
 
-    function reveal() {
+    export function reveal() {
         const current = branches?.querySelector<HTMLElement>('.cursor');
         if (!current) return;
         const viewport = branches.getBoundingClientRect();
@@ -86,16 +88,25 @@
     function star(code: string) {
         const previous = tree.entries.findIndex((entry) => entry.code === code);
         active = true;
-        w.subjectCursor = code;
+        const selectedFavorite = w.favoritesOnly && code === selected?.code;
         w.toggleSubject(code);
-        if (w.favoritesOnly) move(previous);
+        if (selectedFavorite) move(previous);
         w.focus('main');
     }
 
     function showList(favorites: boolean) {
         active = true;
+        if (w.favoritesOnly === favorites) return;
+        const leaving = w.favoritesOnly ? positions.favorites : positions.all;
+        leaving.code = selected?.code ?? '';
+        leaving.scroll = branches.scrollTop;
+        const returning = favorites ? positions.favorites : positions.all;
         w.favoritesOnly = favorites;
-        move(index < 0 ? 0 : index);
+        w.subjectCursor = returning.code;
+        tick().then(() => {
+            branches.scrollTop = returning.scroll;
+            reveal();
+        });
         w.focus('main');
     }
 
@@ -147,16 +158,22 @@
         event.preventDefault();
     }
 
+    function page(direction: number) {
+        const rows = Array.from(branches.querySelectorAll<HTMLElement>('.subject'));
+        const selectedRow = rows[index];
+        if (!selectedRow) return;
+        const target = selectedRow.getBoundingClientRect().top + direction * branches.clientHeight;
+        const next = rows.findIndex((row) => row.getBoundingClientRect().bottom > target);
+        branches.scrollTop += direction * branches.clientHeight;
+        move(next === -1 ? rows.length - 1 : next);
+    }
+
     export function key(key: string) {
         if (key === 'v') {
             showList(!w.favoritesOnly);
             return true;
         }
         if (!active) return false;
-        const rowsPerPage = Math.max(
-            1,
-            Math.floor(branches.clientHeight / (branches.querySelector('.cursor')?.clientHeight ?? 20))
-        );
         switch (key) {
             case 'Escape':
                 if (!w.subjectFilter) return false;
@@ -189,10 +206,10 @@
                 move(index - 1);
                 break;
             case 'PageDown':
-                move(index + rowsPerPage);
+                page(1);
                 break;
             case 'PageUp':
-                move(index - rowsPerPage);
+                page(-1);
                 break;
             case 'Home':
                 move(0);
@@ -229,13 +246,23 @@
             }}
             onkeydown={filterKey}
             onblur={() => {
-                if (editing) applyFilter(draft.trim());
+                if (!editing) return;
+                if (interactingWithResults) applyFilter(draft.trim());
+                else {
+                    editing = false;
+                    tick().then(() => (branches.scrollTop = draftScroll));
+                }
             }}
         />
     </label>
     <div
         class="branches"
+        role="group"
+        aria-label="Subject tree"
         bind:this={branches}
+        onpointerdown={() => (interactingWithResults = true)}
+        onpointerup={() => (interactingWithResults = false)}
+        onpointercancel={() => (interactingWithResults = false)}
         onscroll={() => {
             if (!editing) w.subjectScroll = branches.scrollTop;
         }}
@@ -253,10 +280,25 @@
             )}
             {const field = $derived(!row.path.length)}
             <div
-                class={['subject', { cursor: row === selected, field, chosen: w.subject === row.code }]}
+                class={[
+                    'subject',
+                    {
+                        continued: tree.entries
+                            .slice(position + 1)
+                            .some(
+                                (next) => next.path.length === depth && next.path.at(-1) === row.path.at(-1)
+                            ),
+                        cursor: row === selected,
+                        field,
+                        chosen: w.subject === row.code
+                    }
+                ]}
                 data-subject={row.code}
                 style:padding-left={depth * 2 + 'ch'}
-                onfocusin={() => (w.subjectCursor = row.code)}
+                onfocusin={(event) => {
+                    if (!(event.target instanceof Element && event.target.closest('.star')))
+                        w.subjectCursor = row.code;
+                }}
             >
                 {#if depth > 1}
                     {#each row.path.slice(1) as ancestor, level}
@@ -378,7 +420,7 @@
         display: flex;
         align-items: stretch;
         line-height: 1.4;
-        min-height: 1.4em;
+        min-height: max(24px, 1.4em);
     }
     .cursor {
         background: var(--select);
@@ -386,7 +428,7 @@
     .subject.chosen .name {
         color: var(--cyan);
     }
-    .subject:not(.field)::after {
+    .subject.continued:not(.field)::after {
         position: absolute;
         top: 1.2em;
         bottom: 0;
@@ -418,10 +460,10 @@
         line-height: inherit;
     }
     .branch {
-        width: 1.5ch;
+        width: max(24px, 1.5ch);
     }
     .star {
-        width: 2.5ch;
+        width: max(24px, 2.5ch);
         color: var(--meta);
         padding-top: 0.24em;
     }
@@ -463,13 +505,14 @@
             padding: 0;
         }
         .accent {
-            flex-basis: 7ch;
+            flex-basis: 8ch;
+            overflow-wrap: normal;
         }
         .branch {
-            width: 1ch;
+            width: 24px;
         }
         .star {
-            width: 2ch;
+            width: 24px;
         }
         .heading {
             margin-top: 0;

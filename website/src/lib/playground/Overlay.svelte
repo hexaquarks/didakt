@@ -1,10 +1,10 @@
 <script lang="ts">
-    import { ArrowUpRight, Check, Folder, Plus, X } from '@lucide/svelte';
-    import { onMount } from 'svelte';
+    import { ArrowUpRight, Folder, X } from '@lucide/svelte';
+    import { onMount, untrack } from 'svelte';
     import CopyButton from '../components/CopyButton.svelte';
     import { providers, type Provider } from './catalog';
     import { citations, styles, type Style } from './citations';
-    import { doi, paperById } from './papers';
+    import { doi, matchesPaper, paperById } from './papers';
     import { useWorkspace, type Dialog } from './workspace.svelte';
 
     let { kind, onreset }: { kind: Dialog; onreset: () => void } = $props();
@@ -18,14 +18,20 @@
         provider = provider === name ? 'All providers' : name;
     }
 
-    let projectName = $state('');
+    const renaming = untrack(() => kind === 'rename-project');
+    const includePaper = untrack(() => kind === 'project-name' && w.screen !== 'Manage projects');
+    let projectName = $state(untrack(() => (renaming ? w.project.name : '')));
+    const exportData = $derived(w.project.ids.map((id) => citations[id].BibTeX).join('\n\n'));
     let projectError = $state('');
     let additions = $state<string[]>([]);
-    let available = $derived(w.saved.filter((id) => !w.project.ids.includes(id)).map(paperById));
+    let savedQuery = $state('');
+    const available = $derived(w.saved.map(paperById).filter((entry) => matchesPaper(entry, savedQuery)));
+    const affected = $derived(w.activeProjects.filter((project) => project.ids.includes(w.selectedId)));
     let format = $state<Style>('APA 7');
     let paper = $derived(w.selected);
     let reference = $derived(citations[paper.id][format]);
     let saved = $derived(w.saved.includes(paper.id));
+    const pendingIndex = $derived(w.upNext.indexOf(paper.id));
     let queueIndex = $derived(w.queue.indexOf(paper.id));
     let citation = $derived(w.screen === 'reader' && w.pane === 'side' && w.side === 'Citations');
     let fromNotes = $derived(w.screen === 'reader' && w.pane === 'side' && w.side === 'Notes');
@@ -36,7 +42,11 @@
         providers: 'Providers',
         actions: 'Actions',
         projects: 'Add to project',
-        'project-name': 'New project',
+        'project-name': includePaper ? 'New project for this paper' : 'New project',
+        'rename-project': 'Rename project',
+        'archive-project': 'Archive project?',
+        'remove-member': 'Remove from project?',
+        'project-actions': 'Actions',
         'add-papers': 'Add saved papers',
         shortcuts: 'Playground keys',
         paper: 'Paper details',
@@ -74,7 +84,10 @@
         dialog.showModal();
 
         // Paper details can be taller than the screen. Leave focus on Close at the top.
-        if (kind === 'providers') {
+        if (kind === 'add-papers') {
+            const first = dialog.querySelector<HTMLInputElement>('.addition input:enabled');
+            (first ?? dialog.querySelector('input'))?.focus();
+        } else if (kind === 'providers') {
             provider = w.provider;
             dialog
                 .querySelectorAll<HTMLButtonElement>('.providers button')
@@ -102,18 +115,31 @@
             return;
         }
 
-        if (w.projects.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) {
+        if (
+            w.projects.some(
+                (entry) =>
+                    (!renaming || entry !== w.project) && entry.name.toLowerCase() === name.toLowerCase()
+            )
+        ) {
             projectError = 'That project already exists.';
             return;
         }
 
-        const includePaper = w.collection !== 'Manage projects' || w.screen === 'reader';
+        if (renaming) {
+            w.project.name = name;
+            w.record('Renamed project to ' + name);
+            close();
+            return;
+        }
+
         w.projects.push({ name, ids: [] });
         const index = w.projects.length - 1;
 
         if (includePaper) {
-            w.toggleProject(index, paper.id);
+            w.addToProject(index, paper.id);
         } else {
+            w.showArchived = false;
+            w.projectIndex = index;
             w.record('Created ' + name);
         }
 
@@ -167,7 +193,19 @@
             }
             return;
         }
-        if (kind === 'remove' && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        if ((kind === 'project-name' || renaming) && event.key === 'Tab') {
+            event.preventDefault();
+            const field = dialog.querySelector('input')!;
+            const actions = dialog.querySelectorAll<HTMLButtonElement>('form button');
+            const controls = [field, actions[1], actions[0]];
+            const index = controls.findIndex((node) => node === document.activeElement);
+            controls[(index + (event.shiftKey ? 2 : 1)) % 3].focus();
+            return;
+        }
+        if (
+            ['remove', 'remove-member', 'archive-project'].includes(kind) &&
+            ['ArrowLeft', 'ArrowRight'].includes(event.key)
+        ) {
             event.preventDefault();
             const choices = dialog.querySelectorAll<HTMLButtonElement>('.choices button');
             choices[event.key === 'ArrowLeft' ? 0 : 1].focus();
@@ -196,19 +234,33 @@
             }
         }
 
-        if (kind === 'add-papers' && event.target instanceof HTMLInputElement && event.key === 'Enter') {
-            event.preventDefault();
-            if (additions.length) {
-                addPapers();
+        if (kind === 'add-papers') {
+            const search = dialog.querySelector('input')!;
+            if (event.target === search) {
+                if (event.key === 'Enter' || event.key === 'Tab' || event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    dialog.querySelector<HTMLElement>('.addition input:enabled, .choices button')?.focus();
+                }
+                return;
             }
-            return;
+            if (event.key === '/' || event.key === 'Tab') {
+                event.preventDefault();
+                search.focus();
+                return;
+            }
+            if (event.target instanceof HTMLInputElement && event.key === 'Enter') {
+                event.preventDefault();
+                if (additions.length) addPapers();
+                return;
+            }
         }
-
         if (!['ArrowDown', 'ArrowUp', 'j', 'k'].includes(event.key)) {
             return;
         }
 
-        const items = [...dialog.querySelectorAll<HTMLElement>('.options :is(button:enabled, input, a)')];
+        const items = [
+            ...dialog.querySelectorAll<HTMLElement>('.options :is(button:enabled, input:enabled, a)')
+        ];
         const index = items.findIndex((item) => item === document.activeElement);
         if (index !== -1) {
             event.preventDefault();
@@ -220,7 +272,7 @@
 
 <dialog
     closedby="any"
-    class={{ menu: kind === 'actions' || kind === 'projects', citation: kind === 'cite' }}
+    class={{ menu: ['actions', 'projects', 'project-actions'].includes(kind), citation: kind === 'cite' }}
     aria-labelledby="overlay-title"
     bind:this={dialog}
     oncancel={close}
@@ -267,10 +319,17 @@
         <p class="muted">{paper.pmcid}</p>
         <div class="options">
             {#if w.screen === 'Reading queue'}
-                <button disabled={queueIndex === 0} onclick={() => moveInQueue(-1)}>Move earlier</button>
-                <button disabled={queueIndex === w.queue.length - 1} onclick={() => moveInQueue(1)}>
-                    Move later
-                </button>
+                {#if pendingIndex >= 0}
+                    <button disabled={!!w.search || pendingIndex === 0} onclick={() => moveInQueue(-1)}>
+                        Move earlier
+                    </button>
+                    <button
+                        disabled={!!w.search || pendingIndex === w.upNext.length - 1}
+                        onclick={() => moveInQueue(1)}
+                    >
+                        Move later
+                    </button>
+                {/if}
                 <button onclick={() => removeFromQueue(true)}>Finish</button>
                 <button onclick={() => removeFromQueue(false)}>Remove from queue</button>
             {:else}
@@ -284,7 +343,9 @@
                         Bookmark
                     </button>
                 {/if}
-                <button onclick={queueAction}>{queueIndex >= 0 ? 'Open queue' : queueLabel}</button>
+                {#if queueIndex < 0 || w.screen !== 'reader' || w.collection !== 'Reading queue'}
+                    <button onclick={queueAction}>{queueIndex >= 0 ? 'Open queue' : queueLabel}</button>
+                {/if}
                 {#if citation}
                     <a
                         href={'https://doi.org/' + doi(paper)}
@@ -334,54 +395,88 @@
     {:else if kind === 'projects'}
         <p>{paper.shortTitle}</p>
         <div class="options">
-            {#each w.projects as project, index}
+            {#each w.activeProjects as project}
+                {const member = $derived(project.ids.includes(paper.id))}
                 <button
-                    aria-pressed={project.ids.includes(paper.id)}
+                    disabled={member}
                     onclick={() => {
-                        w.toggleProject(index, paper.id);
+                        w.addToProject(w.projects.indexOf(project), paper.id);
                         close();
                     }}
                 >
-                    {#if project.ids.includes(paper.id)}<Check size={15} /> Remove from{:else}<Plus
-                            size={15}
-                        /> Add to{/if}
+                    {#if member}<span class="member">[Already added]</span>{/if}
                     {project.name}
                 </button>
             {/each}
-            <button onclick={() => (w.dialog = 'project-name')}><Folder size={16} /> New project</button>
+            <button onclick={() => (w.dialog = 'project-name')}><Folder size={16} /> New project…</button>
         </div>
     {:else if kind === 'add-papers'}
         <p>{w.project.name}</p>
+        <input
+            class="picker-filter"
+            aria-label="Search saved papers"
+            placeholder="Search saved papers"
+            bind:value={savedQuery}
+        />
         <div class="options">
-            {#each available as entry}
+            {#each available as entry (entry.id)}
+                {const added = $derived(w.project.ids.includes(entry.id))}
                 <label class="addition">
-                    <input type="checkbox" value={entry.id} bind:group={additions} />
-                    {entry.title}
+                    <input type="checkbox" value={entry.id} disabled={added} bind:group={additions} />
+                    <span>
+                        {#if added}<strong class="member">[Added]</strong>
+                        {/if}{entry.pmcid}
+                        {entry.title}
+                    </span>
                 </label>
             {:else}
-                <p>All saved papers are in this project.</p>
+                <p>{savedQuery ? 'No matching papers' : 'No saved papers'}</p>
             {/each}
         </div>
         <div class="choices">
+            <span class="muted"><kbd>Space</kbd> Toggle</span>
             <button onclick={close}>Cancel</button>
-            {#if available.length}
-                <button class="t-action" disabled={!additions.length} onclick={addPapers}>
-                    {additions.length ? 'Add ' + additions.length : 'Add'}
-                    {additions.length === 1 ? 'paper' : 'papers'}
-                </button>
+            <button class="t-action" disabled={!additions.length} onclick={addPapers}>
+                Add selected ({additions.length})
+            </button>
+        </div>
+    {:else if kind === 'project-actions'}
+        <p>{w.project.name}</p>
+        <div class="options">
+            {#if w.project.archived}
+                <button onclick={() => w.archiveProject(false)}>Restore</button>
             {:else}
-                <button
-                    class="t-action"
-                    onclick={() => {
-                        close();
-                        w.showCollection('Browse');
-                    }}
-                >
-                    Browse papers
-                </button>
+                <button onclick={() => (w.dialog = 'rename-project')}>Rename…</button>
+                <button onclick={() => (w.dialog = 'archive-project')}>Archive…</button>
+                {#if exportData}
+                    <a
+                        download={w.project.name + '.bib'}
+                        href={'data:application/x-bibtex;charset=utf-8,' + encodeURIComponent(exportData)}
+                        onclick={close}
+                    >
+                        Export bibliography…
+                    </a>
+                {:else}
+                    <button disabled>Export bibliography…</button>
+                {/if}
             {/if}
         </div>
-    {:else if kind === 'project-name'}
+    {:else if kind === 'archive-project' || kind === 'remove-member'}
+        {#if kind === 'remove-member'}<p class="muted">{paper.pmcid}</p>{/if}
+        <p>{w.project.name}</p>
+        {#if kind === 'remove-member'}<p>{paper.title}</p>{/if}
+        <p class="summary">
+            {kind === 'remove-member' ? 'The saved paper is kept.' : 'Papers and project work are kept.'}
+        </p>
+        <div class="choices confirm">
+            <button onclick={close}>Cancel</button>
+            {#if kind === 'remove-member'}
+                <button class="destructive" onclick={() => w.removeMember()}>Remove</button>
+            {:else}
+                <button class="destructive" onclick={() => w.archiveProject(true)}>Archive</button>
+            {/if}
+        </div>
+    {:else if kind === 'project-name' || renaming}
         <form onsubmit={createProject}>
             <label>
                 Project name
@@ -390,7 +485,9 @@
             {#if projectError}<p role="alert">{projectError}</p>{/if}
             <div class="choices">
                 <button type="button" onclick={close}>Cancel</button>
-                <button class="t-action">Create project</button>
+                <button class="t-action">
+                    {renaming ? 'Save' : includePaper ? 'Create & add' : 'Create'}
+                </button>
             </div>
         </form>
     {:else if kind === 'paper'}
@@ -424,6 +521,11 @@
     {:else if kind === 'remove'}
         <p class="muted">{paper.pmcid}</p>
         <p>{paper.title}</p>
+        {#if affected.length}<p>
+                Remove from {affected.length} active {affected.length === 1 ? 'project' : 'projects'}
+            </p>{/if}
+        {#if queueIndex !== -1}<p>Remove from the reading queue</p>{/if}
+        {#if w.finished.includes(paper.id)}<p>Finished status cleared</p>{/if}
         <p class="summary">The PDF, notes, and chat are kept.</p>
         <div class="choices">
             <button onclick={close}>Cancel</button>
@@ -557,6 +659,14 @@
             font-size: 0.88em;
         }
     }
+    .options .member {
+        margin-left: 0;
+        color: #a6da70;
+    }
+    form .choices,
+    .choices.confirm {
+        justify-content: space-between;
+    }
     .choices {
         margin-top: 20px;
         justify-content: flex-end;
@@ -568,6 +678,22 @@
         padding: 4px 11px;
     }
 
+    .picker-filter {
+        width: 100%;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        padding: 0.5em;
+        font: inherit;
+    }
+    .addition:focus-within {
+        background: var(--select);
+    }
+    .options .addition span {
+        margin: 0;
+        white-space: normal;
+        color: inherit;
+    }
     .addition {
         display: flex;
         align-items: baseline;

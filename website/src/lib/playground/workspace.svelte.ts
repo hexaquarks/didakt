@@ -13,6 +13,7 @@ export type Collection =
     | 'Browse'
     | 'What’s new'
     | 'Project'
+    | 'Notebook'
     | 'Manage projects'
     | 'Activity';
 export type Dialog =
@@ -25,6 +26,10 @@ export type Dialog =
     | 'settings'
     | 'providers'
     | 'cite'
+    | 'project-actions'
+    | 'rename-project'
+    | 'archive-project'
+    | 'remove-member'
     | 'project-name'
     | 'add-papers';
 
@@ -54,6 +59,9 @@ interface Reading {
 
 interface Project {
     name: string;
+    archived?: boolean;
+    expanded?: boolean;
+    notebook?: string;
     ids: string[];
 }
 
@@ -119,10 +127,17 @@ export class Workspace {
     selectedId = $state(openingPaper.id);
     saved = $state([openingPaper.id, '0009345', '0006368']);
     queue = $state(['0006368', '0009345']);
+    lastOpened = $state([openingPaper.id]);
+    finished = $state<string[]>([]);
+    continuing = $derived(this.lastOpened.filter((id) => this.queue.includes(id)));
+    upNext = $derived(this.queue.filter((id) => !this.lastOpened.includes(id)));
     undoQueue = $state<{ id: string; index: number }>();
     following = $state<Subject[]>(['bio.ASZ', 'psy.ECP']);
     projects = $state<Project[]>([{ name: 'Corvid cognition', ids: [openingPaper.id, '0006368'] }]);
     projectIndex = $state(0);
+    showArchived = $state(false);
+    activeProjects = $derived(this.projects.filter((entry) => !entry.archived));
+    managerProjects = $derived(this.projects.filter((entry) => !!entry.archived === this.showArchived));
     readings = $state<Record<string, Reading>>(
         Object.fromEntries(papers.map((paper) => [paper.id, firstRead(paper)]))
     );
@@ -171,8 +186,13 @@ export class Workspace {
 
     showCollection(collection: Collection, subject?: Subject) {
         // A new visit also resets the subject picker when Browse is already open.
+        this.undoQueue = undefined;
         this.collectionVisit += 1;
         this.collection = collection;
+        if (collection === 'Manage projects') {
+            this.showArchived = false;
+            this.selectVisibleProject();
+        }
         this.subject = subject;
         this.subjectFilter = '';
         this.subjectCursor = subject ?? '';
@@ -201,6 +221,8 @@ export class Workspace {
     }
 
     openPaper(id: string) {
+        this.lastOpened = [id, ...this.lastOpened.filter((paper) => paper !== id)];
+        this.undoQueue = undefined;
         if (!this.tabIds.includes(id)) {
             this.tabIds.push(id);
         }
@@ -237,8 +259,8 @@ export class Workspace {
     }
 
     private position(): Destination {
-        const { page, offset, left } = this.reading;
-        return { page, top: offset, left };
+        const { page, offset, left, zoom } = this.reading;
+        return { page, top: offset, left, zoom };
     }
 
     // Like the native reader, remember deliberate jumps separately from page turns and scrolling.
@@ -277,6 +299,7 @@ export class Workspace {
     }
 
     private move(destination: Destination, focus: boolean) {
+        if (destination.zoom !== undefined) this.reading.zoom = destination.zoom;
         this.reading.page = destination.page;
         this.reading.offset = destination.top;
         this.reading.left = destination.left ?? 0;
@@ -308,6 +331,7 @@ export class Workspace {
         const id = this.selectedId;
         this.saved = this.saved.filter((entry) => entry !== id);
         this.queue = this.queue.filter((entry) => entry !== id);
+        this.finished = this.finished.filter((entry) => entry !== id);
 
         for (const project of this.projects) {
             project.ids = project.ids.filter((entry) => entry !== id);
@@ -323,26 +347,29 @@ export class Workspace {
 
         if (index >= 0) {
             this.queue.splice(index, 1);
+            if (finished) this.finished.push(id);
             this.undoQueue = { id, index };
             this.record((finished ? 'Finished' : 'Removed from queue') + ' — ' + paperById(id).shortTitle);
             return;
         }
 
         this.save(id);
+        this.finished = this.finished.filter((entry) => entry !== id);
         this.queue.push(id);
         this.undoQueue = undefined;
         this.record('Added to reading queue — ' + paperById(id).shortTitle);
     }
 
     moveInQueue(id: string, step: number) {
-        const current = this.queue.indexOf(id);
-        const next = current + step;
-        if (current < 0 || next < 0 || next >= this.queue.length) {
-            return;
-        }
+        const position = this.upNext.indexOf(id);
+        const neighbor = this.upNext[position + step];
+        if (position < 0 || !neighbor || this.search) return;
 
-        this.queue.splice(current, 1);
-        this.queue.splice(next, 0, id);
+        const current = this.queue.indexOf(id);
+        const next = this.queue.indexOf(neighbor);
+        this.queue[current] = neighbor;
+        this.queue[next] = id;
+        this.undoQueue = undefined;
         this.record('Moved ' + paperById(id).shortTitle + (step > 0 ? ' later' : ' earlier'));
     }
 
@@ -352,20 +379,39 @@ export class Workspace {
         }
 
         const { index, id } = this.undoQueue;
+        this.finished = this.finished.filter((entry) => entry !== id);
         this.queue.splice(index, 0, id);
         this.selectedId = id;
         this.undoQueue = undefined;
         this.record('Restored to queue — ' + paperById(id).shortTitle);
     }
 
-    toggleProject(index: number, id: string) {
-        const project = this.projects[index];
-
-        if (project.ids.includes(id)) {
-            project.ids = project.ids.filter((entry) => entry !== id);
-            this.record('Removed from ' + project.name + ' — ' + paperById(id).shortTitle);
-            return;
+    selectVisibleProject() {
+        const first = this.managerProjects[0];
+        if (first && !this.managerProjects.includes(this.project)) {
+            this.projectIndex = this.projects.indexOf(first);
         }
+    }
+
+    archiveProject(archived: boolean) {
+        const project = this.project;
+        project.archived = archived;
+        this.record((archived ? 'Archived ' : 'Restored ') + project.name);
+        this.selectVisibleProject();
+        this.dialog = undefined;
+        this.focus('main');
+    }
+
+    removeMember() {
+        this.project.ids = this.project.ids.filter((id) => id !== this.selectedId);
+        this.record('Removed from ' + this.project.name + ' — ' + this.selected.shortTitle);
+        this.dialog = undefined;
+        this.focus('main');
+    }
+
+    addToProject(index: number, id: string) {
+        const project = this.projects[index];
+        if (project.archived || project.ids.includes(id)) return;
 
         this.save(id);
         project.ids.push(id);

@@ -9,9 +9,10 @@ export function searchPattern(query: string) {
     return words.join('\\s+');
 }
 
-function highlight(text: string) {
+function highlight(text: string, ordinal: number) {
     const mark = document.createElement('mark');
     mark.className = 'found';
+    mark.dataset.match = String(ordinal);
     mark.textContent = text;
     return mark;
 }
@@ -30,6 +31,7 @@ export function markMatches(sheet: HTMLElement, pattern: string) {
     const matches = text.matchAll(new RegExp(pattern, 'giu'));
     let match = matches.next().value;
     let offset = 0;
+    let ordinal = 0;
 
     // Keep each fragment in its original span so the PDF transform still positions it.
     for (const span of spans) {
@@ -44,12 +46,16 @@ export function markMatches(sheet: HTMLElement, pattern: string) {
         while (match && match.index < end) {
             const start = Math.max(offset, match.index);
             const limit = match.index + match[0].length;
-            parts.push(text.slice(cursor, start), highlight(text.slice(start, Math.min(limit, end))));
+            parts.push(
+                text.slice(cursor, start),
+                highlight(text.slice(start, Math.min(limit, end)), ordinal)
+            );
             cursor = Math.min(limit, end);
 
             if (limit > end) {
                 break;
             }
+            ordinal++;
             match = matches.next().value;
         }
 

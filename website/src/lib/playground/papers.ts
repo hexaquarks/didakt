@@ -5,6 +5,7 @@ export interface Destination {
     page: number;
     top: number;
     left?: number;
+    zoom?: number;
 }
 
 export interface Section extends Destination {
