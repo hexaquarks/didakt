@@ -3942,6 +3942,30 @@ fn note_shortcut_creates_a_note_on_a_blank_saved_or_queued_edition() {
 }
 
 #[test]
+fn saved_queue_and_all_notes_count_the_same_visible_words_after_citing_a_page() {
+    let markdown = concat!(
+        "**Sky** brightens. [Compare](didakt://arxiv/astro-ph%2F0601001/v2?p=2)\n\n",
+        "[Field log][ref]\n\n",
+        "[ref]: https://example.org/notes\n",
+    );
+
+    for queue in [false, true] {
+        let profile = Profile::new();
+        let mut workspace = paper_lists_with_notes(&profile, queue);
+
+        press(&mut workspace, KeyCode::Char('n'));
+        assert!(workspace.handle_paste(markdown.into()));
+        press(&mut workspace, KeyCode::Esc);
+        wait_for_text(&mut workspace, "Notes  5 words");
+        assert!(screen(&workspace).contains("Notes  2 words"));
+
+        open_all_notes(&mut workspace);
+        wait_for_text(&mut workspace, "Paper  5 words");
+        assert!(screen(&workspace).contains("2 notes  7 words"));
+    }
+}
+
+#[test]
 fn saved_note_shortcut_switches_drafts_safely_after_sidebar_filter_navigation() {
     let profile = Profile::new();
     let library = Library::new(profile.library_dir());
