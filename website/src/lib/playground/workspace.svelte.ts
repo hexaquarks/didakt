@@ -1,0 +1,334 @@
+import { createContext } from 'svelte';
+import type { Annotation, Ink } from './highlights';
+import { answerFor, questions, type Answer } from './answers';
+import { openingPaper, paperById, papers, type Paper, type Subject } from './papers';
+
+export type Pane = 'tree' | 'main' | 'side';
+export type Side = 'AI Chat' | 'Notes' | 'Citations';
+export type Collection =
+    | 'Saved papers'
+    | 'Reading queue'
+    | 'All notes'
+    | 'Browse'
+    | 'What’s new'
+    | 'Project'
+    | 'Manage projects'
+    | 'Activity';
+export type Dialog =
+    | 'actions'
+    | 'projects'
+    | 'shortcuts'
+    | 'reset'
+    | 'paper'
+    | 'remove'
+    | 'settings'
+    | 'cite'
+    | 'sections'
+    | 'project-name'
+    | 'add-papers';
+
+interface Exchange {
+    question: string;
+    answer?: Answer;
+}
+
+interface Reading {
+    page: number;
+    zoom: number;
+    offset: number;
+    annotations: Annotation[];
+    note: string;
+    draft: string;
+    chat: Exchange[];
+}
+
+interface Project {
+    name: string;
+    ids: string[];
+}
+
+function firstRead(paper: Paper): Reading {
+    const opening = paper.id === openingPaper.id;
+    const chat = opening
+        ? questions(paper)
+              .slice(0, 2)
+              .map((answer) => ({
+                  question: answer.question,
+                  answer
+              }))
+        : [];
+
+    return {
+        page: opening ? 4 : 1,
+        zoom: 1,
+        offset: 0,
+        annotations: [],
+        note: opening
+            ? 'Figure 1 (p. 4) — Compare the visible water level with the hidden connection in the U-tube.'
+            : '',
+        draft: '',
+        chat
+    };
+}
+
+export class Workspace {
+    pane = $state<Pane>('main');
+    side = $state<Side>('AI Chat');
+    screen = $state<Collection | 'reader'>('reader');
+    collection = $state<Collection>('Saved papers');
+    treeHidden = $state(false);
+    thumbnails = $state(true);
+    ink = $state<Ink>('Yellow');
+    expanded = $state(false);
+    prefix = $state(false);
+    history = $state<string[]>([]);
+    dialog = $state<Dialog>();
+    status = $state('');
+    subject = $state<Subject>();
+    readIds = $state<string[]>([]);
+    unreadOnly = $state(false);
+    sort = $state<'Original' | 'Title' | 'Author' | 'Newest'>('Original');
+    search = $state('');
+    activeId = $state(openingPaper.id);
+    tabIds = $state(['0009345', '0006368', openingPaper.id]);
+    selectedId = $state(openingPaper.id);
+    saved = $state([openingPaper.id, '0009345', '0006368']);
+    queue = $state(['0006368', '0009345']);
+    undoQueue = $state<{ id: string; index: number }>();
+    following = $state<Subject[]>(['bio.ASZ', 'psy.ECP']);
+    projects = $state<Project[]>([{ name: 'Corvid cognition', ids: [openingPaper.id, '0006368'] }]);
+    projectIndex = $state(0);
+    readings = $state<Record<string, Reading>>(
+        Object.fromEntries(papers.map((paper) => [paper.id, firstRead(paper)]))
+    );
+
+    paper = $derived(paperById(this.activeId));
+    reading = $derived(this.readings[this.activeId]);
+    selected = $derived(paperById(this.selectedId));
+    project = $derived(this.projects[this.projectIndex]);
+    noted = $derived(papers.filter((paper) => this.readings[paper.id].note.trim()));
+    feed = $derived(
+        papers.filter((paper) => paper.subjects.some((subject) => this.following.includes(subject)))
+    );
+
+    unread = $derived(this.feed.filter((paper) => !this.readIds.includes(paper.id)));
+
+    // A jump to the current page must also return the reader to the top of that page.
+    jump = $state(0);
+    focusChange = $state(0);
+
+    focus(pane: Pane) {
+        if (pane === 'tree') {
+            this.treeHidden = false;
+        }
+
+        this.pane = pane;
+        this.focusChange += 1;
+    }
+
+    actionFor(id: string, dialog: Dialog = 'actions') {
+        this.selectedId = id;
+        this.dialog = dialog;
+    }
+
+    record(message: string) {
+        this.status = message;
+        this.history.unshift(message);
+    }
+
+    toggleTree() {
+        this.treeHidden = !this.treeHidden;
+        if (this.treeHidden && this.pane === 'tree') {
+            this.focus('main');
+        }
+    }
+
+    showCollection(collection: Collection, subject?: Subject) {
+        this.collection = collection;
+        this.subject = subject;
+        this.search = '';
+        this.sort = 'Original';
+        this.returnToCollection();
+    }
+
+    returnToCollection() {
+        this.screen = this.collection;
+        this.focus('main');
+        this.status = '';
+    }
+
+    showSide(side: Side) {
+        if (this.screen !== 'reader') {
+            this.openPaper(this.activeId);
+        }
+
+        this.side = side;
+        this.focus('side');
+    }
+
+    openPaper(id: string) {
+        if (!this.tabIds.includes(id)) {
+            this.tabIds.push(id);
+        }
+
+        this.activeId = id;
+        this.selectedId = id;
+        this.screen = 'reader';
+        this.focus('main');
+        this.status = '';
+        this.dialog = undefined;
+    }
+
+    closeTab(id: string) {
+        const index = this.tabIds.indexOf(id);
+        this.tabIds = this.tabIds.filter((tab) => tab !== id);
+
+        if (id !== this.activeId) {
+            this.focus(this.pane);
+            return;
+        }
+
+        if (this.tabIds.length === 0) {
+            this.returnToCollection();
+            return;
+        }
+
+        const neighbor = this.tabIds[Math.min(index, this.tabIds.length - 1)];
+        if (this.screen === 'reader') {
+            this.openPaper(neighbor);
+        } else {
+            this.activeId = neighbor;
+            this.focus('main');
+        }
+    }
+
+    goTo(page: number, focus = true) {
+        this.reading.page = Math.max(1, Math.min(this.paper.pages, page));
+        this.reading.offset = 0;
+        this.jump += 1;
+        if (focus) {
+            this.focus('main');
+        }
+        this.status = '';
+    }
+
+    save(id: string) {
+        if (!this.saved.includes(id)) {
+            this.saved.unshift(id);
+        }
+    }
+
+    toggleSaved(id: string) {
+        if (this.saved.includes(id)) {
+            this.selectedId = id;
+            this.dialog = 'remove';
+            return;
+        }
+
+        this.save(id);
+        this.record('Saved to library — ' + paperById(id).shortTitle);
+    }
+
+    removeSaved() {
+        const id = this.selectedId;
+        this.saved = this.saved.filter((entry) => entry !== id);
+        this.queue = this.queue.filter((entry) => entry !== id);
+
+        for (const project of this.projects) {
+            project.ids = project.ids.filter((entry) => entry !== id);
+        }
+
+        this.undoQueue = undefined;
+        this.record('Removed from saved papers — ' + this.selected.shortTitle);
+        this.dialog = undefined;
+    }
+
+    toggleQueue(id: string, finished = false) {
+        const index = this.queue.indexOf(id);
+
+        if (index >= 0) {
+            this.queue.splice(index, 1);
+            this.undoQueue = { id, index };
+            this.record((finished ? 'Finished' : 'Removed from queue') + ' — ' + paperById(id).shortTitle);
+            return;
+        }
+
+        this.save(id);
+        this.queue.push(id);
+        this.undoQueue = undefined;
+        this.record('Added to reading queue — ' + paperById(id).shortTitle);
+    }
+
+    restoreQueue() {
+        if (!this.undoQueue) {
+            return;
+        }
+
+        const { index, id } = this.undoQueue;
+        this.queue.splice(index, 0, id);
+        this.undoQueue = undefined;
+        this.record('Restored to queue — ' + paperById(id).shortTitle);
+    }
+
+    toggleProject(index: number, id: string) {
+        const project = this.projects[index];
+
+        if (project.ids.includes(id)) {
+            project.ids = project.ids.filter((entry) => entry !== id);
+            this.record('Removed from ' + project.name + ' — ' + paperById(id).shortTitle);
+            return;
+        }
+
+        this.save(id);
+        project.ids.push(id);
+        this.record('Added to ' + project.name + ' — ' + paperById(id).shortTitle);
+    }
+
+    toggleRead(id: string) {
+        if (this.readIds.includes(id)) {
+            this.readIds = this.readIds.filter((entry) => entry !== id);
+            this.record('Marked unread — ' + paperById(id).shortTitle);
+        } else {
+            this.readIds.push(id);
+            this.record('Marked read — ' + paperById(id).shortTitle);
+        }
+    }
+
+    toggleSubject(subject: Subject) {
+        if (this.following.includes(subject)) {
+            this.following = this.following.filter((entry) => entry !== subject);
+            this.record('Unfollowed ' + subject);
+        } else {
+            this.following.push(subject);
+            this.record('Following ' + subject);
+        }
+    }
+
+    appendNote(page: number, text = '') {
+        const separator = this.reading.note && !this.reading.note.endsWith('\n') ? '\n' : '';
+        this.reading.note += separator + 'p. ' + page + ' — ' + text;
+        this.save(this.activeId);
+        this.showSide('Notes');
+        this.status = '';
+    }
+
+    ask(question: string) {
+        const prompt = question.trim();
+
+        if (!prompt) {
+            return;
+        }
+
+        const answer = answerFor(this.paper, prompt, this.reading.page);
+        this.reading.chat.push({ question: prompt, answer });
+
+        if (prompt === this.reading.draft.trim()) {
+            this.reading.draft = '';
+        }
+        this.status = '';
+    }
+}
+
+export const [useWorkspace, setWorkspace] = createContext<Workspace>();
+
+export const [useSession, setSession] = createContext<{ current: Workspace }>();

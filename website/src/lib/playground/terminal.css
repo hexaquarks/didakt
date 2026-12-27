@@ -1,0 +1,417 @@
+.terminal {
+    --text: #e4e5ed;
+    --muted-terminal: #9197ab;
+    --meta: #a2a8bd;
+    --line: #3c3e49;
+    --surface: #181825;
+    --select: #2b2c34;
+    --cyan: #68e2fb;
+    --lime: #a1de70;
+    --lavender: #cba6f7;
+    --gutter: 8px;
+    --tree: 17.5%;
+    --side: 37%;
+
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: clamp(670px, min(89svh, 64vw), 860px);
+    min-height: 0;
+    padding: 16px 14px 8px;
+    border-radius: 13px;
+    color-scheme: dark;
+    background: black;
+    color: var(--text);
+    box-shadow:
+        0 12px 24px -18px #001b1580,
+        0 0 0 1px #0001;
+    font: 400 clamp(13px, 1.04vw, 15px)/1.36 var(--mono);
+    font-variant-ligatures: none;
+    scrollbar-color: #535666 #09090b;
+    scrollbar-width: thin;
+}
+
+.expanded .terminal {
+    flex: 1;
+    height: 100%;
+    border-radius: 0;
+    padding: 4px 8px;
+    font-size: clamp(13px, 1.15vw, 17px);
+}
+
+.terminal :focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: -2px;
+    border-radius: 0;
+}
+
+.terminal input::placeholder,
+.terminal textarea::placeholder,
+.terminal .muted {
+    color: var(--muted-terminal);
+    opacity: 1;
+}
+
+.terminal .accent {
+    color: var(--cyan);
+}
+
+.terminal button {
+    border-radius: 0;
+}
+
+.terminal button:disabled {
+    opacity: 0.45;
+}
+
+@media (hover: hover) {
+    .terminal button:enabled:hover {
+        color: white;
+        background: #353c4a;
+    }
+
+    .terminal button:enabled:hover kbd {
+        background: var(--cyan);
+        color: black;
+    }
+}
+
+.terminal kbd {
+    display: inline-block;
+    padding: 0 0.55em;
+    font-weight: 400;
+    background: #282a30;
+    color: var(--text);
+    white-space: nowrap;
+}
+
+.terminal .t-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 10px;
+    background: var(--lime);
+    color: black;
+    font-weight: 600;
+}
+
+.terminal-workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: var(--tree) minmax(0, 1fr) var(--side);
+    grid-template-rows: 25px minmax(0, 1fr);
+    gap: var(--gutter);
+}
+
+.terminal .tree {
+    grid-row: 1 / -1;
+    padding-right: 3px;
+    min-height: 0;
+}
+
+.terminal .main-pane,
+.terminal .side-pane {
+    grid-row: 2;
+    border: 1px solid var(--line);
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.terminal .main-pane {
+    grid-column: 2;
+}
+
+.terminal .side-pane {
+    grid-column: 3;
+}
+
+.terminal:not(.reading) .main-pane {
+    grid-column: 2 / -1;
+}
+
+.terminal[data-pane-active='main'] .main-pane,
+.terminal[data-pane-active='side'] .side-pane {
+    border-color: var(--cyan);
+    outline: none;
+}
+
+.terminal.no-tree .tree,
+.terminal .mobile-nav,
+.terminal .tree-button {
+    display: none;
+}
+
+.terminal.no-tree .terminal-workspace {
+    grid-template-columns: 0 minmax(0, 1fr) var(--side);
+    margin-left: calc(0px - var(--gutter));
+}
+
+.terminal .tab-line,
+.terminal .tab-list,
+.terminal .paper-tab,
+.terminal .pane-footer,
+.terminal .pane-footer button,
+.terminal-status,
+.terminal-status button,
+.terminal .mobile-nav button {
+    align-items: center;
+    display: flex;
+}
+
+.terminal .tab-line {
+    grid-area: 1 / 2 / 2 / -1;
+    gap: 6px;
+    min-width: 0;
+}
+
+.terminal .tab-list {
+    height: 100%;
+    gap: 8px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    position: relative;
+}
+
+.terminal .tab-list.clippedStart {
+    --fade-start: transparent;
+}
+
+.terminal .tab-list.clippedEnd {
+    --fade-end: transparent;
+}
+
+.terminal .tab-list:is(.clippedStart, .clippedEnd) {
+    mask-image: linear-gradient(
+        to right,
+        var(--fade-start, black),
+        black 14px,
+        black calc(100% - 14px),
+        var(--fade-end, black)
+    );
+}
+
+.terminal .paper-tab {
+    flex: none;
+    height: 100%;
+    max-width: 29ch;
+    background: var(--select);
+}
+
+.terminal .paper-tab:has([aria-pressed='true']) {
+    background: var(--cyan);
+    color: black;
+    font-weight: 600;
+}
+
+.terminal .select-tab {
+    padding-inline: 0.5em 0.2em;
+    height: 100%;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.terminal .close-tab,
+.terminal .browse-tab,
+.terminal .tree-button {
+    flex: none;
+    height: 100%;
+    width: 28px;
+    place-items: center;
+}
+
+.terminal .close-tab,
+.terminal .browse-tab {
+    display: grid;
+}
+
+.terminal .browse-tab,
+.terminal .tree-button {
+    background: var(--select);
+    color: var(--cyan);
+}
+
+.terminal .close-tab svg {
+    opacity: 0.72;
+}
+
+.terminal .pane-footer {
+    flex: none;
+    flex-wrap: wrap;
+    gap: 2px 1.1em;
+    min-height: 39px;
+    border-top: 1px solid var(--line);
+    margin-top: 7px;
+    padding: 4px 0;
+    color: var(--meta);
+}
+
+.terminal .pane-footer button,
+.terminal-status button {
+    gap: 0.62em;
+    min-height: 27px;
+}
+
+.terminal-status {
+    gap: 1.25em;
+    flex: none;
+    margin-top: 6px;
+    min-height: 28px;
+    color: var(--muted-terminal);
+}
+
+.terminal .feedback {
+    flex: 1;
+    color: var(--lime);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+@media (min-width: 801px) and (max-width: 1100px) and (min-height: 541px) {
+    .terminal {
+        --tree: 194px;
+        --side: 39%;
+    }
+
+    .terminal.reading:not([data-pane-active='tree']) .terminal-workspace {
+        grid-template-columns: 0 minmax(0, 1fr) var(--side);
+        margin-left: calc(0px - var(--gutter));
+    }
+
+    .terminal.reading:not([data-pane-active='tree']) .tree,
+    .terminal.reading[data-pane-active='tree'] .side-pane,
+    .terminal .toggle-tree {
+        display: none;
+    }
+
+    .terminal.reading[data-pane-active='tree'] .main-pane {
+        grid-column: 2 / -1;
+    }
+
+    .terminal.reading .tree-button {
+        display: grid;
+    }
+}
+
+@media (max-width: 800px), (max-width: 1100px) and (max-height: 540px) {
+    .terminal {
+        height: clamp(510px, 83svh, 735px);
+        padding: 5px;
+        font-size: 14px;
+        border-radius: 9px;
+    }
+
+    .expanded .terminal {
+        padding: 4px 5px;
+    }
+
+    .terminal .mobile-nav {
+        display: flex;
+        align-items: stretch;
+        width: 100%;
+        min-height: 42px;
+        margin-bottom: 5px;
+    }
+
+    .terminal .mobile-nav button {
+        flex: auto;
+        justify-content: center;
+        font-size: clamp(11px, 3.25vw, 14px);
+        color: var(--meta);
+    }
+
+    .terminal .mobile-nav [aria-pressed='true'] {
+        color: #090a0a;
+        font-weight: 600;
+        background: var(--cyan);
+    }
+
+    .terminal .terminal-workspace,
+    .terminal.no-tree .terminal-workspace {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        margin: 0;
+    }
+
+    .terminal .tree,
+    .terminal .main-pane,
+    .terminal .side-pane {
+        flex: 1;
+    }
+
+    .terminal:not([data-pane-active='tree']) .tree,
+    .terminal:not([data-pane-active='main']) .main-pane,
+    .terminal:not([data-pane-active='side']) .side-pane,
+    .terminal[data-pane-active='tree'] .tab-line,
+    .terminal .toggle-tree,
+    .terminal .settings,
+    .terminal .prefix {
+        display: none;
+    }
+
+    .terminal .tab-line {
+        min-height: 36px;
+        flex: none;
+        height: 36px;
+        font-size: 12px;
+    }
+
+    .terminal .tab-list {
+        flex: 1;
+        gap: 5px;
+    }
+
+    .terminal .close-tab,
+    .terminal .browse-tab {
+        width: 34px;
+    }
+
+    .terminal .terminal-status {
+        font-size: 12px;
+        margin: 3px;
+        gap: 8px;
+    }
+
+    .terminal .feedback:not(:empty) + .prefix ~ .keys {
+        display: none;
+    }
+
+    .terminal .pane-footer {
+        font-size: 13px;
+        gap: 0 10px;
+        min-height: 39px;
+    }
+
+    .terminal .pane-footer button {
+        min-height: 32px;
+    }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+    .expanded .terminal .mobile-nav {
+        min-height: 34px;
+        margin: 0;
+    }
+
+    .expanded .terminal .tab-line {
+        min-height: 30px;
+        height: 30px;
+    }
+
+    .expanded .terminal .pane-footer {
+        min-height: 32px;
+        margin-top: 0;
+        padding: 0;
+    }
+
+    .expanded .terminal .terminal-status:has(.feedback:empty) {
+        display: none;
+    }
+}
