@@ -99,7 +99,7 @@ pub(super) fn highlight(
                     .as_ref()
                     .is_some_and(|cells| cells.contains(&(x - area.x)))
             {
-                cell.set_style(theme::selected_control(theme::TEXT));
+                cell.set_style(theme::text_selection());
             } else if active {
                 cell.set_bg(theme::ELEVATED);
             }

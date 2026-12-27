@@ -212,7 +212,14 @@ impl Hybrid {
         let DataCursor(source_line, column) = widget.cursor();
         let active = source_line - self.first_line;
         let source = &widget.lines()[source_line];
-        let selecting = selection.is_some() || widget.selection_range().is_some();
+        // Project Standard and Vim selections through the same source rows. The
+        // per-line editor only knows the caret row of a multiline selection.
+        let standard = widget
+            .selection_range()
+            .filter(|(start, end)| start != end)
+            .map(|(start, end)| Selection::Characters(start.into()..end.into()));
+        let selection = selection.or(standard.as_ref());
+        let selecting = selection.is_some();
         let labels = if selecting {
             &[][..]
         } else {
@@ -240,7 +247,7 @@ impl Hybrid {
         raw.move_cursor(CursorMove::Bottom);
         raw.move_cursor(CursorMove::End);
         let raw_height = raw.screen_cursor().row + 1;
-        copy_line_selection(widget, &mut raw, source_line, column);
+        move_to_column(&mut raw, column);
 
         let mut selected = self.selected_source(widget, active, selection, &mut scratch);
         let starts = self.row_starts(active, raw_height, &selected);
@@ -259,8 +266,8 @@ impl Hybrid {
             if index == active {
                 cursor.draw(frame, line_area, &mut raw);
                 draw_active_links(frame, line_area, &raw, &links, &mut self.link_hits);
-                if vim {
-                    gutter::highlight(frame, line_area, &raw, true, selection, source);
+                if vim || selecting {
+                    gutter::highlight(frame, line_area, &raw, vim, selection, source);
                 }
             } else if let Some(line) = selected.get_mut(&index) {
                 // A clipped first line should show its tail. Other selected lines
@@ -367,7 +374,7 @@ impl Hybrid {
         self.width = width;
     }
 
-    // Reveal the Markdown source inside a Visual range. The cache already
+    // Reveal the Markdown source inside a selected range. The cache already
     // bounds this projection to a few pages even for a whole-document selection.
     fn selected_source(
         &self,
@@ -534,25 +541,6 @@ fn draw_active_links(
             }
         }
     }
-}
-
-fn copy_line_selection(
-    widget: &TextArea<'_>,
-    raw: &mut TextArea<'_>,
-    active: usize,
-    column: usize,
-) {
-    if let Some((start, end)) = widget.selection_range() {
-        let anchor = if end == (active, column) { start } else { end };
-        if anchor.0 < active {
-            raw.move_cursor(CursorMove::Head);
-        } else if anchor.0 == active {
-            raw.move_cursor(CursorMove::Jump(0, anchor.1 as u16));
-        }
-        raw.start_selection();
-    }
-
-    move_to_column(raw, column);
 }
 
 fn wrapped_target(raw: &mut TextArea<'_>, column: usize, movement: CursorMove) -> Option<u16> {
@@ -820,6 +808,39 @@ mod tests {
     }
 
     #[test]
+    fn standard_selection_shows_the_full_range_and_restores_markdown() {
+        let mut widget = editor_widget("start\n**middle**\nfinish");
+        let mut hybrid = Hybrid::default();
+        let first = (0, 2);
+        let last = (2, 3);
+
+        for (anchor, head) in [(first, last), (last, first)] {
+            widget.move_cursor(CursorMove::Jump(anchor.0, anchor.1));
+            let original = render(&mut hybrid, &widget, (17, 4), Hidden, None);
+            widget.start_selection();
+            widget.move_cursor(CursorMove::Jump(head.0, head.1));
+
+            let selected = render(&mut hybrid, &widget, (17, 4), Hidden, None);
+            let fill = selected[(3, 0)].bg;
+            assert_ne!(fill, selected[(1, 0)].bg);
+            assert_ne!(fill, theme::FOCUS);
+            assert_eq!(selected[(0, 1)].symbol(), "*");
+            assert_eq!(selected[(0, 1)].bg, fill);
+            assert_eq!(selected[(9, 1)].bg, fill);
+            assert_eq!(selected[(2, 2)].bg, fill);
+            assert_ne!(selected[(4, 2)].bg, fill);
+            assert_eq!(selected[(head.1, head.0)].bg, theme::FOCUS);
+
+            widget.cancel_selection();
+            widget.move_cursor(CursorMove::Jump(anchor.0, anchor.1));
+            assert_eq!(
+                render(&mut hybrid, &widget, (17, 4), Hidden, None),
+                original
+            );
+        }
+    }
+
+    #[test]
     fn visual_block_uses_source_columns_across_wide_glyphs_and_wraps() {
         let mut widget = editor_widget("abc界efghij\nabcdefghij");
         widget.move_cursor(CursorMove::Jump(1, 6));
@@ -827,7 +848,7 @@ mod tests {
             rows: 0..2,
             columns: 3..7,
         };
-        let selected = theme::selected_control(theme::TEXT).bg.unwrap();
+        let selected = theme::TEXT_SELECTION;
         let mut hybrid = Hybrid::default();
         let buffer = render(&mut hybrid, &widget, (8, 5), Vim, Some(&selection));
 
@@ -846,7 +867,7 @@ mod tests {
         widget.move_cursor(CursorMove::Jump(1, 1));
         let mut hybrid = Hybrid::default();
         let range = Selection::Characters(DataCursor(0, 2)..DataCursor(1, 2));
-        let selected = theme::selected_control(theme::TEXT).bg.unwrap();
+        let selected = theme::TEXT_SELECTION;
 
         let buffer = render(&mut hybrid, &widget, (20, 4), Vim, Some(&range));
         assert_eq!(buffer[(2, 0)].symbol(), "*");

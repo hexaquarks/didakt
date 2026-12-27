@@ -999,6 +999,7 @@ impl MarkdownEditor {
         if key.modifiers == KeyModifiers::NONE {
             match key.code {
                 KeyCode::Up | KeyCode::Down => {
+                    widget.cancel_selection();
                     hybrid.move_vertical(widget, key.code == KeyCode::Down);
                     return false;
                 }
@@ -1188,6 +1189,7 @@ pub(super) fn editor_widget(text: &str) -> TextArea<'static> {
     let mut widget = TextArea::new(lines);
     widget.set_style(theme::text());
     widget.set_cursor_line_style(Style::default());
+    widget.set_selection_style(theme::text_selection());
     widget.set_wrap_mode(WrapMode::WordOrGlyph);
 
     widget

@@ -11,7 +11,6 @@ use ratatui::{
     Frame,
     buffer::CellWidth,
     layout::{Position, Rect},
-    style::Style,
     text::Line,
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -293,7 +292,7 @@ impl ChatSelection {
         }
 
         if !matches!(selection.mode, Mode::Pressed) {
-            let style = Style::new().fg(theme::CANVAS).bg(theme::FOCUS);
+            let style = theme::text_selection();
             for glyph in &self.visible.cells[range] {
                 frame.buffer_mut().set_style(glyph.area, style);
             }
@@ -609,10 +608,10 @@ mod tests {
         );
 
         let screen = paint(&assistant, 17, answer);
-        assert_eq!(screen.buffer()[point].bg, theme::FOCUS);
+        assert_eq!(screen.buffer()[point].bg, theme::TEXT_SELECTION);
         assert_ne!(
             screen.buffer()[Position::new(point.x + "photons".len() as u16, point.y)].bg,
-            theme::FOCUS
+            theme::TEXT_SELECTION
         );
 
         assert_eq!(
@@ -663,6 +662,36 @@ mod tests {
     }
 
     #[test]
+    fn mixed_chat_selection_preserves_ink_and_emphasis_across_wraps() {
+        let mut assistant = Assistant::default();
+        let answer = "They counted **photons** with `sensor`. See [source](https://example.test).";
+        let original = paint(&assistant, 22, answer);
+        let (start, end) = endpoints(&assistant);
+
+        for (anchor, head) in [(start, end), (end, start)] {
+            assistant.press_chat_text(anchor);
+            assistant.drag_chat_text(DRAG, head, false);
+            let during = paint(&assistant, 22, answer);
+            assistant.drag_chat_text(RELEASE, head, false);
+
+            let selected = paint(&assistant, 22, answer);
+            assert_eq!(during.buffer(), selected.buffer());
+            for glyph in &assistant.selection.borrow().visible.cells {
+                let at = glyph.area.as_position();
+                let plain = &original.buffer()[at];
+                let marked = &selected.buffer()[at];
+                assert_eq!(marked.symbol(), plain.symbol());
+                assert_eq!(marked.fg, plain.fg, "lost ink at {at:?}");
+                assert_eq!(marked.modifier, plain.modifier);
+                assert_ne!(marked.bg, plain.bg);
+            }
+
+            assistant.clear_chat_selection();
+            assert_eq!(paint(&assistant, 22, answer).buffer(), original.buffer());
+        }
+    }
+
+    #[test]
     fn reverse_drag_uses_visible_markdown_and_only_logical_breaks() {
         let mut assistant = Assistant::default();
         let answer = "They counted **photons**.\n\n```rust\nlet n = 42;\n  n + 1\n```";
@@ -675,8 +704,8 @@ mod tests {
             SelectionAction::Handled
         );
         let screen = paint(&assistant, 17, answer);
-        assert_eq!(screen.buffer()[start].bg, theme::FOCUS);
-        assert_eq!(screen.buffer()[end].bg, theme::FOCUS);
+        assert_eq!(screen.buffer()[start].bg, theme::TEXT_SELECTION);
+        assert_eq!(screen.buffer()[end].bg, theme::TEXT_SELECTION);
 
         let expected =
             "What did they count?\nThey counted photons.\n\n```rust\nlet n = 42;\n  n + 1\n```";

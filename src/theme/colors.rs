@@ -9,6 +9,8 @@ use crate::page_graphics::KITTY_PLACEHOLDER;
 
 const TEXT_CONTRAST: f64 = 4.5;
 const INDICATOR_CONTRAST: f64 = 3.0;
+// Leave enough of the canvas visible for code, links and emphasis to keep their hues.
+const SELECTION_TINT: f64 = 1.0 / 3.0;
 
 impl Theme {
     // A terminal configured for dark backgrounds can keep its white cursor
@@ -22,6 +24,7 @@ impl Theme {
             CANVAS => self.background,
             ELEVATED => self.elevated,
             SELECTION | PICKER_SELECTION => self.selection,
+            TEXT_SELECTION => blend(self.background, self.primary, SELECTION_TINT),
             MENU if self.selection == self.elevated => self.background,
             MENU => self.selection,
             FOCUS_TINT => self.hover,
@@ -55,7 +58,8 @@ impl Theme {
             // Flat pairs of PDF pixels are encoded as a space with matching colors.
             let solid =
                 cell.symbol() == " " && matches!(cell.bg, Color::Rgb(..)) && cell.fg == cell.bg;
-            let document = solid || matches!(cell.symbol(), "▀" | "▄");
+            let document =
+                solid || (matches!(cell.symbol(), "▀" | "▄") && matches!(cell.bg, Color::Rgb(..)));
 
             // Half blocks contain document pixels. Kitty stores an image ID in the foreground.
             if kitty {
@@ -92,7 +96,7 @@ impl Theme {
         };
 
         // The reader's ink swatches describe document annotations, even on light surfaces.
-        if cell.symbol() == "■" && matches!(ink, Color::Rgb(..)) {
+        if surface != TEXT_SELECTION && cell.symbol() == "■" && matches!(ink, Color::Rgb(..)) {
             cell.fg = ink;
             return;
         }
@@ -157,7 +161,9 @@ impl Theme {
             return;
         }
 
-        if surface == PICKER_SELECTION && self.selection == self.elevated {
+        if surface == TEXT_SELECTION {
+            cell.fg = readable_tone(cell.fg, cell.bg);
+        } else if surface == PICKER_SELECTION && self.selection == self.elevated {
             (cell.fg, cell.bg) = self.filled(self.primary);
         } else if filled {
             (cell.fg, cell.bg) = self.filled(cell.bg);
@@ -183,6 +189,9 @@ impl Theme {
     fn ink(&self, ink: Color, surface: Color) -> Color {
         if contrast(ink, surface) >= TEXT_CONTRAST {
             ink
+        } else if ink != self.subdued && ink != self.foreground && ink != self.background {
+            // A neutral fallback would turn every low-contrast accent into body text.
+            readable_tone(ink, surface)
         } else if contrast(self.foreground, surface) >= contrast(self.background, surface) {
             self.foreground
         } else {
@@ -192,7 +201,17 @@ impl Theme {
 }
 
 fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool, hovered: bool) {
-    if filled || surface == FOCUS_TINT {
+    if surface == TEXT_SELECTION {
+        // Keep the terminal's own ANSI colors. Reverse colored spans against black
+        // so they remain distinct even when the host background is light.
+        if cell.fg == Color::Reset {
+            cell.fg = Color::White;
+            cell.bg = Color::DarkGray;
+        } else {
+            cell.bg = Color::Black;
+            cell.modifier.insert(Modifier::REVERSED);
+        }
+    } else if filled || surface == FOCUS_TINT {
         cell.fg = Color::Reset;
         cell.bg = Color::Reset;
         cell.modifier.insert(Modifier::REVERSED | Modifier::BOLD);
@@ -204,6 +223,43 @@ fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool, hovered
     if hovered {
         cell.modifier.insert(Modifier::UNDERLINED);
     }
+}
+
+fn blend(from: Color, to: Color, fraction: f64) -> Color {
+    let (Color::Rgb(r, g, b), Color::Rgb(red, green, blue)) = (from, to) else {
+        return from;
+    };
+    let channel = |start: u8, end: u8| {
+        (f64::from(start) * (1.0 - fraction) + f64::from(end) * fraction).round() as u8
+    };
+    Color::Rgb(channel(r, red), channel(g, green), channel(b, blue))
+}
+
+fn readable_tone(ink: Color, surface: Color) -> Color {
+    if contrast(ink, surface) >= TEXT_CONTRAST {
+        return ink;
+    }
+
+    let black = Color::Rgb(0, 0, 0);
+    let white = Color::Rgb(255, 255, 255);
+    let target = if contrast(white, surface) > contrast(black, surface) {
+        white
+    } else {
+        black
+    };
+
+    // Find the lightest adjustment that restores contrast at 8-bit precision.
+    let mut low = 0.0;
+    let mut high = 1.0;
+    for _ in 0..u8::BITS {
+        let middle = (low + high) / 2.0;
+        if contrast(blend(ink, target, middle), surface) >= TEXT_CONTRAST {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    blend(ink, target, high)
 }
 
 fn dim(color: Color) -> Color {
@@ -352,6 +408,58 @@ mod tests {
                     "{name:?} {surface:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn selected_text_keeps_distinct_readable_inks_in_every_named_palette() {
+        for name in ThemeName::ALL {
+            if name == ThemeName::Terminal {
+                continue;
+            }
+
+            let palette = name.palette();
+            let surface = palette.color(TEXT_SELECTION);
+            assert_ne!(surface, palette.elevated, "{name:?}");
+            assert_ne!(surface, palette.background, "{name:?}");
+            assert_ne!(surface, palette.filled(palette.primary).1, "{name:?}");
+
+            let mut inks = Vec::new();
+            for role in [TEXT, ACCENT, TEAL, CHAT_STRONG, LAVENDER] {
+                let mut cell = Cell::new("A");
+                cell.set_fg(role).set_style(text_selection().underlined());
+                palette.paint_control(&mut cell);
+
+                assert_eq!(cell.bg, surface);
+                assert!(cell.modifier.contains(Modifier::UNDERLINED));
+                assert!(
+                    contrast(cell.fg, surface) >= TEXT_CONTRAST,
+                    "{name:?} {role:?}"
+                );
+                let original = palette.color(role);
+                if contrast(original, surface) >= TEXT_CONTRAST {
+                    assert_eq!(cell.fg, original, "{name:?} {role:?}");
+                }
+                assert!(!inks.contains(&cell.fg), "{name:?} {role:?}");
+                inks.push(cell.fg);
+            }
+        }
+    }
+
+    #[test]
+    fn selected_block_characters_are_text_not_document_pixels() {
+        let mut frame = Buffer::empty(ratatui::layout::Rect::new(0, 0, 3, 1));
+        for (cell, symbol) in frame.content.iter_mut().zip(["▀", "▄", "■"]) {
+            cell.set_symbol(symbol)
+                .set_fg(TEAL)
+                .set_style(text_selection());
+        }
+
+        let palette = ThemeName::SolarizedLight.palette();
+        palette.paint(&mut frame, false);
+        for cell in frame.content {
+            assert_eq!(cell.bg, palette.color(TEXT_SELECTION));
+            assert!(contrast(cell.fg, cell.bg) >= TEXT_CONTRAST);
         }
     }
 

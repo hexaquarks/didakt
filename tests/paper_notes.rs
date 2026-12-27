@@ -2727,6 +2727,26 @@ fn standard_notes_type_directly_and_preserve_source_bytes_through_undo() {
 }
 
 #[test]
+fn plain_vertical_navigation_ends_a_standard_selection_before_typing() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "first\nsecond\nthird").unwrap();
+
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+    screen_at(&workspace, 120, 28);
+
+    let extend = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(workspace.handle_key(extend), ControlFlow::Continue(()));
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Char('!'));
+
+    assert!(workspace.flush_notes_before_leaving());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "first\nsecond\n!third");
+}
+
+#[test]
 fn notes_tab_preserves_selected_text_and_accepts_shift_tab_as_a_modifier() {
     let profile = Profile::new();
     let path = profile.notes_path(1);

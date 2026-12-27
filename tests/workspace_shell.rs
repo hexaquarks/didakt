@@ -2039,8 +2039,11 @@ fn selecting_a_full_draft_row_keeps_it_still_until_click_release() {
     let drag = mouse(MouseEventKind::Drag(MouseButton::Left), column + 2);
     assert!(workspace.handle_mouse(drag, screen.area));
     let selected = draw(&workspace, COLUMNS, ROWS);
-    assert_eq!(selected[(column, row)].bg, theme::FOCUS);
-    assert_eq!(selected[(column + 2, row)].bg, theme::FOCUS);
+    let fill = selected[(column, row)].bg;
+    assert_ne!(fill, pressed[(column, row)].bg);
+    assert_eq!(selected[(column + 2, row)].bg, fill);
+    assert_eq!(selected[(column + 3, row)], pressed[(column + 3, row)]);
+    assert_eq!(selected[(column, row)].fg, pressed[(column, row)].fg);
 
     let up = mouse(MouseEventKind::Up(MouseButton::Left), column);
     workspace.handle_mouse(up, screen.area);
@@ -2073,11 +2076,13 @@ fn interrupted_chat_selection_never_submits_or_clears_a_pasted_draft() {
         let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
         let selected = draw(&workspace, COLUMNS, ROWS);
         let start = label_location(&selected, "[Pasted");
-        assert_eq!(selected[start].bg, theme::FOCUS);
+        assert_ne!(selected[start].bg, theme::ELEVATED);
+        assert_eq!(selected[start].fg, theme::LAVENDER);
 
         let resized = draw_with_ready_pdf(&mut workspace, COMPACT_COLUMNS, ROWS);
-        let start = label_location(&resized, "[Pasted");
-        assert_ne!(resized[start].bg, theme::FOCUS);
+        let compact_start = label_location(&resized, "[Pasted");
+        assert_eq!(resized[compact_start].bg, theme::ELEVATED);
+        assert_eq!(resized[compact_start].fg, selected[start].fg);
 
         press(&mut workspace, KeyCode::Right);
         let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));

@@ -54,6 +54,7 @@ pub const ERROR: Color = TEXO.error;
 pub(crate) const SCROLLBAR: Color = Color::Indexed(4);
 pub(crate) const MENU: Color = Color::Indexed(5);
 pub(crate) const PICKER_SELECTION: Color = Color::Indexed(13);
+pub(crate) const TEXT_SELECTION: Color = Color::Indexed(14);
 pub const PANEL_PADDING: u16 = 2;
 pub(crate) const LIST_POINTER: &str = "❯";
 
@@ -80,6 +81,16 @@ pub fn apply_monochrome(buffer: &mut Buffer) {
 
 pub fn text() -> Style {
     Style::default().fg(TEXT).bg(BACKGROUND)
+}
+
+pub(crate) fn text_selection() -> Style {
+    // Apply over the existing Markdown, including its ink and emphasis.
+    Style::new().bg(TEXT_SELECTION)
+}
+
+pub(crate) fn field_selection() -> Style {
+    // A search field can already have a tinted background.
+    text_selection().underlined()
 }
 
 pub(crate) fn copy_confirmation(available: usize) -> Span<'static> {
