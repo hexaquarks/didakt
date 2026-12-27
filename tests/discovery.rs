@@ -7033,6 +7033,26 @@ fn imported_stars_start_on_the_first_actual_subscription_in_sidebar_order() {
 }
 
 #[test]
+fn provider_button_opens_at_the_displayed_browse_label() {
+    for (width, height) in [(144, 43), (58, 18)] {
+        let mut workspace = Workspace::default();
+        open_shortcut(&mut workspace);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "All providers",
+            LEFT_CLICK
+        ));
+        let screen = render(&workspace, width, height);
+        assert!(screen.contains("PsyArXiv"), "{screen}");
+        assert!(screen.contains("USGS"), "{screen}");
+        press(&mut workspace, KeyCode::Esc);
+        assert!(!render(&workspace, width, height).contains("PsyArXiv"));
+    }
+}
+
+#[test]
 fn provider_picker_shows_keyboard_focus_separately_from_the_saved_choice() {
     for (width, height) in [(144, 43), (58, 18), (50, 10)] {
         let mut workspace = Workspace::default();
@@ -7149,7 +7169,7 @@ fn provider_specific_favorites_keep_the_other_star_after_unfollowing() {
         };
         let mut workspace = reopen();
         open_shortcut(&mut workspace);
-        for key in ["psyarxiv:education", "hal:education"] {
+        for key in ["hal:education", "psyarxiv:education"] {
             filter_subjects(&mut workspace, key);
             press(&mut workspace, KeyCode::Char('s'));
             wait_for_discovery_text(&mut workspace, "★ soc.EDU");

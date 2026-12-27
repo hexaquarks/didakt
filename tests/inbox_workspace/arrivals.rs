@@ -543,6 +543,34 @@ fn fail_next_check(workspace: &mut Workspace) {
 }
 
 #[test]
+fn repository_picker_lists_both_followed_routes_for_a_shared_subject() {
+    let profile = tempfile::tempdir().unwrap();
+    subscriptions(profile.path(), &["hal:education", "psyarxiv:education"]);
+    let mut workspace = launch(profile.path());
+    fail_next_check(&mut workspace);
+    fail_next_check(&mut workspace);
+    wait(&mut workspace, |app| {
+        let screen = render(app, 144, 43);
+        screen.contains("Offline") && !screen.contains("Checking")
+    });
+
+    for name in ["HAL", "PsyArXiv"] {
+        key(&mut workspace, KeyCode::Char('c'));
+        for (width, height) in [(144, 43), (58, 18)] {
+            let screen = render(&workspace, width, height);
+            assert!(screen.contains(&format!("Offline for {name}")), "{screen}");
+        }
+    }
+
+    key(&mut workspace, KeyCode::Char('s'));
+    for (width, height) in [(144, 43), (58, 18)] {
+        let screen = render(&workspace, width, height);
+        assert!(screen.contains("soc.EDU HAL"), "{screen}");
+        assert!(screen.contains("soc.EDU PsyArXiv"), "{screen}");
+    }
+}
+
+#[test]
 fn matching_offline_details_identify_each_provider_before_the_subject() {
     let profile = tempfile::tempdir().unwrap();
     subscriptions(profile.path(), &["epmc:agriculture", "field:11"]);

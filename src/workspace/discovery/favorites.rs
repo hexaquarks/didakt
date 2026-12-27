@@ -486,6 +486,42 @@ mod tests {
     }
 
     #[test]
+    fn repository_following_survives_removing_the_first_shared_shortcut() {
+        let library = tempfile::tempdir().unwrap();
+        let directory = library.path().join("workspace");
+        let hal = Star {
+            id: "d267",
+            native_key: Some("hal:education"),
+        };
+        let psychology = Star {
+            id: "d267",
+            native_key: Some("psyarxiv:education"),
+        };
+        save_preferences(&directory, hal, true).unwrap();
+        save_preferences(&directory, psychology, true).unwrap();
+
+        let favorites = Favorites::with_profile(library.path());
+        assert_eq!(
+            favorites.followed_codes().collect::<Vec<_>>(),
+            ["hal:education", "psyarxiv:education"]
+        );
+        let stamp = favorites.preferences.following["psyarxiv:education"];
+        drop(favorites);
+
+        save_preferences(&directory, hal, false).unwrap();
+        let reopened = Favorites::with_profile(library.path());
+        assert_eq!(
+            reopened.starred_route_key("d267"),
+            Some("psyarxiv:education")
+        );
+        assert_eq!(
+            reopened.followed_codes().collect::<Vec<_>>(),
+            ["psyarxiv:education"]
+        );
+        assert_eq!(reopened.preferences.following["psyarxiv:education"], stamp);
+    }
+
+    #[test]
     fn mixed_choices_keep_the_other_provider_when_one_route_is_removed() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join(FAVORITES_FILE);
