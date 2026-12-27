@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stderr
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import shutil
@@ -29,12 +30,13 @@ class FixtureBuildTests(unittest.TestCase):
         self.session.mkdir()
         self.packages = []
 
+        self.build_target = self.target
         self.enterContext(patch.dict(os.environ))
         os.environ.pop("CARGO_BUILD_TARGET", None)
 
         self.cargo = self.enterContext(patch.object(pdf_terminal.subprocess, "run", side_effect=self.fake_cargo))
 
-    def fake_cargo(self, command, *, check):
+    def fake_cargo(self, command, *, check, stdout=None, text=False):
         self.assertTrue(check)
         self.assertEqual(command[:2], ["cargo", "build"])
         self.assertIn("--offline", command)
@@ -47,12 +49,21 @@ class FixtureBuildTests(unittest.TestCase):
         self.assertEqual(config["dependencies"]["didakt"]["path"], str(self.root))
 
         profile = "release" if "--release" in command else "debug"
-        binary = self.target / profile / config["package"]["name"]
+        name = config["package"]["name"]
+        binary = self.build_target / profile / name
         binary.parent.mkdir(parents=True, exist_ok=True)
 
         feed = package / "discovery.xml"
         source = feed if feed.exists() else package / "main.rs"
         binary.write_bytes(source.read_bytes())
+
+        if profile == "debug":
+            self.assertIn("--message-format=json-render-diagnostics", command)
+            self.assertEqual(stdout, subprocess.PIPE)
+            self.assertTrue(text)
+
+            artifact = {"reason": "compiler-artifact", "target": {"name": name}, "executable": str(binary)}
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(artifact))
 
     def build_dev(self, *, feed=None, directory=None):
         return pdf_terminal.build_fixture_runner(
@@ -145,13 +156,43 @@ class FixtureBuildTests(unittest.TestCase):
         self.cargo.assert_not_called()
         self.assertEqual(list(other.iterdir()), [])
 
-    def test_target_override_cannot_pick_up_an_old_native_executable(self):
-        self.build_dev()
+    def test_explicit_target_override_fails_before_building(self):
         with patch.dict(os.environ, CARGO_BUILD_TARGET="other-target"):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "native Cargo build"):
                 self.build_dev()
+        self.cargo.assert_not_called()
 
-        self.cargo.assert_called_once()
+    def test_redirected_cargo_output_cannot_return_an_old_native_executable(self):
+        previous = self.build_dev(feed="first")
+        self.build_target = self.target / "host-triple"
+        with self.assertRaisesRegex(ValueError, "native fixture executable"):
+            self.build_dev(feed="second")
+
+        self.assertEqual(previous.read_text(), "first")
+        self.assertEqual((self.build_target / "debug" / previous.name).read_text(), "second")
+
+        self.build_target = self.target
+        self.assertEqual(self.build_dev(feed="second").read_text(), "second")
+
+    def test_links_inside_the_persistent_package_cannot_overwrite_sources(self):
+        self.build_dev(feed="first")
+        package = self.packages[-1]
+        original = self.main.read_bytes()
+        self.cargo.reset_mock()
+
+        for filename in ("main.rs", "Cargo.toml", "Cargo.lock", "discovery.xml", "build.lock"):
+            path = package / filename
+            path.unlink()
+            for link in (path.symlink_to, path.hardlink_to):
+                with self.subTest(filename=filename, link=link.__name__):
+                    link(self.main)
+                    with self.assertRaisesRegex(ValueError, "private fixture file"):
+                        self.build_dev(feed="second")
+                    self.assertEqual(self.main.read_bytes(), original)
+                    path.unlink()
+
+        self.cargo.assert_not_called()
+        self.assertEqual(self.build_dev(feed="second").read_text(), "second")
 
     def test_source_drift_fails_before_cargo_can_build_an_unisolated_runner(self):
         self.main.write_text("fn main() {}")

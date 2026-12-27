@@ -16,6 +16,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -80,10 +81,28 @@ def build_fixture_runner(directory, discovery_feed=None, *, source_root=ROOT, ta
 
     # A second caller can supply a different feed. Keep its writes out of this
     # build and give the current caller a private executable before unlocking.
-    with (package / "build.lock").open("a") as lock:
+    lock_path = package / "build.lock"
+    require_private_file(lock_path)
+    with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        for filename in ("main.rs", "Cargo.toml", "Cargo.lock", "discovery.xml"):
+            require_private_file(package / filename)
+        require_private_file(directory / name)
+
         binary = compile_fixture(package, name, discovery_feed, source_root, target, dev=True)
         return Path(shutil.copy2(binary, directory / name))
+
+
+def require_private_file(path):
+    # A file left in the persistent package must never redirect a write to
+    # the caller's sources, including through a hard link.
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError(f"Expected a private fixture file at {path}")
 
 
 def write_fixture_input(path, text, *, dev):
@@ -145,9 +164,29 @@ debug = "line-tables-only"
         command.append("--release")
 
     command.extend(["--manifest-path", str(directory / "Cargo.toml"), "--target-dir", str(target)])
-    subprocess.run(command, check=True)
+    if dev:
+        return build_dev_runner(command, target, name)
 
-    return target / ("debug" if dev else "release") / name
+    subprocess.run(command, check=True)
+    return target / "release" / name
+
+
+def build_dev_runner(command, target, name):
+    # Cargo configuration can redirect the build to a target triple while
+    # leaving an older executable at the usual native path.
+    result = subprocess.run(
+        [*command, "--message-format=json-render-diagnostics"],
+        check=True, stdout=subprocess.PIPE, text=True,
+    )
+    expected = target.resolve() / "debug" / name
+    for line in result.stdout.splitlines():
+        message = json.loads(line)
+        if message.get("reason") != "compiler-artifact":
+            continue
+        if message["target"]["name"] == name and message.get("executable") == str(expected):
+            return expected
+
+    raise ValueError(f"Cargo did not report the native fixture executable at {expected}")
 
 
 def with_offline_browse(source):
