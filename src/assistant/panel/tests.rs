@@ -853,6 +853,25 @@ fn a_dollar_inside_a_bracket_delimiter_keeps_malformed_math_literal() {
 }
 
 #[test]
+fn empty_chat_status_leaves_the_neighboring_row_untouched() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut terminal = Terminal::new(TestBackend::new(30, 1)).unwrap();
+    terminal
+        .draw(|frame| {
+            frame.render_widget("Neighbor", frame.area());
+
+            let empty = Rect::new(0, 1, 30, 0);
+            draw_chat_status(frame, empty, "Auto", None, Usage::default());
+        })
+        .unwrap();
+
+    terminal
+        .backend()
+        .assert_buffer_lines(["Neighbor                      "]);
+}
+
+#[test]
 fn narrow_model_label_tracks_the_empty_input_in_tiny_and_tall_panes() {
     use ratatui::{Terminal, backend::TestBackend};
 

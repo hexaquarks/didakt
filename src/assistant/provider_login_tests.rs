@@ -265,6 +265,21 @@ fn control_navigation_clamps_model_selection_and_enter_persists_it() {
 }
 
 #[test]
+fn one_row_model_picker_keeps_the_selected_choice_visible() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
+    submit(&mut assistant, "/model", None);
+
+    let mut terminal = Terminal::new(TestBackend::new(36, 1)).unwrap();
+    terminal
+        .draw(|frame| assistant.draw_provider_dialog(frame, frame.area()))
+        .unwrap();
+
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("› GPT-6.3 Astra"), "{screen}");
+}
+
+#[test]
 fn scrolling_the_inline_picker_keeps_enter_on_a_visible_choice() {
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path().join("provider.json");
