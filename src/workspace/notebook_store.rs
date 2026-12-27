@@ -204,7 +204,15 @@ fn replace_if_unchanged(path: &Path, baseline: Option<&str>, text: &str) -> io::
         return Err(io::Error::other("notebook changed on disk"));
     }
 
-    staged.persist(path).map_err(|error| error.error)?;
+    if baseline.is_some() {
+        staged.persist(path).map_err(|error| error.error)?;
+    } else {
+        // Another editor can create the first notebook between the check and publication.
+        staged
+            .persist_noclobber(path)
+            .map_err(|error| error.error)?;
+    }
+
     Ok(())
 }
 
@@ -243,6 +251,37 @@ mod tests {
         let markdown = "# Arguments\n\nβ evaluation\n\n";
         save(&notebook, None, markdown).unwrap();
         assert_eq!(load(&notebook).unwrap().as_deref(), Some(markdown));
+    }
+
+    #[test]
+    fn concurrent_first_notebook_saves_preserve_the_winner_and_allow_an_identical_retry() {
+        let library = TempDir::new().unwrap();
+        let notebook = library.path().join("notebook.md");
+        let drafts = [
+            "# First writer\n\nField data.\n",
+            "# Second writer\n\nControl.\n",
+        ];
+        let ready = std::sync::Barrier::new(2);
+        let write = |draft| {
+            ready.wait();
+            save(&notebook, None, draft)
+        };
+
+        let results = std::thread::scope(|scope| {
+            let other = scope.spawn(|| write(drafts[1]));
+            [write(drafts[0]), other.join().unwrap()]
+        });
+
+        let (saved, rejected) = match results {
+            [Ok(()), Err(_)] => (drafts[0], drafts[1]),
+            [Err(_), Ok(())] => (drafts[1], drafts[0]),
+            _ => panic!("expected only one new notebook: {results:?}"),
+        };
+        assert_eq!(fs::read_to_string(&notebook).unwrap(), saved);
+
+        assert!(save(&notebook, None, rejected).is_err());
+        save(&notebook, None, saved).unwrap();
+        assert_eq!(fs::read_to_string(notebook).unwrap(), saved);
     }
 
     #[test]
