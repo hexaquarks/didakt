@@ -102,6 +102,7 @@ pub(super) struct Selection {
     job: Option<Extraction>,
     request: Option<Request>,
     range: Option<(Cursor, Cursor)>,
+    pub(super) word_selected: bool,
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     chat_copied_until: Option<Instant>,
@@ -251,6 +252,7 @@ impl Selection {
         }
 
         self.range = range;
+        self.word_selected = matches!(request, Request::Word(_)) && range.is_some();
         if self.range.is_none() {
             self.fail("No selectable text");
         }
@@ -705,8 +707,15 @@ impl PageGraphics {
             .last_click
             .is_some_and(|(last, time)| last == start && time.elapsed() <= DOUBLE_CLICK);
 
+        // The second press can arrive before the first press finishes reading glyphs.
+        let pending = self
+            .selection
+            .job
+            .take_if(|job| double && job.pages[0] == start.page);
         let cached = self.selection.pages.remove(&start.page);
+
         self.clear_selection();
+        self.selection.job = pending;
         if let Some(page) = cached {
             self.selection.pages.insert(start.page, page);
         }
@@ -1158,6 +1167,7 @@ impl Selection {
         };
 
         self.last_click = None;
+        self.word_selected = false;
 
         let Some((anchor, head)) = self.range else {
             // A page turn can precede its first painted frame. Follow the keyboard destination.

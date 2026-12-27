@@ -1462,6 +1462,51 @@ fn source_rasters_survive_neighbor_prefetch_and_new_widths() {
 }
 
 #[test]
+fn double_click_paints_only_the_word_rows_on_the_second_press() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let point = Position::new(8, 0);
+
+    graphics.begin_drag(point, None);
+    assert!(graphics.release_drag(point, false));
+    assert_eq!(graphics.selection_status(), None);
+
+    graphics.begin_drag(point, None);
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    assert!(graphics.selection.span(1).is_some());
+    terminal
+        .draw(|frame| {
+            graphics.draw(frame, VIEWPORT, &pdf.document, home);
+        })
+        .unwrap();
+
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
+    assert!(graphics.jobs.is_empty());
+
+    assert!(graphics.release_drag(point, false));
+    assert_eq!(graphics.selected_passage().as_deref(), Some("SURVEY"));
+    assert!(graphics.open_picker(point, false));
+    graphics.dismiss_picker();
+
+    graphics.extend_selection(crossterm::event::KeyCode::Left, home);
+    assert_eq!(graphics.selected_passage().as_deref(), Some("SURVE"));
+    assert!(!graphics.uses_selection_rows());
+}
+
+#[test]
 fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
     let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
     let mut terminal = new_terminal();

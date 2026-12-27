@@ -33,9 +33,9 @@ pub(super) struct DragPage {
 }
 
 impl PageGraphics {
-    pub(super) fn live_drag(&self) -> bool {
+    pub(super) fn uses_selection_rows(&self) -> bool {
         matches!(self.backend, GraphicsBackend::Kitty(_))
-            && self.dragging_text()
+            && (self.dragging_text() || self.selection.word_selected)
             && self.annotations.focused.is_none()
     }
 
@@ -47,7 +47,7 @@ impl PageGraphics {
 
     pub(super) fn draw_drag(&mut self, frame: &mut Frame, area: Rect) {
         // Cover the final endpoint until the regular selected page takes over.
-        if self.occluded || (!self.live_drag() && self.drag_pages.is_empty()) {
+        if self.occluded || (!self.uses_selection_rows() && self.drag_pages.is_empty()) {
             self.retire_drag_pages();
             return;
         }

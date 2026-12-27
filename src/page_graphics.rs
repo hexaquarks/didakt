@@ -846,9 +846,9 @@ impl PageGraphics {
                 .filter(|(page, _)| *page == slice.key.page)
                 .map(|(_, index)| index);
             slice.key.annotations = self.annotations.revision(slice.key.page);
-            // Keep the displayed page stable while the mouse crosses glyphs.
+            // Keep the displayed page stable for drags and double-clicked words.
             // Other protocols still composite the selection into the page.
-            if !self.live_drag() {
+            if !self.uses_selection_rows() {
                 slice.key.selection = self.selection.span(slice.key.page);
             }
             slice.prepared_key = slice.key;
