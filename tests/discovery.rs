@@ -8191,3 +8191,36 @@ fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_r
         assert!(render(&workspace, width, height).contains("quantum"));
     }
 }
+
+#[test]
+fn browse_sort_requires_a_provider_for_the_selected_subject() {
+    let mut workspace = Workspace::default();
+    browse_galaxies(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    type_text(&mut workspace, "spiral");
+    press(&mut workspace, KeyCode::Enter);
+    workspace.take_discovery_update().unwrap();
+
+    press(&mut workspace, KeyCode::Char('u'));
+    let _ = render(&workspace, 141, 35);
+    for _ in 0..3 {
+        press(&mut workspace, KeyCode::Down);
+    }
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Enter);
+    let unavailable = render(&workspace, 141, 35);
+    assert!(unavailable.contains("Europe PMC"), "{unavailable}");
+    assert!(unavailable.contains("Newest"), "{unavailable}");
+    press(&mut workspace, KeyCode::Char('s'));
+    assert!(!render(&workspace, 141, 35).contains("Sort papers"));
+
+    press(&mut workspace, KeyCode::Char('u'));
+    let _ = render(&workspace, 141, 35);
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Char(' '));
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Char('s'));
+    let restored = render(&workspace, 141, 35);
+    assert!(restored.contains("Sort papers"), "{restored}");
+    assert!(restored.contains("Best match"), "{restored}");
+}
