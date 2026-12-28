@@ -27,7 +27,9 @@ use super::AnswerProgress;
 use super::answer_progress::preview_markdown;
 use super::commands::{Command, Suggestions};
 use super::panel::{Transcript, partial_reply_has_body};
-use super::prompt::{Action, AssistantPrompt, ExplanationLevel, PaperEvidence, Turn, build_prompt};
+use super::prompt::{
+    Action, AssistantPrompt, ExplanationLevel, PaperEvidence, Turn, build_prompt, page_has_text,
+};
 use super::provider::{AssistantError, AssistantTransport, render_answer};
 use super::provider_login::{LoginPoll, ProviderDialog};
 use super::provider_profile::Provider;
@@ -893,6 +895,15 @@ impl Assistant {
             }
         };
 
+        if kind == RequestKind::Explain && !page_has_text(paper.pages, paper.current_page) {
+            conversation.notice = Some(if paper.pages.iter().any(|page| !page.trim().is_empty()) {
+                Notice::PageWithoutText(paper.current_page)
+            } else {
+                Notice::NoEvidence
+            });
+            return;
+        }
+
         let level = conversation.selected_level.unwrap_or(default_level);
         let question;
         let action = match draft {
@@ -1114,6 +1125,7 @@ pub(super) enum Notice {
     PdfReplaced,
     TextReady,
     NoEvidence,
+    PageWithoutText(usize),
 }
 
 impl fmt::Display for Notice {
@@ -1128,6 +1140,12 @@ impl fmt::Display for Notice {
             Self::TextReady => formatter.write_str("PDF text ready. Try again."),
             Self::NoEvidence => {
                 formatter.write_str("Evidence limit. This PDF has no extractable text.")
+            }
+            Self::PageWithoutText(page) => {
+                write!(
+                    formatter,
+                    "Evidence limit. PDF page {page} has no extractable text."
+                )
             }
         }
     }

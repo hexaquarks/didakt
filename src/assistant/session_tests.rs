@@ -1872,3 +1872,98 @@ fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
     assert_eq!(request.input["current_pdf_page"], 2);
     assert!(requests.try_recv().is_err());
 }
+
+#[test]
+fn a_blank_page_explanation_never_sends_other_pages_as_a_substitute() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = [
+        "Page one.".to_owned(),
+        "  ".to_owned(),
+        "Page three.".to_owned(),
+    ];
+    let paper = evidence(&id, &pages, 2);
+
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("Keep this draft");
+    assistant.explain(super::ChatPaper::Ready(paper));
+
+    assert!(!assistant.is_pending());
+    assert!(requests.try_recv().is_err());
+    assert_eq!(assistant.conversation().unwrap().draft, "Keep this draft");
+    assert!(assistant.notice().unwrap().to_string().contains("page 2"));
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let question = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(question.input["question"], "Keep this draft");
+    assert_eq!(question.input["current_page_has_text"], false);
+}
+
+#[test]
+fn only_supplied_pages_can_be_cited_and_failed_turns_never_enter_history() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(2);
+    let pages: Vec<_> = (1..=16).map(|page| format!("Sheet {page}")).collect();
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("Compare pp. 9–15.");
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let first = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(
+        first.input["omitted_requested_pages"],
+        serde_json::json!([15])
+    );
+
+    // Page 15 exists but was not included in this turn's evidence.
+    first.reply.send(Ok(supported("Unchecked.", 15))).unwrap();
+    finish(&mut assistant);
+    assert!(assistant.turns().is_empty());
+    assert!(matches!(
+        assistant.notice(),
+        Some(super::session::Notice::Failed(AssistantError::InvalidReply))
+    ));
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let retry = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(retry.input, first.input);
+
+    let limited = Answer {
+        passages: vec![],
+        evidence_limit: "The final requested page is missing.".to_owned(),
+    };
+    retry.reply.send(Ok(limited)).unwrap();
+    finish(&mut assistant);
+
+    let turn = &assistant.turns()[0];
+    assert!(turn.cited_pages.is_empty());
+    assert_eq!(
+        turn.answer,
+        "Evidence limit\nThe final requested page is missing."
+    );
+}
+
+#[test]
+fn restored_turns_do_not_influence_excerpt_selection_or_follow_up_history() {
+    use super::prompt::Turn;
+
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(2);
+    let pages = vec!["Plain text".to_owned(); 15];
+    let paper = evidence(&id, &pages, 1);
+    let archived = Turn {
+        question: "Previous private question".to_owned(),
+        answer: "Previous private answer.\n[PDF p. 15]".to_owned(),
+        cited_pages: vec![15],
+    };
+    assistant.restore_chat(&id, vec![archived]);
+    assistant.select_paper(Some(&id));
+
+    submit_character(&mut assistant, paper, '?');
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["earlier_dialogue"], serde_json::json!([]));
+    assert!(!request.input.to_string().contains("private"));
+    let pages = request.input["excerpts"].as_array().unwrap();
+    assert!(pages.iter().all(|excerpt| excerpt["pdf_page"] != 15));
+    assert_eq!(assistant.turns().len(), 1);
+}

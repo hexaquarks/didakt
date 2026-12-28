@@ -265,9 +265,11 @@ fn notice_style(notice: Notice) -> (&'static str, Style) {
             ("! ", Style::new().fg(theme::ERROR))
         }
         Notice::Cancelled => ("– ", theme::muted()),
-        Notice::LoadingText | Notice::RetryingText | Notice::TextReady | Notice::NoEvidence => {
-            ("", theme::muted())
-        }
+        Notice::LoadingText
+        | Notice::RetryingText
+        | Notice::TextReady
+        | Notice::NoEvidence
+        | Notice::PageWithoutText(_) => ("", theme::muted()),
     }
 }
 
