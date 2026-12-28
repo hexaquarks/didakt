@@ -584,6 +584,79 @@ mod tests {
     use super::*;
     use crate::page_graphics::PageGraphics;
 
+    #[cfg(unix)]
+    #[test]
+    fn tmux_thumbnail_retires_cancelled_uploads_and_recovers_after_viewer_loss() {
+        use crate::page_graphics::tmux_tests;
+
+        tmux_tests::with_viewer(|root| {
+            let path = root.join("pages.pdf");
+            std::fs::write(
+                &path,
+                include_bytes!("../../../tests/fixtures/graphics-pages.pdf"),
+            )
+            .unwrap();
+            let key = Key {
+                id: PaperId::new("2501.05678", NonZeroU32::MIN),
+                source: Source::Page {
+                    revision: PdfRevision::read(&path).unwrap(),
+                    path,
+                    page: NonZeroUsize::MIN,
+                },
+                bounds: Size::new(WIDTH, HEIGHT),
+            };
+            let mut thumbnails = Thumbnails::with_cache(PdfCache::new(root.join("pdf")));
+            thumbnails.set_renderer(tmux_tests::thumbnail_renderer());
+            let mut bytes = Vec::new();
+            assert!(!thumbnails.recover_upload(&mut bytes).unwrap());
+
+            // Leave the drawer after the file command, before verification.
+            thumbnails.visible.push(key.clone());
+            advance_until(&mut thumbnails, &mut bytes, |_, output| !output.is_empty());
+            assert!(!thumbnails.poll());
+            thumbnails.begin_frame(false);
+            assert!(thumbnails.poll());
+            assert!(!thumbnails.is_pending());
+            assert_eq!(thumbnails.retired.len(), 1);
+            assert!(!thumbnails.cache.contains(&key));
+
+            // The fake terminal leaves files unread, forcing an inline replay.
+            thumbnails.visible.push(key.clone());
+            bytes.clear();
+            advance_until(&mut thumbnails, &mut bytes, |_, output| !output.is_empty());
+            let file_length = bytes.len();
+            std::fs::remove_file(root.join("viewer")).unwrap();
+            advance_until(&mut thumbnails, &mut bytes, |state, _| state.failed(&key));
+            assert!(bytes.len() > file_length);
+            assert!(!thumbnails.cache.contains(&key));
+            assert!(!thumbnails.is_pending());
+
+            tmux_tests::report_viewer(root, 1, 0);
+            thumbnails.retry_pages();
+            advance_until(&mut thumbnails, &mut bytes, |state, _| {
+                state.cache.contains(&key)
+            });
+            assert!(!thumbnails.is_pending());
+            thumbnails.shutdown(&mut bytes).unwrap();
+            assert!(thumbnails.retired.is_empty());
+        });
+    }
+
+    #[cfg(unix)]
+    fn advance_until(
+        thumbnails: &mut Thumbnails,
+        bytes: &mut Vec<u8>,
+        done: impl Fn(&Thumbnails, &[u8]) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(thumbnails, bytes) {
+            assert!(Instant::now() < deadline, "thumbnail upload stalled");
+            thumbnails.poll();
+            thumbnails.recover_upload(bytes).unwrap();
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn reader_page_preempts_a_stalled_library_cover() {
         let profile = tempfile::tempdir().unwrap();

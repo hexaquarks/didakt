@@ -1229,6 +1229,21 @@ fn tmux_cold_seam_prefetch_follows_input_when_a_frame_restarts() {
     graphics.animate_wheel(farther, first);
     graphics.candidate_pages(&early_frame);
     assert!(graphics.prefetch_previous);
+
+    let near = graphics.scroll(farther, -1);
+    let layout = graphics.layout.as_ref().unwrap();
+    assert_eq!(
+        layout.limit_wheel_step(farther, first, farther, near, false),
+        near
+    );
+    assert_eq!(
+        layout.limit_wheel_step(farther, first, farther, first, false),
+        near
+    );
+    let reverse = graphics.tmux_lookahead(&layout.viewport(farther)).unwrap();
+    assert_eq!(reverse.first.page, 1);
+    assert!(reverse.second.is_none());
+    assert!(graphics.upload_start(1, false, None) <= Instant::now());
 }
 
 #[test]
@@ -1255,6 +1270,11 @@ fn tmux_swipe_starts_both_cold_rasters_and_limits_late_frames() {
     assert_eq!(graphics.jobs.len(), 2);
     assert_eq!(graphics.jobs[0].key, first);
     assert_eq!(graphics.jobs[1].key, second);
+
+    // A new tick while both jobs are in flight must not restart either raster.
+    schedule_without_polling(&mut graphics, &pdf.document, start);
+    assert_eq!(graphics.jobs.len(), 2);
+    assert!(graphics.jobs.iter().all(|job| !job.is_cancelled()));
 
     graphics.wheel_scroll.as_mut().unwrap().started -= super::MAX_WHEEL_DURATION;
     let next = graphics.wheel_frame(target);
@@ -1399,6 +1419,101 @@ fn tmux_wheel_can_cross_a_whole_seam_without_an_inline_page_turn() {
 
     graphics.finish_wheel_scroll();
     assert!(graphics.can_present(&next));
+}
+
+#[test]
+fn tmux_cold_seam_displaces_only_the_last_of_two_outstanding_uploads() {
+    let pdf = load_pdf(RETENTION_FIXTURE);
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let mut terminal = new_terminal();
+    let home = ReadingPosition::default();
+    let third = ReadingPosition { page: 3, ..home };
+    for position in [home, third] {
+        settle_viewport(
+            &mut terminal,
+            &mut graphics,
+            &pdf.document,
+            VIEWPORT,
+            position,
+        );
+    }
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let first = layout.key(1).unwrap();
+    let second = layout.key(2).unwrap();
+    let fourth = layout.key(4).unwrap();
+    let seam = layout.viewport(ReadingPosition {
+        pdf_scroll_row: u32::from(layout.key(3).unwrap().cells.height) - 1,
+        ..third
+    });
+    assert_eq!(seam.slices.last().unwrap().key, fourth);
+
+    // Both older transfers are awaiting verification when the user reverses.
+    graphics.staged_uploads.clear();
+    for key in [second, first] {
+        graphics
+            .prepared
+            .peek_mut(&key)
+            .unwrap()
+            .simulate_pending_transfer();
+        graphics.staged_uploads.push(super::StagedUpload {
+            key,
+            required: false,
+            start_at: Instant::now(),
+        });
+    }
+
+    assert!(!graphics.can_present(&seam));
+    assert_eq!(graphics.staged_uploads.len(), 2);
+    assert_eq!(graphics.staged_uploads[0].key, second);
+    assert_eq!(graphics.staged_uploads[1].key, fourth);
+    assert!(graphics.staged_uploads[1].required);
+    assert!(!graphics.prepared.contains(&first));
+    assert_eq!(graphics.displayed_position().unwrap().page, 3);
+}
+
+#[test]
+fn tmux_lost_before_preflight_leaves_the_seam_for_normal_drawing() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition {
+        pdf_scroll_row: 4,
+        ..ReadingPosition::default()
+    };
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let seam = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 11,
+        ..start
+    });
+    let incoming = layout.key(2).unwrap();
+    let mut bytes = Vec::new();
+    assert!(!graphics.can_present(&seam));
+    assert!(graphics.staged_uploads[0].required);
+    assert!(graphics.is_pending());
+
+    graphics.set_occluded(true);
+    assert!(!graphics.is_pending());
+    graphics.recover_uploads(&mut bytes).unwrap();
+    assert!(!graphics.staged_uploads.is_empty());
+
+    graphics.set_occluded(false);
+    assert!(graphics.recover_uploads(&mut bytes).unwrap());
+    assert!(graphics.staged_uploads.is_empty());
+    assert!(graphics.can_present(&seam));
+    assert!(
+        graphics
+            .prepared
+            .peek(&incoming)
+            .unwrap()
+            .uploaded_id()
+            .is_none()
+    );
+    assert!(bytes.is_empty());
 }
 
 #[test]

@@ -56,6 +56,8 @@ use herdr::HerdrPlacement;
 use layout::{DocumentLayout, PageHit, PageKey, Viewport, Zoom};
 pub(crate) use picker::PaletteAction;
 pub(crate) use selection::PassageAction;
+#[cfg(all(test, unix))]
+pub(crate) use terminal::tmux_tests;
 use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough};
 pub(crate) use terminal::{KITTY_PLACEHOLDER, UploadCheck, sync_frame};
 pub(crate) use thumbnail::{PdfRevision, Thumbnail, ThumbnailRenderer};

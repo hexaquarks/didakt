@@ -1586,3 +1586,6 @@ mod tests {
         assert_eq!(smaller[(1, 3)], Rgb([255; 3]));
     }
 }
+
+#[cfg(all(test, unix))]
+pub(crate) mod tmux_tests;
