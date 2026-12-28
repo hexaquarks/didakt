@@ -116,6 +116,35 @@ fn click_symbol(terminal: &Terminal<TestBackend>, symbol: &str) -> MouseEvent {
 }
 
 #[test]
+fn add_papers_click_tracks_the_visible_query_after_resize() {
+    let saved = SavedPapers::default();
+    let mut projects = Projects::default();
+    let project = projects.create("Survey").unwrap();
+    let mut ui = ProjectUi::default();
+    ui.replace(projects);
+    ui.show_add(project, &saved);
+    ui.key(key(KeyCode::Char('/')), &saved);
+    assert!(ui.paste("Marine observations from 👩‍🔬 Québec"));
+
+    let mut narrow = Terminal::new(TestBackend::new(28, 16)).unwrap();
+    draw_dialog(&ui, &saved, &mut narrow);
+    ui.mouse(click_symbol(&narrow, "Q"), &saved);
+    assert!(ui.paste("northern "));
+
+    let mut wide = Terminal::new(TestBackend::new(100, 24)).unwrap();
+    draw_dialog(&ui, &saved, &mut wide);
+    ui.mouse(click_symbol(&wide, "Q"), &saved);
+    assert!(ui.paste("rural "));
+    draw_dialog(&ui, &saved, &mut wide);
+
+    let screen = wide.backend().to_string();
+    assert!(
+        screen.contains("Marine observations from 👩‍🔬 northern rural Québec"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn picker_can_filter_multiple_editions_without_losing_a_checked_row() {
     let profile = tempfile::tempdir().unwrap();
     let library = Library::new(profile.path().join("library"));
