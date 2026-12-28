@@ -1,4 +1,7 @@
-use std::{cell::RefCell, num::NonZeroUsize};
+use std::{
+    cell::{Cell, RefCell},
+    num::NonZeroUsize,
+};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::{
@@ -23,6 +26,8 @@ use super::{
 const MENU_WIDTH: u16 = 68;
 
 const HEADER_ROWS: u16 = 3;
+// The focus marker and its following space precede every action.
+const MARKER_WIDTH: u16 = 2;
 
 #[derive(Clone, Copy)]
 pub(super) enum Source {
@@ -132,6 +137,7 @@ pub(super) struct Menu {
     commands: Vec<Command>,
     selected: usize,
     scroll: RefCell<ListScroll>,
+    buttons: Cell<[Rect; 2]>,
 }
 
 enum Outcome {
@@ -188,13 +194,12 @@ impl Menu {
         let (_, inner) = self.layout(screen);
         let area = self.list_area(inner);
         let body = ListRows::single_lines(self.commands.len(), area.height).body(area);
-        // The focus marker and its space occupy the first two columns.
-        let label_visible = body.width > 2 && body.height > 0;
+        let label_visible = body.width > MARKER_WIDTH && body.height > 0;
 
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Outcome::Cancel),
-                KeyCode::Enter if label_visible => {
+                KeyCode::Enter if label_visible && key.kind == KeyEventKind::Press => {
                     let command = self.commands[self.selected];
                     return command.enabled().then_some(Outcome::Run(command));
                 }
@@ -231,16 +236,28 @@ impl Menu {
                     }
                     return None;
                 }
-                if label_visible
-                    && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-                    && body.contains(Position::new(mouse.column, mouse.row))
-                    && let Some(&command) = self
-                        .commands
-                        .get(scroll.start() + usize::from(mouse.row - body.y))
-                    && command.enabled()
-                {
-                    return Some(Outcome::Run(command));
+                if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+                    return None;
                 }
+
+                let point = Position::new(mouse.column, mouse.row);
+                let [select, cancel] = self.buttons.get();
+                if cancel.contains(point) {
+                    return Some(Outcome::Cancel);
+                }
+                if !label_visible {
+                    return None;
+                }
+
+                let index = if select.contains(point) {
+                    self.selected
+                } else if body.contains(point) {
+                    scroll.start() + usize::from(mouse.row - body.y)
+                } else {
+                    return None;
+                };
+                let command = *self.commands.get(index)?;
+                return command.enabled().then_some(Outcome::Run(command));
             }
             _ => {}
         }
@@ -259,6 +276,7 @@ impl Menu {
             .filter_map(|(area, command)| command.enabled().then_some(area));
 
         hover.paint_rows(frame, enabled_rows);
+        hover.paint_all(frame, self.buttons.get());
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
@@ -271,14 +289,26 @@ impl Menu {
         theme::draw_dialog(frame, area, "Actions");
         let [_, rule, keys] = Self::rows(area);
         super::view::draw_footer_rule(frame, rule);
-        let enabled = self.commands[self.selected].enabled() && visible.contains(&self.selected);
-        let bindings = [("Enter", "Select"), ("Esc", "Cancel"), ("↑/↓", "Move")];
-        let primary = enabled
-            && !matches!(
+        let enabled = rows.width > MARKER_WIDTH
+            && self.commands[self.selected].enabled()
+            && visible.contains(&self.selected);
+        let cancel = ("Esc", "Cancel");
+        let movement = ("↑/↓", "Move");
+        let buttons = if enabled {
+            let primary = !matches!(
                 self.commands[self.selected],
                 Command::RemoveFromQueue | Command::Project(ProjectOption::Archive(_))
             );
-        theme::draw_keys(frame, keys, &bindings[usize::from(!enabled)..], primary);
+            let bindings = [("Enter", "Select"), cancel, movement];
+            let [select, cancel, _] =
+                super::view::draw_dialog_actions(frame, keys, bindings, primary);
+            [select, cancel]
+        } else {
+            let [cancel, _] =
+                super::view::draw_dialog_actions(frame, keys, [cancel, movement], false);
+            [Rect::default(), cancel]
+        };
+        self.buttons.set(buttons);
 
         let header_height = rows.y - inner.y;
         if header_height > 0 {
@@ -688,6 +718,7 @@ impl Workspace {
             commands,
             selected,
             scroll: RefCell::default(),
+            buttons: Cell::default(),
         });
         self.graphics.get_mut().set_occluded(true);
     }
@@ -715,6 +746,7 @@ impl Workspace {
             commands,
             selected: 0,
             scroll: RefCell::default(),
+            buttons: Cell::default(),
         });
     }
 
@@ -738,6 +770,7 @@ impl Workspace {
             commands: options.into_iter().map(Command::Project).collect(),
             selected: 0,
             scroll: RefCell::default(),
+            buttons: Cell::default(),
         });
     }
 
@@ -780,6 +813,7 @@ fn dialog_frame_and_keys() {
         commands: vec![Command::Cite, Command::Sources, Command::ExportNote],
         selected: 0,
         scroll: RefCell::default(),
+        buttons: Cell::default(),
     };
     assert_dialog("Actions", "Enter", |frame| menu.draw(frame));
 }

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::{
@@ -8,7 +8,9 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use crate::workspace::view::{dialog_content, draw_footer_rule, shortcut_rows};
+use crate::workspace::view::{
+    dialog_content, draw_dialog_actions, draw_footer_rule, shortcut_rows,
+};
 use crate::{
     scrollbar::{ListRows, ListScroll, Scroll},
     theme,
@@ -274,6 +276,7 @@ pub(super) struct ShortcutHelp {
     searching: bool,
     scroll: usize,
     scrollbar: RefCell<ListScroll>,
+    buttons: Cell<[Rect; 2]>,
 }
 
 impl ShortcutHelp {
@@ -309,7 +312,9 @@ impl ShortcutHelp {
         for &(group, shortcut, label) in BINDINGS {
             let keys = shortcut.replace("prefix+", &format!("{} ", Prefix::LABEL));
             let searchable = format!("{group} {shortcut} {keys} {label}").to_lowercase();
-            if !searchable.contains(&query) {
+            // The compact status bar names this same command Help.
+            let compact_help = shortcut == "prefix+?" && "help".contains(&query);
+            if !searchable.contains(&query) && !compact_help {
                 continue;
             }
 
@@ -400,7 +405,7 @@ impl ShortcutHelp {
     /// Return whether the event dismissed the help overlay.
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> bool {
         let modal = self.shortcut_modal_area(screen);
-        let [_, _, content, _, _] = Self::shortcut_layout(modal);
+        let [_, search, content, _, _] = Self::shortcut_layout(modal);
         let page = usize::from(content.height.max(1));
         let (_, lines) = self.shortcut_body(content);
         let limit = lines.len().saturating_sub(usize::from(content.height));
@@ -416,6 +421,25 @@ impl ShortcutHelp {
             }
             return false;
         }
+
+        let event = if let Event::Mouse(mouse) = event
+            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+        {
+            let point = Position::new(mouse.column, mouse.row);
+            let [primary, back] = self.buttons.get();
+            if back.contains(point) {
+                Event::Key(KeyCode::Esc.into())
+            } else if self.searching && primary.contains(point) {
+                Event::Key(KeyCode::Enter.into())
+            } else if primary.contains(point) || search.contains(point) {
+                self.searching = true;
+                return false;
+            } else {
+                return !modal.contains(point);
+            }
+        } else {
+            event
+        };
 
         if let Event::Key(key) = event
             && self.searching
@@ -457,15 +481,20 @@ impl ShortcutHelp {
             Event::Mouse(mouse) => match mouse.kind {
                 MouseEventKind::ScrollUp => self.scroll = self.scroll.saturating_sub(WHEEL_ROWS),
                 MouseEventKind::ScrollDown => self.scroll = (self.scroll + WHEEL_ROWS).min(limit),
-                MouseEventKind::Down(MouseButton::Left) => {
-                    let position = Position::new(mouse.column, mouse.row);
-                    return !modal.contains(position);
-                }
                 _ => {}
             },
             _ => {}
         }
         false
+    }
+
+    pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
+        hover.paint_all(frame, self.buttons.get());
+        if !self.searching {
+            let area = self.shortcut_modal_area(frame.area());
+            let [_, search, _, _, _] = Self::shortcut_layout(area);
+            hover.paint(frame, search);
+        }
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
@@ -497,14 +526,15 @@ impl ShortcutHelp {
         self.scrollbar
             .borrow_mut()
             .draw(frame, content, rows, scroll, true);
-        let controls: &[(&str, &str)] = if self.searching {
-            &[("Enter", "Apply"), ("Esc", "Clear")]
-        } else {
-            &[("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")]
-        };
-
         draw_footer_rule(frame, rule);
-        theme::draw_keys(frame, footer, controls, self.searching);
+        let buttons = if self.searching {
+            draw_dialog_actions(frame, footer, [("Enter", "Apply"), ("Esc", "Clear")], true)
+        } else {
+            let bindings = [("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")];
+            let [search, _, close] = draw_dialog_actions(frame, footer, bindings, false);
+            [search, close]
+        };
+        self.buttons.set(buttons);
     }
 }
 

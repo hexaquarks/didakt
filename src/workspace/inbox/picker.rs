@@ -18,7 +18,8 @@ use time::Date;
 
 use crate::workspace::terminal_icons;
 use crate::workspace::view::{
-    CHECKLIST_WIDTH, dialog_content, draw_checklist_actions, draw_footer_rule, shortcut_rows,
+    CHECKLIST_WIDTH, dialog_content, draw_checklist_actions, draw_dialog_actions, draw_footer_rule,
+    shortcut_rows,
 };
 use crate::{
     scrollbar::{ListRows, ListScroll, Scroll, clamp_selection},
@@ -458,7 +459,7 @@ impl Picker {
         }
 
         let [apply, cancel, toggle] = self.actions.get();
-        if apply.contains(point) {
+        if apply.contains(point) && !self.list_hidden.get() {
             return self.apply();
         }
         if cancel.contains(point) {
@@ -632,12 +633,16 @@ impl Picker {
             body = list;
             draw_footer_rule(frame, rule);
 
-            let controls: &[(&str, &str)] = if self.matches.is_empty() {
-                &[("Esc", "Close")]
+            let close = ("Esc", "Close");
+            let actions = if self.matches.is_empty() {
+                let [close] = draw_dialog_actions(frame, footer, [close], false);
+                [Rect::default(), close, Rect::default()]
             } else {
-                &[("Enter", "Select"), ("Esc", "Close"), ("↑/↓", "Move")]
+                let keys = [("Enter", "Select"), close, ("↑/↓", "Move")];
+                let [select, close, _] = draw_dialog_actions(frame, footer, keys, true);
+                [select, close, Rect::default()]
             };
-            theme::draw_keys(frame, footer, controls, !self.matches.is_empty());
+            self.actions.set(actions);
         }
 
         self.draw_matches(frame, body, area.width < width);

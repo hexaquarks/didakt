@@ -163,8 +163,10 @@ fn queue_filter_cancel_and_empty_results_keep_hidden_papers_safe() {
     assert!(workspace.handle_paste("started".into()));
     let preview = wait(&mut workspace, "Apply");
     assert!(!preview.contains("Next paper"), "{preview}");
+    assert!(!preview.contains("y  Cite"), "{preview}");
     key(&mut workspace, KeyCode::Esc);
     let cancelled = wait(&mut workspace, "Next paper");
+    assert!(cancelled.contains("y  Cite"), "{cancelled}");
     assert!(
         cancelled
             .lines()
@@ -1394,6 +1396,38 @@ fn scrolling_actions_moves_focus_without_finishing_the_paper() {
     key(&mut workspace, KeyCode::Enter);
     wait(&mut workspace, "Browse saved papers");
     assert!(store.load_queue().unwrap().is_finished(&paper.id));
+}
+
+#[test]
+fn actions_footer_clicks_cancel_or_run_only_the_visible_selection() {
+    let profile = Profile::new();
+    let paper = profile.save_and_queue("2611.23014", "Active queue paper", 1, true);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, &paper.title);
+
+    for (width, height) in [(144, 43), (80, 24), (38, 12)] {
+        key(&mut workspace, KeyCode::Char('a'));
+        let menu = wait_at(&mut workspace, "Cancel", width, height);
+        click(&mut workspace, &menu, "Cancel", width, height);
+        let restored = wait_at(&mut workspace, "Up next", width, height);
+        assert!(!restored.contains("Enter  Select"), "{restored}");
+
+        key(&mut workspace, KeyCode::Char('a'));
+        let menu = wait_at(&mut workspace, "Select", width, height);
+        assert!(menu.contains("❯ Finish"), "{menu}");
+        // The old button is stale as soon as the terminal changes size.
+        click(&mut workspace, &menu, "Select", width - 1, height);
+        let menu = wait_at(&mut workspace, "❯ Finish", width, height);
+        click(&mut workspace, &menu, "Select", width, height);
+        let finished = wait_at(&mut workspace, "Undo", width, height);
+        click(&mut workspace, &finished, "Undo", width, height);
+        wait_at(&mut workspace, &paper.title, width, height);
+    }
+
+    let queue = ResearchStore::new(profile.library()).load_queue().unwrap();
+    assert_eq!(queue.up_next()[0].id, paper.id);
+    assert!(!queue.is_finished(&paper.id));
 }
 
 #[test]

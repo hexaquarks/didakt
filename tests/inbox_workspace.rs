@@ -243,13 +243,24 @@ fn subject_search_and_date_jump_find_deduplicated_cross_listings() {
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
     let picker = render(&workspace, width, height);
-    assert!(picker.contains("Jump to date"), "{picker}");
+    assert!(picker.contains("┌ Jump to date"), "{picker}");
     assert!(picker.contains("Search by date"), "{picker}");
+    click_label(&mut workspace, width, height, "Esc  Close");
+    let closed = render(&workspace, width, height);
+    assert!(!closed.contains("┌ Jump to date"), "{closed}");
+
+    press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
+    click_label(&mut workspace, width, height, "Enter  Select");
+    let selected = render(&workspace, width, height);
+    assert!(!selected.contains("┌ Jump to date"), "{selected}");
+
+    press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
     for character in "2025-01-12".chars() {
         press(&mut workspace, KeyCode::Char(character), KeyModifiers::NONE);
     }
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     let jumped = render(&workspace, width, height);
+    assert!(!jumped.contains("┌ Jump to date"), "{jumped}");
     assert!(jumped.contains("Cross-listed arrival"), "{jumped}");
     assert_eq!(
         jumped.matches("Cross-listed arrival").count(),

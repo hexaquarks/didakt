@@ -35,7 +35,7 @@ pub(super) struct Entry {
     subjects: BTreeSet<&'static str>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Source {
     Paper(Box<Paper>),
     Notebook(ProjectId),

@@ -3515,6 +3515,56 @@ fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
 }
 
 #[test]
+fn cancelling_all_notes_search_restores_the_note_preview_and_scroll_position() {
+    let profile = Profile::new();
+    for version in 1..=8 {
+        let path = profile.notes_path(version);
+        let lines = (1..=32)
+            .map(|line| format!("Observation {version}, line {line}"))
+            .collect::<Vec<_>>();
+        fs::write(&path, lines.join("\n\n")).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        let timestamp = std::time::UNIX_EPOCH + Duration::from_secs(version.into());
+        file.set_modified(timestamp).unwrap();
+    }
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    let render = |app: &Workspace| screen_at(app, 58, 18);
+    type_text(&mut workspace, "/Observation");
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::End);
+    let list = render(&workspace);
+    assert!(list.contains("Observation 1"), "{list}");
+
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(render(&workspace), list);
+
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::End);
+    let preview = render(&workspace);
+    assert!(preview.contains("line 32"), "{preview}");
+
+    for suffix in [" 5", " nothing"] {
+        press(&mut workspace, KeyCode::Char('/'));
+        assert!(workspace.handle_paste(suffix.into()));
+        let editing = render(&workspace);
+        assert!(!editing.contains("t  All types"), "{editing}");
+        assert!(!editing.contains("r  Edited"), "{editing}");
+        assert!(editing.contains("Enter  Apply"), "{editing}");
+        press(&mut workspace, KeyCode::Esc);
+        assert_eq!(render(&workspace), preview);
+    }
+
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Enter);
+    let editor = render(&workspace);
+    assert!(editor.contains("Observation 1,"), "{editor}");
+    assert!(!editor.contains("Observation 8,"), "{editor}");
+}
+
+#[test]
 fn all_notes_choice_fields_preview_without_filtering_and_cancel_in_place() {
     let profile = Profile::new();
     fs::write(profile.notes_path(1), "Field survey").unwrap();

@@ -865,6 +865,11 @@ impl Workspace {
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        // A resize can arrive before the next frame recalculates modal hit targets.
+        if self.screen.get() != screen && self.overlay_open() {
+            return true;
+        }
+
         if matches!(mouse.kind, MouseEventKind::Down(_))
             && (mouse.kind != MouseEventKind::Down(MouseButton::Left)
                 || !self.over_reader(mouse, screen))

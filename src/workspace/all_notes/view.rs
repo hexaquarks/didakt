@@ -390,7 +390,11 @@ impl AllNotes {
     }
 
     fn draw_sort(&self, frame: &mut Frame, area: Rect, compact: bool) -> u16 {
-        if self.behind.is_some() || self.pending.is_some() || self.catalog.warning.is_some() {
+        if self.typing()
+            || self.behind.is_some()
+            || self.pending.is_some()
+            || self.catalog.warning.is_some()
+        {
             return area.width;
         }
 
@@ -450,7 +454,9 @@ impl AllNotes {
         let narrow = row.width < 52;
         let gap = if narrow { 1 } else { HEADER_GAP };
         let filter = |key: &'static str, label: &str| {
-            if narrow {
+            if self.typing() {
+                Line::styled(label.to_owned(), theme::muted())
+            } else if narrow {
                 Line::from(vec![
                     Span::styled(key, theme::text().bg(theme::KEYCAP)),
                     Span::styled(format!(" {label}▾"), theme::active_tab(true)),

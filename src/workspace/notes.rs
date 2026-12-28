@@ -107,7 +107,7 @@ pub(super) struct Preview {
     width: u16,
     rows: Vec<PreviewRow>,
     rows_with_scrollbar: Option<Vec<PreviewRow>>,
-    offset: usize,
+    pub(super) offset: usize,
     scroll_limit: usize,
     height: u16,
     scroll: ListScroll,

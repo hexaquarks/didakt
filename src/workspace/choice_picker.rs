@@ -28,7 +28,6 @@ const MAX_VISIBLE_OPTIONS: usize = 15;
 const DIALOG_ROWS: u16 = 5;
 const MARKER_WIDTH: u16 = 2;
 const POINTER_WIDTH: u16 = 2;
-const BUTTON_GAP: u16 = 2;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Choice {
@@ -164,14 +163,21 @@ impl Picker {
         );
 
         view::draw_footer_rule(frame, rule);
-        let mut controls = Controls {
+        let labels_visible = self.cursor.labels_fit(list, MARKER_WIDTH);
+        let cancel = ("Esc", "Cancel");
+        let [select, cancel] = if labels_visible {
+            view::draw_dialog_actions(frame, footer, [("Enter", "Select"), cancel], true)
+        } else {
+            let [cancel] = view::draw_dialog_actions(frame, footer, [cancel], false);
+            [Rect::default(), cancel]
+        };
+        self.controls.set(Controls {
             screen: frame.area(),
             dialog: area,
-            labels_visible: self.cursor.labels_fit(list, MARKER_WIDTH),
-            ..Controls::default()
-        };
-        controls.draw_actions(frame, footer);
-        self.controls.set(controls);
+            labels_visible,
+            select,
+            cancel,
+        });
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
@@ -180,30 +186,6 @@ impl Picker {
             self.cursor.hover_rows(frame, hover);
         }
         hover.paint_all(frame, [controls.select, controls.cancel]);
-    }
-}
-
-impl Controls {
-    fn draw_actions(&mut self, frame: &mut Frame, area: Rect) {
-        let mut x = area.x;
-        let actions = [
-            (&mut self.select, "Enter", "Select", true),
-            (&mut self.cancel, "Esc", "Cancel", false),
-        ];
-        for (target, key, label, primary) in actions {
-            if primary && !self.labels_visible {
-                continue;
-            }
-            let line = theme::dialog_keys(&[(key, label)], primary);
-            let width = line.width() as u16;
-            if area.is_empty() || width > area.right().saturating_sub(x) {
-                break;
-            }
-
-            *target = Rect::new(x, area.y, width, 1);
-            frame.render_widget(line, *target);
-            x += width + BUTTON_GAP;
-        }
     }
 }
 

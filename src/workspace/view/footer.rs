@@ -46,6 +46,29 @@ pub(super) fn footer_content(area: Rect) -> Rect {
 
 pub(in crate::workspace) const CHECKLIST_WIDTH: u16 = 65;
 
+/// Click targets must match the exact key and label that fit on this frame.
+pub(in crate::workspace) fn draw_dialog_actions<const N: usize>(
+    frame: &mut Frame,
+    area: Rect,
+    bindings: [(&str, &str); N],
+    primary: bool,
+) -> [Rect; N] {
+    let mut hits = [Rect::default(); N];
+    let mut x = area.x;
+    for (index, binding) in bindings.into_iter().enumerate() {
+        let line = theme::dialog_keys(&[binding], primary && index == 0);
+        let width = line.width() as u16;
+        if area.is_empty() || width > area.right().saturating_sub(x) {
+            break;
+        }
+
+        hits[index] = Rect::new(x, area.y, width, 1);
+        frame.render_widget(line, hits[index]);
+        x += width + CONTROL_GAP as u16;
+    }
+    hits
+}
+
 pub(in crate::workspace) fn draw_checklist_actions(
     frame: &mut Frame,
     area: Rect,
@@ -698,9 +721,8 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         );
     }
 
-    if (saved || workspace.on_reading_queue() || project_papers)
-        && workspace.cite_target().is_some()
-    {
+    let queue_actions = workspace.on_reading_queue() && !workspace.dashboard.queue.searching();
+    if (saved || queue_actions || project_papers) && workspace.cite_target().is_some() {
         footer.cite_shortcut();
     }
 

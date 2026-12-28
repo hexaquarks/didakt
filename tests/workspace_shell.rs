@@ -1351,6 +1351,45 @@ fn status_bar_opens_keybindings_directly_in_wide_and_compact_terminals() {
 }
 
 #[test]
+fn keybindings_mouse_controls_search_apply_clear_and_close() {
+    for (width, height, name) in [(144, 43, "Keybindings"), (58, 18, "Help")] {
+        let mut workspace = Workspace::default();
+        let initial = draw(&workspace, width, height);
+        click_label(&mut workspace, &initial, name);
+        let help = draw(&workspace, width, height);
+        click_label(&mut workspace, &help, "Search commands");
+        assert!(workspace.handle_paste("resize".into()));
+
+        let editing = draw(&workspace, width, height);
+        click_label(&mut workspace, &editing, "Apply");
+        let filtered = draw(&workspace, width, height);
+        assert!(text(&filtered).contains("Resize pane"));
+        assert!(!workspace.handle_paste("ignored".into()));
+
+        click_label(&mut workspace, &filtered, "Search");
+        let editing = draw(&workspace, width, height);
+        click_label(&mut workspace, &editing, "Clear");
+        let cleared = draw(&workspace, width, height);
+        assert_eq!(text(&cleared), text(&help));
+        click_label(&mut workspace, &cleared, "Esc  Close");
+        assert_eq!(draw(&workspace, width, height), initial);
+    }
+}
+
+#[test]
+fn keybindings_search_recognizes_the_compact_help_label() {
+    let mut workspace = Workspace::default();
+    let compact = draw(&workspace, 58, 18);
+    click_label(&mut workspace, &compact, "Help");
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("help".into()));
+
+    let results = text(&draw(&workspace, 58, 18));
+    assert!(results.contains("Ctrl-x ?"), "{results}");
+    assert!(!results.contains("No matching shortcuts"), "{results}");
+}
+
+#[test]
 fn keybindings_paste_edits_only_the_active_search() {
     let mut workspace = Workspace::default();
     let screen = draw(&workspace, COLUMNS, ROWS);

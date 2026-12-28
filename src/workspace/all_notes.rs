@@ -17,7 +17,7 @@ use crate::{
     paper::{Paper, PaperId},
     paper_source::PaperSource,
     projects::{Project, ProjectId},
-    scrollbar::ListScroll,
+    scrollbar::{ListPosition, ListScroll},
 };
 
 use super::{
@@ -91,6 +91,15 @@ struct NotebookVisit {
     previous: Box<AllNotes>,
 }
 
+#[derive(Default)]
+struct SearchOrigin {
+    query: String,
+    selected: Option<Source>,
+    scroll: ListPosition,
+    preview_focused: bool,
+    preview_offset: usize,
+}
+
 pub(super) struct SuspendedNote {
     mode: Mode,
     editor: Notes,
@@ -100,7 +109,7 @@ pub(super) struct SuspendedNote {
 enum Mode {
     #[default]
     List,
-    Search(Box<Search<String>>),
+    Search(Box<Search<SearchOrigin>>),
     Preview,
     Edit {
         title: String,
@@ -379,6 +388,39 @@ impl AllNotes {
         }
     }
 
+    fn start_search(&mut self) {
+        let origin = SearchOrigin {
+            query: self.query.clone(),
+            selected: self.selected().map(|entry| entry.source.clone()),
+            scroll: self.scroll.get_mut().position(),
+            preview_focused: matches!(self.mode, Mode::Preview),
+            preview_offset: self.preview.get_mut().offset,
+        };
+
+        let field = Search::new(self.query.clone(), origin);
+        self.mode = Mode::Search(Box::new(field));
+    }
+
+    fn cancel_search(&mut self, origin: SearchOrigin) {
+        self.query = origin.query;
+        self.mode = Mode::List;
+        self.filter(origin.selected.as_ref());
+
+        // A refreshed catalog may no longer contain the note that owned the preview.
+        let Some(selected) = self.selected() else {
+            return;
+        };
+        if Some(&selected.source) != origin.selected.as_ref() {
+            return;
+        }
+
+        *self.scroll.get_mut() = ListScroll::at(origin.scroll);
+        self.preview.get_mut().offset = origin.preview_offset;
+        if origin.preview_focused {
+            self.mode = Mode::Preview;
+        }
+    }
+
     fn search_key(&mut self, key: KeyEvent) {
         let Mode::Search(field) = &mut self.mode else {
             return;
@@ -386,16 +428,16 @@ impl AllNotes {
 
         match key.code {
             KeyCode::Esc => {
-                self.query = field.previous.clone();
-                self.mode = Mode::List;
+                let origin = std::mem::take(&mut field.previous);
+                self.cancel_search(origin);
             }
             KeyCode::Enter => self.mode = Mode::List,
-            _ => {
-                field.edit(key);
+            _ if field.edit(key) => {
                 self.query = field.query();
+                self.filter(None);
             }
+            _ => {}
         }
-        self.filter(None);
     }
 
     pub(super) fn paste(&mut self, text: &str, mode: super::EditorInputMode) -> bool {
@@ -720,10 +762,7 @@ impl Workspace {
                     self.focus_pane(Focus::Navigation);
                 }
             }
-            KeyCode::Char('/') => {
-                let field = Search::new(notes.query.clone(), notes.query.clone());
-                notes.mode = Mode::Search(Box::new(field));
-            }
+            KeyCode::Char('/') => notes.start_search(),
             KeyCode::Char('s') if notes.behind.is_none() => {
                 let subjects = self.discovery.followed_in(crate::discovery::Sources::All);
                 let picker = Picker::subjects(subjects, notes.subjects.as_ref());
