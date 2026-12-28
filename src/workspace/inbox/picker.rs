@@ -17,6 +17,7 @@ use ratatui_textarea::TextArea;
 use time::Date;
 
 use crate::workspace::terminal_icons;
+use crate::workspace::text::{draw_single_line, edit_text};
 use crate::workspace::view::{
     CHECKLIST_WIDTH, dialog_content, draw_checklist_actions, draw_dialog_actions, draw_footer_rule,
     shortcut_rows,
@@ -415,7 +416,7 @@ impl Picker {
             KeyCode::Backspace | KeyCode::Delete | KeyCode::Left | KeyCode::Right
                 if self.focus == Focus::Search =>
             {
-                self.search.input(key)
+                edit_text(&mut self.search, key)
             }
             _ => false,
         };
@@ -554,13 +555,48 @@ impl Picker {
     fn refilter(&mut self) {
         let query = self.search.lines()[0].to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
+        let exact = query.trim();
+        let native =
+            exact.starts_with("doaj:") && crate::taxonomy::subscription_route(exact).is_some();
         self.matches = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| words.iter().all(|word| entry.searchable.contains(word)))
+            .filter(|(_, entry)| {
+                if native {
+                    return matches!(&entry.choice, Choice::Subject(Some(key)) if key == exact);
+                }
+                words.iter().all(|word| entry.searchable.contains(word))
+            })
             .map(|(index, _)| index)
             .collect();
+
+        // Keep column widths stable, but qualify a route only while its
+        // other saved scope is also in the filtered list.
+        if self.origin != DraftOrigin::Saved {
+            let shown: Vec<_> = self
+                .matches
+                .iter()
+                .filter_map(|&index| match &self.entries[index].choice {
+                    Choice::Subject(Some(key)) => Some(key.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let codes: Vec<_> = self
+                .matches
+                .iter()
+                .filter_map(|&index| {
+                    let Choice::Subject(Some(key)) = &self.entries[index].choice else {
+                        return None;
+                    };
+                    (key.starts_with("doaj:") || key.starts_with("epmc:"))
+                        .then(|| (index, subscription_details(key, &shown).0))
+                })
+                .collect();
+            for (index, code) in codes {
+                self.entries[index].code = code;
+            }
+        }
 
         self.selected = 0;
         *self.scroll.get_mut() = ListScroll::default();
@@ -664,12 +700,12 @@ impl Picker {
         let input = field.inner(area);
 
         if input.width < MIN_QUERY_COLUMNS {
-            frame.render_widget(&self.search, Rect { height: 1, ..area });
+            draw_single_line(frame, Rect { height: 1, ..area }, &self.search);
             return;
         }
 
         frame.render_widget(field, area);
-        frame.render_widget(&self.search, input);
+        draw_single_line(frame, input, &self.search);
     }
 
     fn draw_matches(&self, frame: &mut Frame, area: Rect, narrow: bool) {
@@ -1014,6 +1050,25 @@ mod tests {
     }
 
     #[test]
+    fn doaj_exact_key_does_not_match_a_longer_native_key_or_keep_a_duplicate_label() {
+        let subscriptions = vec![
+            "doaj:linguistics",
+            "doaj:linguistics-and-language-social-sciences",
+            "subfield:1203",
+        ];
+        let mut picker = Picker::subjects(subscriptions, None);
+        picker.handle(Event::Paste("doaj:linguistics".into()));
+        assert_eq!(picker.matches.len(), 1);
+        let entry = &picker.entries[picker.matches[0]];
+        assert!(!entry.code.contains("DOAJ"));
+        picker.toggle();
+        assert!(matches!(
+            picker.apply(),
+            Result::Apply(Some(keys)) if keys == BTreeSet::from(["doaj:linguistics".into()])
+        ));
+    }
+
+    #[test]
     fn mixed_picker_finds_both_native_scopes_by_their_shared_browse_name_and_code() {
         for term in ["eng.SY", "Systems and Control"] {
             let mut picker = Picker::subjects(vec!["eess.SY", "subfield:2207"], None);
@@ -1315,6 +1370,17 @@ mod tests {
         let search = picker.search_area.get();
         assert_row(&screen, search, 0, "c");
         assert_eq!(screen[(search.x + 1, search.y)].bg, theme::FOCUS);
+    }
+
+    #[test]
+    fn subject_search_reveals_the_full_query_after_widening() {
+        let mut picker = Picker::subjects(vec!["cs.AI"], None);
+        picker.handle(Event::Paste("machine learning".into()));
+        draw(&picker, 10, 8);
+
+        let wide = draw(&picker, 58, 18);
+        let text: String = wide.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("machine learning"), "{text}");
     }
 
     #[test]

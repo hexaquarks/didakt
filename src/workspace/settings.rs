@@ -160,7 +160,7 @@ struct SettingsLayout {
     sidebar: [Rect; 3],
     divider: Rect,
     content: Rect,
-    options: [Rect; 3],
+    options: [Rect; 4],
     hints: Rect,
     cancel: Rect,
     apply: Rect,
@@ -391,8 +391,13 @@ impl SettingsDialog {
         use Provider::*;
 
         let side_by_side = || {
-            let [first, second, _] = SettingsLayout::new(screen).options;
+            let [first, second, ..] = SettingsLayout::new(screen).options;
             first.y == second.y
+        };
+
+        let single_row = || {
+            let [_, second, third, _] = SettingsLayout::new(screen).options;
+            second.y == third.y
         };
 
         let page = if self.show_sources { Sources } else { General };
@@ -412,7 +417,8 @@ impl SettingsDialog {
                 Sources => Source(OpenAlex),
                 Source(OpenAlex) => Source(Arxiv),
                 Source(Arxiv) => Source(EuropePmc),
-                Source(EuropePmc) => ReadableOnly,
+                Source(EuropePmc) => Source(Doaj),
+                Source(Doaj) => ReadableOnly,
                 Cancel => Apply,
                 Apply => page,
                 _ => Cancel,
@@ -423,7 +429,8 @@ impl SettingsDialog {
                 Cancel => Row(Preference::ChatLevel),
                 Row(row) => row.previous(),
                 Source(Arxiv) => Source(OpenAlex),
-                ReadableOnly => Source(EuropePmc),
+                ReadableOnly => Source(Doaj),
+                Source(Doaj) => Source(EuropePmc),
                 Source(EuropePmc) => Source(Arxiv),
                 Source(OpenAlex) => Sources,
                 _ => Apply,
@@ -434,7 +441,8 @@ impl SettingsDialog {
                 Sources => Keybindings,
                 Source(OpenAlex) => Source(Arxiv),
                 Source(Arxiv) => Source(EuropePmc),
-                Source(EuropePmc) => ReadableOnly,
+                Source(EuropePmc) => Source(Doaj),
+                Source(Doaj) => ReadableOnly,
                 Cancel | Apply => page,
                 _ => Cancel,
             },
@@ -444,12 +452,14 @@ impl SettingsDialog {
                 Sources => General,
                 Keybindings | Source(OpenAlex) => Sources,
                 Source(Arxiv) => Source(OpenAlex),
-                ReadableOnly => Source(EuropePmc),
+                ReadableOnly => Source(Doaj),
+                Source(Doaj) => Source(EuropePmc),
                 Source(EuropePmc) => Source(Arxiv),
                 Cancel | Apply => page,
             },
             KeyCode::Left | KeyCode::Char('h') => match self.focus {
-                Source(EuropePmc) if side_by_side() => Source(Arxiv),
+                Source(EuropePmc) if single_row() => Source(Arxiv),
+                Source(Doaj) if side_by_side() => Source(EuropePmc),
                 Source(Arxiv) if side_by_side() => Source(OpenAlex),
                 Source(_) | ReadableOnly => Sources,
                 Apply => Cancel,
@@ -458,7 +468,8 @@ impl SettingsDialog {
             KeyCode::Right | KeyCode::Char('l') => match self.focus {
                 General => Row(Preference::InputMode),
                 Sources => Source(self.detail),
-                Source(Arxiv) if side_by_side() => Source(EuropePmc),
+                Source(Arxiv) if single_row() => Source(EuropePmc),
+                Source(EuropePmc) if side_by_side() => Source(Doaj),
                 Source(OpenAlex) if side_by_side() => Source(Arxiv),
                 Cancel => Apply,
                 _ => return,
@@ -471,7 +482,7 @@ impl SettingsDialog {
     fn handle_click(&mut self, screen: Rect, point: Position) -> Option<SettingsAction> {
         let layout = SettingsLayout::new(screen);
         let [general, sources, keys] = layout.sidebar;
-        let [first, second, third] = layout.options;
+        let [first, _, third, fourth] = layout.options;
 
         if general.contains(point) {
             self.select(Control::General);
@@ -490,8 +501,10 @@ impl SettingsDialog {
         } else if providers::pdf_row(&layout).contains(point) {
             self.select(Control::ReadableOnly);
             return self.activate();
-        } else if first.contains(point) || second.contains(point) || third.contains(point) {
-            let provider = if first.contains(point) {
+        } else if layout.options.iter().any(|area| area.contains(point)) {
+            let provider = if fourth.contains(point) {
+                Provider::Doaj
+            } else if first.contains(point) {
                 Provider::OpenAlex
             } else if third.contains(point) {
                 Provider::EuropePmc
@@ -513,6 +526,7 @@ impl SettingsDialog {
             Control::Source(Provider::OpenAlex) => layout.options[0],
             Control::Source(Provider::Arxiv) => layout.options[1],
             Control::Source(Provider::EuropePmc) => layout.options[2],
+            Control::Source(Provider::Doaj) => layout.options[3],
             Control::Cancel => layout.cancel,
             Control::Apply => layout.apply,
             Control::Row(_) => layout.content,
@@ -832,6 +846,35 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doaj_keyboard_focus_returns_to_adjacent_sources_on_short_screens() {
+        use Control::{ReadableOnly, Source};
+        use KeyCode::{BackTab, Down, Left, Right, Up};
+        use Provider::{Arxiv, Doaj, EuropePmc};
+
+        let screen = Rect::new(0, 0, 90, 6);
+        let mut dialog = SettingsDialog::new(Default::default());
+        dialog.select(Control::Sources);
+        dialog.select(Source(Arxiv));
+        for (key, expected) in [
+            (Right, Source(EuropePmc)),
+            (Right, Source(Doaj)),
+            (Down, ReadableOnly),
+            (BackTab, Source(Doaj)),
+            (BackTab, Source(EuropePmc)),
+            (Down, Source(Doaj)),
+            (Down, ReadableOnly),
+            (Up, Source(Doaj)),
+            (Up, Source(EuropePmc)),
+            (Right, Source(Doaj)),
+            (Left, Source(EuropePmc)),
+            (Left, Source(Arxiv)),
+        ] {
+            dialog.move_focus(key, screen);
+            assert!(dialog.focus == expected, "unexpected focus after {key:?}");
+        }
+    }
 
     #[test]
     fn dialog_hidden_settings_menu_cannot_open_keybindings() {

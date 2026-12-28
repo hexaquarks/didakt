@@ -10,7 +10,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::Paragraph,
 };
-use ratatui_textarea::{CursorMove, TextArea};
+use ratatui_textarea::TextArea;
 
 use crate::workspace::{confirmation, terminal_icons, view};
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
     theme,
 };
 
-use super::{ProjectSourceSave, ProjectWrite, list::Cursor};
+use super::{ProjectGuard, ProjectSourceSave, ProjectWrite, list::Cursor};
 
 const DIALOG_WIDTH: u16 = 80;
 const LIST_HEIGHT: u16 = 20;
@@ -50,13 +50,14 @@ pub(super) struct Destinations {
 
 pub(super) struct NameForm {
     name: TextArea<'static>,
+    first_column: Cell<usize>,
     target: NameTarget,
     focused: NameFocus,
 }
 
 enum NameTarget {
     Create,
-    Rename(ProjectId),
+    Rename(ProjectId, String),
     CreateAndAdd(Box<Destinations>),
 }
 
@@ -72,6 +73,7 @@ pub(super) struct AddPicker {
     row_count: usize,
     project: ProjectId,
     search: TextArea<'static>,
+    first_column: Cell<usize>,
     search_focused: bool,
     cursor: Cursor<PaperId>,
     selected: Vec<PaperId>,
@@ -87,7 +89,7 @@ pub(super) struct Confirm {
 
 enum Confirmation {
     Archive(ProjectId),
-    Remove(ProjectId, PaperId),
+    Remove(ProjectId, PaperId, Option<uuid::Uuid>),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -108,7 +110,7 @@ impl Dialog {
     }
 
     pub(super) fn rename(id: ProjectId, current: &str) -> Self {
-        Self::name(NameTarget::Rename(id), current)
+        Self::name(NameTarget::Rename(id, current.to_owned()), current)
     }
 
     pub(super) fn create_for_paper(picker: Box<Destinations>) -> Self {
@@ -118,6 +120,7 @@ impl Dialog {
     fn name(target: NameTarget, current: &str) -> Self {
         Self::Name(Box::new(NameForm {
             name: field(current),
+            first_column: Cell::default(),
             target,
             focused: NameFocus::Field,
         }))
@@ -128,6 +131,7 @@ impl Dialog {
             row_count: saved.entries().len(),
             project,
             search: field(""),
+            first_column: Cell::default(),
             search_focused: false,
             cursor: Cursor::default(),
             selected: Vec::new(),
@@ -178,7 +182,12 @@ impl Dialog {
         })
     }
 
-    pub(super) fn remove_paper(id: ProjectId, project: &str, paper: &Paper) -> Self {
+    pub(super) fn remove_paper(
+        id: ProjectId,
+        project: &str,
+        last_removal: Option<uuid::Uuid>,
+        paper: &Paper,
+    ) -> Self {
         Self::Confirm(Confirm {
             title: "Remove from project?",
             label: "Remove",
@@ -188,7 +197,7 @@ impl Dialog {
                 paper.title.clone(),
                 "The saved paper is kept.".into(),
             ],
-            command: Confirmation::Remove(id, paper.id.clone()),
+            command: Confirmation::Remove(id, paper.id.clone(), last_removal),
             submit_focused: Cell::default(),
         })
     }
@@ -280,7 +289,7 @@ impl Dialog {
                 if click.is_some_and(|point| layout.field.contains(point)) {
                     form.focused = NameFocus::Field;
                     if let Some(point) = click {
-                        place_caret(&mut form.name, layout.field, point);
+                        place_caret(&mut form.name, layout.field, point, form.first_column.get());
                     }
                 }
             }
@@ -499,7 +508,7 @@ impl NameForm {
     fn title(&self) -> &'static str {
         match &self.target {
             NameTarget::Create => "New project",
-            NameTarget::Rename(_) => "Rename project",
+            NameTarget::Rename(..) => "Rename project",
             NameTarget::CreateAndAdd(_) => "New project for this paper",
         }
     }
@@ -529,7 +538,13 @@ impl NameForm {
                 },
                 None,
             ),
-            NameTarget::Rename(id) => (ProjectCommand::Rename { id: *id, name }, None),
+            NameTarget::Rename(id, original) => {
+                return DialogAction::Submit(ProjectWrite {
+                    command: ProjectCommand::Rename { id: *id, name },
+                    ensure_saved: None,
+                    expected: Some(ProjectGuard::Name(original.clone())),
+                });
+            }
             NameTarget::CreateAndAdd(picker) => {
                 let papers = vec![picker.source.paper.id.clone()];
                 (
@@ -542,13 +557,14 @@ impl NameForm {
         DialogAction::Submit(ProjectWrite {
             command,
             ensure_saved,
+            expected: None,
         })
     }
 
     fn submit_label(&self) -> &'static str {
         match self.target {
             NameTarget::Create => "Create",
-            NameTarget::Rename(_) => "Save",
+            NameTarget::Rename(..) => "Save",
             NameTarget::CreateAndAdd(_) => "Create & add",
         }
     }
@@ -559,12 +575,13 @@ impl NameForm {
             let source = picker.source.summary(layout.body.width);
             frame.render_widget(Line::styled(source, theme::muted()), layout.body);
         }
-        draw_field(
+        let first_column = draw_field(
             frame,
             layout.field,
             &self.name,
             self.focused == NameFocus::Field,
         );
+        self.first_column.set(first_column);
     }
 }
 
@@ -652,6 +669,7 @@ impl Destinations {
                     papers: vec![self.source.paper.id.clone()],
                 },
                 ensure_saved: self.source.ensure_saved(),
+                expected: None,
             }),
         }
     }
@@ -789,7 +807,12 @@ impl AddPicker {
             if layout.field.contains(point) || layout.label.contains(point) {
                 self.search_focused = true;
                 if layout.field.contains(point) {
-                    place_caret(&mut self.search, layout.field, point);
+                    place_caret(
+                        &mut self.search,
+                        layout.field,
+                        point,
+                        self.first_column.get(),
+                    );
                 }
                 return DialogAction::Stay;
             }
@@ -834,6 +857,7 @@ impl AddPicker {
                 papers: self.selected.clone(),
             },
             ensure_saved: None,
+            expected: None,
         })
     }
 
@@ -876,7 +900,8 @@ impl AddPicker {
             Line::styled("Search saved papers", theme::muted()),
             layout.label,
         );
-        draw_field(frame, layout.field, &self.search, self.search_focused);
+        let first_column = draw_field(frame, layout.field, &self.search, self.search_focused);
+        self.first_column.set(first_column);
 
         let rows = self.rows(saved, projects);
         self.cursor
@@ -929,17 +954,21 @@ impl Confirm {
     }
 
     fn submit(&self) -> DialogAction {
-        let command = match &self.command {
-            Confirmation::Archive(id) => ProjectCommand::Archive(*id),
-            Confirmation::Remove(id, paper) => ProjectCommand::Remove {
-                id: *id,
-                paper: paper.clone(),
-            },
+        let (command, expected) = match &self.command {
+            Confirmation::Archive(id) => (ProjectCommand::Archive(*id), None),
+            Confirmation::Remove(id, paper, revision) => {
+                let remove = ProjectCommand::Remove {
+                    id: *id,
+                    paper: paper.clone(),
+                };
+                (remove, Some(ProjectGuard::LastRemoval(*revision)))
+            }
         };
 
         DialogAction::Submit(ProjectWrite {
             command,
             ensure_saved: None,
+            expected,
         })
     }
 
@@ -1155,16 +1184,13 @@ pub(super) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
             | KeyCode::Backspace
             | KeyCode::Delete
     ) {
-        field.input(key);
+        crate::workspace::text::edit_text(field, key);
     }
 }
 
-pub(super) fn place_caret(field: &mut TextArea<'_>, area: Rect, point: Position) {
-    let (row_offset, column_offset) = field.scroll_offset();
-    let row = usize::from(row_offset + point.y.saturating_sub(area.y));
-    let column = usize::from(column_offset + point.x.saturating_sub(area.x));
-    let cursor = field.screen_to_data(row, column);
-    field.move_cursor(CursorMove::Jump(cursor.0 as u16, cursor.1 as u16));
+fn place_caret(field: &mut TextArea<'_>, area: Rect, point: Position, first_column: usize) {
+    let column = first_column + usize::from(point.x.saturating_sub(area.x));
+    crate::workspace::text::place_caret(field, column);
 }
 
 pub(super) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
@@ -1175,16 +1201,22 @@ pub(super) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
         .unwrap_or_default()
 }
 
-pub(super) fn draw_field(frame: &mut Frame, area: Rect, field: &TextArea<'_>, focused: bool) {
+pub(super) fn draw_field(
+    frame: &mut Frame,
+    area: Rect,
+    field: &TextArea<'_>,
+    focused: bool,
+) -> usize {
     // A zero-width render scrolls the editor past the last character on resize.
     if area.is_empty() {
-        return;
+        return 0;
     }
 
     if focused {
-        frame.render_widget(field, area);
+        crate::workspace::text::draw_single_line(frame, area, field)
     } else {
         frame.render_widget(Line::styled(value(field), theme::text()), area);
+        0
     }
 }
 
@@ -1225,7 +1257,7 @@ fn dialog_frame_and_keys() {
     };
     for dialog in [
         destinations(),
-        Dialog::remove_paper(id, "Language study", &paper),
+        Dialog::remove_paper(id, "Language study", None, &paper),
         Dialog::create_for_paper(picker),
         Dialog::create(),
         Dialog::rename(id, "Language study"),
@@ -1267,7 +1299,7 @@ fn dialog_removal_needs_visible_consequences() {
     let mut projects = Projects::default();
     let id = projects.create("Study").unwrap();
     let paper = crate::workspace::dialog_tests::paper();
-    let dialog = Dialog::remove_paper(id, "Study", &paper);
+    let dialog = Dialog::remove_paper(id, "Study", None, &paper);
 
     for height in [9, 10] {
         let layout = dialog.layout(Rect::new(0, 0, 80, height), false);

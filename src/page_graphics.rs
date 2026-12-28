@@ -157,7 +157,7 @@ pub struct PageGraphics {
     pub(crate) palette: Option<PaletteAction>,
     pub(crate) palette_anchor: Option<Position>,
     pub(crate) palette_area: Rect,
-    pending_drags: VecDeque<(selection::Selection, Option<Ink>)>,
+    pending_drags: VecDeque<(selection::Selection, annotations::HighlightRequest)>,
     selection: selection::Selection,
     picker_image: Option<picker::PickerImage>,
     wheel_anchor: Option<(Position, PageHit)>,

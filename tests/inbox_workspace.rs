@@ -1786,6 +1786,118 @@ fn importing_stars_waits_for_refresh_and_excludes_hidden_domains_and_topics() {
 }
 
 #[test]
+fn doaj_star_survives_restart_in_the_inbox_picker() {
+    let profile = tempfile::tempdir().unwrap();
+    let open = || {
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf")).unwrap()
+    };
+    let mut workspace = open();
+    press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
+    press(&mut workspace, KeyCode::Char('u'), KeyModifiers::NONE);
+    let providers = render(&workspace, 120, 28);
+    assert!(providers.contains("DOAJ"), "{providers}");
+
+    for action in [
+        KeyCode::Up,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+        KeyCode::Char('f'),
+    ] {
+        press(&mut workspace, action, KeyModifiers::NONE);
+    }
+    for letter in "doaj:linguistics".chars() {
+        press(&mut workspace, KeyCode::Char(letter), KeyModifiers::NONE);
+    }
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Char('s'), KeyModifiers::NONE);
+    wait(&mut workspace, |workspace| {
+        render(workspace, 120, 28).contains("Following")
+    });
+    drop(workspace);
+
+    let mut restarted = open();
+    wait(&mut restarted, |workspace| {
+        render(workspace, 120, 28).contains("Following")
+    });
+    open_inbox(&mut restarted);
+
+    let started = Instant::now();
+    let request = loop {
+        restarted.poll();
+        assert!(restarted.take_inbox_request().is_none());
+        if let Some(request) = restarted.take_arrival_request() {
+            break request;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{}",
+            render(&restarted, 120, 28)
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(
+        request.filter,
+        didakt::discovery::ArrivalFilter::Doaj("doaj:linguistics")
+    );
+
+    press(&mut restarted, KeyCode::Char('s'), KeyModifiers::NONE);
+    for (width, height) in [(120, 28), (58, 18)] {
+        let picker = render(&restarted, width, height);
+        assert!(picker.contains("Language and Linguistics"), "{picker}");
+    }
+}
+
+#[test]
+fn browse_subjects_opens_the_tree_and_returns_to_the_first_follow() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let pdf = profile.path().join("pdf");
+    let mut workspace = Workspace::with_profile(library, pdf).unwrap();
+    open_inbox(&mut workspace);
+
+    assert!(!render(&workspace, 144, 43).contains("Browse subjects"));
+    wait(&mut workspace, |app| {
+        render(app, 144, 43).contains("Browse subjects")
+    });
+
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
+    let filtered = render(&workspace, 58, 18);
+    assert!(!filtered.contains("Browse subjects"), "{filtered}");
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
+
+    for (width, height) in [(144, 43), (58, 18)] {
+        let welcome = render(&workspace, width, height);
+        assert!(
+            welcome.contains("You don’t follow any subjects yet"),
+            "{welcome}"
+        );
+        assert!(welcome.contains("Star subjects"), "{welcome}");
+        assert!(welcome.contains("b  Browse subjects"), "{welcome}");
+
+        click_label(&mut workspace, width, height, "Browse subjects");
+        let browser = render(&workspace, width, height);
+        assert!(browser.contains("Favorites"), "{browser}");
+        press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+
+        assert!(render(&workspace, width, height).contains("Browse subjects"));
+        press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(render(&workspace, width, height).contains("Favorites"));
+        press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    }
+
+    press(&mut workspace, KeyCode::Char('b'), KeyModifiers::NONE);
+    filter_and_star_galaxies(&mut workspace);
+    let request = next_request(&mut workspace);
+    assert_eq!(request.subject(), "astro-ph.GA");
+
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    let checking = render(&workspace, 144, 43);
+    assert!(checking.contains("Checking"), "{checking}");
+    assert!(!checking.contains("Browse subjects"), "{checking}");
+}
+
+#[test]
 fn starring_a_subject_adds_it_to_favorites_and_the_inbox_picker() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
@@ -1922,6 +2034,10 @@ fn a_held_response_cannot_commit_after_another_workspace_unfollows() {
     wait(&mut workspace, |workspace| {
         render(workspace, 80, 24).contains("No starred subjects")
     });
+    let retained = render(&workspace, 80, 24);
+    assert!(retained.contains("Galaxies"), "{retained}");
+    assert!(!retained.contains("Browse subjects"), "{retained}");
+
     let state = InboxStore::new(&library).load().unwrap();
     assert_eq!(state.events().len(), 1);
     assert_eq!(state.checkpoint("astro-ph.GA"), None);
@@ -1967,6 +2083,10 @@ fn open_inbox(workspace: &mut Workspace) {
 
 fn star_galaxies(workspace: &mut Workspace) {
     press(workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
+    filter_and_star_galaxies(workspace);
+}
+
+fn filter_and_star_galaxies(workspace: &mut Workspace) {
     press(workspace, KeyCode::Char('f'), KeyModifiers::NONE);
     for letter in "astro-ph.GA".chars() {
         press(workspace, KeyCode::Char(letter), KeyModifiers::NONE);

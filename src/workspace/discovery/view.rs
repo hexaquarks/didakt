@@ -1555,6 +1555,7 @@ impl FeedControls {
             _ if paused => "Sort",
             Feed::BestMatch => "Best match",
             Feed::MostCited => "Most cited",
+            _ if matches!(discovery.eligible_route(), Some(super::Route::Doaj(_))) => "Indexed",
             _ => "Newest",
         };
 

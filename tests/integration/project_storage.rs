@@ -103,6 +103,42 @@ fn journal_recovery_removes_active_and_archived_membership_and_keeps_the_resaved
 }
 
 #[test]
+fn a_journal_cannot_remove_links_from_the_same_live_bookmark() {
+    let profile = tempfile::tempdir().unwrap();
+    let directory = profile.path().join("library");
+    let library = Library::new(directory.clone());
+    let (first, second) = save_both_editions(&library);
+    let store = ResearchStore::new(directory.clone());
+    let project = store
+        .apply_project(ProjectCommand::Create {
+            name: "Preserve both editions".into(),
+            papers: vec![first.id.clone(), second.id.clone()],
+        })
+        .unwrap()
+        .id;
+
+    let workspace = directory.join("workspace");
+    let state = workspace.join("research.json");
+    let before = fs::read(&state).unwrap();
+    let journal = workspace.join("pending-library-unlink.json");
+    let record = fs::read(directory.join(format!("{}.json", first.id))).unwrap();
+    fs::write(&journal, &record).unwrap();
+
+    assert!(store.load_projects().is_err());
+    assert!(store.unlink_saved(&second.id).is_err());
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(fs::read(&journal).unwrap(), record);
+
+    fs::remove_file(journal).unwrap();
+    let projects = store.load_projects().unwrap();
+    assert_eq!(
+        projects.get(project).unwrap().papers(),
+        &[first.id, second.id]
+    );
+    assert_eq!(library.load().unwrap().entries().len(), 2);
+}
+
+#[test]
 fn invalid_or_missing_editions_do_not_publish_a_staged_project() {
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path().join("library");
@@ -164,6 +200,100 @@ fn paper(version: NonZeroU32) -> Paper {
         published_at: None,
         publication: None,
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_research_write_cannot_start_a_saved_removal() {
+    use std::process::Command;
+
+    use nix::sys::resource::{Resource::RLIMIT_FSIZE, getrlimit, setrlimit};
+
+    const CHILD_LIBRARY: &str = "DIDAKT_LIMITED_UNLINK_LIBRARY";
+    if let Some(directory) = std::env::var_os(CHILD_LIBRARY) {
+        let directory = std::path::PathBuf::from(directory);
+        let store = ResearchStore::new(directory.clone());
+        let signal = directory.join("limited-writer");
+        assert_eq!(fs::read(&signal).unwrap(), b"ready");
+
+        // Restore the soft limit before the test runtime writes its coverage profile.
+        let (soft, hard) = getrlimit(RLIMIT_FSIZE).unwrap();
+        setrlimit(RLIMIT_FSIZE, 512, hard).unwrap();
+        let result = store.unlink_saved(&paper(NonZeroU32::MIN).id);
+        setrlimit(RLIMIT_FSIZE, soft, hard).unwrap();
+
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::FileTooLarge);
+        fs::write(signal, b"rejected".repeat(256)).unwrap();
+        return;
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    let directory = profile.path().join("library");
+    let library = Library::new(directory.clone());
+    let (first, second) = save_both_editions(&library);
+    let store = ResearchStore::new(directory.clone());
+    let project = store
+        .apply_project(ProjectCommand::Create {
+            name: "Long-term study ".repeat(200),
+            papers: vec![first.id.clone(), second.id.clone()],
+        })
+        .unwrap()
+        .id;
+    store
+        .apply_queue(QueueCommand::Add {
+            id: first.id.clone(),
+            queued_at: time::OffsetDateTime::UNIX_EPOCH,
+            opened_at: None,
+        })
+        .unwrap();
+    let before = library.load().unwrap();
+    let state = directory.join("workspace/research.json");
+    let bytes = fs::read(&state).unwrap();
+
+    let signal = directory.join("limited-writer");
+    fs::write(&signal, b"ready").unwrap();
+
+    // Ignore SIGXFSZ only in the child so an oversized write returns FileTooLarge.
+    let output = Command::new("sh")
+        .args(["-c", "trap '' XFSZ && exec \"$@\"", "limited-writer"])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "project_storage::a_failed_research_write_cannot_start_a_saved_removal",
+        ])
+        .env(CHILD_LIBRARY, &directory)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Limited writer failed ({}): {}{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // A larger write must work again after the simulated failure.
+    assert_eq!(fs::read(signal).unwrap(), b"rejected".repeat(256));
+
+    assert_eq!(library.load().unwrap().entries(), before.entries());
+    assert_eq!(fs::read(&state).unwrap(), bytes);
+    assert!(
+        !directory
+            .join("workspace/pending-library-unlink.json")
+            .exists()
+    );
+
+    let reopened = ResearchStore::new(directory);
+    assert_eq!(reopened.load_queue().unwrap().up_next()[0].id, first.id);
+    let projects = reopened.load_projects().unwrap();
+    assert_eq!(
+        projects.get(project).unwrap().papers(),
+        &[first.id.clone(), second.id.clone()]
+    );
+
+    reopened.unlink_saved(&first.id).unwrap();
+    let projects = reopened.load_projects().unwrap();
+    assert_eq!(projects.get(project).unwrap().papers(), &[second.id]);
+    assert!(reopened.load_queue().unwrap().up_next().is_empty());
 }
 
 #[cfg(unix)]
@@ -237,4 +367,63 @@ fn renaming_a_project_keeps_unrecognized_data_in_the_shared_file() {
     let project = &saved["projects"][0];
     assert_eq!(project["name"], "Final");
     assert_eq!(project["metadata"], metadata);
+}
+
+#[test]
+fn rediscovering_a_revised_doaj_pdf_keeps_resume_queue_and_project_on_the_saved_copy() {
+    let profile = tempfile::tempdir().unwrap();
+    let path = profile.path().join("library");
+    let edition = |bytes: &[u8]| {
+        let mut article = paper(NonZeroU32::MIN);
+        article.id = PaperId::Doaj {
+            doaj_id: "fedcba9876543210fedcba9876543210".into(),
+            pdf_digest: blake3::hash(bytes).to_hex().to_string(),
+        };
+        article
+    };
+    let mut bytes = include_bytes!("../fixtures/pixel-smoke.pdf").to_vec();
+    let original = edition(&bytes);
+    bytes.push(b' ');
+    let revised = edition(&bytes);
+    let position = ReadingPosition {
+        page: 2,
+        pdf_scroll_row: 6,
+        pdf_scroll_page_rows: 42,
+    };
+    let library = Library::new(path.clone());
+    library.save(original.clone(), position).unwrap();
+
+    let store = ResearchStore::new(path.clone());
+    let project = store
+        .apply_project(ProjectCommand::Create {
+            name: "Readings".into(),
+            papers: vec![original.id.clone()],
+        })
+        .unwrap()
+        .id;
+    store
+        .apply_queue(QueueCommand::Add {
+            id: original.id.clone(),
+            opened_at: None,
+            queued_at: time::OffsetDateTime::UNIX_EPOCH,
+        })
+        .unwrap();
+    library.ensure_saved(revised.clone()).unwrap();
+
+    let reopened = Library::new(path.clone());
+    assert_eq!(reopened.load().unwrap().entries().len(), 2);
+    let saved = reopened.ensure_saved(original).unwrap();
+    assert_eq!(saved.position, position);
+    let other = reopened.ensure_saved(revised).unwrap();
+    assert_eq!(other.position, ReadingPosition::default());
+
+    let research = ResearchStore::new(path);
+    let projects = research.load_projects().unwrap();
+    let papers = projects.get(project).unwrap().papers();
+    assert!(papers.contains(&saved.paper.id));
+    assert!(!papers.contains(&other.paper.id));
+    assert_eq!(
+        research.load_queue().unwrap().up_next()[0].id,
+        saved.paper.id
+    );
 }

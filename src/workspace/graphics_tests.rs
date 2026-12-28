@@ -334,6 +334,142 @@ fn reading_progress_requires_one_continuous_foreground_visit() {
 }
 
 #[test]
+fn retrying_a_failed_first_bookmark_counts_continued_reading_on_the_same_page() {
+    let (profile, mut workspace, id) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    // Drain only library replies so real-time polls cannot interrupt the simulated visit.
+    let start = Instant::now();
+    for second in 0..6 {
+        workspace.poll_reading_progress(start + Duration::from_secs(second));
+    }
+
+    let root = profile.path().join("library");
+    let lock = root.join(".lock");
+    if lock.is_file() {
+        fs::remove_file(&lock).unwrap();
+    }
+    fs::create_dir_all(&lock).unwrap();
+    workspace
+        .dashboard
+        .save(test_paper(id.clone()), ReadingPosition::default());
+    workspace.poll_reading_progress(start + Duration::from_secs(6));
+
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while workspace.dashboard.membership_error(&id).is_none() {
+        workspace.poll_library();
+        assert!(Instant::now() < deadline, "Expected a failed bookmark");
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    fs::remove_dir(lock).unwrap();
+    workspace
+        .dashboard
+        .save(test_paper(id.clone()), ReadingPosition::default());
+
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while workspace.dashboard.saved().position(&id).is_none() {
+        workspace.poll_library();
+        assert!(Instant::now() < deadline, "Bookmark retry did not finish");
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    let library = Library::new(root);
+    let retried = library.load().unwrap();
+    assert!(retried.record(&id).unwrap().progress.viewed.is_empty());
+
+    for second in 7..=13 {
+        workspace.poll_reading_progress(start + Duration::from_secs(second));
+    }
+    drop(workspace);
+
+    let saved = library.load().unwrap();
+    assert_eq!(saved.record(&id).unwrap().progress.viewed, [1].into());
+}
+
+#[test]
+fn chat_recovery_after_unbookmark_counts_a_new_visit_to_a_previously_finished_edition() {
+    use super::research::{QueueCommand, ResearchStore};
+    use crate::conversation_storage::{CompletedTurn, ConversationStorage};
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("library");
+    let pdf = profile.path().join("pdf");
+    fs::create_dir_all(&pdf).unwrap();
+    let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    let sibling = PaperId::new(id.work_id(), NonZeroU32::new(2).unwrap());
+    fs::write(pdf.join(format!("{id}.pdf")), PDF).unwrap();
+
+    let library = Library::new(root.clone());
+    let other = library.ensure_saved(test_paper(sibling.clone())).unwrap();
+    library.ensure_saved(test_paper(id.clone())).unwrap();
+    let store = ResearchStore::new(root.clone());
+    store
+        .apply_queue(QueueCommand::Add {
+            id: id.clone(),
+            queued_at: OffsetDateTime::UNIX_EPOCH,
+            opened_at: None,
+        })
+        .unwrap();
+    store.apply_queue(QueueCommand::Finish(id.clone())).unwrap();
+
+    let open = || {
+        let mut workspace = Workspace::with_profile(root.clone(), pdf.clone()).unwrap();
+        *workspace.graphics.get_mut() = PageGraphics::for_test();
+        workspace.open(test_paper(id.clone()));
+        workspace
+    };
+    let mut reader = open();
+    assert!(wait_for_pdf(&mut reader).contains("1/2"));
+    reader.record_pdf_presentation();
+    let chats = ConversationStorage::new(&root);
+    let turn = CompletedTurn {
+        question: "Which page shows the first figure?".into(),
+        answer: "The first physical page.".into(),
+        cited_pages: vec![1],
+    };
+
+    let conversations = root.join("conversations");
+    fs::create_dir_all(&conversations).unwrap();
+    let lock = fs::File::create(conversations.join(".lock")).unwrap();
+    lock.lock().unwrap();
+    reader.assistant.restore_chat(&id, vec![turn.clone()]);
+    reader.checkpoint_chat(&id);
+    wait_for_frame(&mut reader, |frame| frame.contains("Could not save chat"));
+    assert!(reader.dashboard.queue.is_finished(&id));
+    assert!(chats.load(&id).unwrap().is_empty());
+    drop(lock);
+
+    store.unlink_saved(&id).unwrap();
+    assert!(!store.load_queue().unwrap().is_finished(&id));
+    press(&mut reader, KeyCode::Char('s'));
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while reader.dashboard.persisted_chat_turns(&id) != 1 {
+        reader.poll();
+        assert!(Instant::now() < deadline, "{}", render(&reader));
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    press(&mut reader, KeyCode::Right);
+    wait_for_frame(&mut reader, |frame| frame.contains("2/2"));
+    reader.record_pdf_presentation();
+    let now = Instant::now();
+    for second in 0..=6 {
+        reader.poll_reading_progress(now + Duration::from_secs(second));
+    }
+    drop(reader);
+
+    let saved = Library::new(root.clone()).load().unwrap();
+    assert_eq!(saved.record(&sibling), Some(&other));
+    assert!(chats.load(&sibling).unwrap().is_empty());
+    assert_eq!(chats.load(&id).unwrap(), [turn]);
+    assert!(wait_for_pdf(&mut open()).contains("2/2"));
+    let record = saved.record(&id).unwrap();
+    assert_eq!(record.position.page, 2);
+    assert_eq!(record.progress.viewed, [2].into());
+    assert_eq!(record.progress.page_count, 2);
+}
+
+#[test]
 fn discovery_opens_pdf_graphics_and_restores_the_selected_result() {
     let (_profile, mut workspace, id) = open_graphics_fixture();
     let first = wait_for_pdf(&mut workspace);
@@ -2258,6 +2394,24 @@ fn pdf_search_owns_plain_q_and_printable_shortcuts_only_while_editing() {
     assert!(!workspace.accepts_paste());
     let quit = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
     assert!(workspace.handle_key(quit).is_break());
+}
+
+#[test]
+fn pdf_find_reveals_the_query_after_widening_without_moving_the_caret() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Marine readings in Montréal".into()));
+    press(&mut workspace, KeyCode::Left);
+
+    let mut narrow = Terminal::new(TestBackend::new(20, 12)).unwrap();
+    narrow.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(narrow.backend().to_string().contains("Montréal"));
+
+    let wide = render(&workspace);
+    assert!(wide.contains("/ Marine readings in Montréal"), "{wide}");
+    assert!(workspace.handle_paste("Z".into()));
+    assert!(render(&workspace).contains("Marine readings in MontréaZl"));
 }
 
 #[test]

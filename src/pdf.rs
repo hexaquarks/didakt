@@ -22,7 +22,7 @@ mod preview;
 mod recent;
 mod revision;
 pub(crate) mod search;
-pub(crate) use external::{ArchiveRestriction, check_edition, external_url};
+pub(crate) use external::{ArchiveRestriction, check_edition, external_url, publisher_url};
 pub(crate) use preview::PreviewPdf;
 pub(crate) use revision::CachedPdfRevision;
 
@@ -33,6 +33,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 pub struct PdfCache {
     directory: PathBuf,
     previews: preview::StagedPreviews,
+    publishers: Arc<external::Publishers>,
     recent: Arc<recent::RecentPdfs>,
     pub(crate) europe: Arc<crate::openalex::EuropeAccess>,
 }
@@ -42,6 +43,7 @@ impl PdfCache {
         Self {
             directory,
             previews: preview::StagedPreviews::default(),
+            publishers: Arc::default(),
             recent: Arc::default(),
             europe: Arc::default(),
         }
@@ -159,7 +161,10 @@ impl PdfCache {
     }
 
     fn stage_download(&self, id: &PaperId, url: &str) -> io::Result<(NamedTempFile, PageGeometry)> {
-        if matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
+        if matches!(
+            id,
+            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. } | PaperId::Doaj { .. }
+        ) {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;

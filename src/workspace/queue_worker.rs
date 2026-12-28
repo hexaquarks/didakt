@@ -22,9 +22,9 @@ pub(super) enum QueueJob {
         initial_position: Option<ReadingPosition>,
     },
     Opened(PaperId, OffsetDateTime),
-    Finish(PaperId),
-    Remove(PaperId),
-    Move(PaperId, MoveDirection),
+    Finish(PaperId, OffsetDateTime),
+    Remove(PaperId, OffsetDateTime),
+    Move(PaperId, OffsetDateTime, MoveDirection),
     Undo(QueueUndo),
 }
 
@@ -187,7 +187,13 @@ impl QueueJob {
         let update = if matches!(self, Self::Opened(..)) {
             store.apply_queue(self.command())?
         } else {
-            store.apply_queue_with(|| self.command())?
+            let expected = match self {
+                Self::Move(id, since, _) | Self::Finish(id, since) | Self::Remove(id, since) => {
+                    Some((id, *since))
+                }
+                _ => None,
+            };
+            store.apply_queue_with(expected, || self.command())?
         };
         Ok((update.queue, update.outcome))
     }
@@ -206,9 +212,9 @@ impl QueueJob {
                 id: id.clone(),
                 at: *at,
             },
-            Self::Finish(id) => QueueCommand::Finish(id.clone()),
-            Self::Remove(id) => QueueCommand::Remove(id.clone()),
-            Self::Move(id, direction) => QueueCommand::Move {
+            Self::Finish(id, _) => QueueCommand::Finish(id.clone()),
+            Self::Remove(id, _) => QueueCommand::Remove(id.clone()),
+            Self::Move(id, _, direction) => QueueCommand::Move {
                 id: id.clone(),
                 direction: *direction,
             },

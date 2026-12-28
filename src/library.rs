@@ -332,16 +332,15 @@ impl Library {
         fs::remove_file(path)
     }
 
-    /// Move the saved record into the unlink journal while holding the library write lock.
-    pub(crate) fn stage_unlink(
+    /// The caller holds the library write lock until both the record and its memberships are removed.
+    pub(crate) fn prepare_unlink(
         &self,
         id: &PaperId,
-        journal: &Path,
         expected_save: Option<uuid::Uuid>,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<(PathBuf, String)>> {
         let path = self.path(id)?;
         let Some(record) = read_optional_record(&path)? else {
-            return Ok(false);
+            return Ok(None);
         };
 
         if expected_save.is_some_and(|expected| record.save_id != expected) {
@@ -350,25 +349,27 @@ impl Library {
             ));
         }
 
-        fs::rename(path, journal)?;
-        Ok(true)
+        Ok(Some((path, record.paper.title)))
     }
 
-    /// Merge with any pages read in another session without changing its resume position.
-    pub(crate) fn record_page(
+    /// The caller checks Finished under this same library lock.
+    pub(crate) fn record_pages_locked(
         &self,
         id: &PaperId,
-        page: usize,
-        page_count: usize,
+        save_id: uuid::Uuid,
+        pages: &ReadingProgress,
     ) -> io::Result<Option<ReadingProgress>> {
         let path = self.path(id)?;
-        let _lock = self.lock_writes()?;
         let Some(mut record) = read_optional_record(&path)? else {
             return Ok(None);
         };
+        if record.save_id != save_id {
+            return Ok(None);
+        }
 
-        if record.progress.viewed.insert(page) {
-            record.progress.page_count = page_count;
+        if !pages.viewed.is_subset(&record.progress.viewed) {
+            record.progress.viewed.extend(&pages.viewed);
+            record.progress.page_count = pages.page_count;
             self.write_record(&path, &record)?;
         }
 
@@ -376,17 +377,17 @@ impl Library {
     }
 
     pub fn update_position(&self, id: &PaperId, position: ReadingPosition) -> io::Result<()> {
-        self.update_position_if_saved(id, position).map(|_| ())
+        self.update_position_record(id, position, |_| true)
+            .map(|_| ())
     }
 
-    /// Returns false when the version was absent under the write lock.
-    pub(crate) fn update_position_if_saved(
+    pub(crate) fn update_bookmark_position(
         &self,
         id: &PaperId,
+        save_id: uuid::Uuid,
         position: ReadingPosition,
-    ) -> io::Result<bool> {
-        self.update_position_record(id, position, None)
-            .map(|record| record.is_some())
+    ) -> io::Result<Option<SavedPaper>> {
+        self.update_position_record(id, position, |record| record.save_id == save_id)
     }
 
     /// Advance a saved record only if it still matches, and return the current record.
@@ -395,14 +396,19 @@ impl Library {
         expected: &SavedPaper,
         position: ReadingPosition,
     ) -> io::Result<Option<SavedPaper>> {
-        self.update_position_record(&expected.paper.id, position, Some(expected))
+        // Pages viewed in another window are independent of a pending resume update.
+        self.update_position_record(&expected.paper.id, position, |record| {
+            expected.save_id == record.save_id
+                && expected.paper == record.paper
+                && expected.position == record.position
+        })
     }
 
     fn update_position_record(
         &self,
         id: &PaperId,
         position: ReadingPosition,
-        expected: Option<&SavedPaper>,
+        current: impl FnOnce(&SavedPaper) -> bool,
     ) -> io::Result<Option<SavedPaper>> {
         let path = self.path(id)?;
         let _lock = self.lock_writes()?;
@@ -410,12 +416,7 @@ impl Library {
             return Ok(None);
         };
 
-        // Progress writes are independent of the initial save and its pending resume update.
-        if let Some(expected) = expected
-            && (expected.save_id != record.save_id
-                || expected.paper != record.paper
-                || expected.position != record.position)
-        {
+        if !current(&record) {
             return Ok(Some(record));
         }
 
@@ -424,14 +425,19 @@ impl Library {
         Ok(Some(record))
     }
 
+    pub(crate) fn saved_record(&self, id: &PaperId) -> io::Result<Option<SavedPaper>> {
+        read_optional_record(&self.path(id)?)
+    }
+
     pub(crate) fn saved_paper(&self, id: &PaperId) -> io::Result<Option<Paper>> {
-        Ok(read_optional_record(&self.path(id)?)?
+        Ok(self
+            .saved_record(id)?
             .map(|entry| entry.paper)
             .filter(|paper| paper.id == *id))
     }
 
     pub(crate) fn is_saved(&self, id: &PaperId) -> io::Result<bool> {
-        Ok(read_optional_record(&self.path(id)?)?.is_some())
+        Ok(self.saved_record(id)?.is_some())
     }
 
     fn path(&self, id: &PaperId) -> io::Result<PathBuf> {

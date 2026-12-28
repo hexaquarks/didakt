@@ -185,7 +185,11 @@ impl Follow {
                 || self.checkpoint.is_some_and(|last| last.date() < at.date()))
             && matches!(
                 crate::taxonomy::subscription_route(subject),
-                Some(crate::discovery::Route::OpenAlex(_) | crate::discovery::Route::EuropePmc(_))
+                Some(
+                    crate::discovery::Route::OpenAlex(_)
+                        | crate::discovery::Route::Doaj(_)
+                        | crate::discovery::Route::EuropePmc(_)
+                )
             )
     }
 }
@@ -912,6 +916,7 @@ impl Inbox {
 
             let provider = match subscription_route(subject).map(|route| route.provider()) {
                 Some(Provider::EuropePmc) => "Europe PMC",
+                Some(Provider::Doaj) => "DOAJ",
                 Some(Provider::OpenAlex) => "OpenAlex",
                 Some(Provider::Arxiv) => "arXiv",
                 None => continue,
@@ -919,6 +924,14 @@ impl Inbox {
             *label = format!("{provider} / {label}");
         }
         labels
+    }
+
+    pub(in crate::workspace) fn has_no_follows(&self) -> bool {
+        !self.awaiting_initial_state
+            && self.refresh_pending.is_empty()
+            && self.storage_error.is_none()
+            && self.state.follows.is_empty()
+            && self.state.paused.is_empty()
     }
 
     pub fn status(&self) -> Status {
@@ -1074,12 +1087,11 @@ impl Inbox {
                 && status.is_empty()
                 && self.state.sources != Sources::Unavailable
             {
-                let message = if self.state.paused.is_empty() {
-                    "No starred subjects"
-                } else {
-                    "No starred subjects for this provider"
-                };
-                status.push(message.into());
+                if !self.state.paused.is_empty() {
+                    status.push("No starred subjects for this provider".into());
+                } else if !self.view.empty_unfiltered_feed() {
+                    status.push("No starred subjects".into());
+                }
             }
             None
         };
@@ -1102,7 +1114,15 @@ impl Inbox {
             .map(|check| check.page);
 
         let retry = !errors.is_empty() || !problems.is_empty();
+        let offer_browse = self.view.empty_unfiltered_feed()
+            && self.has_no_follows()
+            && self.state.sources != Sources::Unavailable
+            && !retry
+            && checking.is_none()
+            && status.is_empty();
+
         Status {
+            offer_browse,
             active_window,
             quota_paused,
             lines: status,
@@ -1459,6 +1479,31 @@ mod tests {
 
         inbox.set_sources(Sources::OpenAlex);
         assert!(!inbox.status().lines.contains(&imported));
+    }
+
+    #[test]
+    fn browse_invitation_requires_confirmed_empty_membership() {
+        let mut inbox = Inbox::default();
+        inbox.awaiting_initial_state = true;
+        assert!(!inbox.status().offer_browse);
+
+        inbox.apply_reply(Reply::Loaded(Err(io::Error::other("read failed"))));
+        assert!(!inbox.status().offer_browse);
+
+        inbox.refresh_pending.push_back(Refresh::Automatic);
+        inbox.apply_reply(Reply::Refreshed {
+            at: OffsetDateTime::now_utc(),
+            data: Ok((InboxState::default(), BTreeSet::new())),
+        });
+        assert!(inbox.status().offer_browse);
+
+        inbox.set_sources(Sources::Unavailable);
+        assert!(!inbox.status().offer_browse);
+
+        inbox.set_sources(Sources::OpenAlex);
+        inbox.replace_state(state_with_saved_subset());
+        assert!(inbox.state.follows.is_empty());
+        assert!(!inbox.status().offer_browse);
     }
 
     #[test]

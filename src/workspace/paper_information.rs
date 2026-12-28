@@ -80,6 +80,7 @@ impl Dialog {
             PaperId::ArxivRecord { .. } => (paper.id.source_url(), "Submitted"),
             PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
+            PaperId::Doaj { doaj_id, .. } => (format!("DOAJ {doaj_id}"), "Published"),
             PaperId::EuropePmc { pmcid, .. } => (format!("Europe PMC {pmcid}"), "Published"),
             PaperId::OpenAlex { openalex_id, .. } => {
                 (format!("OpenAlex {openalex_id}"), "Published")
@@ -87,6 +88,15 @@ impl Dialog {
         };
         if let Some(date) = paper.published_at {
             dialog.push(&format!("{date_label}  {}", date.date()), theme::dialog());
+        } else if let Some(year) = paper.publication_year() {
+            dialog.push(&format!("{date_label}  {year}"), theme::dialog());
+        }
+        if let Some(indexed) = paper
+            .publication
+            .as_ref()
+            .and_then(|details| details.indexed_at)
+        {
+            dialog.push(&format!("Indexed  {}", indexed.date()), theme::dialog());
         }
         dialog.push(&source, theme::muted());
         if !paper.categories.is_empty() {

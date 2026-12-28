@@ -724,6 +724,54 @@ fn searching_a_legacy_id_ignores_case_and_the_caret_follows_focus() {
 }
 
 #[test]
+fn saved_search_reveals_the_draft_after_widening_and_after_deletion() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Marine observations"]);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Marine observations in Montréal".into()));
+
+    let compact = render_at(&workspace, 28, 12);
+    assert!(compact.contains("Montréal"), "{compact}");
+    let wide = render_at(&workspace, 144, 43);
+    assert!(
+        wide.contains("Search Marine observations in Montréal"),
+        "{wide}"
+    );
+
+    render_at(&workspace, 28, 12);
+    for _ in " observations in Montréal".chars() {
+        press(&mut workspace, KeyCode::Backspace);
+    }
+    let edited = render_at(&workspace, 28, 12);
+    assert!(edited.contains("Search Marine"), "{edited}");
+}
+
+#[test]
+fn saved_search_keeps_combining_marks_and_joined_glyphs_with_the_caret() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Marine observations"]);
+    press(&mut workspace, KeyCode::Char('/'));
+
+    let query = "Cafe\u{301}👩‍🔬";
+    assert!(workspace.handle_paste(query.into()));
+    press(&mut workspace, KeyCode::Left);
+    let wide = render_at(&workspace, 120, 28);
+    assert!(wide.contains(query), "{wide}");
+
+    press(&mut workspace, KeyCode::Left);
+    let compact = render_at(&workspace, 58, 18);
+    assert!(compact.contains(query), "{compact}");
+    assert!(workspace.handle_paste("X".into()));
+    assert!(render_at(&workspace, 120, 28).contains("CafXe\u{301}👩‍🔬"));
+
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Delete);
+    assert!(render_at(&workspace, 120, 28).contains("Search CafXe\u{301} "));
+    press(&mut workspace, KeyCode::Backspace);
+    assert!(render_at(&workspace, 120, 28).contains("Search CafX "));
+}
+
+#[test]
 fn search_caret_movement_and_delete_edit_the_preview_without_removing_a_paper() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Galaxy paper"]);

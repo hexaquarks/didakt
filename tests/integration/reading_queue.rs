@@ -410,6 +410,41 @@ fn restart_recovers_an_interrupted_unlink_and_keeps_a_newly_saved_copy_and_sidec
 }
 
 #[test]
+fn ambiguous_queue_membership_blocks_writes_without_discarding_an_entry() {
+    let profile = Profile::new();
+    let edition = paper("2611.34934", 1);
+    profile.save(&edition);
+    let client = profile.client();
+    add(&client, &edition.id);
+
+    let path = profile.directory().join("workspace/research.json");
+    let original = fs::read(&path).unwrap();
+    let state: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let entry = &state["queue"]["up_next"][0];
+    for (bucket, duplicate) in [("up_next", entry), ("finished", &entry["id"])] {
+        let mut damaged = state.clone();
+        damaged["queue"][bucket]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate.clone());
+        let bytes = serde_json::to_vec(&damaged).unwrap();
+        fs::write(&path, &bytes).unwrap();
+
+        assert!(
+            client
+                .apply_queue(QueueCommand::Finish(edition.id.clone()))
+                .is_err()
+        );
+        assert!(client.unlink_saved(&edition.id).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    fs::write(path, original).unwrap();
+    let queue = client.load_queue().unwrap();
+    assert_eq!(up_next_ids(&queue), [&edition.id]);
+}
+
+#[test]
 fn unreadable_research_state_is_preserved_and_blocks_unlink() {
     let profile = Profile::new();
     let edition = paper("2611.34934", 1);

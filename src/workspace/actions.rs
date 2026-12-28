@@ -10,6 +10,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::Paragraph,
 };
+use time::OffsetDateTime;
 
 use super::{notebook::ReaderAction, notebook_sources::SourceLink};
 use crate::{
@@ -32,7 +33,7 @@ const MARKER_WIDTH: u16 = 2;
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     Saved,
-    ReadingQueue,
+    ReadingQueue(OffsetDateTime),
     ProjectPapers,
     Browse,
     Inbox,
@@ -410,13 +411,14 @@ impl Workspace {
         }
         if self.on_reading_queue() {
             let id = self.dashboard.queue.selected_id()?;
+            let since = self.dashboard.queue.active_since(id)?;
             return self
                 .dashboard
                 .saved()
                 .entries()
                 .iter()
                 .find(|entry| entry.paper.id == *id)
-                .map(|entry| (&entry.paper, Source::ReadingQueue));
+                .map(|entry| (&entry.paper, Source::ReadingQueue(since)));
         }
         if self.project_screen() {
             return self
@@ -462,7 +464,7 @@ impl Workspace {
 
     fn library_and_queue_actions(&self, paper: &Paper, source: Source) -> Vec<Command> {
         let queue = &self.dashboard.queue;
-        if matches!(source, Source::ReadingQueue) {
+        if matches!(source, Source::ReadingQueue(_)) {
             let mut commands = Vec::new();
             if queue.is_up_next(&paper.id) {
                 commands.push(Command::MoveEarlier(
@@ -645,19 +647,27 @@ impl Workspace {
                 }
             }
             (Command::RetryQueue, _) => self.retry_queue_add(&target.paper.id),
-            (Command::MoveEarlier(true), Source::ReadingQueue) => {
+            (Command::MoveEarlier(true), Source::ReadingQueue(since)) => {
+                self.dashboard.queue_job(QueueJob::Move(
+                    target.paper.id,
+                    since,
+                    MoveDirection::Earlier,
+                ));
+            }
+            (Command::MoveLater(true), Source::ReadingQueue(since)) => {
+                self.dashboard.queue_job(QueueJob::Move(
+                    target.paper.id,
+                    since,
+                    MoveDirection::Later,
+                ));
+            }
+            (Command::FinishReading, Source::ReadingQueue(since)) => {
                 self.dashboard
-                    .queue_job(QueueJob::Move(target.paper.id, MoveDirection::Earlier));
+                    .queue_job(QueueJob::Finish(target.paper.id, since));
             }
-            (Command::MoveLater(true), Source::ReadingQueue) => {
+            (Command::RemoveFromQueue, Source::ReadingQueue(since)) => {
                 self.dashboard
-                    .queue_job(QueueJob::Move(target.paper.id, MoveDirection::Later));
-            }
-            (Command::FinishReading, Source::ReadingQueue) => {
-                self.dashboard.queue_job(QueueJob::Finish(target.paper.id));
-            }
-            (Command::RemoveFromQueue, Source::ReadingQueue) => {
-                self.dashboard.queue_job(QueueJob::Remove(target.paper.id));
+                    .queue_job(QueueJob::Remove(target.paper.id, since));
             }
             _ => {}
         }
@@ -697,7 +707,7 @@ impl Workspace {
             source,
             Source::Browse
                 | Source::Saved
-                | Source::ReadingQueue
+                | Source::ReadingQueue(_)
                 | Source::Inbox
                 | Source::ProjectPapers
                 | Source::ReaderCitation { .. }

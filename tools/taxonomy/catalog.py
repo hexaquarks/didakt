@@ -189,6 +189,44 @@ def browse_fields(nodes, openalex):
     return sorted(fields, key=lambda subject_id: nodes[subject_id]["name"].lower())
 
 
+def doaj_scopes(registry, nodes, labels, routes):
+    # One LCC class can appear under multiple parents in the DOAJ tree.
+    classes = {}
+    for row in rows(DATA / "doaj-lcc.tsv"):
+        code = row["code"]
+        if classes.setdefault(code, row["name"]) != row["name"]:
+            raise ValueError(f"Conflicting DOAJ class: {code}")
+
+    labels["doaj"] = {}
+    routes["doaj"] = {}
+    for row in rows(registry / "doaj.tsv"):
+        key = row["key"]
+        node = nodes.get(row["id"])
+        if not node or not node["code"] or not node["parent"] or "doaj" in node["native"]:
+            raise ValueError(f"Invalid DOAJ target for {key}")
+
+        codes = values(row["codes"])
+        terms = [] if row["terms"] == MISSING else row["terms"].split("|")
+        if (
+            not re.fullmatch(r"doaj:[a-z]+(-[a-z]+)*", key)
+            or not terms
+            or len(set(codes)) != len(codes)
+            or len(set(terms)) != len(terms)
+            or any(code not in classes for code in codes)
+            or any(not re.fullmatch(r"[a-z]+( [a-z]+)*", term) for term in terms)
+        ):
+            raise ValueError(f"Invalid DOAJ query for {key}")
+
+        phrases = " OR ".join(f'"{term}"' for term in terms)
+        description = f"Title or keywords ({phrases})"
+        if codes:
+            classes_used = " OR ".join(f"{code} ({classes[code]})" for code in codes)
+            description = f"Title ({phrases}) OR (keywords or abstract ({phrases}) AND ({classes_used}))"
+        register(labels["doaj"], key, description)
+        register(routes["doaj"], key, node["id"])
+        node["native"]["doaj"] = [key]
+
+
 def build(registry=REGISTRY):
     labels, parents = snapshots()
     routes = {provider: {} for provider in labels}
@@ -216,6 +254,9 @@ def build(registry=REGISTRY):
         register(routes["europe_pmc"], key, node["id"])
         node["native"]["europe_pmc"] = [key]
 
+    fields = browse_fields(nodes, routes["openalex"])
+    doaj_scopes(registry, nodes, labels, routes)
+
     retired = (registry / "retired.txt").read_text().casefold().splitlines()
     codes = visible_codes(nodes, retired)
 
@@ -226,15 +267,15 @@ def build(registry=REGISTRY):
 
     aliases = searchable_aliases(registry, nodes, codes, routes["arxiv"], retired)
     reserved = set(codes) | set(aliases) | set(retired) | set(nodes)
-    for key in routes["europe_pmc"]:
+    for key in routes["europe_pmc"].keys() | routes["doaj"].keys():
         if key in reserved or key in routes["arxiv"] or key in routes["openalex"]:
-            raise ValueError(f"Conflicting biomedical key: {key}")
+            raise ValueError(f"Conflicting provider key: {key}")
 
     validate_links(nodes, parents, routes)
 
     return {
         "nodes": nodes,
-        "fields": browse_fields(nodes, routes["openalex"]),
+        "fields": fields,
         "routes": routes,
         "codes": codes,
         "aliases": aliases,

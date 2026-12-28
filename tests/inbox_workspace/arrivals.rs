@@ -447,7 +447,7 @@ fn concurrent_process_cannot_replace_a_newer_snapshot_or_reinstate_an_unfollow()
         },
     );
     wait(&mut workspace, |app| {
-        render(app, 80, 20).contains("No starred subjects")
+        render(app, 80, 20).contains("Browse subjects")
     });
     let state = InboxStore::new(&root.join("library")).load().unwrap();
     assert_eq!(state.events().len(), 1);
@@ -544,31 +544,36 @@ fn fail_next_check(workspace: &mut Workspace) {
 
 #[test]
 fn matching_offline_details_identify_each_provider_before_the_subject() {
-    let profile = tempfile::tempdir().unwrap();
-    subscriptions(profile.path(), &["epmc:agriculture", "field:11"]);
-    let mut workspace = launch(profile.path());
-    fail_next_check(&mut workspace);
-    fail_next_check(&mut workspace);
-    wait(&mut workspace, |app| {
-        let screen = render(app, 120, 28);
-        screen.contains("Offline") && !screen.contains("Offline for")
-    });
+    for (key_name, provider) in [
+        ("doaj:agriculture-biology", "DOAJ"),
+        ("epmc:agriculture", "Europe PMC"),
+    ] {
+        let profile = tempfile::tempdir().unwrap();
+        subscriptions(profile.path(), &[key_name, "field:11"]);
+        let mut workspace = launch(profile.path());
+        fail_next_check(&mut workspace);
+        fail_next_check(&mut workspace);
+        wait(&mut workspace, |app| {
+            let screen = render(app, 120, 28);
+            screen.contains("Offline") && !screen.contains("Offline for")
+        });
 
-    key(&mut workspace, KeyCode::Char('c'));
-    let first = render(&workspace, 120, 28);
-    assert!(
-        first.contains("Offline for Europe PMC / Agriculture & Biology"),
-        "{first}"
-    );
-    assert!(render(&workspace, 58, 18).contains("Offline for Europe PMC"));
+        key(&mut workspace, KeyCode::Char('c'));
+        let first = render(&workspace, 120, 28);
+        assert!(
+            first.contains(&format!("Offline for {provider} / Agriculture & Biology")),
+            "{first}"
+        );
+        assert!(render(&workspace, 58, 18).contains(&format!("Offline for {provider}")));
 
-    key(&mut workspace, KeyCode::Char('c'));
-    let second = render(&workspace, 120, 28);
-    assert!(
-        second.contains("Offline for OpenAlex / Agriculture & Biology"),
-        "{second}"
-    );
-    assert!(render(&workspace, 58, 18).contains("Offline for OpenAlex"));
+        key(&mut workspace, KeyCode::Char('c'));
+        let second = render(&workspace, 120, 28);
+        assert!(
+            second.contains("Offline for OpenAlex / Agriculture & Biology"),
+            "{second}"
+        );
+        assert!(render(&workspace, 58, 18).contains("Offline for OpenAlex"));
+    }
 }
 
 #[test]
@@ -587,38 +592,46 @@ fn one_failed_route_keeps_the_plain_subject_name() {
 }
 
 #[test]
-fn openalex_pause_keeps_europe_pmc_checks_and_paging_available() {
-    let profile = tempfile::tempdir().unwrap();
-    subscriptions(profile.path(), &["field:17", "epmc:cardiology"]);
-    let mut workspace = launch(profile.path());
-    wait(&mut workspace, |app| {
-        render(app, 100, 26).contains("Checking 1 of 2")
-    });
+fn openalex_pause_keeps_other_providers_checks_and_paging_available() {
+    for (key_name, filter) in [
+        (
+            "epmc:cardiology",
+            ArrivalFilter::EuropePmc("epmc:cardiology"),
+        ),
+        ("doaj:linguistics", ArrivalFilter::Doaj("doaj:linguistics")),
+    ] {
+        let profile = tempfile::tempdir().unwrap();
+        subscriptions(profile.path(), &["field:17", key_name]);
+        let mut workspace = launch(profile.path());
+        wait(&mut workspace, |app| {
+            render(app, 100, 26).contains("Checking 1 of 2")
+        });
 
-    workspace.update_inbox_quota(OpenAlexQuota {
-        retry_in: Some(Duration::from_secs(60)),
-        ..OpenAlexQuota::default()
-    });
-    let first = workspace.take_arrival_request().unwrap();
-    assert_eq!(first.filter, ArrivalFilter::EuropePmc("epmc:cardiology"));
-    deliver(
-        &mut workspace,
-        &first,
-        ArrivalBatch {
-            next: Some(7),
-            ..ArrivalBatch::default()
-        },
-    );
+        workspace.update_inbox_quota(OpenAlexQuota {
+            retry_in: Some(Duration::from_secs(60)),
+            ..OpenAlexQuota::default()
+        });
+        let first = workspace.take_arrival_request().unwrap();
+        assert_eq!(first.filter, filter);
+        deliver(
+            &mut workspace,
+            &first,
+            ArrivalBatch {
+                next: Some(7),
+                ..ArrivalBatch::default()
+            },
+        );
 
-    wait(&mut workspace, |app| {
-        render(app, 100, 26).contains("more across dates")
-    });
-    assert!(workspace.take_arrival_request().is_none());
-    key(&mut workspace, KeyCode::End);
-    key(&mut workspace, KeyCode::Enter);
-    let page = next(&mut workspace);
-    assert_eq!(page.filter, first.filter);
-    assert_eq!(page.start, 7);
+        wait(&mut workspace, |app| {
+            render(app, 100, 26).contains("more across dates")
+        });
+        assert!(workspace.take_arrival_request().is_none());
+        key(&mut workspace, KeyCode::End);
+        key(&mut workspace, KeyCode::Enter);
+        let page = next(&mut workspace);
+        assert_eq!(page.filter, first.filter);
+        assert_eq!(page.start, 7);
+    }
 }
 
 #[test]

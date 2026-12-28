@@ -7,64 +7,76 @@ use crate::catalog::Catalog;
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Sources {
-    #[default]
-    All,
-    #[serde(rename = "both")]
-    ArxivOpenAlex,
-    ArxivEuropePmc,
-    OpenAlexEuropePmc,
-    EuropePmc,
-    Arxiv,
-    OpenAlex,
-    // A saved explicit choice can be paused by Settings, but never saved as empty.
     #[serde(skip)]
     Unavailable,
+    Arxiv,
+    OpenAlex,
+    #[serde(rename = "both")]
+    ArxivOpenAlex,
+    EuropePmc,
+    ArxivEuropePmc,
+    OpenAlexEuropePmc,
+    ArxivOpenAlexEuropePmc,
+    Doaj,
+    ArxivDoaj,
+    OpenAlexDoaj,
+    ArxivOpenAlexDoaj,
+    EuropePmcDoaj,
+    ArxivEuropePmcDoaj,
+    OpenAlexEuropePmcDoaj,
+    #[default]
+    All,
 }
 
 impl Sources {
-    fn select(includes: impl Fn(Provider) -> bool) -> Self {
-        match (
-            includes(Provider::Arxiv),
-            includes(Provider::OpenAlex),
-            includes(Provider::EuropePmc),
-        ) {
-            (true, true, true) => Self::All,
-            (true, true, false) => Self::ArxivOpenAlex,
-            (true, false, true) => Self::ArxivEuropePmc,
-            (false, true, true) => Self::OpenAlexEuropePmc,
-            (true, false, false) => Self::Arxiv,
-            (false, true, false) => Self::OpenAlex,
-            (false, false, true) => Self::EuropePmc,
-            (false, false, false) => Self::Unavailable,
+    // Each variant discriminant is a provider bitmask and its index in SETS.
+    const SETS: [Self; 16] = [
+        Self::Unavailable,
+        Self::Arxiv,
+        Self::OpenAlex,
+        Self::ArxivOpenAlex,
+        Self::EuropePmc,
+        Self::ArxivEuropePmc,
+        Self::OpenAlexEuropePmc,
+        Self::ArxivOpenAlexEuropePmc,
+        Self::Doaj,
+        Self::ArxivDoaj,
+        Self::OpenAlexDoaj,
+        Self::ArxivOpenAlexDoaj,
+        Self::EuropePmcDoaj,
+        Self::ArxivEuropePmcDoaj,
+        Self::OpenAlexEuropePmcDoaj,
+        Self::All,
+    ];
+
+    fn mask(provider: Provider) -> usize {
+        match provider {
+            Provider::Arxiv => 1,
+            Provider::OpenAlex => 2,
+            Provider::EuropePmc => 4,
+            Provider::Doaj => 8,
         }
     }
 
     pub(crate) fn intersect(self, enabled: Self) -> Self {
-        Self::select(|provider| self.allows(provider) && enabled.allows(provider))
+        Self::SETS[self as usize & enabled as usize]
     }
 
     pub(crate) fn allows(self, provider: Provider) -> bool {
-        match self {
-            Self::All => true,
-            Self::Unavailable => false,
-            Self::Arxiv => provider == Provider::Arxiv,
-            Self::OpenAlex => provider == Provider::OpenAlex,
-            Self::EuropePmc => provider == Provider::EuropePmc,
-            Self::ArxivOpenAlex => provider != Provider::EuropePmc,
-            Self::ArxivEuropePmc => provider != Provider::OpenAlex,
-            Self::OpenAlexEuropePmc => provider != Provider::Arxiv,
-        }
+        self as usize & Self::mask(provider) != 0
     }
 
     pub(crate) fn toggle(self, provider: Provider) -> Option<Self> {
-        let updated = Self::select(|source| self.allows(source) != (source == provider));
+        let updated = Self::SETS[self as usize ^ Self::mask(provider)];
         (updated != Self::Unavailable).then_some(updated)
     }
 
     pub(crate) fn global(self) -> Route {
         if self.allows(Provider::OpenAlex) {
             Route::global()
-        } else if self == Self::EuropePmc {
+        } else if self == Self::Doaj {
+            Route::Doaj(None)
+        } else if self.allows(Provider::EuropePmc) && !self.allows(Provider::Arxiv) {
             Route::EuropePmc(None)
         } else {
             Route::Arxiv(None)
@@ -80,17 +92,21 @@ impl Sources {
             return Some(alternate);
         }
 
-        if self.allows(Provider::EuropePmc)
-            && let Some(key) = Catalog::bundled().by_route(route)?.europe_pmc
-            && !matches!(
-                route,
-                Route::OpenAlex(Some(super::OpenAlexFilter::Topic(_)))
-            )
-        {
-            return Some(Route::EuropePmc(Some(key)));
+        // A native journal search never designates a different provider.
+        // Only the shared catalog's primary route can select a journal scope.
+        if matches!(
+            route,
+            Route::Doaj(_)
+                | Route::EuropePmc(_)
+                | Route::OpenAlex(Some(super::OpenAlexFilter::Topic(_)))
+        ) {
+            return None;
         }
 
-        None
+        let subject = Catalog::bundled().by_route(route)?;
+        subject.route_with(Feed::Recent, |provider| {
+            matches!(provider, Provider::EuropePmc | Provider::Doaj) && self.allows(provider)
+        })
     }
 
     pub(crate) fn alternate(self, route: Route, feed: Feed) -> Option<Route> {

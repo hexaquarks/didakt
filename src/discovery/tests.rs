@@ -178,10 +178,19 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
         ArxivOpenAlex,
         ArxivEuropePmc,
         OpenAlexEuropePmc,
+        ArxivOpenAlexEuropePmc,
+        Doaj,
+        ArxivDoaj,
+        OpenAlexDoaj,
+        ArxivOpenAlexDoaj,
+        EuropePmcDoaj,
+        ArxivEuropePmcDoaj,
+        OpenAlexEuropePmcDoaj,
         Unavailable,
     ];
     let cardiac = subject_route("d033", Feed::Recent, &[Provider::OpenAlex]).unwrap();
     let europe = Route::EuropePmc(Some("epmc:cardiology"));
+    let doaj = Route::Doaj(Some("doaj:cardiology-and-cardiovascular-medicine"));
 
     for enabled in choices {
         for selected in choices {
@@ -191,16 +200,28 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
                 Some(Route::global())
             } else if allows(Provider::Arxiv) {
                 Some(Route::Arxiv(None))
+            } else if allows(Provider::EuropePmc) {
+                Some(Route::EuropePmc(None))
             } else {
-                allows(Provider::EuropePmc).then_some(Route::EuropePmc(None))
+                allows(Provider::Doaj).then_some(Route::Doaj(None))
             };
             let scoped = if allows(Provider::OpenAlex) {
                 Some(cardiac)
+            } else if allows(Provider::EuropePmc) {
+                Some(europe)
             } else {
-                allows(Provider::EuropePmc).then_some(europe)
+                allows(Provider::Doaj).then_some(doaj)
             };
             assert_eq!(sources.resolve(sources.global()), global);
             assert_eq!(sources.resolve(cardiac), scoped);
+            assert_eq!(
+                sources.resolve(doaj),
+                allows(Provider::Doaj).then_some(doaj)
+            );
+            assert_eq!(
+                sources.resolve(europe),
+                allows(Provider::EuropePmc).then_some(europe)
+            );
 
             let (arxiv, next_arxiv) = arxiv::Client::capture_requests();
             let (external, mut updates) = openalex::Client::capture_requests();
@@ -215,8 +236,10 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
                 Route::global(),
                 Route::Arxiv(None),
                 Route::EuropePmc(None),
+                Route::Doaj(None),
                 cardiac,
                 europe,
+                doaj,
             ] {
                 let query = Query::new(route, "heart").unwrap();
                 let request = Request {
@@ -243,6 +266,7 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
             let today = OffsetDateTime::now_utc().date();
             for filter in [
                 ArrivalFilter::EuropePmc("epmc:cardiology"),
+                ArrivalFilter::Doaj("doaj:cardiology-and-cardiovascular-medicine"),
                 ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17")),
             ] {
                 let result = client.submit_arrivals(ArrivalRequest {

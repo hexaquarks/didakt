@@ -12,6 +12,7 @@ use crossterm::{
         EnableFocusChange, EnableMouseCapture, Event, MouseButton, MouseEvent, MouseEventKind,
     },
     execute,
+    style::Colored,
 };
 use didakt::{
     arxiv::{CoverageCompletion, CoverageResult},
@@ -118,6 +119,7 @@ fn run_events(
     input_mode: &mut InputMode,
 ) -> io::Result<()> {
     let discovery = workspace.discovery_client()?;
+    let monochrome = Colored::ansi_color_disabled_memoized();
     let mut redraw = true;
     let mut bracketed_paste = false;
     let mut provider_paste_active = false;
@@ -159,7 +161,12 @@ fn run_events(
                 workspace.draw_synchronized(&mut io::stdout(), |workspace, writer| {
                     input_mode.update_selection_keys(writer, workspace.pdf_selection_active())?;
                     input_mode.update_cursor(writer, workspace.vim_insert_cursor())?;
-                    terminal.draw(|frame| workspace.draw(frame))?;
+                    terminal.draw(|frame| {
+                        workspace.draw(frame);
+                        if monochrome {
+                            didakt::theme::apply_monochrome(frame.buffer_mut());
+                        }
+                    })?;
                     workspace.flush_pdf_graphics(writer)
                 })?;
                 workspace.record_pdf_presentation();

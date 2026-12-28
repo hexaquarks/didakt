@@ -313,13 +313,52 @@ fn disabled_or_unavailable_providers_never_widen_scope() {
                 .filter(|_| matches!(feed, Feed::Recent | Feed::BestMatch | Feed::MostCited))
                 .map(|key| Route::EuropePmc(Some(key)));
 
+            let expected_doaj = subject
+                .doaj
+                .filter(|_| matches!(feed, Feed::Recent | Feed::BestMatch))
+                .map(|key| Route::Doaj(Some(key)));
+            if let Some(route) = expected_doaj {
+                assert_eq!(catalog.by_route(route).unwrap().id, subject.id);
+                assert_eq!(catalog.alternate(route, feed), None);
+            }
+
+            for mask in 0..16 {
+                let enabled = |provider| {
+                    let bit = match provider {
+                        Provider::Arxiv => 1,
+                        Provider::OpenAlex => 2,
+                        Provider::EuropePmc => 4,
+                        Provider::Doaj => 8,
+                    };
+                    mask & bit != 0
+                };
+                let expected = [
+                    expected_arxiv,
+                    expected_openalex,
+                    expected_europe,
+                    expected_doaj,
+                ]
+                .into_iter()
+                .flatten()
+                .find(|route| enabled(route.provider()));
+                assert_eq!(
+                    subject.route_with(feed, enabled),
+                    expected,
+                    "{} {feed:?} {mask}",
+                    subject.id
+                );
+            }
+
             assert_eq!(subject.route_with(feed, |_| false), None);
             assert_eq!(arxiv_only, expected_arxiv, "{} {feed:?}", subject.id);
             assert_eq!(openalex_only, expected_openalex, "{} {feed:?}", subject.id);
             assert_eq!(europe_only, expected_europe, "{} {feed:?}", subject.id);
             assert_eq!(
                 subject.route(feed),
-                expected_arxiv.or(expected_openalex).or(expected_europe)
+                expected_arxiv
+                    .or(expected_openalex)
+                    .or(expected_europe)
+                    .or(expected_doaj)
             );
 
             if let Some(route) = europe_only {

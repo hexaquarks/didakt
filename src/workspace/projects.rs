@@ -52,6 +52,12 @@ pub(super) enum ProjectOption {
 pub(super) struct ProjectWrite {
     pub(super) command: ProjectCommand,
     pub(super) ensure_saved: Option<Box<ProjectSourceSave>>,
+    pub(super) expected: Option<ProjectGuard>,
+}
+
+pub(super) enum ProjectGuard {
+    Name(String),
+    LastRemoval(Option<uuid::Uuid>),
 }
 
 pub(super) struct ProjectSourceSave {
@@ -123,7 +129,12 @@ impl ProjectUi {
 
     pub(super) fn show_remove(&mut self, id: ProjectId, paper: &Paper) {
         if let Some(project) = self.projects.get(id) {
-            self.show_dialog(Dialog::remove_paper(id, project.name(), paper));
+            self.show_dialog(Dialog::remove_paper(
+                id,
+                project.name(),
+                project.last_paper_removal(),
+                paper,
+            ));
         }
     }
 
@@ -168,6 +179,7 @@ impl ProjectUi {
             ProjectOption::Restore(id) => Some(self.submit(ProjectWrite {
                 command: ProjectCommand::Restore(id),
                 ensure_saved: None,
+                expected: None,
             })),
         }
     }

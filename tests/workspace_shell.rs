@@ -1197,14 +1197,19 @@ fn narrow_settings_keep_section_labels_and_borders_intact() {
 }
 
 #[test]
-fn compact_settings_show_all_three_provider_labels_with_focus() {
+fn compact_settings_show_all_four_provider_labels_with_focus() {
     let mut workspace = Workspace::default();
     prefix(&mut workspace, 's');
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
 
+    let smallest = text(&draw(&workspace, 28, 6));
+    for label in ["General", "OA", "arXiv", "PMC", "DOAJ"] {
+        assert!(smallest.contains(label), "{smallest}");
+    }
+
     let providers = text(&draw(&workspace, 32, 9));
-    for label in ["OpenAlex", "arXiv", "EPMC"] {
+    for label in ["OpenAlex", "arXiv", "Europe PMC", "DOAJ"] {
         assert!(providers.contains(label), "{providers}");
     }
 }
@@ -1348,6 +1353,19 @@ fn status_bar_opens_keybindings_directly_in_wide_and_compact_terminals() {
         press(&mut workspace, KeyCode::Esc);
         assert_eq!(draw(&workspace, width, ROWS), before);
     }
+}
+
+#[test]
+fn keybindings_search_erases_one_grapheme_and_restores_matches() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, '?');
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("resize pan👩‍🔬".into()));
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("Ctrl-x H/J/K/L"));
+
+    press(&mut workspace, KeyCode::Backspace);
+    let help = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(help.contains("Ctrl-x H/J/K/L"), "{help}");
 }
 
 #[test]
@@ -1948,7 +1966,7 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw(&workspace, COLUMNS, ROWS), help);
     press(&mut workspace, KeyCode::Esc);
-    assert_eq!(draw(&workspace, COLUMNS, ROWS), reader);
+    assert_eq!(draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS), reader);
 }
 
 fn click_tree_action(workspace: &mut Workspace, width: u16, height: u16, label: &str) {
@@ -2298,9 +2316,12 @@ fn paper_sources_distinguish_unknown_and_zero_and_require_one_provider() {
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Enter);
         let blocked = text(&draw(&workspace, width, height));
         assert!(blocked.contains("Keep one provider enabled"), "{blocked}");
-        assert!(blocked.contains("☑ Europe PMC"));
+        assert!(blocked.contains("☐ Europe PMC"));
+        assert!(blocked.contains("☑ DOAJ"));
         assert!(blocked.contains("☐ arXiv"));
         assert!(blocked.contains("☐ OpenAlex"));
 
@@ -2345,6 +2366,8 @@ fn tab_navigation_keeps_provider_changes_in_the_dialog_until_apply() {
 
         press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Tab);
+        assert!(text(&draw(&workspace, COMPACT_COLUMNS, 18)).contains("☑ DOAJ"));
         press(&mut workspace, KeyCode::Tab);
         assert!(text(&draw(&workspace, COMPACT_COLUMNS, 18)).contains("readable PDF"));
         press(&mut workspace, KeyCode::Tab);
@@ -2404,12 +2427,14 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
             "Papers across all fields",
             "Science and math preprints",
             "3 seconds",
+            "Open access journals",
         ] {
             assert!(details.contains(fact), "{details}");
         }
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
+        click_label(&mut workspace, &providers, "☑ DOAJ");
         click_label(&mut workspace, &providers, "☑ Europe PMC");
         click_label(&mut workspace, &providers, "☑ arXiv");
         let paused = draw(&workspace, width, height);

@@ -1,6 +1,7 @@
 mod queue;
 
 use super::activity::{Action, Event, Recorder, Target};
+use super::projects::ProjectGuard;
 
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
@@ -8,8 +9,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tempfile::NamedTempFile;
+use time::OffsetDateTime;
 
-use crate::library::{Library, ReadingPosition, SaveOutcome, SavedPaper};
+use crate::library::{Library, ReadingPosition, ReadingProgress, SaveOutcome, SavedPaper};
 use crate::paper::{Paper, PaperId};
 use crate::projects::{Project, ProjectCommand, ProjectId, ProjectMemberships, Projects};
 
@@ -32,6 +34,13 @@ pub struct QueueUpdate {
     pub outcome: QueueOutcome,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ProgressUpdate {
+    Recorded(ReadingProgress),
+    Finished,
+    BookmarkChanged,
+}
+
 #[derive(Debug)]
 pub struct ProjectUpdate {
     pub id: ProjectId,
@@ -43,14 +52,14 @@ pub(super) struct ProjectWriteOutcome {
     pub already_added: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedMemberships {
     pub projects: ProjectMemberships,
-    pub queued: bool,
+    pub queued_since: Option<OffsetDateTime>,
     pub finished: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RemovalConsent {
     save_id: uuid::Uuid,
     memberships: SavedMemberships,
@@ -66,12 +75,10 @@ impl RemovalConsent {
 }
 
 impl SavedMemberships {
-    pub(super) fn count(id: &PaperId, projects: &Projects, queue: &ReadingQueue) -> Self {
-        let queued = queue.reading().iter().any(|entry| entry.id == *id)
-            || queue.up_next().iter().any(|entry| entry.id == *id);
+    fn snapshot(id: &PaperId, projects: &Projects, queue: &ReadingQueue) -> Self {
         Self {
             projects: projects.memberships(id),
-            queued,
+            queued_since: queue.active_since(id),
             finished: queue.is_finished(id),
         }
     }
@@ -82,6 +89,14 @@ struct ResearchState {
     queue: ReadingQueue,
     #[serde(default)]
     projects: Projects,
+}
+
+impl ResearchState {
+    fn unlink(&mut self, id: &PaperId, removing_record: bool) -> bool {
+        let queue_changed = self.queue.unlink(id, removing_record);
+        let projects_changed = self.projects.remove_saved_edition(id);
+        queue_changed || projects_changed
+    }
 }
 
 struct ProjectChange {
@@ -169,6 +184,25 @@ impl ResearchStore {
             .map_or_else(|| id.label(), |paper| paper.title)
     }
 
+    pub(super) fn record_pages(
+        &self,
+        id: &PaperId,
+        save_id: uuid::Uuid,
+        pages: &ReadingProgress,
+    ) -> io::Result<ProgressUpdate> {
+        // Another window can finish or requeue the edition after the reader opened it.
+        let _lock = self.library.lock_writes()?;
+        if self.read_and_recover()?.queue.is_finished(id) {
+            return Ok(ProgressUpdate::Finished);
+        }
+
+        let progress = self.library.record_pages_locked(id, save_id, pages)?;
+        Ok(match progress {
+            Some(progress) => ProgressUpdate::Recorded(progress),
+            None => ProgressUpdate::BookmarkChanged,
+        })
+    }
+
     pub fn load_queue(&self) -> io::Result<ReadingQueue> {
         // An untouched profile has no state to recover and needs no lock file.
         if !self.directory.try_exists()? {
@@ -188,15 +222,27 @@ impl ResearchStore {
             });
         }
 
-        self.apply_queue_with(|| command)
+        self.apply_queue_with(None, || command)
     }
 
     pub(super) fn apply_queue_with(
         &self,
+        expected_entry: Option<(&PaperId, OffsetDateTime)>,
         make_command: impl FnOnce() -> QueueCommand,
     ) -> io::Result<QueueUpdate> {
         let _lock = self.library.lock_writes()?;
         let mut state = self.read_and_recover()?;
+
+        // The same edition may have left and rejoined the queue in another window.
+        if let Some((id, since)) = expected_entry
+            && state.queue.active_since(id) != Some(since)
+        {
+            return Ok(QueueUpdate {
+                queue: state.queue,
+                outcome: QueueOutcome::Conflict,
+            });
+        }
+
         let command = make_command();
 
         if let QueueCommand::Add { id, .. } = &command {
@@ -269,7 +315,7 @@ impl ResearchStore {
     pub fn apply_project(&self, command: ProjectCommand) -> io::Result<ProjectUpdate> {
         let _lock = self.library.lock_writes()?;
 
-        self.apply_project_locked(command, None, |_| {})
+        self.apply_project_locked(command, None, None, |_| {})
             .map(|outcome| outcome.update)
     }
 
@@ -277,21 +323,27 @@ impl ResearchStore {
         &self,
         command: ProjectCommand,
         source: Option<(Paper, ReadingPosition)>,
+        expected: Option<ProjectGuard>,
         on_saved: impl FnOnce(SaveOutcome),
     ) -> io::Result<ProjectWriteOutcome> {
         // A busy library leaves the form available for an explicit retry.
         let _lock = self.library.try_lock_writes()?;
 
-        self.apply_project_locked(command, source, on_saved)
+        self.apply_project_locked(command, source, expected, on_saved)
     }
 
     fn apply_project_locked(
         &self,
         command: ProjectCommand,
         source: Option<(Paper, ReadingPosition)>,
+        expected: Option<ProjectGuard>,
         on_saved: impl FnOnce(SaveOutcome),
     ) -> io::Result<ProjectWriteOutcome> {
         let mut state = self.read_and_recover()?;
+        if let Some(expected) = expected {
+            expected.check(&command, &state.projects)?;
+        }
+
         let source_id = source.as_ref().map(|(paper, _)| &paper.id);
         if source_id.is_some_and(|id| !command.saved_editions().contains(id)) {
             return Err(io::Error::new(
@@ -351,26 +403,26 @@ impl ResearchStore {
     ) -> io::Result<ReadingQueue> {
         let _lock = self.library.lock_writes()?;
         let mut state = self.read_and_recover()?;
-        if let Some(expected) = expected
-            && expected.memberships != SavedMemberships::count(id, &state.projects, &state.queue)
+        if let Some(expected) = &expected
+            && expected.memberships != SavedMemberships::snapshot(id, &state.projects, &state.queue)
         {
             return Err(io::Error::other(
                 "Memberships changed. Review removal again.",
             ));
         }
 
-        fs::create_dir_all(&self.directory)?;
-        let journal = self.directory.join(UNLINK_JOURNAL);
-        let label = self.paper_label(id);
         let expected_save = expected.map(|consent| consent.save_id);
-        let removed = self.library.stage_unlink(id, &journal, expected_save)?;
-        self.finish_unlink(&mut state, id, removed)?;
-        if removed {
+        let record = self.library.prepare_unlink(id, expected_save)?;
+        let changed = state.unlink(id, record.is_some());
+        if let Some((path, label)) = record {
+            self.commit_unlink(&path, &state)?;
             self.activity.record(Event::new(
                 Action::Removed,
                 Target::Paper(id.clone()),
                 &label,
             ));
+        } else if changed {
+            self.write_state(&state)?;
         }
 
         Ok(state.queue)
@@ -395,37 +447,55 @@ impl ResearchStore {
             .projects
             .validate()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let pending: Option<SavedPaper> = read_optional_json(&self.directory.join(UNLINK_JOURNAL))?;
+        state.queue.validate()?;
 
-        if let Some(record) = pending {
-            // The moved record proves the unlink happened. A later save may have
-            // created a new library record, which must survive this cleanup.
-            self.finish_unlink(&mut state, &record.paper.id, true)?;
+        let journal = self.directory.join(UNLINK_JOURNAL);
+        if let Some(record) = read_optional_json::<SavedPaper>(&journal)? {
+            // An interrupted rename cannot leave the same bookmark at both paths.
+            // A distinct save of the same edition is valid and must survive recovery.
+            if self
+                .library
+                .saved_record(&record.paper.id)?
+                .is_some_and(|live| live.save_id == record.save_id)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Removal journal matches a live bookmark",
+                ));
+            }
+
+            state.unlink(&record.paper.id, true);
+            self.write_state(&state)?;
+            fs::remove_file(journal)?;
         }
 
         Ok(state)
     }
 
-    fn finish_unlink(
-        &self,
-        state: &mut ResearchState,
-        id: &PaperId,
-        library_record_removed: bool,
-    ) -> io::Result<()> {
-        let queue_changed = state.queue.unlink(id, library_record_removed);
-        let projects_changed = state.projects.remove_saved_edition(id);
-        if queue_changed || projects_changed {
-            self.write_state(state)?;
+    fn commit_unlink(&self, record: &Path, state: &ResearchState) -> io::Result<()> {
+        // A partial write must not leave a journal that commits the removal on restart.
+        let staged = self.stage_state(state)?;
+        let journal = self.directory.join(UNLINK_JOURNAL);
+        fs::rename(record, &journal)?;
+
+        if let Err(error) = staged.persist(self.directory.join(STATE_FILE)) {
+            // Still under the library lock. Restore the bookmark if publication failed.
+            if !record.try_exists()? {
+                fs::rename(&journal, record)?;
+            }
+            return Err(error.error);
         }
 
-        if library_record_removed {
-            fs::remove_file(self.directory.join(UNLINK_JOURNAL))?;
-        }
-
-        Ok(())
+        fs::remove_file(journal)
     }
 
     fn write_state(&self, state: &ResearchState) -> io::Result<()> {
+        self.stage_state(state)?
+            .persist(self.directory.join(STATE_FILE))?;
+        Ok(())
+    }
+
+    fn stage_state(&self, state: &ResearchState) -> io::Result<NamedTempFile> {
         fs::create_dir_all(&self.directory)?;
         let staged = NamedTempFile::new_in(&self.directory)?;
         {
@@ -435,7 +505,32 @@ impl ResearchStore {
         }
 
         staged.as_file().sync_all()?;
-        staged.persist(self.directory.join(STATE_FILE))?;
+        Ok(staged)
+    }
+}
+
+impl ProjectGuard {
+    fn check(self, command: &ProjectCommand, projects: &Projects) -> io::Result<()> {
+        match (self, command) {
+            (Self::Name(before), ProjectCommand::Rename { id, name }) => {
+                if let Some(project) = projects.get(*id)
+                    && project.name() != before
+                    && project.name() != name.trim()
+                {
+                    return Err(io::Error::other("Project name changed. Reopen Rename."));
+                }
+            }
+            (Self::LastRemoval(revision), ProjectCommand::Remove { id, .. }) => {
+                if let Some(project) = projects.get(*id)
+                    && project.last_paper_removal() != revision
+                {
+                    return Err(io::Error::other(
+                        "Memberships changed. Review removal again.",
+                    ));
+                }
+            }
+            _ => return Err(io::Error::other("Unexpected project operation")),
+        }
 
         Ok(())
     }
@@ -446,5 +541,38 @@ fn read_optional_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>>
         Ok(file) => Ok(Some(serde_json::from_reader(BufReader::new(file))?)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_publication_after_staging_restores_the_exact_bookmark() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = profile.path().join("library");
+        let store = ResearchStore::new(library.clone());
+        let paper = crate::arxiv::parse_feed(include_str!("../../tests/fixtures/arxiv/papers.xml"))
+            .unwrap()
+            .remove(0);
+        let saved = store.library.ensure_saved(paper).unwrap();
+        let lock = store.library.lock_writes().unwrap();
+        let (path, _) = store
+            .library
+            .prepare_unlink(&saved.paper.id, None)
+            .unwrap()
+            .unwrap();
+        let before = fs::read(&path).unwrap();
+
+        // A directory at the destination rejects the final rename after staging succeeds.
+        fs::create_dir_all(store.directory.join(STATE_FILE)).unwrap();
+        let result = store.commit_unlink(&path, &ResearchState::default());
+        drop(lock);
+
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!store.directory.join(UNLINK_JOURNAL).exists());
+        assert_eq!(Library::new(library).load().unwrap().entries(), &[saved]);
     }
 }

@@ -43,6 +43,7 @@ FRAME_END = b"\x1b[?2026l"
 LEAVE_SCREEN = b"\x1b[?1049l"
 DOWN = b"\x1b[B"
 UP = b"\x1b[A"
+LEFT = b"\x1b[D"
 RIGHT = b"\x1b[C"
 PAN_STEP_COLUMNS = 4
 FOCUS_CHAT = b"\x0a"
@@ -733,6 +734,28 @@ def test_pdf_selection_copy_and_recovery(binary, profile):
         terminal.quit()
 
     assert paste.read_text() == "FIELD"
+
+
+def test_no_color_shows_the_search_caret_after_paste_and_movement(binary, profile):
+    create_profile(profile, source="pixel-smoke.pdf")
+    with launch(binary, profile, rows=43, columns=144, no_color=True) as terminal:
+        # Monochrome terminals can show this page as a raster or extracted text.
+        raster_row = "▄".encode() * MIN_READER_COLUMNS
+        terminal.wait_frame(lambda data: raster_row in data or (b"FIELD" in data and b"SURVEY" in data))
+
+        terminal.send(b"/")
+        terminal.wait_frame(lambda data: b"/" in data and b"\x1b[7m " in data)
+        terminal.send(b"\x1b[200~FindQ\x1b[201~")
+        terminal.wait_frame(lambda data: b"FindQ" in data)
+
+        terminal.send(LEFT)
+        frame = terminal.wait_frame(lambda data: b"Q" in data)
+        # Reverse video must survive up to the character under the caret.
+        assert b"\x1b[7mQ" in frame, frame
+
+        terminal.send(b"\x1b")
+        terminal.wait(FRAME_END)
+        terminal.quit()
 
 
 def test_zoom_pan_and_resume_use_the_same_physical_page(binary, profile):
@@ -1989,6 +2012,7 @@ if __name__ == "__main__":
             test_no_color_keeps_page_detail_without_kitty,
             test_resume,
             test_pdf_selection_copy_and_recovery,
+            test_no_color_shows_the_search_caret_after_paste_and_movement,
             test_zoom_pan_and_resume_use_the_same_physical_page,
             test_trackpad_pans_both_axes_without_changing_zoom,
             test_zoom_reversal_keeps_the_original_row_on_reopen,

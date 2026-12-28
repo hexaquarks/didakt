@@ -188,8 +188,11 @@ impl QueueView {
     }
 
     pub(super) fn contains(&self, id: &PaperId) -> bool {
-        self.queue.reading().iter().any(|entry| entry.id == *id)
-            || self.queue.up_next().iter().any(|entry| entry.id == *id)
+        self.active_since(id).is_some()
+    }
+
+    pub(super) fn active_since(&self, id: &PaperId) -> Option<OffsetDateTime> {
+        self.queue.active_since(id)
     }
 
     pub(super) fn is_up_next(&self, id: &PaperId) -> bool {
@@ -283,7 +286,7 @@ impl QueueView {
             _ if self.working => false,
             _ => {
                 self.working = true;
-                self.offer_undo = matches!(job, QueueJob::Finish(_) | QueueJob::Remove(_));
+                self.offer_undo = matches!(job, QueueJob::Finish(..) | QueueJob::Remove(..));
                 true
             }
         }
@@ -371,7 +374,7 @@ impl QueueView {
         match snapshot.outcome {
             QueueOutcome::UndoAvailable(token) => {
                 if self.offer_undo
-                    && let QueueJob::Finish(id) | QueueJob::Remove(id) = reply.job
+                    && let QueueJob::Finish(id, _) | QueueJob::Remove(id, _) = reply.job
                 {
                     self.undo = Some((token, id));
                 }
@@ -418,7 +421,7 @@ impl QueueView {
 
         match &self.retry {
             Some(QueueJob::Move(..)) => true,
-            Some(QueueJob::Finish(id) | QueueJob::Remove(id)) => !self.paper_ids.contains(id),
+            Some(QueueJob::Finish(id, _) | QueueJob::Remove(id, _)) => !self.paper_ids.contains(id),
             _ => false,
         }
     }
@@ -489,8 +492,12 @@ impl QueueView {
         };
         let action = match key {
             KeyCode::Enter => Action::Open(id.clone()),
-            KeyCode::Char('f') => Action::Work(QueueJob::Finish(id.clone())),
-            KeyCode::Char(REMOVE_PAPER_KEY) => Action::Work(QueueJob::Remove(id.clone())),
+            KeyCode::Char('f') => {
+                Action::Work(QueueJob::Finish(id.clone(), self.active_since(id)?))
+            }
+            KeyCode::Char(REMOVE_PAPER_KEY) => {
+                Action::Work(QueueJob::Remove(id.clone(), self.active_since(id)?))
+            }
             _ => {
                 let geometry = self.geometry.get_mut();
                 if key == KeyCode::End {
@@ -726,7 +733,7 @@ impl Workspace {
         } else {
             let (paper, source) = self.action_target_for(Focus::Content)?;
             match source {
-                Source::ReadingQueue => return None,
+                Source::ReadingQueue(_) => return None,
                 Source::ProjectPapers if self.destination == Destination::ManageProjects => {
                     return None;
                 }

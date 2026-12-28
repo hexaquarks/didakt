@@ -2568,6 +2568,86 @@ fn vim_insert_cursor_tracks_wrapped_text_and_hides_outside_insert() {
 }
 
 #[test]
+fn vim_escape_in_reader_notes_keeps_focus_until_tab_or_a_pdf_click() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "draft").unwrap();
+
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+
+    type_text(&mut workspace, "A saved");
+    press(&mut workspace, KeyCode::Esc);
+    for (width, height) in [(144, 43), (58, 18)] {
+        let normal = screen_at(&workspace, width, height);
+        assert!(normal.contains("VIM NORMAL"), "{normal}");
+        if width == 58 {
+            assert!(!normal.contains("Back"), "{normal}");
+            assert!(normal.contains("Ctrl-x p"), "{normal}");
+        }
+
+        press(&mut workspace, KeyCode::Esc);
+        press(&mut workspace, KeyCode::Esc);
+        assert!(workspace.active_document().is_some());
+
+        type_text(&mut workspace, "v");
+        assert!(screen_at(&workspace, width, height).contains("VIM VISUAL"));
+        press(&mut workspace, KeyCode::Esc);
+    }
+
+    press(&mut workspace, KeyCode::Tab);
+    assert!(workspace.active_document().is_some());
+    assert!(!screen_at(&workspace, 58, 18).contains("VIM NORMAL"));
+    prefix(&mut workspace, '2');
+    type_text(&mut workspace, "A!");
+    press(&mut workspace, KeyCode::Esc);
+
+    click_label(&mut workspace, "1/3");
+    press(&mut workspace, KeyCode::Right);
+    wait_for_reader_page(&mut workspace, 2);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.active_document().is_none());
+    assert_eq!(fs::read_to_string(path).unwrap(), "draft saved!");
+}
+
+#[test]
+fn vim_escape_in_all_notes_returns_to_the_edited_note_after_sorting() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "First finding").unwrap();
+    let older = fs::File::options().write(true).open(&path).unwrap();
+    older.set_modified(std::time::UNIX_EPOCH).unwrap();
+    fs::write(profile.notes_path(2), "Second finding").unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+
+    type_text(&mut workspace, "iUpdated ");
+    press(&mut workspace, KeyCode::Esc);
+    assert!(screen(&workspace).contains("VIM NORMAL"));
+
+    for command in ["v", "d", "/finding"] {
+        type_text(&mut workspace, command);
+        press(&mut workspace, KeyCode::Esc);
+        assert!(screen(&workspace).contains("VIM NORMAL"));
+    }
+
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "All types");
+    assert_eq!(fs::read_to_string(path).unwrap(), "Updated First finding");
+
+    press(&mut workspace, KeyCode::Enter);
+    let reopened = screen(&workspace);
+    assert!(reopened.contains("VIM NORMAL"), "{reopened}");
+    assert!(reopened.contains("Updated First finding"), "{reopened}");
+}
+
+#[test]
 fn vim_routes_search_changes_and_undo_through_the_paper_draft() {
     let profile = Profile::new();
     let path = profile.notes_path(1);

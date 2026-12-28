@@ -224,7 +224,7 @@ impl Drawer {
             | KeyCode::End
             | KeyCode::Backspace
             | KeyCode::Delete => {
-                self.query.input(key);
+                crate::workspace::text::edit_text(&mut self.query, key);
             }
             KeyCode::Up | KeyCode::Down | KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab => {
                 self.editing = false;
@@ -286,7 +286,7 @@ impl Drawer {
             self.query.set_cursor_line_style(background);
             self.query
                 .set_cursor_style(Style::new().fg(theme::CANVAS).bg(theme::FOCUS));
-            frame.render_widget(&self.query, field);
+            crate::workspace::text::draw_single_line(frame, field, &self.query);
         } else {
             let query = &self.query.lines()[0];
             let label = if query.is_empty() {

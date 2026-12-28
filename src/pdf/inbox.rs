@@ -39,7 +39,10 @@ impl PdfCache {
     }
 
     pub(super) fn inbox_pdf(&self, id: &PaperId) -> io::Result<Option<PathBuf>> {
-        if !matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
+        if !matches!(
+            id,
+            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. } | PaperId::Doaj { .. }
+        ) {
             return Ok(None);
         }
 

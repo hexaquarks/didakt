@@ -24,6 +24,19 @@ pub(super) fn bundled() -> Catalog {
         target.europe_terms = terms.split('|').collect();
     }
 
+    for row in include_str!("../../data/catalog/doaj.tsv").lines().skip(1) {
+        let [id, key, codes, terms] = columns(row);
+        let target = subjects
+            .iter_mut()
+            .find(|subject| subject.id == id)
+            .expect("DOAJ subject");
+        target.doaj = Some(key);
+        target.doaj_codes = values(codes);
+        if terms != MISSING {
+            target.doaj_terms = terms.split('|').collect();
+        }
+    }
+
     for row in include_str!("../../data/catalog/aliases.tsv")
         .lines()
         .skip(1)
@@ -69,6 +82,9 @@ fn subject(row: &'static str) -> Subject {
         related: values(related),
         arxiv,
         europe_pmc: None,
+        doaj: None,
+        doaj_codes: Vec::new(),
+        doaj_terms: Vec::new(),
         europe_terms: Vec::new(),
         openalex_key,
         openalex: openalex_key.map(filter),

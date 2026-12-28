@@ -263,7 +263,7 @@ impl Preview {
 
         if matches!(
             demand.key.paper,
-            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }
+            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. } | PaperId::Doaj { .. }
         ) {
             return;
         }
