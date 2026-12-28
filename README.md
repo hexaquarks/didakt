@@ -31,12 +31,12 @@ The screenshot shows sample papers, a scripted chat, and sample weekly quota dat
 
 ## Supported providers
 
-| Provider | What you'll find |
+| Provider | Papers covered |
 | --- | --- |
 | [OpenAlex](https://openalex.org/) | Research papers across all disciplines |
+| [arXiv](https://arxiv.org/) | Preprints in physics, math and computer science |
 | [DOAJ](https://doaj.org/) | Open access journal articles across all disciplines |
 | [HAL](https://hal.science/) | Journal articles across the sciences and humanities |
-| [arXiv](https://arxiv.org/) | Preprints in physics, math and computer science |
 | [OSTI](https://www.osti.gov/) | Papers and technical reports on energy research |
 | [USGS](https://pubs.usgs.gov/) | Scientific reports on geology, water and ecosystems |
 | [Europe PMC](https://europepmc.org/) | Articles and preprints in medicine and life sciences |
