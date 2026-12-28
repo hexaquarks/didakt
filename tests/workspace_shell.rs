@@ -2365,6 +2365,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
             "Papers across all fields",
             "Science and math preprints",
             "3 seconds",
+            "Open access journals",
         ] {
             assert!(details.contains(fact), "{details}");
         }

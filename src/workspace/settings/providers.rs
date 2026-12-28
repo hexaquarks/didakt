@@ -17,6 +17,7 @@ use crate::{
 const OPENALEX_ROWS: u16 = 3;
 const ARXIV_ROWS: u16 = 2;
 const EXPANDED_HEIGHT: u16 = OPENALEX_ROWS + ARXIV_ROWS + 8;
+const COMPACT_DOAJ: &str = "Open access journals, 2 requests/s";
 const HEADING_HEIGHT: u16 = EXPANDED_HEIGHT + 3;
 const SPACIOUS_HEIGHT: u16 = HEADING_HEIGHT + 5;
 const MIN_DETAIL_WIDTH: u16 = 30;
@@ -40,6 +41,13 @@ fn provider_area(mut content: Rect) -> Rect {
         content.height -= 1;
     }
     content
+}
+
+fn expanded_details(content: Rect) -> bool {
+    let detail_width = content.width.saturating_sub(terminal_icons::CHECKBOX_WIDTH);
+    content.height >= EXPANDED_HEIGHT
+        || (content.height == EXPANDED_HEIGHT - 1
+            && usize::from(detail_width) >= COMPACT_DOAJ.len())
 }
 
 pub(super) fn options(content: Rect) -> [Rect; 4] {
@@ -88,7 +96,7 @@ pub(super) fn options(content: Rect) -> [Rect; 4] {
 
     let mut second = first;
     second.y += 1;
-    if content.height >= EXPANDED_HEIGHT {
+    if expanded_details(content) {
         second.y += OPENALEX_ROWS;
         if content.height >= SPACIOUS_HEIGHT {
             second.y += 2;
@@ -96,7 +104,7 @@ pub(super) fn options(content: Rect) -> [Rect; 4] {
     }
     let mut third = second;
     third.y += 1;
-    if content.height >= EXPANDED_HEIGHT {
+    if expanded_details(content) {
         third.y += ARXIV_ROWS;
         if content.height >= SPACIOUS_HEIGHT {
             third.y += 1;
@@ -104,7 +112,7 @@ pub(super) fn options(content: Rect) -> [Rect; 4] {
     }
     let mut fourth = third;
     fourth.y += 1;
-    if content.height >= EXPANDED_HEIGHT {
+    if expanded_details(content) {
         fourth.y += 2 + u16::from(content.height >= SPACIOUS_HEIGHT);
     }
 
@@ -139,7 +147,7 @@ impl SettingsDialog {
         frame.render_widget(Paragraph::new(label).style(style), row);
         let content = provider_area(layout.content);
         let [openalex, arxiv, europe, doaj] = layout.options;
-        let expanded = content.height >= EXPANDED_HEIGHT;
+        let expanded = expanded_details(content);
         let spacious = content.height >= SPACIOUS_HEIGHT;
 
         if content.height >= HEADING_HEIGHT {
@@ -168,7 +176,11 @@ impl SettingsDialog {
             let arxiv_area = details(arxiv.bottom(), europe.y);
             let europe_area = details(europe.bottom(), doaj.y);
             let doaj_area = details(doaj.bottom(), content.bottom());
-            let doaj_lines = provider_details(Provider::Doaj, quota, doaj_area.width, spacious);
+            let doaj_lines = if doaj_area.height == 1 {
+                vec![Line::styled(COMPACT_DOAJ, theme::muted())]
+            } else {
+                provider_details(Provider::Doaj, quota, doaj_area.width, spacious)
+            };
             frame.render_widget(Paragraph::new(doaj_lines), doaj_area);
             let europe_lines =
                 provider_details(Provider::EuropePmc, quota, europe_area.width, spacious);
