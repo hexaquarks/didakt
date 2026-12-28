@@ -54,6 +54,7 @@ pub(super) struct TabReturn {
 pub(super) struct BrowseVisit {
     destination: Destination,
     behind: PaneOrigin,
+    closed_reader: Option<Box<TabReturn>>,
     entry: BrowseEntry,
 }
 
@@ -233,6 +234,7 @@ impl Workspace {
         self.browse = Some(BrowseVisit {
             destination,
             behind,
+            closed_reader: None,
             entry,
         });
         self.destination = destination;
@@ -255,7 +257,18 @@ impl Workspace {
     pub(super) fn dismiss_browse(&mut self) {
         if let Some(visit) = self.browse.take() {
             self.discovery.close_details();
-            self.restore_panes(visit.behind);
+            if let Some(origin) = visit.closed_reader {
+                self.restore_tab_return(*origin, false);
+            } else {
+                self.restore_panes(visit.behind);
+                // A citation tab can also be closed while a second reader covers Browse.
+                if self.notebook_screen()
+                    && let Destination::ProjectNotebook(project) = self.destination
+                    && !self.notebook.showing(project)
+                {
+                    self.show_project_notebook(project, false);
+                }
+            }
         }
     }
 
@@ -325,6 +338,18 @@ impl Workspace {
             return;
         }
         if self.browse.is_none() || !self.flush_notes_before_leaving() {
+            return;
+        }
+
+        // Reselecting the strip's reader is the same round trip as clicking its tab.
+        if self.tabs.return_to.is_some()
+            && self.reading_edition(&paper.id)
+            && !self
+                .active_document()
+                .is_some_and(|(_, pdf, _)| pdf.was_replaced())
+        {
+            self.activate_edition(&paper.id);
+            self.focus_pane(Focus::Content);
             return;
         }
 
@@ -407,6 +432,51 @@ impl Workspace {
         self.start_reader(paper, origin);
     }
 
+    pub(super) fn close_covered_reader(&mut self) -> bool {
+        if !self.flush_notes_before_leaving() {
+            return false;
+        }
+
+        // Browse owns the return route once its underlying reader is gone.
+        let origin = self
+            .tabs
+            .return_to
+            .take()
+            .or_else(|| self.closed_source_return());
+
+        if let Some(visit) = &mut self.browse {
+            visit.closed_reader = origin;
+        }
+        self.park_reader();
+        true
+    }
+
+    fn closed_source_return(&mut self) -> Option<Box<TabReturn>> {
+        let mut panes = self.pane_origin();
+        let (notebook, note) = match self.reader_origin.take()? {
+            ReaderOrigin::Note(source) => {
+                panes = source.panes;
+                (None, source.detached)
+            }
+            origin => {
+                let mut notebook = origin.into_notebook_source()?;
+                // Closing the edition also closes any earlier visit to that same PDF.
+                notebook.original = None;
+                panes.destination = Destination::ProjectNotebook(notebook.project);
+                (Some(notebook), None)
+            }
+        };
+
+        Some(Box::new(TabReturn {
+            panes,
+            notebook,
+            note,
+            browse: None,
+            saved: None,
+            covered_return: None,
+        }))
+    }
+
     pub(super) fn capture_tab_return(
         &mut self,
         note: Option<super::all_notes::SuspendedNote>,
@@ -459,6 +529,10 @@ impl Workspace {
             self.restore_browse(browse);
             if self.reader.is_some() {
                 self.tabs.return_to = origin.covered_return;
+            } else if let Some(visit) = &mut self.browse
+                && origin.covered_return.is_some()
+            {
+                visit.closed_reader = origin.covered_return;
             }
         }
         self.restore_panes(origin.panes);

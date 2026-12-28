@@ -1582,6 +1582,14 @@ fn browse_reopening_the_current_project_edition_preserves_its_project_origin() {
     app.press(KeyCode::Enter);
     app.wait("9/9");
 
+    app.press(KeyCode::Esc);
+    app.wait("Agent evaluations / Papers");
+    let _ = app
+        .workspace
+        .handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    app.press(KeyCode::Char(']'));
+    app.wait("9/9");
+
     let _ = app
         .workspace
         .handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));

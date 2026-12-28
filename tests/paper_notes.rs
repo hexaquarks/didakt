@@ -5038,6 +5038,41 @@ fn paper_tabs_return_the_same_editor_to_all_notes() {
 }
 
 #[test]
+fn closing_a_reader_from_browse_returns_to_the_all_notes_caret() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "observation").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    open_all_notes(&mut workspace);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste("First ".into()));
+
+    prefix(&mut workspace, ']');
+    prefix(&mut workspace, 'n');
+    let area = Rect::new(0, 0, 120, 28);
+    let browse = screen_at(&workspace, area.width, area.height);
+    let title = browse.lines().next().unwrap();
+    let x = title.find('▐').unwrap();
+    let menu = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column: title[..x].chars().count() as u16 + 2,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(menu, area));
+    assert!(screen_at(&workspace, area.width, area.height).contains("Close all"));
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("Find papers"));
+
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.handle_paste("field ".into()));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(fs::read_to_string(path).unwrap(), "First field observation");
+}
+
+#[test]
 fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
     let profile = Profile::new();
     let path = profile.notes_path(2);

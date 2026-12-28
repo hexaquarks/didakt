@@ -81,6 +81,48 @@ fn browse_after_restoring_a_cited_tab_returns_to_the_latest_reader() {
 }
 
 #[test]
+fn closing_a_covered_notebook_source_keeps_the_notebook_available() {
+    for action in ["Close", "Close all but pinned"] {
+        let fixture = Fixture::new();
+        fixture.write_notebook("[Replication notes](didakt://arxiv/2610.90002/v1?p=1)");
+        let mut workspace = fixture.workspace();
+        workspace.open(fixture.a.clone());
+        wait_for_page(&mut workspace, 2);
+        prefix(&mut workspace, 'P');
+
+        open_notebook(&mut workspace);
+        click(&mut workspace, "Replication notes");
+        wait_for_page(&mut workspace, 1);
+        prefix(&mut workspace, 'n');
+        let browse = wait_for_text(&mut workspace, "Subjects");
+        let first = browse.lines().next().unwrap();
+        let start = first.find("Measuring").unwrap();
+        let menu = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: Line::raw(&first[..start]).width() as u16,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(workspace.handle_mouse(menu, WIDE));
+        wait_for_text(&mut workspace, "Close all but pinned");
+        key(&mut workspace, KeyCode::Down);
+        if action == "Close all but pinned" {
+            key(&mut workspace, KeyCode::Down);
+            key(&mut workspace, KeyCode::Down);
+        }
+        key(&mut workspace, KeyCode::Enter);
+        assert!(draw(&workspace, WIDE).contains("Subjects"));
+
+        key(&mut workspace, KeyCode::Esc);
+        wait_for_text(&mut workspace, "Replication notes");
+        prefix(&mut workspace, ']');
+        wait_for_page(&mut workspace, 2);
+        key(&mut workspace, KeyCode::Esc);
+        wait_for_text(&mut workspace, "Replication notes");
+    }
+}
+
+#[test]
 fn paper_tabs_return_to_the_project_notebook_after_switching_readers() {
     let fixture = Fixture::new();
     fixture.write_notebook("Independent replication");

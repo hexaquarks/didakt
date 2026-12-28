@@ -474,7 +474,8 @@ impl Workspace {
         };
 
         if active.is_none() {
-            if self.loaded_tab().is_some_and(|index| index >= keep) && !self.park_covered_reader() {
+            if self.loaded_tab().is_some_and(|index| index >= keep) && !self.close_covered_reader()
+            {
                 return;
             }
         } else if keep == 0 {
@@ -500,15 +501,6 @@ impl Workspace {
         }
     }
 
-    fn park_covered_reader(&mut self) -> bool {
-        if !self.flush_notes_before_leaving() {
-            return false;
-        }
-
-        self.park_reader();
-        true
-    }
-
     fn close_tab(&mut self, index: usize) {
         if self.tabs.order[index].pinned {
             return;
@@ -516,7 +508,7 @@ impl Workspace {
 
         let id = self.tabs.order[index].id.clone();
         if self.browse.is_some() && self.loaded_tab() == Some(index) {
-            if !self.park_covered_reader() {
+            if !self.close_covered_reader() {
                 return;
             }
         } else if self.active_tab() == Some(index) {

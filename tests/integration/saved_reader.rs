@@ -3601,6 +3601,33 @@ fn paper_tabs_close_outside_the_reader_and_find_papers_with_the_tree_hidden() {
 }
 
 #[test]
+fn closing_the_reader_under_browse_returns_to_the_interrupted_queue() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Atlas"]);
+    let screen = Rect::new(0, 0, 120, 28);
+    let row = Rect::new(0, 0, screen.width, 1);
+
+    workspace.open(profile.paper("Atlas", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+    press(&mut workspace, KeyCode::Esc);
+    let queue = label_in(&workspace, screen, screen, "Reading queue");
+    click(&mut workspace, screen, queue);
+    tab_shortcut(&mut workspace, ']');
+    wait_for_page(&mut workspace, PAGE_ONE);
+    tab_shortcut(&mut workspace, 'n');
+
+    let tab = label_in(&workspace, screen, row, "Atlas");
+    mouse(&mut workspace, screen, tab, MouseEventKind::Moved);
+    let close = label_in(&workspace, screen, row, "×");
+    click(&mut workspace, screen, close);
+    label_in(&workspace, screen, row, "+ Find papers");
+    assert!(render(&workspace).contains("Subjects"));
+
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render_at(&workspace, 58, 18).contains("Reading queue"));
+}
+
+#[test]
 fn paper_tabs_add_from_browse_and_reuse_the_pinned_edition() {
     for (width, height) in [(120, 28), (58, 18)] {
         let profile = TestProfile::new();

@@ -479,6 +479,14 @@ impl Notebook {
         }
     }
 
+    pub(super) fn showing(&self, project: ProjectId) -> bool {
+        self.visible
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.target.id == project)
+    }
+
     pub(super) fn is_editing(&self) -> bool {
         self.visible && self.document.as_ref().is_some_and(|doc| doc.edit.is_some())
     }
