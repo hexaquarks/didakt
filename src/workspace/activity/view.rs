@@ -5,7 +5,7 @@ use crate::{
     workspace::{
         input::move_list_selection,
         library::{paper_list_body, paper_list_heading},
-        text::truncate,
+        text::{fitted_suffix, truncate},
     },
 };
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -29,6 +29,7 @@ impl Action {
 
         match self {
             Opened => (icon("", "↗"), "Opened"),
+            Exported => (icon("", "⇥"), "Exported"),
             Saved => (icon("", "◆"), "Saved"),
             Removed => (icon("", "×"), "Removed"),
             CreatedNote => (icon("", "✎"), "Wrote note"),
@@ -86,7 +87,15 @@ impl Event {
         ));
         line.push_span(Span::raw(" ".repeat(COLUMN_GAP)));
 
-        let label = truncate(&self.label, available.saturating_sub(line.width()));
+        let label_width = available.saturating_sub(line.width());
+        let label = if self.action == Action::Exported
+            && label_width > 0
+            && Span::raw(&self.label).width() > label_width
+        {
+            format!("…{}", fitted_suffix(&self.label, label_width - 1))
+        } else {
+            truncate(&self.label, label_width)
+        };
         line.push_span(Span::styled(label, theme::TEXT));
         let space = width.saturating_sub(timestamp.len() + line.width());
         line.push_span(Span::raw(" ".repeat(space)));
@@ -198,6 +207,7 @@ mod tests {
     fn every_action_keeps_its_icon_and_title_aligned() {
         let actions = [
             (Action::Opened, "Opened"),
+            (Action::Exported, "Exported"),
             (Action::Saved, "Saved"),
             (Action::Removed, "Removed"),
             (Action::CreatedNote, "Wrote note"),
@@ -242,6 +252,20 @@ mod tests {
         let narrow = event.line(14);
         assert_eq!(narrow.width(), 14);
         assert!(!narrow.to_string().contains(':'));
+    }
+
+    #[test]
+    fn export_rows_keep_the_destination_tail_even_beyond_the_title_limit() {
+        use super::super::Target;
+
+        let path = format!("/{}星 survey.bib", "research/".repeat(40));
+        let event = Event::new(Action::Exported, Target::ExportFile, &path);
+        assert_eq!(event.label, path);
+
+        let compact = event.line(48);
+        assert_eq!(compact.width(), 48);
+        assert!(compact.to_string().contains("…星 survey.bib"));
+        assert!(event.line(440).to_string().contains(&path));
     }
 
     #[test]

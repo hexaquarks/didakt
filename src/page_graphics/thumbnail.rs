@@ -394,8 +394,14 @@ impl Thumbnail {
 
         // A thumbnail can be partly covered by the drawer. Keep explicit
         // source columns even when the page was uploaded ahead of the draw.
-        self.page
-            .draw_slice(frame, area, top - image_top, left, true);
+        self.page.draw_slice(
+            frame,
+            area,
+            top - image_top,
+            left,
+            true,
+            &std::cell::OnceCell::new(),
+        );
         None
     }
 

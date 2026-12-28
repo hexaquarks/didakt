@@ -239,6 +239,8 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
+        self.project_ui.clear_feedback();
+
         if let Some(dialog) = &mut self.export_dialog {
             if dialog.key(key) {
                 self.export_dialog = None;
@@ -873,6 +875,13 @@ impl Workspace {
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if matches!(mouse.kind, MouseEventKind::Down(_))
+            && (mouse.kind != MouseEventKind::Down(MouseButton::Left)
+                || !self.over_reader(mouse, screen))
+        {
+            self.graphics.get_mut().end_drag();
+        }
+
         if self.tabs.consume_former_menu_click(mouse, screen) {
             self.prefix.cancel();
             return true;
@@ -921,6 +930,12 @@ impl Workspace {
         let handled = activated
             || (!menu_was_open && self.open_passage_picker(mouse, screen))
             || self.handle_mouse_action(mouse, screen);
+
+        // Hit-test the visible footer before dismissing a project confirmation.
+        // A release can belong to the click that submitted the project change.
+        if handled && !matches!(mouse.kind, MouseEventKind::Up(_)) {
+            self.project_ui.clear_feedback();
+        }
 
         let link_cleared = self.graphics.get_mut().clear_link_focus();
         self.prefix.cancel();
@@ -1399,6 +1414,7 @@ impl Workspace {
         let point = Position::new(mouse.column, mouse.row);
 
         match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => false,
             MouseEventKind::Drag(MouseButton::Left) => graphics.drag_to(point),
             MouseEventKind::Up(MouseButton::Left) => {
                 if mouse.modifiers.is_empty()
@@ -1428,6 +1444,10 @@ impl Workspace {
             && !self.editing_pdf_search()
             && !self.prefix.armed
             && self.active_document().is_some()
+    }
+
+    pub fn dragging_pdf_text(&self) -> bool {
+        self.graphics.borrow().dragging_text()
     }
 
     pub fn pdf_selection_active(&self) -> bool {
@@ -1770,6 +1790,8 @@ impl Workspace {
     }
 
     fn activate_reader_control(&mut self, key: KeyCode) {
+        self.graphics.get_mut().end_drag();
+
         // The square opens the same menu as the arrow when there is nothing to mark.
         if key == KeyCode::Char('h') && !self.pdf_selection_active() {
             self.highlight_key(KeyCode::Char('c'));

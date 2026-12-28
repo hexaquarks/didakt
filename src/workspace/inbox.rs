@@ -266,7 +266,22 @@ impl InboxState {
         }
     }
 
-    pub(super) fn unseen_edition_count(&self) -> usize {
+    fn paper_count_on(&self, today: Date, subjects: Option<&BTreeSet<String>>) -> usize {
+        // The event map already has one entry per work, including cross-listings.
+        self.events
+            .values()
+            .filter(|event| event.feed_date() == today && self.visible_at(event, today))
+            .filter(|event| {
+                self.matching_subjects(event).into_iter().any(|subject| {
+                    self.follows.contains_key(subject)
+                        && subjects.is_none_or(|keys| keys.contains(subject))
+                })
+            })
+            .count()
+    }
+
+    #[cfg(test)]
+    fn unseen_edition_count(&self) -> usize {
         let today = OffsetDateTime::now_utc().date();
         self.events
             .values()

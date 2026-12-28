@@ -2,9 +2,11 @@ mod hover;
 pub(crate) use hover::{HOVER_BUTTON, Hover};
 
 use ratatui::{
+    Frame,
     layout::{Margin, Rect},
     style::{Color, Style},
     text::{Line, Span},
+    widgets::{Block, Clear},
 };
 
 pub(crate) const BACKDROP_CHANNEL_DIVISOR: u8 = 2;
@@ -59,6 +61,62 @@ pub(crate) fn copy_confirmation(available: usize) -> Span<'static> {
 
 pub fn dialog() -> Style {
     Style::default().fg(TEXT).bg(DIALOG_BACKGROUND)
+}
+
+// Callers choose how many key rows fit. Only spend another row if the body can spare it.
+pub(crate) fn shortcut_rows(area: Rect, rows: u16, min_body: u16) -> [Rect; 3] {
+    let height = rows.min(area.height);
+    let body_rows = area.height - height;
+    let rule_height = u16::from(height > 0 && body_rows > min_body);
+
+    let keys = Rect::new(area.x, area.bottom() - height, area.width, height);
+    let rule = Rect::new(area.x, keys.y - rule_height, area.width, rule_height);
+    let body = Rect {
+        height: rule.y - area.y,
+        ..area
+    };
+
+    [body, rule, keys]
+}
+
+pub(crate) fn draw_footer_rule(frame: &mut Frame, area: Rect) {
+    if area.is_empty() {
+        return;
+    }
+
+    frame.render_widget(footer_rule(area.width), area);
+}
+
+pub(crate) fn footer_rule(width: u16) -> Line<'static> {
+    Line::styled("─".repeat(usize::from(width)), muted().fg(DIVIDER))
+}
+
+pub(crate) fn draw_dialog(frame: &mut Frame, area: Rect, title: &str) {
+    let border = Block::bordered()
+        .style(dialog())
+        .border_style(focus_rail(true))
+        .title(Line::styled(format!(" {} ", title.trim()), dialog_title()));
+
+    frame.render_widget(Clear, area);
+    frame.render_widget(border, area);
+}
+
+pub(crate) fn dialog_keys(bindings: &[(&str, &str)], primary: bool) -> Line<'static> {
+    let mut line = shortcuts(bindings);
+    if primary && let Some(key) = line.spans.first_mut() {
+        key.style = primary_action();
+    }
+    line
+}
+
+pub(crate) fn draw_keys(frame: &mut Frame, area: Rect, bindings: &[(&str, &str)], primary: bool) {
+    for count in (1..=bindings.len()).rev() {
+        let line = dialog_keys(&bindings[..count], primary);
+        if line.width() <= usize::from(area.width) {
+            frame.render_widget(line, area);
+            break;
+        }
+    }
 }
 
 pub fn dialog_title() -> Style {
@@ -132,8 +190,16 @@ pub(crate) fn pane_inset(area: Rect) -> Margin {
     }
 }
 
+pub(crate) const COMPACT_TAB_WIDTH: u16 = "AI Chat | Notes | Citations".len() as u16;
+
 pub(crate) fn paper_side_content(area: Rect) -> Rect {
-    area.inner(pane_inset(area))
+    // All three reader tabs share this inset, including when their labels compact.
+    if area.width >= COMPACT_TAB_WIDTH + 2 * PANEL_PADDING && area.height >= MIN_PADDED_PANE_HEIGHT
+    {
+        area.inner(Margin::new(PANEL_PADDING, 1))
+    } else {
+        area
+    }
 }
 
 pub fn keycap(key: &str) -> Span<'static> {

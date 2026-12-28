@@ -1,5 +1,9 @@
 // Adapted from Texo 0.4.0 chat_markdown.rs. See the repository LICENSE.
 
+mod words;
+
+pub(crate) use words::word_count;
+
 use std::{borrow::Cow, ops::Range};
 
 use crate::math::{self, MathMode};

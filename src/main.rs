@@ -194,7 +194,7 @@ fn run_events(
             }
         }
 
-        let input = read_input(&mut pending_event)?;
+        let input = read_input(&mut pending_event, workspace.dragging_pdf_text())?;
         if let Event::Mouse(mouse) = input
             && plain_wheel(mouse)
         {
@@ -267,33 +267,46 @@ fn poll_buffered_paste(
     Ok(false)
 }
 
-fn read_input(pending: &mut Option<Event>) -> io::Result<Event> {
+fn read_input(pending: &mut Option<Event>, dragging_pdf_text: bool) -> io::Result<Event> {
     let input = match pending.take() {
         Some(input) => input,
         None => event::read()?,
     };
-    let Event::Mouse(mut mouse) = input else {
+    let Event::Mouse(mouse) = input else {
         return Ok(input);
     };
-    if mouse.kind != MouseEventKind::Moved {
-        return Ok(Event::Mouse(mouse));
+
+    latest_motion(mouse, dragging_pdf_text, pending, ready_event).map(Event::Mouse)
+}
+
+fn latest_motion(
+    mut mouse: MouseEvent,
+    dragging_pdf_text: bool,
+    pending: &mut Option<Event>,
+    mut read_ready: impl FnMut() -> io::Result<Option<Event>>,
+) -> io::Result<MouseEvent> {
+    let selecting = dragging_pdf_text && mouse.kind == MouseEventKind::Drag(MouseButton::Left);
+    if mouse.kind != MouseEventKind::Moved && !selecting {
+        return Ok(mouse);
     }
 
-    // Keep only the latest position in a burst and leave clicks, drags and keys in order.
+    // Only an established text drag is endpoint-based. Preserve its first
+    // movement (even if it returns to a link), release, and all other input.
     for _ in 1..MAX_MOUSE_MOVE_BATCH {
-        if !event::poll(Duration::ZERO)? {
-            break;
-        }
-        match event::read()? {
-            Event::Mouse(next) if next.kind == MouseEventKind::Moved => mouse = next,
-            next => {
-                *pending = Some(next);
+        match read_ready()? {
+            Some(Event::Mouse(next))
+                if next.kind == mouse.kind && (!selecting || next.modifiers == mouse.modifiers) =>
+            {
+                mouse = next;
+            }
+            boundary => {
+                *pending = boundary;
                 break;
             }
         }
     }
 
-    Ok(Event::Mouse(mouse))
+    Ok(mouse)
 }
 
 fn ready_event() -> io::Result<Option<Event>> {
@@ -687,6 +700,59 @@ mod tests {
         let error = poll_buffered_paste(false, failed_poll, || claims += 1).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
         assert_eq!(claims, 2);
+    }
+
+    #[test]
+    fn pending_release_and_escape_are_delivered_once_without_reading_more_input() {
+        let release = MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..wheel_down()
+        };
+
+        for boundary in [
+            Event::Mouse(release),
+            Event::Key(event::KeyCode::Esc.into()),
+        ] {
+            let mut pending = Some(boundary.clone());
+            assert_eq!(read_input(&mut pending, true).unwrap(), boundary);
+            assert!(pending.is_none());
+        }
+    }
+
+    #[test]
+    fn only_established_text_drags_skip_stale_positions_before_release_or_cancel() {
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            ..wheel_down()
+        };
+        let latest = MouseEvent { column: 2, ..drag };
+        let release = MouseEvent {
+            column: 5,
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..drag
+        };
+
+        let mut pending = None;
+        let first = latest_motion(drag, false, &mut pending, || panic!("first movement")).unwrap();
+        assert_eq!(first, drag);
+
+        for boundary in [
+            Event::Mouse(release),
+            Event::Key(event::KeyCode::Esc.into()),
+            Event::Resize(60, 20),
+            Event::Mouse(MouseEvent {
+                modifiers: KeyModifiers::SHIFT,
+                ..drag
+            }),
+        ] {
+            let mut queued =
+                [Event::Mouse(latest), boundary.clone(), Event::Mouse(drag)].into_iter();
+            let motion = latest_motion(drag, true, &mut pending, || Ok(queued.next())).unwrap();
+
+            assert_eq!(motion, latest);
+            assert_eq!(pending.take(), Some(boundary));
+            assert_eq!(queued.next(), Some(Event::Mouse(drag)));
+        }
     }
 
     fn wheel_down() -> MouseEvent {

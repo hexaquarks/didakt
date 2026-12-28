@@ -55,6 +55,19 @@ pub(super) fn truncate_with_suffix(text: &str, width: usize, suffix: &str) -> St
 
 pub(super) fn trailing_excerpt(text: &str, width: usize) -> &str {
     let text = text.trim_end();
+    let suffix = fitted_suffix(text, width);
+    let start = text.len() - suffix.len();
+    if start == 0 || text[..start].ends_with(char::is_whitespace) {
+        return suffix.trim_start();
+    }
+
+    // Prefer whole words. If the last word cannot fit, keep its complete graphemes.
+    suffix
+        .split_once(char::is_whitespace)
+        .map_or(suffix, |(_, words)| words.trim_start())
+}
+
+pub(super) fn fitted_suffix(text: &str, width: usize) -> &str {
     let mut start = text.len();
     let mut remaining = width;
     for (index, grapheme) in text.grapheme_indices(true).rev() {
@@ -67,15 +80,7 @@ pub(super) fn trailing_excerpt(text: &str, width: usize) -> &str {
         remaining = next;
     }
 
-    let suffix = &text[start..];
-    if start == 0 || text[..start].ends_with(char::is_whitespace) {
-        return suffix.trim_start();
-    }
-
-    // Prefer whole words. If the last word cannot fit, keep its complete graphemes.
-    suffix
-        .split_once(char::is_whitespace)
-        .map_or(suffix, |(_, words)| words.trim_start())
+    &text[start..]
 }
 
 fn with_suffix(text: &str, width: usize, suffix: &str) -> String {

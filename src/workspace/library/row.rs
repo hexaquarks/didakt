@@ -32,17 +32,21 @@ pub(in crate::workspace) fn progress_line(
     width: usize,
 ) -> Line<'static> {
     let fully_viewed = progress.page_count > 0 && progress.viewed.len() >= progress.page_count;
-    if finished || fully_viewed {
-        let mint = Style::new().fg(theme::READING_FILL);
-        let label = Line::styled("✓ Finished", mint);
-        return if label.width() <= width {
-            label
-        } else {
-            Line::default()
-        };
+    if !finished && !fully_viewed {
+        return progress_bar(progress, width);
     }
 
-    progress_bar(progress, width)
+    let mint = Style::new().fg(theme::READING_FILL);
+    let label = Span::styled(" 100% ✓", mint);
+    let columns = width.saturating_sub(label.width()).min(BAR_COLUMNS);
+    if columns < MIN_BAR_COLUMNS {
+        return Line::default();
+    }
+
+    Line::from(vec![
+        Span::styled(THICK_HORIZONTAL.repeat(columns), mint),
+        label,
+    ])
 }
 
 // Continue reading tracks page coverage independently of the queue's Finish action.
@@ -393,7 +397,11 @@ mod progress_tests {
         }
 
         let finished = progress_line(&progress, true, 80);
-        assert_eq!(finished.to_string(), "✓ Finished");
+        assert_eq!(
+            finished.to_string(),
+            format!("{} 100% ✓", "━".repeat(BAR_COLUMNS))
+        );
+        assert_eq!(finished.spans[0].style.fg, Some(theme::READING_FILL));
 
         progress.viewed.extend(1..=8);
         assert_eq!(progress_line(&progress, false, 80), finished);
@@ -402,5 +410,19 @@ mod progress_tests {
         let complete = progress_bar(&progress, narrow);
         assert_eq!(complete.width(), narrow);
         assert!(complete.to_string().ends_with(" 100%"));
+    }
+
+    #[test]
+    fn finished_progress_reserves_space_for_the_checkmark() {
+        let progress = ReadingProgress::default();
+        let minimum = MIN_BAR_COLUMNS + " 100% ✓".chars().count();
+
+        for width in 0..minimum {
+            assert_eq!(progress_line(&progress, true, width).width(), 0);
+        }
+
+        let compact = progress_line(&progress, true, minimum);
+        assert_eq!(compact.to_string(), "━━ 100% ✓");
+        assert_eq!(compact.width(), minimum);
     }
 }

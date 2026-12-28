@@ -17,18 +17,21 @@ use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Position, 
 use time::{Duration as Span, OffsetDateTime};
 
 #[test]
-fn sidebar_badge_groups_arrivals_and_early_visit_preserves_unread_papers() {
+fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
     let pdf = profile.path().join("pdf");
     let (width, height) = (110, 28);
-    let arrival = edition_fixture_date();
+    let arrival = OffsetDateTime::now_utc().date().midnight().assume_utc() - Span::days(1);
     let store = InboxStore::new(&library);
     let mut workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
 
     let empty = render(&workspace, width, height);
     assert!(empty.contains("What's new"), "{empty}");
-    assert!(!empty.contains("new edition"), "{empty}");
+    assert!(!empty.contains("new papers"), "{empty}");
+    wait(&mut workspace, |app| {
+        render(app, width, height).contains("0 new papers")
+    });
     drop(workspace);
 
     write_followed_subjects(&library);
@@ -37,14 +40,14 @@ fn sidebar_badge_groups_arrivals_and_early_visit_preserves_unread_papers() {
     workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
     wait(&mut workspace, |workspace| {
         let sidebar = render(workspace, width, height);
-        sidebar.contains("1 new edition") && !sidebar.contains("1 new editions")
+        sidebar.contains("0 new papers")
     });
     drop(workspace);
 
     save_edition_arrival(&store, arrival + Span::days(1), "2501.00003");
     workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("2 new editions")
+        render(workspace, width, height).contains("1 new paper")
     });
     drop(workspace);
 
@@ -52,7 +55,7 @@ fn sidebar_badge_groups_arrivals_and_early_visit_preserves_unread_papers() {
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("2 unread") && !feed.contains("new edition")
+        feed.contains("2 unread") && feed.contains("1 new paper")
     });
     drop(workspace);
 
@@ -66,24 +69,24 @@ fn sidebar_badge_groups_arrivals_and_early_visit_preserves_unread_papers() {
     );
     let mut reopened = Workspace::with_profile(library, pdf).unwrap();
     wait(&mut reopened, |workspace| {
-        render(workspace, width, height).contains("1 new edition")
+        render(workspace, width, height).contains("2 new papers")
     });
 }
 
 #[test]
-fn arrival_in_the_refresh_snapshot_stays_unseen_after_opening() {
+fn sidebar_includes_arrivals_from_opening_and_refresh_snapshots() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
     let pdf = profile.path().join("pdf");
     let (width, height) = (110, 28);
-    let arrival = edition_fixture_date();
+    let arrival = OffsetDateTime::now_utc().date().midnight().assume_utc();
     let store = InboxStore::new(&library);
     write_followed_subjects(&library);
     save_edition_arrival(&store, arrival, "2501.00001");
 
     let mut workspace = Workspace::with_profile(library, pdf).unwrap();
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("1 new edition")
+        render(workspace, width, height).contains("1 new paper")
     });
 
     // Another workspace saves a same-day arrival before this view reloads the store.
@@ -91,15 +94,36 @@ fn arrival_in_the_refresh_snapshot_stays_unseen_after_opening() {
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("2 unread") && feed.contains("1 new edition")
+        feed.contains("2 unread") && feed.contains("2 new papers")
     });
 
     save_edition_arrival(&store, arrival + Span::hours(2), "2501.00003");
     press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("3 unread") && feed.contains("1 new edition")
+        feed.contains("3 unread") && feed.contains("3 new papers")
     });
+}
+
+#[test]
+fn sidebar_counts_beyond_the_first_page_and_caps_only_above_one_hundred() {
+    for (count, label) in [
+        (1, "1 new paper"),
+        (100, "100 new papers"),
+        (101, "100+ new papers"),
+    ] {
+        let profile = tempfile::tempdir().unwrap();
+        let library = profile.path().join("library");
+        write_followed_subjects(&library);
+        save_inbox_batch(&library, OffsetDateTime::now_utc(), "Today", 1, count);
+
+        let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+        wait(&mut workspace, |app| render(app, 125, 32).contains(label));
+
+        let sidebar = render(&workspace, 125, 32);
+        assert!(sidebar.contains(&format!("{label} ")), "{sidebar}");
+        assert!(!sidebar.contains(&format!("{label} today")), "{sidebar}");
+    }
 }
 
 fn edition_fixture_date() -> OffsetDateTime {
@@ -395,7 +419,7 @@ fn first_visit_uses_papers_that_arrived_while_the_inbox_was_closed() {
         result: CoverageResult::Complete(vec![paper]),
     }));
     wait(&mut workspace, |workspace| {
-        render(workspace, 125, 32).contains("3 new editions")
+        render(workspace, 125, 32).contains("1 new paper")
     });
 
     open_inbox(&mut workspace);
@@ -909,6 +933,7 @@ fn inbox_keeps_a_selected_paper_through_refresh_and_toggles_read_independently()
     });
     let state = InboxStore::new(&library).load().unwrap();
     assert!(state.events()["2501.01234"].is_read());
+    assert!(render(&workspace, 110, 28).contains("2 new papers"));
 
     let short = render(&workspace, 36, 7);
     assert!(short.contains("Galaxies"), "{short}");
@@ -1343,6 +1368,21 @@ fn inbox_actions_save_or_queue_exact_editions_without_reading_or_fetching_them()
             .any(|row| row.contains("Close preview") && row.contains("o  Open queue")),
         "{preview}"
     );
+    for (width, height) in [(14, 6), (66, 4)] {
+        let tiny = render(&workspace, width, height);
+        assert!(!tiny.contains("Cite") && !tiny.contains("Open queue"));
+        press(&mut workspace, KeyCode::Char('y'), KeyModifiers::NONE);
+        press(&mut workspace, KeyCode::Char('o'), KeyModifiers::NONE);
+
+        let restored = render(&workspace, 42, 12);
+        assert!(restored.contains("Paper preview"), "{restored}");
+        assert!(restored.contains("o  Queue"), "{restored}");
+        assert!(restored.contains("y  Cite"), "{restored}");
+    }
+
+    press(&mut workspace, KeyCode::Char('y'), KeyModifiers::NONE);
+    assert!(render(&workspace, 42, 12).contains("Cite paper"));
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     click_label(&mut workspace, 55, 20, "Open queue");
     wait(&mut workspace, |workspace| {
         render(workspace, 55, 20).contains("Up next")

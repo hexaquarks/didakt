@@ -534,6 +534,70 @@ fn compact_tree_toggle_returns_to_the_open_page_and_preserves_the_wide_sidebar()
 }
 
 #[test]
+fn compact_notes_keeps_the_library_save_status_beside_navigation() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    let reader = draw(&workspace, COLUMNS, ROWS);
+    let action = if text(&reader).contains('') {
+        "s  "
+    } else {
+        "s  Save"
+    };
+    click_label(&mut workspace, &reader, action);
+    prefix(&mut workspace, '2');
+
+    for status in ["Saving…", "Saved"] {
+        for width in [44, 50, 59] {
+            let screen = text(&draw(&workspace, width, 15));
+            let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                controls.contains(&format!("Ctrl-x p PDF {status}")),
+                "{screen}"
+            );
+        }
+        if status == "Saving…" {
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, 50, 15)).contains("Saved")
+            });
+        }
+    }
+}
+
+#[test]
+fn compact_footer_keeps_the_pdf_shortcut_and_editor_draft() {
+    for mode in ['1', '2'] {
+        let profile = tempfile::tempdir().unwrap();
+        let mut workspace = offline_workspace(profile.path());
+        draw(&workspace, 48, 18);
+        prefix(&mut workspace, mode);
+        for ch in "paper draft".chars() {
+            press(&mut workspace, KeyCode::Char(ch));
+        }
+
+        for (width, height) in [(48, 15), (48, 18), (58, 18), (38, 15)] {
+            let editor = draw(&workspace, width, height);
+            let screen = text(&editor);
+            let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+            for action in ["Actions", "Esc Back", "Ctrl-x p PDF"] {
+                assert!(controls.contains(action), "{screen}");
+            }
+            if width >= 48 {
+                assert!(controls.contains("Ctrl-x a Actions"), "{screen}");
+            }
+
+            click_label(&mut workspace, &editor, "Ctrl-x p");
+            let reader = text(&draw(&workspace, width, height));
+            assert!(!reader.contains("paper draft"), "{reader}");
+            assert!(workspace.active_document().is_some(), "{reader}");
+
+            prefix(&mut workspace, mode);
+            let restored = text(&draw(&workspace, width, height));
+            assert!(restored.contains("paper draft"), "{restored}");
+        }
+    }
+}
+
+#[test]
 fn tiny_chat_keeps_escape_clickable_for_slash_suggestions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());
@@ -916,13 +980,16 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
 }
 
 #[test]
-fn general_shortcuts_reveal_the_staged_mode_after_scrolling() {
+fn general_shortcuts_change_only_the_visible_row_after_scrolling() {
     let mut workspace = Workspace::default();
     let screen = Rect::new(0, 0, 28, 6);
     prefix(&mut workspace, 's');
 
     press(&mut workspace, KeyCode::Enter);
-    for (key, value) in [(KeyCode::Right, "‹ Vim ›"), (KeyCode::Left, "‹ Standard ›")] {
+    for (key, auto_copy, previous, value) in [
+        (KeyCode::Right, "‹ Off ›", "‹ Standard ›", "‹ Vim ›"),
+        (KeyCode::Left, "‹ On ›", "‹ Vim ›", "‹ Standard ›"),
+    ] {
         let settings = draw(&workspace, screen.width, screen.height);
         let (column, row) = label_location(&settings, "Mode");
         let wheel = MouseEvent {
@@ -934,6 +1001,17 @@ fn general_shortcuts_reveal_the_staged_mode_after_scrolling() {
 
         assert!(workspace.handle_mouse(wheel, screen));
         assert!(!text(&draw(&workspace, screen.width, screen.height)).contains("Mode"));
+
+        press(&mut workspace, key);
+        let visible = text(&draw(&workspace, screen.width, screen.height));
+        assert!(
+            visible.contains("Auto-copy") && visible.contains(auto_copy),
+            "{visible}"
+        );
+
+        press(&mut workspace, KeyCode::Up);
+        let mode = text(&draw(&workspace, screen.width, screen.height));
+        assert!(mode.contains(previous), "{mode}");
 
         press(&mut workspace, key);
         let staged = text(&draw(&workspace, screen.width, screen.height));
@@ -1053,7 +1131,7 @@ fn settings_match_dialog_actions_and_space_the_focused_row() {
 
 #[test]
 fn settings_keep_the_same_frame_across_all_sections() {
-    let corners = |screen: &Buffer| (label_location(screen, "╭"), label_location(screen, "╯"));
+    let corners = |screen: &Buffer| (label_location(screen, "┌"), label_location(screen, "┘"));
 
     for (width, height) in [(COLUMNS, ROWS), (80, 24), (58, 18), (54, 11), (36, 7)] {
         let mut workspace = Workspace::default();
@@ -1811,7 +1889,7 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     prefix(&mut workspace, '?');
     let help = draw(&workspace, COLUMNS, ROWS);
     let title = label_location(&help, "Keybindings");
-    assert_eq!(help[title].fg, theme::TEXT);
+    assert_eq!(help[title].fg, theme::ACCENT);
     assert_eq!(help[status].symbol(), reader[status].symbol());
     assert_ne!(help[status].fg, reader[status].fg);
 
@@ -1819,14 +1897,14 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     assert_eq!(workspace.handle_key(quit), ControlFlow::Continue(()));
     let nested = draw(&workspace, COLUMNS, ROWS);
     let confirmation = label_location(&nested, "Quit Didakt?");
-    assert_eq!(nested[confirmation].fg, theme::TEXT);
+    assert_eq!(nested[confirmation].fg, theme::ACCENT);
     assert_eq!(nested[title].symbol(), help[title].symbol());
     assert_ne!(nested[title].fg, help[title].fg);
     assert_eq!(nested[status], help[status]);
 
     let compact = draw(&workspace, COMPACT_COLUMNS, ROWS);
     let compact_confirmation = label_location(&compact, "Quit Didakt?");
-    assert_eq!(compact[compact_confirmation].fg, theme::TEXT);
+    assert_eq!(compact[compact_confirmation].fg, theme::ACCENT);
 
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw(&workspace, COLUMNS, ROWS), help);
@@ -2258,7 +2336,8 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         let providers = draw(&workspace, width, height);
         let (_, first) = label_location(&providers, "General");
         let (_, last) = label_location(&providers, "Apply");
-        for row in first..=last {
+        assert_eq!(providers[(divider, last - 1)].symbol(), "─");
+        for row in first..last - 1 {
             assert_eq!(providers[(divider, row)].symbol(), "│");
         }
 
@@ -2292,6 +2371,6 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         press(&mut workspace, KeyCode::Enter);
         let guard = draw(&workspace, width, height);
         assert!(text(&guard).contains("Keep one provider enabled"));
-        assert_eq!(guard[(divider, last)].symbol(), "│");
+        assert_eq!(guard[(divider, last - 1)].symbol(), "─");
     }
 }

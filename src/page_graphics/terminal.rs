@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    cell::OnceCell,
     env,
     io::{self, IsTerminal, Write},
     num::NonZeroU32,
@@ -275,7 +276,7 @@ pub(super) fn draw_fixed_regions(
     }
 }
 
-fn dim_bitmap(image: DynamicImage) -> DynamicImage {
+pub(super) fn dim_bitmap(image: DynamicImage) -> DynamicImage {
     let mut pixels = image.into_rgb8();
     for channel in pixels.as_mut() {
         *channel /= crate::theme::BACKDROP_CHANNEL_DIVISOR;
@@ -327,17 +328,28 @@ fn bitmap_bounds(cells: Size, pixels_per_cell: FontSize, max_edge: u32) -> (u32,
     (scaled(width), scaled(height))
 }
 
-fn fit_bitmap(
+pub(super) fn content_height(
+    raster: &DynamicImage,
+    cells: Size,
+    font: FontSize,
+    height: u32,
+) -> u32 {
+    let terminal_width = f64::from(cells.width) * f64::from(font.width);
+    let terminal_height = terminal_width * f64::from(raster.height()) / f64::from(raster.width());
+    let image_rows = terminal_height / f64::from(font.height);
+    let image_height = (image_rows * f64::from(height) / f64::from(cells.height)).round() as u32;
+
+    image_height.clamp(1, height)
+}
+
+pub(super) fn fit_bitmap(
     raster: &DynamicImage,
     cells: Size,
     font: FontSize,
     (width, height): (u32, u32),
     crop: Option<ColumnCrop>,
 ) -> DynamicImage {
-    let terminal_width = f64::from(cells.width) * f64::from(font.width);
-    let terminal_height = terminal_width * f64::from(raster.height()) / f64::from(raster.width());
-    let image_rows = terminal_height / f64::from(font.height);
-    let image_height = (image_rows * f64::from(height) / f64::from(cells.height)).round() as u32;
+    let image_height = content_height(raster, cells, font, height);
 
     // Crop fixed protocols from the cached source before resampling. Both
     // edges use the full page grid so adjacent crops agree on the source pixels.
@@ -349,8 +361,6 @@ fn fit_bitmap(
     });
 
     let source = cropped.as_ref().unwrap_or(raster);
-    let image_height = image_height.clamp(1, height);
-
     let scratch_pixels = u64::from(source.width()) * u64::from(image_height);
 
     // Bilinear sampling covers a 2x2 neighborhood. Keep the wider Triangle
@@ -456,7 +466,7 @@ impl PreparedPage {
             return Ok(UploadCheck::Settled);
         };
         if *uploaded {
-            return watch.check_upload(writer, now, scrolling);
+            return watch.check_upload(writer, now, scrolling, &OnceCell::new());
         }
 
         let Poll::Ready(viewer) = watch.poll_viewer(scrolling) else {
@@ -498,7 +508,7 @@ impl PreparedPage {
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect, skip: u16, left: u16) {
-        self.draw_slice(frame, area, skip, left, false);
+        self.draw_slice(frame, area, skip, left, false, &OnceCell::new());
     }
 
     pub(super) fn draw_slice(
@@ -508,6 +518,7 @@ impl PreparedPage {
         skip: u16,
         left: u16,
         behind_dialog: bool,
+        viewer_cache: &OnceCell<Option<GhosttyViewer>>,
     ) {
         if area.is_empty() {
             return;
@@ -545,6 +556,7 @@ impl PreparedPage {
                         left,
                         recovery.as_mut(),
                         behind_dialog,
+                        viewer_cache,
                     );
                     *uploaded = true;
                 }
@@ -606,12 +618,13 @@ impl PreparedPage {
         &mut self,
         writer: &mut impl Write,
         now: Instant,
+        viewer_cache: &OnceCell<Option<GhosttyViewer>>,
     ) -> io::Result<UploadCheck> {
         match self {
             Self::Kitty {
                 recovery: Some(recovery),
                 ..
-            } => recovery.check_upload(writer, now, false),
+            } => recovery.check_upload(writer, now, false, viewer_cache),
             _ => Ok(UploadCheck::Settled),
         }
     }
@@ -624,6 +637,7 @@ fn add_kitty_coordinates(
     left: u16,
     recovery: Option<&mut UploadRecovery>,
     behind_dialog: bool,
+    viewer_cache: &OnceCell<Option<GhosttyViewer>>,
 ) {
     let buffer = frame.buffer_mut();
     let first = &buffer[area.as_position()];
@@ -643,7 +657,7 @@ fn add_kitty_coordinates(
         && let Some(recovery) = recovery
     {
         sequence = batch_tmux_upload(upload, recovery.client.input_limit);
-        recovery.watch_upload(&sequence);
+        recovery.watch_upload(&sequence, viewer_cache);
     }
 
     // Preserve the upload before the first placeholder even when panning
@@ -1099,7 +1113,8 @@ impl TmuxPane {
     }
 }
 
-struct GhosttyViewer {
+#[derive(Clone, Copy)]
+pub(super) struct GhosttyViewer {
     pid: u32,
     discarded: u64,
     split: bool,
@@ -1264,11 +1279,11 @@ impl UploadRecovery {
         !viewer.split && self.client.viewer().is_some_and(|current| !current.split)
     }
 
-    fn watch_upload(&mut self, sequence: &str) {
+    fn watch_upload(&mut self, sequence: &str, viewer_cache: &OnceCell<Option<GhosttyViewer>>) {
         // An immediate page turn can supersede a speculative preflight.
         self.local = None;
         self.finish_probe();
-        if let Some(viewer) = self.client.viewer()
+        if let Some(viewer) = *viewer_cache.get_or_init(|| self.client.viewer())
             && !viewer.split
         {
             self.watch_transfer(sequence, viewer.discarded);
@@ -1292,6 +1307,7 @@ impl UploadRecovery {
         writer: &mut impl Write,
         now: Instant,
         scrolling: bool,
+        viewer_cache: &OnceCell<Option<GhosttyViewer>>,
     ) -> io::Result<UploadCheck> {
         let Some(pending) = &mut self.pending else {
             return Ok(UploadCheck::Settled);
@@ -1316,8 +1332,13 @@ impl UploadRecovery {
             return Ok(UploadCheck::Replayed);
         }
 
-        let Poll::Ready(viewer) = self.poll_viewer(scrolling) else {
-            return Ok(UploadCheck::Waiting);
+        let viewer = if scrolling {
+            let Poll::Ready(viewer) = self.poll_viewer(true) else {
+                return Ok(UploadCheck::Waiting);
+            };
+            viewer
+        } else {
+            *viewer_cache.get_or_init(|| self.client.viewer())
         };
 
         let mut pending = self.pending.take().unwrap();

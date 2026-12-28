@@ -109,8 +109,8 @@ impl ProjectUi {
         self.feedback.as_deref()
     }
 
-    pub(super) fn show_add(&mut self, id: ProjectId) {
-        self.show_dialog(Dialog::add_papers(id));
+    pub(super) fn show_add(&mut self, id: ProjectId, saved: &SavedPapers) {
+        self.show_dialog(Dialog::add_papers(id, saved));
     }
 
     pub(super) fn show_destinations(
@@ -178,6 +178,14 @@ impl ProjectUi {
             return None;
         }
         if let Some(dialog) = &mut self.dialog {
+            let activation = matches!(key.code, KeyCode::Enter | KeyCode::Char(' '));
+            let selection = matches!(dialog, Dialog::Confirm(_))
+                && matches!(key.code, KeyCode::Right | KeyCode::Tab | KeyCode::BackTab);
+            if (activation || selection)
+                && dialog.key_hidden(self.screen.get(), self.error.is_some(), key.code)
+            {
+                return None;
+            }
             let action = dialog.key(key, saved, &self.projects);
             return self.dialog_action(action);
         }

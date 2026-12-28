@@ -40,6 +40,8 @@ mod view;
 mod workspace_state;
 
 #[cfg(test)]
+pub(crate) mod dialog_tests;
+#[cfg(test)]
 mod graphics_tests;
 
 use std::cell::{Cell, RefCell};
@@ -603,12 +605,14 @@ impl Workspace {
         let assistant_changed = self.poll_assistant();
         let detached_changed = self.all_notes.editor.poll(now);
         // The catalog can arrive before the saved titles needed for imported notes.
-        let catalog_changed =
-            !self.dashboard.is_loading() && self.all_notes.poll(self.dashboard.saved());
+        let catalog_changed = !self.dashboard.is_loading()
+            && self
+                .all_notes
+                .poll(self.dashboard.saved(), self.notes_screen());
         let notes_changed = self.notes.poll(now);
         let notebook_changed = self.notebook.poll(now);
-        if notebook_changed && let Some(source) = self.notebook.take_saved_source() {
-            self.open_notebook_source(source);
+        if notebook_changed && let Some(navigation) = self.notebook.take_saved_navigation() {
+            self.apply_notebook_navigation(navigation);
         }
 
         self.ensure_noted_paper();

@@ -91,6 +91,10 @@ struct RowLayout {
 }
 
 impl RowLayout {
+    fn title_row(self) -> u16 {
+        u16::from(self.preview) * PREVIEW_PADDING
+    }
+
     fn heading_height(self) -> u16 {
         self.heading.map_or(0, Heading::height)
     }
@@ -182,6 +186,11 @@ impl QueueView {
             } else {
                 content
             };
+
+            if index == self.selected && text.width > 0 && slice.lines.contains(&layout.title_row())
+            {
+                geometry.obscured_selection = None;
+            }
 
             let note_hit = draw_paper_text(
                 frame,
@@ -393,7 +402,7 @@ fn draw_paper_text(
 ) -> Option<Rect> {
     let paper = &record.paper;
     let width = usize::from(text.width);
-    let top = u16::from(layout.preview) * PREVIEW_PADDING;
+    let top = layout.title_row();
     let height = layout.height - top;
     let note = workspace.dashboard.note_summaries.get(&paper.id);
     let metadata_rows = BYLINE_ROWS + STATUS_ROWS + u16::from(note.is_some());

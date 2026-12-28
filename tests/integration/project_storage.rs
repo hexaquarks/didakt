@@ -220,7 +220,7 @@ fn renaming_a_project_keeps_unrecognized_data_in_the_shared_file() {
     let path = library.join("workspace/research.json");
     let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let metadata = serde_json::json!([{
-        "text": "Keep this entry",
+        "text": "Keep this entry".repeat(1024),
         "source": { "page": 3 },
     }]);
     state["projects"][0]["metadata"] = metadata.clone();

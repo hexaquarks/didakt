@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs::File,
-    io,
+    io::{self, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender, TryRecvError},
     thread::{self, JoinHandle},
@@ -332,7 +332,7 @@ fn read_preferences(directory: &Path) -> io::Result<Preferences> {
         Err(error) => return Err(error),
     };
 
-    let mut preferences = match serde_json::from_reader(file)? {
+    let mut preferences = match serde_json::from_reader(BufReader::new(file))? {
         SavedPreferences::Separate(preferences) => preferences,
         SavedPreferences::Stamped(following) => Preferences {
             following,
@@ -379,8 +379,13 @@ fn write_preferences(
     let changed = preferences.contains(star) != enabled;
     let changes = preferences.set(star, enabled);
 
-    let mut staged = NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(staged.as_file_mut(), &preferences)?;
+    let staged = NamedTempFile::new_in(directory)?;
+    {
+        let mut writer = BufWriter::new(staged.as_file());
+        serde_json::to_writer(&mut writer, &preferences)?;
+        writer.flush()?;
+    }
+
     staged.as_file().sync_all()?;
     staged.persist(directory.join(FAVORITES_FILE))?;
 
@@ -593,6 +598,24 @@ mod tests {
 
         assert_eq!(read_membership(&directory).unwrap(), existing);
         assert!(Favorites::with_profile(library.path()).starred(star("d001")));
+    }
+
+    #[test]
+    fn large_preferences_keep_unknown_subscriptions_across_an_edit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(FAVORITES_FILE);
+        let mut preferences = Preferences::default();
+        for index in 0..1024 {
+            preferences
+                .following
+                .insert(format!("unknown-{index}"), None);
+        }
+        fs::write(path, serde_json::to_vec(&preferences).unwrap()).unwrap();
+
+        save_preferences(directory.path(), star("d003"), true).unwrap();
+        let mut reloaded = read_preferences(directory.path()).unwrap().following;
+        assert!(reloaded.remove("cs.AI").unwrap().is_some());
+        assert_eq!(reloaded, preferences.following);
     }
 
     #[test]

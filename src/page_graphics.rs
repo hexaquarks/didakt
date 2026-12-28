@@ -22,6 +22,7 @@ use crate::{
 mod annotations;
 mod backdrop;
 mod clipboard;
+mod drag;
 mod herdr;
 mod highlights;
 mod layout;
@@ -133,6 +134,7 @@ pub struct PageGraphics {
     backend: GraphicsBackend,
     occluded: bool,
     backdrop: backdrop::Backdrop,
+    drag_pages: HashMap<PageKey, drag::DragPage>,
     path: Option<PathBuf>,
     initial_zoom: Zoom,
     layout: Option<DocumentLayout>,
@@ -192,6 +194,7 @@ impl PageGraphics {
             backend,
             occluded: false,
             backdrop: backdrop::Backdrop::default(),
+            drag_pages: HashMap::new(),
             path: None,
             initial_zoom: Zoom::default(),
             layout: None,
@@ -738,6 +741,7 @@ impl PageGraphics {
                 .filter_map(PreparedPage::uploaded_id),
         );
         self.backdrop = backdrop::Backdrop::default();
+        self.retire_drag_pages();
     }
 
     pub(crate) fn set_occluded(&mut self, occluded: bool) {
@@ -909,7 +913,11 @@ impl PageGraphics {
                 .filter(|(page, _)| *page == slice.key.page)
                 .map(|(_, index)| index);
             slice.key.annotations = self.annotations.revision(slice.key.page);
-            slice.key.selection = self.selection.span(slice.key.page);
+            // Keep the displayed page stable for drags and double-clicked words.
+            // Other protocols still composite the selection into the page.
+            if !self.uses_selection_rows() {
+                slice.key.selection = self.selection.span(slice.key.page);
+            }
             slice.prepared_key = slice.key;
         }
 
@@ -1308,6 +1316,8 @@ impl PageGraphics {
                 image.draw(frame, slice_area, slice.skip, slice.left);
             }
         }
+
+        self.draw_drag(frame, area);
 
         if let Some(focused) = self.palette {
             self.draw_palette(frame, focused);
@@ -1738,6 +1748,10 @@ impl PageGraphics {
         let mut replayed = false;
         let mut staging_finished = false;
 
+        // All uploads in this frame share a tmux viewer. Query its discard
+        // count at most once, even if the drag spans many rows.
+        let viewer_cache = std::cell::OnceCell::new();
+
         for slice in &displayed.slices {
             if slice.area(self.displayed_area).is_empty() {
                 continue;
@@ -1749,12 +1763,17 @@ impl PageGraphics {
                 self.prepared.peek_mut(&slice.key)
             };
             if let Some(page) = page {
-                replayed |= page.check_upload(writer, now)? == UploadCheck::Replayed;
+                replayed |= page.check_upload(writer, now, &viewer_cache)? == UploadCheck::Replayed;
             }
         }
 
+        for page in self.drag_pages.values_mut() {
+            replayed |= page.recover_uploads(writer, now, &viewer_cache)?;
+        }
+
         if let Some(picker) = &mut self.picker_image {
-            replayed |= picker.page.check_upload(writer, now)? == UploadCheck::Replayed;
+            replayed |=
+                picker.page.check_upload(writer, now, &viewer_cache)? == UploadCheck::Replayed;
         }
 
         // Send off-screen pixels after the synchronized frame. A large transfer

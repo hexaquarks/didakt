@@ -771,8 +771,8 @@ impl Workspace {
         }
 
         match mouse.kind {
-            MouseEventKind::ScrollLeft | MouseEventKind::ScrollUp => self.tab_command('['),
-            MouseEventKind::ScrollRight | MouseEventKind::ScrollDown => self.tab_command(']'),
+            MouseEventKind::ScrollUp => self.tab_command('['),
+            MouseEventKind::ScrollDown => self.tab_command(']'),
             MouseEventKind::Down(button) => {
                 let strip = tab_strip(area, &self.tabs.order, active);
                 if button == MouseButton::Left && strip.new_tab.contains(point) {

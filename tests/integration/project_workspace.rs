@@ -6,7 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use didakt::{
     discovery::{Completion, FeedResults},
     library::{Library, ReadingPosition},
@@ -367,6 +369,108 @@ fn project_papers_show_reading_status_and_resume_from_the_card_list() {
     app.press(KeyCode::Esc);
 }
 
+fn open_queued_project() -> Fixture {
+    let mut app = Fixture::with_projects(|store, paper| {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: "Field notes".into(),
+                papers: vec![paper.clone()],
+            })
+            .unwrap();
+        store
+            .apply_queue(QueueCommand::Add {
+                id: paper.clone(),
+                queued_at: time::OffsetDateTime::UNIX_EPOCH,
+                opened_at: None,
+            })
+            .unwrap();
+    });
+    app.wait("Field notes");
+    app.click("Field notes", 0);
+    app.wait("Open queue");
+
+    app
+}
+
+#[test]
+fn queued_project_papers_keep_their_shortcuts_paired_with_the_right_actions() {
+    let mut app = open_queued_project();
+    app.wait("n  Notes");
+
+    for (width, height) in [(144, 43), (100, 24), (80, 24), (64, 19), (38, 16), (47, 16)] {
+        app.terminal.backend_mut().resize(width, height);
+        let screen = app.screen();
+        let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        for label in [
+            "+ Add papers",
+            "e Export",
+            "x Remove",
+            "a Actions",
+            "o Open queue",
+        ] {
+            assert!(
+                controls.contains(label),
+                "Missing {label} at {width}: {screen}"
+            );
+        }
+    }
+
+    app.click("n  Notes", 0);
+    app.wait("Project paper notes");
+    app.press(KeyCode::Esc);
+    app.click("y  Cite", 0);
+    app.wait("Cite paper");
+    app.press(KeyCode::Esc);
+
+    app.click("Actions", 0);
+    app.wait("Add to project");
+    app.click("Add to project", 0);
+    app.wait("Already added");
+    app.press(KeyCode::Enter);
+    app.wait("Already in Field notes");
+    app.press(KeyCode::Esc);
+    app.wait("Show archived");
+    app.press(KeyCode::Enter);
+    app.wait("Open queue");
+    app.click("Remove", 0);
+    app.wait("Remove from project?");
+    app.press(KeyCode::Esc);
+    app.click("Export", 0);
+    app.wait("Export bibliography");
+    app.press(KeyCode::Esc);
+    app.click("Add papers", 0);
+    app.wait("Add selected (0)");
+    app.press(KeyCode::Esc);
+    app.click("Open queue", 0);
+    app.wait("Up next");
+}
+
+#[test]
+fn queued_project_restores_the_failed_open_notice_and_retry() {
+    let mut app = open_queued_project();
+    app.terminal.backend_mut().resize(53, 18);
+    app.wait("Open queue");
+
+    let path = app._profile.path().join("library/workspace/research.json");
+    let original = fs::read(&path).unwrap();
+    fs::write(&path, b"{broken").unwrap();
+    app.press(KeyCode::Enter);
+    app.wait("Could not record successful open");
+
+    fs::write(&path, original).unwrap();
+    app.press(KeyCode::Esc);
+    app.wait("Field notes / Papers");
+    app.wait("Could not record successful open");
+
+    app.click("Actions", 0);
+    app.wait("Retry recording open");
+    app.click("Retry recording open", 0);
+    app.wait_until("recorded open", |screen| {
+        screen.contains("Open queue") && !screen.contains("Could not record successful open")
+    });
+    assert_eq!(app.store.load_queue().unwrap().reading()[0].id, app.paper);
+}
+
 #[test]
 fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
     let mut app = Fixture::new();
@@ -397,6 +501,12 @@ fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
         revision.id.clone(),
         untitled.id.clone(),
     ];
+    let outside_project = Paper {
+        id: PaperId::new("2611.34935", NonZeroU32::new(2).unwrap()),
+        authors: vec!["Outside Project".into()],
+        ..sparse.clone()
+    };
+    app.library.ensure_saved(outside_project).unwrap();
     app.library.ensure_saved(untitled).unwrap();
     for paper in [sparse, revision.clone()] {
         app.library.save(paper, ReadingPosition::default()).unwrap();
@@ -418,6 +528,7 @@ fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
     app.press(KeyCode::Down);
 
     let assert_order = |screen: String, labels: [&str; 4]| {
+        assert!(!screen.contains("Outside Project"), "{screen}");
         let rows =
             labels.map(|label| click_position(&screen, label, PROJECT_SIDEBAR_WIDTH as u16).0);
         assert!(rows.windows(2).all(|pair| pair[0] < pair[1]), "{screen}");
@@ -645,6 +756,136 @@ fn saved_actions_can_cancel_or_create_a_destination_without_leaving_saved() {
         projects.records()[0].papers(),
         std::slice::from_ref(&app.paper)
     );
+}
+
+#[test]
+fn saved_project_confirmation_belongs_to_the_added_edition() {
+    let mut app = Fixture::new();
+    let second = app.cached_unsaved_paper("Revised study");
+    app.library.ensure_saved(second).unwrap();
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.wait("Revised study");
+    app.click("Budget Study", 25);
+    app.open_create_and_add("Replication");
+    app.press(KeyCode::Enter);
+    app.wait("Added to Replication");
+
+    let release =
+        KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Release);
+    let _ = app.workspace.handle_key(release);
+    assert!(app.screen().contains("Added to Replication"));
+
+    let area = app.terminal.get_frame().area();
+    for kind in [MouseEventKind::Moved, MouseEventKind::Up(MouseButton::Left)] {
+        let mouse = MouseEvent {
+            kind,
+            column: 30,
+            row: 4,
+            modifiers: KeyModifiers::NONE,
+        };
+        app.workspace.handle_mouse(mouse, area);
+        assert!(app.screen().contains("Added to Replication"));
+    }
+
+    app.click("Revised study", 25);
+    assert!(!app.screen().contains("Added to Replication"));
+    app.actions();
+    app.click("Add to project", 0);
+    app.press(KeyCode::Esc);
+    assert!(!app.screen().contains("Added to Replication"));
+
+    let projects = app.store.load_projects().unwrap();
+    assert_eq!(
+        projects.records()[0].papers(),
+        std::slice::from_ref(&app.paper)
+    );
+}
+
+#[test]
+fn project_confirmation_uses_membership_at_submission_even_if_the_picker_is_stale() {
+    let mut app = Fixture::with_projects(|store, _| {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: "Replication".into(),
+                papers: Vec::new(),
+            })
+            .unwrap();
+    });
+    let id = app.store.load_projects().unwrap().records()[0].id();
+
+    app.wait("Replication");
+    app.click("Budget Study", 25);
+    app.actions();
+    app.click("Add to project", 0);
+    app.wait("New project");
+
+    // A second window adds the same edition after the picker opens.
+    app.store
+        .apply_project(ProjectCommand::Add {
+            id,
+            papers: vec![app.paper.clone()],
+        })
+        .unwrap();
+    app.press(KeyCode::Enter);
+    app.wait("Already in Replication");
+
+    app.actions();
+    app.click("Add to project", 0);
+    app.wait("Already added");
+    app.click("Select", 0);
+    app.wait("Already in Replication");
+
+    // Conversely, a paper marked as present may have just been removed.
+    app.actions();
+    app.click("Add to project", 0);
+    app.wait("Already added");
+    app.store
+        .apply_project(ProjectCommand::Remove {
+            id,
+            paper: app.paper.clone(),
+        })
+        .unwrap();
+    app.press(KeyCode::Enter);
+    app.wait("Added to Replication");
+
+    let projects = app.store.load_projects().unwrap();
+    assert_eq!(
+        projects.get(id).unwrap().papers(),
+        std::slice::from_ref(&app.paper)
+    );
+}
+
+#[test]
+fn opening_actions_after_project_removal_dismisses_the_previous_confirmation() {
+    let mut app = Fixture::new();
+    let second = app.cached_unsaved_paper("Revised study");
+    app.library.ensure_saved(second.clone()).unwrap();
+    app.store
+        .apply_project(ProjectCommand::Create {
+            name: "Replication".into(),
+            papers: vec![app.paper.clone(), second.id],
+        })
+        .unwrap();
+
+    let profile = app._profile.path();
+    app.workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf")).unwrap();
+    app.wait("Replication");
+    app.click("Replication", 0);
+    app.wait("Replication / Papers");
+    app.click("Revised study", 25);
+    app.press(KeyCode::Char('x'));
+    app.wait("Remove from project?");
+    app.press(KeyCode::Tab);
+    app.press(KeyCode::Enter);
+    app.wait("Removed from Replication");
+
+    app.actions();
+    app.press(KeyCode::Esc);
+    let screen = app.screen();
+    assert!(screen.contains("Budget Study"), "{screen}");
+    assert!(!screen.contains("Removed from Replication"), "{screen}");
 }
 
 #[test]
@@ -1255,7 +1496,7 @@ fn unsaved_browse_selection_is_saved_only_when_project_add_is_confirmed() {
     };
     app.workspace.finish_discovery(Completion {
         generation: request.generation,
-        result: Ok(FeedResults::Papers(vec![result])),
+        result: Ok(FeedResults::Papers(vec![result, initial.clone()])),
     });
     app.wait("Replication evidence");
 
@@ -1276,6 +1517,9 @@ fn unsaved_browse_selection_is_saved_only_when_project_add_is_confirmed() {
     app.press(KeyCode::Enter);
     app.wait("Added to Agent evaluations");
     app.wait("Replication evidence");
+
+    app.press(KeyCode::Down);
+    assert!(!app.screen().contains("Added to Agent evaluations"));
 
     let projects = app.store.load_projects().unwrap();
     assert_eq!(
@@ -1586,6 +1830,9 @@ impl Fixture {
     }
 
     fn press(&mut self, code: KeyCode) {
+        if code == KeyCode::Enter {
+            self.render();
+        }
         let _ = self.workspace.handle_key(KeyEvent::from(code));
     }
 

@@ -3098,6 +3098,26 @@ fn subjects_background_fills_the_list_through_its_last_visible_row() {
 }
 
 #[test]
+fn filtered_subjects_rewrap_after_resize_and_query_changes() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    press(&mut workspace, KeyCode::Left);
+
+    for (width, query) in [(136, "a"), (64, "a"), (64, "bio"), (136, "bio")] {
+        draft_subject_filter(&mut workspace, query);
+        let first = render(&workspace, width, 24);
+        assert!(first.contains("Agriculture"), "{first}");
+        assert_eq!(render(&workspace, width, 24), first);
+
+        let mut fresh = Workspace::default();
+        open_shortcut(&mut fresh);
+        press(&mut fresh, KeyCode::Left);
+        draft_subject_filter(&mut fresh, query);
+        assert_eq!(first, render(&fresh, width, 24));
+    }
+}
+
+#[test]
 fn subject_labels_keep_their_wrap_when_the_scrollbar_appears() {
     for (width, height, label_edge) in [(132, 52, 49), (46, 45, 42)] {
         let mut workspace = Workspace::default();
@@ -3686,6 +3706,31 @@ fn compact_picker_selects_a_scrolled_paper_before_enter_opens_it() {
     assert!(picker.contains("(18/18)"), "{picker}");
 }
 
+#[test]
+fn replacing_a_long_list_at_the_same_size_rewraps_rows_and_updates_clicks() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete_numbered_results(&mut workspace, request, 50, 50);
+
+    render(&workspace, 136, 30);
+    press(&mut workspace, KeyCode::End);
+    assert!(render(&workspace, 64, 30).contains("Author 50"));
+    press(&mut workspace, KeyCode::Home);
+    render(&workspace, 64, 30);
+
+    type_text(&mut workspace, "/short");
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    complete_numbered_results(&mut workspace, request, 50, 0);
+
+    let mut terminal = Terminal::new(TestBackend::new(64, 30)).unwrap();
+    mouse_at(&mut workspace, &mut terminal, "Author 3", LEFT_CLICK);
+    assert_eq!(
+        workspace.selected_paper().unwrap().title,
+        "Paper 3 is short"
+    );
+}
+
 fn complete_numbered_results(
     workspace: &mut Workspace,
     request: Request,
@@ -3849,6 +3894,52 @@ fn browse_groups_paper_actions_on_one_row_with_a_single_primary_button() {
                 assert_eq!(buffer[key].bg, theme::KEYCAP, "{screen}");
             }
         }
+    }
+}
+
+#[test]
+fn compact_footer_keeps_browse_shortcuts_at_the_frame_boundary() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    for (width, height) in [(38, 15), (38, 18), (39, 18), (40, 15), (42, 18)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let open = find_label_after_draw(&workspace, &mut terminal, "Open");
+        let buffer = terminal.backend().buffer();
+        let screen = terminal.backend().to_string();
+
+        for (key, label) in [
+            ("↵", "Open"),
+            ("i", "Findings"),
+            ("b", "Abstract"),
+            ("a", "Actions"),
+        ] {
+            let mut position = find_label(buffer, label);
+            assert_eq!(position.y, open.y, "{screen}");
+            position.x -= 1;
+            if buffer[position].symbol() == " " {
+                position.x -= 1;
+            }
+            assert_eq!(buffer[position].symbol(), key, "{screen}");
+            assert_eq!(buffer[position].bg, theme::KEYCAP, "{screen}");
+        }
+    }
+}
+
+#[test]
+fn compact_footer_keeps_browse_keys_when_the_results_gain_height() {
+    let mut workspace = Workspace::default();
+    let request = browse_galaxies(&mut workspace);
+    complete(&mut workspace, request, PAPERS);
+
+    for height in [15, 16, 17, 18, 20, 24] {
+        let screen = render(&workspace, 48, height);
+        let controls = screen_text(&screen);
+        assert!(
+            controls.contains("Enter Open i Findings b Abstract a Actions"),
+            "{screen}"
+        );
     }
 }
 
@@ -4918,9 +5009,13 @@ fn actions_saves_metadata_and_the_pdf_downloads_when_the_reader_opens() {
     press(&mut workspace, KeyCode::Char('a'));
     let menu = render(&workspace, 55, 13);
     assert!(menu.contains("Bookmark"), "{menu}");
-    assert!(menu.contains("i  Findings"), "{menu}");
+    assert!(menu.contains("Enter  Select"), "{menu}");
+    assert!(menu.contains("Esc  Cancel"), "{menu}");
     assert!(menu.contains(&paper_id.to_string()), "{menu}");
     press(&mut workspace, KeyCode::Esc);
+
+    let restored = render(&workspace, 55, 13);
+    assert!(restored.contains("i  Findings"), "{restored}");
 
     let mut terminal = Terminal::new(TestBackend::new(55, 13)).unwrap();
     assert!(mouse_at(
@@ -7039,6 +7134,9 @@ fn returning_to_all_providers_keeps_the_displayed_europe_favorite_and_opens_its_
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
         press(&mut workspace, KeyCode::Char('u'));
+        let providers = render(&workspace, width, height);
+        assert!(providers.contains("Europe PMC"), "{providers}");
+
         for _ in 0..3 {
             press(&mut workspace, KeyCode::Down);
         }
@@ -7771,6 +7869,64 @@ fn clicking_a_star_after_scrolling_stars_that_row_and_reveals_the_keyboard_curso
 }
 
 #[test]
+fn filtered_provider_branches_expand_to_available_subjects_without_offering_a_star() {
+    for (width, height, key) in [
+        (144, 43, None),
+        (58, 18, Some(KeyCode::Enter)),
+        (58, 18, Some(KeyCode::Right)),
+    ] {
+        let mut workspace = Workspace::default();
+        open_from_navigation(&mut workspace);
+        press(&mut workspace, KeyCode::Char('u'));
+        let providers = render(&workspace, width, height);
+        assert!(providers.contains("arXiv"), "{providers}");
+
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Char(' '));
+        press(&mut workspace, KeyCode::Enter);
+        workspace.take_discovery_update();
+
+        filter_subjects(&mut workspace, "astronomy");
+        press(&mut workspace, KeyCode::Down);
+        let filtered = render(&workspace, width, height);
+        assert!(filtered.contains("Expand"), "{filtered}");
+        assert!(!filtered.contains("☆ astro"), "{filtered}");
+        assert!(!filtered.contains("Star"), "{filtered}");
+
+        if let Some(key) = key {
+            press(&mut workspace, key);
+        } else {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            assert!(mouse_at(
+                &mut workspace,
+                &mut terminal,
+                "Astrophysics",
+                LEFT_CLICK
+            ));
+        }
+
+        assert!(workspace.take_discovery_update().is_none());
+        let expanded = render(&workspace, width, height);
+        assert!(expanded.contains("Collapse"), "{expanded}");
+        assert!(expanded.contains("☆ astro.GA"), "{expanded}");
+
+        press(&mut workspace, KeyCode::Down);
+        let child = render(&workspace, width, height);
+        assert!(child.contains("☆ astro.GA"), "{child}");
+        press(&mut workspace, KeyCode::Char('s'));
+        let starred = render(&workspace, width, height);
+        assert!(starred.contains("★ astro.GA"), "{starred}");
+
+        press(&mut workspace, KeyCode::Enter);
+        let request = workspace.take_discovery_update().unwrap();
+        assert_eq!(
+            request.query.unwrap().route(),
+            Route::Arxiv(Some("astro-ph.GA"))
+        );
+    }
+}
+
+#[test]
 fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_results() {
     for (width, height) in [(120, 28), (58, 18)] {
         let mut workspace = Workspace::default();
@@ -7785,6 +7941,9 @@ fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_r
         );
 
         press(&mut workspace, KeyCode::Char('u'));
+        let providers = render(&workspace, width, height);
+        assert!(providers.contains("arXiv"), "{providers}");
+
         press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Char(' '));
         assert!(render(&workspace, width, height).contains("arXiv"));

@@ -641,7 +641,10 @@ fn saved_search_previews_and_cancels_without_losing_the_selected_edition() {
         for _ in "Fixture Author ".chars() {
             press(&mut workspace, KeyCode::Backspace);
         }
-        assert!(workspace.handle_paste("2501.01234v3".into()));
+        assert!(workspace.handle_paste("2501.01234v".into()));
+        assert_selected(&workspace, screen, "2501.01234v2");
+
+        press(&mut workspace, KeyCode::Char('3'));
         let preview = render_at(&workspace, width, height);
         assert!(preview.contains("1 of 3"), "{preview}");
         assert_selected(&workspace, screen, "Comet");
@@ -1051,7 +1054,15 @@ fn a_failed_removal_keeps_retry_clickable_alongside_the_error() {
         let original = fs::read(root.join(record)).unwrap();
 
         press(&mut workspace, KeyCode::Char('x'));
-        assert!(render_at(&workspace, width, height).contains("Remove from Library?"));
+        let prompt = render_at(&workspace, width, height);
+        assert!(prompt.contains("Remove from Library?"));
+        if height == 7 {
+            assert!(prompt.contains("More"));
+            press(&mut workspace, KeyCode::Right);
+            assert!(render_at(&workspace, width, height).contains("› Cancel"));
+            press(&mut workspace, KeyCode::PageDown);
+            assert!(render_at(&workspace, width, height).contains("kept."));
+        }
         fs::rename(&root, &backup).unwrap();
         fs::write(&root, "library path is unavailable").unwrap();
         press(&mut workspace, KeyCode::Right);
@@ -2241,14 +2252,16 @@ fn saved_cards_show_note_word_count_above_completion() {
     let mut workspace = profile.workspace();
     press(&mut workspace, KeyCode::Tab);
     wait_until_screen(&mut workspace, |screen| {
-        screen.contains(" Notes") && screen.contains("Finished")
+        screen.contains(" Notes") && screen.contains("100% ✓")
     });
 
     let area = Rect::new(0, 0, 120, 28);
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
-    let finished = dashboard_label(&workspace, area, "✓ Finished");
+    let finished = dashboard_label(&workspace, area, "━━");
+    let checkmark = dashboard_label(&workspace, area, "✓");
+    assert_eq!(buffer[checkmark].fg, theme::READING_FILL);
     assert_eq!(buffer[finished].fg, theme::READING_FILL);
     assert!(!render(&workspace).contains("Last read"));
 
@@ -2632,9 +2645,9 @@ fn compact_library_removal_shows_complete_keyboard_actions() {
 
     let dialog = render_at(&workspace, 44, 12);
     assert!(dialog.contains("› Cancel"), "{dialog}");
-    assert!(dialog.contains("←/→  move"), "{dialog}");
-    assert!(dialog.contains("Enter  select"), "{dialog}");
-    assert!(dialog.contains("Esc  cancel"), "{dialog}");
+    assert!(dialog.contains("←/→  Move"), "{dialog}");
+    assert!(dialog.contains("Enter  Select"), "{dialog}");
+    assert!(dialog.contains("Esc  Close"), "{dialog}");
 }
 
 #[test]
@@ -2649,8 +2662,8 @@ fn remove_from_library_confirms_the_selected_version_and_preserves_the_other_ver
         press(&mut workspace, KeyCode::Char('x'));
         let dialog = render(&workspace);
         assert!(dialog.contains("Remove from Library?"), "{dialog}");
-        assert!(dialog.contains("│ 2501.01234v2"), "{dialog}");
-        assert!(dialog.contains("│ Galaxy survey"), "{dialog}");
+        assert!(dialog.contains("│  2501.01234v2"), "{dialog}");
+        assert!(dialog.contains("│  Galaxy survey"), "{dialog}");
         assert!(!dialog.contains("0 active"), "{dialog}");
         assert!(
             dialog.contains("The PDF, notes, and chat are kept."),
@@ -3404,6 +3417,49 @@ fn select_tab_result(workspace: &mut Workspace, paper: Paper) {
         result: Ok(FeedResults::Papers(vec![paper])),
     }));
     press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn paper_tabs_consume_horizontal_wheel_bursts_and_keep_vertical_navigation() {
+    for (width, height) in [(120, 28), (58, 18)] {
+        let profile = TestProfile::new();
+        let mut workspace = profile.workspace();
+        for (version, title) in [(1, "Atlas"), (2, "Orion"), (3, "Vega")] {
+            workspace.open(profile.paper(title, version));
+            wait_for_page(&mut workspace, PAGE_ONE);
+        }
+
+        let screen = Rect::new(0, 0, width, height);
+        let row = Rect::new(0, 0, width, 1);
+        let point = label_in(&workspace, screen, row, "Vega");
+        let selected = TestProfile::paper_id(3);
+
+        for kind in [MouseEventKind::ScrollLeft, MouseEventKind::ScrollRight] {
+            for _ in 0..12 {
+                let event = MouseEvent {
+                    kind,
+                    column: point.x,
+                    row: point.y,
+                    modifiers: KeyModifiers::NONE,
+                };
+                assert!(workspace.handle_mouse(event, screen));
+                assert_eq!(
+                    workspace.active_document().unwrap().0.id,
+                    selected,
+                    "{kind:?}"
+                );
+            }
+        }
+
+        mouse(&mut workspace, screen, point, MouseEventKind::ScrollUp);
+        assert_eq!(
+            workspace.active_document().unwrap().0.id,
+            TestProfile::paper_id(2)
+        );
+
+        mouse(&mut workspace, screen, point, MouseEventKind::ScrollDown);
+        assert_eq!(workspace.active_document().unwrap().0.id, selected);
+    }
 }
 
 #[test]
