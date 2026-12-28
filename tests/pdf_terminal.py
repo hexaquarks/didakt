@@ -647,8 +647,9 @@ def test_pdf_selection_copy_and_recovery(binary, profile):
 def test_no_color_shows_the_search_caret_after_paste_and_movement(binary, profile):
     create_profile(profile, source="pixel-smoke.pdf")
     with launch(binary, profile, rows=43, columns=144, no_color=True) as terminal:
-        # Wait for the reader action independently of how the page is displayed.
-        terminal.wait_frame(lambda data: b"Find" in data)
+        # Monochrome terminals can show this page as a raster or extracted text.
+        raster_row = "▄".encode() * MIN_READER_COLUMNS
+        terminal.wait_frame(lambda data: raster_row in data or (b"FIELD" in data and b"SURVEY" in data))
 
         terminal.send(b"/")
         terminal.wait_frame(lambda data: b"/" in data and b"\x1b[7m " in data)
