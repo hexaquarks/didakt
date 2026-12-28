@@ -336,7 +336,7 @@ fn draw_tree(
         let heading = Rect::new(area.x, rows.heading, area.width, 1);
         let field = Rect::new(area.x, rows.field_top, area.width, field_height);
         (heading, field, below_header(area, rows.list_top - area.y))
-    } else if area.height <= field_height + 1 {
+    } else if area.height <= field_height + 2 {
         // Share the top row only when stacking would hide the first matching subject.
         let row = Rect { height: 1, ..area };
         let title_width = subjects_heading(area.width).width() as u16 + 1;
@@ -356,7 +356,15 @@ fn draw_tree(
         body = below_header(body, field.height);
 
         let error_rows = u16::from(error.is_some());
-        if body.height > MIN_CATEGORY_TAB_ROWS + error_rows {
+        // Narrow subject names need room for two wrapped rows before adding whitespace.
+        let narrow = usize::from(area.width)
+            < TREE_NAME_OFFSET + MIN_SUBJECT_NAME_COLUMNS + MIN_SUBJECT_CODE_COLUMNS;
+        let reserve = if narrow {
+            MIN_SPACED_LIST_ROWS
+        } else {
+            MIN_CATEGORY_TAB_ROWS
+        };
+        if body.height > reserve + error_rows {
             body = below_header(body, 1);
         }
 

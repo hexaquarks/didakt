@@ -81,6 +81,30 @@ fn browse_after_restoring_a_cited_tab_returns_to_the_latest_reader() {
 }
 
 #[test]
+fn paper_tabs_return_to_the_project_notebook_after_switching_readers() {
+    let fixture = Fixture::new();
+    fixture.write_notebook("Independent replication");
+    let mut workspace = fixture.workspace();
+    workspace.open(fixture.a.clone());
+    wait_for_page(&mut workspace, 2);
+    workspace.open(fixture.b.clone());
+    wait_for_page(&mut workspace, 3);
+
+    open_notebook(&mut workspace);
+    wait_for_text(&mut workspace, "Independent replication");
+    prefix(&mut workspace, ']');
+    wait_for_page(&mut workspace, 2);
+    prefix(&mut workspace, ']');
+    wait_for_page(&mut workspace, 3);
+
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Independent replication");
+    assert!(workspace.active_document().is_none());
+    key(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Agent evaluations / Papers");
+}
+
+#[test]
 fn paper_tabs_reload_notes_edited_during_a_notebook_visit() {
     let fixture = Fixture::new();
     fixture.write_notebook("[Replication notes](didakt://arxiv/2610.90002/v1?p=1)");

@@ -997,7 +997,13 @@ fn opening_leaves_the_paper_unread_until_an_explicit_mark() {
     assert!(store.load().unwrap().events()["2501.01234"].is_read());
     let filtered = render(&workspace, 80, 24);
     assert!(filtered.contains("Marked read"), "{filtered}");
-    assert!(!filtered.contains("Galaxies"), "{filtered}");
+    assert!(
+        !filtered
+            .lines()
+            .skip(1)
+            .any(|line| line.contains("Galaxies")),
+        "{filtered}"
+    );
 
     click_label(&mut workspace, 80, 24, "Show all");
     assert!(render(&workspace, 80, 24).contains("▌│  Galaxies"));

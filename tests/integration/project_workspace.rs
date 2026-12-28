@@ -248,7 +248,7 @@ fn project_papers_align_with_saved_papers_at_wide_and_compact_sizes() {
     });
     app.wait("Agent evaluations");
 
-    for (width, height, pane_start) in [(WIDTH, HEIGHT, PROJECT_SIDEBAR_WIDTH as u16), (61, 23, 0)]
+    for (width, height, pane_start) in [(WIDTH, HEIGHT, PROJECT_SIDEBAR_WIDTH as u16), (61, 24, 0)]
     {
         app.terminal.backend_mut().resize(width, height);
         let _ = app

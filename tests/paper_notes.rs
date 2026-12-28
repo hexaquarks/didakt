@@ -5009,6 +5009,35 @@ fn all_notes_filters_cross_listed_papers_and_project_notebooks_by_followed_subje
 }
 
 #[test]
+fn paper_tabs_return_the_same_editor_to_all_notes() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "observation").unwrap();
+
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    open_all_notes(&mut workspace);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste("First ".into()));
+
+    prefix(&mut workspace, ']');
+    wait_for_document(&mut workspace, &profile.paper(1).id);
+    prefix(&mut workspace, '2');
+    assert!(workspace.handle_paste("new ".into()));
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Esc);
+
+    assert!(workspace.active_document().is_none());
+    assert!(workspace.handle_paste("field ".into()));
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "All types");
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "First new field observation"
+    );
+}
+
+#[test]
 fn paper_tabs_block_switch_and_close_on_conflict_and_keep_chat_drafts() {
     let profile = Profile::new();
     let path = profile.notes_path(2);

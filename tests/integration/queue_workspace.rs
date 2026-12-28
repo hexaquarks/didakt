@@ -1190,6 +1190,7 @@ fn click(workspace: &mut Workspace, screen: &str, label: &str, width: u16, heigh
     let (row, line, column) = screen
         .lines()
         .enumerate()
+        .skip(1)
         .find_map(|(row, line)| line.find(label).map(|column| (row, line, column)))
         .unwrap();
     let mouse = MouseEvent {
@@ -1202,13 +1203,10 @@ fn click(workspace: &mut Workspace, screen: &str, label: &str, width: u16, heigh
 }
 
 fn wait_for_order(workspace: &mut Workspace, first: &str, second: &str) {
-    wait_for_screen(
-        workspace,
-        WIDTH,
-        HEIGHT,
-        "queue order",
-        |screen| matches!((screen.find(first), screen.find(second)), (Some(before), Some(after)) if before < after),
-    );
+    wait_for_screen(workspace, WIDTH, HEIGHT, "queue order", |screen| {
+        let mut rows = screen.lines().skip(1);
+        rows.any(|line| line.contains(first)) && rows.any(|line| line.contains(second))
+    });
 }
 
 struct Profile(TempDir);

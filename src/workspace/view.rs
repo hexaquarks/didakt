@@ -78,9 +78,12 @@ impl Workspace {
             }
         }
 
-        if self.reader.is_some() && self.browse.is_none() {
-            layout.reserve_tabs();
-        }
+        let framed = if self.browse.is_some() {
+            browse_has_frame(layout.paper)
+        } else {
+            self.reader.is_none() && pane_content(layout.paper) != layout.paper
+        };
+        layout.reserve_tabs(framed);
 
         footer::place(self, &mut layout);
         layout
@@ -92,21 +95,28 @@ pub(super) fn fits_wide_panes(area: Rect) -> bool {
 }
 
 impl WorkspaceLayout {
-    fn reserve_tabs(&mut self) {
+    fn reserve_tabs(&mut self, framed: bool) {
+        // Reuse the top rule so compact lists keep their last row and footer.
+        if framed {
+            self.tabs = Rect::new(self.paper.x + 1, self.paper.y, self.paper.width - 2, 1);
+            return;
+        }
+
         let Some(area) = [self.paper, self.chat]
             .into_iter()
             .filter(|pane| !pane.is_empty())
             .reduce(Rect::union)
+            .or_else(|| (!self.tree.is_empty()).then_some(self.tree))
         else {
             return;
         };
-        if area.height <= 1 {
+        if area.height <= 1 || area.width < 3 {
             return;
         }
 
         self.tabs = Rect { height: 1, ..area };
-        for pane in [&mut self.paper, &mut self.chat] {
-            if !pane.is_empty() && pane.y == area.y {
+        for pane in [&mut self.paper, &mut self.chat, &mut self.tree] {
+            if !pane.is_empty() && pane.y == area.y && pane.intersects(area) {
                 pane.y += 1;
                 pane.height -= 1;
             }
@@ -116,7 +126,9 @@ impl WorkspaceLayout {
     fn with_sizes(area: Rect, workspace: &Workspace) -> Self {
         let focus = workspace.focus.get();
         let sizes = workspace.pane_sizes;
-        let status_height = if area.height > STATUS_HEIGHT {
+        // Keep two usable rows for the list or filter below the strip.
+        let min_body = if area.width >= 3 { 3 } else { 1 };
+        let status_height = if area.height > min_body {
             STATUS_HEIGHT
         } else {
             0
@@ -321,12 +333,11 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         } else {
             layout.paper
         };
+        workspace.draw_tabs(frame, layout.tabs);
         discovery::view::draw(frame, inner, workspace, framed, layout.footer.height());
         discovery::view::footer_controls(workspace, &mut layout.footer);
         draw_browse_note_recovery(frame, &layout);
     } else {
-        workspace.draw_tabs(frame, layout.tabs);
-
         let had_link_focus = workspace.graphics.borrow().has_link_focus();
         draw_paper(frame, &layout, workspace);
 
@@ -454,11 +465,13 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
     let area = layout.paper;
     if area.is_empty() {
         workspace.dashboard.hide();
+        workspace.draw_tabs(frame, layout.tabs);
         return;
     }
 
     let focused = workspace.focus.get() == Focus::Content;
     draw_pane_border(frame, area, focused && !workspace.overlay_open());
+    workspace.draw_tabs(frame, layout.tabs);
     let inner = pane_content(layout.content_pane(area));
     let allow_hover = !workspace.overlay_open();
     let hover = workspace.hover.borrow();
