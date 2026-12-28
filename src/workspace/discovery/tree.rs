@@ -231,7 +231,7 @@ impl SubjectTree {
             rows.retain(|&row| {
                 row.favorite
                     .is_none_or(|route| self.sources.allows(route.provider()))
-                    && self.is_favorite_for_filter(row, filter)
+                    && self.favorite_for_filter(row, filter) == Some(true)
             });
         }
 
@@ -378,16 +378,13 @@ impl SubjectTree {
     }
 
     pub(super) fn is_favorite(&self, row: SubjectRow) -> bool {
-        self.is_favorite_for_filter(row, &self.filter)
+        self.favorite_for_filter(row, &self.filter).unwrap_or(false)
     }
 
-    pub(super) fn is_favorite_for_filter(&self, row: SubjectRow, filter: &str) -> bool {
-        let Some(route) = self.available_route_for_filter(row, filter) else {
-            return false;
-        };
-
+    pub(super) fn favorite_for_filter(&self, row: SubjectRow, filter: &str) -> Option<bool> {
+        let route = self.available_route_for_filter(row, filter)?;
         let star = self.star_for_route(row.index, Some(route));
-        self.favorites.starred(star)
+        Some(self.favorites.starred(star))
     }
 
     fn saved_scope(&self, key: &str) -> bool {
@@ -541,6 +538,22 @@ impl SubjectTree {
 
         self.expanded.extend(self.taxonomy.ancestors(index));
         self.cursor = Some(SubjectRow::catalog(index));
+    }
+
+    pub(super) fn open_filtered_branch(&mut self) -> Option<usize> {
+        let row = self.cursor?;
+        if self.filter.is_empty()
+            || self.available_route(row).is_some()
+            || !self.has_children(row.index)
+        {
+            return None;
+        }
+
+        // A provider can offer the children but no papers for the parent itself.
+        self.filter.clear();
+        self.expanded.extend(self.taxonomy.ancestors(row.index));
+        self.expanded.insert(row.index);
+        self.visible("").iter().position(|&item| item == row)
     }
 
     pub(super) fn toggle_branch(&mut self, index: usize) {

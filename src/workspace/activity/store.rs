@@ -129,7 +129,7 @@ fn history_path(library: &Library) -> std::path::PathBuf {
     library.directory().join("activity/events.json")
 }
 
-fn load(library: &Library) -> io::Result<Vec<Event>> {
+pub(super) fn load(library: &Library) -> io::Result<Vec<Event>> {
     let path = history_path(library);
     let file = match File::open(path) {
         Ok(file) => file,
@@ -279,7 +279,7 @@ fn resolve(library: &Library, event: Event) -> Option<Resolution> {
             let text = notebook_store::load(&path).ok()??;
             (!text.trim().is_empty()).then_some(Resolution::Notebook(NotebookTarget { id, name }))
         }
-        Target::Subject { .. } => None,
+        Target::Subject { .. } | Target::ExportFile => None,
     }
 }
 

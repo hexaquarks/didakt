@@ -3,7 +3,7 @@ mod queue;
 use super::activity::{Action, Event, Recorder, Target};
 
 use std::fs::{self, File};
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -36,6 +36,11 @@ pub struct QueueUpdate {
 pub struct ProjectUpdate {
     pub id: ProjectId,
     pub projects: Projects,
+}
+
+pub(super) struct ProjectWriteOutcome {
+    pub update: ProjectUpdate,
+    pub already_added: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -265,6 +270,7 @@ impl ResearchStore {
         let _lock = self.library.lock_writes()?;
 
         self.apply_project_locked(command, None, |_| {})
+            .map(|outcome| outcome.update)
     }
 
     pub(super) fn try_apply_project_with_source(
@@ -272,7 +278,7 @@ impl ResearchStore {
         command: ProjectCommand,
         source: Option<(Paper, ReadingPosition)>,
         on_saved: impl FnOnce(SaveOutcome),
-    ) -> io::Result<ProjectUpdate> {
+    ) -> io::Result<ProjectWriteOutcome> {
         // A busy library leaves the form available for an explicit retry.
         let _lock = self.library.try_lock_writes()?;
 
@@ -284,7 +290,7 @@ impl ResearchStore {
         command: ProjectCommand,
         source: Option<(Paper, ReadingPosition)>,
         on_saved: impl FnOnce(SaveOutcome),
-    ) -> io::Result<ProjectUpdate> {
+    ) -> io::Result<ProjectWriteOutcome> {
         let mut state = self.read_and_recover()?;
         let source_id = source.as_ref().map(|(paper, _)| &paper.id);
         if source_id.is_some_and(|id| !command.saved_editions().contains(id)) {
@@ -310,13 +316,19 @@ impl ResearchStore {
         }
         self.write_state(&state)?;
 
-        if let Some(project) = state.projects.get(id) {
-            change.record(self, id, project);
-        }
+        // The picker may have been open while another window changed the membership.
+        let project = state.projects.get(id).expect("updated project");
+        let already_added = change.action == Action::AddedToProject
+            && change.previous_count == project.papers().len();
+        change.record(self, id, project);
 
-        Ok(ProjectUpdate {
+        let update = ProjectUpdate {
             id,
             projects: state.projects,
+        };
+        Ok(ProjectWriteOutcome {
+            update,
+            already_added,
         })
     }
 
@@ -415,9 +427,13 @@ impl ResearchStore {
 
     fn write_state(&self, state: &ResearchState) -> io::Result<()> {
         fs::create_dir_all(&self.directory)?;
-        let mut staged = NamedTempFile::new_in(&self.directory)?;
+        let staged = NamedTempFile::new_in(&self.directory)?;
+        {
+            let mut writer = BufWriter::new(staged.as_file());
+            serde_json::to_writer(&mut writer, state)?;
+            writer.flush()?;
+        }
 
-        serde_json::to_writer(staged.as_file_mut(), state)?;
         staged.as_file().sync_all()?;
         staged.persist(self.directory.join(STATE_FILE))?;
 

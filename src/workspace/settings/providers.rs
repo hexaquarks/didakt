@@ -186,6 +186,19 @@ impl SettingsDialog {
         let gap = u16::from(remaining > OPENALEX_ROWS);
         let area = details(doaj.bottom() + gap, content.bottom());
         let mut lines = provider_details(self.detail, quota, area.width, spacious);
+        if self.detail == Provider::OpenAlex
+            && area.height == 2
+            && let Some(quota) = quota
+            && lines[1].width() + 20 <= usize::from(area.width)
+        {
+            let mut label = lines.remove(1);
+            label.push_span("  ");
+            let meter = credit_meter(quota, area.width - label.width() as u16);
+            label.spans.extend(meter.spans);
+            lines.truncate(1);
+            lines.push(label);
+        }
+
         let rows = ListRows::single_lines(lines.len(), area.height);
         let body = rows.body(area);
         if body.width != area.width {

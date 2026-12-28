@@ -6,6 +6,7 @@ use crate::scrollbar::ListScroll;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use store::Resolution;
@@ -26,6 +27,7 @@ const MAX_LABEL_CHARS: usize = 240;
 pub(super) enum Action {
     Opened,
     Saved,
+    Exported,
     Removed,
     CreatedNote,
     EditedNote,
@@ -47,8 +49,9 @@ pub(super) enum Action {
     Unstarred,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub(super) enum Target {
+    ExportFile,
     Paper(PaperId),
     Note(PaperId),
     Project(ProjectId),
@@ -69,17 +72,20 @@ pub(super) struct Event {
 
 impl Event {
     pub(super) fn new(action: Action, target: Target, label: &str) -> Self {
+        // An export path can exceed the title limit, with the filename at the end.
+        let printable = label.chars().filter(|c| !c.is_control());
+        let label = match action {
+            Action::Exported => printable.collect(),
+            _ => printable.take(MAX_LABEL_CHARS).collect(),
+        };
+
         Self {
             id: Uuid::new_v4(),
             at: OffsetDateTime::now_utc(),
             grouped_ids: Vec::new(),
             action,
             target,
-            label: label
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(MAX_LABEL_CHARS)
-                .collect(),
+            label,
         }
     }
 
@@ -109,6 +115,28 @@ impl Event {
         }
         repeated
     }
+}
+
+// Read ungrouped history. The Activity view folds subsequent edits into creation rows
+// and displays the time of the last edit in each group.
+pub(super) fn document_additions(directory: &Path) -> HashMap<Target, OffsetDateTime> {
+    let mut dates = HashMap::new();
+    let library = Library::new(directory.to_owned());
+    let events = store::load(&library).unwrap_or_default();
+
+    for event in events.into_iter().rev() {
+        match event.action {
+            Action::CreatedNote | Action::CreatedNotebook => {
+                dates.insert(event.target, event.at);
+            }
+            Action::ClearedNote | Action::ClearedNotebook => {
+                dates.remove(&event.target);
+            }
+            _ => {}
+        }
+    }
+
+    dates
 }
 
 impl Recorder {
@@ -222,7 +250,8 @@ impl Activity {
         self.events.get(self.selected).is_some_and(|event| {
             !matches!(
                 event.action,
-                Action::Removed
+                Action::Exported
+                    | Action::Removed
                     | Action::ArchivedProject
                     | Action::ClearedNote
                     | Action::ClearedNotebook

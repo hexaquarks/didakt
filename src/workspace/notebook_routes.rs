@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 
-use crossterm::event::{KeyEvent, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
 use ratatui::{Frame, layout::Rect};
 
 use crate::{
@@ -217,6 +217,9 @@ impl Workspace {
         let Some(capture) = &mut self.notebook.capture else {
             return false;
         };
+        if key.code == KeyCode::Enter && capture.hidden_submit(self.screen.get()) {
+            return true;
+        }
         let command = capture.handle_key(key);
         self.apply_notebook_capture(command);
         true
@@ -255,8 +258,8 @@ impl Workspace {
         self.apply_notebook_navigation(outcome);
     }
 
-    fn apply_notebook_navigation(&mut self, outcome: Navigation) {
-        match outcome {
+    pub(super) fn apply_notebook_navigation(&mut self, outcome: Navigation) {
+        match self.notebook.save_before_leaving(outcome) {
             Navigation::Insert => self.begin_insert_source(),
             Navigation::ExportNote => self.export_note(),
             Navigation::Export => self.export_cited_papers(),
@@ -267,13 +270,10 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_notebook_source(&mut self, source: SourceLink) {
+    fn open_notebook_source(&mut self, source: SourceLink) {
         let Destination::ProjectNotebook(project) = self.destination else {
             return;
         };
-        if self.notebook.save_before_opening_source(&source) {
-            return;
-        }
 
         let paper = self.paper_for_source(&source);
 
@@ -447,6 +447,8 @@ mod tests {
             vec![target],
         ));
 
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(96, 28)).unwrap();
         for key in [
             KeyCode::Tab,
             KeyCode::Enter,
@@ -454,6 +456,7 @@ mod tests {
             KeyCode::Tab,
             KeyCode::Enter,
         ] {
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
             assert!(workspace.notebook_dialog_key(KeyEvent::from(key)));
         }
 

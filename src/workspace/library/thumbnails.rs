@@ -20,7 +20,7 @@ use ratatui::{
 };
 
 use crate::{
-    page_graphics::{PdfRevision, Thumbnail, ThumbnailRenderer},
+    page_graphics::{PdfRevision, Thumbnail, ThumbnailRenderer, UploadCheck},
     paper::{Paper, PaperId},
     pdf::{PdfCache, PreviewPdf},
     theme,
@@ -121,6 +121,7 @@ pub(in crate::workspace) struct Thumbnails {
     unavailable: HashMap<PaperId, Cover>,
     failed_pages: Vec<Key>,
     active: Option<Job>,
+    staged: Option<(Key, Thumbnail)>,
     retired: Vec<NonZeroU32>,
     dimmed: bool,
     uploads: Vec<String>,
@@ -137,6 +138,7 @@ impl Default for Thumbnails {
             unavailable: HashMap::new(),
             failed_pages: Vec::new(),
             active: None,
+            staged: None,
             retired: Vec::new(),
             dimmed: false,
             uploads: Vec::new(),
@@ -284,7 +286,7 @@ impl Thumbnails {
     }
 
     pub(in crate::workspace) fn is_pending(&self) -> bool {
-        self.active.is_some() || self.next_key().is_some()
+        self.active.is_some() || self.staged.is_some() || self.next_key().is_some()
     }
 
     fn next_key(&self) -> Option<&Key> {
@@ -310,6 +312,14 @@ impl Thumbnails {
     }
 
     pub(in crate::workspace) fn poll(&mut self) -> bool {
+        if let Some((key, _)) = &self.staged {
+            if self.visible.contains(key) {
+                return false;
+            }
+            self.cancel_upload();
+            return true;
+        }
+
         // Retry failed pages when revisited. Never queue a whole document or
         // wait for an obsolete raster on the input thread.
         self.failed_pages.retain(|key| self.visible.contains(key));
@@ -370,12 +380,49 @@ impl Thumbnails {
                 self.unavailable.remove(&key.id);
                 cover.revision = revision;
             }
-            self.keep(key, thumbnail);
+            if thumbnail.needs_staged_upload() {
+                self.staged = Some((key, thumbnail));
+            } else {
+                self.keep(key, thumbnail);
+            }
         } else {
             self.record_failure(key);
         }
 
         true
+    }
+
+    fn cancel_upload(&mut self) {
+        if let Some((_, thumbnail)) = self.staged.take() {
+            self.retired.extend(thumbnail.uploaded_ids());
+        }
+    }
+
+    // The page strip changes at every seam. Send the next thumbnail outside
+    // the synchronized draw so it cannot hold back motion in the reader.
+    pub(in crate::workspace) fn recover_upload(
+        &mut self,
+        writer: &mut impl io::Write,
+    ) -> io::Result<bool> {
+        let Some((_, thumbnail)) = &mut self.staged else {
+            return Ok(false);
+        };
+
+        match thumbnail.stage_upload(writer)? {
+            UploadCheck::Waiting => return Ok(false),
+            UploadCheck::Replayed => writer.flush()?,
+            UploadCheck::Settled => {
+                let (key, thumbnail) = self.staged.take().unwrap();
+                self.keep(key, thumbnail);
+            }
+            UploadCheck::Failed => {
+                let (key, thumbnail) = self.staged.take().unwrap();
+                self.retired.extend(thumbnail.uploaded_ids());
+                self.record_failure(key);
+            }
+        }
+
+        Ok(true)
     }
 
     fn keep(&mut self, key: Key, thumbnail: Thumbnail) {
@@ -404,6 +451,7 @@ impl Thumbnails {
 
     pub(in crate::workspace) fn shutdown(&mut self, writer: &mut impl io::Write) -> io::Result<()> {
         self.active = None;
+        self.cancel_upload();
         if let Some(icon) = self.missing_pdf.take() {
             self.retired.extend(icon.uploaded_ids());
         }
@@ -535,6 +583,79 @@ mod tests {
 
     use super::*;
     use crate::page_graphics::PageGraphics;
+
+    #[cfg(unix)]
+    #[test]
+    fn tmux_thumbnail_retires_cancelled_uploads_and_recovers_after_viewer_loss() {
+        use crate::page_graphics::tmux_tests;
+
+        tmux_tests::with_viewer(|root| {
+            let path = root.join("pages.pdf");
+            std::fs::write(
+                &path,
+                include_bytes!("../../../tests/fixtures/graphics-pages.pdf"),
+            )
+            .unwrap();
+            let key = Key {
+                id: PaperId::new("2501.05678", NonZeroU32::MIN),
+                source: Source::Page {
+                    revision: PdfRevision::read(&path).unwrap(),
+                    path,
+                    page: NonZeroUsize::MIN,
+                },
+                bounds: Size::new(WIDTH, HEIGHT),
+            };
+            let mut thumbnails = Thumbnails::with_cache(PdfCache::new(root.join("pdf")));
+            thumbnails.set_renderer(tmux_tests::thumbnail_renderer());
+            let mut bytes = Vec::new();
+            assert!(!thumbnails.recover_upload(&mut bytes).unwrap());
+
+            // Leave the drawer after the file command, before verification.
+            thumbnails.visible.push(key.clone());
+            advance_until(&mut thumbnails, &mut bytes, |_, output| !output.is_empty());
+            assert!(!thumbnails.poll());
+            thumbnails.begin_frame(false);
+            assert!(thumbnails.poll());
+            assert!(!thumbnails.is_pending());
+            assert_eq!(thumbnails.retired.len(), 1);
+            assert!(!thumbnails.cache.contains(&key));
+
+            // The fake terminal leaves files unread, forcing an inline replay.
+            thumbnails.visible.push(key.clone());
+            bytes.clear();
+            advance_until(&mut thumbnails, &mut bytes, |_, output| !output.is_empty());
+            let file_length = bytes.len();
+            std::fs::remove_file(root.join("viewer")).unwrap();
+            advance_until(&mut thumbnails, &mut bytes, |state, _| state.failed(&key));
+            assert!(bytes.len() > file_length);
+            assert!(!thumbnails.cache.contains(&key));
+            assert!(!thumbnails.is_pending());
+
+            tmux_tests::report_viewer(root, 1, 0);
+            thumbnails.retry_pages();
+            advance_until(&mut thumbnails, &mut bytes, |state, _| {
+                state.cache.contains(&key)
+            });
+            assert!(!thumbnails.is_pending());
+            thumbnails.shutdown(&mut bytes).unwrap();
+            assert!(thumbnails.retired.is_empty());
+        });
+    }
+
+    #[cfg(unix)]
+    fn advance_until(
+        thumbnails: &mut Thumbnails,
+        bytes: &mut Vec<u8>,
+        done: impl Fn(&Thumbnails, &[u8]) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(thumbnails, bytes) {
+            assert!(Instant::now() < deadline, "thumbnail upload stalled");
+            thumbnails.poll();
+            thumbnails.recover_upload(bytes).unwrap();
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn reader_page_preempts_a_stalled_library_cover() {

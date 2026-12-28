@@ -5,7 +5,7 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Margin, Position, Rect},
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
 use crate::workspace::view::{dialog_content, draw_footer_rule, shortcut_rows};
@@ -100,7 +100,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     (
         "Project papers",
         "s",
-        "Cycle title, first author, newest and original order",
+        "Choose title, first author, newest or original order",
     ),
     (
         "Project papers",
@@ -365,7 +365,7 @@ impl ShortcutHelp {
         )
     }
 
-    fn shortcut_layout(area: Rect) -> [Rect; 7] {
+    fn shortcut_layout(area: Rect) -> [Rect; 5] {
         let inner = dialog_content(area);
         let header_height = u16::from(inner.height > HEADER_AND_FOOTER_ROWS);
         let spacing = u16::from(area.height >= SPACIOUS_HEIGHT);
@@ -374,8 +374,7 @@ impl ShortcutHelp {
 
         // Keep the first binding visible below its group, even if the prefix hint has to go.
         let prefix_height = u16::from(body.height > HEADER_AND_GROUP_ROWS);
-        let [title, prefix, search, gap, content] = Layout::vertical([
-            Constraint::Length(header_height),
+        let [prefix, search, _, content] = Layout::vertical([
             Constraint::Length(prefix_height),
             Constraint::Length(header_height),
             Constraint::Length(spacing),
@@ -383,7 +382,7 @@ impl ShortcutHelp {
         ])
         .areas(body);
 
-        [title, prefix, search, gap, content, rule, footer]
+        [prefix, search, content, rule, footer]
     }
 
     fn shortcut_body(&self, content: Rect) -> (Rect, Vec<Line<'static>>) {
@@ -401,7 +400,7 @@ impl ShortcutHelp {
     /// Return whether the event dismissed the help overlay.
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> bool {
         let modal = self.shortcut_modal_area(screen);
-        let [_, _, _, _, content, _, _] = Self::shortcut_layout(modal);
+        let [_, _, content, _, _] = Self::shortcut_layout(modal);
         let page = usize::from(content.height.max(1));
         let (_, lines) = self.shortcut_body(content);
         let limit = lines.len().saturating_sub(usize::from(content.height));
@@ -471,20 +470,8 @@ impl ShortcutHelp {
 
     pub(super) fn draw(&self, frame: &mut Frame) {
         let area = self.shortcut_modal_area(frame.area());
-        let border = if self.from_settings {
-            BorderType::Rounded
-        } else {
-            BorderType::Plain
-        };
-        let block = Block::bordered()
-            .border_type(border)
-            .border_style(theme::focus_rail(true))
-            .style(theme::dialog());
-        let [title, prefix, search, _, content, rule, footer] = Self::shortcut_layout(area);
-
-        frame.render_widget(Clear, area);
-        frame.render_widget(block, area);
-        frame.render_widget(Line::styled("Keybindings", theme::title(true)), title);
+        let [prefix, search, content, rule, footer] = Self::shortcut_layout(area);
+        theme::draw_dialog(frame, area, "Keybindings");
         frame.render_widget(
             Paragraph::new(format!("Prefix: {}", Prefix::LABEL)).style(theme::muted()),
             prefix,
@@ -510,23 +497,26 @@ impl ShortcutHelp {
         self.scrollbar
             .borrow_mut()
             .draw(frame, content, rows, scroll, true);
-        let (controls, compact): (&[(&str, &str)], _) = if self.searching {
-            (
-                &[("Enter", "Apply"), ("Esc", "Clear")],
-                "Enter Apply   Esc Clear",
-            )
+        let controls: &[(&str, &str)] = if self.searching {
+            &[("Enter", "Apply"), ("Esc", "Clear")]
         } else {
-            (
-                &[("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")],
-                "/ Search   ↑/↓ Scroll   Esc Close",
-            )
+            &[("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")]
         };
-        let mut hint = theme::shortcuts(controls);
-        if hint.width() > usize::from(footer.width) {
-            hint = Line::styled(compact, theme::muted());
-        }
 
         draw_footer_rule(frame, rule);
-        frame.render_widget(hint, footer);
+        theme::draw_keys(frame, footer, controls, self.searching);
+    }
+}
+
+#[test]
+fn dialog_search_modes() {
+    let mut help = ShortcutHelp::new(false);
+    super::dialog_tests::assert_compact_footer(20, 10, "/  Search", |frame| help.draw(frame));
+    help.searching = true;
+    super::dialog_tests::assert_compact_footer(26, 12, "Enter  Apply", |frame| help.draw(frame));
+
+    for query in ["", "note", "unmatched query"] {
+        help.query = query.into();
+        super::dialog_tests::assert_dialog("Keybindings", "Enter", |frame| help.draw(frame));
     }
 }

@@ -54,6 +54,22 @@ fn invalid_creation_and_rename_leave_existing_records_intact() {
 }
 
 #[test]
+fn bulk_add_preserves_first_seen_order_across_batches_and_editions() {
+    let mut projects = Projects::default();
+    let project = projects.create("Large selection").unwrap();
+    let editions: Vec<_> = (1..=64)
+        .map(|version| PaperId::new("2611.34934", NonZeroU32::new(version).unwrap()))
+        .collect();
+
+    let first = editions[..40].iter().cloned();
+    assert_eq!(projects.add_papers(project, first), Ok(40));
+
+    let overlap = editions[32..].iter().chain(editions.iter()).cloned();
+    assert_eq!(projects.add_papers(project, overlap), Ok(24));
+    assert_eq!(projects.get(project).unwrap().papers(), editions);
+}
+
+#[test]
 fn renaming_preserves_the_id_and_exact_membership_across_a_round_trip() {
     let mut projects = Projects::default();
     let project = projects.create("Agent evaluations").unwrap();

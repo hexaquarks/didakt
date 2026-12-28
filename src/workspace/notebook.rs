@@ -81,7 +81,7 @@ pub(super) struct Document {
     autosave_at: Option<Instant>,
     preview: RefCell<Preview>,
     sources: Option<Sources>,
-    open_after_save: Option<SourceLink>,
+    navigation_after_save: Option<Navigation>,
 }
 
 pub(super) struct Sources {
@@ -142,7 +142,8 @@ enum JobKind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SaveIntent {
     Autosave,
-    Save,
+    Retry,
+    Navigate,
     Exit,
 }
 
@@ -240,7 +241,7 @@ impl Notebook {
                 SourceLink::parse_destination(link).is_some()
             })),
             sources: None,
-            open_after_save: None,
+            navigation_after_save: None,
         });
         self.visible = true;
         self.load();
@@ -286,7 +287,7 @@ impl Notebook {
                 || self
                     .document
                     .as_ref()
-                    .is_some_and(|doc| doc.open_after_save.is_some())
+                    .is_some_and(|doc| doc.navigation_after_save.is_some())
         })
     }
 
@@ -385,6 +386,8 @@ impl Notebook {
                     if changed {
                         doc.record_edit();
                     }
+                } else if doc.edit_from_list {
+                    return Navigation::Close;
                 } else {
                     self.save(SaveIntent::Exit);
                 }
@@ -592,25 +595,32 @@ impl Notebook {
         });
     }
 
-    pub(super) fn save_before_opening_source(&mut self, source: &SourceLink) -> bool {
-        let Some(doc) = self.document.as_mut().filter(|doc| doc.edit.is_some()) else {
-            return false;
-        };
-        if self.job.is_none() && !doc.dirty() {
-            return false;
+    pub(super) fn save_before_leaving(&mut self, navigation: Navigation) -> Navigation {
+        if !matches!(navigation, Navigation::Close | Navigation::OpenSource(_)) {
+            return navigation;
         }
 
-        // A citation can open before the autosave deadline.
-        doc.open_after_save = Some(source.clone());
-        self.save(SaveIntent::Save);
-        true
+        if self.is_editing() && self.editor_blocked() {
+            return Navigation::Stay;
+        }
+
+        let Some(doc) = self.document.as_mut().filter(|doc| doc.edit.is_some()) else {
+            return navigation;
+        };
+        if self.job.is_none() && !doc.dirty() {
+            return navigation;
+        }
+
+        doc.navigation_after_save = Some(navigation);
+        self.save(SaveIntent::Navigate);
+        Navigation::Stay
     }
 
-    pub(super) fn take_saved_source(&mut self) -> Option<SourceLink> {
+    pub(super) fn take_saved_navigation(&mut self) -> Option<Navigation> {
         if self.job.is_some() {
             return None;
         }
-        self.document.as_mut()?.open_after_save.take()
+        self.document.as_mut()?.navigation_after_save.take()
     }
 
     pub(super) fn ready_to_leave(&mut self) -> bool {
@@ -667,7 +677,7 @@ impl Notebook {
 
     fn save(&mut self, intent: SaveIntent) {
         if let Some(job) = &mut self.job {
-            // Apply a retry, source navigation or Back to the latest draft after the current write finishes.
+            // Apply a retry or navigation to the latest draft after the current write finishes.
             if let JobKind::BackgroundSave { next } = &mut job.kind
                 && *next != Some(SaveIntent::Exit)
                 && intent != SaveIntent::Autosave
@@ -686,7 +696,7 @@ impl Notebook {
             self.load();
             return;
         }
-        if intent != SaveIntent::Save && !doc.dirty() {
+        if intent != SaveIntent::Retry && !doc.dirty() {
             if exit {
                 doc.finish_edit();
             }
@@ -696,7 +706,7 @@ impl Notebook {
         let baseline = doc.baseline.clone();
         let text = doc.text();
         let path = doc.path.clone();
-        let kind = if !exit && doc.open_after_save.is_none() {
+        let kind = if !exit && doc.navigation_after_save.is_none() {
             JobKind::BackgroundSave { next: None }
         } else {
             JobKind::Blocking
@@ -1130,7 +1140,7 @@ impl Notebook {
                 if let Some(doc) = self.document.as_mut().filter(|doc| doc.edit.is_some()) {
                     doc.typing = true;
                 }
-                self.save(SaveIntent::Save);
+                self.save(SaveIntent::Retry);
             }
             Control::Recover => self.recover(),
             Control::Insert => return Navigation::Insert,
@@ -1200,7 +1210,7 @@ impl Document {
 
     fn finish_edit(&mut self) {
         self.edit = None;
-        self.open_after_save = None;
+        self.navigation_after_save = None;
         self.edit_from_list = false;
         self.typing = false;
         self.autosave_at = None;
@@ -1328,7 +1338,7 @@ impl Document {
 
     fn fail(&mut self, message: String) {
         self.sources = None;
-        self.open_after_save = None;
+        self.navigation_after_save = None;
         self.feedback = Some(message);
         self.failed = true;
         self.autosave_at = None;
@@ -1507,6 +1517,18 @@ impl Sources {
         if key.code == KeyCode::Esc {
             return Navigation::CloseSources;
         }
+        if matches!(self.context, WritingContext::Paper) {
+            let state = self.state.get_mut();
+            let selected_visible = state
+                .hits
+                .iter()
+                .any(|(row, index)| *index == state.selection && row.width > 2);
+            if (key.code == KeyCode::Enter && !selected_visible)
+                || (key.code == KeyCode::Char(EXPORT_KEY) && state.export.is_empty())
+            {
+                return Navigation::Stay;
+            }
+        }
         if key.code == KeyCode::Char(EXPORT_KEY) && !self.citations.entries.is_empty() {
             return Navigation::Export;
         }
@@ -1572,6 +1594,12 @@ impl Sources {
         draw_page: impl FnOnce(&mut Frame, Rect),
     ) {
         if area.height < 2 {
+            let mut state = self.state.borrow_mut();
+            state.hits.clear();
+            state.scroll.clear_geometry();
+            state.open = Rect::default();
+            state.export = Rect::default();
+            state.back = Rect::default();
             return;
         }
 
@@ -1617,8 +1645,21 @@ impl Sources {
             ),
             ("Esc", "Back", Control::Key(KeyCode::Esc)),
         ];
-        let actions = if self.citations.entries.is_empty() {
+        let rows = ListRows::single_lines(count, body.height);
+        let list_body = rows.body(body);
+        let paper = matches!(self.context, WritingContext::Paper);
+        let actions = if self.citations.entries.is_empty()
+            || body.is_empty()
+            || (paper && list_body.width <= 2)
+        {
             &buttons[2..]
+        } else if self
+            .citations
+            .entries
+            .get(state.selection)
+            .is_some_and(|link| self.unavailable(link))
+        {
+            &buttons[1..]
         } else {
             &buttons[..]
         };
@@ -1640,6 +1681,9 @@ impl Sources {
         };
         state.back = hit(KeyCode::Esc);
         state.open = hit(KeyCode::Enter);
+        if matches!(self.context, WritingContext::Paper) && !state.open.is_empty() {
+            frame.render_widget(theme::dialog_keys(&[("Enter", "Open")], true), state.open);
+        }
         state.export = hit(KeyCode::Char(EXPORT_KEY));
         state.hits.clear();
         state.scroll.clear_geometry();
@@ -1652,8 +1696,6 @@ impl Sources {
             return;
         }
 
-        let rows = ListRows::single_lines(self.citations.entries.len(), body.height);
-        let list_body = rows.body(body);
         let selection = state.selection;
         let window = state.scroll.visible(&rows, Some(selection));
         state.scroll.draw(frame, body, rows, window.start, focused);
@@ -1689,7 +1731,9 @@ impl Sources {
                 focused,
             );
             frame.render_widget(line, row);
-            state.hits.push((row, index));
+            if !paper || row.width > 2 {
+                state.hits.push((row, index));
+            }
         }
     }
 
@@ -1697,9 +1741,10 @@ impl Sources {
         let state = self.state.get_mut();
         if let Some(scroll) = state.scroll.mouse(mouse) {
             if let Scroll::To(window) = scroll {
-                state.selection = state
-                    .selection
-                    .clamp(window.start, window.end.saturating_sub(1).max(window.start));
+                state.selection = crate::scrollbar::clamp_selection(state.selection, &window);
+                if matches!(self.context, WritingContext::Paper) {
+                    state.scroll.reveal_selection();
+                }
             }
             return true;
         }
@@ -1710,6 +1755,12 @@ impl Sources {
     pub(super) fn mouse(&mut self, mouse: MouseEvent) -> Navigation {
         let state = self.state.get_mut();
         if state.scroll.wheel(mouse) {
+            if matches!(self.context, WritingContext::Paper) {
+                let window =
+                    state.scroll.start()..state.scroll.visible_end(self.citations.entries.len());
+                state.selection = crate::scrollbar::clamp_selection(state.selection, &window);
+                state.scroll.reveal_selection();
+            }
             return Navigation::Stay;
         }
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
@@ -1724,8 +1775,7 @@ impl Sources {
             return Navigation::Export;
         }
         if state.open.contains(point) {
-            let selection = state.selection;
-            return self.open(selection);
+            return self.key(KeyCode::Enter.into());
         }
         if let Some(&(_, index)) = state.hits.iter().find(|(area, _)| area.contains(point)) {
             state.selection = index;
@@ -1821,8 +1871,8 @@ fn draw_controls(
             theme::shortcuts(&[(key, label)])
         };
 
-        let width = area.right().saturating_sub(column).min(line.width() as u16);
-        if width == 0 {
+        let width = line.width() as u16;
+        if width == 0 || width > area.right().saturating_sub(column) {
             break;
         }
 
@@ -1870,7 +1920,7 @@ mod tests {
         assert_eq!(editor.source(), "a\nalpha beta gamma xdelta\nc");
     }
 
-    fn editing_notebook(library: &TempDir) -> (Notebook, ProjectId) {
+    fn open_notebook(library: &TempDir) -> (Notebook, ProjectId) {
         let project = Projects::default()
             .apply(ProjectCommand::Create {
                 name: "Notebook fixture".into(),
@@ -1884,14 +1934,14 @@ mod tests {
             name: "Notebook fixture".into(),
         }));
         finish_job(&mut notebook);
-        notebook.keyboard(KeyCode::Char('e').into());
         (notebook, project)
     }
 
     #[test]
     fn successful_preview_supersedes_an_older_cache_miss_for_that_edition_only() {
         let library = TempDir::new().unwrap();
-        let (mut notebook, _) = editing_notebook(&library);
+        let (mut notebook, _) = open_notebook(&library);
+        notebook.keyboard(KeyCode::Char('e').into());
         assert!(
             notebook.paste(
                 "[first](didakt://arxiv/2501.01234/v1) [next](didakt://arxiv/2501.01234/v2)"
@@ -1927,31 +1977,128 @@ mod tests {
 
     #[test]
     fn typing_and_escape_during_autosave_commit_the_newest_draft() {
+        check_back_during_autosave(false, " New text during autosave.");
+        check_back_during_autosave(true, " New text during autosave.");
+    }
+
+    #[test]
+    fn back_from_the_list_does_not_repeat_a_completed_autosave() {
+        check_back_during_autosave(true, "");
+    }
+
+    fn check_back_during_autosave(from_list: bool, extra: &str) {
         let library = TempDir::new().unwrap();
-        let (mut notebook, project) = editing_notebook(&library);
+        let (mut notebook, project) = open_notebook(&library);
         let path = store::path(library.path(), project);
+
+        if from_list {
+            notebook.edit_from_list();
+        } else {
+            notebook.keyboard(KeyCode::Char('e').into());
+        }
         assert!(notebook.paste("First draft."));
 
         let deadline = notebook.document.as_ref().unwrap().autosave_at.unwrap();
         assert!(!notebook.poll(deadline - Duration::from_nanos(1)));
         assert!(notebook.poll(deadline));
-        assert!(notebook.paste(" New text during autosave."));
-        notebook.keyboard(KeyCode::Esc.into());
-        finish_job(&mut notebook);
+        if !extra.is_empty() {
+            assert!(notebook.paste(extra));
+        }
 
-        assert!(!notebook.is_editing());
+        let back = notebook.keyboard(KeyCode::Esc.into());
+        assert!(matches!(
+            notebook.save_before_leaving(back),
+            Navigation::Stay
+        ));
+        assert!(notebook.take_saved_navigation().is_none());
+
+        wait_for_job_result(&mut notebook);
+        if extra.is_empty() {
+            assert!(notebook.job.is_none(), "Back scheduled a redundant write");
+        } else {
+            finish_job(&mut notebook);
+        }
+
+        if from_list {
+            assert!(matches!(
+                notebook.take_saved_navigation(),
+                Some(Navigation::Close)
+            ));
+        } else {
+            assert!(notebook.take_saved_navigation().is_none());
+            assert!(!notebook.is_editing());
+        }
         assert_eq!(
             fs::read_to_string(path).unwrap(),
-            "First draft. New text during autosave."
+            format!("First draft.{extra}")
         );
     }
 
     fn finish_job(notebook: &mut Notebook) {
-        let deadline = Instant::now() + Duration::from_secs(5);
         while notebook.job.is_some() {
+            wait_for_job_result(notebook);
+        }
+    }
+
+    fn wait_for_job_result(notebook: &mut Notebook) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !notebook.poll(Instant::now()) {
             assert!(Instant::now() < deadline, "notebook worker did not finish");
-            notebook.poll(Instant::now());
             thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+#[test]
+fn dialog_paper_sources_follow_the_selected_link_after_scrolling_and_resize() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let text = (1..=20)
+        .map(|page| format!("[Source](didakt://arxiv/2611.34934/v1?p={page})\n"))
+        .collect::<String>();
+    let mut sources = Sources::new(
+        Citations::collect(&text),
+        WritingContext::Paper,
+        &HashMap::new(),
+    );
+    let draw = |sources: &Sources, width, height| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = super::view::dialog_content(frame.area());
+                sources.draw(frame, area, true, |_| None, |_, _| {});
+            })
+            .unwrap();
+    };
+    let mouse = |kind, area: Rect| MouseEvent {
+        kind,
+        column: area.x,
+        row: area.y,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    draw(&sources, 80, 16);
+    for _ in 0..4 {
+        sources.key(KeyCode::Down.into());
+    }
+    let row = sources.state.borrow().hits[4].0;
+    sources.mouse(mouse(MouseEventKind::ScrollDown, row));
+    draw(&sources, 80, 5);
+    assert_eq!(sources.state.borrow().hits[0].1, 4);
+    let button = sources.state.borrow().open;
+    assert!(!button.is_empty());
+    let click = mouse(MouseEventKind::Down(MouseButton::Left), button);
+    for action in [sources.mouse(click), sources.key(KeyCode::Enter.into())] {
+        let Navigation::OpenSource(link) = action else {
+            panic!("expected visible link")
+        };
+        assert_eq!(link.page().unwrap().get(), 5);
+    }
+
+    draw(&sources, 4, 8);
+    assert!(sources.state.borrow().open.is_empty());
+    assert!(matches!(
+        sources.key(KeyCode::Enter.into()),
+        Navigation::Stay
+    ));
 }

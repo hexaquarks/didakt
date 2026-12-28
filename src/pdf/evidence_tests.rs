@@ -4,6 +4,32 @@ use std::num::NonZeroU32;
 const ORIGINAL: &[u8] = include_bytes!("../../tests/fixtures/physical-pages.pdf");
 const BLANK: &[u8] = include_bytes!("../../tests/fixtures/continuous-pages.pdf");
 
+#[cfg(unix)]
+#[test]
+fn regenerating_text_preserves_linked_files() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("import.txt");
+    fs::write(&original, "User text").unwrap();
+
+    let first = directory.path().join("first.pdf");
+    let second = directory.path().join("second.pdf");
+    let symbolic = first.with_extension("text.json");
+    let hard = second.with_extension("text.json");
+    symlink(&original, &symbolic).unwrap();
+    fs::hard_link(&original, &hard).unwrap();
+
+    for path in [&first, &second] {
+        fs::write(path, ORIGINAL).unwrap();
+        assert!(open(path).pages()[0].starts_with("An original fixture"));
+    }
+
+    assert_eq!(fs::read_link(&symbolic).unwrap(), original);
+    assert_eq!(fs::metadata(&hard).unwrap().nlink(), 2);
+    assert_eq!(fs::read_to_string(original).unwrap(), "User text");
+}
+
 fn open(path: &Path) -> PdfDocument {
     let id = PaperId::new("2501.01234", NonZeroU32::MIN);
     read_cached_pdf(path.to_owned(), &id)

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::pdf::search::{PageMatches, Region};
 
 const PIXELS_PER_PADDING_PIXEL: u32 = 800;
-const SELECTION: Rgb<u8> = Rgb([154, 201, 255]);
+pub(super) const SELECTION: Rgb<u8> = Rgb([154, 201, 255]);
 const AMBER: Rgb<u8> = Rgb([255, 206, 72]);
 const CYAN: Rgb<u8> = Rgb([89, 225, 244]);
 const OUTLINE: Rgb<u8> = Rgb([0, 117, 151]);
@@ -99,18 +99,24 @@ fn mark(image: &mut RgbImage, source: &DynamicImage, region: Region, tint: Rgb<u
                 *pixel = OUTLINE;
             } else {
                 // Multiply by the highlight color to preserve the printed ink.
-                *pixel = source.get_pixel(x, y).to_rgb();
-                for (channel, color) in pixel.0.iter_mut().zip(tint.0) {
-                    *channel = (u16::from(*channel) * u16::from(color) / u16::from(u8::MAX)) as u8;
-                }
+                *pixel = tinted(source.get_pixel(x, y).to_rgb(), tint);
             }
         }
     }
 }
 
+pub(super) fn tinted(mut pixel: Rgb<u8>, tint: Rgb<u8>) -> Rgb<u8> {
+    for (channel, color) in pixel.0.iter_mut().zip(tint.0) {
+        *channel = (u16::from(*channel) * u16::from(color) / u16::from(u8::MAX)) as u8;
+    }
+    pixel
+}
+
 fn bounds(image: &RgbImage, region: Region) -> (u32, u32, u32, u32) {
-    let width = image.width();
-    let height = image.height();
+    pixel_bounds(image.width(), image.height(), region)
+}
+
+pub(super) fn pixel_bounds(width: u32, height: u32, region: Region) -> (u32, u32, u32, u32) {
     let padding = (width / PIXELS_PER_PADDING_PIXEL).max(1);
     let left = ((region.left * width as f32) as u32).saturating_sub(padding);
     let top = ((region.top * height as f32) as u32).saturating_sub(padding);

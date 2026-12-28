@@ -1,19 +1,19 @@
 use std::{
-    cmp::Reverse,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     fs, io,
     path::Path,
 };
 
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::{
     discovery::Provider,
+    markdown::word_count,
     paper::{Paper, PaperId},
     paper_notes::PaperNotes,
     projects::{Project, ProjectId, Projects},
     taxonomy::BrowseTree,
-    workspace::{notebook_store, research::ResearchStore},
+    workspace::{activity, notebook_store, research::ResearchStore},
 };
 
 #[derive(Default)]
@@ -26,6 +26,8 @@ pub(in crate::workspace) struct Catalog {
 pub(super) struct Entry {
     pub title: String,
     pub source: Source,
+    pub words: usize,
+    pub added: Option<OffsetDateTime>,
     pub modified: OffsetDateTime,
     pub text: String,
     pub(super) references: Option<super::excerpt::ReferenceExcerpt>,
@@ -39,8 +41,22 @@ pub(super) enum Source {
     Notebook(ProjectId),
 }
 
-#[derive(Default, Clone, Copy, PartialEq)]
-pub(super) enum Kind {
+pub(super) struct ProjectFilter<'a> {
+    id: ProjectId,
+    papers: HashSet<&'a PaperId>,
+}
+
+impl<'a> ProjectFilter<'a> {
+    pub(super) fn new(project: &'a Project) -> Self {
+        Self {
+            id: project.id(),
+            papers: project.papers().iter().collect(),
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy, Eq, PartialEq)]
+pub(in crate::workspace) enum Kind {
     #[default]
     All,
     Paper,
@@ -48,14 +64,6 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    pub fn next(self) -> Self {
-        match self {
-            Self::All => Self::Paper,
-            Self::Paper => Self::Notebook,
-            Self::Notebook => Self::All,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All types",
@@ -65,6 +73,11 @@ impl Kind {
     }
 }
 
+pub(super) fn local(at: OffsetDateTime) -> OffsetDateTime {
+    let offset = UtcOffset::local_offset_at(at).unwrap_or(UtcOffset::UTC);
+    at.checked_to_offset(offset).unwrap_or(at)
+}
+
 impl Entry {
     fn new(title: String, source: Source, modified: OffsetDateTime, text: String) -> Self {
         let searchable = format!("{title}\n{text}").to_lowercase();
@@ -72,7 +85,9 @@ impl Entry {
         Self {
             title,
             source,
-            modified,
+            words: word_count(&text),
+            added: None,
+            modified: local(modified),
             references: super::excerpt::ReferenceExcerpt::parse(&text),
             text,
             searchable,
@@ -105,7 +120,7 @@ impl Entry {
         &self,
         query: &str,
         kind: Kind,
-        project: Option<&Project>,
+        project: Option<&ProjectFilter<'_>>,
         subjects: Option<&BTreeSet<String>>,
     ) -> bool {
         if let Some(selected) = subjects
@@ -121,10 +136,10 @@ impl Entry {
         match &self.source {
             Source::Paper(paper) => {
                 kind != Kind::Notebook
-                    && project.is_none_or(|project| project.papers().contains(&paper.id))
+                    && project.is_none_or(|project| project.papers.contains(&paper.id))
             }
             Source::Notebook(id) => {
-                kind != Kind::Paper && project.is_none_or(|project| project.id() == *id)
+                kind != Kind::Paper && project.is_none_or(|project| project.id == *id)
             }
         }
     }
@@ -253,6 +268,15 @@ impl Catalog {
             }
         }
 
+        let additions = activity::document_additions(library);
+        for entry in &mut catalog.notes {
+            let target = match &entry.source {
+                Source::Paper(paper) => activity::Target::Note(paper.id.clone()),
+                Source::Notebook(id) => activity::Target::Notebook(*id),
+            };
+            entry.added = additions.get(&target).copied().map(local);
+        }
+
         catalog.warning = warnings.first().map(|first| {
             if warnings.len() > 1 {
                 format!("{} warnings. {first}", warnings.len())
@@ -260,7 +284,6 @@ impl Catalog {
                 first.clone()
             }
         });
-        catalog.notes.sort_by_key(|entry| Reverse(entry.modified));
         catalog
     }
 }
@@ -285,6 +308,47 @@ mod tests {
             OffsetDateTime::UNIX_EPOCH,
             text,
         )
+    }
+
+    #[test]
+    fn all_notes_preserves_prose_around_enclosed_urls() {
+        assert_eq!(word_count("See(https://example.org)today"), 2);
+        assert_eq!(word_count("See(www.example.org)today"), 2);
+        assert_eq!(word_count("See(https://example.org/a_(b)/c)today"), 2);
+        assert_eq!(word_count("See“https://example.org”today"), 2);
+        assert_eq!(word_count("(www.a.org)and(https://b.org)then"), 2);
+        assert_eq!(word_count("(https://a.org)and(https://b.org)then"), 2);
+    }
+
+    #[test]
+    fn all_notes_excludes_urls_beside_punctuation_without_losing_prose() {
+        let linked = "[Kepler](didakt://arxiv/2501.01234/v1)’s orbit";
+        assert_eq!(word_count(linked), 2);
+        assert_eq!(word_count("Kepler’s orbit"), 2);
+
+        assert_eq!(word_count("See(https://example.org) today"), 2);
+        assert_eq!(word_count("See(www.example.org) today"), 2);
+        assert_eq!(word_count("Read (www.example.com) now"), 2);
+        assert_eq!(word_count("See:<https://example.org> today"), 2);
+        assert_eq!(word_count("Review [this](https://example.org) now"), 3);
+    }
+
+    #[test]
+    fn all_notes_counts_visible_words_in_formatted_notes() {
+        let entry = notebook(
+            concat!(
+                "# **Survey**\n\n",
+                "- [x] [One](didakt://arxiv/2610.90001/v1?p=7) ",
+                "[Two](didakt://arxiv/2610.90001/v1?p=8) ",
+                "[Three](didakt://arxiv/2610.90001/v2) ",
+                "[Four](didakt://arxiv/2610.90002/v1)\n\n",
+                "astro**physics** [source](https://example.com) <https://example.org>\n\n",
+                "<!-- didakt-transfer:00000000-0000-0000-0000-000000000000 -->",
+            )
+            .into(),
+        );
+
+        assert_eq!(entry.words, 7);
     }
 
     #[test]

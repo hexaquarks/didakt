@@ -29,14 +29,6 @@ pub enum PublicationWindow {
 }
 
 impl PublicationWindow {
-    pub(crate) fn next(self) -> Self {
-        match self {
-            Self::Any => Self::Week,
-            Self::Week => Self::Month,
-            Self::Month => Self::Any,
-        }
-    }
-
     pub(crate) fn days(self) -> Option<i64> {
         match self {
             Self::Any => None,

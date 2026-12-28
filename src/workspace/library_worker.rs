@@ -1,5 +1,6 @@
 use std::io;
 use std::path::PathBuf;
+use std::sync::Weak;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
@@ -43,6 +44,7 @@ pub(super) enum Request {
     EnsureSavedAt(Paper, ReadingPosition),
     Remove(PaperId, RemovalConsent),
     CheckCachedPdf(PaperId, PathBuf),
+    CheckQueuePdf(Weak<PaperId>, Sender<QueuePdfStatus>),
     CheckSource(PaperId, Sender<bool>),
     RecordPage {
         id: PaperId,
@@ -224,17 +226,20 @@ fn run(
                     Err(error) => Reply::RemovalFailed(id, error, library.load()),
                 };
                 let _ = replies.send(reply);
-                let _ = replies.send(queue_reply(
-                    QueueJob::Refresh,
-                    &library,
-                    &research,
-                    &cache,
-                    &mut queue_pdf_checks,
-                ));
+                let queue = QueueJob::Refresh.run(&library, &research);
+                let _ = replies.send(Reply::Queue(Box::new(queue)));
+
                 Reply::Project(ProjectReply::Loaded(research.load_projects()))
             }
-            Request::Queue(job) => {
-                queue_reply(job, &library, &research, &cache, &mut queue_pdf_checks)
+            Request::Queue(job) => Reply::Queue(Box::new(job.run(&library, &research))),
+            Request::CheckQueuePdf(id, result) => {
+                // The view drops its strong reference when this row leaves the viewport.
+                if let Some(id) = id.upgrade() {
+                    let status = queue_pdf_checks.cached_status(&cache, &id);
+                    let _ = result.send(status);
+                }
+
+                continue;
             }
             Request::CheckSource(id, result) => {
                 let readable = cache
@@ -305,16 +310,6 @@ fn run(
     }
 }
 
-fn queue_reply(
-    job: QueueJob,
-    library: &Library,
-    research: &ResearchStore,
-    cache: &PdfCache,
-    checks: &mut QueuePdfChecks,
-) -> Reply {
-    Reply::Queue(Box::new(job.run(library, research, cache, checks)))
-}
-
 fn apply_project(
     write: ProjectWrite,
     research: &ResearchStore,
@@ -342,15 +337,22 @@ fn apply_project(
         let _ = replies.send(Reply::Saved(saved.record.paper.id.clone(), Ok(saved)));
     }
 
-    let update = result.map_err(|error| ProjectWriteFailure {
+    let outcome = result.map_err(|error| ProjectWriteFailure {
         error,
         saved_source,
     })?;
+
+    let update = outcome.update;
     let name = update
         .projects
         .get(update.id)
         .expect("updated project")
         .name();
+    let action = if outcome.already_added {
+        "Already in"
+    } else {
+        action
+    };
     let message = format!("{action} {name}");
 
     Ok((update.projects, message))

@@ -1,6 +1,9 @@
 use std::collections::HashSet;
 
-use super::prompt::{Action, ExplanationLevel, PaperEvidence, build_findings_prompt, build_prompt};
+use super::prompt::{
+    Action, ExplanationLevel, MAX_EXCERPT_BYTES, MAX_HISTORY_FIELD_BYTES, MAX_HISTORY_TURNS,
+    PaperEvidence, Turn, build_findings_prompt, build_prompt,
+};
 use crate::paper::PaperId;
 
 fn pages_for(
@@ -200,5 +203,204 @@ fn large_pastes_report_missing_pages_once_in_request_order() {
     assert_eq!(
         input["unavailable_requested_pages"],
         serde_json::json!(expected)
+    );
+}
+
+#[test]
+fn explicit_page_lists_and_ranges_win_over_nearby_keyword_matches() {
+    let mut pages = vec!["Results on calibration.".to_owned(); 24];
+    pages[16].clear();
+    for page in [14, 16, 18, 21, 23, 24] {
+        pages[page - 1] = format!("Observation on sheet {page}.");
+    }
+
+    let (_, input) = pages_for(
+        &pages,
+        1,
+        ExplanationLevel::Advanced,
+        Action::Question(
+            "Compare calibration results on pp. 16–18, 23 and 21 with pages 14, 24 and 28.",
+        ),
+    );
+    let supplied: Vec<_> = input["excerpts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|excerpt| excerpt["pdf_page"].as_u64().unwrap())
+        .collect();
+
+    assert_eq!(supplied, [16, 18, 23, 21, 14, 24]);
+    assert_eq!(
+        input["unavailable_requested_pages"],
+        serde_json::json!([17, 28])
+    );
+    assert_eq!(input["current_pdf_page"], 1);
+}
+
+#[test]
+fn page_ranges_are_bounded_and_do_not_promote_unrelated_measurements() {
+    let pages = vec!["Repeated header".to_owned(); 16];
+    let question = format!(
+        "Pages 9-{} and p. 9. A p < 0.05 result cost $300.",
+        usize::MAX
+    );
+
+    let (_, input) = pages_for(
+        &pages,
+        2,
+        ExplanationLevel::Intermediate,
+        Action::Question(&question),
+    );
+
+    let excerpts = input["excerpts"].as_array().unwrap();
+    assert_eq!(excerpts.len(), 6);
+    assert_eq!(excerpts[0]["pdf_page"], 9);
+    assert_eq!(excerpts[5]["pdf_page"], 14);
+    assert_eq!(
+        input["unavailable_requested_pages"],
+        serde_json::json!([usize::MAX])
+    );
+    assert_eq!(
+        input["omitted_requested_pages"],
+        serde_json::json!([15, 16])
+    );
+}
+
+#[test]
+fn a_question_about_the_previous_result_keeps_the_matching_part_of_its_page() {
+    let id = PaperId::new("2611.01234", 2.try_into().unwrap());
+    let mut pages = vec!["An unrelated introduction.".to_owned(); 20];
+    pages[18] = format!(
+        "{}The vortex threshold was 17 K.",
+        "Background. ".repeat(450)
+    );
+    let paper = PaperEvidence {
+        id: &id,
+        title: "Vortex measurements",
+        current_page: 1,
+        pages: &pages,
+    };
+    let previous = Turn {
+        question: "What was the vortex threshold?".to_owned(),
+        answer: "17 K.\n[PDF p. 19]".to_owned(),
+        cited_pages: vec![19],
+    };
+
+    let prompt = build_prompt(
+        paper,
+        ExplanationLevel::Novice,
+        Action::Question("Why is that?"),
+        &[previous],
+    )
+    .unwrap();
+
+    let input: serde_json::Value = serde_json::from_str(&prompt.input).unwrap();
+    let last_source = input["excerpts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|excerpt| excerpt["pdf_page"] == 19)
+        .unwrap();
+
+    assert!(last_source["text"].as_str().unwrap().contains("17 K"));
+}
+
+#[test]
+fn page_references_ignore_p_values_units_and_unrelated_numbers() {
+    let pages = vec!["Methods".to_owned(); 20];
+    let (_, input) = pages_for(
+        &pages,
+        1,
+        ExplanationLevel::Expert,
+        Action::Question("See p.17, [PDF p. 14] and page 16. n = 19, p < 0.01, p 0.5, p 20ms."),
+    );
+
+    let excerpts = input["excerpts"].as_array().unwrap();
+    assert_eq!(excerpts[0]["pdf_page"], 17);
+    assert_eq!(excerpts[1]["pdf_page"], 14);
+    assert_eq!(excerpts[2]["pdf_page"], 16);
+    assert_eq!(excerpts[3]["pdf_page"], 1);
+    assert_eq!(input["unavailable_requested_pages"], serde_json::json!([]));
+}
+
+#[test]
+fn history_is_limited_to_recent_complete_turns_at_utf8_boundaries() {
+    let id = PaperId::new("2611.01234", 2.try_into().unwrap());
+    let pages = ["A physical page.".to_owned()];
+    let paper = PaperEvidence {
+        id: &id,
+        title: "History limits",
+        current_page: 1,
+        pages: &pages,
+    };
+    let history: Vec<_> = (1..=100)
+        .map(|turn| Turn {
+            question: format!("Request {turn} {}", "界".repeat(600)),
+            answer: format!("Answer {turn} {}", "λ".repeat(800)),
+            cited_pages: vec![1],
+        })
+        .collect();
+    let prompt = build_prompt(
+        paper,
+        ExplanationLevel::Expert,
+        Action::Question("What changed?"),
+        &history,
+    )
+    .unwrap();
+
+    let input: serde_json::Value = serde_json::from_str(&prompt.input).unwrap();
+    let dialogue = input["earlier_dialogue"].as_array().unwrap();
+    let first = history.len() - MAX_HISTORY_TURNS;
+    assert_eq!(dialogue.len(), MAX_HISTORY_TURNS);
+
+    for (entry, turn) in dialogue.iter().zip(&history[first..]) {
+        for (field, source) in [("question", &turn.question), ("answer", &turn.answer)] {
+            let sent = entry[field].as_str().unwrap();
+            assert_eq!(
+                sent,
+                &source[..source.floor_char_boundary(MAX_HISTORY_FIELD_BYTES)]
+            );
+        }
+    }
+}
+
+#[test]
+fn an_excerpt_can_span_a_window_boundary_without_cutting_off_the_result() {
+    let pages = [format!(
+        "{} photon threshold was 17 K. {}",
+        "x".repeat(MAX_EXCERPT_BYTES - " photon ".len()),
+        "background ".repeat(320)
+    )];
+
+    let (_, input) = pages_for(
+        &pages,
+        1,
+        ExplanationLevel::Expert,
+        Action::Question("What photon threshold was used?"),
+    );
+    let excerpt = input["excerpts"][0]["text"].as_str().unwrap();
+
+    assert!(excerpt.contains("photon threshold was 17 K."));
+    assert!(excerpt.len() <= MAX_EXCERPT_BYTES);
+}
+
+#[test]
+fn numbered_page_labels_keep_hashes_colons_and_range_endpoints() {
+    let pages = vec!["Generic text".to_owned(); 20];
+    let (_, input) = pages_for(
+        &pages,
+        1,
+        ExplanationLevel::Novice,
+        Action::Question("Read page #17, page: 9, pp. #12–#13 and page #99. See p. #99."),
+    );
+
+    let excerpts = input["excerpts"].as_array().unwrap();
+    assert_eq!(excerpts[0]["pdf_page"], 17);
+    assert_eq!(excerpts[1]["pdf_page"], 9);
+    assert_eq!(excerpts[2]["pdf_page"], 12);
+    assert_eq!(excerpts[3]["pdf_page"], 13);
+    assert_eq!(
+        input["unavailable_requested_pages"],
+        serde_json::json!([99])
     );
 }

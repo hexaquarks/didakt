@@ -150,7 +150,7 @@ fn resolve_root(root: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::projects::bibliography::file::save;
+    use crate::workspace::projects::bibliography::file::save_and_check_destination as save;
 
     #[test]
     fn reserves_missing_directories_without_creating_files() {

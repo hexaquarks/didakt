@@ -1,6 +1,11 @@
 mod title;
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    ops::Range,
+    sync::{Arc, Weak},
+};
 
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -293,6 +298,20 @@ fn visible_filter(discovery: &Discovery) -> &str {
     }
 }
 
+pub(super) struct SubjectHeights {
+    area: Rect,
+    list: CategoryList,
+    labels: Vec<SubjectLabel>,
+    heights: Vec<usize>,
+}
+
+#[derive(PartialEq)]
+struct SubjectLabel {
+    row: SubjectRow,
+    code: Cow<'static, str>,
+    name: &'static str,
+}
+
 fn draw_tree(
     frame: &mut Frame,
     area: Rect,
@@ -391,35 +410,85 @@ fn draw_tree(
         tree.cursor.or(discovery.subject.map(SubjectRow::catalog))
     };
     let cursor = anchor.and_then(|index| visible.iter().position(|&node| node == index));
-    let siblings = sibling_columns(tree, &visible, filter);
+    let labels: Vec<_> = visible
+        .iter()
+        .map(|&row| {
+            let (code, name) = subject_label(tree, row, filter);
+            SubjectLabel { row, code, name }
+        })
+        .collect();
+    let siblings = sibling_columns(tree, &labels);
     let normalized = filter.to_lowercase();
     let words = normalized.split_whitespace().collect::<Vec<_>>();
     let guides = SubjectGuides::new(tree, &visible, words);
 
-    let items = |area: Rect| {
-        visible
-            .iter()
-            .enumerate()
-            .map(|(position, &row)| {
-                let index = row.index;
-                let selected = active && tree.cursor == Some(row);
-                let disclosure = guides.disclosure(tree, index);
-                let columns = siblings.get(&column_group(tree, index));
-                let lines = tree_item(discovery, row, disclosure, area, selected, columns, &guides);
-                Choice::new(position, lines, 0)
-            })
-            .collect()
+    let items = |content: Rect, range: Range<usize>| {
+        let labels = &labels;
+        let guides = &guides;
+        let siblings = &siblings;
+        range.map(move |position| {
+            let label = &labels[position];
+            let index = label.row.index;
+            let selected = active && tree.cursor == Some(label.row);
+            let disclosure = guides.disclosure(tree, index);
+            let columns = siblings.get(&column_group(tree, index));
+            let lines = tree_item(
+                discovery, label, disclosure, content, selected, columns, guides,
+            );
+            Choice::new(position, lines, 0)
+        })
     };
 
-    draw_choices(
-        frame,
-        body,
-        items,
-        cursor,
-        Pane::Categories,
-        &mut hits.categories,
-        active,
-    );
+    // Provider aliases can change wrapping even when the catalog indices agree.
+    // Reuse geometry only. Repaint stars, guides and focus from current state.
+    if labels.len() > usize::from(body.height)
+        && body.width > SUBJECT_SCROLLBAR_COLUMNS
+        && !body.is_empty()
+    {
+        let mut content = body;
+        content.width -= SUBJECT_SCROLLBAR_COLUMNS;
+
+        let cached = hits.subject_heights.take().filter(|cached| {
+            cached.area == content && cached.list == tree.list && cached.labels == labels
+        });
+        let heights = cached.map(|cached| cached.heights).unwrap_or_else(|| {
+            items(content, 0..labels.len())
+                .map(|choice| choice.height())
+                .collect()
+        });
+        let rows = ListRows::new(heights.iter().copied(), body.height).with_clipped_records();
+        render_choices(
+            frame,
+            body,
+            ChoiceLayout {
+                body: content,
+                rows,
+                count: labels.len(),
+                visible_items: |range| items(content, range),
+            },
+            cursor,
+            Pane::Categories,
+            &mut hits.categories,
+            active,
+        );
+        hits.subject_heights = Some(SubjectHeights {
+            area: content,
+            list: tree.list,
+            labels,
+            heights,
+        });
+    } else {
+        hits.subject_heights = None;
+        draw_choices(
+            frame,
+            body,
+            |area| items(area, 0..labels.len()).collect(),
+            cursor,
+            Pane::Categories,
+            &mut hits.categories,
+            active,
+        );
+    }
 
     // Mouse and scroll targets are positions in the rendered list. Several
     // Favorites can share a catalog index.
@@ -457,7 +526,12 @@ fn draw_tree(
             hits.branches.push((disclosure.intersection(row), index));
         }
 
-        if first_line_visible && column + STAR_TARGET_COLUMNS <= row.width {
+        if first_line_visible
+            && column + STAR_TARGET_COLUMNS <= row.width
+            && tree
+                .available_route_for_filter(subject_row, filter)
+                .is_some()
+        {
             let star = Rect::new(row.x + column, row.y, STAR_TARGET_COLUMNS, 1);
             hits.stars.push((star, position));
         }
@@ -601,15 +675,13 @@ fn subject_label(
 // when their saved routes come from different branches or providers.
 fn sibling_columns(
     tree: &SubjectTree,
-    visible: &[SubjectRow],
-    filter: &str,
+    labels: &[SubjectLabel],
 ) -> HashMap<Option<usize>, SubjectColumns> {
     let mut groups = HashMap::<_, SubjectColumns>::new();
     let mut longest_field_word = 0;
 
-    for &row in visible {
+    for SubjectLabel { row, code, name } in labels {
         let index = row.index;
-        let (code, name) = subject_label(tree, row, filter);
         if code.is_empty() {
             if tree.list == CategoryList::Favorites {
                 let width = SubjectColumns::longest_word_width(name);
@@ -618,7 +690,7 @@ fn sibling_columns(
             continue;
         }
 
-        let columns = SubjectColumns::measure(Span::raw(code).width(), name);
+        let columns = SubjectColumns::measure(Span::raw(code.as_ref()).width(), name);
         groups
             .entry(column_group(tree, index))
             .and_modify(|group| group.include(columns))
@@ -729,7 +801,7 @@ fn is_current_subject(discovery: &Discovery, row: SubjectRow) -> bool {
 
 fn tree_item(
     discovery: &Discovery,
-    row: SubjectRow,
+    label: &SubjectLabel,
     disclosure: Option<&'static str>,
     area: Rect,
     active: bool,
@@ -737,11 +809,11 @@ fn tree_item(
     guides: &SubjectGuides<'_>,
 ) -> Vec<Line<'static>> {
     let tree = &discovery.tree;
+    let row = label.row;
     let index = row.index;
     let node = tree.node(index);
     let current = is_current_subject(discovery, row);
     let filter = visible_filter(discovery);
-    let favorite = tree.is_favorite_for_filter(row, filter);
     let indent = star_column(tree, index);
 
     let mut style = theme::title(active);
@@ -778,10 +850,15 @@ fn tree_item(
 
     let mut prefix = line_start(indent, true);
 
-    prefix.spans.push(subject_star(favorite));
+    if let Some(favorite) = tree.favorite_for_filter(row, filter) {
+        prefix.spans.push(subject_star(favorite));
+    } else {
+        prefix.push_span(" ");
+    }
     prefix.push_span(" ");
 
-    let (code, name) = subject_label(tree, row, filter);
+    let code = label.code.clone();
+    let name = label.name;
     let has_code = !code.is_empty();
     let mut max_rows = usize::from(area.height).min(MAX_TREE_ITEM_ROWS);
     let mut lines = Vec::new();
@@ -1179,8 +1256,8 @@ fn draw_results_header(
 ) -> ResultsHeader {
     let area = column.area;
 
-    let sort_enabled = discovery.next_sort().is_some();
-    let sort_key_available = sort_enabled && focused && discovery.subject_for_star().is_none();
+    let sort_enabled = discovery.can_sort();
+    let sort_key_available = sort_enabled && focused && discovery.focused_subject().is_none();
     let controls = FeedControls::new(discovery, sort_key_available, area.width);
     let controls_width = controls.width().max(MIN_FEED_COLUMNS);
     let top_toolbar = discovery.findings.is_none()
@@ -1511,7 +1588,8 @@ impl FeedControls {
         let share = available / labels.len();
         let mut button = |key: &str, label: &str, active: bool, reserved: usize| {
             let limit = available.saturating_sub(reserved);
-            let mut line = spacing.control(key, label, active, limit);
+            let selectable = key != SORT_KEY || discovery.can_sort();
+            let mut line = spacing.control(key, label, active, selectable, limit);
             available = available.saturating_sub(line.width());
 
             // Preserve label positions and click targets while an edit consumes shortcuts.
@@ -1564,6 +1642,7 @@ impl FeedControls {
 }
 
 enum ControlSpacing {
+    WithArrows,
     Normal,
     Compact,
     LabelsOnly,
@@ -1578,7 +1657,10 @@ impl ControlSpacing {
         let normal = label_width + labels.len() * padding + 2 * usize::from(FEED_CONTROL_GAP);
         let compact = label_width + labels.len() * "s ".len() + 2;
 
-        if usize::from(width) >= normal {
+        let arrows = labels.len() * Span::raw(" ▾").width();
+        if usize::from(width) >= normal + arrows {
+            Self::WithArrows
+        } else if usize::from(width) >= normal {
             Self::Normal
         } else if usize::from(width) >= compact {
             Self::Compact
@@ -1589,14 +1671,26 @@ impl ControlSpacing {
 
     fn gap(&self) -> u16 {
         match self {
-            Self::Normal => FEED_CONTROL_GAP,
+            Self::Normal | Self::WithArrows => FEED_CONTROL_GAP,
             Self::Compact | Self::LabelsOnly => 1,
         }
     }
 
-    fn control(&self, key: &str, label: &str, active: bool, limit: usize) -> Line<'static> {
+    fn control(
+        &self,
+        key: &str,
+        label: &str,
+        active: bool,
+        selectable: bool,
+        limit: usize,
+    ) -> Line<'static> {
         let style = theme::active_tab(active);
         match self {
+            Self::WithArrows => {
+                // A passive sort label keeps its space without implying it can open a menu.
+                let arrow = if selectable { " ▾" } else { "  " };
+                theme::keycap_action(key, &format!("{label}{arrow}"), style)
+            }
             Self::Normal => theme::keycap_action(key, label, style),
             Self::Compact => {
                 let key = Span::styled(key.to_owned(), theme::keycap(key).style);
@@ -1742,6 +1836,16 @@ pub(super) struct LoadingTail {
     list: Rect,
 }
 
+// Keep only the last layout. A weak reference identifies the immutable result
+// batch without keeping its titles, abstracts or other paper data alive.
+pub(super) struct PaperHeights {
+    papers: Weak<[Paper]>,
+    list: Rect,
+    title_limit: usize,
+    reserve_tail: bool,
+    heights: Vec<usize>,
+}
+
 fn draw_papers(
     frame: &mut Frame,
     area: Rect,
@@ -1805,57 +1909,110 @@ fn draw_papers(
         .map(|term| unicase::UniCase::new(term).to_folded_case())
         .collect::<Vec<_>>();
 
-    let items = |area: Rect| {
+    let item_area = |mut area: Rect, index: usize| {
+        if reserve_tail && index + 1 == papers.len() {
+            area.height -= LOADING_ROWS;
+            (area, LOADING_ROWS)
+        } else {
+            (area, gap)
+        }
+    };
+
+    let items = |area: Rect, indices: Range<usize>| {
         let notice_width = usize::from(area.width).saturating_sub(
             PAPER_CURSOR_WIDTH + PDF_NOTICE_GAP.len() + MIN_PAPER_TEXT_COLUMNS_WITH_NOTICE,
         );
 
-        papers
-            .iter()
-            .enumerate()
-            .map(|(index, paper)| {
-                let mut area = area;
-                let gap = if reserve_tail && index + 1 == papers.len() {
-                    area.height -= LOADING_ROWS;
-                    LOADING_ROWS
-                } else {
-                    gap
-                };
+        let terms = &terms;
+        indices.map(move |index| {
+            let paper = &papers[index];
+            let (area, gap) = item_area(area, index);
+            let selected = index == discovery.result_cursor;
+            let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
+                let preview = PaperPreview::new(paper, saved);
+                let notice = preview.notice(notice_width as u16).unwrap_or("No PDF");
+                (notice.len() <= notice_width).then_some(notice)
+            } else {
+                None
+            };
 
-                let selected = index == discovery.result_cursor;
-                let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
-                    let preview = PaperPreview::new(paper, saved);
-                    let notice = preview.notice(notice_width as u16).unwrap_or("No PDF");
-                    (notice.len() <= notice_width).then_some(notice)
-                } else {
-                    None
-                };
-
-                let mut lines = paper_item(
-                    paper,
-                    area,
-                    title_limit,
-                    selected,
-                    focused,
-                    &terms,
-                    pdf_notice,
-                );
-                lines.resize_with(lines.len() + usize::from(gap), Line::default);
-                Choice::new(index, lines, gap)
-            })
-            .collect()
+            let mut lines = paper_item(
+                paper,
+                area,
+                title_limit,
+                selected,
+                focused,
+                terms,
+                pdf_notice,
+            );
+            lines.resize_with(lines.len() + usize::from(gap), Line::default);
+            Choice::new(index, lines, gap)
+        })
     };
 
     hits.papers.show_partial_tail = discovery.paging.verified;
-    draw_choices(
-        frame,
-        list,
-        items,
-        Some(discovery.result_cursor),
-        Pane::Papers,
-        &mut hits.papers,
-        focused,
-    );
+    let cursor = Some(discovery.result_cursor);
+
+    // Each paper has at least a metadata row at this height (or the loading
+    // tail). Reserve the scrollbar immediately when overflow is certain.
+    // Saved status can change the width of a PDF notice between frames.
+    let overflow = list.width > 1 && list.height >= 2 && papers.len() > usize::from(list.height);
+    if overflow && (!show_pdf_notice || papers.iter().all(|paper| paper.id.has_pdf())) {
+        let mut body = list;
+        body.width -= 1;
+
+        let batch = Arc::downgrade(papers);
+        let cached = hits.paper_heights.take().filter(|cached| {
+            cached.papers.ptr_eq(&batch)
+                && cached.list == list
+                && cached.title_limit == title_limit
+                && cached.reserve_tail == reserve_tail
+        });
+        let layout = cached.unwrap_or_else(|| PaperHeights {
+            papers: batch,
+            list,
+            title_limit,
+            reserve_tail,
+            // Only visible papers need highlighted spans and a formatted byline.
+            heights: papers
+                .iter()
+                .enumerate()
+                .map(|(index, paper)| {
+                    let (area, gap) = item_area(body, index);
+                    paper_height_without_notice(paper, area, title_limit) + usize::from(gap)
+                })
+                .collect(),
+        });
+        let rows =
+            ListRows::new(layout.heights.iter().copied(), list.height).with_clipped_records();
+        hits.paper_heights = Some(layout);
+
+        render_choices(
+            frame,
+            list,
+            ChoiceLayout {
+                body,
+                rows,
+                count: papers.len(),
+                visible_items: |range| items(body, range),
+            },
+            cursor,
+            Pane::Papers,
+            &mut hits.papers,
+            focused,
+        );
+    } else {
+        hits.paper_heights = None;
+        draw_choices(
+            frame,
+            list,
+            |body| items(body, 0..papers.len()).collect(),
+            cursor,
+            Pane::Papers,
+            &mut hits.papers,
+            focused,
+        );
+    }
 
     if reserve_tail
         && let Some(last) = hits.papers.choices.last()
@@ -2091,13 +2248,6 @@ fn draw_choices<'a>(
         return;
     }
 
-    let highlight = if pane == Pane::Papers {
-        Style::new().bg(theme::SELECTION)
-    } else {
-        Style::default()
-    };
-    let list = List::default().highlight_style(highlight);
-
     let mut body = area;
     if pane == Pane::Categories && area.width > SUBJECT_SCROLLBAR_COLUMNS {
         // Keep the subject labels' wrapping stable when the track appears.
@@ -2113,6 +2263,49 @@ fn draw_choices<'a>(
         rows = choice_rows(&choices_at_width, area.height);
     }
 
+    let layout = ChoiceLayout {
+        body,
+        rows,
+        count: choices_at_width.len(),
+        visible_items: |range: Range<usize>| {
+            choices_at_width
+                .into_iter()
+                .skip(range.start)
+                .take(range.len())
+        },
+    };
+    render_choices(frame, area, layout, cursor, pane, panel, focused);
+}
+
+struct ChoiceLayout<F> {
+    body: Rect,
+    rows: ListRows,
+    count: usize,
+    visible_items: F,
+}
+
+fn render_choices<'a, I: Iterator<Item = Choice<'a>>>(
+    frame: &mut Frame,
+    area: Rect,
+    layout: ChoiceLayout<impl FnOnce(Range<usize>) -> I>,
+    cursor: Option<usize>,
+    pane: Pane,
+    panel: &mut Panel,
+    focused: bool,
+) {
+    let ChoiceLayout {
+        body,
+        rows,
+        count,
+        visible_items,
+    } = layout;
+    let highlight = if pane == Pane::Papers {
+        Style::new().bg(theme::SELECTION)
+    } else {
+        Style::default()
+    };
+    let list = List::default().highlight_style(highlight);
+
     // Show the start of the next wrapped title in any remaining rows.
     let visible = if panel.show_partial_tail {
         panel.scroll.visible_with_partial_tail(&rows, cursor)
@@ -2124,16 +2317,14 @@ fn draw_choices<'a>(
         .filter(|index| visible.contains(index))
         .map(|index| index - visible.start);
     let mut state = ListState::default().with_selected(selection);
-    panel.item_count = choices_at_width.len();
+    panel.item_count = count;
 
     // Slice the lines before handing them to Ratatui so its record-based list
     // and the mouse targets agree when the viewport cuts through a record.
     let mut gaps = Vec::new();
-    let items = choices_at_width
-        .into_iter()
-        .enumerate()
-        .skip(visible.start)
-        .take(visible.len())
+    let items = visible
+        .clone()
+        .zip(visible_items(visible.clone()))
         .map(|(index, choice)| {
             let (area, lines) = panel.scroll.clip_record(&rows, body, visible.start, index);
             let gap_start = choice.height().saturating_sub(usize::from(choice.gap));
@@ -2178,6 +2369,21 @@ fn choice_rows(choices: &[Choice<'_>], height: u16) -> ListRows {
     ListRows::new(choices.iter().map(Choice::height), height).with_clipped_records()
 }
 
+fn paper_dimensions(area: Rect, title_limit: usize) -> (usize, usize, usize) {
+    let width = usize::from(area.width).saturating_sub(PAPER_CURSOR_WIDTH);
+    let available_rows = usize::from(area.height);
+    let metadata_rows = usize::from(available_rows >= 2);
+    let title_rows = available_rows
+        .saturating_sub(metadata_rows)
+        .min(title_limit);
+    (width, title_rows, metadata_rows)
+}
+
+fn paper_height_without_notice(paper: &Paper, area: Rect, title_limit: usize) -> usize {
+    let (width, title_rows, metadata_rows) = paper_dimensions(area, title_limit);
+    paper_title_lines(paper, width, title_rows).len() + metadata_rows
+}
+
 fn paper_item(
     paper: &Paper,
     area: Rect,
@@ -2187,12 +2393,7 @@ fn paper_item(
     terms: &[String],
     pdf_notice: Option<&'static str>,
 ) -> Vec<Line<'static>> {
-    let width = usize::from(area.width).saturating_sub(PAPER_CURSOR_WIDTH);
-    let available_rows = usize::from(area.height);
-    let metadata_rows = usize::from(available_rows >= 2);
-    let title_rows = available_rows
-        .saturating_sub(metadata_rows)
-        .min(title_limit);
+    let (width, title_rows, metadata_rows) = paper_dimensions(area, title_limit);
     let title_style = theme::title(selected && focused);
 
     // Give every content row the same prefix so clipped records keep the selection bar.
@@ -2426,17 +2627,7 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
         }
 
         if discovery.pane == Pane::Categories {
-            if let Some(index) = discovery.subject_for_star() {
-                let star = if discovery.tree.is_favorite(index) {
-                    "Unstar"
-                } else {
-                    "Star"
-                };
-                footer.subject_controls(star);
-            } else {
-                footer.shortcut(StatusCommand::Key(KeyCode::Char('f')), "f", "Filter");
-                footer.shortcut(StatusCommand::Key(KeyCode::Char('v')), "v", "Lists");
-            }
+            subject_controls(&discovery.tree, footer);
         }
     }
 
@@ -2452,9 +2643,52 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
     }
 }
 
+fn subject_controls(tree: &SubjectTree, footer: &mut PaneFooter) {
+    if let Some(row) = tree.cursor {
+        if let Some(favorite) = tree.favorite_for_filter(row, &tree.filter) {
+            footer.subject_controls(if favorite { "Unstar" } else { "Star" });
+            return;
+        }
+
+        let expanded = tree.filter.is_empty() && tree.is_expanded(row.index);
+        footer.open_shortcut(if expanded { "Collapse" } else { "Expand" });
+    }
+
+    footer.shortcut(StatusCommand::Key(KeyCode::Char('f')), "f", "Filter");
+    footer.shortcut(StatusCommand::Key(KeyCode::Char('v')), "v", "Lists");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measured_paper_height_matches_highlighted_rows_without_a_notice() {
+        let mut paper =
+            crate::arxiv::parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml"))
+                .unwrap()
+                .remove(0);
+        let terms = ["galaxy".to_owned()];
+
+        for title in [
+            "",
+            "Galaxy",
+            "Galaxy 銀河 Cafe\u{301} formation and evolution",
+        ] {
+            paper.title = title.to_owned();
+
+            for (width, height) in [(2, 1), (9, 2), (12, 3), (18, 6), (80, 8)] {
+                let area = Rect::new(0, 0, width, height);
+                let lines = paper_item(&paper, area, 3, true, true, &terms, None);
+
+                assert_eq!(
+                    paper_height_without_notice(&paper, area, 3),
+                    lines.len(),
+                    "{title:?} in {area:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn subject_paths_fit_whole_levels_and_clip_at_grapheme_boundaries() {

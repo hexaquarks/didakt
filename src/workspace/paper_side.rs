@@ -7,7 +7,7 @@ use ratatui::{
 use crate::theme;
 
 fn separator(area: Rect) -> &'static str {
-    if area.width < "AI Chat | Notes | Citations".len() as u16 {
+    if area.width < theme::COMPACT_TAB_WIDTH {
         "|"
     } else {
         " | "

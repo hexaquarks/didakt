@@ -641,7 +641,10 @@ fn saved_search_previews_and_cancels_without_losing_the_selected_edition() {
         for _ in "Fixture Author ".chars() {
             press(&mut workspace, KeyCode::Backspace);
         }
-        assert!(workspace.handle_paste("2501.01234v3".into()));
+        assert!(workspace.handle_paste("2501.01234v".into()));
+        assert_selected(&workspace, screen, "2501.01234v2");
+
+        press(&mut workspace, KeyCode::Char('3'));
         let preview = render_at(&workspace, width, height);
         assert!(preview.contains("1 of 3"), "{preview}");
         assert_selected(&workspace, screen, "Comet");
@@ -1051,7 +1054,15 @@ fn a_failed_removal_keeps_retry_clickable_alongside_the_error() {
         let original = fs::read(root.join(record)).unwrap();
 
         press(&mut workspace, KeyCode::Char('x'));
-        assert!(render_at(&workspace, width, height).contains("Remove from Library?"));
+        let prompt = render_at(&workspace, width, height);
+        assert!(prompt.contains("Remove from Library?"));
+        if height == 7 {
+            assert!(prompt.contains("More"));
+            press(&mut workspace, KeyCode::Right);
+            assert!(render_at(&workspace, width, height).contains("› Cancel"));
+            press(&mut workspace, KeyCode::PageDown);
+            assert!(render_at(&workspace, width, height).contains("kept."));
+        }
         fs::rename(&root, &backup).unwrap();
         fs::write(&root, "library path is unavailable").unwrap();
         press(&mut workspace, KeyCode::Right);
@@ -2634,9 +2645,9 @@ fn compact_library_removal_shows_complete_keyboard_actions() {
 
     let dialog = render_at(&workspace, 44, 12);
     assert!(dialog.contains("› Cancel"), "{dialog}");
-    assert!(dialog.contains("←/→  move"), "{dialog}");
-    assert!(dialog.contains("Enter  select"), "{dialog}");
-    assert!(dialog.contains("Esc  cancel"), "{dialog}");
+    assert!(dialog.contains("←/→  Move"), "{dialog}");
+    assert!(dialog.contains("Enter  Select"), "{dialog}");
+    assert!(dialog.contains("Esc  Close"), "{dialog}");
 }
 
 #[test]
@@ -2651,8 +2662,8 @@ fn remove_from_library_confirms_the_selected_version_and_preserves_the_other_ver
         press(&mut workspace, KeyCode::Char('x'));
         let dialog = render(&workspace);
         assert!(dialog.contains("Remove from Library?"), "{dialog}");
-        assert!(dialog.contains("│ 2501.01234v2"), "{dialog}");
-        assert!(dialog.contains("│ Galaxy survey"), "{dialog}");
+        assert!(dialog.contains("│  2501.01234v2"), "{dialog}");
+        assert!(dialog.contains("│  Galaxy survey"), "{dialog}");
         assert!(!dialog.contains("0 active"), "{dialog}");
         assert!(
             dialog.contains("The PDF, notes, and chat are kept."),

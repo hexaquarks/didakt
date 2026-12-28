@@ -14,6 +14,7 @@ enum Overlay<'a> {
     Inbox,
     PaperInformation(&'a super::super::paper_information::Dialog),
     Providers(&'a super::super::provider_picker::Picker),
+    Choice(&'a super::super::choice_picker::Picker),
     NotebookCapture(&'a Capture),
     Settings(&'a SettingsDialog),
     Shortcuts(&'a ShortcutHelp),
@@ -39,6 +40,7 @@ impl Workspace {
                 .as_ref()
                 .map(Overlay::PaperInformation),
             self.provider_picker.as_ref().map(Overlay::Providers),
+            self.choice_picker.as_ref().map(Overlay::Choice),
             self.settings.as_ref().map(Overlay::Settings),
             self.shortcuts.as_ref().map(Overlay::Shortcuts),
             self.actions.as_ref().map(Overlay::Actions),
@@ -75,6 +77,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
                 dialog.draw(frame, workspace.graphics.borrow().doi_feedback());
             }
             Overlay::Providers(dialog) => dialog.draw(frame),
+            Overlay::Choice(dialog) => dialog.draw(frame),
             Overlay::Inbox => workspace.draw_inbox_overlay(frame),
             Overlay::NotebookCapture(capture) => capture.draw(frame),
             Overlay::Settings(dialog) => dialog.draw(frame, workspace.inbox.quota),

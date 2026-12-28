@@ -5,7 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -504,9 +506,42 @@ fn finishing_a_reader_swipe_keeps_the_full_wheel_distance_for_the_next_input() {
         );
     }
 
-    assert!(workspace.finish_reader_scroll());
-    assert!(!workspace.finish_reader_scroll());
+    let down = Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(workspace.finish_reader_scroll_before(&down));
+    assert!(!workspace.finish_reader_scroll_before(&down));
     assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 3);
+}
+
+#[test]
+fn tmux_arrows_continue_a_reader_swipe_without_skipping_to_its_end() {
+    let (profile, mut workspace, _) = open_graphics_fixture();
+    *workspace.graphics.get_mut() = PageGraphics::for_tmux_test(profile.path());
+    wait_for_pdf(&mut workspace);
+
+    let pane = workspace.reader_pane.get();
+    let point = Position::new(pane.x + pane.width / 2, pane.y + pane.height / 2);
+    for _ in 0..6 {
+        mouse(
+            &mut workspace,
+            point,
+            MouseEventKind::ScrollDown,
+            KeyModifiers::NONE,
+        );
+    }
+
+    for (key, row) in [(KeyCode::Down, 7), (KeyCode::Up, 6)] {
+        let arrow = Event::Key(KeyEvent::new(key, KeyModifiers::NONE));
+        assert!(!workspace.finish_reader_scroll_before(&arrow));
+        press(&mut workspace, key);
+        assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, row);
+        assert!(workspace.tmux_scroll_pending());
+    }
+
+    let selection = Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert!(workspace.finish_reader_scroll_before(&selection));
+    press(&mut workspace, KeyCode::Down);
+    assert!(!workspace.tmux_scroll_pending());
+    assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 7);
 }
 
 #[test]
@@ -1930,6 +1965,95 @@ fn drag_without_auto_copy(workspace: &mut Workspace, start: Position, end: Posit
     let mut manual = workspace.graphics.get_mut().take_clipboard_writes();
     assert_eq!(manual.len(), 1);
     manual.pop().unwrap()
+}
+
+fn first_word_cell(workspace: &mut Workspace) -> Position {
+    // Locate a painted cell in the first word independently of terminal dimensions.
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT));
+    wait_for_frame(workspace, |frame| frame.contains("Selected"));
+    let graphics = workspace.graphics.get_mut();
+    let point = workspace
+        .reader_pane
+        .get()
+        .positions()
+        .find(|&point| graphics.open_picker(point, true))
+        .expect("selected first word");
+    graphics.dismiss_picker();
+    graphics.hold_clipboard_writes();
+
+    point
+}
+
+fn click_pdf(workspace: &mut Workspace, point: Position) {
+    let left = MouseButton::Left;
+    mouse(
+        workspace,
+        point,
+        MouseEventKind::Down(left),
+        KeyModifiers::NONE,
+    );
+    mouse(
+        workspace,
+        point,
+        MouseEventKind::Up(left),
+        KeyModifiers::NONE,
+    );
+}
+
+#[test]
+fn toolbar_press_interrupts_repeated_clicks_and_unreleased_drags() {
+    let pdf = include_bytes!("../../tests/fixtures/reading-order.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let word = first_word_cell(&mut workspace);
+    let fit = toolbar_control(&workspace, KeyCode::Char('w')).unwrap();
+    click_pdf(&mut workspace, word);
+    click_pdf(&mut workspace, word);
+    assert!(workspace.graphics.get_mut().selected_passage().is_some());
+
+    click_pdf(&mut workspace, fit);
+    click_pdf(&mut workspace, word);
+    let graphics = workspace.graphics.get_mut();
+    assert_eq!(graphics.selected_passage(), None);
+    assert_eq!(graphics.take_clipboard_writes().len(), 1);
+
+    // The release outside the terminal never reached the reader.
+    mouse(
+        &mut workspace,
+        word,
+        MouseEventKind::Down(MouseButton::Left),
+        KeyModifiers::NONE,
+    );
+    click_pdf(&mut workspace, fit);
+    let graphics = workspace.graphics.get_mut();
+    assert!(graphics.take_clipboard_writes().is_empty());
+}
+
+#[test]
+fn triple_click_copies_wrapped_text_only_in_the_clicked_column() {
+    let pdf = include_bytes!("../../tests/fixtures/reading-order.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let point = first_word_cell(&mut workspace);
+    for _ in 0..3 {
+        click_pdf(&mut workspace, point);
+    }
+
+    let graphics = workspace.graphics.get_mut();
+    let paragraph = graphics.selected_passage().unwrap();
+    assert!(paragraph.starts_with("Left column:"));
+    assert!(paragraph.ends_with("L/16 with baseline."));
+    assert!(!paragraph.contains("Right column"));
+    assert_eq!(graphics.take_clipboard_writes(), [paragraph.as_str()]);
+
+    // The picker only accepts the selection on the painted frame.
+    wait_for_frame(&mut workspace, |_| true);
+    let graphics = workspace.graphics.get_mut();
+    assert!(graphics.open_picker(point, true));
+    graphics.request_note();
+    assert_eq!(graphics.take_requested_note(), Some(paragraph));
 }
 
 #[test]

@@ -812,7 +812,7 @@ fn enlarging_the_reader_under_a_dialog_reveals_the_next_page() {
     // hasn't reached the screen yet when the dialog opens.
     let layout = graphics.layout.as_ref().unwrap();
     let neighbor = layout.key(2).unwrap();
-    graphics.staged_upload = Some(super::StagedUpload {
+    graphics.staged_uploads.push(super::StagedUpload {
         key: neighbor,
         required: false,
         start_at: Instant::now(),
@@ -841,7 +841,7 @@ fn enlarging_the_reader_under_a_dialog_reveals_the_next_page() {
     let cold = graphics.layout.as_ref().unwrap().viewport(position);
     assert_eq!(cold.slices.len(), 2);
     assert!(!graphics.can_present(&cold));
-    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.staged_uploads.is_empty());
     assert!(graphics.prepared.contains(&neighbor));
 
     settle_viewport(
@@ -1048,19 +1048,255 @@ fn tmux_keeps_the_previous_zoom_after_both_neighbors_finish() {
 }
 
 #[test]
-fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
-    let pdf = load_fixture();
+fn tmux_can_reuse_a_slow_page_on_return_without_growing_history() {
+    let pdf = load_pdf(RETENTION_FIXTURE);
     let mut terminal = new_terminal();
     let mut graphics = PageGraphics::for_test();
     let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
         unreachable!();
     };
-
-    // A missing private socket models a viewer disconnect during the discard check.
-    let directory = tempfile::tempdir().unwrap();
-    let socket = directory.path().join("viewer.sock");
     backend.tmux = true;
-    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+
+    let start = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+    let original = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let source = Arc::clone(&graphics.rasters[&original.page]);
+    graphics.slowest_raster = Some((original, super::MAX_WHEEL_DURATION * 2));
+
+    for page in [3, 5, 7, 9, 1] {
+        let position = ReadingPosition { page, ..start };
+        settle_viewport(
+            &mut terminal,
+            &mut graphics,
+            &pdf.document,
+            VIEWPORT,
+            position,
+        );
+        let visible = graphics.displayed.as_ref().unwrap().slices.len();
+        let limit = visible + 2 + super::PREPARED_HISTORY_PAGES;
+        assert!(graphics.prepared.len() <= limit);
+        assert!(Arc::ptr_eq(&source, &graphics.rasters[&original.page]));
+    }
+
+    graphics.clear();
+    assert!(graphics.slowest_raster.is_none());
+    assert!(graphics.rasters.is_empty());
+}
+
+#[test]
+fn tmux_stages_two_nearby_seams_in_order_and_keeps_the_second_across_the_first() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+
+    let start = ReadingPosition {
+        pdf_scroll_row: 4,
+        ..ReadingPosition::default()
+    };
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let initial = layout.viewport(start);
+    let crossing = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 11,
+        ..start
+    });
+    let first = layout.key(2).unwrap();
+    let second = layout.key(3).unwrap();
+    assert_eq!(graphics.staged_uploads.first().unwrap().key, first);
+
+    graphics
+        .prepared
+        .peek_mut(&first)
+        .unwrap()
+        .simulate_pending_transfer();
+    graphics.stage_approaching_page(&initial);
+    assert_eq!(graphics.staged_uploads.first().unwrap().key, first);
+
+    // Only the discard check releases the staging slot.
+    graphics.staged_uploads.clear();
+    graphics.stage_approaching_page(&initial);
+    assert_eq!(graphics.staged_uploads.first().unwrap().key, second);
+
+    graphics
+        .prepared
+        .peek_mut(&second)
+        .unwrap()
+        .simulate_pending_transfer();
+    assert!(graphics.can_present(&crossing));
+    graphics.stage_approaching_page(&crossing);
+    assert_eq!(graphics.staged_uploads.first().unwrap().key, second);
+}
+
+#[test]
+fn tmux_swipe_checks_both_neighbors_without_revealing_unverified_pages() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition {
+        pdf_scroll_row: 4,
+        ..ReadingPosition::default()
+    };
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let first = layout.key(2).unwrap();
+    let second = layout.key(3).unwrap();
+    let displayed = graphics.displayed_position();
+    let initial = layout.viewport(start);
+    let seam = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 11,
+        ..start
+    });
+    let target = ReadingPosition { page: 3, ..start };
+    graphics.animate_wheel(start, target);
+
+    // Sending the first page frees the writer while its check is still pending.
+    for key in [first, second] {
+        graphics.stage_approaching_page(&initial);
+        assert_eq!(graphics.staged_uploads.last().unwrap().key, key);
+        graphics
+            .prepared
+            .peek_mut(&key)
+            .unwrap()
+            .simulate_pending_transfer();
+    }
+
+    graphics.stage_approaching_page(&initial);
+    assert_eq!(graphics.staged_uploads.len(), 2);
+    assert!(!graphics.can_present(&seam));
+    graphics.finish_wheel_scroll();
+    assert_eq!(graphics.toolbar_values(target).0, start.page);
+
+    // A disconnected viewer fails both checks. Only the visible seam needs retry UI.
+    assert!(graphics.recover_uploads(&mut Vec::new()).unwrap());
+    assert!(graphics.staged_uploads.is_empty());
+    assert!(graphics.failed.contains(&first));
+    assert!(graphics.failed_prefetch.contains(&second));
+    assert!(!graphics.failed.contains(&second));
+    assert_eq!(graphics.displayed_position(), displayed);
+}
+
+#[test]
+fn tmux_defers_uploads_beyond_a_short_flick_but_feeds_sustained_motion() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let target = graphics.scroll(start, 3);
+    graphics.animate_wheel(start, target);
+    let before = Instant::now();
+    let speculative = graphics.upload_start(3, false, None);
+    assert!(speculative >= before + super::IDLE_UPLOAD_DELAY);
+    assert!(graphics.upload_start(2, true, None) <= Instant::now());
+
+    graphics.wheel_scroll.as_mut().unwrap().burst_started -= super::MAX_WHEEL_DURATION;
+    let farther = graphics.scroll(target, 3);
+    graphics.animate_wheel(target, farther);
+    assert!(graphics.upload_start(3, false, None) <= Instant::now());
+}
+
+#[test]
+fn tmux_cold_seam_prefetch_follows_input_when_a_frame_restarts() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let first = graphics.scroll(start, 12);
+    let farther = graphics.scroll(first, 4);
+    assert_ne!(first, farther);
+    let early = graphics.scroll(start, 2);
+    let late = graphics.scroll(start, 5);
+    let layout = graphics.layout.as_ref().unwrap();
+    let late_frame = layout.viewport(late);
+    let early_frame = layout.viewport(early);
+
+    graphics.animate_wheel(start, first);
+    graphics.candidate_pages(&late_frame);
+    graphics.animate_wheel(first, farther);
+    graphics.candidate_pages(&early_frame);
+    assert!(!graphics.prefetch_previous);
+
+    // A real reversal still reprioritizes the preceding page immediately.
+    graphics.animate_wheel(farther, first);
+    graphics.candidate_pages(&early_frame);
+    assert!(graphics.prefetch_previous);
+
+    let near = graphics.scroll(farther, -1);
+    let layout = graphics.layout.as_ref().unwrap();
+    assert_eq!(
+        layout.limit_wheel_step(farther, first, farther, near, false),
+        near
+    );
+    assert_eq!(
+        layout.limit_wheel_step(farther, first, farther, first, false),
+        near
+    );
+    let reverse = graphics.tmux_lookahead(&layout.viewport(farther)).unwrap();
+    assert_eq!(reverse.first.page, 1);
+    assert!(reverse.second.is_none());
+    assert!(graphics.upload_start(1, false, None) <= Instant::now());
+}
+
+#[test]
+fn tmux_swipe_starts_both_cold_rasters_and_limits_late_frames() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition {
+        pdf_scroll_row: 4,
+        ..ReadingPosition::default()
+    };
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let first = layout.key(2).unwrap();
+    let second = layout.key(3).unwrap();
+    graphics.retire_page(first);
+    graphics.retire_page(second);
+
+    let target = graphics.scroll(start, 16);
+    graphics.animate_wheel(start, target);
+    schedule_without_polling(&mut graphics, &pdf.document, start);
+    assert_eq!(graphics.jobs.len(), 2);
+    assert_eq!(graphics.jobs[0].key, first);
+    assert_eq!(graphics.jobs[1].key, second);
+
+    // A new tick while both jobs are in flight must not restart either raster.
+    schedule_without_polling(&mut graphics, &pdf.document, start);
+    assert_eq!(graphics.jobs.len(), 2);
+    assert!(graphics.jobs.iter().all(|job| !job.is_cancelled()));
+
+    graphics.wheel_scroll.as_mut().unwrap().started -= super::MAX_WHEEL_DURATION;
+    let next = graphics.wheel_frame(target);
+    assert_eq!(next, graphics.scroll(start, 2));
+
+    // Only a continuing stream can use the faster catch-up rate.
+    let scroll = graphics.wheel_scroll.as_mut().unwrap();
+    scroll.burst_started = scroll.started - super::MAX_WHEEL_DURATION;
+    let sustained = graphics.wheel_frame(target);
+    assert_eq!(sustained, graphics.scroll(start, 4));
+
+    graphics.animate_wheel(target, start);
+    assert_eq!(graphics.wheel_frame(start), start);
+    assert!(!graphics.tmux_scroll_pending());
+}
+
+#[test]
+fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
 
     let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
     graphics.open_highlights(Some(directory.path()), &id);
@@ -1088,21 +1324,21 @@ fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
     second_page.prepared_key = neighbor;
 
     graphics.stage_approaching_page(&approaching);
-    let upload = graphics.staged_upload.as_ref().unwrap();
+    let upload = graphics.staged_uploads.first().unwrap();
     assert_eq!(upload.key, neighbor);
     assert!(!upload.required);
     let deadline = upload.start_at;
 
     graphics.stage_approaching_page(&approaching);
-    assert_eq!(graphics.staged_upload.as_ref().unwrap().start_at, deadline);
+    assert_eq!(graphics.staged_uploads.first().unwrap().start_at, deadline);
 
     graphics.prefetch_previous = true;
     graphics.stage_approaching_page(&approaching);
-    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.staged_uploads.is_empty());
 
     graphics.prefetch_previous = false;
     graphics.stage_approaching_page(&approaching);
-    graphics.staged_upload.as_mut().unwrap().start_at = Instant::now();
+    graphics.staged_uploads.first_mut().unwrap().start_at = Instant::now();
     graphics
         .prepared
         .peek_mut(&neighbor)
@@ -1111,19 +1347,19 @@ fn tmux_replans_only_unsent_pages_and_retries_a_failed_prefetch_at_the_seam() {
 
     graphics.prefetch_previous = true;
     graphics.stage_approaching_page(&approaching);
-    assert!(graphics.staged_upload.is_some());
+    assert!(!graphics.staged_uploads.is_empty());
     assert!(graphics.recover_uploads(&mut Vec::new()).unwrap());
-    assert_eq!(graphics.failed_prefetch, Some(neighbor));
+    assert!(graphics.failed_prefetch.contains(&neighbor));
     assert!(!graphics.failed.contains(&neighbor));
 
     // Rebuilding the page must wait for real demand before sending it again.
     graphics.prefetch_previous = false;
     settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
     graphics.stage_approaching_page(&approaching);
-    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.staged_uploads.is_empty());
 
     assert!(!graphics.can_present(&crossing));
-    let retry = graphics.staged_upload.as_ref().unwrap();
+    let retry = graphics.staged_uploads.first().unwrap();
     assert_eq!(retry.key, neighbor);
     assert!(retry.required);
 }
@@ -1153,6 +1389,134 @@ fn wheel_animation_requires_a_matching_visible_start_and_destination() {
 }
 
 #[test]
+fn tmux_wheel_can_cross_a_whole_seam_without_an_inline_page_turn() {
+    let pdf = load_pdf(RETENTION_FIXTURE);
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+    let socket = directory.path().join("viewer.sock");
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(
+        &socket, true,
+    ));
+
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let target = ReadingPosition { page: 2, ..home };
+    let next = graphics.layout.as_ref().unwrap().viewport(target);
+    assert_eq!(next.slices.len(), 1);
+
+    graphics.animate_wheel(home, target);
+    assert!(!graphics.can_present(&next));
+    assert!(
+        graphics
+            .staged_uploads
+            .iter()
+            .any(|upload| { upload.key == next.slices[0].key && upload.required })
+    );
+
+    graphics.finish_wheel_scroll();
+    assert!(graphics.can_present(&next));
+}
+
+#[test]
+fn tmux_cold_seam_displaces_only_the_last_of_two_outstanding_uploads() {
+    let pdf = load_pdf(RETENTION_FIXTURE);
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let mut terminal = new_terminal();
+    let home = ReadingPosition::default();
+    let third = ReadingPosition { page: 3, ..home };
+    for position in [home, third] {
+        settle_viewport(
+            &mut terminal,
+            &mut graphics,
+            &pdf.document,
+            VIEWPORT,
+            position,
+        );
+    }
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let first = layout.key(1).unwrap();
+    let second = layout.key(2).unwrap();
+    let fourth = layout.key(4).unwrap();
+    let seam = layout.viewport(ReadingPosition {
+        pdf_scroll_row: u32::from(layout.key(3).unwrap().cells.height) - 1,
+        ..third
+    });
+    assert_eq!(seam.slices.last().unwrap().key, fourth);
+
+    // Both older transfers are awaiting verification when the user reverses.
+    graphics.staged_uploads.clear();
+    for key in [second, first] {
+        graphics
+            .prepared
+            .peek_mut(&key)
+            .unwrap()
+            .simulate_pending_transfer();
+        graphics.staged_uploads.push(super::StagedUpload {
+            key,
+            required: false,
+            start_at: Instant::now(),
+        });
+    }
+
+    assert!(!graphics.can_present(&seam));
+    assert_eq!(graphics.staged_uploads.len(), 2);
+    assert_eq!(graphics.staged_uploads[0].key, second);
+    assert_eq!(graphics.staged_uploads[1].key, fourth);
+    assert!(graphics.staged_uploads[1].required);
+    assert!(!graphics.prepared.contains(&first));
+    assert_eq!(graphics.displayed_position().unwrap().page, 3);
+}
+
+#[test]
+fn tmux_lost_before_preflight_leaves_the_seam_for_normal_drawing() {
+    let pdf = load_fixture();
+    let mut terminal = new_terminal();
+    let directory = tempfile::tempdir().unwrap();
+    let mut graphics = PageGraphics::for_tmux_test(directory.path());
+    let start = ReadingPosition {
+        pdf_scroll_row: 4,
+        ..ReadingPosition::default()
+    };
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, start);
+
+    let layout = graphics.layout.as_ref().unwrap();
+    let seam = layout.viewport(ReadingPosition {
+        pdf_scroll_row: 11,
+        ..start
+    });
+    let incoming = layout.key(2).unwrap();
+    let mut bytes = Vec::new();
+    assert!(!graphics.can_present(&seam));
+    assert!(graphics.staged_uploads[0].required);
+    assert!(graphics.is_pending());
+
+    graphics.set_occluded(true);
+    assert!(!graphics.is_pending());
+    graphics.recover_uploads(&mut bytes).unwrap();
+    assert!(!graphics.staged_uploads.is_empty());
+
+    graphics.set_occluded(false);
+    assert!(graphics.recover_uploads(&mut bytes).unwrap());
+    assert!(graphics.staged_uploads.is_empty());
+    assert!(graphics.can_present(&seam));
+    assert!(
+        graphics
+            .prepared
+            .peek(&incoming)
+            .unwrap()
+            .uploaded_id()
+            .is_none()
+    );
+    assert!(bytes.is_empty());
+}
+
+#[test]
 fn tmux_turn_to_a_staged_page_uses_visible_page_recovery() {
     let pdf = load_pdf(RETENTION_FIXTURE);
     let mut terminal = new_terminal();
@@ -1162,14 +1526,14 @@ fn tmux_turn_to_a_staged_page_uses_visible_page_recovery() {
 
     let layout = graphics.layout.as_ref().unwrap();
     let next = layout.viewport(ReadingPosition { page: 2, ..home });
-    graphics.staged_upload = Some(super::StagedUpload {
+    graphics.staged_uploads.push(super::StagedUpload {
         key: next.slices[0].key,
         required: false,
         start_at: Instant::now(),
     });
 
     assert!(graphics.can_present(&next));
-    assert!(graphics.staged_upload.is_none());
+    assert!(graphics.staged_uploads.is_empty());
 }
 
 #[test]
@@ -1459,6 +1823,196 @@ fn source_rasters_survive_neighbor_prefetch_and_new_widths() {
         let max_rasters = displayed.slices.len() + neighbors + super::PREPARED_HISTORY_PAGES;
         assert!(graphics.rasters.len() <= max_rasters);
     }
+}
+
+#[test]
+fn double_click_paints_only_the_word_rows_on_the_second_press() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let point = Position::new(8, 0);
+
+    graphics.begin_drag(point, None);
+    assert!(graphics.release_drag(point, false));
+    assert_eq!(graphics.selection_status(), None);
+
+    graphics.begin_drag(point, None);
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    assert!(graphics.selection.span(1).is_some());
+    terminal
+        .draw(|frame| {
+            graphics.draw(frame, VIEWPORT, &pdf.document, home);
+        })
+        .unwrap();
+
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
+    assert!(graphics.jobs.is_empty());
+
+    assert!(graphics.release_drag(point, false));
+    assert_eq!(graphics.selected_passage().as_deref(), Some("SURVEY"));
+
+    for occluded in [true, false] {
+        graphics.set_occluded(occluded);
+        terminal
+            .draw(|frame| {
+                graphics.draw(frame, VIEWPORT, &pdf.document, home);
+            })
+            .unwrap();
+
+        assert_eq!(
+            graphics.drag_pages[&key].painted_span,
+            graphics.selection.span(1)
+        );
+        assert!(graphics.jobs.is_empty());
+    }
+
+    assert!(graphics.open_picker(point, false));
+    graphics.dismiss_picker();
+
+    graphics.extend_selection(crossterm::event::KeyCode::Left, home);
+    assert_eq!(graphics.selected_passage().as_deref(), Some("SURVE"));
+    assert!(!graphics.uses_selection_rows());
+}
+
+#[test]
+fn disconnected_tmux_viewer_keeps_drag_rows_until_the_reader_closes() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let super::GraphicsBackend::Kitty(backend) = &mut graphics.backend else {
+        unreachable!();
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let socket = directory.path().join("viewer.sock");
+    backend.tmux = true;
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(
+        &socket, false,
+    ));
+
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    graphics.begin_drag(Position::new(2, 0), None);
+    assert!(graphics.drag_to(Position::new(11, 0)));
+
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    terminal
+        .draw(|frame| {
+            graphics.draw(frame, VIEWPORT, &pdf.document, home);
+        })
+        .unwrap();
+
+    let span = graphics.selection.span(1).unwrap();
+    let mut output = Vec::new();
+    assert!(!graphics.recover_uploads(&mut output).unwrap());
+    assert!(output.is_empty());
+    assert_eq!(graphics.drag_pages[&key].painted_span, Some(span));
+
+    graphics.clear();
+    assert!(graphics.drag_pages.is_empty());
+    assert!(!graphics.recover_uploads(&mut output).unwrap());
+}
+
+#[test]
+fn dragging_reuses_the_page_and_release_uses_the_last_pointer_position() {
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let mut terminal = new_terminal();
+    let mut graphics = PageGraphics::for_test();
+    let home = ReadingPosition::default();
+    settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
+    let key = graphics.displayed.as_ref().unwrap().slices[0].key;
+    let original = graphics.prepared.peek(&key).unwrap().uploaded_id().unwrap();
+
+    graphics.begin_drag(Position::new(2, 0), None);
+    assert_eq!(graphics.selection_status(), None);
+    assert!(graphics.drag_to(Position::new(7, 1)));
+
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.selection_status() == Some(("Selecting…", true)) {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+
+    let draw = |terminal: &mut Terminal<TestBackend>, graphics: &mut PageGraphics| {
+        terminal
+            .draw(|frame| {
+                graphics.draw(frame, VIEWPORT, &pdf.document, home);
+            })
+            .unwrap();
+    };
+    for point in [Position::new(9, 1), Position::new(5, 1)] {
+        assert!(graphics.drag_to(point));
+        draw(&mut terminal, &mut graphics);
+        assert!(graphics.drag_pages.contains_key(&key));
+        assert!(graphics.jobs.is_empty());
+        assert_eq!(
+            graphics.prepared.peek(&key).unwrap().uploaded_id(),
+            Some(original)
+        );
+    }
+
+    let held = graphics.selection.span(1).unwrap();
+    assert!(graphics.release_drag(Position::new(11, 0), false));
+    assert_ne!(graphics.selection.span(1).unwrap(), held);
+    assert!(graphics.selected_passage().unwrap().contains("SURVEY"));
+
+    // Until the next draw the blue rows still show the old endpoint.
+    let inside = Position::new(5, 0);
+    assert!(!graphics.open_picker(inside, false));
+    draw(&mut terminal, &mut graphics);
+    assert!(!graphics.open_picker(Position::new(18, 4), false));
+    assert!(graphics.open_picker(inside, false));
+    assert!(
+        graphics
+            .selection
+            .picker_label
+            .starts_with("Highlight\nCopy")
+    );
+
+    // The picker can open before the selected raster is ready.
+    terminal
+        .draw(|frame| {
+            graphics.paint_displayed(frame, VIEWPORT);
+        })
+        .unwrap();
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
+    graphics.dismiss_picker();
+
+    graphics.set_occluded(true);
+    draw(&mut terminal, &mut graphics);
+    assert_eq!(
+        graphics.drag_pages[&key].painted_span,
+        graphics.selection.span(1)
+    );
+    graphics.set_occluded(false);
+
+    graphics.clear_selection();
+    draw(&mut terminal, &mut graphics);
+    assert!(graphics.drag_pages.is_empty());
+    assert!(!graphics.retired.contains(&original));
 }
 
 fn settle_viewport(

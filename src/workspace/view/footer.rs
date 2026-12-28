@@ -2,7 +2,7 @@ use crossterm::event::KeyCode;
 use ratatui::{
     Frame,
     layout::{Margin, Position, Rect},
-    style::Modifier,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Paragraph},
 };
@@ -46,20 +46,45 @@ pub(super) fn footer_content(area: Rect) -> Rect {
 
 pub(in crate::workspace) const CHECKLIST_WIDTH: u16 = 65;
 
-pub(in crate::workspace) fn draw_checklist_actions(frame: &mut Frame, area: Rect) -> [Rect; 3] {
+pub(in crate::workspace) fn draw_checklist_actions(
+    frame: &mut Frame,
+    area: Rect,
+    selectable: bool,
+) -> [Rect; 3] {
     let mut actions = [Rect::default(); 3];
     let mut x = area.x;
-    let bindings = [("↵", "Apply"), ("Esc", "Cancel"), ("Space", "Toggle")];
+    if area.is_empty() {
+        return actions;
+    }
+
+    let bindings = [("Enter", "Apply"), ("Esc", "Cancel"), ("Space", "Toggle")];
 
     let compact = theme::shortcuts(&bindings).width() > usize::from(area.width);
     for (target, (key, label)) in actions.iter_mut().zip(bindings) {
+        let primary = key == "Enter";
+        if !selectable && key != "Esc" {
+            continue;
+        }
+
         let line = if compact {
+            let space = if area.width < 35 && key == "Space" {
+                ""
+            } else {
+                " "
+            };
             Line::from(vec![
-                Span::styled(key, theme::keycap(key).style),
-                Span::styled(format!(" {label}"), theme::muted()),
+                Span::styled(
+                    key,
+                    if primary {
+                        theme::primary_action()
+                    } else {
+                        theme::keycap(key).style
+                    },
+                ),
+                Span::styled(format!("{space}{label}"), theme::muted()),
             ])
         } else {
-            theme::shortcuts(&[(key, label)])
+            theme::dialog_keys(&[(key, label)], primary)
         };
 
         let width = line.width() as u16;
@@ -69,45 +94,35 @@ pub(in crate::workspace) fn draw_checklist_actions(frame: &mut Frame, area: Rect
 
         *target = Rect::new(x, area.y, width, 1);
         frame.render_widget(line, *target);
-        x += width + CONTROL_GAP as u16;
+        x += width + if compact { 1 } else { CONTROL_GAP as u16 };
     }
 
+    if selectable {
+        let navigation = Rect::new(x, area.y, area.right().saturating_sub(x), area.height);
+        theme::draw_keys(frame, navigation, &[("↑/↓", "Move")], false);
+    }
     actions
 }
 
 pub(in crate::workspace) fn dialog_content(area: Rect) -> Rect {
-    footer_content(Block::bordered().inner(area))
+    let inner = footer_content(Block::bordered().inner(area));
+    // On short screens preserve a choice, its context and the action row.
+    let top_gap = u16::from(inner.height >= 6);
+    super::below_header(inner, top_gap)
 }
 
-// Callers choose how many key rows fit. Only spend another row if the body can spare it.
-pub(in crate::workspace) fn shortcut_rows(area: Rect, rows: u16, min_body: u16) -> [Rect; 3] {
-    let height = rows.min(area.height);
-    let body_rows = area.height - height;
-    let rule_height = u16::from(height > 0 && body_rows > min_body);
+use theme::footer_rule;
+pub(in crate::workspace) use theme::{draw_footer_rule, shortcut_rows};
 
-    let keys = Rect::new(area.x, area.bottom() - height, area.width, height);
-    let rule = Rect::new(area.x, keys.y - rule_height, area.width, rule_height);
-    let body = Rect {
-        height: rule.y - area.y,
-        ..area
-    };
-
-    [body, rule, keys]
+fn compact_shortcut(key: &str, label: &str, style: Style) -> Line<'static> {
+    shortcut_with_gap(key, label, style, " ")
 }
 
-pub(in crate::workspace) fn draw_footer_rule(frame: &mut Frame, area: Rect) {
-    if area.is_empty() {
-        return;
-    }
-
-    frame.render_widget(footer_rule(area.width), area);
-}
-
-fn footer_rule(width: u16) -> Line<'static> {
-    Line::styled(
-        "─".repeat(usize::from(width)),
-        theme::muted().fg(theme::DIVIDER),
-    )
+fn shortcut_with_gap(key: &str, label: &str, style: Style, gap: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(key.to_owned(), theme::text().bg(theme::KEYCAP)),
+        Span::styled(format!("{gap}{label}"), style),
+    ])
 }
 
 #[derive(Clone, Copy)]
@@ -323,10 +338,7 @@ impl PaneFooter {
         let compact: Vec<_> = controls
             .into_iter()
             .map(|(key, label)| {
-                let line = Line::from(vec![
-                    Span::styled(key.to_string(), theme::text().bg(theme::KEYCAP)),
-                    Span::styled(format!(" {label}"), theme::muted()),
-                ]);
+                let line = compact_shortcut(&key.to_string(), label, theme::muted());
                 (StatusCommand::Key(KeyCode::Char(key)), line)
             })
             .collect();
@@ -393,6 +405,56 @@ impl PaneFooter {
         self.shortcut(command, key, label);
     }
 
+    fn paper_controls_width(open: &Line<'_>, controls: &[(StatusCommand, &str, &str)]) -> usize {
+        open.width()
+            + controls
+                .iter()
+                .map(|(_, key, label)| CONTROL_GAP + theme::shortcuts(&[(key, label)]).width())
+                .sum::<usize>()
+    }
+
+    fn compact_paper_controls(
+        &mut self,
+        label: &str,
+        open_command: Option<StatusCommand>,
+        controls: &[(StatusCommand, &str, &str)],
+    ) -> bool {
+        // Allow one space between commands and one between each key and label.
+        let reserved = controls
+            .iter()
+            .map(|(_, key, label)| 2 + Line::raw(*key).width() + Line::raw(*label).width())
+            .sum::<usize>();
+        let mut primary = theme::keycap_action("Enter", label, theme::primary_action());
+        if !self.fits_width(primary.width() + reserved) {
+            primary = compact_shortcut("Enter", label, theme::primary_action());
+        }
+        if !self.fits_width(primary.width() + reserved) {
+            // Keep the full Enter key on tiny queues with room for only the menu and keys.
+            if open_command.is_some() && self.width < COMPACT_FOOTER_COLUMNS {
+                return false;
+            }
+            primary = compact_shortcut("↵", label, theme::primary_action());
+        }
+        let gap = if self.fits_width(primary.width() + reserved) {
+            " "
+        } else if open_command.is_none()
+            && self.fits_width(primary.width() + reserved - controls.len())
+        {
+            // Framed Browse results can fit the keycaps directly beside their labels.
+            ""
+        } else {
+            return false;
+        };
+
+        self.gap = 1;
+        self.push(primary, open_command);
+        for &(command, key, label) in controls {
+            let line = shortcut_with_gap(key, label, theme::muted(), gap);
+            self.push(line, Some(command));
+        }
+        true
+    }
+
     fn paper_controls(
         &mut self,
         label: &str,
@@ -410,13 +472,17 @@ impl PaneFooter {
         }
 
         let open = theme::keycap_action("Enter", label, theme::primary_action());
-        let full_width = open.width()
-            + controls
-                .iter()
-                .map(|(_, key, label)| CONTROL_GAP + theme::shortcuts(&[(key, label)]).width())
-                .sum::<usize>();
+        let full_width = Self::paper_controls_width(&open, &controls);
         if full_width > self.width {
             self.gap = 1;
+            let tight_width = full_width - controls.len() * (CONTROL_GAP - self.gap);
+            if tight_width > self.width
+                && !queued
+                && escape_available
+                && self.compact_paper_controls(label, open_command, &controls)
+            {
+                return;
+            }
         }
 
         // Keep the queue key and label together, then budget for every other
@@ -597,7 +663,11 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
 
     let available = usize::from(content.height - min_body_rows);
     let content = footer_content(content);
-    let max_rows = if paper_list {
+    let queued_project = project_papers && workspace.queue_shortcut_target().is_some();
+    let max_rows = if queued_project {
+        // Wrapped project actions can use both rows before a warning or Notes and Cite.
+        available.min(PAPER_LIST_FOOTER_ROWS + 1)
+    } else if paper_list {
         available.min(PAPER_LIST_FOOTER_ROWS)
     } else {
         available.min(1)
@@ -612,7 +682,7 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     } else if saved {
         saved_controls(workspace, &mut footer, content);
     } else if workspace.on_reading_queue() {
-        queue_controls(workspace, &mut footer);
+        queue_controls(workspace, &mut footer, available);
     } else {
         if project_papers {
             project_paper_controls(workspace, &mut footer);
@@ -858,7 +928,7 @@ fn queued_saved_controls(footer: &mut PaneFooter, label: &str, show_remove: bool
     footer.push(actions_link, Some(actions.0));
 }
 
-fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter) {
+fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter, available: usize) {
     let dashboard = &workspace.dashboard;
     let queue = &dashboard.queue;
     let enter = StatusCommand::Key(KeyCode::Enter);
@@ -887,8 +957,7 @@ fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter) {
         return;
     };
 
-    footer.open_shortcut(&dashboard.open_label(id));
-
+    let open_label = dashboard.open_label(id);
     let finish = (StatusCommand::Key(KeyCode::Char('f')), "f", "Finish");
     let remove = (
         StatusCommand::Key(KeyCode::Char(REMOVE_PAPER_KEY)),
@@ -896,19 +965,39 @@ fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter) {
         "Remove",
     );
     let actions = (StatusCommand::Actions, ACTIONS_HINT, "Actions");
-    let bindings: Vec<_> = [finish, remove, actions]
+    let controls = [finish, remove, actions]
         .into_iter()
         .chain(recovery.iter().copied())
-        .map(|(_, key, label)| (key, label))
-        .collect();
+        .collect::<Vec<_>>();
+    let open = theme::keycap_action("Enter", &open_label, theme::primary_action());
+    let full_width = PaneFooter::paper_controls_width(&open, &controls);
 
-    if footer.fits(&theme::shortcuts(&bindings)) {
-        for (command, key, label) in [finish, remove, actions].into_iter().chain(recovery) {
+    if footer.fits_width(full_width) {
+        footer.open_shortcut(&open_label);
+        for (command, key, label) in controls {
             footer.shortcut(command, key, label);
         }
         return;
     }
 
+    if footer.compact_paper_controls(&open_label, OPEN_PAPER, &controls) {
+        return;
+    }
+
+    // Keep recovery visible without dropping labels from the ordinary queue commands.
+    if available >= 2
+        && footer.width >= COMPACT_FOOTER_COLUMNS
+        && footer.compact_paper_controls(&open_label, OPEN_PAPER, &recovery)
+    {
+        footer.max_rows = 2;
+        footer.new_row();
+        for (command, key, label) in [finish, remove, actions] {
+            footer.shortcut(command, key, label);
+        }
+        return;
+    }
+
+    footer.open_shortcut(&open_label);
     // Reserve the menu link so the queue actions remain discoverable on narrow terminals.
     let menu_width = Line::raw(actions.2).width() + CONTROL_GAP;
     for (command, key, label) in recovery {
@@ -943,7 +1032,7 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     if let Some(paper) = workspace.selected_project_paper() {
         let open_label = workspace.dashboard.open_label(&paper.id);
         if workspace.queue_shortcut_target().is_some() {
-            let controls = vec![
+            let controls = [
                 (add_papers, ADD_PAPERS_HINT, "Add papers"),
                 (export, EXPORT_HINT, "Export"),
                 (
@@ -952,8 +1041,18 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
                     "Remove",
                 ),
                 (StatusCommand::Actions, ACTIONS_HINT, "Actions"),
+                (
+                    StatusCommand::OpenQueue,
+                    OPEN_QUEUE_HINT,
+                    Command::OpenQueue.label(),
+                ),
             ];
-            footer.paper_controls(&open_label, OPEN_PAPER, controls, true, true);
+            queued_project_controls(
+                footer,
+                &open_label,
+                controls,
+                workspace.project_ui.feedback().is_some(),
+            );
             return;
         }
 
@@ -973,6 +1072,56 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
             .is_some_and(|project| !project.is_archived())
     {
         footer.shortcut(add_papers, ADD_PAPERS_HINT, "Browse saved papers");
+    }
+}
+
+fn queued_project_controls(
+    footer: &mut PaneFooter,
+    label: &str,
+    controls: [(StatusCommand, &str, &'static str); 5],
+    has_feedback: bool,
+) {
+    let open = theme::keycap_action("Enter", label, theme::primary_action());
+    let wrap = PaneFooter::paper_controls_width(&open, &controls) > footer.width;
+    let [add, export, remove, actions, queue] = controls;
+    if wrap && (footer.max_rows < 2 || has_feedback) {
+        // Leave room for the project confirmation, as Saved papers does.
+        footer.paper_controls(label, OPEN_PAPER, vec![actions], true, true);
+        return;
+    }
+
+    // Wrap whole shortcuts. A bare removal key beside Actions would suggest
+    // that pressing it opens the menu.
+    let project = [add, export];
+    let compact = PaneFooter::paper_controls_width(&open, &project) > footer.width;
+    if wrap {
+        footer.gap = 1;
+    }
+
+    if compact {
+        if !footer.compact_paper_controls(label, OPEN_PAPER, &project)
+            && !footer.compact_paper_controls("Open", OPEN_PAPER, &project)
+        {
+            footer.paper_controls(label, OPEN_PAPER, vec![actions], true, true);
+            return;
+        }
+    } else {
+        footer.push(open, OPEN_PAPER);
+        for (command, key, label) in project {
+            footer.shortcut(command, key, label);
+        }
+    }
+
+    if wrap {
+        footer.new_row();
+    }
+
+    for (command, key, label) in [remove, actions, queue] {
+        if compact {
+            footer.push(compact_shortcut(key, label, theme::muted()), Some(command));
+        } else {
+            footer.shortcut(command, key, label);
+        }
     }
 }
 
@@ -1039,7 +1188,16 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     }
 
     let pdf = footer_content(workspace.pdf_content(pane_content(layout.paper)));
-    let side = footer_content(pane_content(layout.chat));
+    let editor = pane_content(layout.chat);
+    let side = if pdf.is_empty() && !workspace.showing_citations() {
+        // Give the standalone editor's navigation and save status priority over padding.
+        let status = editor_save_width(workspace).max("Saved".len());
+        let minimum = ("Ctrl-x a Actions Esc Back Ctrl-x p PDF ".len() + status) as u16;
+        let inset = theme::PANEL_PADDING.min(editor.width.saturating_sub(minimum) / 2);
+        editor.inner(Margin::new(inset, 0))
+    } else {
+        footer_content(editor)
+    };
     if pdf.is_empty() && side.is_empty() {
         return;
     }
@@ -1266,7 +1424,10 @@ fn chat_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
 }
 
 fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: bool) {
-    let escape = if !workspace.notes.visible {
+    let dismiss = !workspace.notes.visible && workspace.assistant.command_suggestions_open();
+    let escape = if dismiss {
+        Some("Dismiss")
+    } else if !workspace.notes.visible {
         workspace.assistant.is_pending().then_some("Cancel")
     } else if workspace.editor_input_mode() == EditorInputMode::Vim {
         workspace.notes.vim_escape_label()
@@ -1274,36 +1435,107 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
         None
     };
 
-    footer.shortcut(StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions");
+    let extra = if workspace.notes.visible {
+        workspace.notes.can_retry().then_some((
+            StatusCommand::EditorControl(NOTES_RETRY_KEY),
+            NOTES_RETRY_HINT,
+            "Retry",
+        ))
+    } else {
+        (!workspace.assistant.is_pending()).then_some((
+            StatusCommand::EditorControl('e'),
+            "Ctrl-x e",
+            "Explain",
+        ))
+    };
 
-    // Back already lives below the PDF. Show Escape here when the editor
-    // handles it first, or when the PDF is hidden.
+    if standalone {
+        standalone_editor_controls(
+            footer,
+            escape.unwrap_or("Back"),
+            extra,
+            editor_save_width(workspace),
+        );
+        return;
+    }
+
+    footer.shortcut(StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions");
+    // Back already lives below the PDF. Show Escape here when the editor handles it first.
     let command = StatusCommand::Key(KeyCode::Esc);
-    if !workspace.notes.visible && workspace.assistant.command_suggestions_open() {
+    if dismiss {
         let mut dismiss = theme::shortcuts(&[("Esc", "Dismiss")]);
         if !footer.fits(&dismiss) {
             dismiss = Line::from(theme::keycap("Esc"));
         }
 
         footer.push(dismiss, Some(command));
-    } else if let Some(label) = escape.or(standalone.then_some("Back")) {
+    } else if let Some(label) = escape {
         footer.shortcut(command, "Esc", label);
     }
 
-    if standalone {
-        footer.link(StatusCommand::FocusPdf, "PDF");
+    if let Some((command, key, label)) = extra {
+        footer.shortcut(command, key, label);
+    }
+}
+
+fn editor_save_width(workspace: &Workspace) -> usize {
+    if workspace.notes.visible
+        && let Some(reader) = &workspace.reader
+        && let Some(status) = workspace.dashboard.save_status(&reader.paper.id)
+    {
+        return Line::raw(status).width();
+    }
+    0
+}
+
+fn standalone_editor_controls(
+    footer: &mut PaneFooter,
+    escape: &str,
+    extra: Option<(StatusCommand, &str, &str)>,
+    save_width: usize,
+) {
+    let back = StatusCommand::Key(KeyCode::Esc);
+    let navigation = [
+        (StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions"),
+        (back, "Esc", escape),
+        (StatusCommand::FocusPdf, "Ctrl-x p", "PDF"),
+    ];
+    let bindings = navigation
+        .into_iter()
+        .chain(extra)
+        .map(|(_, key, label)| (key, label))
+        .collect::<Vec<_>>();
+    let status_width = |gap| {
+        if save_width > 0 { gap + save_width } else { 0 }
+    };
+    if footer.fits_width(theme::shortcuts(&bindings).width() + status_width(footer.gap)) {
+        for (command, key, label) in navigation.into_iter().chain(extra) {
+            footer.shortcut(command, key, label);
+        }
+        return;
     }
 
-    if workspace.notes.visible {
-        if workspace.notes.can_retry() {
-            footer.shortcut(
-                StatusCommand::EditorControl(NOTES_RETRY_KEY),
-                NOTES_RETRY_HINT,
-                "Retry",
-            );
-        }
-    } else if !workspace.assistant.is_pending() {
-        footer.shortcut(StatusCommand::EditorControl('e'), "Ctrl-x e", "Explain");
+    footer.gap = 1;
+    let [actions, escape, pdf] =
+        navigation.map(|(_, key, label)| compact_shortcut(key, label, theme::muted()));
+    let reserved = escape.width() + pdf.width() + 2 * footer.gap + status_width(footer.gap);
+    if actions.width() + reserved <= footer.width {
+        footer.push(actions, Some(StatusCommand::Actions));
+    } else {
+        footer.link(StatusCommand::Actions, "Actions");
+    }
+
+    // Keep the current Escape action visible before shortening the PDF shortcut.
+    if !footer.push(escape, Some(back)) {
+        footer.push(Line::from(theme::keycap("Esc")), Some(back));
+    }
+    if !footer.push(pdf, Some(StatusCommand::FocusPdf)) {
+        footer.link(StatusCommand::FocusPdf, "PDF");
+    }
+    if let Some((command, key, label)) = extra
+        && !footer.push(compact_shortcut(key, label, theme::muted()), Some(command))
+    {
+        footer.link(command, label);
     }
 }
 
