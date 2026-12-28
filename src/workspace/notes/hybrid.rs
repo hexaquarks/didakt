@@ -1,13 +1,23 @@
 use std::{borrow::Cow, collections::HashMap};
 
-use ratatui::{Frame, buffer::Buffer, layout::Rect, style::Style, widgets::Widget};
+use ratatui::{
+    Frame,
+    buffer::Buffer,
+    layout::Rect,
+    style::Style,
+    widgets::{Clear, Widget},
+};
 use ratatui_textarea::{CursorMove, DataCursor, TextArea};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
     markdown::{Markdown, RowLink, SourceLabel, SourceLine},
     paper::{Paper, PaperId},
     theme,
-    workspace::{notebook_sources::SourceLink, text::truncate},
+    workspace::{
+        notebook_sources::SourceLink,
+        text::{byte_at, draw_caret_row, truncate},
+    },
 };
 
 use super::{draw_editor, editor_widget, gutter, vim::Selection};
@@ -21,24 +31,59 @@ pub(super) enum Cursor {
 
 impl Cursor {
     fn draw(self, frame: &mut Frame, area: Rect, raw: &mut TextArea<'_>) {
-        if self != Self::Insert {
+        if self == Self::Insert {
+            // Keep the insertion point visible even when the terminal hides its caret.
+            raw.set_cursor_style(Style::new().fg(theme::GREEN).bold().underlined());
+            frame.render_widget(&*raw, area);
+        } else {
             draw_editor(frame, area, raw, self == Self::Block);
-            return;
         }
-
-        // Keep the insertion point visible even when the terminal hides its caret.
-        raw.set_cursor_style(Style::new().fg(theme::GREEN).bold().underlined());
-        frame.render_widget(&*raw, area);
 
         // Rendering updates the viewport when only the tail of a long line fits.
         let caret = raw.screen_cursor();
         let (top, left) = raw.scroll_offset();
-        let x = caret.col.saturating_sub(usize::from(left));
         let y = caret.row.saturating_sub(usize::from(top));
-        if x < usize::from(area.width) && y < usize::from(area.height) {
-            frame.set_cursor_position((area.x + x as u16, area.y + y as u16));
+        if y >= usize::from(area.height) || area.is_empty() {
+            return;
+        }
+
+        let bounds = Rect::new(area.x, area.y + y as u16, area.width, 1);
+        let corrected = draw_joined_glyphs(frame, bounds, raw, caret.row);
+        if self != Self::Insert {
+            return;
+        }
+
+        let column = caret.col.saturating_sub(usize::from(left));
+        if let Some(x) = corrected {
+            frame.set_cursor_position((x, bounds.y));
+        } else if column < usize::from(bounds.width) {
+            frame.set_cursor_position((bounds.x + column as u16, bounds.y));
         }
     }
+}
+
+fn draw_joined_glyphs(
+    frame: &mut Frame,
+    bounds: Rect,
+    raw: &TextArea<'_>,
+    row: usize,
+) -> Option<u16> {
+    let line = &raw.lines()[raw.cursor().0];
+    if line.is_ascii() {
+        return None;
+    }
+
+    // Use the editor's wrap boundaries and redraw only the active screen row.
+    // A joined emoji can also change the screen column of the insertion point.
+    let start = raw.screen_to_data(row, 0);
+    let end = raw.screen_to_data(row, usize::MAX);
+    let text = &line[byte_at(line, start.1)..byte_at(line, end.1)];
+    if !text.graphemes(true).any(|glyph| glyph.chars().count() > 1) {
+        return None;
+    }
+
+    frame.render_widget(Clear, bounds);
+    draw_caret_row(frame, bounds, raw, start, text)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -639,6 +684,40 @@ mod tests {
                 assert_eq!(widget.cursor(), (0, column));
             }
         }
+    }
+
+    #[test]
+    fn wrapped_notes_keep_joined_glyphs_intact_under_the_caret() {
+        let mut hybrid = Hybrid::default();
+        let mut widget = editor_widget("First Cafe\u{301}👩‍🔬!");
+        widget.move_cursor(CursorMove::Jump(0, 9));
+
+        let buffer = render(&mut hybrid, &widget, (9, 3), Hidden, None);
+        assert_eq!(buffer[(3, 1)].symbol(), "e\u{301}");
+        assert_eq!(buffer[(3, 1)].bg, theme::FOCUS);
+
+        widget.move_cursor(CursorMove::Jump(0, 11));
+        let buffer = render(&mut hybrid, &widget, (24, 2), Hidden, None);
+        assert_eq!(buffer[(10, 0)].symbol(), "👩‍🔬");
+        assert_eq!(buffer[(10, 0)].bg, theme::FOCUS);
+        assert_eq!(buffer[(12, 0)].symbol(), "!");
+        assert_eq!(widget.lines(), &["First Cafe\u{301}👩‍🔬!"]);
+    }
+
+    #[test]
+    fn insertion_after_joined_glyphs_uses_their_visible_width() {
+        let mut raw = editor_widget("\t👩‍🔬!");
+        raw.move_cursor(CursorMove::Jump(0, 4));
+        let mut terminal = Terminal::new(TestBackend::new(24, 2)).unwrap();
+        terminal
+            .draw(|frame| Cursor::Insert.draw(frame, frame.area(), &mut raw))
+            .unwrap();
+
+        let backend = terminal.backend();
+        let caret = backend.cursor_position();
+        assert_eq!(caret.x, u16::from(raw.tab_length()) + 2);
+        assert_eq!(backend.buffer()[caret].symbol(), "!");
+        assert_eq!(backend.buffer()[caret].fg, theme::GREEN);
     }
 
     #[test]

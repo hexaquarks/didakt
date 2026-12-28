@@ -1,5 +1,18 @@
+mod editor;
+
 use ratatui::{style::Style, text::Span};
 use unicode_segmentation::UnicodeSegmentation;
+
+pub(super) use editor::{byte_at, draw_caret_row, draw_single_line, edit_text, place_caret};
+
+pub(super) fn pop_grapheme(text: &mut String) -> bool {
+    let Some((start, _)) = text.grapheme_indices(true).next_back() else {
+        return false;
+    };
+
+    text.truncate(start);
+    true
+}
 
 pub(super) fn search_paste(text: &str) -> String {
     let printable: String = text

@@ -4,6 +4,7 @@ use ratatui_textarea::{CursorMove, DataCursor, TextArea};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Count, Selection};
+pub(super) use crate::workspace::text::byte_at;
 
 #[derive(Clone, Copy)]
 pub(super) enum Motion {
@@ -91,12 +92,6 @@ pub(super) fn jump(widget: &mut TextArea<'_>, DataCursor(row, col): DataCursor) 
 
     widget.move_cursor(CursorMove::Jump(row, col));
     widget.cursor() == (usize::from(row), usize::from(col))
-}
-
-pub(super) fn byte_at(line: &str, col: usize) -> usize {
-    line.char_indices()
-        .nth(col)
-        .map_or(line.len(), |(byte, _)| byte)
 }
 
 pub(super) fn line_end(line: &str) -> usize {
