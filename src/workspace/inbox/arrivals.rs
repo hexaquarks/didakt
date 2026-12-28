@@ -696,9 +696,11 @@ mod tests {
         assert_eq!(state.events[work].paper.id, row.id);
         assert_eq!(state.events[work].observed_at, now);
         assert_eq!(state.unseen_edition_count(), 0);
-        assert_eq!(state.paper_count_on(now.date(), None), 1);
+        assert_eq!(state.events[work].feed_date(), now.date());
+        assert!(state.visible_at(&state.events[work], now.date()));
+
         state.unfollow(subject);
-        assert_eq!(state.paper_count_on(now.date(), None), 0);
+        assert!(!state.visible_at(&state.events[work], now.date()));
         assert!(state.follows.contains_key(related));
     }
 
