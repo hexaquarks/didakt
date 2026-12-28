@@ -834,8 +834,11 @@ mod tests {
             assistant.drag_chat_text(DRAG, beyond, automatic);
 
             let screen = paint(&assistant, 40, "λabc");
-            assert_eq!(screen.buffer()[last].bg, theme::FOCUS);
-            assert_ne!(screen.buffer()[(last.x + 1, last.y)].bg, theme::FOCUS);
+            assert_eq!(screen.buffer()[last].bg, theme::TEXT_SELECTION);
+            assert_ne!(
+                screen.buffer()[(last.x + 1, last.y)].bg,
+                theme::TEXT_SELECTION
+            );
 
             let released = assistant.drag_chat_text(RELEASE, beyond, automatic);
             let copied = if automatic {
