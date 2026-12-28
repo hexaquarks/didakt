@@ -1212,18 +1212,19 @@ impl Dashboard {
         self.submit_position_update(id, position, request);
     }
 
-    pub(super) fn record_page(&mut self, id: &PaperId, page: usize, page_count: usize) {
+    /// Returns true once the visit belongs to a known bookmark.
+    pub(super) fn record_page(&mut self, id: &PaperId, page: usize, page_count: usize) -> bool {
         if let Some(save) = self.pending.get_mut(id) {
             save.visits.page_count = page_count;
             save.visits.viewed.insert(page);
-            return;
+            return false;
         }
 
         let Some(saved) = self.saved.record(id) else {
-            return;
+            return false;
         };
         if saved.progress.viewed.contains(&page) {
-            return;
+            return true;
         }
 
         let save_id = saved.save_id;
@@ -1233,6 +1234,7 @@ impl Dashboard {
         pending.pages.page_count = page_count;
         pending.pages.viewed.insert(page);
         self.submit_progress(id, save_id);
+        true
     }
 
     fn discard_replaced_progress(&mut self, id: &PaperId, save_id: uuid::Uuid) {

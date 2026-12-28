@@ -70,14 +70,12 @@ impl Workspace {
             return;
         };
 
-        // A paper opened from Browse can be saved while this page stays on screen.
-        if self.dashboard.save_status(&reader.paper.id).is_none() {
-            self.page_visit = None;
-            return;
-        }
-
-        visit.counted = true;
-        self.dashboard
+        visit.counted = self
+            .dashboard
             .record_page(&reader.paper.id, page, document.page_count());
+        if !visit.counted {
+            // A pending bookmark can fail. Continued reading must qualify again after retry.
+            self.page_visit = None;
+        }
     }
 }

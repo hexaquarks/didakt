@@ -334,6 +334,59 @@ fn reading_progress_requires_one_continuous_foreground_visit() {
 }
 
 #[test]
+fn retrying_a_failed_first_bookmark_counts_continued_reading_on_the_same_page() {
+    let (profile, mut workspace, id) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    // Drain only library replies so real-time polls cannot interrupt the simulated visit.
+    let start = Instant::now();
+    for second in 0..6 {
+        workspace.poll_reading_progress(start + Duration::from_secs(second));
+    }
+
+    let root = profile.path().join("library");
+    let lock = root.join(".lock");
+    if lock.is_file() {
+        fs::remove_file(&lock).unwrap();
+    }
+    fs::create_dir_all(&lock).unwrap();
+    workspace
+        .dashboard
+        .save(test_paper(id.clone()), ReadingPosition::default());
+    workspace.poll_reading_progress(start + Duration::from_secs(6));
+
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while workspace.dashboard.membership_error(&id).is_none() {
+        workspace.poll_library();
+        assert!(Instant::now() < deadline, "Expected a failed bookmark");
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    fs::remove_dir(lock).unwrap();
+    workspace
+        .dashboard
+        .save(test_paper(id.clone()), ReadingPosition::default());
+
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while workspace.dashboard.saved().position(&id).is_none() {
+        workspace.poll_library();
+        assert!(Instant::now() < deadline, "Bookmark retry did not finish");
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    let library = Library::new(root);
+    let retried = library.load().unwrap();
+    assert!(retried.record(&id).unwrap().progress.viewed.is_empty());
+
+    for second in 7..=13 {
+        workspace.poll_reading_progress(start + Duration::from_secs(second));
+    }
+    drop(workspace);
+
+    let saved = library.load().unwrap();
+    assert_eq!(saved.record(&id).unwrap().progress.viewed, [1].into());
+}
+
+#[test]
 fn chat_recovery_after_unbookmark_counts_a_new_visit_to_a_previously_finished_edition() {
     use super::research::{QueueCommand, ResearchStore};
     use crate::conversation_storage::{CompletedTurn, ConversationStorage};
