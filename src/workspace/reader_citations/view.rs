@@ -128,6 +128,17 @@ impl Panel {
         }
     }
 
+    pub(in crate::workspace) fn hover_papers(&self, frame: &mut Frame, hover: &theme::Hover) {
+        let paper_count = self.current().filtered.len();
+        let hits = self.hits.borrow();
+        let rows = hits.iter().filter_map(|hit| match hit.target {
+            Target::Row(index) if index < paper_count => Some(hit.area),
+            _ => None,
+        });
+
+        hover.paint_rows(frame, rows);
+    }
+
     fn controls(
         &self,
         frame: &mut Frame,

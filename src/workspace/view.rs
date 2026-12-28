@@ -616,6 +616,11 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
             source,
             &workspace.pdf_loading,
         );
+        if !workspace.overlay_open() {
+            workspace
+                .citations
+                .hover_papers(frame, &workspace.hover.borrow());
+        }
     } else if workspace.notes.visible {
         let notice = note_error_in_side_pane(layout, workspace);
         workspace.notes.draw(

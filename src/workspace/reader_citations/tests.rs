@@ -727,6 +727,85 @@ fn scrollbar_reflows_exact_fit_titles_and_keeps_load_more_reachable() {
 }
 
 #[test]
+fn hovering_citation_rows_uses_visible_hits_without_changing_selection_or_focus() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    use ratatui::layout::{Position, Rect};
+
+    let (_profile, mut workspace) = fixture();
+    seed(&mut workspace);
+    workspace.citations.readable_only = Some(false);
+
+    let mut results = page();
+    results.rows[0].paper.title =
+        "A field atlas of wetland soils across high mountain catchments".into();
+    workspace.citations.references = Results::default();
+    workspace
+        .citations
+        .references
+        .append(results.clone(), false);
+    workspace.citations.cited_by.append(results, false);
+
+    let screen = Rect::new(0, 0, 144, 43);
+    let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+    let move_mouse = |workspace: &mut Workspace, Position { x, y }| {
+        workspace.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            },
+            screen,
+        )
+    };
+
+    press(&mut workspace, KeyCode::Esc);
+    for incoming in [false, true] {
+        workspace.citations.incoming = incoming;
+        workspace.citations.current_mut().selected = 1;
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+
+        let paper_hit = |index| {
+            workspace
+                .citations
+                .hits
+                .borrow()
+                .iter()
+                .find(|hit| matches!(hit.target, view::Target::Row(row) if row == index))
+                .unwrap_or_else(|| panic!("Citation row {index} missing\n{}", terminal.backend()))
+                .area
+        };
+        let external = paper_hit(0);
+        let readable = paper_hit(1);
+        assert_eq!(external.height, 3);
+
+        let metadata = Position::new(external.right() - 1, external.bottom() - 1);
+        assert!(move_mouse(&mut workspace, metadata));
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        for position in external.positions() {
+            assert_eq!(buffer[position].bg, crate::theme::HOVER_ROW);
+        }
+        assert_eq!(workspace.citations.current().selected, 1);
+        assert!(workspace.focus.get() == Focus::Content);
+        assert!(!workspace.overlay_open());
+
+        assert!(move_mouse(&mut workspace, readable.as_position()));
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[metadata].bg, crate::theme::CANVAS);
+        assert_eq!(buffer[readable.as_position()].bg, crate::theme::SELECTION);
+
+        assert!(move_mouse(&mut workspace, Position::new(screen.width, 0)));
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert_eq!(
+            terminal.backend().buffer()[metadata].bg,
+            crate::theme::CANVAS
+        );
+    }
+}
+
+#[test]
 fn mouse_filter_direction_and_scroll_survive_switching_tabs() {
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
     use ratatui::layout::Rect;
