@@ -1047,7 +1047,8 @@ impl InboxView {
                     "No cached papers"
                 });
             }
-            if status.checking.is_some() {
+
+            if status.checking.is_some() && !self.unread_only {
                 return None;
             }
         }
@@ -1068,7 +1069,7 @@ impl InboxView {
             });
         }
 
-        if self.unread_only && !state.events.is_empty() {
+        if self.unread_only && (!state.events.is_empty() || !state.follows.is_empty()) {
             return Some("No unread papers");
         }
 
