@@ -135,18 +135,11 @@ impl QueueView {
         let first = window.start;
         geometry.pinned_count = pinned.len();
 
-        // A file may be replaced while its row is off screen. Ask the worker
-        // to recheck the file identity when it comes back into view.
-        let rows = window.chain(pinned.clone());
-        self.pdfs
-            .borrow_mut()
-            .retain_visible(|id| rows.clone().any(|index| &self.paper_ids[index] == id));
-
         let show_workspace = !workspace.overlay_open();
         let mut previews = workspace.dashboard.thumbnails.borrow_mut();
         let hover = show_workspace.then(|| workspace.hover.borrow());
 
-        for index in rows {
+        for index in window.chain(pinned.clone()) {
             let (area, visible) = geometry
                 .scroll
                 .clip_with_preview(&heights, body, first, index, &pinned);
@@ -230,6 +223,10 @@ impl QueueView {
                 );
             }
         }
+
+        // The scroll window can include a section heading with no paper beneath it.
+        let visible = geometry.hits.iter().map(|hit| &self.paper_ids[hit.index]);
+        self.pdfs.borrow_mut().update(visible, &workspace.dashboard);
 
         geometry.scroll.draw(frame, area, heights, first, focused);
     }
@@ -440,10 +437,7 @@ fn draw_paper_text(
         return None;
     }
 
-    let pdf_status = queue
-        .pdfs
-        .borrow_mut()
-        .status(&paper.id, &workspace.dashboard);
+    let pdf_status = queue.pdfs.borrow().checked.get(&paper.id).copied();
     let page_label = if layout.reading {
         None
     } else {
