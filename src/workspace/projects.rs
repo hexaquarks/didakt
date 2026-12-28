@@ -1,5 +1,5 @@
 mod bibliography;
-mod dialog;
+pub(super) mod dialog;
 mod native;
 
 pub(super) use bibliography::ExportDialog;

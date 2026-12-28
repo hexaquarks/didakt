@@ -115,7 +115,7 @@ fn page_url(request: &CitationRequest) -> Result<Url, DiscoveryError> {
     let key = paper.id.work_id();
     let mut url = match request.provider()? {
         Provider::OpenAlex => {
-            if paper.id.provider() != Provider::OpenAlex {
+            if paper.id.provider() != Some(Provider::OpenAlex) {
                 return Err(INVALID.into());
             }
 

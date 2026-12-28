@@ -3,6 +3,7 @@ mod queue;
 use super::activity::{Action, Event, Recorder, Target};
 use super::projects::ProjectGuard;
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,12 @@ pub use queue::{
 
 const STATE_FILE: &str = "research.json";
 const UNLINK_JOURNAL: &str = "pending-library-unlink.json";
+
+// Attachment order may change when a fileless export reuses saved PDFs.
+pub(super) fn same_members(existing: &[PaperId], incoming: &[PaperId]) -> bool {
+    existing.len() == incoming.len()
+        && existing.iter().collect::<HashSet<_>>() == incoming.iter().collect()
+}
 
 pub struct ResearchStore {
     pub(super) activity: Recorder,
@@ -312,6 +319,41 @@ impl ResearchStore {
         operation(active)
     }
 
+    pub(super) fn projects_for_review(&self) -> io::Result<Projects> {
+        let state: ResearchState =
+            read_optional_json(&self.directory.join(STATE_FILE))?.unwrap_or_default();
+        Ok(state.projects)
+    }
+
+    pub(super) fn import_collection(&self, name: &str, papers: Vec<PaperId>) -> io::Result<bool> {
+        let _lock = self.library.try_lock_writes()?;
+        let state = self.read_and_recover()?;
+        let key = name.to_lowercase();
+
+        // Never extend a namesake, even an archived project. An exact repeat is harmless.
+        if let Some(existing) = state
+            .projects
+            .records()
+            .iter()
+            .filter(|p| p.name().to_lowercase() == key)
+            .min_by_key(|p| p.is_archived())
+        {
+            if !existing.is_archived() && same_members(existing.papers(), &papers) {
+                return Ok(false);
+            }
+            return Err(io::Error::other(
+                "Project name already in use. Rename the collection and retry",
+            ));
+        }
+
+        let command = ProjectCommand::Create {
+            name: name.to_owned(),
+            papers,
+        };
+        self.update_project(state, command, None, |_| {})?;
+        Ok(true)
+    }
+
     pub fn apply_project(&self, command: ProjectCommand) -> io::Result<ProjectUpdate> {
         let _lock = self.library.lock_writes()?;
 
@@ -339,11 +381,21 @@ impl ResearchStore {
         expected: Option<ProjectGuard>,
         on_saved: impl FnOnce(SaveOutcome),
     ) -> io::Result<ProjectWriteOutcome> {
-        let mut state = self.read_and_recover()?;
+        let state = self.read_and_recover()?;
         if let Some(expected) = expected {
             expected.check(&command, &state.projects)?;
         }
 
+        self.update_project(state, command, source, on_saved)
+    }
+
+    fn update_project(
+        &self,
+        mut state: ResearchState,
+        command: ProjectCommand,
+        source: Option<(Paper, ReadingPosition)>,
+        on_saved: impl FnOnce(SaveOutcome),
+    ) -> io::Result<ProjectWriteOutcome> {
         let source_id = source.as_ref().map(|(paper, _)| &paper.id);
         if source_id.is_some_and(|id| !command.saved_editions().contains(id)) {
             return Err(io::Error::new(

@@ -77,7 +77,8 @@ impl Workspace {
         }
 
         // Bracket pastes outside text fields too, so clipboard text cannot trigger local shortcuts.
-        self.export_dialog.is_some()
+        self.zotero.is_some()
+            || self.export_dialog.is_some()
             || self.source_dialog.is_some()
             || self.shortcuts.is_some()
             || self.cite.is_some()
@@ -116,6 +117,9 @@ impl Workspace {
             return false;
         }
 
+        if let Some(dialog) = &mut self.zotero {
+            return dialog.paste(&text);
+        }
         if let Some(dialog) = &mut self.export_dialog {
             return dialog.paste(&text);
         }
@@ -241,6 +245,12 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
+        if let Some(dialog) = &mut self.zotero {
+            if dialog.key(key, &self.dashboard) {
+                self.zotero = None;
+            }
+            return ControlFlow::Continue(());
+        }
         self.project_ui.clear_feedback();
 
         if let Some(dialog) = &mut self.export_dialog {
@@ -764,6 +774,11 @@ impl Workspace {
 
     fn handle_tree_key(&mut self, code: KeyCode) {
         match code {
+            KeyCode::Char('i') if self.sidebar.saved_selected() && self.reader.is_none() => {
+                if self.show_saved_papers() {
+                    self.apply_library_action(Some(super::library::Action::Import));
+                }
+            }
             KeyCode::Char('f')
                 if self.sidebar.saved_selected()
                     && self.dashboard.can_filter()
@@ -903,6 +918,15 @@ impl Workspace {
             return true;
         }
 
+        if let Some(dialog) = &mut self.zotero {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
+            if dialog.mouse(mouse, &self.dashboard) {
+                self.zotero = None;
+            }
+            return true;
+        }
         if let Some(dialog) = &mut self.export_dialog {
             if mouse.kind == MouseEventKind::Moved {
                 return self.update_mouse_hover(mouse, screen);

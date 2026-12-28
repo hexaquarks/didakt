@@ -921,6 +921,9 @@ fn entry(label: &str, links: &[String]) -> String {
 
 fn source_markdown(paper: &Paper, page: Option<NonZeroUsize>) -> String {
     if let Some(source) = SourceLink::new(paper.id.clone(), page) {
+        if matches!(paper.id, crate::paper::PaperId::Zotero { .. }) {
+            return source.citation(paper);
+        }
         return source.markdown_link();
     }
 

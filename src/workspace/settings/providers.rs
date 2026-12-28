@@ -75,7 +75,7 @@ impl SettingsDialog {
         } else if area.height <= 3 {
             area.height.saturating_sub(1).min(1)
         } else {
-            area.height.saturating_sub(3).min(OPENALEX_ROWS)
+            area.height.saturating_sub(2).min(OPENALEX_ROWS)
         };
         area.height -= details;
         let heights = ORDER.map(|provider| match provider {

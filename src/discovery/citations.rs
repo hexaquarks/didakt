@@ -49,7 +49,7 @@ pub enum CitationAvailability {
 
 impl CitationRequest {
     pub(crate) fn repository_doi(&self) -> Option<String> {
-        if !matches!(self.paper.id.provider(), Provider::Repository(_)) {
+        if !matches!(self.paper.id.provider(), Some(Provider::Repository(_))) {
             return None;
         }
 
@@ -79,14 +79,17 @@ impl CitationRequest {
         if PaperId::record(key).is_none() {
             return Err("No citation index for this edition.".into());
         }
-        if matches!(self.paper.id.provider(), Provider::Repository(_)) {
+        if matches!(self.paper.id.provider(), Some(Provider::Repository(_))) {
             return self
                 .repository_doi()
                 .map(|_| Provider::OpenAlex)
                 .ok_or_else(|| "No citation index for this edition.".into());
         }
 
-        Ok(self.paper.id.provider())
+        self.paper
+            .id
+            .provider()
+            .ok_or_else(|| "No citation index for this edition.".into())
     }
 }
 

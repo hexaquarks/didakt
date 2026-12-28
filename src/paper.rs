@@ -1,4 +1,4 @@
-use std::{fmt, num::NonZeroU32};
+use std::{collections::HashSet, fmt, num::NonZeroU32};
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,10 @@ use crate::discovery::{Provider, Repository};
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum PaperId {
+    Zotero {
+        zotero_id: String,
+        pdf_digest: Option<String>,
+    },
     Record {
         record_id: String,
     },
@@ -66,12 +70,34 @@ impl PaperId {
         })
     }
 
+    pub(crate) fn zotero(work: &str, digest: Option<&str>) -> Option<Self> {
+        for hash in [Some(work), digest].into_iter().flatten() {
+            if blake3::Hash::from_hex(hash).ok()?.to_hex().as_str() != hash {
+                return None;
+            }
+        }
+
+        Some(Self::Zotero {
+            zotero_id: work.to_owned(),
+            pdf_digest: digest.map(str::to_owned),
+        })
+    }
+
     pub fn has_pdf(&self) -> bool {
-        !matches!(self, Self::Record { .. } | Self::ArxivRecord { .. })
+        !matches!(
+            self,
+            Self::Record { .. }
+                | Self::ArxivRecord { .. }
+                | Self::Zotero {
+                    pdf_digest: None,
+                    ..
+                }
+        )
     }
 
     pub(crate) fn pdf_digest(&self) -> Option<&str> {
         match self {
+            Self::Zotero { pdf_digest, .. } => pdf_digest.as_deref(),
             Self::OpenAlex { pdf_digest, .. }
             | Self::EuropePmc { pdf_digest, .. }
             | Self::Doaj { pdf_digest, .. }
@@ -155,8 +181,9 @@ impl PaperId {
         })
     }
 
-    pub(crate) fn provider(&self) -> Provider {
-        match self {
+    pub(crate) fn provider(&self) -> Option<Provider> {
+        Some(match self {
+            Self::Zotero { .. } => return None,
             Self::Arxiv { .. } | Self::ArxivRecord { .. } => Provider::Arxiv,
             Self::OpenAlex { .. } => Provider::OpenAlex,
             Self::Doaj { .. } => Provider::Doaj,
@@ -171,7 +198,7 @@ impl PaperId {
                     Provider::EuropePmc
                 }
             }
-        }
+        })
     }
 
     pub(crate) fn archive_url(&self) -> Option<String> {
@@ -192,6 +219,7 @@ impl PaperId {
 
     pub fn work_id(&self) -> &str {
         match self {
+            Self::Zotero { zotero_id, .. } => zotero_id,
             Self::Record { record_id } => record_id,
             Self::ArxivRecord { submission, .. } => submission,
             Self::Arxiv { arxiv_id, .. } => arxiv_id,
@@ -205,7 +233,8 @@ impl PaperId {
     pub fn version(&self) -> Option<NonZeroU32> {
         match self {
             Self::ArxivRecord { version, .. } | Self::Arxiv { version, .. } => Some(*version),
-            Self::Record { .. }
+            Self::Zotero { .. }
+            | Self::Record { .. }
             | Self::OpenAlex { .. }
             | Self::EuropePmc { .. }
             | Self::Doaj { .. }
@@ -219,6 +248,28 @@ impl PaperId {
             None => (work, None),
         };
         Self::repository(key, version, digest)
+    }
+
+    // Local fingerprints identify saved files, not bibliographic sources.
+    pub(crate) fn public_id(&self) -> Option<String> {
+        match self {
+            Self::Zotero { .. } => None,
+            _ => Some(self.to_string()),
+        }
+    }
+
+    pub(crate) fn edition_hint(&self) -> String {
+        match self {
+            Self::Zotero {
+                zotero_id,
+                pdf_digest: Some(digest),
+            } => format!("PDF {zotero_id:.4}-{digest:.6}"),
+            Self::Zotero {
+                zotero_id,
+                pdf_digest: None,
+            } => format!("Record {zotero_id:.8}"),
+            _ => self.to_string(),
+        }
     }
 
     pub(crate) fn label(&self) -> String {
@@ -236,11 +287,14 @@ impl PaperId {
 
             return format!("{name} {native}");
         }
-        format!("{} {self}", self.provider().name())
+        match self.provider() {
+            Some(provider) => format!("{} {self}", provider.name()),
+            None => "Paper".to_owned(),
+        }
     }
 
     pub(crate) fn source_url(&self) -> String {
-        if let Provider::Repository(repo) = self.provider()
+        if let Some(Provider::Repository(repo)) = self.provider()
             && let Some((_, native)) = Repository::identify(self.work_id())
         {
             return match (repo, self) {
@@ -277,6 +331,7 @@ impl PaperId {
         }
 
         match self {
+            Self::Zotero { .. } => String::new(),
             Self::Arxiv { .. } | Self::ArxivRecord { .. } => {
                 format!("https://arxiv.org/abs/{self}")
             }
@@ -302,6 +357,7 @@ impl PaperId {
         match self {
             Self::Arxiv { .. } => format!("https://arxiv.org{}", self.pdf_path()),
             Self::ArxivRecord { .. }
+            | Self::Zotero { .. }
             | Self::Record { .. }
             | Self::OpenAlex { .. }
             | Self::Repository { .. }
@@ -349,6 +405,16 @@ impl fmt::Display for PaperId {
                 submission,
                 version,
             } => write!(formatter, "{submission}v{version}"),
+            Self::Zotero {
+                zotero_id,
+                pdf_digest,
+            } => {
+                write!(formatter, "Z{zotero_id:.8}")?;
+                if let Some(digest) = pdf_digest {
+                    write!(formatter, "@{digest:.8}")?;
+                }
+                Ok(())
+            }
             Self::Record { record_id } => formatter.write_str(record_id),
             Self::Arxiv { arxiv_id, version } => write!(formatter, "{arxiv_id}v{version}"),
             Self::Repository {
@@ -437,6 +503,28 @@ impl Publication {
 }
 
 impl Paper {
+    pub(crate) fn repeated_titles<'a>(papers: impl Iterator<Item = &'a Paper>) -> HashSet<String> {
+        let mut seen = HashSet::new();
+        let mut repeated = HashSet::new();
+        for paper in papers {
+            if !seen.insert(&paper.title) {
+                repeated.insert(paper.title.clone());
+            }
+        }
+        repeated
+    }
+
+    pub(crate) fn identifier_prefix(&self, repeated: bool) -> String {
+        if repeated {
+            return format!("{}  ", self.id.edition_hint());
+        }
+
+        self.id
+            .public_id()
+            .map(|id| format!("{id}  "))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn publication_year(&self) -> Option<i32> {
         self.publication
             .as_ref()

@@ -236,7 +236,11 @@ impl SubjectTree {
             } else {
                 // Build paths from reachable matches only. Another available
                 // child of a disabled match's parent cannot stand in for it.
-                self.taxonomy.filtered(filter, enabled)
+                self.taxonomy.filtered(filter, |index| {
+                    enabled(index)
+                        || (self.branches.contains(&index)
+                            && self.node(index).native_route(filter.trim()).is_none())
+                })
             };
 
             return rows.into_iter().map(SubjectRow::catalog).collect();

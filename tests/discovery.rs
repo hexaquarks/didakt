@@ -7520,7 +7520,8 @@ fn repository_filters_open_the_same_native_subject_after_restart() {
         open_shortcut(&mut workspace);
         press(&mut workspace, KeyCode::Char('u'));
         press(&mut workspace, KeyCode::Home);
-        for _ in 0..4 + index {
+        assert!(render(&workspace, 144, 43).contains("DOAJ"));
+        for _ in 0..5 + index {
             press(&mut workspace, KeyCode::Down);
         }
         press(&mut workspace, KeyCode::Char(' '));

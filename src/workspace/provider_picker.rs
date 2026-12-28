@@ -1,4 +1,3 @@
-use crate::scrollbar::{ListRows, ListScroll};
 use std::cell::{Cell, RefCell};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
@@ -12,6 +11,7 @@ use ratatui::{
 use super::{Workspace, terminal_icons, view};
 use crate::{
     discovery::{Provider, Sources},
+    scrollbar::{ListRows, ListScroll},
     theme,
 };
 
@@ -96,12 +96,12 @@ impl Dialog {
         let content = view::dialog_content(area);
         // Keep actions visible with four rows and scroll the focused choice into view.
         let footer = u16::from(content.height >= 5);
-        let [list, rule, footer] = view::shortcut_rows(content, footer, options().len() as u16);
+        let [list, rule, footer] = view::shortcut_rows(content, footer, OPTION_COUNT as u16);
         let selected = options()
             .iter()
             .position(|&option| option == focus)
             .unwrap_or_default();
-        let rows = ListRows::single_lines(options().len(), list.height);
+        let rows = ListRows::single_lines(OPTION_COUNT, list.height);
         let body = rows.body(list);
         let start = scroll.visible(&rows, Some(selected)).start;
         let options = std::array::from_fn(|index| {
@@ -261,20 +261,19 @@ impl Picker {
         theme::draw_dialog(frame, dialog.area, title);
 
         for (area, choice) in dialog.options.into_iter().zip(options()) {
-            let style = if !self.available(choice) {
-                theme::muted()
-            } else if self.focus == choice {
-                theme::title(true).bg(theme::PICKER_SELECTION)
-            } else {
-                theme::dialog()
-            };
-
-            let line = Line::from(vec![
+            if area.is_empty() {
+                continue;
+            }
+            let label = Line::from(vec![
                 terminal_icons::checkbox(choice == self.choice),
                 Span::raw(label(choice)),
             ]);
-            frame.render_widget(Paragraph::new(line).style(style), area);
+            let mut line = theme::choice_line(label, self.focus == choice, true);
             if !self.available(choice) {
+                line = line.style(theme::muted());
+            }
+            frame.render_widget(Paragraph::new(line).style(theme::dialog()), area);
+            if !self.available(choice) && area.width >= 22 {
                 frame.render_widget(
                     Line::styled("Disabled", theme::muted()).right_aligned(),
                     area,
@@ -431,15 +430,9 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
 
         workspace.handle_provider_picker(mouse(initial.options[1], MouseEventKind::ScrollDown));
         let picker = workspace.provider_picker.as_ref().unwrap();
-        assert_eq!(
-            picker.focus,
-            options()[picker
-                .dialog(screen)
-                .options
-                .iter()
-                .rposition(|rect| !rect.is_empty())
-                .unwrap()]
-        );
+        let visible = picker.dialog(screen).options;
+        let last = visible.iter().rposition(|rect| !rect.is_empty()).unwrap();
+        assert_eq!(picker.focus, options()[last]);
         assert_eq!(picker.choice, Sources::ALL);
 
         draw(&workspace, Rect::new(0, 0, 80, 18));
@@ -480,6 +473,9 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         assert!(!compact.options[OPTION_COUNT - 1].is_empty());
         workspace.handle_provider_picker(Event::Key(KeyCode::Char(' ').into()));
         workspace.handle_provider_picker(Event::Key(KeyCode::Enter.into()));
-        assert_eq!(workspace.editor_settings.inbox_provider, Sources::ALL);
+        assert_eq!(
+            workspace.editor_settings.inbox_provider,
+            options()[OPTION_COUNT - 1]
+        );
     }
 }

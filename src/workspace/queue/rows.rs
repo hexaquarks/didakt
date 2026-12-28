@@ -482,6 +482,10 @@ fn queue_publication_line(paper: &Paper, width: usize, show_edition: bool) -> Li
         return row::publication_line(paper, width);
     }
 
+    if matches!(paper.id, crate::paper::PaperId::Zotero { .. }) {
+        return Line::styled(paper.id.edition_hint(), theme::muted());
+    }
+
     let (byline, overflow) = row::saved_publication_line(paper, width);
     if overflow.is_some() {
         // Three-row cards with a note may only have room for the ID.

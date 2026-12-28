@@ -13,7 +13,7 @@ impl SearchRow {
         Self {
             index,
             title: paper.title.to_lowercase(),
-            identifier: paper.id.to_string().to_lowercase(),
+            identifier: paper.id.edition_hint().to_lowercase(),
             authors: paper
                 .authors
                 .iter()
@@ -94,4 +94,37 @@ fn field_value(text: &str) -> (&str, &str) {
     // Preview an unfinished phrase as the user types the closing quote.
     let (value, rest) = quoted.split_once('"').unwrap_or((quoted, ""));
     (value.trim(), rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paper::PaperId;
+
+    #[test]
+    fn same_title_editions_are_searchable_by_their_displayed_codes() {
+        let editions = ["a", "b"].map(|digit| Paper {
+            id: PaperId::zotero(&"c".repeat(64), Some(&digit.repeat(64))).unwrap(),
+            title: "Private field notes".into(),
+            authors: Vec::new(),
+            summary: String::new(),
+            categories: Vec::new(),
+            pdf_url: String::new(),
+            pdf_check_failed: false,
+            published_at: None,
+            publication: None,
+        });
+
+        for (index, paper) in editions.iter().enumerate() {
+            let row = SearchRow::new(index, paper);
+            let label = paper.id.edition_hint().to_lowercase();
+            let other = editions[1 - index].id.edition_hint().to_lowercase();
+            let (_, code) = label.split_once(' ').unwrap();
+
+            assert!(row.matches(&parse("private field notes")));
+            assert!(row.matches(&parse(code)));
+            assert!(row.matches(&parse(&label)));
+            assert!(!row.matches(&parse(&other)));
+        }
+    }
 }

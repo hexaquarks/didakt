@@ -455,7 +455,6 @@ impl BrowseTree {
             return index == *exact;
         }
 
-        // A full provider key selects a native scope. Its numeric fragments aren't subject names.
         // A complete native key selects its scope without making fragments of
         // identifiers searchable as ordinary subject names.
         if let [key] = words

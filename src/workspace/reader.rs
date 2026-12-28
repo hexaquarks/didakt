@@ -483,7 +483,11 @@ impl Reader {
                 if body.height == 1
                     && let ReaderPurpose::Pinned(source) = &self.purpose
                 {
-                    let location = format!("{} / page {}", source.paper().id, source.page());
+                    let location = format!(
+                        "{} / page {}",
+                        source.paper().id.edition_hint(),
+                        source.page()
+                    );
                     draw_empty_state(frame, body, &location);
                 } else {
                     draw_empty_state(frame, body, error);

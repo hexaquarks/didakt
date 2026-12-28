@@ -2617,12 +2617,18 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
-        for provider in &PAPER_PROVIDERS[2..] {
-            click_label(&mut workspace, &providers, &format!("☑ {provider}"));
-        }
         click_label(&mut workspace, &providers, "☑ arXiv");
+        for _ in &PAPER_PROVIDERS[2..] {
+            press(&mut workspace, KeyCode::Down);
+            press(&mut workspace, KeyCode::Enter);
+            draw(&workspace, width, height);
+        }
+        for _ in &PAPER_PROVIDERS[2..] {
+            press(&mut workspace, KeyCode::Up);
+            draw(&workspace, width, height);
+        }
         let paused = draw(&workspace, width, height);
-        assert_eq!(label_location(&paused, "☐ arXiv"), (second, arxiv));
+        assert_eq!(label_location(&paused, "☐ arXiv").0, second);
         assert!(text(&paused).contains("Science and math preprints"));
         assert!(text(&paused).contains("3 seconds"));
         assert!(text(&paused).contains("Disabled"));

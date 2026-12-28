@@ -192,7 +192,7 @@ impl Dialog {
             title: "Remove from project?",
             label: "Remove",
             lines: vec![
-                paper.id.to_string(),
+                paper.id.edition_hint(),
                 project.to_owned(),
                 paper.title.clone(),
                 "The saved paper is kept.".into(),
@@ -597,7 +597,11 @@ impl NameFocus {
 
 impl Source {
     fn summary(&self, width: u16) -> String {
-        let text = format!("{}  {}", self.paper.id, self.paper.title);
+        let text = format!(
+            "{}{}",
+            self.paper.identifier_prefix(false),
+            self.paper.title
+        );
         crate::workspace::text::truncate(&text, usize::from(width))
     }
 
@@ -719,6 +723,7 @@ impl AddPicker {
 
     fn rows(&self, saved: &SavedPapers, projects: &Projects) -> Vec<(PaperId, Line<'static>)> {
         let query = value(&self.search).to_lowercase();
+        let repeated = Paper::repeated_titles(saved.entries().iter().map(|entry| &entry.paper));
         let membership = projects
             .get(self.project)
             .map(|project| project.papers())
@@ -729,7 +734,7 @@ impl AddPicker {
             .iter()
             .filter_map(|record| {
                 let paper = &record.paper;
-                let version = paper.id.to_string();
+                let version = paper.identifier_prefix(repeated.contains(&paper.title));
                 let title = paper.title.to_lowercase();
                 let matches = query.split_whitespace().all(|term| {
                     version.contains(term)
@@ -750,7 +755,7 @@ impl AddPicker {
                 };
                 let label = Line::from(vec![
                     marker,
-                    Span::styled(format!("{version}  "), theme::muted()),
+                    Span::styled(version, theme::muted()),
                     Span::raw(paper.title.clone()),
                 ]);
 
@@ -1155,7 +1160,7 @@ fn separated_heading(area: Rect) -> [Rect; 2] {
     ]
 }
 
-pub(super) fn field(text: &str) -> TextArea<'static> {
+pub(in crate::workspace) fn field(text: &str) -> TextArea<'static> {
     let mut editor = TextArea::new(vec![text.to_owned()]);
     editor.set_style(theme::text());
     editor.set_cursor_line_style(Style::default());
@@ -1164,7 +1169,7 @@ pub(super) fn field(text: &str) -> TextArea<'static> {
     editor
 }
 
-pub(super) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
+pub(in crate::workspace) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
     if let KeyCode::Char(character) = key.code
         && !key
             .modifiers
@@ -1188,12 +1193,17 @@ pub(super) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
     }
 }
 
-fn place_caret(field: &mut TextArea<'_>, area: Rect, point: Position, first_column: usize) {
+pub(in crate::workspace) fn place_caret(
+    field: &mut TextArea<'_>,
+    area: Rect,
+    point: Position,
+    first_column: usize,
+) {
     let column = first_column + usize::from(point.x.saturating_sub(area.x));
     crate::workspace::text::place_caret(field, column);
 }
 
-pub(super) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
+pub(in crate::workspace) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
     field
         .lines()
         .first()

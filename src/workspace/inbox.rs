@@ -114,7 +114,7 @@ impl InboxEvent {
         }
     }
 
-    fn provider(&self) -> Provider {
+    fn provider(&self) -> Option<Provider> {
         self.paper.id.provider()
     }
 
@@ -290,11 +290,12 @@ impl InboxState {
 
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
         let viewed = match event.provider() {
-            Provider::Arxiv => self.viewed_arxiv,
-            Provider::OpenAlex => self.viewed_openalex,
-            Provider::Doaj => self.viewed_doaj,
-            Provider::EuropePmc => self.viewed_europe_pmc,
-            Provider::Repository(repo) => self.viewed_repositories.get(repo.key()).copied(),
+            None => return false,
+            Some(Provider::Doaj) => self.viewed_doaj,
+            Some(Provider::Arxiv) => self.viewed_arxiv,
+            Some(Provider::OpenAlex) => self.viewed_openalex,
+            Some(Provider::EuropePmc) => self.viewed_europe_pmc,
+            Some(Provider::Repository(repo)) => self.viewed_repositories.get(repo.key()).copied(),
         };
         !event.seen_in_pdf_view
             && self.visible_at(event, today)
@@ -316,7 +317,9 @@ impl InboxState {
         for event in self.events.values_mut() {
             if event.observed_at <= through
                 && event.paper.id.has_pdf()
-                && sources.allows(event.provider())
+                && event
+                    .provider()
+                    .is_some_and(|provider| sources.allows(provider))
             {
                 event.seen_in_pdf_view = true;
             }

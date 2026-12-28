@@ -87,7 +87,7 @@ impl ProjectSort {
             Self::Title => rows.sort_by_cached_key(|row| {
                 let paper = paper(row);
                 // OpenAlex uses the record label when the source has no title.
-                if paper.id.provider() == crate::discovery::Provider::OpenAlex
+                if paper.id.provider() == Some(crate::discovery::Provider::OpenAlex)
                     && paper.title == paper.id.label()
                 {
                     return text_key("");
@@ -112,6 +112,7 @@ fn text_key(value: &str) -> (bool, String) {
 #[derive(Default)]
 pub(in crate::workspace) struct Browser {
     rows: Vec<SearchRow>,
+    repeated_titles: HashSet<String>,
     indices: Vec<usize>,
     ids: Arc<[PaperId]>,
     subjects: Vec<String>,
@@ -301,6 +302,8 @@ impl Browser {
         let mut seen = HashSet::new();
         let mut subjects = BTreeSet::new();
         self.rows.clear();
+        self.repeated_titles =
+            Paper::repeated_titles(saved.entries().iter().map(|entry| &entry.paper));
 
         for (index, entry) in saved.entries().iter().enumerate() {
             let paper = &entry.paper;
@@ -448,10 +451,13 @@ impl Browser {
                 &mut hit,
                 frame,
                 row::Slice::new(row, card_height, start..end),
-                &entry.paper,
-                presentation.show_progress.then_some(&entry.progress),
+                Card {
+                    paper: &entry.paper,
+                    repeated: self.repeated_titles.contains(&entry.paper.title),
+                    progress: presentation.show_progress.then_some(&entry.progress),
+                    selection: row::Selection::new(index == self.selected, presentation.focused),
+                },
                 dashboard,
-                row::Selection::new(index == self.selected, presentation.focused),
             );
 
             if presentation.workspace_visible {
@@ -535,15 +541,26 @@ fn padded_body(area: Rect, heights: &ListRows) -> Rect {
     padded.intersection(heights.body(area))
 }
 
+struct Card<'a> {
+    paper: &'a Paper,
+    repeated: bool,
+    progress: Option<&'a ReadingProgress>,
+    selection: row::Selection,
+}
+
 fn draw_paper_card(
     hit: &mut row::Hit,
     frame: &mut Frame,
     slice: row::Slice,
-    paper: &Paper,
-    progress: Option<&ReadingProgress>,
+    card: Card<'_>,
     dashboard: &Dashboard,
-    selection: row::Selection,
 ) -> Option<(Rect, Range<u16>)> {
+    let Card {
+        paper,
+        repeated,
+        progress,
+        selection,
+    } = card;
     let area = slice.area;
     selection.draw(frame, area);
 
@@ -556,7 +573,10 @@ fn draw_paper_card(
         } else {
             ""
         };
-        let prefix = Span::styled(format!("{}  {notes}", paper.id), theme::muted());
+        let prefix = Span::styled(
+            format!("{}{notes}", paper.identifier_prefix(repeated)),
+            theme::muted(),
+        );
         let width = usize::from(text.width).saturating_sub(prefix.width());
         let line = Line::from(vec![
             prefix,
@@ -588,7 +608,14 @@ fn draw_paper_card(
         .map(|row| Line::styled(row, selection.title()))
         .collect();
 
-    let (byline, edition) = row::saved_publication_line(paper, width);
+    let (byline, edition) = if repeated && matches!(paper.id, PaperId::Zotero { .. }) {
+        (
+            row::publication_line(paper, width),
+            Some(paper.id.edition_hint()),
+        )
+    } else {
+        row::saved_publication_line(paper, width)
+    };
     let note = dashboard
         .note_summaries
         .get(&paper.id)
@@ -696,7 +723,7 @@ fn paper_metadata(
         width
     };
     let status_width = if compact && edition.is_some() {
-        edition_width.saturating_sub(COMPACT_METADATA_SEPARATOR.len() + id.to_string().len())
+        edition_width.saturating_sub(COMPACT_METADATA_SEPARATOR.len() + id.edition_hint().len())
     } else {
         edition_width
     };
@@ -740,7 +767,7 @@ fn paper_metadata(
         let label = if fits || fits_alone {
             edition
         } else {
-            id.to_string()
+            id.edition_hint()
         };
         append_status(&mut status, Span::styled(label, theme::muted()), width);
     }

@@ -28,6 +28,7 @@ pub(super) struct LibraryWorker {
 }
 
 pub(super) enum Request {
+    Zotero(Box<super::zotero::Job>),
     RecordActivity(super::activity::Recorder),
     SaveMetadataAt(Paper, ReadingPosition),
     RetryPosition(SavedPaper, ReadingPosition),
@@ -170,6 +171,10 @@ fn run(
 
     for request in requests {
         let reply = match request {
+            Request::Zotero(job) => {
+                job.run(&library, &cache, &notes, &research);
+                continue;
+            }
             Request::RecordActivity(recorder) => {
                 research.activity = recorder;
                 continue;

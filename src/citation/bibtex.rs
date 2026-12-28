@@ -92,7 +92,10 @@ impl Record<'_> {
             add("eprint", &self.id.to_string());
         } else {
             if self.kind == Kind::Preprint {
-                add("archivePrefix", self.id.provider().name());
+                add(
+                    "archivePrefix",
+                    self.id.provider().expect("preprint source").name(),
+                );
             } else if let Some(venue) = &self.venue {
                 let field = match self.kind {
                     Kind::Proceedings => "booktitle",
@@ -118,7 +121,10 @@ impl Record<'_> {
             }
         }
 
-        add("url", &self.id.source_url());
+        let url = self.id.source_url();
+        if !url.is_empty() {
+            add("url", &url);
+        }
         format!("@{entry}{{{key},\n{}\n}}", fields.join(",\n"))
     }
 }

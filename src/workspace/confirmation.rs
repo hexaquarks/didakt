@@ -174,7 +174,7 @@ impl Confirmation {
         }
 
         // Keep the edition and consequences above long titles on short screens.
-        let mut lines = vec![paper.id.to_string()];
+        let mut lines = vec![paper.id.edition_hint()];
         if !affected.is_empty() {
             lines.push(format!("Remove from {}", affected.join(", ")));
         }

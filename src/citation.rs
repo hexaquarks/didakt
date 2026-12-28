@@ -101,12 +101,14 @@ impl<'a> Record<'a> {
         let provider = paper.id.provider();
         let kind = if matches!(
             provider,
-            Provider::Arxiv | Provider::Repository(Repository::PsyArxiv)
+            Some(Provider::Arxiv | Provider::Repository(Repository::PsyArxiv))
         ) {
             Kind::Preprint
         } else if matches!(
             provider,
-            Provider::Repository(Repository::Usgs | Repository::WorldBank)
+            Some(Provider::Repository(
+                Repository::Usgs | Repository::WorldBank
+            ))
         ) || publication.is_some_and(|p| p.report_number.is_some())
         {
             Kind::Report
@@ -129,8 +131,8 @@ impl<'a> Record<'a> {
             (start, _) => start,
         };
 
-        let openalex = provider == Provider::OpenAlex;
-        let europe_pmc = provider == Provider::EuropePmc;
+        let openalex = provider == Some(Provider::OpenAlex);
+        let europe_pmc = provider == Some(Provider::EuropePmc);
         let authors = paper
             .authors
             .iter()
