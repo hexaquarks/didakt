@@ -172,6 +172,10 @@ impl Workspace {
                 .restore(sidebar, &self.discovery.followed_subjects());
         }
         self.reindex_project_papers();
+    }
+
+    fn restore_destination(&mut self, panes: PaneOrigin) {
+        self.restore_panes(panes);
 
         // Closing a citing tab can also remove its suspended notebook.
         if self.notebook_screen()
@@ -257,8 +261,22 @@ impl Workspace {
     }
 
     pub(super) fn back_from_browse(&mut self) {
-        if self.browse_can_go_back() {
-            self.dismiss_browse();
+        if !self.browse_can_go_back() {
+            return;
+        }
+
+        let visit = self.browse.take().expect("Browse shortcut is active");
+        self.discovery.close_details();
+        match visit.closed_reader {
+            Some(ClosedReader::Tab(origin)) => self.restore_tab_return(*origin, false),
+            Some(ClosedReader::Note(source)) => {
+                if let Some(note) = source.detached {
+                    self.all_notes.resume_note(note);
+                }
+                self.restore_citing_reader(source.reader, source.panes);
+            }
+            Some(ClosedReader::Notebook(source)) => self.restore_notebook_source(*source),
+            None => self.restore_destination(visit.behind),
         }
     }
 
@@ -268,20 +286,11 @@ impl Workspace {
             .is_some_and(|visit| visit.entry == BrowseEntry::Shortcut)
     }
 
+    // Explicit navigation must not replace the selected document with a Back target.
     pub(super) fn dismiss_browse(&mut self) {
         if let Some(visit) = self.browse.take() {
             self.discovery.close_details();
-            match visit.closed_reader {
-                Some(ClosedReader::Tab(origin)) => self.restore_tab_return(*origin, false),
-                Some(ClosedReader::Note(source)) => {
-                    if let Some(note) = source.detached {
-                        self.all_notes.resume_note(note);
-                    }
-                    self.restore_citing_reader(source.reader, source.panes);
-                }
-                Some(ClosedReader::Notebook(source)) => self.restore_notebook_source(*source),
-                None => self.restore_panes(visit.behind),
-            }
+            self.restore_panes(visit.behind);
         }
     }
 
@@ -650,7 +659,7 @@ impl Workspace {
         {
             self.load_reader_chat(false);
         }
-        self.restore_panes(panes);
+        self.restore_destination(panes);
     }
 
     pub(super) fn show_project_notebook(&mut self, id: ProjectId, remember_origin: bool) {
