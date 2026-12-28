@@ -1090,7 +1090,7 @@ fn streamed_publication_days_keep_selection_through_filters_and_restart() {
     let mut workspace = launch(root);
     let request = next(&mut workspace);
     let today = request.through;
-    assert_eq!(request.from, today - time::Duration::days(2));
+    assert_eq!(request.from, today - time::Duration::days(6));
 
     let mut papers = Vec::new();
     for (key, title, age) in [

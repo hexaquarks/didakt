@@ -454,7 +454,7 @@ fn empty_inbox_selects_first_arrival_when_background_results_land() {
     open_inbox(&mut workspace);
     let (width, height) = (150, 40);
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("No papers yet")
+        render(workspace, width, height).contains("Checking")
     });
     let empty = render(&workspace, width, height);
     assert!(empty.contains("No paper selected"), "{empty}");
@@ -1055,6 +1055,52 @@ fn opening_an_observed_announcement_leaves_it_unread_when_search_confirms_it() {
         store.load().unwrap().checkpoint("astro-ph.GA").is_some()
     });
     assert!(!store.load().unwrap().events()["2501.01234"].is_read());
+}
+
+#[test]
+fn empty_followed_inbox_distinguishes_offline_from_a_quiet_week_and_offers_browse() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    write_followed_subjects(&library);
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+    open_inbox(&mut workspace);
+
+    let request = next_request(&mut workspace);
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request,
+        result: CoverageResult::Offline("Connection refused".into()),
+    }));
+    wait(&mut workspace, |app| {
+        render(app, 58, 18).contains("Offline")
+    });
+    let offline = render(&workspace, 58, 18);
+    assert!(offline.contains("No cached papers"), "{offline}");
+    assert!(offline.contains("Retry"), "{offline}");
+    assert!(!offline.contains("No recent papers"), "{offline}");
+
+    press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
+    let request = next_request(&mut workspace);
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request,
+        result: CoverageResult::Recent(Vec::new()),
+    }));
+    wait(&mut workspace, |app| {
+        render(app, 58, 18).contains("No recent papers")
+    });
+    for (width, height) in [(144, 43), (58, 18)] {
+        let screen = render(&workspace, width, height);
+        assert!(screen.contains("Browse"), "{screen}");
+        assert!(!screen.contains("Offline"), "{screen}");
+    }
+
+    press(&mut workspace, KeyCode::Char('b'), KeyModifiers::NONE);
+    let query = workspace.take_discovery_update().unwrap().query.unwrap();
+    assert_eq!(
+        Search::new(&query).unwrap().parameters()[0].1,
+        "cat:astro-ph.GA"
+    );
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(render(&workspace, 58, 18).contains("No recent papers"));
 }
 
 #[test]

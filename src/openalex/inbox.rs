@@ -281,6 +281,7 @@ impl ArrivalRequest {
         let mut groups = BTreeMap::new();
         let mut oldest = through;
         let mut deferred_days = BTreeSet::new();
+        let mut newest_candidate = None;
 
         let mut known_per_day = BTreeMap::<Date, usize>::new();
         let mut seen_candidates = BTreeMap::<Date, Candidates>::new();
@@ -308,6 +309,13 @@ impl ArrivalRequest {
             if (!has_copy && !self.include_without_pdf) || !sample.ids.insert(key.to_owned()) {
                 continue;
             }
+
+            // Pages are newest first. If the head has no eligible recent
+            // work, check just its newest older day with the usual PDF cap.
+            // A supplement must not start a second lookback.
+            let newest = *newest_candidate.get_or_insert(date);
+            let sample_day = through == self.through && date == newest;
+
             if self.known.contains(key) {
                 *known_per_day.entry(date).or_default() += 1;
                 batch.matched_known.push(key.to_owned());
@@ -334,14 +342,15 @@ impl ArrivalRequest {
                 }
 
                 let retry = self.previous_sample.failed.contains(key);
-                if date >= recent && seen && !retry {
+                let check_now = date >= recent || sample_day;
+                if check_now && seen && !retry {
                     seen_candidates
                         .entry(date)
                         .or_default()
                         .push((offset, work));
                     continue;
                 }
-                if date < recent {
+                if !check_now {
                     deferred_days.insert(date);
                     batch.defer(offset, date);
                     continue;
@@ -916,6 +925,42 @@ mod tests {
         assert_eq!(retry.groups[&today][0].1.key(), Some("W2"));
         assert_eq!(retry.batch.arrivals, [("W4".into(), oldest)].into());
         assert_eq!(retry.batch.next, Some(1));
+    }
+
+    #[test]
+    fn a_quiet_head_verifies_only_the_latest_older_day_within_the_existing_budget() {
+        let mut check = request();
+        let today = check.through;
+        let latest = today - Duration::days(4);
+        let older = latest.previous_day().unwrap();
+        let quiet = page(&[("W2", latest), ("W3", older)], 2);
+
+        for filter in [
+            ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17")),
+            ArrivalFilter::Doaj("doaj:cardiology-and-cardiovascular-medicine"),
+            ArrivalFilter::EuropePmc("epmc:cardiology"),
+        ] {
+            check.filter = filter;
+            let plan = check.plan(&quiet, today, 0);
+            assert_eq!(plan.groups.len(), 1);
+            assert_eq!(plan.groups[&latest][0].1.key(), Some("W2"));
+            assert!(plan.supplement.is_none());
+            assert!(plan.batch.arrivals.is_empty());
+            assert_eq!(plan.batch.next, Some(1));
+        }
+
+        check.previous_sample = check.plan(&quiet, today, 0).batch.sample.unwrap();
+        check.checkpoint = Some(today);
+        check.known.insert("W2".into());
+        let updated = page(&[("W4", latest), ("W2", latest), ("W3", older)], 3);
+        let plan = check.plan(&updated, today, 0);
+        assert_eq!(plan.batch.arrivals, [("W4".into(), latest)].into());
+        assert_eq!(plan.batch.matched_known, ["W2"]);
+
+        let active = page(&[("W5", today), ("W3", older)], 2);
+        let plan = check.plan(&active, today, 0);
+        assert_eq!(plan.groups.len(), 1);
+        assert!(plan.groups.contains_key(&today));
     }
 
     #[test]

@@ -61,6 +61,8 @@ struct Follow {
     id: Uuid,
     followed_at: OffsetDateTime,
     checkpoint: Option<OffsetDateTime>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    history_checked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cursor: Option<arrivals::Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +80,8 @@ pub struct InboxEvent {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     announcement_subjects: BTreeSet<String>,
     pub observed_at: OffsetDateTime,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    history_sample: bool,
     pub read_state: ReadState,
     // A PDF-only visit can skip older metadata records in the same edition.
     #[serde(default)]
@@ -105,7 +109,7 @@ impl InboxEvent {
     }
 
     fn feed_date(&self) -> Date {
-        if self.verified_external() {
+        if self.history_sample || self.verified_external() {
             self.event_time().to_offset(UtcOffset::UTC).date()
         } else {
             self.arrival_date()
@@ -194,6 +198,7 @@ impl InboxState {
                 id: Uuid::new_v4(),
                 followed_at,
                 checkpoint: None,
+                history_checked: false,
                 cursor: None,
                 sample: None,
                 pending_unread: BTreeMap::new(),
@@ -373,12 +378,20 @@ impl InboxState {
             return None;
         }
 
+        // Older empty profiles have a checkpoint but have never sampled history.
+        let seed_if_empty = !follow.history_checked
+            && !self
+                .events
+                .values()
+                .any(|event| event.subjects.contains(subject));
+
         Some(CoverageRequest {
             check_id: Uuid::new_v4(),
             subject: subject.to_owned(),
             follow_id: follow.id,
             followed_at: follow.followed_at,
             checkpoint: follow.checkpoint,
+            seed_if_empty,
             through,
         })
     }
@@ -398,8 +411,9 @@ impl InboxState {
             return RefreshStatus::Stale;
         }
 
+        let history_sample = matches!(result, CoverageResult::Recent(_));
         let (papers, complete) = match result {
-            CoverageResult::Complete(papers) => (papers, true),
+            CoverageResult::Complete(papers) | CoverageResult::Recent(papers) => (papers, true),
             CoverageResult::Announcements(papers) => (papers, false),
             CoverageResult::Limited { reason } => return RefreshStatus::Limited(reason),
             CoverageResult::Offline(reason) => return RefreshStatus::Offline(reason),
@@ -419,6 +433,7 @@ impl InboxState {
                     subjects: BTreeSet::new(),
                     announcement_subjects: BTreeSet::new(),
                     observed_at,
+                    history_sample,
                     seen_in_pdf_view: false,
                     read_state: ReadState::Baseline,
                 }),
@@ -441,7 +456,7 @@ impl InboxState {
             let new_match = event.subjects.insert(request.subject.clone());
             // The API can index an older submission after a complete baseline.
             let appeared_after_baseline = follow.checkpoint.is_some() && new_match;
-            let is_new = submitted_after_follow || appeared_after_baseline;
+            let is_new = !history_sample && (submitted_after_follow || appeared_after_baseline);
 
             if is_new && event.read_state == ReadState::Baseline {
                 event.read_state = ReadState::Unread;
@@ -453,6 +468,7 @@ impl InboxState {
             return RefreshStatus::Limited("Only daily announcements are available".into());
         }
 
+        follow.history_checked = true;
         follow.checkpoint = Some(request.through);
         RefreshStatus::Complete
     }

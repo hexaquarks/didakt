@@ -21,11 +21,17 @@ pub struct CoverageRequest {
     pub(crate) followed_at: OffsetDateTime,
     pub(crate) checkpoint: Option<OffsetDateTime>,
     pub(crate) through: OffsetDateTime,
+    pub(crate) seed_if_empty: bool,
 }
 
 impl CoverageRequest {
     pub fn subject(&self) -> &str {
         &self.subject
+    }
+
+    fn coverage_start(&self) -> OffsetDateTime {
+        let previous = self.checkpoint.unwrap_or(self.followed_at);
+        utc_minute(previous.saturating_sub(CHECK_OVERLAP))
     }
 
     pub(crate) fn same_check(&self, other: &Self) -> bool {
@@ -44,6 +50,9 @@ pub struct CoverageCompletion {
 #[derive(Debug)]
 pub enum CoverageResult {
     Complete(Vec<Paper>),
+    // The normal interval was empty and complete. Only the newest page
+    // of the older interval was sampled, without claiming coverage there.
+    Recent(Vec<Paper>),
     // Daily announcements can supply metadata without proving submitted-date coverage.
     Announcements(Vec<Paper>),
     Limited { reason: String },
@@ -54,6 +63,7 @@ pub enum CoverageResult {
 pub(super) struct CoverageJob {
     pub request: CoverageRequest,
     pub daily_fallback: bool,
+    sampling_history: bool,
     window_start: OffsetDateTime,
     window_end: OffsetDateTime,
     final_minute: OffsetDateTime,
@@ -66,15 +76,14 @@ pub(super) struct CoverageJob {
 
 impl CoverageJob {
     pub fn new(request: CoverageRequest) -> Self {
-        let previous = request.checkpoint.unwrap_or(request.followed_at);
-        // Cover late indexing over a weekend and seed recent older entries on the first check.
-        let window_start = utc_minute(previous.saturating_sub(CHECK_OVERLAP));
+        let window_start = request.coverage_start();
         let final_minute = utc_minute(request.through);
         let window_end = window_start.saturating_add(SEARCH_WINDOW).min(final_minute);
 
         Self {
             request,
             daily_fallback: false,
+            sampling_history: false,
             window_start,
             window_end,
             final_minute,
@@ -103,6 +112,10 @@ impl CoverageJob {
             });
         }
 
+        if self.sampling_history {
+            return Some(CoverageResult::Recent(page.papers));
+        }
+
         let end_offset = self.offset + page.papers.len();
         self.total = Some(page.total);
 
@@ -125,6 +138,10 @@ impl CoverageJob {
         }
 
         if self.window_end == self.final_minute {
+            if self.papers.is_empty() && self.request.seed_if_empty && self.start_history_sample() {
+                return None;
+            }
+
             let papers = std::mem::take(&mut self.papers).into_values().collect();
             return Some(CoverageResult::Complete(papers));
         }
@@ -132,6 +149,22 @@ impl CoverageJob {
         self.advance_window();
 
         None
+    }
+
+    fn start_history_sample(&mut self) -> bool {
+        // Never sample a catch-up interval. Its normal search already
+        // reaches at least a week back, even after advancing the window.
+        let oldest = self.final_minute.saturating_sub(SEARCH_WINDOW);
+        let covered_from = self.request.coverage_start();
+        if covered_from <= oldest {
+            return false;
+        }
+
+        self.sampling_history = true;
+        self.window_start = oldest;
+        self.window_end = covered_from - Duration::MINUTE;
+        self.reset_page();
+        true
     }
 
     fn validate_page(&self, page: &SearchPage) -> Result<(), &'static str> {
@@ -194,6 +227,10 @@ impl CoverageJob {
             .window_start
             .saturating_add(SEARCH_WINDOW)
             .min(self.final_minute);
+        self.reset_page();
+    }
+
+    fn reset_page(&mut self) {
         self.offset = 0;
         self.total = None;
         self.overlap_id = None;

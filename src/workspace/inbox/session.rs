@@ -332,7 +332,9 @@ impl Inbox {
 
         if matches!(
             completion.result,
-            CoverageResult::Complete(_) | CoverageResult::Announcements(_)
+            CoverageResult::Complete(_)
+                | CoverageResult::Recent(_)
+                | CoverageResult::Announcements(_)
         ) {
             let request = completion.request.clone();
             let observed_at = OffsetDateTime::now_utc();
@@ -355,7 +357,9 @@ impl Inbox {
                 CoverageResult::Offline(reason) => {
                     self.complete_request(&request, RefreshStatus::Offline(reason))
                 }
-                CoverageResult::Complete(_) | CoverageResult::Announcements(_) => {
+                CoverageResult::Complete(_)
+                | CoverageResult::Recent(_)
+                | CoverageResult::Announcements(_) => {
                     unreachable!("coverage with papers is persisted in the worker")
                 }
             }
@@ -1332,6 +1336,7 @@ fn sync_follows(
                         id: stamp.id,
                         followed_at: stamp.at,
                         checkpoint: None,
+                        history_checked: false,
                         cursor: None,
                         sample: None,
                         pending_unread: Default::default(),

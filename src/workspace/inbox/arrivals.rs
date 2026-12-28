@@ -86,8 +86,17 @@ impl Check {
                     || first_day(since, at.date()),
                     |day| day.max(oldest_day(at.date())),
                 );
+
+            // Widen the metadata query for an empty subject. Keep populated
+            // ranges and explicit paging intact.
+            let oldest = oldest_day(at.date());
+            let needs_history = from > oldest
+                && !state.events.values().any(|event| {
+                    event.subjects.contains(subject) && state.visible_at(event, at.date())
+                });
+
             Cursor {
-                from,
+                from: if needs_history { oldest } else { from },
                 through: at.date(),
                 start: 0,
                 remaining_through: None,
@@ -513,6 +522,7 @@ impl InboxState {
                     subjects: BTreeSet::new(),
                     announcement_subjects: BTreeSet::new(),
                     observed_at,
+                    history_sample: false,
                     seen_in_pdf_view: false,
                     read_state: if unread {
                         ReadState::Unread
@@ -960,10 +970,47 @@ mod tests {
     }
 
     #[test]
+    fn empty_subjects_expand_once_without_discarding_the_previous_sample() {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut state = InboxState::default();
+        state.follow(SUBJECT, now);
+        let initial = Check::new(&state, SUBJECT, now, false).unwrap();
+        assert_eq!(initial.page.from, oldest_day(now.date()));
+
+        let short = first_day(now.date(), now.date());
+        let sample = Sample {
+            from: Some(short),
+            complete_days: [short].into(),
+            ..Sample::default()
+        };
+        let batch = ArrivalBatch {
+            sample: Some(sample),
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&initial, Ok(batch), now);
+
+        let state = restart(&state);
+        let refresh = Check::new(&state, SUBJECT, now, false).unwrap();
+        let request = refresh.request(1, &state);
+        assert_eq!(request.from, oldest_day(now.date()));
+        assert_eq!(request.previous_sample.from, Some(short));
+        assert!(request.previous_sample.complete_days.contains(&short));
+    }
+
+    #[test]
     fn calendar_window_grows_across_missed_visits_and_expires_without_deleting_history() {
         let start = OffsetDateTime::UNIX_EPOCH;
         let mut state = InboxState::default();
         state.follow(SUBJECT, start);
+
+        // A populated profile that started with three days keeps its
+        // existing range and grows normally on later visits.
+        let initial = Check::new(&state, SUBJECT, start, false).unwrap();
+        let batch = ArrivalBatch {
+            papers: vec![paper(3, start.date())],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&initial, Ok(batch), start);
 
         for (elapsed, days) in [(0, 3), (1, 4), (4, 7), (5, 7), (12, 7)] {
             let now = start + Duration::days(elapsed);
