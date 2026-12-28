@@ -808,6 +808,9 @@ impl Inbox {
 
     fn fail_write(&mut self, request: &CoverageRequest, reason: String) {
         if self.finish_request(request) {
+            // A failed first-page save can leave more pages queued. Cancel
+            // before Retry submits another check for the same checkpoint.
+            self.canceled.push_back(request.clone());
             self.write_failures
                 .insert(request.subject().to_owned(), reason);
         }

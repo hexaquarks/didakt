@@ -591,6 +591,10 @@ fn open_inbox_for_check(workspace: &mut Workspace) -> CoverageRequest {
         assert!(workspace.handle_key(key).is_continue());
     }
 
+    wait_for_request(workspace)
+}
+
+fn wait_for_request(workspace: &mut Workspace) -> CoverageRequest {
     let start = Instant::now();
     loop {
         workspace.poll();
@@ -613,6 +617,79 @@ fn wait_for_announcement(workspace: &mut Workspace, status: &str) -> String {
             return screen;
         }
         assert!(start.elapsed() < FIXTURE_TIMEOUT, "{screen}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_failed_first_page_save_releases_the_queued_check_before_retry() {
+    use super::super::{Work, WorkQueue};
+
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    fs::create_dir_all(library.join("workspace")).unwrap();
+    fs::write(
+        library.join("workspace/discover-favorites.json"),
+        r#"["cs.AI"]"#,
+    )
+    .unwrap();
+    let mut workspace =
+        Workspace::with_profile(library.clone(), profile.path().join("pdf")).unwrap();
+    let request = open_inbox_for_check(&mut workspace);
+    let (_, incoming) = mpsc::channel();
+    let mut queue = WorkQueue::new(incoming);
+    queue.push(Work::Coverage(request.clone()));
+
+    // Leave page two pending while the first write encounters a busy profile.
+    let job = queue.coverage.front_mut().unwrap();
+    let mut page = parse_search_page(&inbox_page(0, 31, 100..125)).unwrap();
+    for paper in &mut page.papers {
+        paper.published_at = Some(request.through - time::Duration::HOUR);
+    }
+    assert!(job.accept_page(page).is_none());
+    let result = job.first_results().unwrap();
+    let lock = fs::File::options()
+        .write(true)
+        .open(library.join("workspace/inbox.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion { request, result }));
+
+    let start = Instant::now();
+    let canceled = loop {
+        workspace.poll();
+        if let Some(cancel) = workspace.take_inbox_cancellation() {
+            break cancel;
+        }
+        assert!(
+            start.elapsed() < FIXTURE_TIMEOUT,
+            "pending pages were not canceled"
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
+    lock.unlock().unwrap();
+
+    assert!(
+        workspace
+            .handle_key(KeyEvent::from(KeyCode::Char('r')))
+            .is_continue()
+    );
+    let retry = wait_for_request(&mut workspace);
+    queue.push(Work::CancelCoverage(canceled));
+    queue.push(Work::Coverage(retry.clone()));
+    let active = queue.coverage.pop_front().unwrap();
+    assert_eq!(active.request.check_id, retry.check_id);
+    assert!(queue.coverage.is_empty());
+
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request: active.request,
+        result: CoverageResult::Complete(Vec::new()),
+    }));
+    let store = InboxStore::new(&library);
+    let start = Instant::now();
+    while store.load().unwrap().checkpoint("cs.AI").is_none() {
+        workspace.poll();
+        assert!(start.elapsed() < FIXTURE_TIMEOUT);
         thread::sleep(Duration::from_millis(5));
     }
 }
