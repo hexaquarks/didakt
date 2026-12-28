@@ -1209,7 +1209,12 @@ impl Indentation {
 
 pub(super) fn markdown_editor_key(widget: &mut TextArea<'_>, key: KeyEvent) -> bool {
     let Some(indentation) = Indentation::for_key(key) else {
-        return super::text::edit_text(widget, key);
+        let before = widget.cursor();
+        let changed = super::text::edit_text(widget, key);
+        if !changed && widget.cursor() != before {
+            super::text::align_caret(widget);
+        }
+        return changed;
     };
     let DataCursor(row, column) = widget.cursor();
     let width = match indentation {

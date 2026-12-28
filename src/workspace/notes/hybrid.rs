@@ -16,7 +16,7 @@ use crate::{
     theme,
     workspace::{
         notebook_sources::SourceLink,
-        text::{byte_at, draw_caret_row, truncate},
+        text::{align_caret, byte_at, draw_caret_row, truncate},
     },
 };
 
@@ -307,10 +307,11 @@ impl Hybrid {
             && let Ok(line) = u16::try_from(line)
         {
             widget.move_cursor(CursorMove::Jump(line, target));
-            return;
+        } else {
+            widget.move_cursor(movement);
         }
 
-        widget.move_cursor(movement);
+        align_caret(widget);
     }
 
     pub(super) fn page_rows(&self) -> usize {
@@ -321,6 +322,7 @@ impl Hybrid {
         let height = i16::try_from(self.page_rows()).unwrap_or(i16::MAX);
         let rows = if down { height } else { -height };
         widget.scroll((rows, 0));
+        align_caret(widget);
     }
 
     pub(super) fn set_page_count(&mut self, count: usize) {
@@ -682,6 +684,30 @@ mod tests {
                 column += word_row.chars().count() + 1;
                 hybrid.move_vertical(&mut widget, true);
                 assert_eq!(widget.cursor(), (0, column));
+            }
+        }
+    }
+
+    #[test]
+    fn vertical_motion_keeps_the_caret_visible_and_insertions_outside_joined_glyphs() {
+        let cases = [("a", "e\u{301}", 1), ("AB", "👩‍🔬", 2), ("ABC", "🧑🏽‍🔬", 2)];
+        for (first, glyph, width) in cases {
+            for down in [true, false] {
+                let mut hybrid = Hybrid::default();
+                let mut widget = editor_widget(&format!("{first}\n{glyph}Z\n{first}"));
+                if !down {
+                    widget.move_cursor(CursorMove::Bottom);
+                }
+                widget.move_cursor(CursorMove::End);
+                render(&mut hybrid, &widget, (24, 3), Hidden, None);
+
+                hybrid.move_vertical(&mut widget, down);
+                let buffer = render(&mut hybrid, &widget, (24, 3), Hidden, None);
+                assert_eq!(buffer[(width, 1)].symbol(), "Z");
+                assert_eq!(buffer[(width, 1)].bg, theme::FOCUS);
+
+                widget.insert_char('X');
+                assert_eq!(widget.lines()[1], format!("{glyph}XZ"));
             }
         }
     }

@@ -25,7 +25,12 @@ pub(in crate::workspace) fn edit_text(field: &mut TextArea<'_>, key: KeyEvent) -
     };
 
     let deleting = matches!(code, KeyCode::Backspace | KeyCode::Delete);
-    if deleting && field.is_selecting() {
+    // Reversing a Shift selection leaves its anchor active even when empty.
+    if deleting
+        && field
+            .selection_range()
+            .is_some_and(|(start, end)| start != end)
+    {
         return field.input(key);
     }
 
@@ -61,6 +66,18 @@ pub(in crate::workspace) fn edit_text(field: &mut TextArea<'_>, key: KeyEvent) -
     let destination = if backward { start } else { end };
     field.move_cursor(CursorMove::Jump(row, destination));
     false
+}
+
+// Vertical movement uses the editor's scalar columns. Finish the glyph when
+// the destination falls between its base and an accent or joined component.
+pub(in crate::workspace) fn align_caret(field: &mut TextArea<'_>) {
+    let DataCursor(row, column) = field.cursor();
+    if let Some((start, end)) = compound_glyph(&field.lines()[row], column)
+        && column > usize::from(start)
+        && let Ok(row) = u16::try_from(row)
+    {
+        field.move_cursor(CursorMove::Jump(row, end));
+    }
 }
 
 fn compound_glyph(line: &str, index: usize) -> Option<(u16, u16)> {
@@ -223,6 +240,34 @@ mod tests {
         assert_eq!(field.yank_text(), "keep");
         assert!(field.undo());
         assert_eq!(field.lines(), &[text]);
+    }
+
+    #[test]
+    fn deleting_after_reversing_a_selection_removes_the_whole_glyph() {
+        for (initial, toward, back, delete) in [
+            (
+                CursorMove::End,
+                KeyCode::Left,
+                KeyCode::Right,
+                KeyCode::Backspace,
+            ),
+            (
+                CursorMove::Jump(0, 1),
+                KeyCode::Right,
+                KeyCode::Left,
+                KeyCode::Delete,
+            ),
+        ] {
+            let mut field = TextArea::from(["A👩‍🔬"]);
+            field.move_cursor(initial);
+            edit_text(&mut field, KeyEvent::new(toward, KeyModifiers::SHIFT));
+            edit_text(&mut field, KeyEvent::new(back, KeyModifiers::SHIFT));
+
+            assert!(edit_text(&mut field, KeyEvent::from(delete)));
+            assert_eq!(field.lines(), &["A"]);
+            assert!(field.undo());
+            assert_eq!(field.lines(), &["A👩‍🔬"]);
+        }
     }
 
     #[test]
