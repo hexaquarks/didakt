@@ -701,6 +701,32 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
+    fn unfocused_thumb_moves_and_stays_distinct_in_every_theme() {
+        let area = Rect::new(0, 0, 10, 4);
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+
+        for name in theme::ThemeName::ALL {
+            let mut endpoints = |start| {
+                let rows = ListRows::new([1; 8], area.height);
+                let bar = Scrollbar::new(area, rows, start).unwrap();
+                let screen = terminal
+                    .draw(|frame| {
+                        bar.draw(frame, false);
+                        name.palette().paint(frame.buffer_mut(), false);
+                    })
+                    .unwrap();
+
+                let x = area.right() - 1;
+                (screen.buffer[(x, 0)].fg, screen.buffer[(x, 3)].fg)
+            };
+
+            let (thumb, track) = endpoints(0);
+            assert_ne!(thumb, track, "{name:?}");
+            assert_eq!(endpoints(4), (track, thumb), "{name:?}");
+        }
+    }
+
+    #[test]
     fn pinned_records_join_the_scrolling_list_without_a_gap_or_overlap() {
         let area = Rect::new(0, 0, 20, 12);
         let rows = || ListRows::new([6, 5, 5, 4, 2, 3], area.height).with_clipped_records();

@@ -145,6 +145,12 @@ impl Theme {
             cell.modifier.insert(Modifier::UNDERLINED);
         }
 
+        // A thin scrollbar uses the same glyph for its thumb and track.
+        // Boost only the thumb so the track cannot become the same color.
+        if cell.symbol() == "▕" && matches!(ink, DIVIDER | SELECTION) {
+            return;
+        }
+
         if surface == PICKER_SELECTION && self.selection == self.elevated {
             (cell.fg, cell.bg) = self.filled(self.primary);
         } else if filled {
