@@ -709,14 +709,6 @@ impl Workspace {
                 rect,
             );
 
-            // The reader border runs through the center of its first cell.
-            if rect.x == area.x {
-                frame.buffer_mut()[(rect.x, rect.y)]
-                    .set_symbol("▐")
-                    .set_fg(fill)
-                    .set_bg(theme::CANVAS);
-            }
-
             if order[index].pinned {
                 // The two-cell pin occupies the close button and its trailing space.
                 if rect.width >= TAB_PADDING {
@@ -745,6 +737,11 @@ impl Workspace {
                 self.hover.borrow().paint(frame, strip.new_tab);
             }
         }
+
+        // The pane border crosses the center of the first cell, even with no tabs.
+        let edge = &mut frame.buffer_mut()[(area.x, area.y)];
+        let fill = edge.bg;
+        edge.set_symbol("▐").set_fg(fill).set_bg(theme::CANVAS);
 
         if let Some(press) = drag
             && let Some(point) = press.drag

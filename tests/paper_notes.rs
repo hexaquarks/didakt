@@ -3708,7 +3708,10 @@ fn all_notes_project_picker_tracks_the_visible_choice_through_scroll_and_resize(
     press(&mut workspace, KeyCode::Char('f'));
     let first = render(&workspace);
     assert!(first.contains("All projects"), "{first}");
-    assert!(first.contains('▐'), "{first}");
+    assert!(
+        first.lines().skip(1).any(|row| row.contains('▐')),
+        "{first}"
+    );
 
     press(&mut workspace, KeyCode::End);
     let last = render(&workspace);

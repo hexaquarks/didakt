@@ -3569,6 +3569,8 @@ fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
     let strip = Rect::new(0, 0, screen.width, 1);
     let border = Rect::new(0, 1, screen.width, 1);
     let empty = label_in(&workspace, screen, strip, "+ Find papers");
+    let edge = label_in(&workspace, screen, strip, "▐+ Find papers");
+    assert_eq!(edge.x, label_in(&workspace, screen, border, "┌").x);
 
     workspace.open(profile.paper("Atlas", 1));
     wait_for_page(&mut workspace, PAGE_ONE);
