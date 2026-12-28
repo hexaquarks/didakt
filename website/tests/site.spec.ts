@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { test, expect, button, selectTool, start } from './fixtures';
+import { test, expect, button, rendered, selectTool, start } from './fixtures';
 
 async function checkAccessibility(page: Page) {
     await page.evaluate(() => document.fonts.ready);
@@ -23,6 +23,11 @@ test('the static site uses the original wordmark and links to real local pages a
 
     for (const path of ['/', '/docs/', '/shortcuts/', '/credits/']) {
         await page.goto(path);
+        if (path === '/') {
+            // Let the opening PDF finish before navigating away in WebKit.
+            await expect(rendered(page, 4)).toContainText('Figure 1');
+        }
+
         await expect(page.locator('h1')).toHaveCount(1);
         const logo = page.locator('header .brand img');
         await expect(logo).toBeVisible();
@@ -71,50 +76,57 @@ test('controls wait for scripts while guide links stay available', async ({ page
     });
 
     const install = page.locator('#install');
-    const cargo = button(install, 'Cargo');
 
     try {
         await page.goto('/#install', { waitUntil: 'commit' });
-        await expect(cargo).toBeDisabled();
         await expect(button(install, 'Copy command')).toBeDisabled();
         await expect(button(page, 'Try the playground')).toBeDisabled();
-        await expect(install.getByRole('link', { name: 'Setup and terminal support' })).toBeVisible();
+        await expect(install.getByRole('link', { name: 'Other installation options' })).toBeVisible();
     } finally {
         scripts.resolve();
     }
 
-    await cargo.click();
-    await expect(install.locator('.command code')).toContainText('cargo install --locked');
+    await expect(button(install, 'Copy command')).toBeEnabled();
     await expect(button(page, 'Try the playground')).toBeEnabled();
 });
 
-test('installation methods copy the right command and explain unavailable copying', async ({ page }) => {
+test('the playground and install precede the optional walkthrough', async ({ page }) => {
+    await page.goto('/');
+    await expect(
+        page.locator('main h2').filter({ hasText: /^(Playground|Install Didakt|Playground walkthrough)$/ })
+    ).toHaveText(['Playground', 'Install Didakt', 'Playground walkthrough']);
+    await expect(page.locator('#playground')).toBeInViewport();
+    await page.getByRole('link', { name: 'Walkthrough' }).click();
+    await expect(page.locator('#walkthrough')).toBeInViewport();
+});
+
+test('installation offers one command and keeps manual alternatives in the guide', async ({ page }) => {
     await page.goto('/#install');
     const install = page.locator('#install');
     await button(install, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute('data-copied', 'brew install hexaquarks/tap/didakt');
-    await button(install, 'Cargo').click();
-
-    const command = await install.locator('.command code').textContent();
-
-    await button(install, 'Copy command').click();
-    expect(command).toBe(await page.locator('html').getAttribute('data-copied'));
-    await expect(page.locator('html')).toHaveAttribute(
-        'data-copied',
-        /^cargo install --locked --git https:.+ --tag v[\d.]+$/
-    );
 
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
     await button(install, 'Copy command').click();
     await expect(install.getByRole('status')).toHaveText('Copy unavailable. Select the text.');
-    await button(install, 'Download').click();
-    await expect(install.getByRole('link', { name: /Download/ })).toHaveAttribute(
+
+    await page.reload();
+    await install.getByRole('link', { name: 'Other installation options' }).click();
+    await expect(page).toHaveURL(/\/docs\/#install$/);
+    await expect(install.locator('h2')).toHaveText('Install Didakt');
+    await expect(install.locator('details[open]')).toHaveCount(0);
+    await install.getByText('Download a binary').click();
+    await expect(install.getByRole('link', { name: /Didakt v/ })).toHaveAttribute(
         'href',
         /didakt\/releases\/tag\/v[\d.]+$/
     );
-    await install.getByRole('link', { name: 'Setup and terminal support' }).click();
-    await expect(page).toHaveURL(/\/docs\/#install$/);
-    await expect(page.locator('h2').first()).toHaveText('Install Didakt');
+    await install.getByText('Build with Cargo').click();
+    const cargo = install.locator('details').filter({ hasText: 'Build with Cargo' });
+    await button(cargo, 'Copy command').click();
+    await expect(page.locator('html')).toHaveAttribute(
+        'data-copied',
+        /^cargo install --locked --git https:.+ --tag v[\d.]+$/
+    );
 });
 
 test('the guide and shortcuts work on a direct visit, filtered searches and empty states', async ({

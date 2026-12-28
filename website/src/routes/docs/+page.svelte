@@ -44,50 +44,44 @@
     <section id="install">
         <h2>Install Didakt</h2>
         <p>
-            Didakt runs on macOS and Linux. For sharp PDF pages, use a terminal with image support, such as
-            Ghostty or kitty.
+            On macOS and Linux, <a href="https://brew.sh/" target="_blank" rel="noreferrer">Homebrew</a> installs
+            Didakt and its dependencies.
         </p>
-        <h3>Homebrew</h3>
-        <p>Homebrew installs Didakt and the MuPDF tools it uses to draw pages.</p>
         <Command command={brew} />
-
-        <h3>Prebuilt binaries</h3>
         <p>
-            Download <a href={repository + '/releases/tag/' + release} target="_blank" rel="noreferrer">
-                Didakt {release}
-            </a>
-            for your system. Choose <code>aarch64</code> for Apple silicon or 64-bit Arm, and
-            <code>x86_64</code>
-            for Intel or AMD. Extract the archive and put the
-            <code>didakt</code> executable on your <code>PATH</code>. Install MuPDF’s <code>mutool</code> separately.
+            Run <code>didakt</code> to open your library. For sharp PDFs, use a terminal with image support such
+            as Ghostty or kitty.
         </p>
 
-        <h3>Build with Cargo</h3>
-        <p>
-            Install Rust, Cargo and MuPDF tools first. On Linux you also need <code>pkg-config</code> and the D-Bus
-            development headers.
-        </p>
-        <Command command={cargo} />
-        <p>
-            For the latest changes, clone the <a href={repository} target="_blank" rel="noreferrer">
-                repository
-            </a> and run this in its root directory.
-        </p>
-        <Command command="cargo install --locked --path ." />
-
-        <h3>First launch</h3>
-        <p>
-            Linux requires the D-Bus runtime. To store API keys on Linux, you also need a Secret Service
-            provider on your session bus.
-        </p>
-        <Command command="didakt" />
-        <p>
-            This guide follows the current source. Your release may have fewer commands. Press <kbd>
-                Ctrl-x
-            </kbd>
-            then <kbd>?</kbd> to see the
-            <a href="/shortcuts/">keybindings</a> in your build.
-        </p>
+        <details>
+            <summary>Download a binary</summary>
+            <p>
+                Choose a <a href={repository + '/releases/tag/' + release} target="_blank" rel="noreferrer">
+                    Didakt {release} archive
+                </a>
+                for macOS or Linux. Use <code>aarch64</code> for Apple silicon or 64-bit Arm and
+                <code>x86_64</code> for Intel or AMD.
+            </p>
+            <p>
+                Extract the archive and run <code>./didakt</code> from that folder. The binary needs MuPDF’s
+                <code>mutool</code> for PDFs.
+            </p>
+        </details>
+        <details>
+            <summary>Build with Cargo</summary>
+            <p>
+                Building from source requires Rust and Cargo. Linux builds also need <code>pkg-config</code>
+                and D-Bus development headers. PDF reading requires MuPDF’s <code>mutool</code>.
+            </p>
+            <Command command={cargo} />
+        </details>
+        <details>
+            <summary>Linux requirements</summary>
+            <p>
+                Didakt uses D-Bus on Linux. Saving API keys also requires a Secret Service provider on your
+                session bus.
+            </p>
+        </details>
     </section>
 
     <section id="browse">
@@ -278,6 +272,21 @@
 </Guide>
 
 <style>
+    details {
+        border-top: 1px solid var(--rule);
+    }
+    details:first-of-type {
+        margin-top: 24px;
+    }
+    summary {
+        padding-block: 14px;
+        color: var(--jade);
+        font-weight: 600;
+    }
+    details[open] {
+        padding-bottom: 20px;
+    }
+
     figure {
         margin-block: 26px 30px;
     }

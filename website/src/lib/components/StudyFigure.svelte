@@ -173,11 +173,11 @@
     figcaption {
         margin-top: 16px;
         color: var(--secondary);
-        font-size: 16px;
+        font-size: 14px;
     }
 
     p {
-        font-size: 18px;
+        font-size: 16px;
         margin: 0 0 12px;
         line-height: 1.4;
     }
@@ -195,7 +195,8 @@
         text-underline-offset: 3px;
     }
 
-    button {
+    button,
+    a {
         padding: 0;
         white-space: nowrap;
     }
