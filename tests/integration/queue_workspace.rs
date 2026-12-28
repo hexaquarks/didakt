@@ -237,7 +237,7 @@ fn paper_identity_is_visible_only_for_matching_continue_reading_titles() {
 
     let mut workspace = profile.workspace();
     enter_queue(&mut workspace);
-    for (width, height) in [(141, 35), (58, 18)] {
+    for (width, height) in [(141, 35), (58, 19)] {
         let screen = wait_at(&mut workspace, "Notes  3 words", width, height);
         assert!(screen.contains("Distinct title"), "{screen}");
         assert!(screen.contains("2611.10001v1"), "{screen}");
@@ -349,7 +349,7 @@ fn both_started_papers_have_matching_cards_and_note_links() {
     let queue = wait_for_screen(
         &mut workspace,
         120,
-        32,
+        33,
         "unavailable covers and notes",
         |screen| screen.matches(" Notes").count() == 2 && screen.matches("No preview").count() == 2,
     );
@@ -562,7 +562,7 @@ fn queue_highlights_the_current_paper_and_keeps_actions_in_one_footer() {
     assert!(!upcoming.contains("Resume p. 9"), "{upcoming}");
 
     key(&mut workspace, KeyCode::Up);
-    let short = wait_at(&mut workspace, "Measuring Long-Range", 55, 10);
+    let short = wait_at(&mut workspace, "Measuring Long-Range", 55, 11);
     assert!(short.contains("Enter  Resume p. 9"), "{short}");
     assert!(!short.contains("PDF on disk"), "{short}");
     assert!(short.contains("━   0%"), "{short}");
@@ -691,7 +691,7 @@ fn queue_without_a_current_paper_keeps_numbered_rows_and_open_at_compact_sizes()
     let mut workspace = profile.workspace();
     enter_queue(&mut workspace);
 
-    let compact = wait_at(&mut workspace, "First paper", 55, 13);
+    let compact = wait_at(&mut workspace, "First paper", 55, 14);
     assert!(compact.contains("Up next  2"), "{compact}");
     assert_numbered_row(&compact, "1", "First paper");
     assert_numbered_row(&compact, "2", "Second paper");
@@ -707,7 +707,7 @@ fn queue_without_a_current_paper_keeps_numbered_rows_and_open_at_compact_sizes()
     );
     assert!(lines.next().unwrap().contains("Page 1"), "{compact}");
 
-    let mut terminal = Terminal::new(TestBackend::new(55, 13)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(55, 14)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
     let author = "Fixture Author";
@@ -718,7 +718,7 @@ fn queue_without_a_current_paper_keeps_numbered_rows_and_open_at_compact_sizes()
         .unwrap();
     assert!(byline_cells.iter().all(|cell| cell.fg == theme::LAVENDER));
 
-    let tiny = wait_at(&mut workspace, "First paper", 36, 7);
+    let tiny = wait_at(&mut workspace, "First paper", 36, 8);
     assert_numbered_row(&tiny, "1", "First paper");
     assert!(tiny.contains("Enter  Open"), "{tiny}");
     assert!(tiny.contains("Actions"), "{tiny}");
@@ -1440,7 +1440,7 @@ fn actions_footer_clicks_cancel_or_run_only_the_visible_selection() {
     enter_queue(&mut workspace);
     wait(&mut workspace, &paper.title);
 
-    for (width, height) in [(144, 43), (80, 24), (38, 12)] {
+    for (width, height) in [(144, 43), (80, 24), (38, 13)] {
         key(&mut workspace, KeyCode::Char('a'));
         let menu = wait_at(&mut workspace, "Cancel", width, height);
         click(&mut workspace, &menu, "Cancel", width, height);

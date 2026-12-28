@@ -831,8 +831,7 @@ impl Workspace {
             return false;
         }
         let active = self.active_tab().unwrap_or_default();
-        let layout = self.workspace_layout(screen);
-        let area = layout.tabs;
+        let area = self.workspace_layout(screen).tabs;
         if !area.contains(point) {
             return false;
         }
@@ -852,8 +851,7 @@ impl Workspace {
                     .into_iter()
                     .find(|(_, rect, _)| rect.contains(point));
                 let Some((index, rect, _)) = hit else {
-                    // Unoccupied border cells still focus the underlying pane.
-                    return !layout.paper.contains(point);
+                    return true;
                 };
 
                 if button == MouseButton::Right {

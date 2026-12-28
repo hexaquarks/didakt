@@ -1769,7 +1769,7 @@ fn compact_notebook_source_links_open_on_click_and_return_to_the_preview() {
         screen(workspace).contains("Read one")
     });
 
-    let compact = Rect::new(0, 0, 55, 13);
+    let compact = Rect::new(0, 0, 55, 14);
     for invalid in ["Page zero", "External"] {
         click_label_at(&mut workspace, invalid, compact);
         let preview = screen_at(&workspace, compact.width, compact.height);
@@ -1784,13 +1784,13 @@ fn compact_notebook_source_links_open_on_click_and_return_to_the_preview() {
         screen_at(workspace, compact.width, compact.height).contains("Read one")
     });
     press(&mut workspace, KeyCode::Char('g'));
-    assert!(screen_at(&workspace, 36, 7).contains("p. 2  Untitled paper"));
+    assert!(screen_at(&workspace, 36, 8).contains("p. 2  Untitled paper"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
     // The first visit established the page limit. Enter stays in Sources.
     wait_for_text(&mut workspace, "Page 88 unavailable. PDF has 3 physical");
     assert!(workspace.active_document().is_none());
-    let returned = screen_at(&workspace, 36, 7);
+    let returned = screen_at(&workspace, 36, 8);
     assert!(returned.contains("❯ Page 88 unavailable"), "{returned}");
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);

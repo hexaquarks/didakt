@@ -410,9 +410,9 @@ fn dashboard_sidebar_resize_shows_its_saved_width_at_the_limit() {
     }
 
     let dashboard = draw(&workspace, COLUMNS, ROWS);
-    assert_eq!(dashboard[(COLUMNS - 8, 0)].symbol(), "┌");
+    assert_eq!(dashboard[(COLUMNS - 8, 1)].symbol(), "┌");
     let widened = draw(&workspace, COLUMNS + 10, ROWS);
-    assert_eq!(widened[(COLUMNS - 8, 0)].symbol(), "┌");
+    assert_eq!(widened[(COLUMNS - 8, 1)].symbol(), "┌");
 }
 
 fn label_location(screen: &Buffer, label: &str) -> (u16, u16) {
@@ -735,7 +735,7 @@ fn shutdown_retries_the_latest_divider_after_a_temporary_save_failure() {
 
     let restored = Workspace::with_profile(library, cache).unwrap();
     let wide = draw(&restored, COLUMNS, ROWS);
-    assert_eq!(wide[(SIDEBAR_WIDTH + 10, 0)].symbol(), "┌");
+    assert_eq!(wide[(SIDEBAR_WIDTH + 10, 1)].symbol(), "┌");
 }
 
 #[test]

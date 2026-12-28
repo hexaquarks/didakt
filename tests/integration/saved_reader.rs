@@ -624,7 +624,7 @@ fn saved_field_search_preserves_subject_selection_return_and_clear() {
 
 #[test]
 fn saved_search_previews_and_cancels_without_losing_the_selected_edition() {
-    for (width, height) in [(160, 44), (100, 24), (80, 24), (55, 13), (36, 7)] {
+    for (width, height) in [(160, 44), (100, 24), (80, 24), (55, 13), (36, 8)] {
         let profile = TestProfile::new();
         let mut workspace = saved_dashboard(&profile, &["Atlas", "Binary stars", "Comet"]);
         let screen = Rect::new(0, 0, width, height);
@@ -947,7 +947,7 @@ fn a_failed_return_refresh_keeps_open_disabled_until_retry_succeeds() {
     );
     assert!(!failed.contains("Enter  Open"), "{failed}");
 
-    let screen = Rect::new(0, 0, 36, 7);
+    let screen = Rect::new(0, 0, 36, 8);
     let tiny = render_at(&workspace, screen.width, screen.height);
     assert!(tiny.contains("Load failed"), "{tiny}");
     assert!(
@@ -1044,7 +1044,7 @@ fn sidebar_divider_drag_keeps_the_saved_filter_and_its_focus() {
 
 #[test]
 fn a_failed_removal_keeps_retry_clickable_alongside_the_error() {
-    for (width, height) in [(100, 24), (36, 7)] {
+    for (width, height) in [(100, 24), (36, 8)] {
         let profile = TestProfile::new();
         let mut workspace = saved_dashboard(&profile, &["Atlas"]);
         let screen = Rect::new(0, 0, width, height);
@@ -1054,14 +1054,16 @@ fn a_failed_removal_keeps_retry_clickable_alongside_the_error() {
         let original = fs::read(root.join(record)).unwrap();
 
         press(&mut workspace, KeyCode::Char('x'));
-        let prompt = render_at(&workspace, width, height);
+        // The full-screen dialog can use the row normally reserved for tabs.
+        let dialog_height = height - 1;
+        let prompt = render_at(&workspace, width, dialog_height);
         assert!(prompt.contains("Remove from Library?"));
-        if height == 7 {
+        if dialog_height == 7 {
             assert!(prompt.contains("More"));
             press(&mut workspace, KeyCode::Right);
-            assert!(render_at(&workspace, width, height).contains("› Cancel"));
+            assert!(render_at(&workspace, width, dialog_height).contains("› Cancel"));
             press(&mut workspace, KeyCode::PageDown);
-            assert!(render_at(&workspace, width, height).contains("kept."));
+            assert!(render_at(&workspace, width, dialog_height).contains("kept."));
         }
         fs::rename(&root, &backup).unwrap();
         fs::write(&root, "library path is unavailable").unwrap();
@@ -1092,7 +1094,7 @@ fn open_and_retry_remain_clickable_at_36_columns_with_an_unreadable_record() {
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
     let malformed = profile.library_dir().join("broken.json");
     fs::write(&malformed, "{").unwrap();
-    let screen = Rect::new(0, 0, 36, 7);
+    let screen = Rect::new(0, 0, 36, 8);
     let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     press(&mut workspace, KeyCode::Char('r'));
     press(&mut workspace, KeyCode::Enter);
@@ -1149,7 +1151,7 @@ fn a_filtered_result_keeps_the_unreadable_warning_and_actions_at_36_columns() {
     let mut workspace = saved_dashboard(&profile, &["Atlas", "Binary stars"]);
     let malformed = profile.library_dir().join("broken.json");
     fs::write(&malformed, "{").unwrap();
-    let screen = Rect::new(0, 0, 36, 7);
+    let screen = Rect::new(0, 0, 36, 8);
     let edition = "2501.01234v2";
 
     let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
@@ -1207,7 +1209,7 @@ fn applied_search_keeps_the_empty_message_and_clear_action_in_a_short_pane() {
         assert!(workspace.handle_paste(query.into()));
         press(&mut workspace, KeyCode::Enter);
 
-        let filtered = render_at(&workspace, 36, 8);
+        let filtered = render_at(&workspace, 36, 9);
         assert!(filtered.contains("No matching saved papers"), "{filtered}");
         assert!(filtered.contains("Clear filters"), "{filtered}");
         assert!(
@@ -1244,7 +1246,7 @@ fn applied_search_keeps_the_query_and_count_when_its_prefix_no_longer_fits() {
 
 #[test]
 fn filtered_empty_library_shows_the_unreadable_warning_and_one_retry() {
-    for (width, height) in [(160, 44), (55, 13), (36, 7)] {
+    for (width, height) in [(160, 44), (55, 13), (36, 8)] {
         let profile = TestProfile::new();
         let mut workspace = saved_dashboard(&profile, &["Atlas", "Binary stars"]);
         let malformed = profile.library_dir().join("broken.json");
@@ -1745,10 +1747,10 @@ fn compact_dashboard_distinguishes_versions_of_a_long_title() {
     press(&mut workspace, KeyCode::Tab);
     wait_for_screen(&mut workspace, "astro.GA");
 
-    let first = render_at(&workspace, 40, 12);
+    let first = render_at(&workspace, 40, 13);
     assert!(first.contains("2501.01234v1"), "{first}");
     press(&mut workspace, KeyCode::Down);
-    let second = render_at(&workspace, 40, 12);
+    let second = render_at(&workspace, 40, 13);
     assert!(second.contains("2501.01234v2"), "{second}");
 }
 
@@ -2213,7 +2215,7 @@ fn compact_saved_cards_show_zero_progress_alongside_the_edition_and_note() {
     wait_for_screen(&mut workspace, " Notes");
 
     for columns in [30, 34, 42] {
-        let narrow = render_at(&workspace, columns, 12);
+        let narrow = render_at(&workspace, columns, 13);
         assert!(narrow.contains("2501.01234v1"), "{narrow}");
         assert!(narrow.contains("━   0%"), "{narrow}");
 
@@ -3557,6 +3559,38 @@ fn paper_tabs_keep_browse_query_through_repeated_plus_switches_and_close_all() {
     assert!(workspace.active_document().is_none());
     assert!(render(&workspace).contains("nebula"));
     label_in(&workspace, screen, row, "+ Find papers");
+}
+
+#[test]
+fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Atlas"]);
+    let screen = Rect::new(0, 0, 144, 43);
+    let strip = Rect::new(0, 0, screen.width, 1);
+    let border = Rect::new(0, 1, screen.width, 1);
+    let empty = label_in(&workspace, screen, strip, "+ Find papers");
+
+    workspace.open(profile.paper("Atlas", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+    let title = label_in(&workspace, screen, strip, "Atlas");
+    let plus = label_in(&workspace, screen, strip, "+");
+    let corner = label_in(&workspace, screen, border, "┌");
+    assert_eq!(empty, title);
+    assert_eq!(corner.x + 1, title.x);
+
+    let rule = format!("┌{}┐", "─".repeat(usize::from(screen.width - corner.x - 2)));
+    let check_strip = |workspace: &Workspace| {
+        assert_eq!(label_in(workspace, screen, strip, "Atlas"), title);
+        assert_eq!(label_in(workspace, screen, strip, "+"), plus);
+        assert_eq!(label_in(workspace, screen, border, &rule), corner);
+    };
+
+    press(&mut workspace, KeyCode::Esc);
+    check_strip(&workspace);
+    click(&mut workspace, screen, plus);
+    release_tab(&mut workspace, screen, plus);
+    label_in(&workspace, screen, screen, "Subjects");
+    check_strip(&workspace);
 }
 
 #[test]

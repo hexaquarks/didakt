@@ -454,7 +454,7 @@ fn closing_the_zoomed_reader_behind_browse_restores_a_usable_list() {
         wait(&mut workspace, &result.title);
         key(&mut workspace, KeyCode::Esc);
         wait(&mut workspace, "Continue reading");
-        pdf_screen::wait_for_screen(&mut workspace, 64, 17, "Continue reading", |_| true);
+        pdf_screen::wait_for_screen(&mut workspace, 64, 18, "Continue reading", |_| true);
 
         key(&mut workspace, KeyCode::Enter);
         pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");

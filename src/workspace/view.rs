@@ -78,13 +78,7 @@ impl Workspace {
             }
         }
 
-        let framed = if self.browse.is_some() {
-            browse_has_frame(layout.paper)
-        } else {
-            self.reader.is_none() && pane_content(layout.paper) != layout.paper
-        };
-        layout.reserve_tabs(framed);
-
+        layout.reserve_tabs();
         footer::place(self, &mut layout);
         layout
     }
@@ -95,13 +89,7 @@ pub(super) fn fits_wide_panes(area: Rect) -> bool {
 }
 
 impl WorkspaceLayout {
-    fn reserve_tabs(&mut self, framed: bool) {
-        // Reuse the top rule so compact lists keep their last row and footer.
-        if framed {
-            self.tabs = Rect::new(self.paper.x + 1, self.paper.y, self.paper.width - 2, 1);
-            return;
-        }
-
+    fn reserve_tabs(&mut self) {
         let Some(area) = [self.paper, self.chat]
             .into_iter()
             .filter(|pane| !pane.is_empty())
@@ -324,6 +312,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
             allow_hover: !workspace.overlay_open(),
         },
     );
+    workspace.draw_tabs(frame, layout.tabs);
     if workspace.browse.is_some() {
         workspace.dashboard.hide();
         let focused = workspace.focus.get() == Focus::Content;
@@ -333,7 +322,6 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         } else {
             layout.paper
         };
-        workspace.draw_tabs(frame, layout.tabs);
         discovery::view::draw(frame, inner, workspace, framed, layout.footer.height());
         discovery::view::footer_controls(workspace, &mut layout.footer);
         draw_browse_note_recovery(frame, &layout);
@@ -465,13 +453,11 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
     let area = layout.paper;
     if area.is_empty() {
         workspace.dashboard.hide();
-        workspace.draw_tabs(frame, layout.tabs);
         return;
     }
 
     let focused = workspace.focus.get() == Focus::Content;
     draw_pane_border(frame, area, focused && !workspace.overlay_open());
-    workspace.draw_tabs(frame, layout.tabs);
     let inner = pane_content(layout.content_pane(area));
     let allow_hover = !workspace.overlay_open();
     let hover = workspace.hover.borrow();

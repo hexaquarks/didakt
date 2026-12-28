@@ -954,7 +954,7 @@ fn compact_saved_shows_what_distinguishes_long_project_names() {
             "{screen}"
         );
 
-        app.terminal.backend_mut().resize(36, 7);
+        app.terminal.backend_mut().resize(36, 8);
         let tiny = app.screen();
         assert!(tiny.contains(cohort), "{tiny}");
         assert!(tiny.contains("2611.34934v1"), "{tiny}");
@@ -974,7 +974,7 @@ fn tiny_saved_keeps_both_distinct_cohorts_visible_after_direct_add() {
     let mut app = Fixture::new();
     app.wait("Budget Study");
     app.click("Budget Study", 25);
-    app.terminal.backend_mut().resize(36, 7);
+    app.terminal.backend_mut().resize(36, 8);
 
     for cohort in PROJECT_COHORTS {
         app.open_create_and_add(&format!("{LONG_PROJECT_PREFIX} {cohort}"));
