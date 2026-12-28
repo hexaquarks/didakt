@@ -388,6 +388,17 @@ impl Paper {
             .unwrap_or_default()
     }
 
+    pub(crate) fn publication_year(&self) -> Option<i32> {
+        self.published_at
+            .map(|date| date.year())
+            .or_else(|| self.publication.as_ref()?.year)
+    }
+
+    pub(crate) fn discovery_time(&self) -> Option<OffsetDateTime> {
+        self.published_at
+            .or_else(|| self.publication.as_ref()?.indexed_at)
+    }
+
     // A PMC edition can arrive after the original MED record was saved.
     // Keep the archive identifier and digest intact for page-specific state.
     pub(crate) fn medline_id(&self) -> Option<&str> {
