@@ -1058,6 +1058,52 @@ fn opening_an_observed_announcement_leaves_it_unread_when_search_confirms_it() {
 }
 
 #[test]
+fn a_busy_subject_shows_the_first_page_before_completion_and_survives_interruption() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    write_followed_subjects(&library);
+    let store = InboxStore::new(&library);
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+    open_inbox(&mut workspace);
+
+    let request = next_request(&mut workspace);
+    let mut paper = sample_paper();
+    paper.title = "First available paper".into();
+    paper.categories = vec!["astro-ph.GA".into()];
+    paper.published_at = Some(OffsetDateTime::now_utc() - Span::hours(1));
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request: request.clone(),
+        result: CoverageResult::Progress(vec![paper.clone()]),
+    }));
+    wait(&mut workspace, |app| {
+        render(app, 144, 43).contains("First available paper")
+    });
+    assert!(render(&workspace, 144, 43).contains("Checking"));
+    assert_eq!(store.load().unwrap().checkpoint("astro-ph.GA"), None);
+
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request,
+        result: CoverageResult::Offline("Disconnected".into()),
+    }));
+    wait(&mut workspace, |app| {
+        render(app, 144, 43).contains("Offline")
+    });
+    assert!(render(&workspace, 144, 43).contains("First available paper"));
+    assert_eq!(store.load().unwrap().checkpoint("astro-ph.GA"), None);
+
+    press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
+    let retry = next_request(&mut workspace);
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request: retry,
+        result: CoverageResult::Complete(vec![paper]),
+    }));
+    wait(&mut workspace, |_| {
+        store.load().unwrap().checkpoint("astro-ph.GA").is_some()
+    });
+    assert_eq!(store.load().unwrap().events().len(), 1);
+}
+
+#[test]
 fn empty_followed_inbox_distinguishes_offline_from_a_quiet_week_and_offers_browse() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");

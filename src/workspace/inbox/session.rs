@@ -332,7 +332,8 @@ impl Inbox {
 
         if matches!(
             completion.result,
-            CoverageResult::Complete(_)
+            CoverageResult::Progress(_)
+                | CoverageResult::Complete(_)
                 | CoverageResult::WithHistory { .. }
                 | CoverageResult::Announcements(_)
         ) {
@@ -357,7 +358,8 @@ impl Inbox {
                 CoverageResult::Offline(reason) => {
                     self.complete_request(&request, RefreshStatus::Offline(reason))
                 }
-                CoverageResult::Complete(_)
+                CoverageResult::Progress(_)
+                | CoverageResult::Complete(_)
                 | CoverageResult::WithHistory { .. }
                 | CoverageResult::Announcements(_) => {
                     unreachable!("coverage with papers is persisted in the worker")
@@ -431,7 +433,9 @@ impl Inbox {
             Reply::Edited { edit, data } => self.finish_edit(edit, data),
             Reply::Applied { request, data } => match data {
                 Ok((state, status)) => {
-                    self.complete_request(&request, status);
+                    if status != RefreshStatus::InProgress {
+                        self.complete_request(&request, status);
+                    }
                     self.replace_state(state);
                 }
                 Err(error) => {

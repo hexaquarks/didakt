@@ -50,6 +50,7 @@ pub struct CoverageCompletion {
 
 #[derive(Debug)]
 pub enum CoverageResult {
+    Progress(Vec<Paper>),
     Complete(Vec<Paper>),
     // Only the normal interval is complete. Keep its hidden metadata
     // separate from the older page so late indexing still counts.
@@ -69,7 +70,8 @@ pub enum CoverageResult {
 pub(super) struct CoverageJob {
     pub request: CoverageRequest,
     pub daily_fallback: bool,
-    sampling_history: bool,
+    history_before: Option<OffsetDateTime>,
+    sent_progress: bool,
     window_start: OffsetDateTime,
     window_end: OffsetDateTime,
     final_minute: OffsetDateTime,
@@ -82,14 +84,23 @@ pub(super) struct CoverageJob {
 
 impl CoverageJob {
     pub fn new(request: CoverageRequest) -> Self {
-        let window_start = request.coverage_start();
+        let covered_from = request.coverage_start();
         let final_minute = utc_minute(request.through);
+        let oldest = final_minute.saturating_sub(SEARCH_WINDOW);
+        let history_before =
+            (request.seed_if_empty && covered_from > oldest).then_some(covered_from);
+        let window_start = if history_before.is_some() {
+            oldest
+        } else {
+            covered_from
+        };
         let window_end = window_start.saturating_add(SEARCH_WINDOW).min(final_minute);
 
         Self {
             request,
             daily_fallback: false,
-            sampling_history: false,
+            history_before,
+            sent_progress: false,
             window_start,
             window_end,
             final_minute,
@@ -111,21 +122,49 @@ impl CoverageJob {
         )
     }
 
-    pub fn accept_page(&mut self, page: SearchPage) -> Option<CoverageResult> {
+    pub fn accept_page(&mut self, mut page: SearchPage) -> Option<CoverageResult> {
+        // A very busy week must not prevent checking the ordinary interval.
+        if page.total >= SEARCH_RESULT_CAP
+            && self.window_end == self.final_minute
+            && let Some(start) = self.history_before.take()
+        {
+            self.window_start = start;
+            self.reset_page();
+            self.papers.clear();
+            return None;
+        }
+
         if let Err(reason) = self.validate_page(&page) {
             return Some(CoverageResult::Limited {
                 reason: reason.into(),
             });
         }
 
-        if self.sampling_history {
-            return Some(CoverageResult::WithHistory {
-                covered: std::mem::take(&mut self.papers).into_values().collect(),
-                history: page.papers,
-            });
+        let end_offset = self.offset + page.papers.len();
+        if let Some(boundary) = self.history_before {
+            // The query is newest first. Once we cross the ordinary interval
+            // no later page is needed to finish that interval.
+            let recent = page
+                .papers
+                .iter()
+                .take_while(|paper| paper.published_at >= Some(boundary))
+                .count();
+            if page.papers[recent..]
+                .iter()
+                .any(|paper| paper.published_at >= Some(boundary))
+            {
+                return Some(CoverageResult::Limited {
+                    reason: "The arXiv response crossed the date boundary out of order".into(),
+                });
+            }
+
+            if recent < page.papers.len() || end_offset == page.total {
+                let history = page.papers.split_off(recent);
+                let more = end_offset < page.total;
+                return self.finish_seed(page.papers, history, boundary, more);
+            }
         }
 
-        let end_offset = self.offset + page.papers.len();
         self.total = Some(page.total);
 
         if end_offset < page.total {
@@ -147,10 +186,6 @@ impl CoverageJob {
         }
 
         if self.window_end == self.final_minute {
-            if self.request.seed_if_empty && self.start_history_sample() {
-                return None;
-            }
-
             let papers = std::mem::take(&mut self.papers).into_values().collect();
             return Some(CoverageResult::Complete(papers));
         }
@@ -160,28 +195,62 @@ impl CoverageJob {
         None
     }
 
-    fn start_history_sample(&mut self) -> bool {
-        if self
-            .papers
+    fn finish_seed(
+        &mut self,
+        recent: Vec<Paper>,
+        history: Vec<Paper>,
+        boundary: OffsetDateTime,
+        more: bool,
+    ) -> Option<CoverageResult> {
+        let expected = self.offset + recent.len();
+        self.collect_papers(recent);
+        if self.window_ids.len() != expected {
+            return Some(CoverageResult::Limited {
+                reason: "The arXiv result set shifted between pages".into(),
+            });
+        }
+
+        if self.has_readable_paper() {
+            let papers = std::mem::take(&mut self.papers).into_values().collect();
+            return Some(CoverageResult::Complete(papers));
+        }
+
+        // Hidden recent records can crowd the first readable older paper
+        // off a mixed page. Allow the same one-page history budget as before.
+        if more
+            && !history.is_empty()
+            && history.len() < query::MAX_RESULTS
+            && !self.request.include_without_pdf
+            && !history.iter().any(|paper| paper.id.has_pdf())
+        {
+            self.window_end = boundary - Duration::MINUTE;
+            self.reset_page();
+            return None;
+        }
+
+        Some(CoverageResult::WithHistory {
+            covered: std::mem::take(&mut self.papers).into_values().collect(),
+            history,
+        })
+    }
+
+    fn has_readable_paper(&self) -> bool {
+        self.papers
             .values()
             .any(|paper| self.request.include_without_pdf || paper.id.has_pdf())
-        {
-            return false;
+    }
+
+    pub(super) fn first_results(&mut self) -> Option<CoverageResult> {
+        if !self.request.seed_if_empty || self.sent_progress || !self.has_readable_paper() {
+            return None;
         }
 
-        // Never sample a catch-up interval. Its normal search already
-        // reaches at least a week back, even after advancing the window.
-        let oldest = self.final_minute.saturating_sub(SEARCH_WINDOW);
-        let covered_from = self.request.coverage_start();
-        if covered_from <= oldest {
-            return false;
-        }
-
-        self.sampling_history = true;
-        self.window_start = oldest;
-        self.window_end = covered_from - Duration::MINUTE;
-        self.reset_page();
-        true
+        // One early write per empty subject. The final result still certifies
+        // all pages and applies any papers collected since the first display.
+        self.sent_progress = true;
+        Some(CoverageResult::Progress(
+            self.papers.values().cloned().collect(),
+        ))
     }
 
     fn validate_page(&self, page: &SearchPage) -> Result<(), &'static str> {

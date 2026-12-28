@@ -321,12 +321,13 @@ fn check_coverage(
         Some(CoverageCompletion { request, result })
     } else {
         // A long catch-up shares the worker with other followed subjects.
-        let job = queue
+        let mut job = queue
             .coverage
             .remove(index)
             .expect("active coverage is still queued");
+        let progress = job.first_results();
         queue.coverage.push_back(job);
-        None
+        progress.map(|result| CoverageCompletion { request, result })
     }
 }
 

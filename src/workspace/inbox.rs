@@ -168,6 +168,7 @@ impl InboxEvent {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum RefreshStatus {
+    InProgress,
     Complete,
     Limited(String),
     Offline(String),
@@ -412,7 +413,9 @@ impl InboxState {
             return RefreshStatus::Stale;
         }
 
-        let (papers, history, complete) = match result {
+        let partial = matches!(result, CoverageResult::Progress(_));
+        let (papers, history, submitted) = match result {
+            CoverageResult::Progress(papers) => (papers, None, true),
             CoverageResult::Complete(papers) => (papers, None, true),
             CoverageResult::WithHistory { covered, history } => (covered, Some(history), true),
             CoverageResult::Announcements(papers) => (papers, None, false),
@@ -426,7 +429,7 @@ impl InboxState {
         let older = history.into_iter().flatten().map(|paper| (paper, true));
 
         for (paper, history_sample) in covered.chain(older) {
-            if !complete && !paper.categories.contains(&request.subject) {
+            if !submitted && !paper.categories.contains(&request.subject) {
                 continue;
             }
 
@@ -444,12 +447,12 @@ impl InboxState {
                 }),
                 Entry::Occupied(entry) => {
                     let event = entry.into_mut();
-                    event.merge_metadata(paper, complete);
+                    event.merge_metadata(paper, submitted);
                     event
                 }
             };
 
-            if !complete {
+            if !submitted {
                 if !event.subjects.contains(&request.subject) {
                     event.announcement_subjects.insert(request.subject.clone());
                 }
@@ -468,7 +471,10 @@ impl InboxState {
             }
         }
 
-        if !complete {
+        if partial {
+            return RefreshStatus::InProgress;
+        }
+        if !submitted {
             // Daily announcements include replacements and cannot certify the submitted-date range.
             return RefreshStatus::Limited("Only daily announcements are available".into());
         }
