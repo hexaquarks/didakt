@@ -154,8 +154,26 @@ impl Picker {
             .unwrap_or(Sources::All);
     }
 
+    fn scroll(&mut self, dialog: &Dialog, forward: bool) {
+        // Reveal the next enabled row beyond the viewport without toggling it.
+        let mut indices = std::array::from_fn::<_, { OPTIONS.len() }, _>(|index| index);
+        if !forward {
+            indices.reverse();
+        }
+        let mut seen_visible_row = false;
+        for index in indices {
+            if !dialog.options[index].is_empty() {
+                seen_visible_row = true;
+            } else if seen_visible_row && self.available(OPTIONS[index]) {
+                self.focus = OPTIONS[index];
+                break;
+            }
+        }
+    }
+
     fn handle(&mut self, event: Event, screen: Rect) -> Option<Control> {
-        let visible = Dialog::new(screen, self.focus).labels_visible();
+        let dialog = Dialog::new(screen, self.focus);
+        let visible = dialog.labels_visible();
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Control::Cancel),
@@ -169,8 +187,19 @@ impl Picker {
                 }
                 _ => {}
             },
-            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
-                return self.target(Position::new(mouse.column, mouse.row), screen);
+            Event::Mouse(mouse) => {
+                let point = Position::new(mouse.column, mouse.row);
+                if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                    return self.target(point, screen);
+                }
+
+                if visible && dialog.options.iter().any(|row| row.contains(point)) {
+                    match mouse.kind {
+                        MouseEventKind::ScrollDown => self.scroll(&dialog, true),
+                        MouseEventKind::ScrollUp => self.scroll(&dialog, false),
+                        _ => {}
+                    }
+                }
             }
             _ => {}
         }
@@ -334,4 +363,43 @@ fn dialog_ignores_unlabelled_provider_clicks_and_keys() {
         picker.handle(click(wide), wide),
         Some(Control::Choice(Sources::Arxiv))
     ));
+}
+
+#[test]
+fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
+    use crossterm::event::{KeyModifiers, MouseEvent};
+
+    let mouse = |row: Rect, kind| {
+        Event::Mouse(MouseEvent {
+            column: row.x,
+            row: row.y,
+            kind,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    for height in [7, 8] {
+        let screen = Rect::new(0, 0, 80, height);
+        let mut workspace = Workspace::default();
+        workspace.screen.set(screen);
+        workspace.open_provider_picker();
+        let initial = Dialog::new(screen, Sources::All);
+        assert!(initial.options[4].is_empty());
+
+        workspace.handle_provider_picker(mouse(initial.options[1], MouseEventKind::ScrollDown));
+        let picker = workspace.provider_picker.as_ref().unwrap();
+        assert_eq!(picker.focus, Sources::Doaj);
+        assert_eq!(picker.choice, Sources::All);
+
+        let scrolled = Dialog::new(screen, picker.focus);
+        let click = MouseEventKind::Down(MouseButton::Left);
+        workspace.handle_provider_picker(mouse(scrolled.options[4], click));
+        workspace.handle_provider_picker(Event::Key(KeyCode::Enter.into()));
+        assert_eq!(workspace.editor_settings.inbox_provider, Sources::Doaj);
+
+        workspace.open_provider_picker();
+        workspace.handle_provider_picker(mouse(scrolled.options[1], MouseEventKind::ScrollUp));
+        let picker = workspace.provider_picker.as_ref().unwrap();
+        assert_eq!(picker.focus, Sources::All);
+        assert_eq!(picker.choice, Sources::Doaj);
+    }
 }
