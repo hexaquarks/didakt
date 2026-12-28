@@ -88,14 +88,6 @@
                 Page {experiment.page}
             </button>
         </p>
-        <button disabled={!session.ready} onclick={() => openPage(4)} aria-label="Read figure 1 on page 4">
-            Figure 1
-        </button>
-        from
-        <a href="https://doi.org/10.1371/journal.pone.0092895" target="_blank" rel="noreferrer">
-            Jelbert et al. (2014)
-        </a>,
-        <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>
     </figcaption>
 </figure>
 
@@ -190,16 +182,11 @@
         font-weight: 650;
     }
 
-    button,
-    a {
+    button {
         display: inline;
         color: var(--accent);
         text-decoration: underline;
         text-underline-offset: 3px;
-    }
-
-    button,
-    a {
         padding: 0;
         white-space: nowrap;
     }

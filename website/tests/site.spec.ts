@@ -298,7 +298,7 @@ test('the study links always return to the correct paper and figure', async ({ p
     await expect(button(page, 'Cited by 1')).toBeVisible();
     await button(page, 'Open paper notes').click();
     await expect(page.getByRole('textbox', { name: 'Paper notes' })).toHaveValue(/Figure 1/);
-    await button(page, 'Read figure 1 on page 4').click();
+    await button(page, 'Page 4, read the result').click();
     await expect(page.locator('.count')).toHaveText('4/9');
 });
 
@@ -515,4 +515,12 @@ test('wheel scrolling updates the guide while the pointer stays over a different
     await expect(current).toHaveText('Citations and export');
     await page.locator('#browse').evaluate((node) => node.scrollIntoView());
     await expect(current).toHaveText('Find a paper');
+});
+
+test('credits keep the paper sources available on demand', async ({ page }) => {
+    await page.goto('/credits/');
+    const sources = page.locator('#papers');
+    await expect(sources.getByRole('link', { name: /^PDF of / })).toHaveCount(0);
+    await sources.locator('summary').click();
+    await expect(sources.getByRole('link', { name: /^PDF of / })).toHaveCount(6);
 });

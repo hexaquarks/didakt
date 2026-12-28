@@ -96,7 +96,7 @@
     <nav aria-label="Footer">
         <a href="/docs/">Docs</a>
         <a href="/shortcuts/">Shortcuts</a>
-        <a href="/credits/">Papers and credits</a>
+        <a href="/credits/">Credits</a>
         <a href={repository + '/blob/main/LICENSE'} target="_blank" rel="noreferrer">MIT license</a>
     </nav>
 </footer>
