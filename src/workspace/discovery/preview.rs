@@ -635,7 +635,8 @@ fn load_thumbnail(
     };
     let revision = CoverRevision::read(&pdf)?;
     let cached_image = if let CoverRevision::Cached(source) = revision {
-        let image = cache.verified_thumbnail_path(&key.paper, pdf.path(), cancelled)?;
+        let image =
+            cache.verified_thumbnail_path(&key.paper, source.open(pdf.path())?, cancelled)?;
         Some((image, source))
     } else {
         None

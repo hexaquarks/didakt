@@ -103,10 +103,10 @@ impl PdfCache {
     pub(crate) fn verified_thumbnail_path(
         &self,
         id: &PaperId,
-        pdf: &Path,
+        pdf: fs::File,
         cancelled: &AtomicBool,
     ) -> io::Result<PathBuf> {
-        let source = BufReader::new(open_pdf_file(pdf)?);
+        let source = BufReader::new(pdf);
         let digest = thumbnail_digest(source, || cancelled.load(Ordering::Relaxed))?;
         external::check_edition_digest(id, || Ok(digest.clone()))?;
 

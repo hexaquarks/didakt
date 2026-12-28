@@ -521,7 +521,8 @@ fn load_thumbnail(
 
     let thumbnail = match revision {
         Revision::Cached(revision) => {
-            let image = pdfs.verified_thumbnail_path(&key.id, pdf.path(), cancelled)?;
+            let image =
+                pdfs.verified_thumbnail_path(&key.id, revision.open(pdf.path())?, cancelled)?;
             renderer.render_cached(pdf.path(), &image, revision, key.bounds, cancelled)?
         }
         _ => renderer.render(pdf.path(), key.bounds, cancelled)?,

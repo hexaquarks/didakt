@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{self, BufReader},
+    io::{self, BufRead, BufReader, Write},
     num::{NonZeroU32, NonZeroUsize},
     ops::Range,
     path::Path,
@@ -43,8 +43,10 @@ pub(crate) struct PdfRevision {
 
 impl PdfRevision {
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
-        let metadata = crate::pdf::regular_file_metadata(path)?;
+        Self::from_metadata(crate::pdf::regular_file_metadata(path)?)
+    }
 
+    fn from_metadata(metadata: fs::Metadata) -> io::Result<Self> {
         Ok(Self {
             modified: metadata.modified()?,
             bytes: metadata.len(),
@@ -56,8 +58,19 @@ impl PdfRevision {
         })
     }
 
+    pub(crate) fn open(self, pdf: &Path) -> io::Result<fs::File> {
+        let file = crate::pdf::open_pdf_file(pdf)?;
+        self.check_revision(Self::from_metadata(file.metadata()?)?)?;
+
+        Ok(file)
+    }
+
     fn check(self, pdf: &Path) -> io::Result<()> {
-        if Self::read(pdf)? != self {
+        self.check_revision(Self::read(pdf)?)
+    }
+
+    fn check_revision(self, current: Self) -> io::Result<()> {
+        if current != self {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "PDF changed during thumbnail rendering",
@@ -225,7 +238,8 @@ fn cached_raster(
     let raster = match read_cached_image(image) {
         Some(raster) => raster,
         None => {
-            let raster = first_page(pdf, cancelled)?;
+            let snapshot = cover_snapshot(pdf, revision, cancelled)?;
+            let raster = first_page(snapshot.path(), cancelled)?;
             let _ = write_cached_image(image, &raster, pdf, revision);
             raster
         }
@@ -235,6 +249,32 @@ fn cached_raster(
     revision.check(pdf)?;
 
     Ok(raster)
+}
+
+// MuPDF opens its input by name. On a cache miss give it a private copy
+// so a link retargeted during rendering cannot poison another PDF's cover.
+fn cover_snapshot(
+    pdf: &Path,
+    revision: PdfRevision,
+    cancelled: &AtomicBool,
+) -> io::Result<NamedTempFile> {
+    let mut source = BufReader::new(revision.open(pdf)?);
+    let mut snapshot = NamedTempFile::new()?;
+
+    loop {
+        raster::check_cancelled(cancelled)?;
+        let bytes = source.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+
+        snapshot.write_all(bytes)?;
+        let count = bytes.len();
+        source.consume(count);
+    }
+
+    revision.check(pdf)?;
+    Ok(snapshot)
 }
 
 pub(super) fn first_page(path: &Path, cancelled: &AtomicBool) -> io::Result<DynamicImage> {
@@ -472,6 +512,37 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         let cached = cached_raster(&pdf, &cover, revision, &cancelled).unwrap();
         assert_eq!(cached, image);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_retargeted_link_cannot_mix_cover_sources() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let link = directory.path().join("paper.pdf");
+        let first = fs::canonicalize("tests/fixtures/pixel-smoke.pdf").unwrap();
+        let second = fs::canonicalize("tests/fixtures/graphics-pages.pdf").unwrap();
+        symlink(&first, &link).unwrap();
+
+        let revision = PdfRevision::read(&link).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let snapshot = cover_snapshot(&link, revision, &cancelled).unwrap();
+
+        fs::remove_file(&link).unwrap();
+        symlink(&second, &link).unwrap();
+        assert_eq!(
+            revision.open(&link).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert!(cover_snapshot(&link, revision, &cancelled).is_err());
+        let rendered = first_page(snapshot.path(), &cancelled).unwrap();
+
+        fs::remove_file(&link).unwrap();
+        symlink(&first, &link).unwrap();
+        revision.check(&link).unwrap();
+        assert_eq!(rendered, first_page(&first, &cancelled).unwrap());
+        assert_ne!(rendered, first_page(&second, &cancelled).unwrap());
     }
 
     #[cfg(unix)]
