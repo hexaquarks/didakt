@@ -1783,7 +1783,9 @@ fn disconnected_tmux_viewer_keeps_drag_rows_until_the_reader_closes() {
     let directory = tempfile::tempdir().unwrap();
     let socket = directory.path().join("viewer.sock");
     backend.tmux = true;
-    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(&socket));
+    backend.recovery_client = Some(super::terminal::TmuxGraphicsClient::disconnected(
+        &socket, false,
+    ));
 
     let home = ReadingPosition::default();
     settle_viewport(&mut terminal, &mut graphics, &pdf.document, VIEWPORT, home);
