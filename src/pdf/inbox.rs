@@ -116,6 +116,12 @@ impl PdfCache {
             return false;
         }
 
+        // A larger file cannot be one of our downloads. Leave it outside the
+        // budget so a local replacement cannot evict every subsequent arrival.
+        if metadata.len() > super::external::MAX_PDF_BYTES as u64 {
+            return false;
+        }
+
         if is_unshared_file(metadata) {
             return true;
         }
@@ -184,6 +190,43 @@ mod tests {
         assert_eq!(fs::read(unrelated).unwrap(), b"locally replaced");
         assert_eq!(fs::read(record).unwrap(), pdf);
         assert_eq!(fs::read(original).unwrap(), pdf);
+    }
+
+    #[test]
+    fn oversized_local_replacement_does_not_evict_later_arrivals() {
+        use std::time::Duration;
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        fs::create_dir(root.path().join("inbox")).unwrap();
+
+        let pdf = include_bytes!("../../tests/fixtures/graphics-pages.pdf");
+        let digest = blake3::hash(pdf).to_string();
+        let original = PaperId::openalex("W1", &digest).unwrap();
+        let path = cache.inbox_path(&original).unwrap();
+        let replacement = fs::File::create(&path).unwrap();
+        replacement.set_len(INBOX_CACHE_BYTES + 1).unwrap();
+        replacement
+            .set_modified(SystemTime::now() + Duration::from_secs(60))
+            .unwrap();
+
+        let mut arrivals = Vec::new();
+        for work in ["W2", "W3"] {
+            let id = PaperId::openalex(work, &digest).unwrap();
+            let mut staged = NamedTempFile::new_in(root.path()).unwrap();
+            staged.write_all(pdf).unwrap();
+            let preview = PreviewPdf::Staged(Arc::new(staged.into_temp_path()));
+            cache.keep_preview(id.clone(), preview);
+            cache.keep_inbox_pdf(&id).unwrap();
+            arrivals.push(id);
+        }
+        drop(cache);
+
+        assert_eq!(fs::metadata(path).unwrap().len(), INBOX_CACHE_BYTES + 1);
+        let reopened = PdfCache::new(root.path().to_owned());
+        for id in arrivals {
+            assert!(reopened.open_cached(&id, false).unwrap().is_some());
+        }
     }
 
     #[test]
