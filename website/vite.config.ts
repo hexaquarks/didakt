@@ -12,7 +12,8 @@ export default defineConfig({
                 '../data/catalog/subjects.tsv',
                 '../data/catalog/aliases.tsv',
                 '../data/catalog/europe-pmc.tsv',
-                '../data/catalog/doaj.tsv'
+                '../data/catalog/doaj.tsv',
+                '../data/catalog/repositories.tsv'
             ]
         }
     }

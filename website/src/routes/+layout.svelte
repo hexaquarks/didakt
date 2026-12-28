@@ -151,7 +151,7 @@
         gap: 3px;
         padding: 8px 0;
         color: inherit;
-        text-underline-offset: 5px;
+        transition: color 150ms ease;
     }
 
     .external {
@@ -161,7 +161,6 @@
     nav a:hover,
     nav a[aria-current] {
         color: var(--accent);
-        text-decoration: underline;
     }
 
     .menu {

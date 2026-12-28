@@ -191,6 +191,11 @@
         white-space: nowrap;
     }
 
+    button:hover {
+        color: var(--ink);
+        text-decoration: none;
+    }
+
     @media (max-width: 740px) {
         figure {
             max-width: 520px;

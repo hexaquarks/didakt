@@ -7,6 +7,7 @@
     const chapters = [
         { id: 'install', title: 'Installation' },
         { id: 'browse', title: 'Find a paper' },
+        { id: 'providers', title: 'Search providers' },
         { id: 'read', title: 'Read a PDF' },
         { id: 'library', title: 'Queue and projects' },
         { id: 'notes', title: 'Notes and notebooks' },
@@ -91,14 +92,8 @@
             </li>
         </ol>
         <p>
-            Didakt searches arXiv for preprints, Europe PMC for biomedical research and OpenAlex across
-            fields. Open Settings with <kbd>prefix</kbd> <kbd>s</kbd> to choose sources or limit results to papers
-            with readable PDFs.
-        </p>
-        <p>
-            The <a href="#source">source build</a> also searches open access journals through DOAJ, psychology preprints
-            on PsyArXiv and articles from HAL and eLife. For working papers and technical reports, try the World
-            Bank, OSTI or USGS.
+            Open Settings with <kbd>prefix</kbd> <kbd>s</kbd> to choose providers or limit results to papers with
+            readable PDFs.
         </p>
         {@render example(
             'browse',
@@ -113,6 +108,36 @@
             to see recent papers from the subjects you follow. Press <kbd>f</kbd> to show unread papers and
             <kbd>m</kbd> to change a paper’s read status. Press <kbd>b</kbd> to browse more subjects.
         </p>
+    </section>
+
+    <section id="providers">
+        <h2>Search providers</h2>
+        <p>
+            The <a href="#source">source build</a> covers 10 providers across 26 research fields. The v0.3.0 download
+            includes arXiv, OpenAlex and Europe PMC.
+        </p>
+        <dl class="providers">
+            <dt>arXiv</dt>
+            <dd>Preprints in physics, mathematics and computer science</dd>
+            <dt>OpenAlex</dt>
+            <dd>Research across disciplines</dd>
+            <dt>Europe PMC</dt>
+            <dd>Biomedical and life science articles and preprints</dd>
+            <dt>DOAJ</dt>
+            <dd>Articles in open access journals</dd>
+            <dt>HAL</dt>
+            <dd>Research in the sciences and humanities</dd>
+            <dt>PsyArXiv</dt>
+            <dd>Psychology and behavioral science preprints</dd>
+            <dt>OSTI</dt>
+            <dd>Energy research and technical reports</dd>
+            <dt>World Bank</dt>
+            <dd>Working papers on economics and development</dd>
+            <dt>eLife</dt>
+            <dd>Biology and medicine research articles</dd>
+            <dt>USGS</dt>
+            <dd>Scientific reports on geology, water and ecosystems</dd>
+        </dl>
     </section>
 
     <section id="read">
@@ -280,6 +305,23 @@
 </Guide>
 
 <style>
+    .providers {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 12px clamp(14px, 3vw, 36px);
+        margin: 24px 0 0;
+    }
+
+    .providers dt {
+        font-weight: 650;
+        color: var(--ink);
+    }
+
+    .providers dd {
+        margin: 0;
+        color: var(--secondary);
+    }
+
     aside {
         --tone: var(--accent);
         margin-block: 24px;

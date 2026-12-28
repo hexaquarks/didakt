@@ -71,6 +71,7 @@
 
 @media (hover: hover) {
     .terminal button:enabled:hover {
+        text-decoration: none;
         color: white;
         background: #353c4a;
     }

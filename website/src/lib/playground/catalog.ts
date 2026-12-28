@@ -2,8 +2,25 @@ import source from '../../../../data/catalog/subjects.tsv?raw';
 import aliases from '../../../../data/catalog/aliases.tsv?raw';
 import europe from '../../../../data/catalog/europe-pmc.tsv?raw';
 import doaj from '../../../../data/catalog/doaj.tsv?raw';
+import repositories from '../../../../data/catalog/repositories.tsv?raw';
 
-export const providers = ['All providers', 'arXiv', 'OpenAlex', 'Europe PMC', 'DOAJ'] as const;
+const repositoryNames = {
+    hal: 'HAL',
+    psyarxiv: 'PsyArXiv',
+    osti: 'OSTI',
+    worldbank: 'World Bank',
+    elife: 'eLife',
+    usgs: 'USGS'
+} as const;
+
+export const providers = [
+    'All providers',
+    'arXiv',
+    'OpenAlex',
+    'Europe PMC',
+    'DOAJ',
+    ...Object.values(repositoryNames)
+] as const;
 export type Provider = (typeof providers)[number];
 
 interface SubjectRow {
@@ -32,6 +49,19 @@ function catalog() {
     }
     const europeById = new Map(rows(europe).map(([id, key]) => [id, key]));
     const doajIds = new Set(rows(doaj).map(([id]) => id));
+    const repositoriesById = new Map<string, Provider[]>();
+    for (const [id, key] of rows(repositories)) {
+        const [prefix] = key.split(':');
+        const provider = repositoryNames[prefix as keyof typeof repositoryNames];
+        if (!provider) {
+            throw new Error('Unknown repository in the subject catalog: ' + prefix);
+        }
+
+        const names = repositoriesById.get(id) ?? [];
+        names.push(provider);
+        repositoriesById.set(id, names);
+    }
+
     const byId = new Map<string, SubjectRow>();
     const roots: SubjectRow[] = [];
 
@@ -55,6 +85,8 @@ function catalog() {
         if (doajIds.has(id)) {
             routes.push('DOAJ');
         }
+
+        routes.push(...(repositoriesById.get(id) ?? []));
 
         const terms = [code, name, ...(aliasesById.get(id) ?? []), europeById.get(id), arxiv]
             .join(' ')

@@ -549,11 +549,34 @@ test('the terminal caret keeps blinking after a click unless motion is reduced',
     await expect(cursor).toHaveCSS('animation-name', 'none');
 });
 
-test('the homepage links to the Zotero source build instructions', async ({ page }) => {
+test('the homepage highlights search and the guide lists all ten providers', async ({ page, hasTouch }) => {
     await page.goto('/');
-    await page.getByRole('link', { name: 'Bring your Zotero library' }).click();
-    await expect(page).toHaveURL(/\/docs\/#zotero$/);
-    await expect(page.locator('#zotero')).toBeInViewport();
+    await expect(page.locator('.summary')).toContainText('Search millions of papers across 10 providers');
+    await expect(page.locator('.summary')).not.toContainText('Zotero');
+
+    if (hasTouch) {
+        await button(page, 'Open menu').click();
+    }
+    const docs = page.locator('header').getByRole('link', { name: 'Docs' });
+    if (!hasTouch) {
+        await docs.hover();
+        await expect(docs).toHaveCSS('text-decoration-line', 'none');
+    }
+    await docs.click();
+
+    await page.getByRole('link', { name: 'Search providers' }).click();
+    await expect(page.locator('#providers dt')).toHaveText([
+        'arXiv',
+        'OpenAlex',
+        'Europe PMC',
+        'DOAJ',
+        'HAL',
+        'PsyArXiv',
+        'OSTI',
+        'World Bank',
+        'eLife',
+        'USGS'
+    ]);
     await expect(page.locator('#library')).toContainText('Zotero RDF');
     await expect(page.locator('#help')).toContainText('Open in PDF viewer');
 });
