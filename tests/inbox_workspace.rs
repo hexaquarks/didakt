@@ -1794,17 +1794,10 @@ fn doaj_star_survives_restart_in_the_inbox_picker() {
     let mut workspace = open();
     press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
     press(&mut workspace, KeyCode::Char('u'), KeyModifiers::NONE);
-    let providers = render(&workspace, 120, 28);
-    assert!(providers.contains("DOAJ"), "{providers}");
+    click_label(&mut workspace, 120, 28, "DOAJ");
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
 
-    for action in [
-        KeyCode::Up,
-        KeyCode::Char(' '),
-        KeyCode::Enter,
-        KeyCode::Char('f'),
-    ] {
-        press(&mut workspace, action, KeyModifiers::NONE);
-    }
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
     for letter in "doaj:linguistics".chars() {
         press(&mut workspace, KeyCode::Char(letter), KeyModifiers::NONE);
     }
