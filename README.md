@@ -31,9 +31,18 @@ The screenshot shows sample papers, a scripted chat, and sample weekly quota dat
 
 ## Supported providers
 
-- [arXiv](https://arxiv.org/)
-- [OpenAlex](https://openalex.org/)
-- [Europe PMC](https://europepmc.org/)
+| Provider | What you'll find |
+| --- | --- |
+| [arXiv](https://arxiv.org/) | Preprints in physics, math, computer science and related fields |
+| [OpenAlex](https://openalex.org/) | Research papers across all disciplines |
+| [Europe PMC](https://europepmc.org/) | Articles and preprints in medicine and the life sciences |
+| [DOAJ](https://doaj.org/) | Articles from open access journals |
+| [HAL](https://hal.science/) | Journal articles in the humanities, social sciences and STEM |
+| [PsyArXiv](https://osf.io/preprints/psyarxiv) | Preprints in psychology and behavioral science |
+| [OSTI](https://www.osti.gov/) | U.S. Department of Energy research papers and technical reports |
+| [World Bank](https://www.worldbank.org/en/research/brief/world-bank-policy-research-working-papers) | Working papers on economics and international development |
+| [eLife](https://elifesciences.org/) | Research articles in biology and medicine |
+| [USGS](https://pubs.usgs.gov/) | Scientific reports on geology, water and the environment |
 
 ## Install
 
