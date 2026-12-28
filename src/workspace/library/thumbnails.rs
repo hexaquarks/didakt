@@ -99,7 +99,7 @@ struct Cover {
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
-enum Revision {
+pub(in crate::workspace) enum Revision {
     Missing,
     Staged(PdfRevision),
     Cached(PdfRevision),
@@ -425,22 +425,24 @@ impl Cover {
             return self.revision == revision;
         }
 
-        // A prepared cover can outlive its temporary PDF in the preview LRU.
-        self.url == paper.pdf_url
-            && (self.revision == revision
-                || matches!(self.revision, Revision::Staged(_)) && revision == Revision::Missing)
+        self.url == paper.pdf_url && self.revision.matches(revision)
     }
 }
 
 impl Revision {
-    fn probe(pdfs: &PdfCache, id: &PaperId) -> io::Result<Self> {
+    pub(in crate::workspace) fn matches(self, current: Self) -> bool {
+        // A prepared cover can outlive its temporary PDF in the preview LRU.
+        self == current || matches!(self, Self::Staged(_)) && current == Self::Missing
+    }
+
+    pub(in crate::workspace) fn probe(pdfs: &PdfCache, id: &PaperId) -> io::Result<Self> {
         match pdfs.local_preview_pdf(id)? {
             Some(pdf) => Self::read(&pdf),
             None => Ok(Self::Missing),
         }
     }
 
-    fn read(pdf: &PreviewPdf) -> io::Result<Self> {
+    pub(in crate::workspace) fn read(pdf: &PreviewPdf) -> io::Result<Self> {
         let revision = PdfRevision::read(pdf.path())?;
 
         Ok(match pdf {
@@ -511,7 +513,7 @@ fn load_thumbnail(
     };
 
     let _transfer = pdfs.reserve_pdf(&key.id, Some(cancelled))?;
-    let pdf = match pdfs.verified_preview(&key.id)? {
+    let pdf = match pdfs.local_preview_pdf(&key.id)? {
         Some(pdf) => pdf,
         None => pdfs.download_preview_pdf(&key.id, &cover.url, cancelled)?,
     };
@@ -519,7 +521,7 @@ fn load_thumbnail(
 
     let thumbnail = match revision {
         Revision::Cached(revision) => {
-            let image = pdfs.thumbnail_path(&key.id, &revision.cache_key())?;
+            let image = pdfs.verified_thumbnail_path(&key.id, pdf.path(), cancelled)?;
             renderer.render_cached(pdf.path(), &image, revision, key.bounds, cancelled)?
         }
         _ => renderer.render(pdf.path(), key.bounds, cancelled)?,

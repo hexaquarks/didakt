@@ -56,18 +56,6 @@ impl PdfRevision {
         })
     }
 
-    #[cfg(unix)]
-    pub(crate) fn cache_key(self) -> String {
-        let (device, inode) = self.file_identity;
-        let (seconds, nanos) = self.changed_at;
-        format!("{}-{device}-{inode}-{seconds}-{nanos}", self.bytes)
-    }
-
-    #[cfg(not(unix))]
-    pub(crate) fn cache_key(self) -> String {
-        self.bytes.to_string()
-    }
-
     fn check(self, pdf: &Path) -> io::Result<()> {
         if Self::read(pdf)? != self {
             return Err(io::Error::new(
@@ -234,7 +222,7 @@ fn cached_raster(
 ) -> io::Result<DynamicImage> {
     raster::check_cancelled(cancelled)?;
     revision.check(pdf)?;
-    let raster = match read_cached_image(image, revision) {
+    let raster = match read_cached_image(image) {
         Some(raster) => raster,
         None => {
             let raster = first_page(pdf, cancelled)?;
@@ -269,11 +257,8 @@ fn page_raster(
     Ok(raster)
 }
 
-fn read_cached_image(path: &Path, revision: PdfRevision) -> Option<DynamicImage> {
+fn read_cached_image(path: &Path) -> Option<DynamicImage> {
     let file = crate::pdf::open_pdf_file(path).ok()?;
-    if file.metadata().ok()?.modified().ok()? != revision.modified {
-        return None;
-    }
 
     // Allow one pixel for rounding when scaling the page.
     let max_edge = THUMBNAIL_EDGE_PIXELS + raster::RASTER_ROUNDING_PIXELS;
@@ -296,14 +281,15 @@ fn write_cached_image(
         .parent()
         .ok_or_else(|| io::Error::other("Missing thumbnail directory"))?;
     fs::create_dir_all(directory)?;
+    if !fs::symlink_metadata(directory)?.is_dir() {
+        return Ok(());
+    }
     let mut staged = NamedTempFile::new_in(directory)?;
 
     image
         .write_to(staged.as_file_mut(), ImageFormat::Png)
         .map_err(io::Error::other)?;
 
-    // Stamp the source revision, so a repair racing publication cannot give an old image a fresh timestamp.
-    staged.as_file().set_modified(revision.modified)?;
     if crate::pdf::can_refresh_sidecar(path)? && PdfRevision::read(pdf)? == revision {
         staged.persist(path)?;
     }
@@ -491,14 +477,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn thumbnail_reads_skip_linked_pipes() {
-        let source = NamedTempFile::new().unwrap();
-        let revision = PdfRevision::read(source.path()).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let cover = directory.path().join("cover.png");
 
         crate::pdf::check_linked_pipe(cover.clone(), move || {
             assert!(PdfRevision::read(&cover).is_err());
-            assert!(read_cached_image(&cover, revision).is_none());
+            assert!(read_cached_image(&cover).is_none());
         });
     }
 

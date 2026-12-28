@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io,
     num::{NonZeroU32, NonZeroUsize},
     sync::{
@@ -18,9 +18,10 @@ use ratatui::{
 };
 
 use crate::{
-    page_graphics::{PdfRevision, Thumbnail, ThumbnailRenderer},
+    page_graphics::{Thumbnail, ThumbnailRenderer},
     paper::{Paper, PaperId},
-    pdf::{PdfCache, PreviewPdf},
+    pdf::PdfCache,
+    workspace::library::thumbnails::Revision as CoverRevision,
 };
 
 use super::view::{COMPACT_THUMBNAIL_BOUNDS, DETAILS_THUMBNAIL_BOUNDS};
@@ -71,12 +72,18 @@ enum Access {
 }
 
 enum Outcome {
-    Ready(Vec<Thumbnail>),
+    Ready(PreparedCover),
     NeedsDownload,
+}
+
+struct PreparedCover {
+    revision: CoverRevision,
+    thumbnails: Vec<Thumbnail>,
 }
 
 struct Job {
     key: Key,
+    initial_revision: Option<CoverRevision>,
     result: Receiver<io::Result<Outcome>>,
     cancelled: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -97,11 +104,11 @@ pub(in crate::workspace) struct Preview {
     position: Option<Position>,
     moving_down: bool,
     jobs: Vec<Job>,
-    failed: HashSet<Key>,
+    failed: HashMap<Key, Option<CoverRevision>>,
     recent_failures: LruCache<PaperId, Instant>,
     needs_download: HashSet<PaperId>,
     next_download: Option<Instant>,
-    cached: LruCache<Key, Vec<Thumbnail>>,
+    cached: LruCache<Key, PreparedCover>,
     uploads: Vec<String>,
     retired: Vec<NonZeroU32>,
 }
@@ -117,7 +124,7 @@ impl Default for Preview {
             position: None,
             moving_down: true,
             jobs: Vec::new(),
-            failed: HashSet::new(),
+            failed: HashMap::new(),
             recent_failures: LruCache::new(RECENT_FAILURES),
             needs_download: HashSet::new(),
             next_download: None,
@@ -193,6 +200,7 @@ impl Preview {
                 .cached
                 .get_mut(&cached)
                 .unwrap()
+                .thumbnails
                 .iter_mut()
                 .find(|page| page.matches_bounds(key.bounds))
                 .expect("cached thumbnail matches the drawn bounds");
@@ -203,7 +211,7 @@ impl Preview {
             return Status::Ready;
         }
 
-        if self.failed.contains(&key) {
+        if self.failed_for_current_pdf(&key) {
             return Status::Unavailable;
         }
 
@@ -327,7 +335,7 @@ impl Preview {
         }
 
         self.failed
-            .retain(|key| self.requests.iter().any(|request| request.key == *key));
+            .retain(|key, _| self.requests.iter().any(|request| request.key == *key));
         self.needs_download.retain(|paper| {
             self.requests
                 .iter()
@@ -395,15 +403,27 @@ impl Preview {
             match spawn(request, access) {
                 Ok(job) => self.jobs.push(job),
                 Err(_) => {
-                    self.failed.insert(request.key.clone());
+                    let revision = self.revision(&request.key);
+                    self.failed.insert(request.key.clone(), revision);
                     self.recent_failures.put(request.key.paper.clone(), now);
                 }
             }
         }
     }
 
+    fn revision(&self, key: &Key) -> Option<CoverRevision> {
+        CoverRevision::probe(self.pdfs.as_ref()?, &key.paper).ok()
+    }
+
+    fn failed_for_current_pdf(&self, key: &Key) -> bool {
+        // A repair can finish before the old worker reports its failure.
+        self.failed
+            .get(key)
+            .is_some_and(|revision| *revision == self.revision(key))
+    }
+
     fn needs_job(&self, request: &Request) -> bool {
-        !self.failed.contains(&request.key) && self.cached_key(&request.key).is_none()
+        !self.failed_for_current_pdf(&request.key) && self.cached_key(&request.key).is_none()
     }
 
     fn can_preload(&self, request: &Request, now: Instant) -> bool {
@@ -416,13 +436,29 @@ impl Preview {
     }
 
     fn cached_key(&self, requested: &Key) -> Option<&Key> {
-        // The same prepared size can fit more than one layout with different margins.
-        self.cached.iter().find_map(|(key, thumbnails)| {
-            (key.paper == requested.paper
-                && thumbnails
-                    .iter()
-                    .any(|page| page.matches_bounds(requested.bounds)))
-            .then_some(key)
+        // A warmed neighbor can change on disk before it becomes the selection.
+        // Probe metadata only, and only when a cover for this paper exists.
+        let mut covers = self
+            .cached
+            .iter()
+            .filter(|(key, _)| key.paper == requested.paper)
+            .peekable();
+        covers.peek()?;
+        let current = match &self.pdfs {
+            Some(pdfs) => Some(CoverRevision::probe(pdfs, &requested.paper).ok()?),
+            None => None,
+        };
+
+        covers.find_map(|(key, cover)| {
+            if current.is_some_and(|revision| !cover.revision.matches(revision)) {
+                return None;
+            }
+
+            cover
+                .thumbnails
+                .iter()
+                .any(|page| page.matches_bounds(requested.bounds))
+                .then_some(key)
         })
     }
 
@@ -446,16 +482,17 @@ impl Preview {
             }
 
             match output {
-                Some(Outcome::Ready(thumbnails)) => {
+                Some(Outcome::Ready(cover)) => {
                     self.needs_download.remove(&job.key.paper);
                     self.recent_failures.pop(&job.key.paper);
-                    self.cache(job.key.clone(), thumbnails);
+                    self.failed.remove(&job.key);
+                    self.cache(job.key.clone(), cover);
                 }
                 Some(Outcome::NeedsDownload) => {
                     self.needs_download.insert(job.key.paper.clone());
                 }
                 None => {
-                    self.failed.insert(job.key.clone());
+                    self.failed.insert(job.key.clone(), job.initial_revision);
                     self.recent_failures.put(job.key.paper.clone(), now);
                 }
             }
@@ -471,10 +508,10 @@ impl Preview {
         !self.jobs.is_empty() && self.selected.is_some()
     }
 
-    fn cache(&mut self, key: Key, thumbnails: Vec<Thumbnail>) {
-        if let Some((_, evicted)) = self.cached.push(key, thumbnails) {
+    fn cache(&mut self, key: Key, cover: PreparedCover) {
+        if let Some((_, evicted)) = self.cached.push(key, cover) {
             self.retired
-                .extend(evicted.iter().flat_map(Thumbnail::uploaded_ids));
+                .extend(evicted.thumbnails.iter().flat_map(Thumbnail::uploaded_ids));
         }
     }
 
@@ -508,7 +545,7 @@ impl Preview {
         self.retired.extend(
             self.cached
                 .iter()
-                .flat_map(|(_, thumbnails)| thumbnails)
+                .flat_map(|(_, cover)| &cover.thumbnails)
                 .flat_map(Thumbnail::uploaded_ids),
         );
         self.cached.clear();
@@ -537,6 +574,7 @@ impl Job {
         access: Access,
     ) -> io::Result<Self> {
         let key = request.key.clone();
+        let initial_revision = CoverRevision::probe(&cache, &key.paper).ok();
         let url = request.url.clone();
         let (sender, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -553,6 +591,7 @@ impl Job {
 
         Ok(Self {
             key,
+            initial_revision,
             result,
             cancelled,
             worker: Some(worker),
@@ -589,15 +628,15 @@ fn load_thumbnail(
     cancelled: &AtomicBool,
 ) -> io::Result<Outcome> {
     let _transfer = cache.reserve_pdf(&key.paper, Some(cancelled))?;
-    let pdf = match cache.verified_preview(&key.paper)? {
+    let pdf = match cache.local_preview_pdf(&key.paper)? {
         Some(pdf) => pdf,
         None if matches!(access, Access::LocalOnly) => return Ok(Outcome::NeedsDownload),
         None => cache.download_preview_pdf(&key.paper, url, cancelled)?,
     };
-    let cached_image = if matches!(&pdf, PreviewPdf::Cached(_)) {
-        let revision = PdfRevision::read(pdf.path())?;
-        let image = cache.thumbnail_path(&key.paper, &revision.cache_key())?;
-        Some((image, revision))
+    let revision = CoverRevision::read(&pdf)?;
+    let cached_image = if let CoverRevision::Cached(source) = revision {
+        let image = cache.verified_thumbnail_path(&key.paper, pdf.path(), cancelled)?;
+        Some((image, source))
     } else {
         None
     };
@@ -617,7 +656,10 @@ fn load_thumbnail(
         cache.keep_preview(key.paper.clone(), pdf);
     }
 
-    Ok(Outcome::Ready(thumbnails))
+    Ok(Outcome::Ready(PreparedCover {
+        revision,
+        thumbnails,
+    }))
 }
 
 #[cfg(test)]
