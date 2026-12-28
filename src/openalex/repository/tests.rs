@@ -333,6 +333,10 @@ fn elife_uses_the_full_author_list_of_the_verified_edition() {
             .block_on(shared.verify(work, work.copies(), false))
             .unwrap();
         let paper = paper.unwrap();
+        assert_eq!(
+            paper.id.source_url(),
+            "https://elifesciences.org/articles/12345v2"
+        );
         assert_eq!(paper.authors, ["Anna James", "Study Group"]);
         assert_eq!(paper.title, "A working model");
         assert_eq!(paper.summary, "First. Second.");
@@ -372,7 +376,9 @@ fn osti_checks_the_authority_label_type_and_fulltext_identifier() {
     response.total = Some(4);
     let page = osti::page(&search, &response).unwrap();
     assert_eq!(page.results[0].copies().len(), 1);
-    assert_eq!(page.results[0].metadata().unwrap().authors, ["Ari Lee"]);
+    let report = page.results[0].metadata().unwrap();
+    assert_eq!(report.authors, ["Ari Lee"]);
+    assert_eq!(report.id.source_url(), "https://www.osti.gov/biblio/24561");
     assert!(page.results[1].key().is_none());
     assert!(page.results[2].key().is_none());
     assert!(page.results[3].external_only());
@@ -399,6 +405,10 @@ fn world_bank_keeps_service_order_and_rejects_another_reports_link() {
     assert_eq!(work.key(), Some("WB-000000000000000001"));
     assert_eq!(work.copies()[0].scheme(), "https");
     assert_eq!(work.metadata().unwrap().authors, ["Kim Lee", "Ray Ng"]);
+    assert_eq!(
+        work.metadata().unwrap().id.source_url(),
+        "https://documents.worldbank.org/curated/en/000000000000000001"
+    );
     assert!(page.results[1].external_only());
 }
 
@@ -409,12 +419,15 @@ fn usgs_reports_filter_release_day_title_series_and_size_locally() {
         "title":"Groundwater levels", "language":"English", "indexId":"sir20205123",
         "publicationType":{"text":"Report"}, "doi":"10.3133/sir20205123",
         "seriesTitle":{"text":"Scientific Investigations Report", "code":"SIR"},
+        "contributors":{"authors":[{"family":"Lee","given":"Sam","middleInitial":"M."}]},
         "displayToPublicDate":"2026-12-21T14:00:00Z", "publicationDate":"2020-01-10",
         "links":[{"type":{"text":"Document"}, "linkFileType":{"text":"pdf"},
             "url":"https://pubs.usgs.gov/sir/2020/5123/sir20205123.pdf","size":"4 MB"}]
     });
     let mut oversize = report.clone();
     oversize["links"][0]["size"] = "57 MB".into();
+    let mut gigabytes = report.clone();
+    gigabytes["links"][0]["size"] = "1 GB".into();
     let mut other = report.clone();
     other["seriesTitle"]["code"] = "FS".into();
     let mut old = report.clone();
@@ -423,15 +436,237 @@ fn usgs_reports_filter_release_day_title_series_and_size_locally() {
     unrelated["title"] = "Marine species".into();
 
     let rows = json!({
-        "pageNumber":"1", "pageRowStart":"0", "pageSize":"25", "recordCount":5,
-        "records":[report, oversize, other, old, unrelated]
+        "pageNumber":"1", "pageRowStart":"0", "pageSize":"25", "recordCount":6,
+        "records":[report, oversize, gigabytes, other, old, unrelated]
     });
     let page = usgs::page(&search, &serde_json::to_vec(&rows).unwrap()).unwrap();
     let work = &page.results[0];
     assert_eq!(work.copies().len(), 1);
     let paper = work.metadata().unwrap();
+    assert_eq!(
+        paper.id.source_url(),
+        "https://pubs.usgs.gov/publication/sir20205123"
+    );
+    assert_eq!(paper.authors, ["Sam M. Lee"]);
     assert_eq!(paper.publication.unwrap().journal_year, Some(2020));
     assert_eq!(work.publication_date(), search.from);
     assert!(page.results[1].external_only());
-    assert!(page.results[2..].iter().all(|row| row.key().is_none()));
+    assert!(page.results[2].external_only());
+    assert!(page.results[3..].iter().all(|row| row.key().is_none()));
+}
+
+#[test]
+fn repository_metadata_honors_totals_withdrawals_and_backoff() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = Url::parse(&format!(
+        "http://{}/records",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let server = std::thread::spawn(move || {
+        for status in [
+            "200 OK",
+            "410 Gone",
+            "500 Internal Server Error",
+            "429 Too Many Requests",
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = BufReader::new(&stream)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect::<Vec<_>>();
+            assert!(
+                request
+                    .iter()
+                    .any(|line| line.eq_ignore_ascii_case("accept: application/json"))
+            );
+            let headers = "Connection: close\r\nX-Total-Count: 41\r\nContent-Length: 2";
+            write!(stream, "HTTP/1.1 {status}\r\n{headers}\r\n\r\n[]").unwrap();
+        }
+    });
+
+    let directory = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(directory.path().to_owned());
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let runtime = runtime();
+    let fetch = || runtime.block_on(fetch_metadata(&cache, &http, Repository::Osti, url.clone()));
+    let page = fetch().unwrap().unwrap();
+    assert_eq!(page.total, Some(41));
+    assert_eq!(page.bytes, b"[]");
+    assert!(fetch().unwrap().is_none());
+    let failure = fetch().err().unwrap();
+    assert!(failure.into_message().contains("500"));
+
+    let throttled = fetch().err().unwrap();
+    assert!(throttled.into_message().contains("paused"));
+    server.join().unwrap();
+
+    assert!(
+        cache
+            .repositories
+            .gate(Repository::Osti)
+            .available(Repository::Osti)
+            .is_err()
+    );
+    assert!(
+        cache
+            .repositories
+            .gate(Repository::Hal)
+            .available(Repository::Hal)
+            .is_ok()
+    );
+}
+
+#[test]
+fn repository_arrivals_reuse_a_dated_range_but_reject_foreign_subjects() {
+    use crate::openalex::inbox::{ArrivalFilter, ArrivalRequest};
+
+    let directory = tempfile::tempdir().unwrap();
+    let shared = shared(&directory);
+    let mut worker = Worker::new(shared.clone());
+    let runtime = runtime();
+    let (progress, _updates) = std::sync::mpsc::channel();
+    let day = date("2026-12-21").unwrap();
+    let key = "hal:machine-learning";
+    let mut request = ArrivalRequest {
+        generation: 1,
+        filter: ArrivalFilter::Repository(Repository::Osti, key),
+        from: day,
+        through: day.next_day().unwrap(),
+        include_without_pdf: false,
+        start: 0,
+        known: Default::default(),
+        continuation: false,
+        previous_sample: Default::default(),
+        checkpoint: None,
+    };
+    assert!(
+        runtime
+            .block_on(worker.arrivals(request.clone(), &progress))
+            .is_err()
+    );
+
+    request.filter = ArrivalFilter::Repository(Repository::Hal, key);
+    let range = arrival_url(Repository::Hal, key, day, request.through, 0, false);
+    let search = Search::from_key(&range).unwrap();
+    let mut article = hal_article(1);
+    article["uri_s"] = "https://hal.science/hal-00000001v2".into();
+    let rows = json!({"response":{"numFound":1,"start":0,"docs":[article]}});
+    enqueue(&shared, hal::url(&search), rows);
+    stage(&shared, hal_file(1), FIXTURE);
+
+    let first = runtime
+        .block_on(worker.arrivals(request.clone(), &progress))
+        .unwrap();
+    assert_eq!(first.papers.len(), 1);
+    assert_eq!(first.papers[0].id.work_id(), "HAL-hal-00000001");
+    assert!(first.papers[0].id.has_pdf());
+    assert_eq!(
+        first.papers[0].id.source_url(),
+        "https://hal.science/hal-00000001v2"
+    );
+
+    request.continuation = true;
+    request.checkpoint = Some(request.through);
+    request.previous_sample.from = Some(day);
+    request.through = day;
+    let again = runtime
+        .block_on(worker.arrivals(request, &progress))
+        .unwrap();
+    assert_eq!(again.papers[0].id, first.papers[0].id);
+}
+
+#[test]
+fn repository_pages_keep_search_and_paging_parameters_on_the_wire() {
+    let directory = tempfile::tempdir().unwrap();
+    let shared = shared(&directory);
+    let runtime = runtime();
+    let mut bank = search(Repository::WorldBank, "worldbank:development");
+    bank.terms = vec!["water".to_owned()];
+    bank.offset = bank.size;
+    let bank_url = world_bank::url(&bank);
+    let params: std::collections::HashMap<_, _> = bank_url.query_pairs().collect();
+    assert_eq!(params["qterm"], "\"water\"");
+    assert_eq!(params["os"], "25");
+    let documents = json!({"total":25,"os":25,"documents":{}});
+
+    let mut survey = search(Repository::Usgs, "usgs:water-science-and-technology");
+    survey.terms = vec!["water".to_owned()];
+    survey.offset = survey.size;
+    let survey_url = usgs::url(&survey);
+    let params: std::collections::HashMap<_, _> = survey_url.query_pairs().collect();
+    assert_eq!(params["q"], "water");
+    assert_eq!(params["page_number"], "2");
+    let reports = json!({
+        "pageNumber":"2", "pageRowStart":"25", "pageSize":"25",
+        "recordCount":25, "records":[]
+    });
+
+    for (search, url, rows) in [(bank, bank_url, documents), (survey, survey_url, reports)] {
+        enqueue(&shared, url, rows);
+        let page = runtime
+            .block_on(shared.repository_page(&search.cache_key()))
+            .unwrap();
+        assert!(page.results.is_empty());
+        assert_eq!(page.meta.count, 25);
+    }
+}
+
+#[test]
+fn repository_pages_reject_shifted_offsets_and_oversized_batches() {
+    let hal = search(Repository::Hal, "hal:machine-learning");
+    let stale = json!({"response":{"numFound":26,"start":25,"docs":[]}});
+    assert!(hal::page(&hal, &serde_json::to_vec(&stale).unwrap()).is_err());
+
+    let bank = search(Repository::WorldBank, "worldbank:development");
+    let shifted = json!({"total":26,"os":25,"documents":{}});
+    assert!(world_bank::page(&bank, &serde_json::to_vec(&shifted).unwrap()).is_err());
+
+    let survey = search(Repository::Usgs, "usgs:water-science-and-technology");
+    let mut rows = json!({
+        "pageNumber":"2", "pageRowStart":"0", "pageSize":"25",
+        "recordCount":26, "records":[]
+    });
+    assert!(usgs::page(&survey, &serde_json::to_vec(&rows).unwrap()).is_err());
+
+    rows["pageNumber"] = "1".into();
+    rows["records"] = Value::Array(vec![Value::Null; survey.size + 1]);
+    assert!(usgs::page(&survey, &serde_json::to_vec(&rows).unwrap()).is_err());
+}
+
+#[test]
+fn repository_relevance_search_keeps_native_filters_and_rejects_ineligible_records() {
+    let directory = tempfile::tempdir().unwrap();
+    let shared = shared(&directory);
+    let runtime = runtime();
+    let cases = [
+        (Repository::PsyArxiv, "psyarxiv:psychology", "subject", "q"),
+        (Repository::Elife, "elife:neuroscience", "subject[]", "for"),
+    ];
+    for (repo, key, subject, query) in cases {
+        let mut search = search(repo, key);
+        search.best_match = true;
+        search.terms = vec!["working memory".into()];
+        let (url, response) = if repo == Repository::Elife {
+            let draft = json!({"title":"Memory", "stage":"draft"});
+            (elife::url(&search), json!({"total":1, "items":[draft]}))
+        } else {
+            let rows = json!({"page":1, "perPage":25, "total":0, "results":[]});
+            (psyarxiv::url(&search), rows)
+        };
+        let params: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(params["sort"], "relevance");
+        assert_eq!(params[query], "\"working memory\"");
+        assert!(!params[subject].is_empty());
+
+        enqueue(&shared, url, response);
+        let page = runtime
+            .block_on(shared.repository_page(&search.cache_key()))
+            .unwrap();
+        assert!(page.results.iter().all(|work| work.key().is_none()));
+    }
 }

@@ -825,4 +825,71 @@ mod tests {
         .unwrap();
         assert!(cache.open(&id, "").is_err());
     }
+
+    #[test]
+    fn repository_repair_rejects_wrong_editions_and_respects_pauses_before_transfer() {
+        use std::num::NonZeroU32;
+
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let version = NonZeroU32::new(2);
+        cache.repositories.gate(Repository::Hal).pause(None);
+        cache.repositories.gate(Repository::PsyArxiv).pause(None);
+
+        let url = "https://hal.science/hal-12345678v2/document";
+        let digest = "a".repeat(64);
+        let hal = PaperId::repository("HAL-hal-12345678", version, &digest).unwrap();
+        let repair = cache.stage_edition(&hal, url);
+        assert_eq!(
+            runtime.block_on(repair).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        let wrong = cache.stage_repository("HAL-hal-12345678", NonZeroU32::new(1), url);
+        assert_eq!(
+            runtime.block_on(wrong).unwrap_err().to_string(),
+            unavailable().to_string()
+        );
+
+        let preprint = "https://www.psyarxiv.org/preprint/abcd3/v2.pdf";
+        let psy = PaperId::repository("PSY-abcd3", version, &digest).unwrap();
+        let repair = cache.stage_edition(&psy, preprint);
+        assert!(
+            runtime
+                .block_on(repair)
+                .unwrap_err()
+                .to_string()
+                .contains("paused")
+        );
+        assert!(directory.path().read_dir().unwrap().next().is_none());
+    }
+
+    #[test]
+    fn repository_success_does_not_clear_an_existing_pause_or_restrict_a_publisher() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let mut host = Host::default();
+        let headers = reqwest::header::HeaderMap::new();
+        let check = |publisher| {
+            check_response(
+                &cache,
+                Some(Repository::Hal),
+                publisher,
+                reqwest::StatusCode::OK,
+                &headers,
+            )
+        };
+        check(Some(&mut host)).unwrap();
+        cache.repositories.gate(Repository::Hal).pause(None);
+        assert_eq!(
+            check(None).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(host.retry.is_none());
+    }
 }
