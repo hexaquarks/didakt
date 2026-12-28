@@ -598,3 +598,6 @@ mod tests {
         assert_eq!(compact[6].0, "Notes added  9");
     }
 }
+
+#[cfg(test)]
+mod interaction;

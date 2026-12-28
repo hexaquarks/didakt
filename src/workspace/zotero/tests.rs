@@ -4,10 +4,10 @@ use super::*;
 use crate::paper_files::{external_edition, file_stem};
 use crate::projects::ProjectCommand;
 
-const PDF: &[u8] = include_bytes!("../../../tests/fixtures/continuous-pages.pdf");
+pub(super) const PDF: &[u8] = include_bytes!("../../../tests/fixtures/continuous-pages.pdf");
 const SECOND_PDF: &[u8] = include_bytes!("../../../tests/fixtures/physical-pages.pdf");
 
-fn rdf(body: &str) -> String {
+pub(super) fn rdf(body: &str) -> String {
     format!(
         r##"<rdf:RDF
         xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -23,7 +23,7 @@ fn rdf(body: &str) -> String {
     )
 }
 
-const ARTICLE: &str = r##"
+pub(super) const ARTICLE: &str = r##"
     <bib:Article rdf:about="#item_1">
         <z:itemType>journalArticle</z:itemType>
         <dc:title>Σ and 光</dc:title>
@@ -62,7 +62,7 @@ const ARTICLE: &str = r##"
         <dcterms:hasPart rdf:resource="#item_1"/>
     </z:Collection>"##;
 
-const BOOK: &str = r##"<bib:Book rdf:about="#book">
+pub(super) const BOOK: &str = r##"<bib:Book rdf:about="#book">
     <z:itemType>book</z:itemType>
     <dc:title>Reference</dc:title>
 </bib:Book>"##;
@@ -323,6 +323,8 @@ fn missing_unsafe_or_invalid_attachments_never_escape_or_create_cache_files() {
     fs::write(profile.source(), b"%PDF-broken").unwrap();
     for path in [
         "files/no.pdf",
+        "files/%FF.pdf",
+        "files/42/one%20copy.pdf/nested.pdf",
         "files/42/one%20copy.pdf",
         "files/../private.pdf",
         "files/%2E%2E/private.pdf",
@@ -977,4 +979,91 @@ fn fileless_import_checks_cached_bytes_at_review_and_confirmation() {
     assert_eq!((retry.existing, retry.projects, retry.failed), (1, 1, 0));
     assert_eq!(profile.library.load().unwrap().entries(), before.entries());
     assert_eq!(fs::read_to_string(note).unwrap(), "Local edits");
+}
+
+#[test]
+fn inline_notes_and_unavailable_attachments_are_accounted_for_once() {
+    let profile = Profile::new();
+    let body = r##"
+        <bib:Book>
+            <z:itemType>book</z:itemType>
+            <dc:title>Private draft</dc:title>
+            <link:link rdf:resource="#missing"/>
+            <link:link rdf:resource="#web"/>
+            <link:link rdf:resource="#web"/>
+            <link:link><z:Attachment>
+                <dc:description>Attachment note</dc:description>
+                <z:path rdf:resource="files/1/site.html"/>
+            </z:Attachment></link:link>
+            <dcterms:isReferencedBy><bib:Memo/></dcterms:isReferencedBy>
+            <dcterms:isReferencedBy><bib:Memo>
+                <rdf:value>&lt;p&gt;Caption&lt;img/&gt;&lt;/p&gt;</rdf:value>
+            </bib:Memo></dcterms:isReferencedBy>
+            <dcterms:isReferencedBy><bib:Memo>
+                <rdf:value>&lt;unfinished</rdf:value>
+            </bib:Memo></dcterms:isReferencedBy>
+        </bib:Book>
+        <z:Attachment rdf:about="#web"/>
+        <bib:Memo/>
+        <bib:Book/>"##;
+
+    let plan = profile.review(body);
+    assert_eq!(plan.editions.len(), 1);
+    let edition = &plan.editions[0];
+    assert!(!edition.id.has_pdf());
+    assert_eq!(&*edition.notes, "Attachment note\n\nCaption\n\n<unfinished");
+
+    for reason in [
+        "Missing note or attachment",
+        "Skipped repeated",
+        "No local attachment",
+        "Skipped non-PDF",
+        "Skipped empty note",
+        "Skipped embedded note image",
+        "Kept unrecognized note markup",
+        "Skipped standalone note",
+        "Skipped a record without Zotero item type",
+    ] {
+        let matches = plan
+            .notices
+            .lines
+            .iter()
+            .filter(|line| line.starts_with(reason));
+        assert_eq!(matches.count(), 1, "{reason}");
+    }
+}
+
+#[test]
+fn shared_journal_does_not_assign_one_articles_doi_to_another() {
+    let profile = Profile::new();
+    let second = r##"<bib:Article>
+        <z:itemType>journalArticle</z:itemType>
+        <dc:title>Different paper</dc:title>
+        <dc:identifier><dcterms:URI>
+            <rdf:value>https://example.org/preprint</rdf:value>
+        </dcterms:URI></dc:identifier>
+        <dcterms:isPartOf rdf:resource="urn:issn:1234"/>
+    </bib:Article>"##;
+    let plan = profile.review(&format!("{ARTICLE}{second}"));
+    assert_eq!(plan.editions.len(), 2);
+    let publication = plan.editions[1].paper.publication.as_ref();
+    assert!(publication.is_none_or(|details| details.doi.is_none()));
+    assert!(
+        plan.notices
+            .lines
+            .iter()
+            .any(|line| line.contains("shared publication"))
+    );
+}
+
+#[test]
+fn empty_and_mislabeled_files_leave_the_record_available_without_a_pdf() {
+    let profile = Profile::new();
+    for (bytes, reason) in [("", "Empty PDF"), ("not a PDF", "Invalid PDF header")] {
+        fs::write(profile.source(), bytes).unwrap();
+        let plan = profile.review(ARTICLE);
+        assert_eq!(plan.editions.len(), 1);
+        assert!(!plan.editions[0].id.has_pdf());
+        assert!(plan.notices.lines.iter().any(|line| line.contains(reason)));
+    }
 }
