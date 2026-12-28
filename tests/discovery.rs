@@ -7878,6 +7878,9 @@ fn filtered_provider_branches_expand_to_available_subjects_without_offering_a_st
         let mut workspace = Workspace::default();
         open_from_navigation(&mut workspace);
         press(&mut workspace, KeyCode::Char('u'));
+        let providers = render(&workspace, width, height);
+        assert!(providers.contains("arXiv"), "{providers}");
+
         press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Char(' '));
         press(&mut workspace, KeyCode::Enter);
