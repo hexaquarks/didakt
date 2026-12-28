@@ -3832,7 +3832,10 @@ fn paper_tabs_bulk_menu_preserves_pins_in_order_and_restores_the_nearest_reader(
     assert_eq!(paper.title, "Birch");
     assert_eq!(restored, position);
     assert!(workspace.handle_paste("still focused".into()));
-    let view = render_at(&workspace, screen.width, screen.height);
+
+    let view = wait_until_screen_at(&mut workspace, screen.width, screen.height, |view| {
+        view.contains("2/3")
+    });
     assert!(view.contains("draft still focused"), "{view}");
     let strip = view.lines().next().unwrap();
     assert_eq!(strip.matches('📌').count(), 2);
