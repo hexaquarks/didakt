@@ -883,6 +883,16 @@ impl Workspace {
             return true;
         }
 
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && !self.overlay_open()
+            && let Some(reader) = &self.reader
+            && reader
+                .viewer
+                .dismiss_at(Position::new(mouse.column, mouse.row))
+        {
+            return true;
+        }
+
         if matches!(mouse.kind, MouseEventKind::Down(_))
             && (mouse.kind != MouseEventKind::Down(MouseButton::Left)
                 || !self.over_reader(mouse, screen))
@@ -1800,6 +1810,13 @@ impl Workspace {
 
     fn activate_reader_control(&mut self, key: KeyCode) {
         self.graphics.get_mut().end_drag();
+
+        if key == KeyCode::Char('o') {
+            if let Some(reader) = &mut self.reader {
+                reader.open_in_viewer();
+            }
+            return;
+        }
 
         // The square opens the same menu as the arrow when there is nothing to mark.
         if key == KeyCode::Char('h') && !self.pdf_selection_active() {

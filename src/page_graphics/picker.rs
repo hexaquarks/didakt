@@ -139,7 +139,7 @@ impl PageGraphics {
         label: &'static str,
         active: Option<usize>,
     ) -> Rect {
-        let native = !matches!(self.backend, GraphicsBackend::Halfblocks(_));
+        let native = !matches!(self.backend, GraphicsBackend::Halfblocks { .. });
         let bounds = action_picker::position(area, anchor, label, native);
         if !native || bounds.is_empty() || bounds.height != action_picker::image_height(label) {
             return bounds;

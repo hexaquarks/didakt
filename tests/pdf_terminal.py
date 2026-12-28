@@ -342,8 +342,13 @@ def terminal_environment(term):
 
 
 @contextmanager
-def launch(binary, profile, rows=17, columns=108, herdr=False, shim=None, reply=KITTY_REPLY, wayland=False):
+def launch(
+    binary, profile, rows=17, columns=108, herdr=False, shim=None, reply=KITTY_REPLY,
+    wayland=False, no_color=False,
+):
     environment = terminal_environment("xterm-kitty")
+    if no_color:
+        environment["NO_COLOR"] = "1"
     if wayland:
         environment["WAYLAND_DISPLAY"] = "fixture"
     if herdr:
@@ -528,6 +533,98 @@ def starts_at_row(frame, row):
 
 def viewport_frame(data):
     return data.count(KITTY_PLACEHOLDER) > 20 and FRAME_END in data
+
+
+def test_reader_without_graphics_finds_text_and_resumes_after_a_blank_page(binary, profile):
+    record = create_profile(profile, source="physical-pages.pdf")
+    with launch(binary, profile, rows=28, columns=120, reply=STATUS_REPLY) as terminal:
+        first = terminal.wait_frame(lambda frame: b"Reading-order" in frame)
+        assert b"original" in first
+        assert graphic(first) is None
+        assert KITTY_PLACEHOLDER not in first
+
+        terminal.resize(18, 58)
+        terminal.wait(b"Reading-order")
+        terminal.send(b"/third\r")
+        terminal.wait_frame(lambda frame: b"physical" in frame)
+        terminal.send(b"\x1b")
+        terminal.wait(FRAME_END)
+        terminal.quit()
+
+    assert json.loads(record.read_text())["position"]["page"] == 3
+    with launch(binary, profile, rows=24, columns=80, reply=STATUS_REPLY) as terminal:
+        terminal.wait_frame(lambda frame: b"physical" in frame)
+        terminal.quit()
+
+
+def test_text_reader_retries_failed_extraction_without_leaving_the_page(binary, profile):
+    create_profile(profile, page=2, source="pixel-smoke.pdf")
+    shim = profile / "shim"
+    shim.mkdir()
+    marker = shim / "failed-once"
+    wrapper = shim / "mutool"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f"marker={shlex.quote(str(marker))}\n"
+        'if [ "$1 $2 $3 $4" = "draw -q -F txt" ] && [ ! -f "$marker" ]; then\n'
+        '  : > "$marker"\n'
+        '  exit 1\n'
+        'fi\n'
+        f'exec {shlex.quote(shutil.which("mutool"))} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+
+    with launch(binary, profile, rows=43, columns=144, reply=STATUS_REPLY, shim=shim) as terminal:
+        terminal.wait(lambda data: b"Retry" in data and "▀".encode() in data)
+        assert marker.exists()
+        terminal.send(b"r")
+        frame = terminal.wait_frame(lambda data: b"SURVEY" in data)
+        assert b"Figure" in frame and b"2." in frame
+        terminal.quit()
+
+
+def test_text_reader_keeps_keyboard_highlight_controls_reachable(binary, profile):
+    create_profile(profile, source="pixel-smoke.pdf")
+    with launch(binary, profile, rows=43, columns=144, no_color=True) as terminal:
+        terminal.wait_frame(lambda data: b"SURVEY" in data)
+        terminal.send(b"c")
+        terminal.wait_frame(lambda data: b"Yellow" in data)
+        terminal.send(b"\x1b")
+        terminal.wait(FRAME_END)
+
+        # Shift+Right selects a physical PDF passage. Show the original page.
+        terminal.send(b"\x1b[1;2C")
+        paper = "█".encode() * MIN_READER_COLUMNS
+        terminal.wait(lambda data: b"Highlight" in data and paper in data)
+
+        # A redraw may change Selecting to Selected by writing just the suffix.
+        # Confirm the selection by saving it in the isolated profile.
+        highlights = profile / "library" / "highlights" / f"{PAPER_ID}.json"
+        terminal.send(b"h")
+        terminal.wait_frame(lambda _: highlights.exists())
+        saved = json.loads(highlights.read_text())
+        assert len(saved) == 1 and saved[0]["pages"]["1"]
+
+        terminal.send(b"m")
+        terminal.wait_frame(lambda data: b"Observation" in data)
+        terminal.quit()
+
+
+def test_no_color_keeps_page_detail_without_kitty(binary, profile):
+    create_profile(profile, source="pixel-smoke.pdf")
+    with launch(binary, profile, rows=43, columns=144, no_color=True) as terminal:
+        # A terminal diff can move the cursor across a space instead of writing it.
+        terminal.wait_frame(lambda frame: b"FIELD" in frame and b"SURVEY" in frame)
+        terminal.send(b"m")
+        # A solid band of paper and ink inside a cell must survive without ANSI colors.
+        paper = "█".encode() * MIN_READER_COLUMNS
+        frame = terminal.wait_frame(lambda data: paper in data)
+        assert any(block.encode() in frame for block in "▘▝▖▗▚▞")
+        assert KITTY_PLACEHOLDER not in frame
+        assert graphic(frame) is None
+        terminal.send(b"m")
+        terminal.wait_frame(lambda frame: b"Observation" in frame and b"notes" in frame)
+        terminal.quit()
 
 
 def test_resume(binary, profile):
@@ -1326,6 +1423,8 @@ def test_tmux_passthrough(binary, profile):
                 if inherited:
                     terminal.wait(lambda data: graphic(data, frame_end=KITTY_PLACEHOLDER))
                 else:
+                    terminal.wait(b"Portrait")
+                    terminal.send(b"m")
                     fallback = terminal.wait("▀".encode())
                     assert graphic(fallback) is None
 
@@ -1762,6 +1861,8 @@ def test_ghostty_tmux_failed_probe_restores_pane_inheritance(binary, profile):
         assert_tmux_passthrough(base, "off", inherited=True)
         assert_default_tmux_global_option(base)
         terminal.send(FOCUS_PDF + b"\r")
+        terminal.wait(b"Portrait")
+        terminal.send(b"m")
         fallback = terminal.wait("▀".encode())
         assert graphic(fallback, frame_end=KITTY_PLACEHOLDER) is None
 
@@ -1882,6 +1983,10 @@ if __name__ == "__main__":
             test_retry,
             test_retry_restores_visible_page_thumbnails,
             test_missing_mutool_offers_retry,
+            test_reader_without_graphics_finds_text_and_resumes_after_a_blank_page,
+            test_text_reader_retries_failed_extraction_without_leaving_the_page,
+            test_text_reader_keeps_keyboard_highlight_controls_reachable,
+            test_no_color_keeps_page_detail_without_kitty,
             test_resume,
             test_pdf_selection_copy_and_recovery,
             test_zoom_pan_and_resume_use_the_same_physical_page,

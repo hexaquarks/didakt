@@ -59,3 +59,19 @@ cargo install --locked --path .
 > PDF reading requires MuPDF’s `mutool` on your PATH (`mupdf-tools` in Homebrew).
 > Linux requires the D-Bus runtime. Source builds also need `pkg-config` and the D-Bus development headers.
 > Saving API keys on Linux requires a Secret Service provider on the session bus.
+
+## Terminal compatibility
+
+> [!NOTE]
+> Didakt works best with terminal graphics, but they’re optional. Without them, you can read and search the PDF’s text or choose **Open in PDF viewer** for figures and scans.
+> If a paper has no accessible PDF, you can still read its abstract when available.
+
+| Terminal | PDF graphics | What you see in Didakt |
+| --- | --- | --- |
+| [Ghostty](https://ghostty.org/) | ✅ Full | Original PDF with images and figures |
+| [Kitty](https://sw.kovidgoyal.net/kitty/) | ✅ Full | Original PDF with images and figures |
+| [WezTerm](https://wezterm.org/) | ✅ Full | Original PDF with images and figures |
+| [iTerm2](https://iterm2.com/) | ✅ Full | Original PDF with images and figures |
+| [Alacritty](https://alacritty.org/) | ⚠️ Limited | Readable text without images |
+| [GNOME Terminal](https://help.gnome.org/gnome-terminal/) | ⚠️ Limited | Readable text without images |
+| [Apple Terminal](https://support.apple.com/guide/terminal/welcome/mac) | ⚠️ Limited | Readable text without images |

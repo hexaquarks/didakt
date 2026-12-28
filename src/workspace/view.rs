@@ -365,6 +365,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
     if workspace.browse.is_none() && !layout.paper.is_empty() {
         workspace.draw_sections(frame);
     }
+    workspace.draw_viewer_notice(frame, layout.chat);
     workspace.draw_tab_menu(frame);
     overlays::draw(frame, workspace, &layout);
     workspace.graphics.borrow_mut().finish_backdrop(frame);
