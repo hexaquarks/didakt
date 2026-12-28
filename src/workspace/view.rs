@@ -14,7 +14,7 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Wrap},
 };
 
-use crate::theme::{self, ACCENT, MUTED};
+use crate::theme;
 
 use super::{
     Focus, PaneSizes, Workspace,
@@ -626,13 +626,12 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
         );
     } else {
         let prefix_handles_escape = workspace.prefix.armed && workspace.assistant.is_pending();
-        workspace.assistant.draw(
+        workspace.assistant.draw_themed(
             frame,
             inner,
             current_page,
             accepts_input && !prefix_handles_escape,
-            ACCENT,
-            MUTED,
+            workspace.editor_settings.theme,
         );
     }
 

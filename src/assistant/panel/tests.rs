@@ -590,6 +590,57 @@ fn a_pending_question_leaves_short_history_visible_in_a_tall_pane() {
 }
 
 #[test]
+fn light_draft_caret_preserves_the_character_and_hides_during_selection() {
+    use ratatui::{Terminal, backend::TestBackend};
+    use theme::ThemeName::{
+        CatppuccinLatte, CatppuccinMocha, OneLight, RosePineDawn, Terminal as Host,
+    };
+
+    let mut conversation = Conversation::default();
+    conversation.draft = "ABCDEF".into();
+    conversation.caret = 3;
+    let area = Rect::new(0, 0, 48, 10);
+    let layout = ChatLayout::new(area, 0, &conversation, true);
+    let content = composer::input_block(layout.padding).inner(layout.input);
+    let position = Position::new(content.x + 3, content.y);
+
+    for name in [
+        CatppuccinLatte,
+        OneLight,
+        RosePineDawn,
+        CatppuccinMocha,
+        Host,
+    ] {
+        let light = matches!(name, CatppuccinLatte | OneLight | RosePineDawn);
+        for (focused, cursor) in [(true, Some(name)), (false, Some(name)), (true, None)] {
+            let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    layout.draft.draw(
+                        frame,
+                        layout.input,
+                        layout.padding,
+                        &conversation,
+                        focused,
+                        cursor,
+                    );
+                    name.palette().paint(frame.buffer_mut(), false);
+                })
+                .unwrap();
+
+            let visible = focused && cursor.is_some();
+            let backend = terminal.backend();
+            let cell = &backend.buffer()[position];
+            assert_eq!(cell.symbol(), "D");
+            assert_eq!(backend.cursor_visible(), visible && !light);
+            if light {
+                assert_eq!(cell.bg == name.palette().foreground, visible);
+            }
+        }
+    }
+}
+
+#[test]
 fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -609,7 +660,7 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
                 layout.padding,
                 &conversation,
                 true,
-                true,
+                Some(theme::ThemeName::Texo),
             );
         })
         .unwrap();

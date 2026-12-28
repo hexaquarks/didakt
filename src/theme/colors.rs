@@ -11,6 +11,12 @@ const TEXT_CONTRAST: f64 = 4.5;
 const INDICATOR_CONTRAST: f64 = 3.0;
 
 impl Theme {
+    // A terminal configured for dark backgrounds can keep its white cursor
+    // even when the app switches to a light palette.
+    pub(crate) fn needs_dark_caret(&self) -> bool {
+        self.background != Color::Reset && luminance(self.elevated) > luminance(self.foreground)
+    }
+
     fn color(&self, role: Color) -> Color {
         match role {
             CANVAS => self.background,

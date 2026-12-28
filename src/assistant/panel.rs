@@ -62,6 +62,17 @@ impl Assistant {
         _accent: Color,
         _muted: Color,
     ) {
+        self.draw_themed(frame, area, current_page, focused, theme::ThemeName::Texo);
+    }
+
+    pub(crate) fn draw_themed(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        current_page: Option<usize>,
+        focused: bool,
+        theme: theme::ThemeName,
+    ) {
         if area.is_empty() {
             self.selection.take();
             self.citations.borrow_mut().hide();
@@ -161,7 +172,7 @@ impl Assistant {
             layout.padding,
             conversation,
             focused && !self.citations.borrow().has_focus(),
-            !self.selection.borrow().selecting(),
+            (!self.selection.borrow().selecting()).then_some(theme),
         );
         self.selection.borrow_mut().update(frame, visible);
         if !layout.status.is_empty() {

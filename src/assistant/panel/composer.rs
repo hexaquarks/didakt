@@ -176,7 +176,7 @@ impl<'a> DraftRows<'a> {
         padding: u16,
         conversation: &Conversation,
         focused: bool,
-        show_cursor: bool,
+        cursor: Option<theme::ThemeName>,
     ) {
         let mut scroll = conversation.draft_scroll.borrow_mut();
         scroll.clear_geometry();
@@ -201,7 +201,7 @@ impl<'a> DraftRows<'a> {
 
         let first = self.first_visible;
         if self.text.is_empty() {
-            // Leave the terminal's block cursor clear of the first letter.
+            // Leave the block cursor clear of the first letter.
             let placeholder = if focused {
                 "  Type a question"
             } else {
@@ -222,12 +222,18 @@ impl<'a> DraftRows<'a> {
         }
 
         if focused
-            && show_cursor
+            && let Some(name) = cursor
             && (first..first + usize::from(content.height)).contains(&self.caret_row)
         {
             let column = self.caret_column.min(content.width - 1);
             let row = (self.caret_row - first) as u16;
-            frame.set_cursor_position(Position::new(content.x + column, content.y + row));
+            let position = Position::new(content.x + column, content.y + row);
+            if name.palette().needs_dark_caret() {
+                frame.buffer_mut()[position]
+                    .set_style(Style::new().fg(theme::CANVAS).bg(theme::TEXT));
+            } else {
+                frame.set_cursor_position(position);
+            }
         }
     }
 
