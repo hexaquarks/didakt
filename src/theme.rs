@@ -61,7 +61,10 @@ pub(crate) const LIST_POINTER: &str = "❯";
 pub fn apply_monochrome(buffer: &mut Buffer) {
     for cell in &mut buffer.content {
         // Preserve the caret and focused controls before discarding their colors.
-        if matches!(cell.bg, FOCUS | FOCUS_TINT | PRIMARY_ACTION | ERROR | TEXT) {
+        if matches!(
+            cell.bg,
+            FOCUS | FOCUS_TINT | PRIMARY_ACTION | ERROR | TEXT | TEXT_SELECTION
+        ) {
             cell.modifier.insert(Modifier::REVERSED);
         } else if matches!(cell.bg, SELECTION | PICKER_SELECTION) {
             // Some terminals use the same font weight for plain and bold text.
@@ -291,6 +294,21 @@ mod tests {
         layout::Rect,
         widgets::{Paragraph, Widget},
     };
+
+    #[test]
+    fn monochrome_keeps_selected_text_visible_without_erasing_emphasis() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 2, 1));
+        buffer[(0, 0)].set_symbol("a").set_style(text().italic());
+        buffer.set_style(buffer.area, text_selection());
+
+        apply_monochrome(&mut buffer);
+
+        assert_eq!(
+            buffer[(0, 0)].modifier,
+            Modifier::ITALIC | Modifier::REVERSED
+        );
+        assert_eq!(buffer[(1, 0)].modifier, Modifier::REVERSED);
+    }
 
     #[test]
     fn monochrome_keeps_the_caret_distinct_from_the_selection_and_plain_text() {
