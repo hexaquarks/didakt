@@ -3637,6 +3637,33 @@ fn paper_tabs_close_outside_the_reader_and_find_papers_with_the_tree_hidden() {
 }
 
 #[test]
+fn closing_the_same_tab_reopened_from_browse_returns_through_browse_to_saved() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Atlas"]);
+
+    workspace.open(profile.paper("Atlas", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+    press(&mut workspace, KeyCode::Esc);
+
+    tab_shortcut(&mut workspace, ']');
+    wait_for_page(&mut workspace, PAGE_ONE);
+    tab_shortcut(&mut workspace, 'n');
+    assert!(render(&workspace).contains("Subjects"));
+
+    tab_shortcut(&mut workspace, ']');
+    wait_for_page(&mut workspace, PAGE_ONE);
+    tab_shortcut(&mut workspace, 'w');
+    let browse = render(&workspace);
+    assert!(browse.contains("Subjects"), "{browse}");
+    assert!(browse.contains("+ Find papers"), "{browse}");
+
+    press(&mut workspace, KeyCode::Esc);
+    let saved = render(&workspace);
+    assert!(saved.contains("Atlas"), "{saved}");
+    assert!(workspace.active_document().is_none());
+}
+
+#[test]
 fn closing_the_reader_under_browse_returns_to_the_interrupted_queue() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
