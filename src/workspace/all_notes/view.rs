@@ -596,16 +596,25 @@ impl AllNotes {
             self.sort
                 .timestamp(&self.catalog.notes[self.results[index]])
         };
+        let gap = u16::from(area.height > ENTRY_ROWS * 2);
         let heading = |index: usize| {
             let label = section(timestamp(index), now);
             let first = index == 0 || section(timestamp(index - 1), now) != label;
-            (area.height >= ENTRY_ROWS * 2 && first).then_some(label)
+            if area.height < ENTRY_ROWS * 2 || !first {
+                return None;
+            }
+
+            // Reuse the previous note's gap when it already separates Today from the list above.
+            let before = u16::from(label == "TODAY" && (index == 0 || gap == 0));
+            let after = u16::from(matches!(label, "TODAY" | "OLDER"));
+            Some((label, before, after))
         };
 
-        let gap = u16::from(area.height > ENTRY_ROWS * 2);
         let row_height = MIN_LIST_ROWS.min(area.height);
-        let heights = (0..self.results.len())
-            .map(|index| usize::from(row_height + gap) + usize::from(heading(index).is_some()));
+        let heights = (0..self.results.len()).map(|index| {
+            let heading_rows = heading(index).map_or(0, |(_, before, after)| before + 1 + after);
+            usize::from(heading_rows + row_height + gap)
+        });
         let rows = ListRows::with_trailing_gap(heights, area.height, usize::from(gap));
         let body = rows.body(area);
         let mut scroll = self.scroll.borrow_mut();
@@ -615,13 +624,14 @@ impl AllNotes {
         let query = self.query.to_lowercase();
         let mut y = body.y;
         for index in window.clone() {
-            if let Some(label) = heading(index) {
+            if let Some((label, before, after)) = heading(index) {
+                y += before;
                 let header = Rect::new(left, y, body.right() - left, 1);
                 let mut line = Line::styled(format!("{label}  "), theme::muted());
                 let rule = "─".repeat(usize::from(header.width).saturating_sub(line.width()));
                 line.push_span(Span::styled(rule, theme::DIVIDER));
                 frame.render_widget(line, header);
-                y += 1;
+                y += 1 + after;
             }
 
             let bounds = Rect::new(left, y, body.right() - left, row_height);

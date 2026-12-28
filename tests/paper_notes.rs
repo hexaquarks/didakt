@@ -4070,6 +4070,7 @@ fn all_notes_matches_the_footer_rule_below_the_filters() {
         let rule = rows.nth(1).unwrap();
         assert!(rule.contains("│  ─"), "{screen}");
         assert!(rows.next().unwrap().contains("Field survey"), "{screen}");
+        assert!(rows.next().unwrap().contains("TODAY"), "{screen}");
 
         let footer = rows.find(|row| row.contains("──")).unwrap();
         assert_eq!(rule, footer, "{screen}");
@@ -4091,7 +4092,7 @@ fn all_notes_selection_and_mouse_targets_start_at_the_filter_rule() {
 
     for width in [58, 136] {
         press(&mut workspace, KeyCode::Home);
-        let area = Rect::new(0, 0, width, 18);
+        let area = Rect::new(0, 0, width, 22);
         let mut terminal = Terminal::new(TestBackend::new(width, area.height)).unwrap();
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
@@ -4101,8 +4102,10 @@ fn all_notes_selection_and_mouse_targets_start_at_the_filter_rule() {
             .find(|&p| buffer[p].symbol() == "▌")
             .unwrap();
         let left = marker.x;
-        assert_eq!(buffer[(left, marker.y - 1)].symbol(), "T");
-        let rule = marker.y - 2;
+        assert_eq!(buffer[(left, marker.y - 1)].symbol(), " ");
+        assert_eq!(buffer[(left, marker.y - 2)].symbol(), "T");
+        assert_eq!(buffer[(left, marker.y - 3)].symbol(), " ");
+        let rule = marker.y - 4;
         assert_eq!(buffer[(left, rule)].symbol(), "─");
         assert_eq!(buffer[(left - 1, rule)].symbol(), " ");
         assert_eq!(buffer[(left - 1, marker.y)].bg, theme::CANVAS);
@@ -4112,6 +4115,7 @@ fn all_notes_selection_and_mouse_targets_start_at_the_filter_rule() {
             .filter(|&y| buffer[(text, y)].symbol() == "S")
             .nth(1)
             .expect("both survey excerpts should share the same text column");
+        assert_eq!(second, marker.y + 5);
 
         for column in [left - 1, left] {
             let inside_row = column == left;
@@ -4135,6 +4139,18 @@ fn all_notes_selection_and_mouse_targets_start_at_the_filter_rule() {
             let buffer = terminal.backend().buffer();
             assert_eq!(buffer[(left, second)].symbol() == "▌", inside_row);
         }
+
+        workspace.handle_mouse(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                row: marker.y - 1,
+                column: left,
+                modifiers: KeyModifiers::NONE,
+            },
+            area,
+        );
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert_eq!(terminal.backend().buffer()[(left, second)].symbol(), "▌");
     }
 }
 
@@ -4171,18 +4187,23 @@ fn all_notes_keeps_filters_and_scroll_targets_aligned_below_the_heading() {
         .enumerate()
         .find(|(_, line)| line.contains("astro-ph/0601001v10"))
         .unwrap();
-    assert!(first_line.contains('▐'), "{filtered}");
+    assert!(first_line.contains(['▐', '▕']), "{filtered}");
+    let older = filtered.lines().nth(first_row - 2).unwrap();
+    let gap = filtered.lines().nth(first_row - 1).unwrap();
+    let (before_heading, _) = older.split_once("OLDER").expect(&filtered);
+    let heading_column = before_heading.chars().count();
+    assert_eq!(gap.chars().nth(heading_column), Some(' '), "{filtered}");
 
     let mut wheel = MouseEvent {
         kind: MouseEventKind::ScrollDown,
-        row: first_row as u16 - 2,
+        row: first_row as u16 - 3,
         column: 2,
         modifiers: KeyModifiers::NONE,
     };
     workspace.handle_mouse(wheel, compact);
     assert_eq!(render(&workspace), filtered);
 
-    wheel.row += 2;
+    wheel.row += 3;
     for _ in 0..10 {
         workspace.handle_mouse(wheel, compact);
         render(&workspace);

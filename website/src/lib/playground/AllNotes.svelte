@@ -239,8 +239,9 @@
     <div class="split">
         <div class="entries" bind:this={list}>
             {#each visible as note, index (note.id)}
-                {#if !index || day(visible[index - 1].time) !== day(note.time)}
-                    <div class="day muted">{day(note.time)}</div>
+                {const label = $derived(day(note.time))}
+                {#if !index || day(visible[index - 1].time) !== label}
+                    <div class={['day muted', { today: label === 'Today' }]}>{label}</div>
                 {/if}
                 <button
                     aria-current={current === note ? 'true' : undefined}
@@ -384,6 +385,12 @@
         align-items: center;
         gap: 2ch;
         text-transform: uppercase;
+    }
+    .day.today {
+        margin-bottom: 1lh;
+    }
+    .day.today:first-child {
+        margin-top: 1lh;
     }
     .day:after {
         content: '';
