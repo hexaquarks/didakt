@@ -406,14 +406,24 @@ fn page_bounds_script() -> io::Result<NamedTempFile> {
 }
 
 fn read_page_dimensions(path: &Path) -> io::Result<PageGeometry> {
-    // MuPDF opens the path itself and would wait indefinitely for a pipe writer.
-    regular_file_metadata(path)?;
+    read_open_geometry(open_pdf_file(path)?, path)
+}
+
+fn read_open_geometry(file: fs::File, path: &Path) -> io::Result<PageGeometry> {
     let mut script = page_bounds_script()?;
     script.write_all(include_bytes!("pdf/links.js"))?;
-    let output = Command::new("mutool")
-        .arg("run")
-        .arg(script.path())
-        .arg(path::absolute(path)?)
+    let mut command = Command::new("mutool");
+    command.arg("run").arg(script.path());
+
+    // Reopening a temporarily redirected path could cache another PDF's bounds.
+    // Unix exposes the inherited, seekable file as the child's standard input.
+    if cfg!(unix) {
+        command.stdin(file).arg("/dev/fd/0");
+    } else {
+        command.arg(path::absolute(path)?);
+    }
+
+    let output = command
         .output()
         .map_err(|error| io::Error::other(format!("Could not run MuPDF (mutool run): {error}")))?;
 
@@ -535,9 +545,11 @@ impl CachedPdf {
 }
 
 fn read_cached_pdf(path: PathBuf, id: &PaperId) -> io::Result<CachedPdf> {
-    let revision = CachedPdfRevision::read(&path)?;
-    external::check_edition(id, &path)?;
-    let dimensions = read_page_dimensions(&path);
+    let mut file = open_pdf_file(&path)?;
+    let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+    check_open_edition(id, &mut file)?;
+
+    let dimensions = read_open_geometry(file, &path);
     revision.check_path(&path)?;
 
     match dimensions {
@@ -746,7 +758,18 @@ pub(crate) fn open_pdf_file(path: &Path) -> io::Result<fs::File> {
 }
 
 fn pdf_digest(path: &Path) -> io::Result<String> {
-    let file = open_pdf_file(path)?;
+    digest_file(&open_pdf_file(path)?)
+}
+
+fn check_open_edition(id: &PaperId, file: &mut fs::File) -> io::Result<()> {
+    external::check_edition_digest(id, || {
+        let digest = digest_file(file)?;
+        file.rewind()?;
+        Ok(digest)
+    })
+}
+
+fn digest_file(file: &fs::File) -> io::Result<String> {
     let mut digest = blake3::Hasher::new();
     digest.update_reader(file)?;
 

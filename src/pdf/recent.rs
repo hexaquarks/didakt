@@ -7,7 +7,7 @@ use std::{
 
 use lru::LruCache;
 
-use super::{CachedPdfRevision, PageGeometry, PdfDocument, check_edition};
+use super::{CachedPdfRevision, PageGeometry, PdfDocument, check_open_edition};
 use crate::paper::PaperId;
 
 // Keep recently parsed page bounds and links, never whole PDFs or extracted text.
@@ -41,13 +41,13 @@ impl RecentPdfs {
 
         // Open the current file even on a hit. Its access or identity can have
         // changed, and a provider's exact-edition digest must still match.
-        let file = super::open_pdf_file(path)?;
+        let mut file = super::open_pdf_file(path)?;
         let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
         if revision != parsed.revision {
             return Ok(None);
         }
 
-        check_edition(id, path)?;
+        check_open_edition(id, &mut file)?;
         revision.check_path(path)?;
         Ok(Some(PdfDocument {
             path: path.to_owned(),
@@ -87,7 +87,9 @@ fn geometry_bytes(geometry: &PageGeometry) -> usize {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::pdf::{InternalLink, PdfCache, read_page_dimensions};
+    use crate::pdf::{
+        InternalLink, PdfCache, open_pdf_file, read_open_geometry, read_page_dimensions,
+    };
     use std::{fs, num::NonZeroU32};
 
     const PAPER: &[u8] = include_bytes!("../../tests/fixtures/physical-pages.pdf");
@@ -127,6 +129,33 @@ mod tests {
         fs::remove_file(path).unwrap();
         assert!(cache.open_cached(&id, false).unwrap().is_none());
         assert_eq!(updated.page_count(), 2);
+    }
+
+    #[test]
+    fn parsing_uses_the_open_file_during_a_temporary_directory_swap() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("pdf");
+        let original = root.path().join("original");
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("paper.pdf");
+        fs::write(&path, PAPER).unwrap();
+        let file = open_pdf_file(&path).unwrap();
+        let revision = CachedPdfRevision::from_metadata(&file.metadata().unwrap()).unwrap();
+
+        fs::rename(&directory, &original).unwrap();
+        fs::create_dir(&directory).unwrap();
+        fs::write(
+            &path,
+            include_bytes!("../../tests/fixtures/graphics-pages.pdf"),
+        )
+        .unwrap();
+        let geometry = read_open_geometry(file, &path).unwrap();
+
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(&directory).unwrap();
+        fs::rename(&original, &directory).unwrap();
+        revision.check_path(&path).unwrap();
+        assert_eq!(geometry, read_page_dimensions(&path).unwrap());
     }
 
     #[test]
