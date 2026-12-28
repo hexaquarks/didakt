@@ -104,11 +104,12 @@ fn sidebar_includes_arrivals_from_opening_and_refresh_snapshots() {
 }
 
 #[test]
-fn sidebar_counts_the_whole_cached_date_beyond_the_first_page() {
+fn sidebar_caps_today_only_above_one_hundred_and_keeps_the_feed_exact() {
     for (count, label) in [
         (1, "1 cached today"),
         (100, "100 cached today"),
-        (270, "270 cached today"),
+        (101, "100+ cached today"),
+        (270, "100+ cached today"),
     ] {
         let profile = tempfile::tempdir().unwrap();
         let library = profile.path().join("library");
@@ -120,6 +121,7 @@ fn sidebar_counts_the_whole_cached_date_beyond_the_first_page() {
 
         let sidebar = render(&workspace, 125, 32);
         assert!(sidebar.contains(&format!("{label} ")), "{sidebar}");
+
         open_inbox(&mut workspace);
         let feed = render(&workspace, 125, 32);
         assert!(feed.contains(&format!("{count} unread")), "{feed}");

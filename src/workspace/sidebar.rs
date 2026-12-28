@@ -879,7 +879,15 @@ pub(super) fn paper_count(count: usize) -> String {
 }
 
 fn inbox_count_line(width: usize, date: time::Date, count: usize) -> Line<'static> {
+    const MAX_EXACT_TODAY_COUNT: usize = 100;
+
     let today = time::OffsetDateTime::now_utc().date();
+    let number = if date == today && count > MAX_EXACT_TODAY_COUNT {
+        format!("{MAX_EXACT_TODAY_COUNT}+")
+    } else {
+        count.to_string()
+    };
+
     let when = if date == today {
         "today".to_owned()
     } else if date.year() == today.year() {
@@ -890,11 +898,11 @@ fn inbox_count_line(width: usize, date: time::Date, count: usize) -> Line<'stati
     };
 
     // Keep the first cell clear for the selection rail.
-    let full = format!("{count} cached {when}");
+    let full = format!("{number} cached {when}");
     let label = if full.len() < width {
         full
     } else {
-        format!("{count} cached")
+        format!("{number} cached")
     };
     let indent = width
         .saturating_sub(label.len())
