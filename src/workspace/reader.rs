@@ -89,6 +89,8 @@ pub(super) struct Reader {
     purpose: ReaderPurpose,
     pub(super) pages: RefCell<pages::Pages>,
     pub(super) toolbar_focus: Cell<Option<KeyCode>>,
+    pub(super) viewer: super::pdf_viewer::PdfViewer,
+    pub(super) notice_space: Cell<Rect>,
     toolbar_order: RefCell<Vec<KeyCode>>,
     toolbar_keys: RefCell<Vec<(Rect, KeyCode)>>,
 }
@@ -119,6 +121,8 @@ impl Reader {
             search_field: None,
             pages: RefCell::default(),
             toolbar_focus: Cell::default(),
+            viewer: Default::default(),
+            notice_space: Cell::default(),
             toolbar_order: RefCell::default(),
             toolbar_keys: RefCell::default(),
             state: LoadState::Loading { downloading: false },
@@ -145,6 +149,7 @@ impl Reader {
     }
 
     fn reset_navigation(&mut self) {
+        self.viewer = Default::default();
         self.history = history::History::default();
         self.pages.replace(Default::default());
         self.search_field = None;
@@ -197,6 +202,12 @@ impl Reader {
         };
     }
 
+    pub(super) fn open_in_viewer(&mut self) {
+        if let LoadState::Ready(document) = &self.state {
+            self.viewer.open(document);
+        }
+    }
+
     pub(super) fn document(&self) -> Option<&PdfDocument> {
         match &self.state {
             LoadState::Ready(document) => Some(document),
@@ -218,6 +229,7 @@ impl Reader {
         }
 
         if matches!(key, KeyCode::Char('[' | ']' | '+' | '=' | '-' | '0' | 'w')) {
+            graphics.show_original();
             self.manual_move(self.position);
         }
 
@@ -226,6 +238,7 @@ impl Reader {
         let page_count = document.page_count();
 
         match key {
+            KeyCode::Char('m') => graphics.toggle_text(),
             KeyCode::Char('b') => self.traverse(history::Jump::Back, graphics),
             KeyCode::Char('f') => self.traverse(history::Jump::Forward, graphics),
             KeyCode::Char('+' | '=' | '-') => {
@@ -242,7 +255,12 @@ impl Reader {
             KeyCode::Char('[') => graphics.pan(previous.page, false),
             KeyCode::Char(']') => graphics.pan(previous.page, true),
             KeyCode::Char('s') => return Some(Action::ToggleBookmark),
-            KeyCode::Char('r') => return Some(Action::RetryGraphics),
+            KeyCode::Char('r') => {
+                if graphics.text_failed() {
+                    document.retry_text();
+                }
+                return Some(Action::RetryGraphics);
+            }
             KeyCode::Left | KeyCode::PageUp | KeyCode::Char('h') if previous.page > 1 => {
                 self.history.finish();
                 self.set_page(previous.page - 1, graphics);
@@ -354,6 +372,7 @@ impl Reader {
         graphics: &mut PageGraphics,
         loading: &PdfLoading,
     ) {
+        self.notice_space.set(Rect::default());
         self.toolbar_keys.borrow_mut().clear();
         self.toolbar_order.borrow_mut().clear();
         if area.is_empty() {
@@ -403,7 +422,7 @@ impl Reader {
         let title_rows = title.len() as u16;
 
         let document_gap = HEADER_GAP_ROWS.min(header_space.saturating_sub(title_rows + gap_rows));
-        let [heading, gap, toolbar, _, body] = Layout::vertical([
+        let [heading, gap, toolbar, margin, body] = Layout::vertical([
             Constraint::Length(title_rows),
             Constraint::Length(gap_rows),
             Constraint::Length(TOOLBAR_ROWS),
@@ -483,7 +502,11 @@ impl Reader {
                 if body.height == 1
                     && let ReaderPurpose::Pinned(source) = &self.purpose
                 {
-                    let location = format!("{} / page {}", source.paper().id, source.page());
+                    let location = format!(
+                        "{} / page {}",
+                        source.paper().id.edition_hint(),
+                        source.page()
+                    );
                     draw_empty_state(frame, body, &location);
                 } else {
                     draw_empty_state(frame, body, error);
@@ -492,7 +515,7 @@ impl Reader {
             }
         };
 
-        let retry_visible = self.can_retry() || graphics.can_retry();
+        let retry_visible = self.can_retry() || graphics.can_retry() || graphics.text_failed();
         let message = if retry_visible {
             theme::keycap_action("r", "Retry", theme::primary_action())
         } else if status == GraphicsStatus::Failed {
@@ -515,7 +538,34 @@ impl Reader {
             (toolbar, gap)
         };
 
-        self.draw_toolbar(frame, controls, graphics, pages_visible);
+        if !gap.is_empty() {
+            // A missing file can trigger Retry and a viewer error in the same frame.
+            let used = gap.width.min(message.width() as u16);
+            self.notice_space.set(Rect {
+                x: gap.x + used,
+                width: gap.width - used,
+                ..gap
+            });
+        }
+
+        let viewer = if !graphics.requires_pdf_fallback()
+            || graphics.drawer_right > body.x
+            || !graphics.overlay_bounds().is_empty()
+            || graphics.is_occluded()
+        {
+            Rect::ZERO
+        } else if graphics.reading_text() {
+            // Extracted prose has no paper margin. Keep the first sentence intact.
+            Rect {
+                x: body.x,
+                width: body.width,
+                ..margin
+            }
+        } else {
+            // Only cover the top edge of the character preview, never scrolled text.
+            graphics.visible_page_top().unwrap_or_default()
+        };
+        self.draw_toolbar(frame, controls, graphics, pages_visible, viewer);
 
         if self.document().is_none() && matches!(self.purpose, ReaderPurpose::Pinned(_)) {
             let back = theme::keycap_action("Esc", "Back", theme::text());

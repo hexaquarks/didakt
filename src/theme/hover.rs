@@ -7,21 +7,21 @@ use ratatui::{
 };
 
 use super::{
-    ACCENT, ATTENTION, BUTTON, CANVAS, DIALOG_BACKGROUND, ERROR, HOVER_ROW, KEYCAP, METADATA,
-    MUTED, PRIMARY_ACTION, TEXT,
+    ACCENT, ATTENTION, BUTTON, CANVAS, DIALOG_BACKGROUND, ERROR, HOVER_ROW, KEYCAP, MUTED,
+    PRIMARY_ACTION, TEXO, TEXT,
 };
 
-const HOVER_DIALOG_ROW: Color = Color::Rgb(37, 39, 52);
-const HOVER_KEYCAP: Color = Color::Rgb(53, 57, 66);
-pub(crate) const HOVER_BUTTON: Color = Color::Rgb(44, 46, 52);
-const HOVER_TEXT: Color = Color::Rgb(248, 249, 255);
-const HOVER_ACCENT: Color = Color::Rgb(172, 222, 255);
-const HOVER_PRIMARY: Color = Color::Rgb(183, 235, 139);
-const HOVER_ERROR: Color = Color::Rgb(255, 165, 190);
-const HOVER_ON_PRIMARY: Color = Color::Rgb(23, 33, 17);
-const HOVER_ON_ERROR: Color = Color::Rgb(40, 21, 27);
-const HOVER_ON_ACCENT: Color = Color::Rgb(19, 29, 37);
-const HOVER_ATTENTION: Color = Color::Rgb(255, 208, 137);
+pub(super) const HOVER_DIALOG_ROW: Color = Color::Indexed(6);
+pub(super) const HOVER_KEYCAP: Color = TEXO.hover_keycap;
+pub(crate) const HOVER_BUTTON: Color = Color::Indexed(7);
+pub(super) const HOVER_TEXT: Color = Color::Indexed(8);
+pub(super) const HOVER_ACCENT: Color = TEXO.hover_primary;
+pub(super) const HOVER_PRIMARY: Color = TEXO.hover_success;
+pub(super) const HOVER_ERROR: Color = TEXO.hover_error;
+pub(super) const HOVER_ON_PRIMARY: Color = Color::Indexed(9);
+pub(super) const HOVER_ON_ERROR: Color = Color::Indexed(10);
+pub(super) const HOVER_ON_ACCENT: Color = Color::Indexed(11);
+pub(super) const HOVER_ATTENTION: Color = Color::Indexed(12);
 
 #[derive(Default)]
 pub(crate) struct Hover {
@@ -86,12 +86,11 @@ impl Hover {
             // Keep keyboard selection fills and rails visible inside the hovered row.
             cell.bg = match cell.bg {
                 CANVAS => HOVER_ROW,
-                DIALOG_BACKGROUND => HOVER_DIALOG_ROW,
+                DIALOG_BACKGROUND | super::MENU => HOVER_DIALOG_ROW,
                 color => color,
             };
             cell.fg = match cell.fg {
-                MUTED if cell.bg != super::SELECTION => METADATA,
-                METADATA => TEXT,
+                MUTED if !matches!(cell.bg, super::SELECTION | super::PICKER_SELECTION) => TEXT,
                 TEXT => HOVER_TEXT,
                 color => color,
             };
@@ -133,8 +132,7 @@ impl Hover {
                 PRIMARY_ACTION => HOVER_PRIMARY,
                 ERROR => HOVER_ERROR,
                 ATTENTION => HOVER_ATTENTION,
-                MUTED => METADATA,
-                TEXT | METADATA => HOVER_TEXT,
+                MUTED | TEXT => HOVER_TEXT,
                 CANVAS if cell.bg == PRIMARY_ACTION => HOVER_ON_PRIMARY,
                 CANVAS if cell.bg == ERROR => HOVER_ON_ERROR,
                 CANVAS if cell.bg == ACCENT => HOVER_ON_ACCENT,
@@ -144,7 +142,7 @@ impl Hover {
             // A shortcut pair keeps its label on the existing surface, even for filled labels.
             cell.bg = match cell.bg {
                 HOVER_ROW if !has_keycap => HOVER_KEYCAP,
-                BUTTON if !has_keycap => HOVER_BUTTON,
+                BUTTON | super::MENU if !has_keycap => HOVER_BUTTON,
                 ACCENT if !has_keycap => HOVER_ACCENT,
                 PRIMARY_ACTION if !has_keycap => HOVER_PRIMARY,
                 ERROR if !has_keycap => HOVER_ERROR,

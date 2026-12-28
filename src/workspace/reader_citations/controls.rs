@@ -175,6 +175,7 @@ impl Workspace {
 
     pub(in crate::workspace) fn external_citation(&mut self, paper: &Paper) {
         if crate::paper_files::file_stem(&paper.id).is_err()
+            || paper.id.source_url().is_empty()
             || open::that_detached(paper.id.source_url()).is_err()
         {
             self.citations.notice = Some("Could not open external link");

@@ -28,6 +28,7 @@ mod highlights;
 mod layout;
 mod links;
 mod picker;
+mod plain;
 mod raster;
 mod selection;
 mod terminal;
@@ -100,6 +101,7 @@ pub(crate) struct PdfViewport {
     layout: DocumentLayout,
     anchor: Option<ViewAnchor>,
     focused_mark: Option<Arc<annotations::Passage>>,
+    original: bool,
 }
 
 // A terminal gives us whole rows, often many in one read. Bound the
@@ -134,6 +136,7 @@ struct StagedUpload {
 
 pub struct PageGraphics {
     backend: GraphicsBackend,
+    plain: Option<plain::TextReader>,
     occluded: bool,
     backdrop: backdrop::Backdrop,
     drag_pages: HashMap<PageKey, drag::DragPage>,
@@ -157,6 +160,7 @@ pub struct PageGraphics {
     pending_drags: VecDeque<(selection::Selection, annotations::HighlightRequest)>,
     selection: selection::Selection,
     picker_image: Option<picker::PickerImage>,
+    theme: crate::theme::ThemeName,
     wheel_anchor: Option<(Position, PageHit)>,
     rasters: HashMap<usize, Arc<DynamicImage>>,
     slowest_raster: Option<(PageKey, Duration)>,
@@ -176,7 +180,7 @@ pub struct PageGraphics {
 
 impl Default for PageGraphics {
     fn default() -> Self {
-        Self::with_backend(GraphicsBackend::fallback())
+        Self::with_backend(GraphicsBackend::unprobed())
     }
 }
 
@@ -187,13 +191,30 @@ impl PageGraphics {
 
         Self {
             _tmux_passthrough: tmux_passthrough,
+            plain: matches!(backend, GraphicsBackend::Halfblocks { .. })
+                .then(plain::TextReader::default),
             ..Self::with_backend(backend)
         }
+    }
+
+    pub(crate) fn requires_pdf_fallback(&self) -> bool {
+        self.plain.is_some()
+    }
+
+    pub(crate) fn visible_page_top(&self) -> Option<Rect> {
+        let first = self.displayed.as_ref()?.slices.first()?;
+        if first.skip != 0 || first.key != first.prepared_key {
+            return None;
+        }
+
+        let paper = first.area(self.painted_area);
+        (paper.height > 1).then_some(Rect { height: 1, ..paper })
     }
 
     fn with_backend(backend: GraphicsBackend) -> Self {
         Self {
             backend,
+            plain: None,
             occluded: false,
             backdrop: backdrop::Backdrop::default(),
             drag_pages: HashMap::new(),
@@ -217,6 +238,7 @@ impl PageGraphics {
             pending_drags: VecDeque::new(),
             selection: selection::Selection::default(),
             picker_image: None,
+            theme: crate::theme::ThemeName::default(),
             wheel_anchor: None,
             rasters: HashMap::new(),
             slowest_raster: None,
@@ -232,6 +254,14 @@ impl PageGraphics {
             herdr_screen: Size::ZERO,
             herdr_placements: Vec::new(),
             _tmux_passthrough: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plain_for_test() -> Self {
+        Self {
+            plain: Some(plain::TextReader::default()),
+            ..Self::default()
         }
     }
 
@@ -331,6 +361,10 @@ impl PageGraphics {
 
     pub(crate) fn scroll(&mut self, position: ReadingPosition, rows: i32) -> ReadingPosition {
         self.stop_following_selection();
+        if let (Some(page), Some(layout)) = (self.text_page(), &self.layout) {
+            return page.scroll(position, rows, layout.area.height, layout.page_count());
+        }
+
         self.layout
             .as_mut()
             .map_or(position, |layout| layout.scroll(position, rows))
@@ -342,7 +376,8 @@ impl PageGraphics {
         };
 
         // Don't animate from an unrelated page while a jump is still loading.
-        if previous == target
+        if self.reading_text()
+            || previous == target
             || (self.wheel_scroll.is_none() && displayed.requested_position != previous)
         {
             return;
@@ -456,6 +491,11 @@ impl PageGraphics {
             return current.zoom == anchor.zoom;
         }
 
+        if let Some(page) = self.text_page() {
+            return position.page == anchor.position.page
+                && page.position(anchor.position, layout.area.height) == position;
+        }
+
         current.zoom == anchor.zoom
             && layout.position(anchor.position) == position
             && layout.same_column(position.page, current.left_fraction, anchor.left_fraction)
@@ -529,10 +569,17 @@ impl PageGraphics {
             return None;
         }
 
-        self.displayed
+        let view = self
+            .displayed
             .as_ref()
-            .filter(|view| view.requested_position == requested)
-            .and_then(|view| view.slices.iter().max_by_key(|slice| slice.rows))
+            .filter(|view| view.requested_position == requested)?;
+        if self.reading_text() {
+            return Some(view.position.page);
+        }
+
+        view.slices
+            .iter()
+            .max_by_key(|slice| slice.rows)
             .map(|slice| slice.key.page)
     }
 
@@ -658,6 +705,7 @@ impl PageGraphics {
 
     pub fn is_pending(&self) -> bool {
         !self.pending_drags.is_empty()
+            || self.plain.as_ref().is_some_and(plain::TextReader::pending)
             || self.selection.pending()
             || !self.jobs.is_empty()
             || self.wheel_scroll.is_some()
@@ -677,6 +725,7 @@ impl PageGraphics {
             layout,
             anchor,
             focused_mark: self.annotations.focused.take(),
+            original: self.plain.as_ref().is_some_and(|reader| reader.original),
         })
     }
 
@@ -685,6 +734,9 @@ impl PageGraphics {
         self.layout = Some(viewport.layout);
         self.resumed_anchor = viewport.anchor;
         self.annotations.focused = viewport.focused_mark;
+        if let Some(reader) = &mut self.plain {
+            reader.original = viewport.original;
+        }
     }
 
     pub(crate) fn open_highlights(
@@ -702,6 +754,9 @@ impl PageGraphics {
     }
 
     pub fn clear(&mut self) {
+        if let Some(reader) = &mut self.plain {
+            *reader = plain::TextReader::default();
+        }
         self.focused_link = None;
         self.wheel_scroll = None;
         self.path = None;
@@ -873,7 +928,7 @@ impl PageGraphics {
         // A page turn may still be pending. Resize the page the user can see
         // without advancing to the requested page behind the dialog.
         let position = if let Some(displayed) = self.backdrop_view() {
-            if displayed.size == area.as_size() {
+            if displayed.size == area.as_size() && !self.reading_text() {
                 return self.paint_displayed(frame, area);
             }
 
@@ -884,6 +939,12 @@ impl PageGraphics {
 
         self.update_layout(area, document, position.page);
         self.poll_rasters();
+
+        if self.plain.is_some()
+            && self.draw_plain(frame, area, document, position, search.as_deref_mut())
+        {
+            return GraphicsStatus::Pdf;
+        }
 
         let position = self.wheel_frame(position);
         let layout = self.layout.as_mut().expect("layout for the visible pane");
@@ -1493,7 +1554,8 @@ impl PageGraphics {
         // it during paint could consume a copy confirmation without a redraw.
         let selection_changed = self.selection.poll(self.path.as_deref());
         let saved = self.poll_pending_drags();
-        self.poll_rasters() || selection_changed || saved
+        let text_ready = self.plain.as_mut().is_some_and(plain::TextReader::poll);
+        self.poll_rasters() || selection_changed || saved || text_ready
     }
 
     fn poll_rasters(&mut self) -> bool {

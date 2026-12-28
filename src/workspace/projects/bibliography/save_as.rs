@@ -277,7 +277,7 @@ impl ExportDialog {
                 *input = field(&before[..end]);
             }
             (KeyModifiers::CONTROL, KeyCode::Char('b' | 'd' | 'e' | 'f' | 'k' | 'w')) => {
-                input.input(key);
+                crate::workspace::text::edit_text(input, key);
             }
             (KeyModifiers::NONE, KeyCode::Char('/' | '~'))
                 if folder && at_end && before == "~/" =>
@@ -432,9 +432,7 @@ fn draw_input(
         return Rect::default();
     };
     if focused {
-        // A TextArea retains horizontal scrolling across edits. Render from the
-        // start each time so shrinking the value never leaves only the caret.
-        frame.render_widget(&input.clone(), area);
+        crate::workspace::text::draw_single_line(frame, area, input);
     } else {
         let text = project_label(value(input), usize::from(area.width));
         frame.render_widget(Paragraph::new(text).style(theme::text()), area);

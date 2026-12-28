@@ -150,7 +150,10 @@ impl Dialog {
             .collect();
 
         Self {
-            edition: paper.id.label(),
+            edition: match paper.id {
+                crate::paper::PaperId::Zotero { .. } => crate::citation::short_label(paper),
+                _ => paper.id.label(),
+            },
             missing: if missing.is_empty() {
                 String::new()
             } else {

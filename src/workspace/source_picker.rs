@@ -447,9 +447,14 @@ impl Picker {
         let mut rows = self.layout.borrow_mut();
         rows.hits.clear();
         rows.scroll.clear_geometry();
+        let repeated = Paper::repeated_titles(self.papers.iter());
         if let Some(location) = &self.location {
             let paper = &self.papers[self.selected];
-            let label = format!("{}  {}", paper.id, paper.title);
+            let label = format!(
+                "{}{}",
+                paper.identifier_prefix(repeated.contains(&paper.title)),
+                paper.title
+            );
             frame.render_widget(Line::styled(label, theme::title(true)), body);
             let choices = [
                 "Whole paper".to_owned(),
@@ -482,7 +487,11 @@ impl Picker {
             rows.scroll.draw(frame, body, list, window.start, true);
             for (offset, index) in window.enumerate() {
                 let paper = &self.papers[index];
-                let label = format!("{}  {}", paper.id, paper.title);
+                let label = format!(
+                    "{}{}",
+                    paper.identifier_prefix(repeated.contains(&paper.title)),
+                    paper.title
+                );
                 rows.option(
                     frame,
                     view::below_header(content, offset as u16),

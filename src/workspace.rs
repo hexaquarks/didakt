@@ -24,6 +24,7 @@ mod paper_side;
 mod paper_tabs;
 mod pdf_loading;
 mod pdf_loads;
+mod pdf_viewer;
 mod projects;
 mod provider_picker;
 mod queue;
@@ -40,6 +41,7 @@ mod terminal_icons;
 mod text;
 mod view;
 mod workspace_state;
+mod zotero;
 
 #[cfg(test)]
 pub(crate) mod dialog_tests;
@@ -87,6 +89,7 @@ pub struct Workspace {
     cite: Option<cite::Dialog>,
     cite_write_pending: bool,
     source_dialog: Option<Box<source_picker::Dialog>>,
+    zotero: Option<Box<zotero::Dialog>>,
     export_dialog: Option<Box<projects::ExportDialog>>,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
@@ -115,6 +118,7 @@ pub struct Workspace {
     terminal_focused: bool,
     page_visit: Option<reading_progress::PageVisit>,
     pdf_loads: Option<PdfLoads>,
+    graphics_warning_shown: Cell<bool>,
     pdf_loading: pdf_loading::PdfLoading,
     library_directory: Option<PathBuf>,
     graphics: RefCell<PageGraphics>,
@@ -150,6 +154,7 @@ impl Default for Workspace {
             cite: None,
             cite_write_pending: false,
             source_dialog: None,
+            zotero: None,
             export_dialog: None,
             paper_information: None,
             provider_picker: None,
@@ -178,6 +183,7 @@ impl Default for Workspace {
             terminal_focused: true,
             page_visit: None,
             pdf_loads: None,
+            graphics_warning_shown: Cell::default(),
             pdf_loading: pdf_loading::PdfLoading::default(),
             library_directory: None,
             graphics: RefCell::default(),
@@ -554,8 +560,13 @@ impl Workspace {
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
+        let viewer_changed = self
+            .reader
+            .as_mut()
+            .is_some_and(|reader| reader.viewer.poll(now));
         self.poll_reading_progress(now);
 
+        let import_changed = self.poll_zotero();
         let dashboard_changed = self.poll_library();
         let queue_pdf_changed = self.dashboard.queue.poll_pdf();
         if dashboard_changed {
@@ -563,6 +574,7 @@ impl Workspace {
         }
         self.finish_pending_quit();
         let browse_started = self.dashboard.take_initial_empty()
+            && self.zotero.is_none()
             && self.reader.is_none()
             && self.browse.is_none()
             && self.destination == Destination::Saved;
@@ -630,6 +642,7 @@ impl Workspace {
         let inbox_changed = self.inbox.poll();
 
         self.poll_activity()
+            || import_changed
             || browse_started
             || dashboard_changed
             || queue_pdf_changed
@@ -642,6 +655,7 @@ impl Workspace {
             || sections_changed
             || index_changed
             || search_changed
+            || viewer_changed
             || reader_changed
             || selection_moved
             || graphics_changed
@@ -871,6 +885,19 @@ impl Workspace {
     }
 
     pub fn draw(&self, frame: &mut Frame) {
+        let theme = self.draw_contents(frame);
+        theme
+            .palette()
+            .paint(frame.buffer_mut(), self.overlay_open());
+    }
+
+    pub fn draw_monochrome(&self, frame: &mut Frame) {
+        // Focus and selection still carry their original roles before palette resolution.
+        self.draw_contents(frame);
+        crate::theme::apply_monochrome(frame.buffer_mut());
+    }
+
+    fn draw_contents(&self, frame: &mut Frame) -> crate::theme::ThemeName {
         let area = frame.area();
         let resized = self.screen.replace(area) != area;
         if resized {
@@ -886,12 +913,18 @@ impl Workspace {
             self.focus.set(self.last_work_pane);
         }
 
+        let theme = self
+            .settings
+            .as_ref()
+            .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
+        self.graphics.borrow_mut().set_theme(theme);
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();
         view::draw(frame, self);
         view::hover_dialog_actions(frame, self);
         self.discovery.preview.borrow_mut().end_frame();
         self.pdf_loading.end_frame();
+        theme
     }
 
     fn reset_reader(&mut self) {
@@ -1081,6 +1114,10 @@ impl Workspace {
         match action {
             Some(library::Action::OpenPaper(paper)) => self.open(paper),
             Some(library::Action::OpenNotes) => self.open_selected_paper_notes(),
+            Some(library::Action::Import) => {
+                self.cancel_pending_input();
+                self.zotero = Some(Box::new(zotero::Dialog::new()));
+            }
             Some(library::Action::Browse) => self.show_discovery(),
             None => {}
         }

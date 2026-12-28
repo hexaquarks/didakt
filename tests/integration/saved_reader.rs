@@ -92,6 +92,33 @@ fn vim_reader_keys_turn_pages_and_scroll_at_document_bounds() {
 }
 
 #[test]
+fn zotero_import_preserves_the_selected_subject_when_the_header_is_full() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Galaxy paper"]);
+    let wide = Rect::new(0, 0, 120, 24);
+    let import = dashboard_label(&workspace, wide, "Import");
+    click(&mut workspace, wide, import);
+    assert!(render_at(&workspace, 120, 24).contains("Import from Zotero"));
+    press(&mut workspace, KeyCode::Esc);
+
+    for key in [
+        KeyCode::Char('f'),
+        KeyCode::Down,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+    ] {
+        press(&mut workspace, key);
+    }
+
+    let subject = "Cosmology and Nongalactic Astrophysics";
+    assert!(render_at(&workspace, 100, 24).contains(subject));
+    press(&mut workspace, KeyCode::Char('i'));
+    assert!(render_at(&workspace, 100, 24).contains("Import from Zotero"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render_at(&workspace, 100, 24).contains(subject));
+}
+
+#[test]
 fn vim_library_keys_filter_and_clear_unstarred_saved_subjects() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Galaxy paper"]);
@@ -721,6 +748,54 @@ fn searching_a_legacy_id_ignores_case_and_the_caret_follows_focus() {
     assert_ne!(terminal.backend().buffer()[caret].bg, didakt::theme::ACCENT);
     assert!(!workspace.accepts_paste());
     assert!(library.load().unwrap().position(&id).is_some());
+}
+
+#[test]
+fn saved_search_reveals_the_draft_after_widening_and_after_deletion() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Marine observations"]);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Marine observations in Montréal".into()));
+
+    let compact = render_at(&workspace, 28, 12);
+    assert!(compact.contains("Montréal"), "{compact}");
+    let wide = render_at(&workspace, 144, 43);
+    assert!(
+        wide.contains("Search Marine observations in Montréal"),
+        "{wide}"
+    );
+
+    render_at(&workspace, 28, 12);
+    for _ in " observations in Montréal".chars() {
+        press(&mut workspace, KeyCode::Backspace);
+    }
+    let edited = render_at(&workspace, 28, 12);
+    assert!(edited.contains("Search Marine"), "{edited}");
+}
+
+#[test]
+fn saved_search_keeps_combining_marks_and_joined_glyphs_with_the_caret() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Marine observations"]);
+    press(&mut workspace, KeyCode::Char('/'));
+
+    let query = "Cafe\u{301}👩‍🔬";
+    assert!(workspace.handle_paste(query.into()));
+    press(&mut workspace, KeyCode::Left);
+    let wide = render_at(&workspace, 120, 28);
+    assert!(wide.contains(query), "{wide}");
+
+    press(&mut workspace, KeyCode::Left);
+    let compact = render_at(&workspace, 58, 18);
+    assert!(compact.contains(query), "{compact}");
+    assert!(workspace.handle_paste("X".into()));
+    assert!(render_at(&workspace, 120, 28).contains("CafXe\u{301}👩‍🔬"));
+
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Delete);
+    assert!(render_at(&workspace, 120, 28).contains("Search CafXe\u{301} "));
+    press(&mut workspace, KeyCode::Backspace);
+    assert!(render_at(&workspace, 120, 28).contains("Search CafX "));
 }
 
 #[test]
@@ -2084,7 +2159,7 @@ fn following_scrollbar_accepts_track_click_drag_wheel_and_resize() {
 }
 
 fn navigation_thumb(workspace: &Workspace, screen: Rect, sidebar: Rect) -> Position {
-    const THUMB_FOREGROUND: Color = Color::Rgb(108, 112, 134);
+    const THUMB_FOREGROUND: Color = didakt::theme::MUTED;
 
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
@@ -2268,7 +2343,7 @@ fn saved_cards_show_note_word_count_above_completion() {
     let note = dashboard_label(&workspace, area, "Notes  4 words");
     assert_eq!(note.y + 1, finished.y);
     assert_eq!(note.x, finished.x + 2);
-    assert_eq!(buffer[note].fg, theme::METADATA);
+    assert_eq!(buffer[note].fg, theme::TEXT);
     assert!(!render(&workspace).contains("Compare estimates"));
     assert!(!render(&workspace).contains("Second line"));
 }
@@ -2295,9 +2370,9 @@ fn dashboard_insets_card_text_and_draws_the_selection_rail_at_full_height() {
     let edition = dashboard_label(&workspace, wide, "arXiv 2501.01234v1");
     assert_eq!(edition.y, author.y);
     assert!(author.x < edition.x && edition.x < published.x);
-    assert_eq!(buffer[edition].fg, theme::MUTED);
+    assert_eq!(buffer[edition].fg, theme::TEXT);
     assert_eq!(buffer[author].fg, didakt::theme::LAVENDER);
-    assert_eq!(buffer[published].fg, didakt::theme::METADATA);
+    assert_eq!(buffer[published].fg, theme::TEXT);
 
     for y in rail.y..second_title.y - 1 {
         let cell = &buffer[Position::new(rail.x, y)];

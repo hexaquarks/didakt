@@ -104,7 +104,10 @@ impl Record<'_> {
             }
         }
 
-        parts.push(self.locator());
+        let locator = self.locator();
+        if !locator.is_empty() {
+            parts.push(locator);
+        }
         parts.join(" ")
     }
 
@@ -155,7 +158,7 @@ impl Record<'_> {
             text.push_str(&part);
         }
         let mut text = sentence(&text);
-        if self.doi.is_none() && self.kind != Kind::Preprint {
+        if self.doi.is_none() && self.kind != Kind::Preprint && !self.id.source_url().is_empty() {
             text.push_str(&format!(" [Online]. Available: {}", self.id.source_url()));
         }
         text
@@ -187,7 +190,10 @@ impl Record<'_> {
             }
         }
 
-        parts.push(self.locator());
+        let locator = self.locator();
+        if !locator.is_empty() {
+            parts.push(locator);
+        }
         parts.join(" ")
     }
 }

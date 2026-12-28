@@ -73,6 +73,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("Library", "↑/↓ or j/k", "Move tree selection"),
     ("Library", "←/→ or h/l", "Collapse or expand Following"),
     ("Library", "Enter", "Open selection or toggle Following"),
+    ("Saved papers", "i", "Import from Zotero"),
     ("Saved papers", "/", "Search title, authors or paper ID"),
     ("Saved papers", "f", "Choose saved subjects"),
     (
@@ -451,7 +452,7 @@ impl ShortcutHelp {
                 }
                 KeyCode::Enter => self.searching = false,
                 KeyCode::Backspace => {
-                    self.query.pop();
+                    super::text::pop_grapheme(&mut self.query);
                 }
                 KeyCode::Char(character)
                     if !key

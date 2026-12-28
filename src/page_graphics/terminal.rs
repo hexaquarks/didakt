@@ -94,7 +94,7 @@ pub(super) enum GraphicsBackend {
     Kitty(KittyTerminal),
     Herdr(KittyTerminal),
     Fixed(Picker),
-    Halfblocks(FontSize),
+    Halfblocks { cell: FontSize, color: bool },
 }
 
 impl GraphicsBackend {
@@ -112,23 +112,38 @@ impl GraphicsBackend {
         query_terminal(options).unwrap_or_else(|| (Self::fallback(), None))
     }
 
-    pub(super) fn fallback() -> Self {
+    // In-memory workspaces have no terminal. Only detection should consult NO_COLOR.
+    pub(super) fn unprobed() -> Self {
+        Self::Halfblocks {
+            cell: DEFAULT_CELL_SIZE,
+            color: true,
+        }
+    }
+
+    fn fallback() -> Self {
         // Picker::halfblocks also invokes tmux capability detection, which sets
         // the pane's allow-passthrough option as a side effect.
-        Self::Halfblocks(DEFAULT_CELL_SIZE)
+        Self::halfblocks(DEFAULT_CELL_SIZE)
+    }
+
+    pub(super) fn halfblocks(cell: FontSize) -> Self {
+        Self::Halfblocks {
+            cell,
+            color: !Colored::ansi_color_disabled_memoized(),
+        }
     }
 
     pub(super) fn cell(&self) -> FontSize {
         match self {
             Self::Kitty(terminal) | Self::Herdr(terminal) => terminal.cell,
             Self::Fixed(picker) => picker.font_size(),
-            Self::Halfblocks(font) => *font,
+            Self::Halfblocks { cell, .. } => *cell,
         }
     }
 
     pub(super) fn reader_bounds(&self, cells: Size) -> (u32, u32) {
-        if matches!(self, Self::Halfblocks(_)) {
-            // A half block represents one of two colors per cell regardless of display density.
+        if matches!(self, Self::Halfblocks { .. }) {
+            // Text cells have a fixed number of samples regardless of display density.
             return (HALFBLOCK_SOURCE_EDGE_PIXELS, HALFBLOCK_SOURCE_EDGE_PIXELS);
         }
 
@@ -216,7 +231,11 @@ impl GraphicsBackend {
                 let image = fit_bitmap(raster, cells, font, bounds, None);
                 terminal.prepare_page(image, cells)
             }
-            Self::Halfblocks(_) => {
+            Self::Halfblocks { color: false, .. } => {
+                let image = fit_bitmap(raster, cells, font, monochrome_bounds(cells), None);
+                Ok(PreparedPage::Halfblocks(encode_monochrome(image, cells)))
+            }
+            Self::Halfblocks { color: true, .. } => {
                 prepare_halfblocks(raster, cells, font).map(PreparedPage::Halfblocks)
             }
             Self::Fixed(picker) => {
@@ -301,6 +320,12 @@ fn prepare_halfblocks(raster: &DynamicImage, cells: Size, font: FontSize) -> io:
 
 fn native_image_fallback(image: &DynamicImage, cells: Size) -> io::Result<Buffer> {
     // The native bitmap already includes the viewport crop and page padding.
+    if Colored::ansi_color_disabled_memoized() {
+        let (width, height) = monochrome_bounds(cells);
+        let reduced = image.resize_exact(width, height, imageops::FilterType::Triangle);
+        return Ok(encode_monochrome(reduced, cells));
+    }
+
     let (width, height) = halfblock_bounds(cells);
     let reduced = image.resize_exact(width, height, imageops::FilterType::Triangle);
 
@@ -314,6 +339,41 @@ fn encode_halfblocks(image: DynamicImage, cells: Size) -> io::Result<Buffer> {
     Image::new(&Protocol::Halfblocks(encoded)).render(area, &mut buffer);
 
     Ok(buffer)
+}
+
+fn monochrome_bounds(cells: Size) -> (u32, u32) {
+    (u32::from(cells.width) * 2, u32::from(cells.height) * 2)
+}
+
+fn encode_monochrome(image: DynamicImage, cells: Size) -> Buffer {
+    // Without foreground/background colors, equal half blocks would be invisible.
+    // Use one bit per quadrant, in reading order from the upper left.
+    const QUADRANTS: [char; 16] = [
+        ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
+    ];
+
+    let area = Rect::from((Default::default(), cells));
+    let mut buffer = Buffer::empty(area);
+    if area.is_empty() {
+        return buffer;
+    }
+
+    let mut pixels = image.into_luma8();
+    imageops::dither(&mut pixels, &imageops::BiLevel);
+    let bit = |x, y| usize::from(pixels[(x, y)][0] != 0);
+
+    for row in 0..cells.height {
+        let y = u32::from(row) * 2;
+        for column in 0..cells.width {
+            let x = u32::from(column) * 2;
+            let upper = bit(x, y) | (bit(x + 1, y) << 1);
+            let lower = bit(x, y + 1) | (bit(x + 1, y + 1) << 1);
+
+            buffer[(column, row)].set_char(QUADRANTS[upper | (lower << 2)]);
+        }
+    }
+
+    buffer
 }
 
 // Scale both edges together so capped uploads still cover the same cell grid.
@@ -839,7 +899,7 @@ fn query_direct_terminal(options: QueryStdioOptions) -> Option<GraphicsBackend> 
     if picker.protocol_type() == ProtocolType::Kitty {
         // The foreground color is part of the Kitty image identity.
         if Colored::ansi_color_disabled_memoized() {
-            return None;
+            return Some(GraphicsBackend::halfblocks(cell));
         }
 
         return Some(GraphicsBackend::Kitty(KittyTerminal {
@@ -853,7 +913,7 @@ fn query_direct_terminal(options: QueryStdioOptions) -> Option<GraphicsBackend> 
     }
 
     if picker.protocol_type() == ProtocolType::Halfblocks {
-        Some(GraphicsBackend::Halfblocks(cell))
+        Some(GraphicsBackend::halfblocks(cell))
     } else {
         Some(GraphicsBackend::Fixed(picker))
     }
@@ -1466,9 +1526,72 @@ impl PreparedPage {
 
 #[cfg(test)]
 mod tests {
-    use image::{Rgb, RgbImage};
+    use image::{GrayImage, Luma, Rgb, RgbImage};
+    use ratatui::{layout::Size, style::Color};
 
-    use super::{batch_tmux_upload, fit_reader_pixels, wrap_passthrough};
+    use super::{batch_tmux_upload, encode_monochrome, fit_reader_pixels, wrap_passthrough};
+
+    #[test]
+    fn unprobed_renderer_keeps_color_until_terminal_detection() {
+        use super::{DEFAULT_CELL_SIZE, GraphicsBackend};
+
+        assert!(matches!(
+            GraphicsBackend::unprobed(),
+            GraphicsBackend::Halfblocks { color: true, .. }
+        ));
+
+        let detected = GraphicsBackend::halfblocks(DEFAULT_CELL_SIZE);
+        let color_enabled = !crossterm::style::Colored::ansi_color_disabled_memoized();
+        assert!(
+            matches!(detected, GraphicsBackend::Halfblocks { color, .. } if color == color_enabled)
+        );
+    }
+
+    #[test]
+    fn monochrome_preview_fits_the_page_to_the_requested_grid() {
+        use super::{GraphicsBackend, PreparedPage};
+
+        let backend = GraphicsBackend::Halfblocks {
+            cell: (8, 16).into(),
+            color: false,
+        };
+        let page = GrayImage::from_fn(80, 80, |x, _| Luma([if x < 40 { 0 } else { 255 }]));
+        let size = Size::new(10, 5);
+        let prepared = backend
+            .prepare_reader_page(&page.into(), size, None, (80, 80))
+            .unwrap();
+        let PreparedPage::Halfblocks(buffer) = prepared else {
+            panic!("expected a monochrome preview");
+        };
+
+        assert_eq!(buffer.area.as_size(), size);
+        assert_eq!(buffer[(0, 2)].symbol(), " ");
+        assert_eq!(buffer[(9, 2)].symbol(), "█");
+    }
+
+    #[test]
+    fn monochrome_cells_keep_ink_on_both_axes_without_color_attributes() {
+        let pixels = GrayImage::from_fn(4, 4, |x, y| {
+            let white = match (x / 2, y / 2) {
+                (0, 0) => x == 0,
+                (1, 0) => y == 1,
+                (0, 1) => x == y - 2,
+                _ => true,
+            };
+            Luma([if white { 255 } else { 0 }])
+        });
+
+        let cells = encode_monochrome(pixels.into(), Size::new(2, 2));
+
+        assert_eq!(cells[(0, 0)].symbol(), "▌");
+        assert_eq!(cells[(1, 0)].symbol(), "▄");
+        assert_eq!(cells[(0, 1)].symbol(), "▚");
+        assert_eq!(cells[(1, 1)].symbol(), "█");
+        for cell in cells.content {
+            assert_eq!(cell.fg, Color::Reset);
+            assert_eq!(cell.bg, Color::Reset);
+        }
+    }
 
     #[cfg(unix)]
     #[test]

@@ -236,6 +236,12 @@ impl Notes {
         self.draft = None;
     }
 
+    pub(super) fn editor_loaded(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| draft.editor.is_ok())
+    }
+
     pub(super) fn vim_inserting(&self) -> bool {
         self.draft
             .as_ref()
@@ -472,13 +478,9 @@ impl Notes {
     pub(super) fn handle_key(&mut self, key: KeyEvent, mode: EditorInputMode) -> bool {
         if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
             let indentation_key = Indentation::for_key(key).is_some();
-            let editor_loaded = self
-                .draft
-                .as_ref()
-                .is_some_and(|draft| draft.editor.is_ok());
             let writing = mode == EditorInputMode::Standard || self.vim_inserting();
 
-            if !(indentation_key && editor_loaded && writing) {
+            if !(indentation_key && self.editor_loaded() && writing) {
                 return false;
             }
         }
@@ -1209,7 +1211,12 @@ impl Indentation {
 
 pub(super) fn markdown_editor_key(widget: &mut TextArea<'_>, key: KeyEvent) -> bool {
     let Some(indentation) = Indentation::for_key(key) else {
-        return widget.input(key);
+        let before = widget.cursor();
+        let changed = super::text::edit_text(widget, key);
+        if !changed && widget.cursor() != before {
+            super::text::align_caret(widget);
+        }
+        return changed;
     };
     let DataCursor(row, column) = widget.cursor();
     let width = match indentation {
@@ -1272,7 +1279,7 @@ pub(super) fn draw_editor(frame: &mut Frame, area: Rect, widget: &mut TextArea<'
     frame.render_widget(&*widget, area);
 }
 
-fn write_note(
+pub(super) fn write_note(
     store: &PaperNotes,
     paper: &Paper,
     text: &str,

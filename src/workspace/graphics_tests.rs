@@ -2397,6 +2397,24 @@ fn pdf_search_owns_plain_q_and_printable_shortcuts_only_while_editing() {
 }
 
 #[test]
+fn pdf_find_reveals_the_query_after_widening_without_moving_the_caret() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Marine readings in Montréal".into()));
+    press(&mut workspace, KeyCode::Left);
+
+    let mut narrow = Terminal::new(TestBackend::new(20, 12)).unwrap();
+    narrow.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(narrow.backend().to_string().contains("Montréal"));
+
+    let wide = render(&workspace);
+    assert!(wide.contains("/ Marine readings in Montréal"), "{wide}");
+    assert!(workspace.handle_paste("Z".into()));
+    assert!(render(&workspace).contains("Marine readings in MontréaZl"));
+}
+
+#[test]
 fn pdf_search_control_q_remains_global() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);
@@ -2609,6 +2627,41 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
 
         press(&mut workspace, KeyCode::Right);
         assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    }
+}
+
+#[test]
+fn open_sections_distinguishes_keyboard_focus_in_solarized() {
+    use crate::theme::ThemeName;
+
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    press(&mut workspace, KeyCode::Char('w'));
+
+    let sections = KeyCode::Char('t');
+    let icon = |workspace: &Workspace| {
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let mut point = toolbar_control(workspace, sections).unwrap();
+        point.x += 1;
+        terminal.backend().buffer()[point].clone()
+    };
+
+    for name in [ThemeName::SolarizedDark, ThemeName::SolarizedLight] {
+        workspace.editor_settings.theme = name;
+        let open = icon(&workspace);
+        assert_eq!(open.symbol(), "▾");
+
+        let reader = workspace.reader.as_ref().unwrap();
+        reader.toolbar_focus.set(Some(sections));
+        let focused = icon(&workspace);
+        assert_eq!(focused.symbol(), open.symbol());
+        assert_ne!(focused.bg, open.bg);
+
+        reader.toolbar_focus.set(None);
+        assert_eq!(icon(&workspace), open);
     }
 }
 
@@ -3363,3 +3416,288 @@ fn replaced_pdf_text_is_refreshed_by_reopening_from_saved() {
 
 mod history;
 mod saved_range;
+
+fn activate_viewer(workspace: &mut Workspace) {
+    press(workspace, KeyCode::Enter);
+    for _ in 0..24 {
+        let reader = workspace.reader.as_ref().unwrap();
+        if reader.toolbar_focus.get() == Some(KeyCode::Char('o')) {
+            press(workspace, KeyCode::Enter);
+            return;
+        }
+        press(workspace, KeyCode::Tab);
+    }
+    panic!("PDF viewer is unreachable from the toolbar");
+}
+
+#[test]
+fn external_viewer_remains_accessible_when_the_toolbar_clips_before_find() {
+    let pdf = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    wait_for_frame(&mut workspace, |frame| frame.contains("m PDF"));
+    press(&mut workspace, KeyCode::Char('m'));
+
+    let mut terminal = Terminal::new(TestBackend::new(26, 18)).unwrap();
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    loop {
+        workspace.poll();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        if workspace.graphics.borrow().visible_page_top().is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{}", terminal.backend());
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("m Text"), "{screen}");
+    assert!(screen.contains("Open in PDF viewer"), "{screen}");
+    let paper = workspace.graphics.borrow().visible_page_top().unwrap();
+    let reader = workspace.reader.as_ref().unwrap();
+    assert_eq!(
+        reader.toolbar_key(Position::new(paper.x + paper.width / 2, paper.y)),
+        Some(KeyCode::Char('o'))
+    );
+
+    activate_viewer(&mut workspace);
+    assert!(workspace.reader.as_mut().unwrap().viewer.opened.is_some());
+}
+
+#[test]
+fn native_pdf_has_no_external_viewer_or_interrupted_image_row() {
+    let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+    let screen = wait_for_pdf(&mut workspace);
+    assert!(!screen.contains("Open in PDF viewer"));
+    assert!(!screen.contains("PDF graphics unavailable"));
+    assert_eq!(toolbar_control(&workspace, KeyCode::Char('o')), None);
+
+    let top = workspace.graphics.borrow().visible_page_top().unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    assert!(
+        top.positions()
+            .all(|p| buffer[p].symbol().contains(IMAGE_CELL))
+    );
+
+    press(&mut workspace, KeyCode::Enter);
+    for _ in 0..24 {
+        let reader = workspace.reader.as_ref().unwrap();
+        assert_ne!(reader.toolbar_focus.get(), Some(KeyCode::Char('o')));
+        press(&mut workspace, KeyCode::Tab);
+    }
+}
+
+#[test]
+fn external_viewer_floats_on_the_fallback_preview_and_scroll_reveals_the_row() {
+    let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    wait_for_frame(&mut workspace, |frame| frame.contains("m PDF"));
+    press(&mut workspace, KeyCode::Char('m'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Open in PDF viewer"));
+
+    let paper = workspace.graphics.borrow().visible_page_top().unwrap();
+    let open = KeyCode::Char('o');
+    let button = toolbar_control(&workspace, open).unwrap();
+    assert!(paper.contains(button));
+
+    press(&mut workspace, KeyCode::Down);
+    wait_for_frame(&mut workspace, |frame| {
+        !frame.contains("Open in PDF viewer")
+    });
+    assert_eq!(toolbar_control(&workspace, open), None);
+
+    press(&mut workspace, KeyCode::Up);
+    wait_for_frame(&mut workspace, |frame| frame.contains("Open in PDF viewer"));
+    assert_eq!(toolbar_control(&workspace, open), Some(button));
+}
+
+#[test]
+fn external_viewer_handles_missing_file_without_leaving_reader() {
+    for keyboard in [false, true] {
+        let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+        wait_for_pdf(&mut workspace);
+        *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+        wait_for_frame(&mut workspace, |frame| frame.contains("m PDF"));
+
+        let document = workspace.reader.as_ref().unwrap().document().unwrap();
+        fs::remove_file(document.path()).unwrap();
+        if keyboard {
+            activate_viewer(&mut workspace);
+        } else {
+            click_toolbar(&mut workspace, KeyCode::Char('o'));
+        }
+
+        let feedback = render(&workspace);
+        assert!(feedback.contains("Could not open PDF"), "{feedback}");
+        assert!(feedback.contains("Retry"), "{feedback}");
+        assert_eq!(workspace.reader.as_ref().unwrap().position.page, 1);
+
+        let later = Instant::now() + Duration::from_secs(9);
+        assert!(workspace.reader.as_mut().unwrap().viewer.poll(later));
+        assert!(!render(&workspace).contains("Could not open PDF"));
+    }
+}
+
+#[test]
+fn fallback_search_reveals_matches_across_physical_pages() {
+    let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(bytes);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    wait_for_frame(&mut workspace, |screen| screen.contains("m PDF"));
+
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("the".to_owned());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |screen| screen.contains("1 / 2"));
+
+    press(&mut workspace, KeyCode::Char('n'));
+    wait_for_frame(&mut workspace, |screen| screen.contains("2 / 2"));
+    workspace.record_pdf_presentation();
+    assert_eq!(workspace.reader.as_ref().unwrap().position.page, 3);
+
+    press(&mut workspace, KeyCode::Esc);
+    let page = render(&workspace);
+    assert!(page.contains("3 / 3"), "{page}");
+    assert!(page.contains("m PDF"));
+}
+
+#[test]
+fn dismissing_the_graphics_notice_keeps_the_viewer_and_text_navigation_available() {
+    let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    wait_for_frame(&mut workspace, |screen| screen.contains("m PDF"));
+
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let close = buffer
+        .area
+        .positions()
+        .filter(|&point| buffer[point].symbol() == "×")
+        .max_by_key(|point| point.x)
+        .unwrap();
+    let event = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: close.x,
+        row: close.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    workspace.handle_mouse(event, buffer.area);
+
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(!screen.contains("PDF graphics unavailable"));
+    assert!(screen.contains("Open in PDF viewer"));
+
+    press(&mut workspace, KeyCode::Down);
+    wait_for_frame(&mut workspace, |screen| screen.contains("Landscape page"));
+}
+
+#[test]
+fn external_viewer_warning_survives_resize_then_expires_once() {
+    let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(
+        terminal
+            .backend()
+            .to_string()
+            .contains("PDF graphics unavailable")
+    );
+
+    let mut compact = Terminal::new(TestBackend::new(58, 18)).unwrap();
+    compact.draw(|frame| workspace.draw(frame)).unwrap();
+    let text = compact.backend().to_string();
+    assert!(text.contains("PDF graphics unavailable"));
+    assert!(text.contains("Open in PDF viewer"));
+
+    assert!(
+        workspace
+            .reader
+            .as_mut()
+            .unwrap()
+            .viewer
+            .poll(Instant::now() + Duration::from_secs(9))
+    );
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let restored = terminal.backend().to_string();
+    assert!(!restored.contains("PDF graphics unavailable"));
+    assert!(restored.contains("Open in PDF viewer"));
+}
+
+#[test]
+fn external_viewer_uses_current_pdf_and_preserves_the_page() {
+    let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    wait_for_frame(&mut workspace, |frame| frame.contains("m PDF"));
+    press(&mut workspace, KeyCode::Right);
+    wait_for_frame(&mut workspace, |frame| {
+        frame.contains("Landscape page") && frame.contains("Open in PDF viewer")
+    });
+    let reader = workspace.reader.as_ref().unwrap();
+    let path = reader.document().unwrap().path().to_owned();
+    let position = reader.position;
+
+    click_toolbar(&mut workspace, KeyCode::Char('o'));
+    assert_eq!(
+        workspace.reader.as_mut().unwrap().viewer.opened.take(),
+        Some(path.clone())
+    );
+    assert_eq!(workspace.reader.as_ref().unwrap().position, position);
+
+    activate_viewer(&mut workspace);
+    assert_eq!(
+        workspace.reader.as_mut().unwrap().viewer.opened.take(),
+        Some(path)
+    );
+    assert_eq!(workspace.reader.as_ref().unwrap().position, position);
+}
+
+#[test]
+fn external_viewer_delayed_failure_stays_with_its_paper() {
+    let (profile, mut workspace, first) = open_reader_fixture(PDF);
+    wait_for_pdf(&mut workspace);
+    let (finish, signal) = std::sync::mpsc::channel();
+    let launch = thread::spawn(move || {
+        signal.recv().unwrap();
+        Err(std::io::Error::other("viewer unavailable"))
+    });
+    workspace
+        .reader
+        .as_mut()
+        .unwrap()
+        .viewer
+        .simulate_launch(launch);
+
+    let reader = workspace.reader.as_mut().unwrap();
+    reader.open_in_viewer();
+    assert!(reader.viewer.opened.is_none());
+
+    let second = PaperId::new("2501.05678", NonZeroU32::MIN);
+    let path = profile.path().join("pdf").join(format!("{second}.pdf"));
+    fs::write(&path, PDF).unwrap();
+    workspace.open(test_paper(second));
+    wait_for_pdf(&mut workspace);
+
+    let reader = workspace.reader.as_mut().unwrap();
+    reader.open_in_viewer();
+    assert_eq!(reader.viewer.opened.as_ref(), Some(&path));
+    finish.send(()).unwrap();
+    assert!(!reader.viewer.poll(Instant::now()));
+
+    workspace.open(test_paper(first));
+    wait_for_pdf(&mut workspace);
+    wait_for_frame(&mut workspace, |screen| {
+        screen.contains("Could not open PDF")
+    });
+}

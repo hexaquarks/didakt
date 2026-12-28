@@ -83,7 +83,7 @@ impl PdfRevision {
 
 impl Default for ThumbnailRenderer {
     fn default() -> Self {
-        Self(GraphicsBackend::fallback())
+        Self(GraphicsBackend::unprobed())
     }
 }
 
@@ -94,7 +94,8 @@ impl ThumbnailRenderer {
             GraphicsBackend::Kitty(terminal) | GraphicsBackend::Herdr(terminal) => {
                 Self(GraphicsBackend::Kitty(terminal.clone()))
             }
-            _ => Self(GraphicsBackend::Halfblocks(backend.cell())),
+            GraphicsBackend::Halfblocks { .. } => Self(backend.clone()),
+            GraphicsBackend::Fixed(picker) => Self(GraphicsBackend::halfblocks(picker.font_size())),
         }
     }
 
@@ -466,9 +467,10 @@ mod tests {
         use ratatui::{Terminal, backend::TestBackend, buffer::Cell};
 
         let bounds = Rect::new(2, 1, 8, 8);
-        let raster = DynamicImage::new_rgb8(8, 16);
+        // White paper remains distinct from an empty cell in monochrome too.
+        let paper = image::RgbImage::from_pixel(8, 16, image::Rgb([255; 3]));
         let mut thumbnail = ThumbnailRenderer::default()
-            .prepare(&raster, bounds.as_size(), false)
+            .prepare(&paper.into(), bounds.as_size(), false)
             .unwrap();
         let mut terminal = Terminal::new(TestBackend::new(12, 10)).unwrap();
         let drawer_right = 6;

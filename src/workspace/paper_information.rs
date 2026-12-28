@@ -77,6 +77,7 @@ impl Dialog {
         }
 
         let (source, date_label) = match &paper.id {
+            PaperId::Zotero { .. } => (String::new(), "Published"),
             PaperId::ArxivRecord { .. } => (paper.id.source_url(), "Submitted"),
             PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
@@ -87,7 +88,12 @@ impl Dialog {
             }
         };
         if let Some(date) = paper.published_at {
-            dialog.push(&format!("{date_label}  {}", date.date()), theme::dialog());
+            let published = if matches!(paper.id, PaperId::Zotero { .. }) {
+                date.year().to_string()
+            } else {
+                date.date().to_string()
+            };
+            dialog.push(&format!("{date_label}  {published}"), theme::dialog());
         } else if let Some(year) = paper.publication_year() {
             dialog.push(&format!("{date_label}  {year}"), theme::dialog());
         }

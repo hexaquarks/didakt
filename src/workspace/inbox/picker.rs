@@ -17,6 +17,7 @@ use ratatui_textarea::TextArea;
 use time::Date;
 
 use crate::workspace::terminal_icons;
+use crate::workspace::text::{draw_single_line, edit_text};
 use crate::workspace::view::{
     CHECKLIST_WIDTH, dialog_content, draw_checklist_actions, draw_dialog_actions, draw_footer_rule,
     shortcut_rows,
@@ -415,7 +416,7 @@ impl Picker {
             KeyCode::Backspace | KeyCode::Delete | KeyCode::Left | KeyCode::Right
                 if self.focus == Focus::Search =>
             {
-                self.search.input(key)
+                edit_text(&mut self.search, key)
             }
             _ => false,
         };
@@ -699,12 +700,12 @@ impl Picker {
         let input = field.inner(area);
 
         if input.width < MIN_QUERY_COLUMNS {
-            frame.render_widget(&self.search, Rect { height: 1, ..area });
+            draw_single_line(frame, Rect { height: 1, ..area }, &self.search);
             return;
         }
 
         frame.render_widget(field, area);
-        frame.render_widget(&self.search, input);
+        draw_single_line(frame, input, &self.search);
     }
 
     fn draw_matches(&self, frame: &mut Frame, area: Rect, narrow: bool) {
@@ -763,7 +764,7 @@ impl Picker {
             let bounds = Rect::new(body.x, body.y + row as u16, body.width, 1);
             let entry = &self.entries[self.matches[index]];
             let style = if index == self.selected {
-                theme::title(self.focus == Focus::List).bg(theme::SELECTION)
+                theme::title(self.focus == Focus::List).bg(theme::PICKER_SELECTION)
             } else {
                 theme::dialog()
             };
@@ -927,7 +928,7 @@ mod tests {
         let (list, _) = picker.hit_area.get();
         assert_row(&wide, list, 0, "☑ All subjects");
         assert_eq!(wide[(list.x, list.y)].fg, theme::ACCENT);
-        assert_eq!(wide[(list.x, list.y)].bg, theme::SELECTION);
+        assert_eq!(wide[(list.x, list.y)].bg, theme::PICKER_SELECTION);
 
         assert_row(&wide, list, 1, "☐ astro.CO  Cosmology");
         assert_row(&wide, list, 2, "☐ hep.EX    High Energy");
@@ -1372,6 +1373,17 @@ mod tests {
     }
 
     #[test]
+    fn subject_search_reveals_the_full_query_after_widening() {
+        let mut picker = Picker::subjects(vec!["cs.AI"], None);
+        picker.handle(Event::Paste("machine learning".into()));
+        draw(&picker, 10, 8);
+
+        let wide = draw(&picker, 58, 18);
+        let text: String = wide.content().iter().map(|cell| cell.symbol()).collect();
+        assert!(text.contains("machine learning"), "{text}");
+    }
+
+    #[test]
     fn clicking_search_focuses_input_and_a_single_match_hides_the_scrollbar() {
         let mut picker = Picker::subjects(vec!["cs.LG", "math.KT", "cs.NI", "cs.AI"], None);
         let overflowing = draw(&picker, 40, 8);
@@ -1405,6 +1417,30 @@ mod tests {
     }
 
     #[test]
+    fn solarized_picker_highlight_follows_the_selected_date() {
+        let first = Date::from_calendar_date(2025, time::Month::January, 1).unwrap();
+        for name in [
+            theme::ThemeName::SolarizedDark,
+            theme::ThemeName::SolarizedLight,
+        ] {
+            let mut picker = Picker::dates([first, first.next_day().unwrap()].into_iter());
+            let mut initial = draw(&picker, 58, 17);
+            let (list, _) = picker.hit_area.get();
+            name.palette().paint(&mut initial, true);
+
+            let selected = initial[(list.x, list.y)].bg;
+            let idle = initial[(list.x, list.y + 1)].bg;
+            assert_ne!(selected, idle);
+
+            press(&mut picker, KeyCode::Down);
+            let mut moved = draw(&picker, 58, 17);
+            name.palette().paint(&mut moved, true);
+            assert_eq!(moved[(list.x, list.y)].bg, idle);
+            assert_eq!(moved[(list.x, list.y + 1)].bg, selected);
+        }
+    }
+
+    #[test]
     fn date_picker_highlights_with_jk_and_scrolls_until_search_narrows_the_list() {
         let first_date = Date::from_calendar_date(2025, time::Month::January, 1).unwrap();
         let dates: Vec<_> = (0..8)
@@ -1418,7 +1454,7 @@ mod tests {
         let track_x = list.right();
         assert_eq!(initial[(track_x, list.y)].symbol(), "▐");
         assert_eq!(initial[(list.x, list.y)].fg, theme::METADATA);
-        assert_eq!(initial[(list.x, list.y)].bg, theme::SELECTION);
+        assert_eq!(initial[(list.x, list.y)].bg, theme::PICKER_SELECTION);
 
         for _ in 0..list.height {
             assert!(matches!(

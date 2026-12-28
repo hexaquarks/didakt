@@ -142,7 +142,7 @@ struct ProjectEntry {
 pub(super) struct Counts {
     pub saved: usize,
     pub up_next: usize,
-    pub inbox_papers_today: Option<usize>,
+    pub latest_inbox_day: Option<(time::Date, usize)>,
 }
 
 #[derive(Default)]
@@ -747,8 +747,8 @@ impl Entry {
                     None,
                     secondary,
                 );
-                if let Some(count) = counts.inbox_papers_today {
-                    lines[1] = papers_today_line(width, count);
+                if let Some((date, count)) = counts.latest_inbox_day {
+                    lines[1] = inbox_count_line(width, date, count);
                 }
                 lines
             }
@@ -878,21 +878,31 @@ pub(super) fn paper_count(count: usize) -> String {
     format!("{count} {unit}")
 }
 
-fn papers_today_line(width: usize, count: usize) -> Line<'static> {
-    const MAX_EXACT_COUNT: usize = 100;
-    let number = if count > MAX_EXACT_COUNT {
-        format!("{MAX_EXACT_COUNT}+")
+fn inbox_count_line(width: usize, date: time::Date, count: usize) -> Line<'static> {
+    const MAX_EXACT_TODAY_COUNT: usize = 100;
+
+    let today = time::OffsetDateTime::now_utc().date();
+    let number = if date == today && count > MAX_EXACT_TODAY_COUNT {
+        format!("{MAX_EXACT_TODAY_COUNT}+")
     } else {
         count.to_string()
     };
-    let unit = if count == 1 { "paper" } else { "papers" };
-    let full = format!("{number} new {unit}");
+
+    let when = if date == today {
+        "today".to_owned()
+    } else if date.year() == today.year() {
+        let month = date.month().to_string();
+        format!("{} {}", &month[..3], date.day())
+    } else {
+        date.to_string()
+    };
 
     // Keep the first cell clear for the selection rail.
+    let full = format!("{number} cached {when}");
     let label = if full.len() < width {
         full
     } else {
-        format!("{number} new")
+        format!("{number} cached")
     };
     let indent = width
         .saturating_sub(label.len())
@@ -990,7 +1000,7 @@ fn entry_style(entry: Entry, selected: bool, active: bool, hovered: bool) -> Sty
     if entry != Entry::Following && (selected || active) {
         title.bg(theme::SELECTION)
     } else if hovered {
-        title.bg(theme::DIVIDER)
+        title.bg(theme::HOVER_ROW)
     } else {
         title
     }
@@ -1044,8 +1054,8 @@ mod tests {
         assert!(!sidebar.hover(Some(title)));
 
         let hovered = draw(&sidebar, 24, 28, &[]);
-        assert_eq!(hovered[title].bg, theme::DIVIDER);
-        assert_eq!(hovered[blank].bg, theme::DIVIDER);
+        assert_eq!(hovered[title].bg, theme::HOVER_ROW);
+        assert_eq!(hovered[blank].bg, theme::HOVER_ROW);
         for x in browse.x..browse.right() {
             assert_eq!(hovered[(x, blank.y)].symbol(), " ");
         }
@@ -1317,7 +1327,7 @@ mod tests {
         render(&mut terminal, &sidebar);
 
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[hovered_title].bg, theme::DIVIDER);
+        assert_eq!(buffer[hovered_title].bg, theme::HOVER_ROW);
         assert_eq!(buffer[(following.x, following.y)].fg, theme::FOCUS);
 
         assert!(sidebar.hover(None));
@@ -1574,10 +1584,10 @@ mod tests {
 
         let buffer = draw(&sidebar, 24, 28, FAVORITES);
         for y in hovered.y..hovered.bottom() {
-            assert_ne!(buffer[(hovered.x, y)].bg, theme::DIVIDER);
+            assert_ne!(buffer[(hovered.x, y)].bg, theme::HOVER_ROW);
             let marker = hovered.x + ROOT_TITLE_COLUMN as u16 - 1;
-            assert_eq!(buffer[(marker, y)].bg, theme::DIVIDER);
-            assert_eq!(buffer[(hovered.right() - 1, y)].bg, theme::DIVIDER);
+            assert_eq!(buffer[(marker, y)].bg, theme::HOVER_ROW);
+            assert_eq!(buffer[(hovered.right() - 1, y)].bg, theme::HOVER_ROW);
         }
         assert_eq!(
             buffer[(hovered.x + ROOT_TITLE_COLUMN as u16, hovered.y + 1)].symbol(),

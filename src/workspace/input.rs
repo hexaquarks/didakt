@@ -77,7 +77,8 @@ impl Workspace {
         }
 
         // Bracket pastes outside text fields too, so clipboard text cannot trigger local shortcuts.
-        self.export_dialog.is_some()
+        self.zotero.is_some()
+            || self.export_dialog.is_some()
             || self.source_dialog.is_some()
             || self.shortcuts.is_some()
             || self.cite.is_some()
@@ -116,6 +117,9 @@ impl Workspace {
             return false;
         }
 
+        if let Some(dialog) = &mut self.zotero {
+            return dialog.paste(&text);
+        }
         if let Some(dialog) = &mut self.export_dialog {
             return dialog.paste(&text);
         }
@@ -241,6 +245,12 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
+        if let Some(dialog) = &mut self.zotero {
+            if dialog.key(key, &self.dashboard) {
+                self.zotero = None;
+            }
+            return ControlFlow::Continue(());
+        }
         self.project_ui.clear_feedback();
 
         if let Some(dialog) = &mut self.export_dialog {
@@ -606,6 +616,12 @@ impl Workspace {
         true
     }
 
+    pub(super) fn reader_notes_use_vim(&self) -> bool {
+        self.notes.visible
+            && self.editor_input_mode() == super::EditorInputMode::Vim
+            && self.notes.editor_loaded()
+    }
+
     fn handle_right_pane_key(&mut self, key: KeyEvent) -> bool {
         if self.showing_citations() {
             return self.reader_citation_key(key);
@@ -614,7 +630,9 @@ impl Workspace {
             let mode = self.editor_input_mode();
             let handled = self.notes.handle_key(key, mode);
             self.ensure_noted_paper();
-            handled
+
+            // In Normal mode, Escape must not fall through to the reader's Back action.
+            handled || (key.code == KeyCode::Esc && self.reader_notes_use_vim())
         } else {
             self.finish_chat_press();
             let action = self.assistant.chat_selection_key(key);
@@ -756,6 +774,11 @@ impl Workspace {
 
     fn handle_tree_key(&mut self, code: KeyCode) {
         match code {
+            KeyCode::Char('i') if self.sidebar.saved_selected() && self.reader.is_none() => {
+                if self.show_saved_papers() {
+                    self.apply_library_action(Some(super::library::Action::Import));
+                }
+            }
             KeyCode::Char('f')
                 if self.sidebar.saved_selected()
                     && self.dashboard.can_filter()
@@ -883,6 +906,16 @@ impl Workspace {
             return true;
         }
 
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && !self.overlay_open()
+            && let Some(reader) = &self.reader
+            && reader
+                .viewer
+                .dismiss_at(Position::new(mouse.column, mouse.row))
+        {
+            return true;
+        }
+
         if matches!(mouse.kind, MouseEventKind::Down(_))
             && (mouse.kind != MouseEventKind::Down(MouseButton::Left)
                 || !self.over_reader(mouse, screen))
@@ -895,6 +928,15 @@ impl Workspace {
             return true;
         }
 
+        if let Some(dialog) = &mut self.zotero {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
+            if dialog.mouse(mouse, &self.dashboard) {
+                self.zotero = None;
+            }
+            return true;
+        }
         if let Some(dialog) = &mut self.export_dialog {
             if mouse.kind == MouseEventKind::Moved {
                 return self.update_mouse_hover(mouse, screen);
@@ -1800,6 +1842,13 @@ impl Workspace {
 
     fn activate_reader_control(&mut self, key: KeyCode) {
         self.graphics.get_mut().end_drag();
+
+        if key == KeyCode::Char('o') {
+            if let Some(reader) = &mut self.reader {
+                reader.open_in_viewer();
+            }
+            return;
+        }
 
         // The square opens the same menu as the arrow when there is nothing to mark.
         if key == KeyCode::Char('h') && !self.pdf_selection_active() {

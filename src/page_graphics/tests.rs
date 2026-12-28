@@ -554,7 +554,10 @@ fn scrolled_iterm_rows_stay_within_the_pane() {
 fn fallback_draws_both_image_only_pages_in_one_frame() {
     let pdf = load_fixture();
     let mut terminal = new_terminal();
-    let mut graphics = PageGraphics::default();
+    let mut graphics = PageGraphics::with_backend(super::GraphicsBackend::Halfblocks {
+        cell: FontSize::new(10, 20),
+        color: true,
+    });
     let position = ReadingPosition {
         pdf_scroll_row: 11,
         ..ReadingPosition::default()
@@ -1702,6 +1705,53 @@ fn load_pdf(bytes: &[u8]) -> Fixture {
 }
 
 #[test]
+fn switching_to_text_keeps_a_pending_highlight_and_its_retry() {
+    use crate::library::Library;
+    use crossterm::event::KeyCode;
+
+    let pdf = load_pdf(include_bytes!("../../tests/fixtures/pixel-smoke.pdf"));
+    let directory = tempfile::tempdir().unwrap();
+    let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    let library = Library::new(directory.path().to_owned());
+    let mut graphics = PageGraphics {
+        plain: Some(Default::default()),
+        ..PageGraphics::default()
+    };
+    let mut terminal = new_terminal();
+    let position = ReadingPosition::default();
+    assert!(!pdf.document.pages().is_empty());
+    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+    graphics.open_highlights(Some(directory.path()), &id);
+    assert!(graphics.reading_text());
+
+    let lock = library.try_lock_writes().unwrap();
+    graphics.extend_selection(KeyCode::Right, position);
+    graphics.change_highlight(Some(super::Ink::Green));
+    assert!(graphics.highlight_pending());
+    graphics.show_original();
+    graphics.toggle_text();
+    assert!(graphics.highlight_pending());
+
+    let deadline = Instant::now() + WAIT_FOR_RASTER;
+    while graphics.highlight_pending() {
+        assert!(Instant::now() < deadline);
+        graphics.poll();
+        thread::sleep(POLL_INTERVAL);
+    }
+    assert!(graphics.has_unsaved_highlights());
+    assert_eq!(graphics.selection_status(), Some(("Library busy", false)));
+
+    drop(lock);
+    graphics.toggle_text();
+    graphics.change_highlight(Some(super::Ink::Yellow));
+    assert!(!graphics.has_unsaved_highlights());
+    let saved = graphics.saved_highlights().collect::<Vec<_>>();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].page, 1);
+    assert_eq!(saved[0].color, super::Ink::Green);
+}
+
+#[test]
 fn reader_raster_grows_with_the_pane_and_reuses_resize_headroom() {
     let pdf = load_pdf(include_bytes!("../../tests/fixtures/rotated-crop.pdf"));
     let mut terminal = new_terminal();
@@ -2353,4 +2403,41 @@ fn pdf_search_failed_jump_keeps_previous_pixels_position_and_ordinal() {
     assert_eq!(terminal.backend().buffer(), &visible);
     assert_eq!(graphics.displayed_position(), Some(position));
     assert_eq!(search.status(), "1/2  Reveal failed");
+}
+
+#[test]
+fn fallback_requests_one_redraw_when_pdf_text_arrives() {
+    let directory = tempfile::tempdir().unwrap();
+    let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    let path = directory.path().join(format!("{id}.pdf"));
+    let pdf = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    std::fs::write(&path, pdf).unwrap();
+
+    let cache = PdfCache::new(directory.path().to_owned());
+    let document = cache.open_cached(&id, false).unwrap().unwrap();
+    let mut graphics = PageGraphics::plain_for_test();
+    graphics.update_layout(VIEWPORT, &document, 1);
+    let mut terminal = new_terminal();
+    let position = ReadingPosition::default();
+
+    terminal
+        .draw(|frame| {
+            assert!(!graphics.draw_plain(frame, VIEWPORT, &document, position, None));
+        })
+        .unwrap();
+    graphics.toggle_text();
+    assert_eq!(graphics.text_action(), None);
+    assert!(!graphics.poll());
+
+    assert!(!document.pages().is_empty());
+    assert!(graphics.poll());
+    assert!(!graphics.poll());
+
+    terminal
+        .draw(|frame| {
+            assert!(graphics.draw_plain(frame, VIEWPORT, &document, position, None));
+        })
+        .unwrap();
+    assert!(terminal.backend().to_string().contains("An original"));
+    assert_eq!(graphics.text_action(), Some("PDF"));
 }

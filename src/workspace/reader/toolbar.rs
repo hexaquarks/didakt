@@ -12,6 +12,8 @@ use super::{
 };
 use crate::{page_graphics::PageGraphics, theme};
 
+const VIEWER_LABEL: &str = " Open in PDF viewer ↗ ";
+
 pub(in crate::workspace) enum ToolbarInput {
     Pass,
     Handled,
@@ -140,6 +142,7 @@ impl Reader {
         mut area: Rect,
         graphics: &PageGraphics,
         pages_visible: bool,
+        viewer: Rect,
     ) {
         // Only restore focus if this layout still paints the control.
         let previous_focus = self.toolbar_focus.take();
@@ -155,14 +158,12 @@ impl Reader {
             .set_style(area, Style::new().bg(theme::HOVER_ROW));
         let drawer_open = self.pages.borrow().drawer.open;
         let label = if area.width >= 46 { "Sections" } else { "" };
-        let mut sections = Item::button(KeyCode::Char('t'), "≡", label, true);
+        // Show the drawer state independently of keyboard focus.
+        let icon = if drawer_open { "▾" } else { "≡" };
+        let mut sections = Item::button(KeyCode::Char('t'), icon, label, true);
         if area.width < 20 {
-            sections.line.spans[0].content = if area.width == 1 { "≡" } else { "≡ " }.into();
-        }
-        if drawer_open {
-            for span in &mut sections.line.spans {
-                span.style = theme::selected_control(theme::ACCENT);
-            }
+            let padding = if area.width == 1 { "" } else { " " };
+            sections.line.spans[0].content = format!("{icon}{padding}").into();
         }
         let width = (sections.line.width() as u16).min(area.width);
         let button = Rect { width, ..area };
@@ -216,10 +217,12 @@ impl Reader {
             area.right()
         };
         let available = usize::from(controls_end - area.x);
-        let groups = if let Some((query, status)) = search {
-            search_groups(query, status, available)
+        let (groups, following_action) = if let Some((query, status)) = search {
+            (search_groups(query, status, available), KeyCode::Esc)
         } else {
-            self.reading_groups(graphics, document.page_count(), pages_visible, available)
+            let groups =
+                self.reading_groups(graphics, document.page_count(), pages_visible, available);
+            (groups, KeyCode::Char('/'))
         };
 
         let spare = available.saturating_sub(content_width(&groups));
@@ -236,12 +239,30 @@ impl Reader {
         let gap = spacing / groups.len();
         let extra_cells = spacing % groups.len();
         let mut x = area.x + margin;
-        'controls: for (index, group) in groups.into_iter().enumerate() {
+
+        // Keep the existing keyboard routes to zoom, Find and the first search result.
+        let viewer_index = groups
+            .iter()
+            .position(|group| {
+                group
+                    .iter()
+                    .any(|item| item.action == Some(following_action))
+            })
+            .unwrap_or(groups.len() - 1);
+
+        for (index, group) in groups.into_iter().enumerate() {
+            if index == viewer_index && !viewer.is_empty() {
+                self.draw_viewer_button(frame, viewer, previous_focus);
+            }
+
             for item in group {
                 // A clipped keycap can leave only its blank padding as a focus target.
                 let width = item.line.width();
                 if width > usize::from(controls_end.saturating_sub(x)) {
-                    break 'controls;
+                    // Stop painting toolbar cells, but still visit the floating
+                    // viewer action at its normal keyboard position.
+                    x = controls_end;
+                    break;
                 }
 
                 let width = width as u16;
@@ -273,6 +294,27 @@ impl Reader {
         }
     }
 
+    fn draw_viewer_button(&self, frame: &mut Frame, area: Rect, previous_focus: Option<KeyCode>) {
+        let label = Span::raw(VIEWER_LABEL)
+            .fg(theme::FOCUS)
+            .bg(theme::SELECTION);
+        let line = Line::from(label);
+        let width = line.width() as u16;
+        if width > area.width {
+            return;
+        }
+
+        let rect = Rect::new(area.x + (area.width - width) / 2, area.y, width, 1);
+        frame.render_widget(ratatui::widgets::Clear, rect);
+        let button = Item {
+            line,
+            action: Some(KeyCode::Char('o')),
+            enabled: true,
+            click_alias: None,
+        };
+        self.draw_item(frame, rect, button, previous_focus);
+    }
+
     fn draw_item(
         &self,
         frame: &mut Frame,
@@ -299,12 +341,12 @@ impl Reader {
                     theme::METADATA
                 };
                 for span in &mut item.line.spans {
-                    let foreground = if span.content.trim() == "■" {
-                        span.style.fg.unwrap_or(color)
+                    // The toolbar itself already uses the focus background.
+                    span.style = if span.content.trim() == "■" {
+                        theme::selected_control(span.style.fg.unwrap_or(color))
                     } else {
-                        color
+                        theme::selected_control(color).reversed()
                     };
-                    span.style = theme::selected_control(foreground);
                 }
             }
         }
@@ -326,9 +368,6 @@ impl Reader {
         // Reserve the widest values so repeated clicks stay on the same button.
         let digits = count.to_string().len();
         let (page, percent) = graphics.toolbar_values(self.position);
-        let zoom = percent
-            .map(|percent| format!("{percent:>3}%"))
-            .unwrap_or_else(|| "    ".to_owned());
 
         // Keep the page and zoom values between their respective controls.
         let navigation = |separator: &str| {
@@ -342,38 +381,25 @@ impl Reader {
             ]
         };
 
-        // The percentage shares Fit width's shortcut without a second focus stop.
-        let mut reset_zoom = Item::value(Line::raw(zoom).fg(theme::TEXT).bold());
-        if percent.is_some() {
-            reset_zoom.click_alias = Some(KeyCode::Char('w'));
+        let mut groups = vec![navigation(" / ")];
+        if let Some(label) = graphics.text_action() {
+            groups.push(vec![Item::button(KeyCode::Char('m'), "m", label, true)]);
         }
 
-        let zoom_controls = vec![
-            Item::button(
-                KeyCode::Char('-'),
-                "-",
-                "",
-                graphics.can_zoom(self.position.page, false),
-            ),
-            reset_zoom,
-            Item::button(
-                KeyCode::Char('+'),
-                "+",
-                "",
-                graphics.can_zoom(self.position.page, true),
-            ),
-        ];
-
-        let mut groups = vec![navigation(" / "), zoom_controls];
-
-        // Keep the space between the two hover targets outside both buttons.
-        let fit_index = groups.len();
-        groups.push(vec![
-            fit_width_button(terminal_icons::ascii_fit_width()),
-            Item::value(Line::raw(" ")),
-            Item::button(KeyCode::Char('0'), "0", "|⤢| ", true),
-        ]);
-        groups.push(highlight_controls(graphics));
+        let fit_index = if graphics.reading_text() {
+            None
+        } else {
+            groups.push(self.zoom_controls(graphics, percent));
+            let index = groups.len();
+            // Keep the space between the two hover targets outside both buttons.
+            groups.push(vec![
+                fit_width_button(terminal_icons::ascii_fit_width()),
+                Item::value(Line::raw(" ")),
+                Item::button(KeyCode::Char('0'), "0", "|⤢| ", true),
+            ]);
+            groups.push(highlight_controls(graphics));
+            Some(index)
+        };
 
         if !pages_visible {
             let can_toggle = self.pages.borrow().can_toggle();
@@ -387,11 +413,12 @@ impl Reader {
         groups.push(vec![Item::button(KeyCode::Char('/'), "/", "Find", true)]);
 
         // Keep the reader's page counter stable as the highlight color changes.
-        let compact = content_width(&groups) + groups.len() > available;
-        if compact {
-            groups.remove(fit_index);
+        if content_width(&groups) + groups.len() > available {
+            if let Some(index) = fit_index {
+                groups.remove(index);
+                groups.push(vec![Item::button(KeyCode::Char('?'), "?", "", true)]);
+            }
             groups[0] = navigation("/");
-            groups.push(vec![Item::button(KeyCode::Char('?'), "?", "", true)]);
         }
 
         if content_width(&groups) + groups.len() > available {
@@ -409,10 +436,42 @@ impl Reader {
                 .filter(|item| item.action.is_some())
             {
                 let cap = &mut item.line.spans[0];
-                cap.content = cap.content.trim().to_owned().into();
+                let key = if item.action == Some(KeyCode::Char('m')) {
+                    cap.content.trim_start()
+                } else {
+                    cap.content.trim()
+                };
+                cap.content = key.to_owned().into();
             }
         }
         groups
+    }
+
+    fn zoom_controls(&self, graphics: &PageGraphics, percent: Option<u16>) -> Group {
+        // The percentage shares Fit width's shortcut without a second focus stop.
+        let zoom = percent
+            .map(|percent| format!("{percent:>3}%"))
+            .unwrap_or_else(|| "    ".to_owned());
+        let mut reset_zoom = Item::value(Line::raw(zoom).fg(theme::TEXT).bold());
+        if percent.is_some() {
+            reset_zoom.click_alias = Some(KeyCode::Char('w'));
+        }
+
+        vec![
+            Item::button(
+                KeyCode::Char('-'),
+                "-",
+                "",
+                graphics.can_zoom(self.position.page, false),
+            ),
+            reset_zoom,
+            Item::button(
+                KeyCode::Char('+'),
+                "+",
+                "",
+                graphics.can_zoom(self.position.page, true),
+            ),
+        ]
     }
 }
 

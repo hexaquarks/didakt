@@ -1021,6 +1021,20 @@ fn serve_pdf(path: &str) -> (String, thread::JoinHandle<String>) {
 }
 
 #[test]
+fn browse_backspace_erases_one_grapheme_at_a_time() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Cafe\u{301}👩‍🔬".into()));
+
+    press(&mut workspace, KeyCode::Backspace);
+    press(&mut workspace, KeyCode::Backspace);
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    assert_eq!(request.query.unwrap().terms(), ["Caf"]);
+}
+
+#[test]
 fn discovery_paste_keeps_the_full_search_draft_until_enter() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
@@ -4112,7 +4126,9 @@ fn paper_selection_accents_authors_and_separates_records_when_there_is_room() {
     let first_date = find_label(buffer, "2025-01-03");
     let second_date = find_label(buffer, "1999-01-05");
     assert_eq!(first_date.x, second_date.x);
-    assert_eq!(buffer[first_date].fg, theme::METADATA);
+    // The subdued ink needs the foreground fallback on Texo’s selected row.
+    assert_eq!(buffer[first_date].fg, theme::TEXT);
+    assert_eq!(buffer[second_date].fg, theme::METADATA);
     assert_eq!(buffer[next].fg, theme::TEXT);
     assert!(!buffer[next].modifier.contains(Modifier::BOLD));
     assert!(authors.x < first_date.x);

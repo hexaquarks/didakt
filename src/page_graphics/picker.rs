@@ -105,9 +105,9 @@ impl PageGraphics {
         frame.render_widget(Clear, self.palette_area);
         for (row, action) in self.palette_rows(focused) {
             let background = if action == Some(focused) {
-                theme::SELECTION
+                theme::ACCENT
             } else {
-                theme::HOVER_ROW
+                theme::ELEVATED
             };
 
             let line = match action {
@@ -132,6 +132,13 @@ impl PageGraphics {
         }
     }
 
+    pub(crate) fn set_theme(&mut self, theme: theme::ThemeName) {
+        if self.theme != theme {
+            self.retire_picker();
+            self.theme = theme;
+        }
+    }
+
     pub(crate) fn picker_bounds(
         &mut self,
         area: Rect,
@@ -139,7 +146,9 @@ impl PageGraphics {
         label: &'static str,
         active: Option<usize>,
     ) -> Rect {
-        let native = !matches!(self.backend, GraphicsBackend::Halfblocks(_));
+        // A native bitmap cannot inherit Terminal's default foreground and background.
+        let native = self.theme != theme::ThemeName::Terminal
+            && !matches!(self.backend, GraphicsBackend::Halfblocks { .. });
         let bounds = action_picker::position(area, anchor, label, native);
         if !native || bounds.is_empty() || bounds.height != action_picker::image_height(label) {
             return bounds;
@@ -222,7 +231,7 @@ impl PageGraphics {
         size: Size,
         active: Option<usize>,
     ) -> Option<PreparedPage> {
-        let raster = action_picker::raster(label, size, active)?;
+        let raster = action_picker::raster(label, size, active, self.theme.palette())?;
         let bounds = self.backend.reader_bounds(size);
         let fitted = raster.resize_exact(bounds.0, bounds.1, image::imageops::FilterType::Lanczos3);
         self.backend

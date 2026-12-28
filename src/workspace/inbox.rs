@@ -116,16 +116,17 @@ impl InboxEvent {
         }
     }
 
-    fn provider(&self) -> Provider {
+    fn provider(&self) -> Option<Provider> {
         use crate::paper::PaperId;
 
-        match &self.paper.id {
+        Some(match &self.paper.id {
+            PaperId::Zotero { .. } => return None,
             PaperId::Record { record_id } if record_id.starts_with('W') => Provider::OpenAlex,
             PaperId::Doaj { .. } => Provider::Doaj,
             PaperId::Record { .. } | PaperId::EuropePmc { .. } => Provider::EuropePmc,
             PaperId::OpenAlex { .. } => Provider::OpenAlex,
             PaperId::ArxivRecord { .. } | PaperId::Arxiv { .. } => Provider::Arxiv,
-        }
+        })
     }
 
     fn merge_metadata(&mut self, paper: Paper, complete: bool) {
@@ -275,20 +276,6 @@ impl InboxState {
         }
     }
 
-    fn paper_count_on(&self, today: Date, subjects: Option<&BTreeSet<String>>) -> usize {
-        // The event map already has one entry per work, including cross-listings.
-        self.events
-            .values()
-            .filter(|event| event.feed_date() == today && self.visible_at(event, today))
-            .filter(|event| {
-                self.matching_subjects(event).into_iter().any(|subject| {
-                    self.follows.contains_key(subject)
-                        && subjects.is_none_or(|keys| keys.contains(subject))
-                })
-            })
-            .count()
-    }
-
     #[cfg(test)]
     fn unseen_edition_count(&self) -> usize {
         let today = OffsetDateTime::now_utc().date();
@@ -302,10 +289,11 @@ impl InboxState {
 
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
         let viewed = match event.provider() {
-            Provider::Arxiv => self.viewed_arxiv,
-            Provider::OpenAlex => self.viewed_openalex,
-            Provider::Doaj => self.viewed_doaj,
-            Provider::EuropePmc => self.viewed_europe_pmc,
+            None => return false,
+            Some(Provider::Doaj) => self.viewed_doaj,
+            Some(Provider::Arxiv) => self.viewed_arxiv,
+            Some(Provider::OpenAlex) => self.viewed_openalex,
+            Some(Provider::EuropePmc) => self.viewed_europe_pmc,
         };
         !event.seen_in_pdf_view
             && self.visible_at(event, today)
@@ -327,7 +315,9 @@ impl InboxState {
         for event in self.events.values_mut() {
             if event.observed_at <= through
                 && event.paper.id.has_pdf()
-                && sources.allows(event.provider())
+                && event
+                    .provider()
+                    .is_some_and(|provider| sources.allows(provider))
             {
                 event.seen_in_pdf_view = true;
             }

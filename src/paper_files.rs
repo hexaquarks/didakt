@@ -3,6 +3,20 @@ use std::io;
 use crate::paper::PaperId;
 
 pub(crate) fn file_stem(id: &PaperId) -> io::Result<String> {
+    if let PaperId::Zotero {
+        zotero_id,
+        pdf_digest,
+    } = id
+    {
+        PaperId::zotero(zotero_id, pdf_digest.as_deref())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid Zotero edition"))?;
+
+        return Ok(match pdf_digest {
+            Some(digest) => format!("zotero-{zotero_id}-{digest}"),
+            None => format!("zotero-{zotero_id}"),
+        });
+    }
+
     if let PaperId::Record { record_id } = id {
         PaperId::record(record_id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid record"))?;
@@ -70,7 +84,13 @@ pub(crate) fn file_stem(id: &PaperId) -> io::Result<String> {
 
 // Notes and cached arrivals share the same exact edition filename.
 pub(crate) fn external_edition(stem: &str) -> Option<PaperId> {
-    let id = if let Some(submission) = stem.strip_prefix("record-arxiv-") {
+    let id = if let Some(local) = stem.strip_prefix("zotero-") {
+        let (work, digest) = match local.split_once('-') {
+            Some((work, digest)) => (work, Some(digest)),
+            None => (local, None),
+        };
+        PaperId::zotero(work, digest)?
+    } else if let Some(submission) = stem.strip_prefix("record-arxiv-") {
         let (name, version) = submission.rsplit_once('v')?;
         PaperId::ArxivRecord {
             submission: name.replace('_', "/"),

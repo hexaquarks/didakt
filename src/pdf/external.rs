@@ -388,6 +388,10 @@ pub(super) fn check_edition_digest(
         pdf_digest: expected,
         ..
     }
+    | PaperId::Zotero {
+        pdf_digest: Some(expected),
+        ..
+    }
     | PaperId::Doaj {
         pdf_digest: expected,
         ..

@@ -21,11 +21,13 @@ pub(crate) fn format_ris(papers: &[&Paper]) -> String {
 
         if let Some(date) = paper.published_at {
             field(&mut output, "PY", &date.year().to_string());
-            field(
-                &mut output,
-                "DA",
-                &date.date().to_string().replace('-', "/"),
-            );
+            if !matches!(paper.id, crate::paper::PaperId::Zotero { .. }) {
+                field(
+                    &mut output,
+                    "DA",
+                    &date.date().to_string().replace('-', "/"),
+                );
+            }
         }
 
         let publication = paper.publication.as_deref();
@@ -49,8 +51,11 @@ pub(crate) fn format_ris(papers: &[&Paper]) -> String {
 }
 
 fn identifiers_and_links(output: &mut String, paper: &Paper) {
+    let Some(identifier) = paper.id.public_id() else {
+        return;
+    };
     // Zotero ignores ID but imports AN as the archive location.
-    field(output, "ID", &paper.id.to_string());
+    field(output, "ID", &identifier);
     let mut accession = paper.id.label();
     if let Some(medline) = paper.medline_id() {
         write!(accession, " ({medline})").unwrap();

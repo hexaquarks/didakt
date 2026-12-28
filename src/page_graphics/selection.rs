@@ -703,7 +703,7 @@ impl PageGraphics {
         Some(PassageAction::Ask { source, passage })
     }
 
-    fn preserve_pending_highlight(&mut self) {
+    pub(super) fn preserve_pending_highlight(&mut self) {
         if !self.selection_has_queued_highlight() {
             return;
         }

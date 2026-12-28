@@ -10,7 +10,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::Paragraph,
 };
-use ratatui_textarea::{CursorMove, TextArea};
+use ratatui_textarea::TextArea;
 
 use crate::workspace::{confirmation, terminal_icons, view};
 use crate::{
@@ -50,6 +50,7 @@ pub(super) struct Destinations {
 
 pub(super) struct NameForm {
     name: TextArea<'static>,
+    first_column: Cell<usize>,
     target: NameTarget,
     focused: NameFocus,
 }
@@ -72,6 +73,7 @@ pub(super) struct AddPicker {
     row_count: usize,
     project: ProjectId,
     search: TextArea<'static>,
+    first_column: Cell<usize>,
     search_focused: bool,
     cursor: Cursor<PaperId>,
     selected: Vec<PaperId>,
@@ -118,6 +120,7 @@ impl Dialog {
     fn name(target: NameTarget, current: &str) -> Self {
         Self::Name(Box::new(NameForm {
             name: field(current),
+            first_column: Cell::default(),
             target,
             focused: NameFocus::Field,
         }))
@@ -128,6 +131,7 @@ impl Dialog {
             row_count: saved.entries().len(),
             project,
             search: field(""),
+            first_column: Cell::default(),
             search_focused: false,
             cursor: Cursor::default(),
             selected: Vec::new(),
@@ -188,7 +192,7 @@ impl Dialog {
             title: "Remove from project?",
             label: "Remove",
             lines: vec![
-                paper.id.to_string(),
+                paper.id.edition_hint(),
                 project.to_owned(),
                 paper.title.clone(),
                 "The saved paper is kept.".into(),
@@ -285,7 +289,7 @@ impl Dialog {
                 if click.is_some_and(|point| layout.field.contains(point)) {
                     form.focused = NameFocus::Field;
                     if let Some(point) = click {
-                        place_caret(&mut form.name, layout.field, point);
+                        place_caret(&mut form.name, layout.field, point, form.first_column.get());
                     }
                 }
             }
@@ -571,12 +575,13 @@ impl NameForm {
             let source = picker.source.summary(layout.body.width);
             frame.render_widget(Line::styled(source, theme::muted()), layout.body);
         }
-        draw_field(
+        let first_column = draw_field(
             frame,
             layout.field,
             &self.name,
             self.focused == NameFocus::Field,
         );
+        self.first_column.set(first_column);
     }
 }
 
@@ -592,7 +597,11 @@ impl NameFocus {
 
 impl Source {
     fn summary(&self, width: u16) -> String {
-        let text = format!("{}  {}", self.paper.id, self.paper.title);
+        let text = format!(
+            "{}{}",
+            self.paper.identifier_prefix(false),
+            self.paper.title
+        );
         crate::workspace::text::truncate(&text, usize::from(width))
     }
 
@@ -714,6 +723,7 @@ impl AddPicker {
 
     fn rows(&self, saved: &SavedPapers, projects: &Projects) -> Vec<(PaperId, Line<'static>)> {
         let query = value(&self.search).to_lowercase();
+        let repeated = Paper::repeated_titles(saved.entries().iter().map(|entry| &entry.paper));
         let membership = projects
             .get(self.project)
             .map(|project| project.papers())
@@ -724,7 +734,7 @@ impl AddPicker {
             .iter()
             .filter_map(|record| {
                 let paper = &record.paper;
-                let version = paper.id.to_string();
+                let version = paper.identifier_prefix(repeated.contains(&paper.title));
                 let title = paper.title.to_lowercase();
                 let matches = query.split_whitespace().all(|term| {
                     version.contains(term)
@@ -745,7 +755,7 @@ impl AddPicker {
                 };
                 let label = Line::from(vec![
                     marker,
-                    Span::styled(format!("{version}  "), theme::muted()),
+                    Span::styled(version, theme::muted()),
                     Span::raw(paper.title.clone()),
                 ]);
 
@@ -802,7 +812,12 @@ impl AddPicker {
             if layout.field.contains(point) || layout.label.contains(point) {
                 self.search_focused = true;
                 if layout.field.contains(point) {
-                    place_caret(&mut self.search, layout.field, point);
+                    place_caret(
+                        &mut self.search,
+                        layout.field,
+                        point,
+                        self.first_column.get(),
+                    );
                 }
                 return DialogAction::Stay;
             }
@@ -890,7 +905,8 @@ impl AddPicker {
             Line::styled("Search saved papers", theme::muted()),
             layout.label,
         );
-        draw_field(frame, layout.field, &self.search, self.search_focused);
+        let first_column = draw_field(frame, layout.field, &self.search, self.search_focused);
+        self.first_column.set(first_column);
 
         let rows = self.rows(saved, projects);
         self.cursor
@@ -1144,7 +1160,7 @@ fn separated_heading(area: Rect) -> [Rect; 2] {
     ]
 }
 
-pub(super) fn field(text: &str) -> TextArea<'static> {
+pub(in crate::workspace) fn field(text: &str) -> TextArea<'static> {
     let mut editor = TextArea::new(vec![text.to_owned()]);
     editor.set_style(theme::text());
     editor.set_cursor_line_style(Style::default());
@@ -1153,7 +1169,7 @@ pub(super) fn field(text: &str) -> TextArea<'static> {
     editor
 }
 
-pub(super) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
+pub(in crate::workspace) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
     if let KeyCode::Char(character) = key.code
         && !key
             .modifiers
@@ -1173,19 +1189,21 @@ pub(super) fn edit_field(field: &mut TextArea<'_>, key: KeyEvent) {
             | KeyCode::Backspace
             | KeyCode::Delete
     ) {
-        field.input(key);
+        crate::workspace::text::edit_text(field, key);
     }
 }
 
-pub(super) fn place_caret(field: &mut TextArea<'_>, area: Rect, point: Position) {
-    let (row_offset, column_offset) = field.scroll_offset();
-    let row = usize::from(row_offset + point.y.saturating_sub(area.y));
-    let column = usize::from(column_offset + point.x.saturating_sub(area.x));
-    let cursor = field.screen_to_data(row, column);
-    field.move_cursor(CursorMove::Jump(cursor.0 as u16, cursor.1 as u16));
+pub(in crate::workspace) fn place_caret(
+    field: &mut TextArea<'_>,
+    area: Rect,
+    point: Position,
+    first_column: usize,
+) {
+    let column = first_column + usize::from(point.x.saturating_sub(area.x));
+    crate::workspace::text::place_caret(field, column);
 }
 
-pub(super) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
+pub(in crate::workspace) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
     field
         .lines()
         .first()
@@ -1193,16 +1211,22 @@ pub(super) fn value<'a>(field: &'a TextArea<'_>) -> &'a str {
         .unwrap_or_default()
 }
 
-pub(super) fn draw_field(frame: &mut Frame, area: Rect, field: &TextArea<'_>, focused: bool) {
+pub(super) fn draw_field(
+    frame: &mut Frame,
+    area: Rect,
+    field: &TextArea<'_>,
+    focused: bool,
+) -> usize {
     // A zero-width render scrolls the editor past the last character on resize.
     if area.is_empty() {
-        return;
+        return 0;
     }
 
     if focused {
-        frame.render_widget(field, area);
+        crate::workspace::text::draw_single_line(frame, area, field)
     } else {
         frame.render_widget(Line::styled(value(field), theme::text()), area);
+        0
     }
 }
 

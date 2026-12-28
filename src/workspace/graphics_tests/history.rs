@@ -1261,11 +1261,11 @@ fn shrinking_a_scrolled_annotation_list_keeps_the_enter_target_visible() {
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, 14)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let buffer = terminal.backend().buffer();
-    let selected = crate::theme::selected_control(crate::theme::TEXT);
+    let selected = crate::theme::ThemeName::default().palette().hover;
     let target_visible = buffer
         .content
         .iter()
-        .any(|cell| cell.symbol() == "3" && Some(cell.bg) == selected.bg);
+        .any(|cell| cell.symbol() == "3" && cell.bg == selected);
     assert!(target_visible);
 
     press(&mut workspace, KeyCode::Enter);

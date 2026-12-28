@@ -314,10 +314,8 @@ impl Menu {
         let header_height = rows.y - inner.y;
         if header_height > 0 {
             let (title, edition) = match &self.target {
-                MenuTarget::Paper(target) => {
-                    (&target.paper.title, Some(target.paper.id.to_string()))
-                }
-                MenuTarget::Note(paper) => (&paper.title, Some(paper.id.to_string())),
+                MenuTarget::Paper(target) => (&target.paper.title, target.paper.id.public_id()),
+                MenuTarget::Note(paper) => (&paper.title, paper.id.public_id()),
                 MenuTarget::Project(name) => (name, None),
             };
             let mut lines = vec![Line::styled(

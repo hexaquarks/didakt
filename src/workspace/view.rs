@@ -14,7 +14,7 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Wrap},
 };
 
-use crate::theme::{self, ACCENT, MUTED};
+use crate::theme;
 
 use super::{
     Focus, PaneSizes, Workspace,
@@ -304,7 +304,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         super::sidebar::Presentation {
             counts: super::sidebar::Counts {
                 saved: workspace.dashboard.saved_count(),
-                inbox_papers_today: workspace.inbox.papers_today(),
+                latest_inbox_day: workspace.inbox.view.latest_day,
                 up_next: workspace.dashboard.queue.up_next_count(),
             },
             active: workspace.destination,
@@ -365,6 +365,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
     if workspace.browse.is_none() && !layout.paper.is_empty() {
         workspace.draw_sections(frame);
     }
+    workspace.draw_viewer_notice(frame, layout.chat);
     workspace.draw_tab_menu(frame);
     overlays::draw(frame, workspace, &layout);
     workspace.graphics.borrow_mut().finish_backdrop(frame);
@@ -374,7 +375,9 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
     let hover = workspace.hover.borrow();
 
     // Use the same precedence as mouse input, including dialogs with no clickable buttons.
-    if let Some(dialog) = &workspace.export_dialog {
+    if let Some(dialog) = &workspace.zotero {
+        dialog.hover(frame, &hover);
+    } else if let Some(dialog) = &workspace.export_dialog {
         dialog.hover(frame, &hover);
     } else if let Some(dialog) = &workspace.source_dialog {
         dialog.hover(frame, &hover);
@@ -626,13 +629,12 @@ fn draw_right_pane(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Work
         );
     } else {
         let prefix_handles_escape = workspace.prefix.armed && workspace.assistant.is_pending();
-        workspace.assistant.draw(
+        workspace.assistant.draw_themed(
             frame,
             inner,
             current_page,
             accepts_input && !prefix_handles_escape,
-            ACCENT,
-            MUTED,
+            workspace.editor_settings.theme,
         );
     }
 

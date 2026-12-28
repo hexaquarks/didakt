@@ -1,4 +1,4 @@
-use std::{fmt, num::NonZeroU32};
+use std::{collections::HashSet, fmt, num::NonZeroU32};
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,10 @@ use time::OffsetDateTime;
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum PaperId {
+    Zotero {
+        zotero_id: String,
+        pdf_digest: Option<String>,
+    },
     Record {
         record_id: String,
     },
@@ -53,8 +57,29 @@ impl PaperId {
         })
     }
 
+    pub(crate) fn zotero(work: &str, digest: Option<&str>) -> Option<Self> {
+        for hash in [Some(work), digest].into_iter().flatten() {
+            if blake3::Hash::from_hex(hash).ok()?.to_hex().as_str() != hash {
+                return None;
+            }
+        }
+
+        Some(Self::Zotero {
+            zotero_id: work.to_owned(),
+            pdf_digest: digest.map(str::to_owned),
+        })
+    }
+
     pub fn has_pdf(&self) -> bool {
-        !matches!(self, Self::Record { .. } | Self::ArxivRecord { .. })
+        !matches!(
+            self,
+            Self::Record { .. }
+                | Self::ArxivRecord { .. }
+                | Self::Zotero {
+                    pdf_digest: None,
+                    ..
+                }
+        )
     }
 
     /// Supply the arXiv identifier without its version suffix, including the archive prefix for legacy IDs.
@@ -130,6 +155,7 @@ impl PaperId {
 
     pub fn work_id(&self) -> &str {
         match self {
+            Self::Zotero { zotero_id, .. } => zotero_id,
             Self::Record { record_id } => record_id,
             Self::ArxivRecord { submission, .. } => submission,
             Self::Arxiv { arxiv_id, .. } => arxiv_id,
@@ -142,15 +168,39 @@ impl PaperId {
     pub fn version(&self) -> Option<NonZeroU32> {
         match self {
             Self::ArxivRecord { version, .. } | Self::Arxiv { version, .. } => Some(*version),
-            Self::Record { .. }
-            | Self::OpenAlex { .. }
+            Self::Zotero { .. }
+            | Self::Record { .. }
             | Self::Doaj { .. }
+            | Self::OpenAlex { .. }
             | Self::EuropePmc { .. } => None,
+        }
+    }
+
+    // Local fingerprints identify saved files, not bibliographic sources.
+    pub(crate) fn public_id(&self) -> Option<String> {
+        match self {
+            Self::Zotero { .. } => None,
+            _ => Some(self.to_string()),
+        }
+    }
+
+    pub(crate) fn edition_hint(&self) -> String {
+        match self {
+            Self::Zotero {
+                zotero_id,
+                pdf_digest: Some(digest),
+            } => format!("PDF {zotero_id:.4}-{digest:.6}"),
+            Self::Zotero {
+                zotero_id,
+                pdf_digest: None,
+            } => format!("Record {zotero_id:.8}"),
+            _ => self.to_string(),
         }
     }
 
     pub(crate) fn label(&self) -> String {
         match self {
+            Self::Zotero { .. } => "Paper".to_owned(),
             Self::Record { record_id } if record_id.starts_with('W') => format!("OpenAlex {self}"),
             Self::Record { .. } => format!("Europe PMC {self}"),
             Self::ArxivRecord { .. } | Self::Arxiv { .. } => format!("arXiv {self}"),
@@ -162,6 +212,7 @@ impl PaperId {
 
     pub(crate) fn source_url(&self) -> String {
         match self {
+            Self::Zotero { .. } => String::new(),
             Self::Arxiv { .. } | Self::ArxivRecord { .. } => {
                 format!("https://arxiv.org/abs/{self}")
             }
@@ -186,6 +237,7 @@ impl PaperId {
         match self {
             Self::Arxiv { .. } => format!("https://arxiv.org{}", self.pdf_path()),
             Self::ArxivRecord { .. }
+            | Self::Zotero { .. }
             | Self::Record { .. }
             | Self::OpenAlex { .. }
             | Self::Doaj { .. }
@@ -232,6 +284,16 @@ impl fmt::Display for PaperId {
                 submission,
                 version,
             } => write!(formatter, "{submission}v{version}"),
+            Self::Zotero {
+                zotero_id,
+                pdf_digest,
+            } => {
+                write!(formatter, "Z{zotero_id:.8}")?;
+                if let Some(digest) = pdf_digest {
+                    write!(formatter, "@{digest:.8}")?;
+                }
+                Ok(())
+            }
             Self::Record { record_id } => formatter.write_str(record_id),
             Self::Arxiv { arxiv_id, version } => write!(formatter, "{arxiv_id}v{version}"),
             Self::EuropePmc {
@@ -304,6 +366,28 @@ impl Publication {
 }
 
 impl Paper {
+    pub(crate) fn repeated_titles<'a>(papers: impl Iterator<Item = &'a Paper>) -> HashSet<String> {
+        let mut seen = HashSet::new();
+        let mut repeated = HashSet::new();
+        for paper in papers {
+            if !seen.insert(&paper.title) {
+                repeated.insert(paper.title.clone());
+            }
+        }
+        repeated
+    }
+
+    pub(crate) fn identifier_prefix(&self, repeated: bool) -> String {
+        if repeated {
+            return format!("{}  ", self.id.edition_hint());
+        }
+
+        self.id
+            .public_id()
+            .map(|id| format!("{id}  "))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn publication_year(&self) -> Option<i32> {
         self.published_at
             .map(|date| date.year())
