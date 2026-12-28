@@ -1079,6 +1079,190 @@ fn usage_yields_to_the_existing_model_and_level_before_either_is_shortened() {
 }
 
 #[test]
+fn compact_fractions_preserve_the_scope_of_products_powers_and_differences() {
+    for (source, expected) in [
+        (r"$\frac{H}{4}$", "H/4"),
+        (r"$\frac{a+b}{2}$", "(a+b)/2"),
+        (r"$\frac{1}{2\pi}$", "1/(2π)"),
+        (r"$\frac{x_i}{\sigma^2}$", "xᵢ/σ²"),
+        (r"$\frac{1}{\sqrt{n}}$", "1/√(n)"),
+        (r"$\frac{a}{b}^2$", "(a/b)²"),
+        (r"$\frac{1}{\frac{a}{b}}$", "1/(a/b)"),
+        (r"$z/\frac{a}{b}$", "z/(a/b)"),
+        (r"$\frac{1}{2}x$", "(1/2)x"),
+        (r"$\frac{}{n}$", r"$\frac{}{n}$"),
+        (r"$\frac{n}{}$", r"$\frac{n}{}$"),
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 40);
+        assert_eq!(contents(&rows[0]), expected, "{source}");
+    }
+}
+
+#[test]
+fn currency_does_not_steal_the_next_inline_equation() {
+    for (source, expected) in [
+        (r"From $5–$10, then $x_2$.", "From $5–$10, then x₂."),
+        (r"Cost $5+$x_1$ per run.", "Cost $5+x₁ per run."),
+        (r"Cost $5+$2^n$ per run.", "Cost $5+2ⁿ per run."),
+        (r"From $5-$10-$20, then $x_1$.", "From $5-$10-$20, then x₁."),
+        (r"$5.00/$2.00 then $y_3$.", "$5.00/$2.00 then y₃."),
+        (
+            r"Pay $2.50 or $3, then $\alpha_2$.",
+            "Pay $2.50 or $3, then α₂.",
+        ),
+        (
+            r"\$5 per $x_i$ and $2^n$ samples.",
+            "$5 per xᵢ and 2ⁿ samples.",
+        ),
+        (r"Use `$x^2$` and \(\frac{x}{2}\).", "Use $x^2$ and x/2."),
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 60);
+        assert_eq!(contents(&rows[0]), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_nested_fraction_uses_compact_ratios_on_either_side_of_the_bar() {
+    let source = r"$$\frac{\frac{a}{b}}{\frac{c}{d}}$$";
+    let rows = answer_rows(Reply::Partial(source), 13);
+    let lines: Vec<_> = rows.iter().map(contents).collect();
+    assert_eq!(lines, ["     a/b", "     ───", "     c/d"]);
+
+    let original = markdown::Markdown::parse(source, 13);
+    assert_eq!(original.text, source);
+}
+
+#[test]
+fn price_ranges_are_literal_in_code_and_links() {
+    let source = r"Read [price $5–$9](https://example.com/$5-$10) and `$5–$10`.";
+    let rows = answer_rows(Reply::Partial(source), 82);
+    assert_eq!(
+        contents(&rows[0]),
+        "Read price $5–$9 (https://example.com/$5-$10) and $5–$10."
+    );
+
+    let source = "```text\n$5-$10 and $x_1$\n```";
+    let rows = answer_rows(Reply::Partial(source), 40);
+    assert_eq!(contents(&rows[1]), "$5-$10 and $x_1$");
+}
+
+#[test]
+fn partial_math_keeps_operators_until_a_real_delimiter_arrives() {
+    for source in [
+        r"Estimate $a*b*c + x_i",
+        r"Estimate \(a*b*c + x_i",
+        r"Estimate $$\frac{a*b*c}{x_i}",
+        r"Estimate \[\frac{a*b*c}{x_i}",
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 60);
+        assert_eq!(contents(&rows[0]), source);
+    }
+
+    let closed = answer_rows(Reply::Partial(r"Estimate $a*b*c + x_i$."), 60);
+    assert_eq!(contents(&closed[0]), "Estimate a*b*c + xᵢ.");
+
+    for source in [
+        r"$5 buys **two**",
+        r"After $x^2$ use **two**",
+        r"After \(x^2\) use **two**",
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 60);
+        let last = rows[0].spans.last().unwrap();
+        assert!(contents(&rows[0]).ends_with("two"));
+        assert!(last.style.add_modifier.contains(Modifier::BOLD));
+    }
+}
+
+#[test]
+fn chat_tables_line_up_rendered_cells_and_leave_citations_on_their_own_row() {
+    let table = concat!(
+        "| Site | First | Next |\n",
+        "| :--- | ---: | ---: |\n",
+        "| **Ridge** | 12 | 3 |\n",
+        "| 海 | $x_1$ | 14 |"
+    );
+    let turn = Turn {
+        question: "Compare the two sites.".to_owned(),
+        answer: format!("{table}\n[PDF p. 2]"),
+        cited_pages: vec![2],
+    };
+
+    let rows = answer_rows(Reply::Complete(&turn), 40);
+    let lines: Vec<_> = rows.iter().map(contents).collect();
+    assert_eq!(
+        lines,
+        [
+            "Site  | First | Next",
+            "Ridge |    12 |    3",
+            "海    |    x₁ |   14",
+            "[p. 2]",
+        ]
+    );
+    let streamed = answer_rows(Reply::Partial(table), 40);
+    assert_eq!(streamed, rows[..3]);
+    assert!(rows[1].spans[0].style.add_modifier.contains(Modifier::BOLD));
+
+    let narrow = answer_rows(Reply::Complete(&turn), 12);
+    assert!(narrow.iter().all(|row| row.width() <= 12));
+    let text = narrow.iter().map(contents).collect::<String>();
+    assert_source_preserved(
+        "Site | First | Next Ridge | 12 | 3 海 | x₁ | 14 [p. 2]",
+        &text,
+    );
+}
+
+#[test]
+fn citations_never_attach_to_the_denominator_of_a_display_equation() {
+    for display in [r"$$\frac{1}{n}$$", r"\[\frac{1}{n}\]"] {
+        let turn = Turn {
+            question: "Which formula?".to_owned(),
+            answer: format!("After 3 samples\n\n{display}\n[PDF p. 2]"),
+            cited_pages: vec![2],
+        };
+        let rows = answer_rows(Reply::Complete(&turn), 45);
+        assert_eq!(contents(rows.last().unwrap()), "[p. 2]");
+        assert_eq!(contents(&rows[rows.len() - 2]).trim(), "n");
+    }
+}
+
+#[test]
+fn price_and_math_fallbacks_preserve_punctuation_normally_used_for_markdown() {
+    for (source, expected) in [
+        (
+            r"\(\frac{1}{\missing{a*b*c}}\)",
+            r"\(\frac{1}{\missing{a*b*c}}\)",
+        ),
+        (r"$$\frac{}{x_i}$$", r"$$\frac{}{x_i}$$"),
+        (r"\[\alpha_i+\unknown{b}\]", r"\[\alpha_i+\unknown{b}\]"),
+        (r"`$a*b*c` and **normal** text", "$a*b*c and normal text"),
+        (r"Price \$5–\$10, $\Delta^2$.", "Price $5–$10, Δ²."),
+        (r"Use $5$ and $3^2$.", "Use 5 and 3²."),
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 60);
+        assert_eq!(contents(&rows[0]), expected);
+    }
+}
+
+#[test]
+fn tables_preserve_empty_cells_explicit_alignment_escaped_pipes_and_links() {
+    let source = concat!(
+        "Label | Center | Value\n",
+        ":---- | :----: | ----:\n",
+        "x | y | 22\n",
+        "a\\|b | | 3\n",
+        "星 | $x_i$ | [Data](https://example.org)"
+    );
+    let rows = answer_rows(Reply::Partial(source), 58);
+    let lines: Vec<_> = rows.iter().map(contents).collect();
+
+    assert_eq!(rows.len(), 4);
+    assert!(lines[1].starts_with("x     |   y    |"));
+    assert!(lines[2].starts_with("a|b   |        |"));
+    assert!(lines[3].ends_with("Data (https://example.org)"));
+    assert!(rows.iter().all(|row| row.width() == rows[0].width()));
+}
+
+#[test]
 fn short_chat_preserves_reply_rows_before_adding_vertical_padding() {
     let conversation = Conversation::default();
     let short = ChatLayout::new(Rect::new(0, 0, 52, 12), 0, &conversation, true);
@@ -1135,4 +1319,39 @@ fn successive_previews_never_become_completed_rows_or_citation_targets() {
         assert_eq!(restored.matches("[p. 1]").count(), 1);
         assert!(!restored.contains("Pending") && !restored.contains("different"));
     }
+}
+
+#[test]
+fn a_price_before_an_emphasized_variable_stays_separate_from_unfinished_math() {
+    for (price, emphasized) in [
+        ("$5", "x_i"),
+        ("$5.25", "x_i"),
+        ("$1,200", "x_i"),
+        ("$5/kg", "two"),
+        ("$2.50/m^2", "area"),
+    ] {
+        let source = format!("Cost {price} for **{emphasized}**.");
+        let turn = Turn {
+            question: "What does it cost?".to_owned(),
+            answer: format!("{source}\n[PDF p. 1]"),
+            cited_pages: vec![1],
+        };
+
+        for reply in [Reply::Partial(&source), Reply::Complete(&turn)] {
+            let rows = answer_rows(reply, 40);
+            let text = contents(&rows[0]);
+            let expected = format!("Cost {price} for {emphasized}.");
+            assert!(text.starts_with(&expected), "{text}");
+
+            let word = rows[0]
+                .spans
+                .iter()
+                .find(|span| span.content == emphasized)
+                .unwrap();
+            assert!(word.style.add_modifier.contains(Modifier::BOLD));
+        }
+    }
+
+    let partial = answer_rows(Reply::Partial("Incomplete $2*a*b"), 40);
+    assert_eq!(contents(&partial[0]), "Incomplete $2*a*b");
 }

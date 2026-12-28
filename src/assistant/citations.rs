@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use ratatui::{
     Frame,
     layout::{Position, Rect},
@@ -46,7 +46,7 @@ pub(super) fn placement(passage: &str) -> Placement {
     let mut in_prose = false;
     let mut ends_in_prose = false;
 
-    for event in Parser::new(passage) {
+    for event in Parser::new_ext(passage, Options::ENABLE_TABLES) {
         match event {
             Event::Start(Tag::Heading { .. }) | Event::Rule => continues_section = false,
             Event::Start(Tag::BlockQuote(_)) => specific = true,
@@ -69,9 +69,12 @@ pub(super) fn placement(passage: &str) -> Placement {
         }
     }
 
+    // The last row of a display can be a denominator or an operator limit.
+    let end = passage.trim_end();
+    let ends_in_equation = end.ends_with("$$") || end.ends_with(r"\]");
     Placement {
         continues_section: continues_section && !specific,
-        inline: specific && ends_in_prose,
+        inline: specific && ends_in_prose && !ends_in_equation,
     }
 }
 
