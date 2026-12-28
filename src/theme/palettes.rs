@@ -325,3 +325,43 @@ pub(super) static VESPER: Theme = Palette {
     label_lavender: Color::Rgb(172, 161, 207),
 }
 .theme();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_assigns_control_and_syntax_colors_by_role() {
+        let theme = Palette {
+            background: Color::Black,
+            elevated: Color::DarkGray,
+            selection: Color::Gray,
+            hover: Color::LightYellow,
+            foreground: Color::White,
+            subdued: Color::LightCyan,
+            primary: Color::Blue,
+            secondary: Color::Magenta,
+            tertiary: Color::Cyan,
+            success: Color::Green,
+            error: Color::Red,
+            warning: Color::Yellow,
+            label_blue: Color::LightBlue,
+            label_lavender: Color::LightMagenta,
+        }
+        .theme();
+
+        assert_eq!(theme.button, Color::DarkGray);
+        assert_eq!(theme.keycap, Color::Gray);
+        assert_eq!(theme.divider, Color::LightYellow);
+        assert_eq!(theme.hover_keycap, Color::LightYellow);
+
+        assert_eq!(theme.hover_primary, Color::Blue);
+        assert_eq!(theme.hover_secondary, Color::Magenta);
+        assert_eq!(theme.hover_success, Color::Green);
+        assert_eq!(theme.hover_error, Color::Red);
+
+        assert_eq!(theme.label_teal, Color::Cyan);
+        assert_eq!(theme.syntax_command, Color::Blue);
+        assert_eq!(theme.syntax_argument, Color::Magenta);
+    }
+}
