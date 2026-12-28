@@ -466,10 +466,18 @@ impl Plan {
         }
 
         text.push((String::new(), theme::dialog()));
-        text.push((
-            format!("{copies} with PDF    {records} metadata only    {notes} with notes or tags"),
-            theme::title(false),
-        ));
+        let details = [
+            format!("{copies} with PDF"),
+            format!("{records} metadata only"),
+            format!("{notes} with notes/tags"),
+        ];
+        let row = details.join("   ");
+        let available = usize::from(width.saturating_sub(2));
+        if row.len() <= available {
+            text.push((row, theme::dialog()));
+        } else {
+            text.extend(details.map(|detail| (detail, theme::dialog())));
+        }
         text.push((String::new(), theme::dialog()));
         text.push(("Collections     → Projects".into(), theme::dialog()));
         text.push(("Notes and tags  → Plain text".into(), theme::dialog()));
