@@ -447,3 +447,53 @@ test('All notes search stays in the collection and Enter edits the matching note
     await editor.press('Escape');
     await expect(notes).toContainText('Look at p. 2 before comparing the trials.');
 });
+
+test('removal warns about archived and active projects before changing either', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /Manage projects/).click();
+    await page.keyboard.press('a');
+    const dialog = page.getByRole('dialog');
+    await button(dialog, 'Archive…').click();
+    await button(dialog, 'Archive').click();
+
+    await button(await openTree(page), /Saved papers/).click();
+    const paper = page.locator('.open-paper').filter({ hasText: 'Using the Aesop' });
+    await paper.click();
+    await button(page, 'x Remove').click();
+    await expect(dialog).toContainText('Remove from 1 archived project');
+    await expect(dialog).not.toContainText('active project');
+    await button(dialog, 'Cancel').click();
+
+    await page.keyboard.press('a');
+    await button(dialog, 'Add to project…').click();
+    await button(dialog, 'Memory & caching').click();
+    await button(page, 'x Remove').click();
+    await expect(dialog).toContainText('Remove from 1 active project, 1 archived project');
+    await button(dialog, 'Remove').click();
+    await expect(paper).toHaveCount(0);
+
+    await button(await openTree(page), /Manage projects/).click();
+    await page.keyboard.press('f');
+    await page.keyboard.press('a');
+    await button(dialog, 'Restore').click();
+    await button(await openTree(page), /Corvid cognition/).click();
+    await expect(page.locator('.open-paper')).toHaveCount(1);
+    await expect(paper).toHaveCount(0);
+});
+
+test('leaving All notes with the prefix saves the open draft', async ({ page }) => {
+    await start(page);
+    const editor = page.getByRole('textbox', { name: 'Paper notes' });
+    async function editNote() {
+        await button(await openTree(page), 'All notes').click();
+        await button(page.locator('.main-pane'), /String Pulling/).click();
+        await button(page, 'Enter Edit').click();
+    }
+
+    await editNote();
+    await editor.fill('Compare the two groups.');
+    await prefix(page, 'n');
+    await expect(page.locator('[data-subject="bio"]')).toBeVisible();
+    await editNote();
+    await expect(editor).toHaveValue('Compare the two groups.');
+});

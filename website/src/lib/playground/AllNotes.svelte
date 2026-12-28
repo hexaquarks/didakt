@@ -1,6 +1,6 @@
 <script lang="ts">
     import { FileText, SquarePen } from '@lucide/svelte';
-    import { tick } from 'svelte';
+    import { onDestroy, tick } from 'svelte';
     import { useWorkspace } from './workspace.svelte';
 
     const w = useWorkspace();
@@ -110,6 +110,9 @@
             w.noteEdited[note.id] = Date.now();
         }
     }
+
+    // WebKit can remove the focused editor without firing blur on a prefix shortcut.
+    onDestroy(save);
 
     export function hasActiveFilter() {
         return editing || searching || !!query;

@@ -26,13 +26,26 @@
     let additions = $state<string[]>([]);
     let savedQuery = $state('');
     const available = $derived(w.saved.map(paperById).filter((entry) => matchesPaper(entry, savedQuery)));
-    const affected = $derived(w.activeProjects.filter((project) => project.ids.includes(w.selectedId)));
     let format = $state<Style>('APA 7');
     let paper = $derived(w.selected);
     let reference = $derived(citationFor(paper.id, format));
     let saved = $derived(w.saved.includes(paper.id));
     const pendingIndex = $derived(w.upNext.indexOf(paper.id));
     let queueIndex = $derived(w.queue.indexOf(paper.id));
+
+    const removalTargets = $derived.by(() => {
+        const projects = w.projects.filter((project) => project.ids.includes(paper.id));
+        const archived = projects.filter((project) => project.archived).length;
+        const active = projects.length - archived;
+        const targets = [];
+
+        if (active) targets.push(`${active} active ${active === 1 ? 'project' : 'projects'}`);
+        if (archived) targets.push(`${archived} archived ${archived === 1 ? 'project' : 'projects'}`);
+        if (queueIndex !== -1) targets.push('the reading queue');
+
+        return targets.join(', ');
+    });
+
     let citation = $derived(w.screen === 'reader' && w.pane === 'side' && w.side === 'Citations');
     let fromNotes = $derived(w.screen === 'reader' && w.pane === 'side' && w.side === 'Notes');
     let canCite = $derived(w.screen !== 'reader' || citation);
@@ -533,12 +546,9 @@
         </div>
     {:else if kind === 'remove'}
         <p class="muted">{paper.pmcid}</p>
-        <p>{paper.title}</p>
-        {#if affected.length}<p>
-                Remove from {affected.length} active {affected.length === 1 ? 'project' : 'projects'}
-            </p>{/if}
-        {#if queueIndex !== -1}<p>Remove from the reading queue</p>{/if}
+        {#if removalTargets}<p>Remove from {removalTargets}</p>{/if}
         {#if w.finished.includes(paper.id)}<p>Finished status cleared</p>{/if}
+        <p>{paper.title}</p>
         <p class="summary">The PDF, notes, and chat are kept.</p>
         <div class="choices">
             <button onclick={close}>Cancel</button>
