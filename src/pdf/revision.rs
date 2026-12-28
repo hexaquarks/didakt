@@ -17,7 +17,7 @@ impl CachedPdfRevision {
         Self::from_metadata(&fs::metadata(path)?)
     }
 
-    pub(super) fn from_metadata(metadata: &fs::Metadata) -> io::Result<Self> {
+    pub(crate) fn from_metadata(metadata: &fs::Metadata) -> io::Result<Self> {
         Ok(Self {
             bytes: metadata.len(),
             modified: metadata.modified()?,

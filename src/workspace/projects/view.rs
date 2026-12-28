@@ -189,7 +189,7 @@ impl ProjectUi {
             } else {
                 status
             };
-            dialog.draw(frame, saved, self.projects(), status);
+            dialog.draw(frame, saved, self.projects(), status, self.pending);
         }
     }
 }

@@ -33,6 +33,8 @@ pub struct InboxState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     viewed_openalex: Option<OffsetDateTime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    viewed_doaj: Option<OffsetDateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     viewed_europe_pmc: Option<OffsetDateTime>,
     follows: BTreeMap<String, Follow>,
     events: BTreeMap<String, InboxEvent>,
@@ -95,7 +97,7 @@ impl InboxEvent {
     }
 
     pub fn event_time(&self) -> OffsetDateTime {
-        self.paper.published_at.unwrap_or(self.observed_at)
+        self.paper.discovery_time().unwrap_or(self.observed_at)
     }
 
     fn arrival_date(&self) -> Date {
@@ -116,6 +118,7 @@ impl InboxEvent {
         Some(match &self.paper.id {
             PaperId::Zotero { .. } => return None,
             PaperId::Record { record_id } if record_id.starts_with('W') => Provider::OpenAlex,
+            PaperId::Doaj { .. } => Provider::Doaj,
             PaperId::Record { .. } | PaperId::EuropePmc { .. } => Provider::EuropePmc,
             PaperId::OpenAlex { .. } => Provider::OpenAlex,
             PaperId::ArxivRecord { .. } | PaperId::Arxiv { .. } => Provider::Arxiv,
@@ -295,6 +298,7 @@ impl InboxState {
     fn is_unseen(&self, event: &InboxEvent, today: Date) -> bool {
         let viewed = match event.provider() {
             None => return false,
+            Some(Provider::Doaj) => self.viewed_doaj,
             Some(Provider::Arxiv) => self.viewed_arxiv,
             Some(Provider::OpenAlex) => self.viewed_openalex,
             Some(Provider::EuropePmc) => self.viewed_europe_pmc,
@@ -341,6 +345,7 @@ impl InboxState {
         for (provider, checkpoint) in [
             (Provider::Arxiv, &mut self.viewed_arxiv),
             (Provider::OpenAlex, &mut self.viewed_openalex),
+            (Provider::Doaj, &mut self.viewed_doaj),
             (Provider::EuropePmc, &mut self.viewed_europe_pmc),
         ] {
             if sources.allows(provider) {

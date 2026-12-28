@@ -20,7 +20,54 @@ enum PasteKind {
     Quote { close_offset: usize },
 }
 
+pub(super) struct SubmittedDraft {
+    text: String,
+    pastes: Vec<Paste>,
+    caret: usize,
+}
+
 impl Conversation {
+    // Keep the editable form, including collapsed pastes and PDF quotes, for a retry.
+    pub(super) fn take_draft(&mut self) -> SubmittedDraft {
+        let submitted = SubmittedDraft {
+            text: std::mem::take(&mut self.draft),
+            pastes: std::mem::take(&mut self.pastes),
+            caret: self.caret,
+        };
+
+        self.clear_draft();
+        submitted
+    }
+
+    pub(super) fn restore_draft(&mut self, submitted: SubmittedDraft) {
+        let follow_up = self.take_draft();
+        self.draft = submitted.text;
+        self.pastes = submitted.pastes;
+        self.caret = submitted.caret;
+
+        if follow_up.text.is_empty() {
+            return;
+        }
+
+        // Keep the new draft visible after the interrupted question. A leading
+        // space or newline already separates a pasted continuation.
+        self.caret = self.draft.len();
+        if !self.draft.ends_with(char::is_whitespace)
+            && !follow_up.text.starts_with(char::is_whitespace)
+        {
+            self.insert_text("\n");
+        }
+
+        // Reinsert collapsed pastes so equal-length labels get distinct ordinals.
+        let mut start = 0;
+        for paste in follow_up.pastes {
+            self.insert_text(&follow_up.text[start..paste.range.start]);
+            self.insert_paste(&paste.text);
+            start = paste.range.end;
+        }
+        self.insert_text(&follow_up.text[start..]);
+    }
+
     pub(super) fn clear_draft(&mut self) {
         self.draft.clear();
         self.pastes.clear();

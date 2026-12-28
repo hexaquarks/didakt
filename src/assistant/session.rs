@@ -27,7 +27,9 @@ use super::AnswerProgress;
 use super::answer_progress::preview_markdown;
 use super::commands::{Command, Suggestions};
 use super::panel::{Transcript, partial_reply_has_body};
-use super::prompt::{Action, AssistantPrompt, ExplanationLevel, PaperEvidence, Turn, build_prompt};
+use super::prompt::{
+    Action, AssistantPrompt, ExplanationLevel, PaperEvidence, Turn, build_prompt, page_has_text,
+};
 use super::provider::{AssistantError, AssistantTransport, render_answer};
 use super::provider_login::{LoginPoll, ProviderDialog};
 use super::provider_profile::Provider;
@@ -181,10 +183,11 @@ impl Assistant {
             return;
         }
 
-        if let Some(chat) = self.conversation_mut()
-            && matches!(chat.notice, Some(Notice::TextReady))
-        {
-            chat.notice = None;
+        if let Some(chat) = self.conversation_mut() {
+            chat.transcript.get_mut().leave_tab();
+            if matches!(chat.notice, Some(Notice::TextReady)) {
+                chat.notice = None;
+            }
         }
 
         self.clear_usage();
@@ -217,19 +220,23 @@ impl Assistant {
         };
 
         match (key.code, key.modifiers) {
-            (KeyCode::Esc, KeyModifiers::NONE) if self.is_pending() => self.cancel(),
+            (KeyCode::Esc, KeyModifiers::NONE) | (KeyCode::Char('c'), KeyModifiers::CONTROL)
+                if self.is_pending() =>
+            {
+                self.cancel();
+            }
             (KeyCode::Esc, KeyModifiers::NONE) if self.return_to_bottom() => {}
             (KeyCode::End, KeyModifiers::NONE) if self.is_pending() && self.return_to_bottom() => {}
             (KeyCode::Char('c'), KeyModifiers::CONTROL)
-                if !self.is_pending()
+                if key.kind == KeyEventKind::Press
                     && self
                         .conversation()
                         .is_some_and(|conversation| !conversation.draft.is_empty()) =>
             {
-                self.edit(Conversation::clear_draft);
+                self.edit_draft(Conversation::clear_draft);
             }
             (KeyCode::Char('j'), KeyModifiers::CONTROL) => {
-                self.edit(|conversation| {
+                self.edit_draft(|conversation| {
                     conversation.insert_text("\n");
                 });
             }
@@ -241,38 +248,42 @@ impl Assistant {
             (arrow @ (KeyCode::Left | KeyCode::Right), KeyModifiers::NONE) => {
                 let forward = arrow == KeyCode::Right;
                 let default_level = self.default_level;
-                self.edit(|chat| chat.edit_or_cycle_level(forward, default_level));
+                let pending = self.is_pending();
+                self.edit_draft(|chat| {
+                    if !pending || !chat.draft.is_empty() {
+                        chat.edit_or_cycle_level(forward, default_level);
+                    }
+                });
             }
             (arrow @ (KeyCode::Up | KeyCode::Down), KeyModifiers::NONE) => {
                 let down = arrow == KeyCode::Down;
-                if self.is_pending()
-                    || !self
-                        .conversation_mut()
-                        .is_some_and(|chat| chat.move_vertically(down))
+                if !self
+                    .conversation_mut()
+                    .is_some_and(|chat| chat.move_vertically(down))
                 {
                     self.scroll_chat(down);
                 }
             }
-            (KeyCode::Backspace, KeyModifiers::NONE) => self.edit(|conversation| {
+            (KeyCode::Backspace, KeyModifiers::NONE) => self.edit_draft(|conversation| {
                 conversation.delete_grapheme(false);
             }),
-            (KeyCode::Delete, KeyModifiers::NONE) => self.edit(|conversation| {
+            (KeyCode::Delete, KeyModifiers::NONE) => self.edit_draft(|conversation| {
                 conversation.delete_grapheme(true);
             }),
-            (KeyCode::Home, KeyModifiers::NONE) => self.edit(|conversation| {
+            (KeyCode::Home, KeyModifiers::NONE) => self.edit_draft(|conversation| {
                 let start = conversation.draft[..conversation.caret]
                     .rfind('\n')
                     .map_or(0, |newline| newline + 1);
                 conversation.caret = conversation.paste_boundary(start, false);
             }),
-            (KeyCode::End, KeyModifiers::NONE) => self.edit(|conversation| {
+            (KeyCode::End, KeyModifiers::NONE) => self.edit_draft(|conversation| {
                 let offset = conversation.draft[conversation.caret..]
                     .find('\n')
                     .unwrap_or(conversation.draft.len() - conversation.caret);
                 conversation.caret = conversation.paste_boundary(conversation.caret + offset, true);
             }),
             (KeyCode::Char(character), KeyModifiers::NONE | KeyModifiers::SHIFT) => {
-                self.edit(|conversation| conversation.push_character(character));
+                self.edit_draft(|conversation| conversation.push_character(character));
             }
             _ => return false,
         }
@@ -289,15 +300,6 @@ impl Assistant {
     pub(crate) fn paste_into_draft(&mut self, text: &str) {
         self.clear_chat_selection();
         self.clear_citation_focus();
-
-        // A submitted question still owns the draft until the request succeeds.
-        if let Some(id) = &self.active_paper
-            && let Some(pending) = self.pending.get_mut(id)
-            && pending.kind == RequestKind::Question
-        {
-            pending.pastes.push(text.to_owned());
-            return;
-        }
 
         self.edit_draft(|conversation| conversation.insert_paste(text));
     }
@@ -378,9 +380,16 @@ impl Assistant {
         self.suggestions.mouse(mouse, &draft)
     }
 
-    pub(crate) fn handle_draft_scroll(&mut self, mouse: MouseEvent) -> bool {
-        if self.is_pending() {
-            return false;
+    pub(crate) fn handle_chat_scroll(&mut self, mouse: MouseEvent) -> bool {
+        if !self.command_suggestions_open()
+            && let Some(chat) = self.conversation_mut()
+            && let Some(action) = chat.transcript.get_mut().scrollbar.mouse(mouse)
+        {
+            self.clear_citation_focus();
+            if let Scroll::To(window) = action {
+                self.set_chat_scroll(window.start);
+            }
+            return true;
         }
 
         let Some(chat) = self.conversation_mut() else {
@@ -401,6 +410,7 @@ impl Assistant {
     pub(crate) fn cancel_list_drag(&mut self) {
         if let Some(chat) = self.conversation_mut() {
             chat.draft_scroll.get_mut().cancel_drag();
+            chat.transcript.get_mut().scrollbar.cancel_drag();
         }
 
         self.suggestions.cancel_drag();
@@ -539,11 +549,6 @@ impl Assistant {
             .as_ref()
             .and_then(|id| self.pending.get_mut(id))
             .is_some_and(|pending| pending.reply.advance_progress(now))
-    }
-
-    pub(super) fn is_question_pending(&self) -> bool {
-        self.pending_reply()
-            .is_some_and(|pending| pending.kind == RequestKind::Question)
     }
 
     /// Advance provider tasks and report whether the assistant needs to redraw.
@@ -691,10 +696,6 @@ impl Assistant {
                         .finish_reply(&turn, &pending.reply.markdown);
                     conversation.turns.push(turn.clone());
 
-                    if pending.kind == RequestKind::Question {
-                        conversation.clear_draft();
-                    }
-
                     ReplyUpdate::Finalized {
                         paper_id,
                         provider: pending.provider,
@@ -703,11 +704,11 @@ impl Assistant {
                 }
                 Err(error) => {
                     conversation.transcript.get_mut().discard_preview_activity();
+                    pending.restore_draft(conversation);
                     conversation.notice = Some(Notice::Failed(error));
                     ReplyUpdate::Failed { paper_id, error }
                 }
             };
-            pending.restore_pastes(conversation);
             self.reply_updates.push(update);
             false
         });
@@ -743,7 +744,7 @@ impl Assistant {
                 .get_mut(&pending.paper_id)
                 .expect("request has a conversation");
             conversation.transcript.get_mut().discard_preview_activity();
-            pending.restore_pastes(conversation);
+            pending.restore_draft(conversation);
             conversation.notice = Some(Notice::Cancelled);
             self.reply_updates.push(ReplyUpdate::Cancelled {
                 paper_id: pending.paper_id.clone(),
@@ -893,6 +894,15 @@ impl Assistant {
             }
         };
 
+        if kind == RequestKind::Explain && !page_has_text(paper.pages, paper.current_page) {
+            conversation.notice = Some(if paper.pages.iter().any(|page| !page.trim().is_empty()) {
+                Notice::PageWithoutText(paper.current_page)
+            } else {
+                Notice::NoEvidence
+            });
+            return;
+        }
+
         let level = conversation.selected_level.unwrap_or(default_level);
         let question;
         let action = match draft {
@@ -951,15 +961,20 @@ impl Assistant {
 
         let supplied_page_count = prompt.supplied_pages.len();
         let reply = self.start_answer(ready(Ok(prompt)), None)?;
+        let submitted = (kind == RequestKind::Question).then(|| {
+            self.conversations
+                .get_mut(paper_id)
+                .expect("request has a conversation")
+                .take_draft()
+        });
 
         self.pending.insert(
             paper_id.clone(),
             PendingReply {
-                pastes: Vec::new(),
+                submitted,
                 show_usage: true,
                 paper_id: paper_id.clone(),
                 provider,
-                kind,
                 question,
                 supplied_page_count,
                 reply,
@@ -1114,6 +1129,7 @@ pub(super) enum Notice {
     PdfReplaced,
     TextReady,
     NoEvidence,
+    PageWithoutText(usize),
 }
 
 impl fmt::Display for Notice {
@@ -1129,6 +1145,12 @@ impl fmt::Display for Notice {
             Self::NoEvidence => {
                 formatter.write_str("Evidence limit. This PDF has no extractable text.")
             }
+            Self::PageWithoutText(page) => {
+                write!(
+                    formatter,
+                    "Evidence limit. PDF page {page} has no extractable text."
+                )
+            }
         }
     }
 }
@@ -1140,22 +1162,19 @@ enum RequestKind {
 }
 
 pub(super) struct PendingReply {
-    pastes: Vec<String>,
+    submitted: Option<draft::SubmittedDraft>,
     show_usage: bool,
     paper_id: PaperId,
     pub(super) provider: Provider,
-    kind: RequestKind,
     question: String,
     pub(super) supplied_page_count: usize,
     pub(super) reply: AnswerJob,
 }
 
 impl PendingReply {
-    fn restore_pastes(&mut self, conversation: &mut Conversation) {
-        for paste in self.pastes.drain(..) {
-            conversation.preferred_column = None;
-            conversation.draft_scroll.get_mut().reveal_selection();
-            conversation.insert_paste(&paste);
+    fn restore_draft(&mut self, conversation: &mut Conversation) {
+        if let Some(submitted) = self.submitted.take() {
+            conversation.restore_draft(submitted);
         }
     }
 }

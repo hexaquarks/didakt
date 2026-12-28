@@ -161,12 +161,12 @@ def launch_host(tmux, environment, directory, ghostty):
                     process.wait(timeout=TIMEOUT)
 
 
-def test_nested_herdr_retains_visible_pdf_pixels(directory):
+def test_nested_herdr_retains_visible_pdf_pixels(directory, *, dev=False):
     directory = directory.resolve()
     directory.mkdir()
     source = directory / "source"
     source.mkdir()
-    binary = build_fixture_runner(source, FEED)
+    binary = build_fixture_runner(source, FEED, dev=dev)
     profile = directory / "profile"
     cache = profile / "pdf"
     cache.mkdir(parents=True)

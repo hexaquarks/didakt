@@ -1,0 +1,339 @@
+<script lang="ts">
+    import { Info, TriangleAlert, SquareTerminal } from '@lucide/svelte';
+    import Guide from '../../lib/components/Guide.svelte';
+    import Command from '../../lib/components/Command.svelte';
+    import { brew, cargo, download, type Example } from '../../lib/site';
+
+    const chapters = [
+        { id: 'install', title: 'Installation' },
+        { id: 'browse', title: 'Find a paper' },
+        { id: 'read', title: 'Read a PDF' },
+        { id: 'library', title: 'Queue and projects' },
+        { id: 'notes', title: 'Notes and notebooks' },
+        { id: 'cite', title: 'Citations and export' },
+        { id: 'chat', title: 'AI Chat' },
+        { id: 'help', title: 'Troubleshooting' }
+    ];
+</script>
+
+<svelte:head>
+    <title>Docs — Didakt</title>
+    <meta
+        name="description"
+        content="Install Didakt on macOS or Linux. Find research papers, read PDFs, save notes and export a bibliography from the terminal."
+    />
+</svelte:head>
+
+{#snippet example(feature: Example, caption: string, alt: string, width: number, height: number)}
+    <figure>
+        <img src={'/guide/' + feature + '.webp'} {width} {height} {alt} loading="lazy" />
+        <figcaption>
+            <a href={'/?demo=' + feature + '#playground'} aria-label={'Open in playground — ' + caption}>
+                <SquareTerminal size={16} /> Open in playground
+            </a>
+        </figcaption>
+    </figure>
+{/snippet}
+
+<Guide
+    {chapters}
+    title="Getting started"
+    summary="Install Didakt, find a paper and bring its references into your next draft."
+>
+    <section id="install">
+        <h2>Install Didakt</h2>
+        <p>
+            On macOS and Linux, <a href="https://brew.sh/" target="_blank" rel="noreferrer">Homebrew</a> installs
+            Didakt and its dependencies.
+        </p>
+        <Command command={brew} />
+        <p>Run <code>didakt</code> to open your library.</p>
+        <aside role="note">
+            <strong><Info size={17} /> Note</strong>
+            For sharp PDFs, use a terminal with image support, such as Ghostty or kitty.
+        </aside>
+
+        <h3>Build with Cargo</h3>
+        <p>
+            Cargo builds the latest source from GitHub. On Linux, you’ll also need <code>pkg-config</code> and the
+            D-Bus development headers.
+        </p>
+        <Command command={cargo} />
+
+        <h3>Download a binary</h3>
+        <p>
+            <a href={download} target="_blank" rel="noreferrer">Download</a> the archive for your system.
+            Choose <code>aarch64</code> for Apple silicon or 64-bit Arm and
+            <code>x86_64</code> for Intel or AMD. Extract it and run <code>./didakt</code>.
+        </p>
+
+        <h3>System requirements</h3>
+        <p>
+            For PDFs, Didakt uses MuPDF’s <code>mutool</code>. Homebrew includes it. On Linux, Didakt uses
+            D-Bus and needs a Secret Service provider to save API keys.
+        </p>
+    </section>
+
+    <section id="browse">
+        <h2>Find a paper</h2>
+        <p>
+            Press <kbd>prefix</kbd> (default <kbd>Ctrl-x</kbd>), then the next key.
+        </p>
+        <ol>
+            <li>
+                Open <strong>Browse</strong> from the library tree or press <kbd>prefix</kbd> <kbd>n</kbd>.
+            </li>
+            <li>
+                Pick a subject. Press <kbd>/</kbd> to search for papers or <kbd>f</kbd> to find a subject by name.
+            </li>
+            <li>
+                In the results, read the abstract with <kbd>b</kbd> and open a paper with <kbd>Enter</kbd>.
+            </li>
+        </ol>
+        <p>
+            Didakt searches arXiv for preprints, Europe PMC for biomedical research and OpenAlex across
+            fields. Open Settings with <kbd>prefix</kbd> <kbd>s</kbd> to choose sources or limit results to papers
+            with readable PDFs.
+        </p>
+        {@render example(
+            'browse',
+            'Browse',
+            'Two crow studies in Browse match the author search for Jelbert.',
+            1582,
+            720
+        )}
+        <h3>Follow a subject</h3>
+        <p>
+            Select a subject and press <kbd>s</kbd> to star it. Open <strong>What’s new</strong>
+            to see recent papers from the subjects you follow. Press <kbd>f</kbd> to show unread papers and
+            <kbd>m</kbd> to change a paper’s read status.
+        </p>
+    </section>
+
+    <section id="read">
+        <h2>Read a PDF</h2>
+        <p>
+            Open two papers to compare them in separate tabs. Switch between them with
+            <kbd>prefix</kbd> <kbd>[</kbd> and <kbd>prefix</kbd> <kbd>]</kbd>. Press <kbd>prefix</kbd>
+            <kbd>p</kbd> to focus the PDF.
+        </p>
+        <p>
+            Scroll with the wheel or <kbd>j</kbd> and <kbd>k</kbd>. Turn a page with the left and right
+            arrows. Press <kbd>w</kbd> to fit the width or <kbd>0</kbd> to see a whole page. Select a thumbnail
+            to jump to a figure.
+        </p>
+        <h3>Jump to a section</h3>
+        <p>
+            Press <kbd>t</kbd> to open <strong>Sections</strong>. If the PDF has an outline, type <kbd>/</kbd>
+            to filter its headings. Press <kbd>Enter</kbd> to jump to a heading and <kbd>b</kbd> to go back. The
+            playground includes a hand-built outline for each sample paper.
+        </p>
+        {@render example(
+            'sections',
+            'PDF sections',
+            'The Sections panel beside the crow experiment diagrams on page 4.',
+            1538,
+            908
+        )}
+        <h3>Mark a passage</h3>
+        <p>
+            Select text and press <kbd>h</kbd> to highlight it. Press <kbd>c</kbd> to choose a color or
+            <kbd>u</kbd> to remove the highlight. Press <kbd>Shift</kbd> + <kbd>A</kbd>
+            to open <strong>Annotations</strong> and return to a passage.
+        </p>
+    </section>
+
+    <section id="library">
+        <h2>Queue and projects</h2>
+        <p>
+            Press <kbd>s</kbd> in a PDF to bookmark the paper. Find it in <strong>Saved papers</strong>
+            by title, author or paper ID. Press <kbd>c</kbd> in that list to clear search and subject filters.
+        </p>
+        <h3>Set a reading order</h3>
+        <p>
+            Select a paper and press <kbd>a</kbd> for Actions. Choose <strong>Add to queue</strong>
+            or <strong>Bookmark &amp; queue</strong>. In <strong>Reading queue</strong>, press <kbd>f</kbd> to
+            finish the paper. Press <kbd>u</kbd> to undo a finish or removal.
+        </p>
+        <h3>Collect papers for a project</h3>
+        <p>
+            Open <strong>Manage projects</strong> and press <kbd>n</kbd> to name a project. Open it and press
+            <kbd>+</kbd>
+            to browse saved papers. Mark editions with <kbd>Space</kbd>
+            and add them with <kbd>Enter</kbd>. Removing a paper from a project leaves it in your library.
+        </p>
+    </section>
+
+    <section id="notes">
+        <h2>Notes and notebooks</h2>
+        <p>
+            Open <strong>Notes</strong> with <kbd>prefix</kbd> <kbd>2</kbd> to write beside the paper. To keep
+            a result traceable, open the page that reports it and choose
+            <strong>Insert link to PDF page</strong> from <kbd>prefix</kbd> <kbd>a</kbd>. Find your paper
+            notes together in <strong>All notes</strong>.
+        </p>
+        {@render example(
+            'notes',
+            'Paper notes',
+            'A note compares the water level and the hidden connection in the U-tube on page 4.',
+            1920,
+            710
+        )}
+        <p>
+            Use a project notebook to compare findings across papers. While editing, press
+            <kbd>prefix</kbd> <kbd>i</kbd> to insert a source and <kbd>prefix</kbd> <kbd>g</kbd>
+            to review your sources. Press <kbd>prefix</kbd> <kbd>e</kbd> to export the note as Markdown.
+        </p>
+        <p>
+            The standard editor uses <kbd>Ctrl-u</kbd> to undo and <kbd>Ctrl-r</kbd> to redo. Vim mode adds
+            Normal, Insert and Visual modes. See the <a href="/shortcuts/#notes">editor shortcuts</a>.
+        </p>
+    </section>
+
+    <section id="cite">
+        <h2>Citations and export</h2>
+        <p>
+            With a paper open, press <kbd>prefix</kbd> <kbd>3</kbd>.
+            <strong>References</strong> lists earlier work the authors cited.
+            <strong>Cited by</strong> looks forward to papers that cite this one. Coverage depends on the
+            source. Press <kbd>Space</kbd> to filter for available PDFs.
+        </p>
+        {@render example(
+            'citations',
+            'Citations',
+            'Citations shows the earlier string-pulling study under References.',
+            1920,
+            710
+        )}
+        <p>
+            To cite one paper, choose <strong>Cite</strong> in Actions. Didakt formats the selected edition as APA
+            7, BibTeX, IEEE or Chicago author-date. Check the authors and publication details against the PDF before
+            submitting.
+        </p>
+        <p>
+            To export a set, press <kbd>e</kbd> in a project’s paper list. Choose BibTeX for a
+            <code>.bib</code>
+            file or RIS for a reference manager. To export only works cited in a notebook, press <kbd>e</kbd> in
+            Sources.
+        </p>
+    </section>
+
+    <section id="chat">
+        <h2>AI Chat</h2>
+        <p>
+            You can browse, read and take notes without connecting an assistant. To ask about a paper, open <strong>
+                AI Chat
+            </strong>
+            with <kbd>prefix</kbd> <kbd>1</kbd>
+            and connect your chosen provider.
+        </p>
+        <aside role="note" class="warning">
+            <strong><TriangleAlert size={17} /> Warning</strong>
+            Your provider receives your question and the paper context you send.
+        </aside>
+        <p>
+            In chat, press <kbd>prefix</kbd> <kbd>e</kbd> to ask about the current page. Select a cited page
+            to check the answer against the paper.
+            <kbd>prefix</kbd> <kbd>f</kbd> focuses the citations in a reply.
+        </p>
+        <p>
+            The <a href="/#playground">playground</a> uses scripted replies and never contacts a provider.
+        </p>
+    </section>
+
+    <section id="help">
+        <h2>Troubleshooting</h2>
+        <h3>A PDF won’t open</h3>
+        <p>
+            In the same shell you use for Didakt, check that <code>mutool</code> is on your <code>PATH</code>.
+            If the command prints no path, install MuPDF tools and start Didakt again.
+        </p>
+        <Command command="command -v mutool" />
+        <p>
+            If only one paper fails, check whether the source offers an accessible PDF. Press <kbd>r</kbd> in the
+            reader to retry.
+        </p>
+        <h3>Pages look blocky</h3>
+        <p>
+            Didakt checks for image support at startup. If the check fails, it draws a low-resolution preview
+            with half-block characters. Try Ghostty or kitty directly, outside your multiplexer. A multiplexer
+            can block image commands even when the terminal supports them.
+        </p>
+        <h3>A note won’t save</h3>
+        <p>
+            Keep the editor open. Use <kbd>prefix</kbd> <kbd>y</kbd> to keep a recovery copy. Check available
+            disk space and write access, then retry a paper note with <kbd>prefix</kbd> <kbd>b</kbd>.
+        </p>
+    </section>
+</Guide>
+
+<style>
+    aside {
+        --tone: var(--accent);
+        margin-block: 24px;
+        padding: 4px 18px;
+        border-left: 3px solid var(--tone);
+        color: var(--secondary);
+    }
+    aside.warning {
+        --tone: #f9bc60;
+    }
+    aside strong {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--tone);
+        margin-bottom: 5px;
+    }
+
+    figure {
+        margin-block: 26px 30px;
+    }
+
+    figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+        background: black;
+        border-radius: 7px;
+    }
+
+    figcaption {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px 16px;
+        margin-top: 10px;
+        color: var(--secondary);
+        line-height: 1.35;
+        font-size: 14px;
+    }
+
+    figure figcaption a {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        min-height: 40px;
+        padding-inline: 14px;
+        background: var(--page);
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 550;
+        text-decoration: none;
+        color: var(--ink);
+        transition:
+            background 150ms,
+            border-color 150ms;
+    }
+
+    figcaption :global(svg) {
+        color: var(--accent);
+    }
+
+    figure figcaption a:hover {
+        background: var(--tint);
+        border-color: var(--accent);
+    }
+</style>

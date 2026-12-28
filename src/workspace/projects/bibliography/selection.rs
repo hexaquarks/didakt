@@ -74,13 +74,17 @@ impl Selection {
     }
 
     pub(super) fn mouse(&mut self, mouse: MouseEvent, papers: &[Paper]) {
-        if let Some(id) = self.cursor.mouse(mouse, &self.rows(papers)) {
+        if let Some(id) = self.cursor.dialog_mouse(mouse, &self.rows(papers)) {
             self.toggle(id);
         }
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect, papers: &[Paper]) {
         self.cursor.draw(frame, area, &self.rows(papers), true);
+    }
+
+    pub(super) fn labels_fit(&self, area: Rect) -> bool {
+        self.cursor.labels_fit(area, terminal_icons::CHECKBOX_WIDTH)
     }
 
     pub(super) fn hover(&self, frame: &mut Frame, hover: &theme::Hover) {

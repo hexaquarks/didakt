@@ -185,7 +185,11 @@ impl Follow {
                 || self.checkpoint.is_some_and(|last| last.date() < at.date()))
             && matches!(
                 crate::taxonomy::subscription_route(subject),
-                Some(crate::discovery::Route::OpenAlex(_) | crate::discovery::Route::EuropePmc(_))
+                Some(
+                    crate::discovery::Route::OpenAlex(_)
+                        | crate::discovery::Route::Doaj(_)
+                        | crate::discovery::Route::EuropePmc(_)
+                )
             )
     }
 }
@@ -912,6 +916,7 @@ impl Inbox {
 
             let provider = match subscription_route(subject).map(|route| route.provider()) {
                 Some(Provider::EuropePmc) => "Europe PMC",
+                Some(Provider::Doaj) => "DOAJ",
                 Some(Provider::OpenAlex) => "OpenAlex",
                 Some(Provider::Arxiv) => "arXiv",
                 None => continue,

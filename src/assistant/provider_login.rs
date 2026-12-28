@@ -85,6 +85,7 @@ pub(super) struct ProviderDialog {
     models: Vec<String>,
     selected: usize,
     body: Cell<Rect>,
+    close: Cell<Rect>,
     scroll: RefCell<ListScroll>,
     message: String,
     empty_copilot_catalog: bool,
@@ -121,6 +122,7 @@ impl ProviderDialog {
             models: Vec::new(),
             selected: 0,
             body: Cell::default(),
+            close: Cell::default(),
             scroll: RefCell::default(),
             message: String::new(),
             empty_copilot_catalog: false,
@@ -229,11 +231,11 @@ impl ProviderDialog {
         let body = self.body.get();
         let position = Position::new(mouse.column, mouse.row);
         if self.step == Step::Message {
-            return self.close_button(body).contains(position);
+            return self.close.get().contains(position);
         }
 
         let area = self.choice_area(body);
-        if !area.contains(position) {
+        if !self.can_activate(body) || !area.contains(position) {
             return false;
         }
 
@@ -260,6 +262,10 @@ impl ProviderDialog {
             return true;
         }
         if key.code == KeyCode::Enter && key.kind == KeyEventKind::Press {
+            let body = self.body.get();
+            if !self.can_activate(body) {
+                return false;
+            }
             return self.activate(settings, runtime);
         }
 

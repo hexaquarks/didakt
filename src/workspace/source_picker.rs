@@ -5,7 +5,6 @@ use ratatui::{
     Frame,
     layout::{Constraint, Position, Rect},
     text::Line,
-    widgets::{Block, Clear},
 };
 
 use crate::{
@@ -286,7 +285,7 @@ impl Workspace {
     pub(super) fn draw_source_dialog(&self, frame: &mut Frame, dialog: &Dialog) {
         let height = match dialog {
             Dialog::Insert(picker) if picker.location.is_some() => 10,
-            Dialog::Insert(picker) => picker.papers.len().clamp(2, 12) as u16 + 5,
+            Dialog::Insert(picker) => picker.papers.len().clamp(2, 12) as u16 + 6,
             Dialog::Sources(_) => 16,
         };
         let area = frame
@@ -296,12 +295,7 @@ impl Workspace {
             Dialog::Insert(_) => " Insert source ",
             Dialog::Sources(_) => " Paper notes ",
         };
-        let block = Block::bordered()
-            .border_style(theme::focus_rail(true))
-            .style(theme::dialog())
-            .title(Line::styled(title, theme::dialog_title()));
-        frame.render_widget(Clear, area);
-        frame.render_widget(block, area);
+        theme::draw_dialog(frame, area, title);
         let content = view::dialog_content(area);
         match dialog {
             Dialog::Insert(picker) => picker.draw(frame, content),
@@ -358,6 +352,21 @@ impl Picker {
         if key.code == KeyCode::Esc {
             return self.back();
         }
+        if key.code == KeyCode::Enter {
+            let selected = self
+                .location
+                .as_ref()
+                .map_or(self.selected, |location| usize::from(location.page));
+            if !self
+                .layout
+                .get_mut()
+                .hits
+                .iter()
+                .any(|(area, index)| *index == selected && area.width > 2)
+            {
+                return Navigation::Stay;
+            }
+        }
         if let Some(location) = &mut self.location {
             if location.pending.is_some() {
                 return Navigation::Stay;
@@ -400,6 +409,9 @@ impl Picker {
     fn mouse(&mut self, mouse: MouseEvent) -> Navigation {
         let rows = self.layout.get_mut();
         if self.location.is_none() && rows.scroll.scroll_list(mouse, &mut self.selected) {
+            let window = rows.scroll.start()..rows.scroll.visible_end(self.papers.len());
+            self.selected = crate::scrollbar::clamp_selection(self.selected, &window);
+            rows.scroll.reveal_selection();
             return Navigation::Stay;
         }
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
@@ -412,7 +424,11 @@ impl Picker {
         if rows.enter.contains(point) {
             return self.key(KeyCode::Enter.into());
         }
-        if let Some(&(_, index)) = rows.hits.iter().find(|(rect, _)| rect.contains(point)) {
+        if let Some(&(_, index)) = rows
+            .hits
+            .iter()
+            .find(|(rect, _)| rect.width > 2 && rect.contains(point))
+        {
             if let Some(location) = &mut self.location {
                 if location.pending.is_none() {
                     location.page = index == 1;
@@ -427,7 +443,7 @@ impl Picker {
     }
 
     fn draw(&self, frame: &mut Frame, area: Rect) {
-        let [body, rule, footer] = view::shortcut_rows(area, 1, 1);
+        let [body, rule, footer] = view::shortcut_rows(area, u16::from(area.height > 1), 1);
         let mut rows = self.layout.borrow_mut();
         rows.hits.clear();
         rows.scroll.clear_geometry();
@@ -492,9 +508,23 @@ impl Picker {
         } else {
             "Choose"
         };
-        let enter = theme::shortcuts(&[("Enter", action)]);
+        let enter = theme::dialog_keys(&[("Enter", action)], true);
         let back = theme::shortcuts(&[("Esc", "Back")]);
-        let width = if self.papers.is_empty() {
+        let selected = self
+            .location
+            .as_ref()
+            .map_or(self.selected, |location| usize::from(location.page));
+        let visible = rows
+            .hits
+            .iter()
+            .any(|(area, index)| *index == selected && area.width > 2);
+        let width = if enter.width() > usize::from(footer.width)
+            || !visible
+            || self
+                .location
+                .as_ref()
+                .is_some_and(|location| location.pending.is_some())
+        {
             0
         } else {
             enter.width() as u16
@@ -510,8 +540,25 @@ impl Picker {
             footer.height,
         )
         .intersection(footer);
+        if usize::from(rows.back.width) < back.width() {
+            rows.back.width = 0;
+        }
         frame.render_widget(enter, rows.enter);
         frame.render_widget(back, rows.back);
+        if visible
+            && self
+                .location
+                .as_ref()
+                .is_none_or(|location| location.pending.is_none())
+        {
+            let navigation = Rect::new(
+                rows.back.right() + 2,
+                footer.y,
+                footer.right().saturating_sub(rows.back.right() + 2),
+                footer.height,
+            );
+            theme::draw_keys(frame, navigation, &[("↑/↓", "Move")], false);
+        }
     }
 }
 
@@ -536,5 +583,55 @@ impl Rows {
         let marker = if selected { theme::LIST_POINTER } else { " " };
         frame.render_widget(Line::styled(format!("{marker} {label}"), style), row);
         self.hits.push((row, index));
+    }
+}
+
+#[test]
+fn dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+    let workspace = Workspace::default();
+    for text in ["", "[Source](didakt://arxiv/2611.34934/v1?p=12)"] {
+        let citations = super::notebook_sources::Citations::collect(text);
+        let dialog = Dialog::Sources(workspace.notebook.paper_sources(citations));
+        assert_dialog("Paper notes", "Esc", |frame| {
+            workspace.draw_source_dialog(frame, &dialog)
+        });
+    }
+    for papers in [vec![], vec![crate::workspace::dialog_tests::paper()]] {
+        let picker = Picker {
+            papers,
+            selected: 0,
+            location: None,
+            layout: RefCell::default(),
+        };
+        if !picker.papers.is_empty() {
+            for location in [
+                Location::default(),
+                Location {
+                    page: true,
+                    digits: "37".into(),
+                    error: Some("Page unavailable".into()),
+                    pending: None,
+                },
+                Location {
+                    pending: Some(NonZeroUsize::MIN),
+                    ..Location::default()
+                },
+            ] {
+                let positioned = Dialog::Insert(Picker {
+                    papers: picker.papers.clone(),
+                    selected: 0,
+                    location: Some(location),
+                    layout: RefCell::default(),
+                });
+                assert_dialog("Insert source", "Esc", |frame| {
+                    workspace.draw_source_dialog(frame, &positioned)
+                });
+            }
+        }
+        let dialog = Dialog::Insert(picker);
+        assert_dialog("Insert source", "Esc", |frame| {
+            workspace.draw_source_dialog(frame, &dialog)
+        });
     }
 }

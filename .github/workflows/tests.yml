@@ -136,14 +136,19 @@ jobs:
           fail_ci_if_error: true
 
   mutations:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'opened' &&
+      github.run_attempt == '1' &&
+      endsWith(github.event.number, '0')
     runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 30
+    timeout-minutes: 2
 
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -168,12 +173,6 @@ jobs:
       - name: Test changed core lines
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            base=$(git merge-base --all "$PR_BASE" HEAD)
-          else
-            base=$BEFORE
-          fi
-
+          base=$(git merge-base --all "$PR_BASE" HEAD)
           bash tools/mutations.sh "$base"

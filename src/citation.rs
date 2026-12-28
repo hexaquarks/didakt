@@ -140,7 +140,7 @@ impl<'a> Record<'a> {
                 clean(&paper.title)
             },
             authors,
-            year: paper.published_at.map(|date| date.year()),
+            year: paper.publication_year(),
             venue,
             volume: field(publication.and_then(|p| p.volume.as_deref())),
             issue: field(publication.and_then(|p| p.issue.as_deref())),

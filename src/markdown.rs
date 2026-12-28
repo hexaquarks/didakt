@@ -1,5 +1,11 @@
 // Adapted from Texo 0.4.0 chat_markdown.rs. See the repository LICENSE.
 
+mod chat_math;
+mod chat_table;
+mod words;
+
+pub(crate) use words::word_count;
+
 use std::{borrow::Cow, ops::Range};
 
 use crate::math::{self, MathMode};
@@ -200,7 +206,9 @@ impl Markdown {
     }
 
     pub(crate) fn parse_chat(source: &str, width: usize) -> Self {
-        Self::parse_with_options(source, width, Presentation::Chat, None, |_, _| None)
+        let source = chat_math::escape_prices(source);
+        let source = chat_math::protect_unfinished(&source);
+        Self::parse_with_options(&source, width, Presentation::Chat, None, |_, _| None)
     }
 
     pub(crate) fn parse_linked(source: &str, width: usize, follow: fn(&str) -> bool) -> Self {
@@ -371,6 +379,15 @@ impl Markdown {
 
         let mut events = Parser::new_ext(&parser_source, options).into_offset_iter();
         while let Some((event, range)) = events.next() {
+            if presentation == Presentation::Chat
+                && let Event::Start(Tag::Table(alignments)) = &event
+                && renderer.lists.is_empty()
+                && renderer.quote_colors.is_empty()
+            {
+                renderer.chat_table(alignments, &mut events);
+                continue;
+            }
+
             if let Event::Start(Tag::Link { dest_url, .. }) = &event
                 && renderer.destinations.is_empty()
                 && !renderer.struck_out()
@@ -1035,15 +1052,16 @@ impl<'a> Renderer<'a> {
     fn write_math(&mut self, body: &str, mode: MathMode, range: Range<usize>) {
         let style = Style::new().fg(theme::TEAL);
         let inline = mode.is_inline();
-        let mode = if inline && self.presentation == Presentation::Chat {
-            MathMode::ChatInline
-        } else {
-            mode
+        let mode = match (self.presentation, mode) {
+            (Presentation::Chat, MathMode::Inline) => MathMode::ChatInline,
+            (Presentation::Chat, MathMode::Display) => MathMode::ChatDisplay,
+            _ => mode,
         };
 
         let (open, close) = match self.source[range.clone()].get(..2) {
             Some(r"\(") => (r"\(", r"\)"),
             Some(r"\[") => (r"\[", r"\]"),
+            Some("$$") => ("$$", "$$"),
             _ if inline => ("$", "$"),
             _ => ("$$", "$$"),
         };

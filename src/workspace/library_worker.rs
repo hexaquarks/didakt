@@ -1,5 +1,6 @@
 use std::io;
 use std::path::PathBuf;
+use std::sync::Weak;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 
@@ -15,7 +16,7 @@ use crate::projects::{ProjectCommand, Projects};
 use super::library::browser::Bookmark;
 use super::projects::ProjectWrite;
 use super::queue_worker::{QueueJob, QueuePdfChecks, QueuePdfStatus, QueueReply};
-use super::research::{RemovalConsent, ResearchStore};
+use super::research::{ProgressUpdate, RemovalConsent, ResearchStore};
 use super::workspace_state::{self, PaneSizes, WorkspaceSave};
 
 pub(super) struct LibraryWorker {
@@ -44,13 +45,14 @@ pub(super) enum Request {
     EnsureSavedAt(Paper, ReadingPosition),
     Remove(PaperId, RemovalConsent),
     CheckCachedPdf(PaperId, PathBuf),
+    CheckQueuePdf(Weak<PaperId>, Sender<QueuePdfStatus>),
     CheckSource(PaperId, Sender<bool>),
-    RecordPage {
+    RecordPages {
         id: PaperId,
-        page: usize,
-        page_count: usize,
+        save_id: uuid::Uuid,
+        pages: ReadingProgress,
     },
-    UpdatePosition(PaperId, ReadingPosition),
+    UpdatePosition(PaperId, uuid::Uuid, ReadingPosition),
     AdvancePosition(SavedPaper, ReadingPosition),
     LoadChat(PaperId, usize),
     CheckpointChat(PaperId, Vec<CompletedTurn>),
@@ -72,7 +74,7 @@ pub(super) enum Reply {
     Removed(PaperId),
     RemovalFailed(PaperId, io::Error, io::Result<SavedPapers>),
     Missing(PaperId),
-    ProgressUpdated(PaperId, io::Result<Option<ReadingProgress>>),
+    ProgressUpdated(PaperId, uuid::Uuid, io::Result<ProgressUpdate>),
     PositionUpdated(PaperId, io::Result<ReadingPosition>),
     PositionAdvanced(PaperId, SavedPaper),
     ChatLoaded(PaperId, io::Result<Vec<CompletedTurn>>),
@@ -229,17 +231,20 @@ fn run(
                     Err(error) => Reply::RemovalFailed(id, error, library.load()),
                 };
                 let _ = replies.send(reply);
-                let _ = replies.send(queue_reply(
-                    QueueJob::Refresh,
-                    &library,
-                    &research,
-                    &cache,
-                    &mut queue_pdf_checks,
-                ));
+                let queue = QueueJob::Refresh.run(&library, &research);
+                let _ = replies.send(Reply::Queue(Box::new(queue)));
+
                 Reply::Project(ProjectReply::Loaded(research.load_projects()))
             }
-            Request::Queue(job) => {
-                queue_reply(job, &library, &research, &cache, &mut queue_pdf_checks)
+            Request::Queue(job) => Reply::Queue(Box::new(job.run(&library, &research))),
+            Request::CheckQueuePdf(id, result) => {
+                // The view drops its strong reference when this row leaves the viewport.
+                if let Some(id) = id.upgrade() {
+                    let status = queue_pdf_checks.cached_status(&cache, &id);
+                    let _ = result.send(status);
+                }
+
+                continue;
             }
             Request::CheckSource(id, result) => {
                 let readable = cache
@@ -253,18 +258,18 @@ fn run(
                 continue;
             }
             Request::CheckCachedPdf(id, path) => Reply::CachedPdfChecked(id, path.is_file()),
-            Request::RecordPage {
-                id,
-                page,
-                page_count,
-            } => {
-                let result = library.record_page(&id, page, page_count);
-                Reply::ProgressUpdated(id, result)
+            Request::RecordPages { id, save_id, pages } => {
+                let result = research.record_pages(&id, save_id, &pages);
+                Reply::ProgressUpdated(id, save_id, result)
             }
-            Request::UpdatePosition(id, position) => {
-                match library.update_position_if_saved(&id, position) {
-                    Ok(false) => Reply::Missing(id),
-                    result => Reply::PositionUpdated(id, result.map(|_| position)),
+            Request::UpdatePosition(id, save_id, position) => {
+                match library.update_bookmark_position(&id, save_id, position) {
+                    Ok(Some(record)) if record.save_id == save_id => {
+                        Reply::PositionUpdated(id, Ok(position))
+                    }
+                    Ok(Some(replacement)) => Reply::PositionAdvanced(id, replacement),
+                    Ok(None) => Reply::Missing(id),
+                    Err(error) => Reply::PositionUpdated(id, Err(error)),
                 }
             }
             Request::AdvancePosition(expected, position) => {
@@ -310,16 +315,6 @@ fn run(
     }
 }
 
-fn queue_reply(
-    job: QueueJob,
-    library: &Library,
-    research: &ResearchStore,
-    cache: &PdfCache,
-    checks: &mut QueuePdfChecks,
-) -> Reply {
-    Reply::Queue(Box::new(job.run(library, research, cache, checks)))
-}
-
 fn apply_project(
     write: ProjectWrite,
     research: &ResearchStore,
@@ -337,9 +332,10 @@ fn apply_project(
         .ensure_saved
         .map(|source| (source.paper, source.position));
     let mut source_outcome = None;
-    let result = research.try_apply_project_with_source(write.command, source, |saved| {
-        source_outcome = Some(saved);
-    });
+    let result =
+        research.try_apply_project_with_source(write.command, source, write.expected, |saved| {
+            source_outcome = Some(saved);
+        });
 
     // A successful library save survives a failed project write.
     let saved_source = source_outcome.is_some();
@@ -347,15 +343,22 @@ fn apply_project(
         let _ = replies.send(Reply::Saved(saved.record.paper.id.clone(), Ok(saved)));
     }
 
-    let update = result.map_err(|error| ProjectWriteFailure {
+    let outcome = result.map_err(|error| ProjectWriteFailure {
         error,
         saved_source,
     })?;
+
+    let update = outcome.update;
     let name = update
         .projects
         .get(update.id)
         .expect("updated project")
         .name();
+    let action = if outcome.already_added {
+        "Already in"
+    } else {
+        action
+    };
     let message = format!("{action} {name}");
 
     Ok((update.projects, message))
@@ -477,6 +480,7 @@ mod tests {
         worker
             .requests
             .send(Request::WriteProject(ProjectWrite {
+                expected: None,
                 command: ProjectCommand::Create {
                     name: "Agent evaluations".into(),
                     papers: vec![id.clone()],

@@ -32,7 +32,7 @@ use super::inbox::picker::Picker;
 use super::keybindings::CLEAR_SAVED_FILTERS_KEY;
 use super::library_worker::{LibraryWorker, ProjectReply, Reply, Request};
 use super::projects::ProjectWrite;
-use super::research::RemovalConsent;
+use super::research::{ProgressUpdate, RemovalConsent};
 use super::workspace_state::PaneSizes;
 use super::{
     queue::QueueView,
@@ -97,6 +97,7 @@ pub(super) struct Dashboard {
     pub(super) pane_save_failed: bool,
     load_error: Option<String>,
     positions: HashMap<PaperId, LocalPosition>,
+    pending_progress: HashMap<PaperId, PendingProgress>,
     pending: HashMap<PaperId, PendingSave>,
     removing: HashSet<PaperId>,
     pub(super) removal_error: Option<(PaperId, String)>,
@@ -137,13 +138,20 @@ struct PendingSave {
     initial_position: Option<ReadingPosition>,
     position_after_save: Option<ReadingPosition>,
     resume_from: Option<BookmarkPosition>,
+    visits: ReadingProgress,
 }
 
 enum WriteError {
     Save(String),
     Position(String),
-    Progress(String),
     NoteMembership(Option<ReadingPosition>),
+}
+
+#[derive(Default)]
+struct PendingProgress {
+    save_id: uuid::Uuid,
+    pages: ReadingProgress,
+    error: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -523,7 +531,9 @@ impl Dashboard {
                     self.removal_error = Some((id, message));
                     self.reconcile_load(saved);
                 }
-                Reply::ProgressUpdated(id, result) => self.finish_progress_update(id, result),
+                Reply::ProgressUpdated(id, save_id, result) => {
+                    self.finish_progress_update(id, save_id, result);
+                }
                 Reply::PositionUpdated(id, result) => self.finish_position_update(id, result),
                 Reply::PositionAdvanced(id, record) => self.finish_position_advance(id, record),
                 Reply::ChatLoaded(id, result) => {
@@ -587,6 +597,7 @@ impl Dashboard {
                             initial_position: *initial_position,
                             position_after_save: None,
                             resume_from: None,
+                            visits: ReadingProgress::default(),
                         },
                     );
                 }
@@ -632,7 +643,7 @@ impl Dashboard {
                 if self.membership_error(&id).is_some() {
                     self.write_errors.remove(&id);
                 }
-                self.install_save(outcome, resume);
+                self.install_save(outcome, resume, ReadingProgress::default());
             }
             (true, None) => {
                 let pending = self
@@ -823,6 +834,7 @@ impl Dashboard {
                     initial_position: position,
                     position_after_save: None,
                     resume_from,
+                    visits: ReadingProgress::default(),
                 },
             );
         } else {
@@ -831,19 +843,21 @@ impl Dashboard {
     }
 
     fn finish_save(&mut self, id: PaperId, result: io::Result<SaveOutcome>) {
-        let pending = self.pending.remove(&id);
+        let mut pending = self.pending.remove(&id);
         let kind = pending.as_ref().map(|save| save.kind);
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
-                if let Some(save) = &pending
+                if let Some(save) = &mut pending
                     && let Some(original) = save.resume_from
-                    && let Some(latest) = save.position_after_save
                 {
-                    // Keep the original guard even when this was itself a failed retry.
-                    let local = self.positions.entry(id.clone()).or_default();
-                    local.confirmed.get_or_insert(original);
-                    local.latest = latest;
+                    // Retry both updates against the original bookmark, never its replacement.
+                    self.keep_visits(&id, original.save_id, std::mem::take(&mut save.visits));
+                    if let Some(latest) = save.position_after_save {
+                        let local = self.positions.entry(id.clone()).or_default();
+                        local.confirmed.get_or_insert(original);
+                        local.latest = latest;
+                    }
                 }
 
                 let position =
@@ -858,25 +872,71 @@ impl Dashboard {
         }
         self.write_errors.remove(&id);
 
-        let resume = pending
-            .filter(|save| {
-                outcome.created || save.resume_from == Some(BookmarkPosition::from(&outcome.record))
-            })
-            .and_then(|save| save.position_after_save);
-        self.install_save(outcome, resume);
+        let mut resume = None;
+        let mut visits = ReadingProgress::default();
+        if let Some(save) = pending {
+            let current = BookmarkPosition::from(&outcome.record);
+            if outcome.created || save.resume_from == Some(current) {
+                resume = save.position_after_save;
+            }
+            if outcome.created
+                || save
+                    .resume_from
+                    .is_some_and(|before| before.save_id == current.save_id)
+            {
+                visits = save.visits;
+            }
+        }
+        self.install_save(outcome, resume, visits);
     }
 
-    fn install_save(&mut self, outcome: SaveOutcome, resume: Option<ReadingPosition>) {
+    fn install_save(
+        &mut self,
+        outcome: SaveOutcome,
+        resume: Option<ReadingPosition>,
+        visits: ReadingProgress,
+    ) {
         let record = outcome.record;
+        let id = record.paper.id.clone();
+        let save_id = record.save_id;
         if let Some(position) = resume
             && position != record.position
         {
             let request = Request::AdvancePosition(record.clone(), position);
-            self.submit_position_update(&record.paper.id, position, request);
+            self.submit_position_update(&id, position, request);
         }
 
         self.saved.insert(record);
         self.refresh_browser();
+
+        if outcome.created && self.queue.is_finished(&id) {
+            self.queue_job(QueueJob::Refresh);
+        }
+
+        // Only visits during this save can start new coverage. Failed writes belong to the old bookmark.
+        self.discard_replaced_progress(&id, save_id);
+        self.keep_visits(&id, save_id, visits);
+        if self.pending_progress.contains_key(&id) {
+            self.submit_progress(&id, save_id);
+        }
+    }
+
+    fn keep_visits(&mut self, id: &PaperId, save_id: uuid::Uuid, visits: ReadingProgress) {
+        if visits.viewed.is_empty() {
+            return;
+        }
+
+        let pending = self
+            .pending_progress
+            .entry(id.clone())
+            .or_insert_with(|| PendingProgress {
+                save_id,
+                ..Default::default()
+            });
+        if pending.save_id == save_id {
+            pending.pages.page_count = visits.page_count;
+            pending.pages.viewed.extend(visits.viewed);
+        }
     }
 
     fn record_save_failure(
@@ -922,9 +982,11 @@ impl Dashboard {
     }
 
     pub(super) fn has_positions_waiting_for_membership(&self) -> bool {
-        self.pending
-            .values()
-            .any(|save| save.position_after_save.is_some())
+        self.pending.iter().any(|(id, save)| {
+            save.position_after_save.is_some()
+                || !save.visits.viewed.is_empty()
+                || self.pending_progress.contains_key(id)
+        })
     }
 
     pub(super) fn can_remove(&self, id: &PaperId) -> bool {
@@ -972,6 +1034,12 @@ impl Dashboard {
                     let failed = self.write_errors.contains_key(id);
                     writing || (failed && saved.position(id).is_some())
                 });
+                self.pending_progress.retain(|id, pending| {
+                    self.pending.contains_key(id)
+                        || saved
+                            .record(id)
+                            .is_some_and(|record| record.save_id == pending.save_id)
+                });
                 self.saved = saved;
                 self.refresh_browser();
                 if let Some(bookmark) = self.restore_bookmark.take() {
@@ -989,8 +1057,11 @@ impl Dashboard {
         self.refresh_browser();
 
         // A queued write can target an edition that another session has just re-saved.
-        if !self.pending.contains_key(id) && !self.position_update_pending(id) {
-            self.positions.remove(id);
+        if !self.pending.contains_key(id) {
+            self.pending_progress.remove(id);
+            if !self.position_update_pending(id) {
+                self.positions.remove(id);
+            }
         }
     }
 
@@ -1132,47 +1203,106 @@ impl Dashboard {
             return;
         }
 
-        if self.saved.position(id).is_none() || self.position(id) == position {
+        let Some(record) = self.saved.record(id) else {
+            return;
+        };
+        if self.position(id) == position {
             return;
         }
 
-        let request = Request::UpdatePosition(id.clone(), position);
+        let request = Request::UpdatePosition(id.clone(), record.save_id, position);
         self.submit_position_update(id, position, request);
     }
 
-    pub(super) fn record_page(&mut self, id: &PaperId, page: usize, page_count: usize) {
-        let Some(progress) = self.saved.progress_mut(id) else {
-            return;
-        };
-        if progress.viewed.contains(&page) || self.queue.is_finished(id) {
-            return;
+    /// Returns true once the visit belongs to a known bookmark.
+    pub(super) fn record_page(&mut self, id: &PaperId, page: usize, page_count: usize) -> bool {
+        if let Some(save) = self.pending.get_mut(id) {
+            save.visits.page_count = page_count;
+            save.visits.viewed.insert(page);
+            return false;
         }
 
-        let request = Request::RecordPage {
-            id: id.clone(),
-            page,
-            page_count,
+        let Some(saved) = self.saved.record(id) else {
+            return false;
         };
-        if !self.send(request) {
-            let error = io::Error::other(WORKER_UNAVAILABLE);
-            self.finish_progress_update(id.clone(), Err(error));
+        if saved.progress.viewed.contains(&page) {
+            return true;
+        }
+
+        let save_id = saved.save_id;
+        self.discard_replaced_progress(id, save_id);
+        let pending = self.pending_progress.entry(id.clone()).or_default();
+        pending.save_id = save_id;
+        pending.pages.page_count = page_count;
+        pending.pages.viewed.insert(page);
+        self.submit_progress(id, save_id);
+        true
+    }
+
+    fn discard_replaced_progress(&mut self, id: &PaperId, save_id: uuid::Uuid) {
+        if self
+            .pending_progress
+            .get(id)
+            .is_some_and(|pending| pending.save_id != save_id)
+        {
+            self.pending_progress.remove(id);
         }
     }
 
-    fn finish_progress_update(&mut self, id: PaperId, result: io::Result<Option<ReadingProgress>>) {
+    fn submit_progress(&mut self, id: &PaperId, save_id: uuid::Uuid) {
+        let request = Request::RecordPages {
+            id: id.clone(),
+            save_id,
+            pages: self.pending_progress[id].pages.clone(),
+        };
+        if !self.send(request) {
+            let error = io::Error::other(WORKER_UNAVAILABLE);
+            self.finish_progress_update(id.clone(), save_id, Err(error));
+        }
+    }
+
+    fn finish_progress_update(
+        &mut self,
+        id: PaperId,
+        save_id: uuid::Uuid,
+        result: io::Result<ProgressUpdate>,
+    ) {
+        let Some(pending) = self.pending_progress.get_mut(&id) else {
+            return;
+        };
+        if pending.save_id != save_id || self.pending.contains_key(&id) {
+            return;
+        }
+
         match result {
-            Ok(Some(progress)) => {
+            Ok(ProgressUpdate::Recorded(progress)) => {
+                // A later visit can be in flight while an earlier write is acknowledged.
+                pending
+                    .pages
+                    .viewed
+                    .retain(|page| !progress.viewed.contains(page));
+                if pending.pages.viewed.is_empty() {
+                    self.pending_progress.remove(&id);
+                }
                 if let Some(current) = self.saved.progress_mut(&id) {
                     *current = progress;
                 }
-                if matches!(self.write_errors.get(&id), Some(WriteError::Progress(_))) {
-                    self.write_errors.remove(&id);
+                if self.queue.is_finished(&id) {
+                    self.queue_job(QueueJob::Refresh);
                 }
             }
-            Ok(None) => self.forget_membership(&id),
+            Ok(ProgressUpdate::Finished) => {
+                self.pending_progress.remove(&id);
+                if !self.queue.is_finished(&id) {
+                    self.queue_job(QueueJob::Refresh);
+                }
+            }
+            Ok(ProgressUpdate::BookmarkChanged) => {
+                self.pending_progress.remove(&id);
+                self.queue_job(QueueJob::Refresh);
+            }
             Err(error) => {
-                let message = format!("Could not save reading progress: {error}");
-                self.write_errors.insert(id, WriteError::Progress(message));
+                pending.error = Some(format!("Could not save reading progress: {error}"));
             }
         }
     }
@@ -1215,6 +1345,7 @@ impl Dashboard {
             self.positions.remove(&id);
         }
 
+        self.discard_replaced_progress(&id, record.save_id);
         self.saved.insert(record);
         self.refresh_browser();
     }
@@ -1324,13 +1455,17 @@ impl Dashboard {
         if self.note_membership_failed(id) {
             return Some(NOTE_MEMBERSHIP_ERROR);
         }
-        if let Some(
-            WriteError::Save(message)
-            | WriteError::Position(message)
-            | WriteError::Progress(message),
-        ) = self.write_errors.get(id)
+        if let Some(WriteError::Save(message) | WriteError::Position(message)) =
+            self.write_errors.get(id)
         {
             return Some(message);
+        }
+        if let Some(error) = self
+            .pending_progress
+            .get(id)
+            .and_then(|pending| pending.error.as_deref())
+        {
+            return Some(error);
         }
 
         match self.chat_checkpoints.get(id)?.error.as_ref()? {
@@ -1362,8 +1497,16 @@ impl Dashboard {
 mod tests {
     use super::*;
     use crate::arxiv::parse_feed;
+    use crate::workspace::research::ResearchStore;
     use std::fs;
     use std::time::Duration;
+
+    fn page_read(page: usize, page_count: usize) -> ReadingProgress {
+        ReadingProgress {
+            page_count,
+            viewed: [page].into(),
+        }
+    }
 
     #[test]
     fn unique_pages_survive_resume_writes_and_never_recreate_removed_editions() {
@@ -1379,10 +1522,18 @@ mod tests {
             ..ReadingPosition::default()
         };
 
-        library.record_page(&id, 2, 10).unwrap();
+        let reader = ResearchStore::new(directory.path().to_owned());
+        let other_reader = ResearchStore::new(directory.path().to_owned());
+        reader
+            .record_pages(&id, first.save_id, &page_read(2, 10))
+            .unwrap();
         other_session.advance_position_from(&first, resume).unwrap();
-        other_session.record_page(&id, 7, 10).unwrap();
-        library.record_page(&id, 2, 10).unwrap();
+        other_reader
+            .record_pages(&id, first.save_id, &page_read(7, 10))
+            .unwrap();
+        reader
+            .record_pages(&id, first.save_id, &page_read(2, 10))
+            .unwrap();
 
         let saved = library.load().unwrap();
         assert_eq!(saved.position(&id), Some(resume));
@@ -1391,7 +1542,10 @@ mod tests {
         assert_eq!(updated.progress.viewed, [2, 7].into());
 
         library.remove(&id).unwrap();
-        assert_eq!(other_session.record_page(&id, 1, 10).unwrap(), None);
+        let outcome = other_reader
+            .record_pages(&id, updated.save_id, &page_read(1, 10))
+            .unwrap();
+        assert_eq!(outcome, ProgressUpdate::BookmarkChanged);
         assert!(library.load().unwrap().entries().is_empty());
     }
 
@@ -1448,6 +1602,216 @@ mod tests {
     }
 
     #[test]
+    fn stale_reader_movement_cannot_overwrite_a_recreated_bookmark() {
+        let profile = tempfile::tempdir().unwrap();
+        let (library, mut reader, mut paper) = recovery_reader(profile.path());
+        let id = paper.id.clone();
+        library.remove(&id).unwrap();
+
+        paper.title = "Independent replacement".into();
+        let replacement = library
+            .save(
+                paper,
+                ReadingPosition {
+                    page: 9,
+                    pdf_scroll_row: 12,
+                    pdf_scroll_page_rows: 80,
+                },
+            )
+            .unwrap();
+
+        for page in [2, 3] {
+            reader.update_position(
+                &id,
+                ReadingPosition {
+                    page,
+                    ..Default::default()
+                },
+            );
+        }
+        drain_recovery(&mut reader, &id);
+
+        assert_eq!(
+            library.load().unwrap().entries(),
+            std::slice::from_ref(&replacement)
+        );
+        assert_eq!(reader.position(&id), replacement.position);
+        assert_eq!(reader.saved.record(&id), Some(&replacement));
+    }
+
+    #[test]
+    fn reading_progress_honors_another_windows_finish_before_the_write() {
+        use crate::workspace::research::QueueCommand;
+
+        let profile = tempfile::tempdir().unwrap();
+        let (library, mut reader, paper) = recovery_reader(profile.path());
+        let id = paper.id;
+        let store = ResearchStore::new(profile.path().to_owned());
+        store
+            .apply_queue(QueueCommand::Add {
+                id: id.clone(),
+                queued_at: time::OffsetDateTime::UNIX_EPOCH,
+                opened_at: None,
+            })
+            .unwrap();
+        store.apply_queue(QueueCommand::Finish(id.clone())).unwrap();
+        assert!(!reader.queue.is_finished(&id));
+
+        reader.record_page(&id, 2, 10);
+        drop(reader);
+
+        assert!(store.load_queue().unwrap().is_finished(&id));
+        let saved = library.load().unwrap();
+        assert!(saved.record(&id).unwrap().progress.viewed.is_empty());
+    }
+
+    #[test]
+    fn a_failed_visit_does_not_follow_a_replacement_discovered_by_a_page_turn() {
+        let profile = tempfile::tempdir().unwrap();
+        let (library, mut reader, paper) = recovery_reader(profile.path());
+        let id = paper.id.clone();
+        fail_page_write(&mut reader, profile.path(), &id);
+
+        library.remove(&id).unwrap();
+        let replacement = library.ensure_saved(paper).unwrap();
+        reader.update_position(
+            &id,
+            ReadingPosition {
+                page: 3,
+                ..Default::default()
+            },
+        );
+        drain_recovery(&mut reader, &id);
+        assert_eq!(reader.saved.record(&id), Some(&replacement));
+
+        reader.record_page(&id, 3, 10);
+        drop(reader);
+
+        let saved = library.load().unwrap();
+        assert_eq!(saved.record(&id).unwrap().progress.viewed, [3].into());
+    }
+
+    #[test]
+    fn a_queue_add_after_unlink_does_not_replay_failed_progress() {
+        let profile = tempfile::tempdir().unwrap();
+        let (library, mut reader, paper) = recovery_reader(profile.path());
+        let id = paper.id.clone();
+        fail_page_write(&mut reader, profile.path(), &id);
+        let store = ResearchStore::new(profile.path().to_owned());
+        store.unlink_saved(&id).unwrap();
+
+        reader.queue_job(QueueJob::SaveAndAdd {
+            paper: Box::new(paper),
+            opened_at: None,
+            initial_position: None,
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !reader.queue.contains(&id) {
+            reader.poll(false, |_, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(reader);
+
+        assert_eq!(store.load_queue().unwrap().up_next()[0].id, id);
+        let saved = library.load().unwrap();
+        assert!(saved.record(&id).unwrap().progress.viewed.is_empty());
+    }
+
+    #[test]
+    fn recreating_a_bookmark_counts_only_visits_during_the_new_save() {
+        let profile = tempfile::tempdir().unwrap();
+        let (library, mut reader, paper) = recovery_reader(profile.path());
+        let id = paper.id.clone();
+        fail_page_write(&mut reader, profile.path(), &id);
+        ResearchStore::new(profile.path().to_owned())
+            .unlink_saved(&id)
+            .unwrap();
+
+        reader.save(paper, ReadingPosition::default());
+        reader.record_page(&id, 3, 10);
+        drain_recovery(&mut reader, &id);
+        drop(reader);
+
+        let saved = library.load().unwrap();
+        assert_eq!(saved.record(&id).unwrap().progress.viewed, [3].into());
+    }
+
+    #[test]
+    fn progress_retry_keeps_the_failed_page_when_the_next_page_succeeds() {
+        let profile = tempfile::tempdir().unwrap();
+        let (library, mut reader, paper) = recovery_reader(profile.path());
+        let id = paper.id.clone();
+        fail_page_write(&mut reader, profile.path(), &id);
+        reader.record_page(&id, 3, 10);
+        reader.save(paper, ReadingPosition::default());
+        drain_recovery(&mut reader, &id);
+        drop(reader);
+
+        let saved = library.load().unwrap();
+        let progress = &saved.record(&id).unwrap().progress;
+        assert_eq!(progress.viewed, [2, 3].into());
+        assert_eq!(progress.page_count, 10);
+    }
+
+    fn fail_page_write(reader: &mut Dashboard, path: &std::path::Path, id: &PaperId) {
+        let lock = path.join(".lock");
+        fs::remove_file(&lock).unwrap();
+        fs::create_dir(&lock).unwrap();
+
+        reader.record_page(id, 2, 10);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !reader
+            .write_error(id)
+            .is_some_and(|error| error.contains("reading progress"))
+        {
+            reader.poll(false, |_, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        fs::remove_dir(lock).unwrap();
+    }
+
+    #[test]
+    fn a_qualified_visit_during_chat_recovery_survives_the_original_viewed_cache() {
+        let profile = tempfile::tempdir().unwrap();
+        let (library, mut reader, paper) = recovery_reader(profile.path());
+        let id = paper.id.clone();
+        let save_id = reader.saved.record(&id).unwrap().save_id;
+        let store = ResearchStore::new(profile.path().to_owned());
+        store.record_pages(&id, save_id, &page_read(2, 10)).unwrap();
+        reader.refresh();
+        drain_recovery(&mut reader, &id);
+        let cached = reader.saved.record(&id).unwrap();
+        assert_eq!(cached.progress.viewed, [2].into());
+        library.remove(&id).unwrap();
+
+        // Submit the visit before the worker's save reply reaches the reader.
+        reader.save(paper, ReadingPosition::default());
+        reader.record_page(&id, 2, 10);
+        drain_recovery(&mut reader, &id);
+        drop(reader);
+
+        let saved = library.load().unwrap();
+        assert_eq!(saved.record(&id).unwrap().progress.viewed, [2].into());
+    }
+
+    #[test]
+    fn a_stale_page_visit_cannot_write_to_a_replacement_bookmark() {
+        let profile = tempfile::tempdir().unwrap();
+        let (library, mut reader, paper) = recovery_reader(profile.path());
+        let id = paper.id.clone();
+        library.remove(&id).unwrap();
+        let replacement = library.ensure_saved(paper).unwrap();
+
+        reader.record_page(&id, 2, 10);
+        drop(reader);
+
+        assert_eq!(library.load().unwrap().entries(), &[replacement]);
+    }
+
+    #[test]
     fn movement_during_chat_recovery_only_advances_the_original_bookmark() {
         for replace in [false, true] {
             let directory = tempfile::tempdir().unwrap();
@@ -1481,6 +1845,7 @@ mod tests {
 
             dashboard.save(paper.clone(), start);
             dashboard.update_position(&paper.id, next);
+            dashboard.record_page(&paper.id, next.page, 10);
             drain_recovery(&mut dashboard, &paper.id);
             assert!(dashboard.membership_error(&paper.id).is_some());
 
@@ -1492,8 +1857,17 @@ mod tests {
 
             dashboard.save(paper.clone(), next);
             drain_recovery(&mut dashboard, &paper.id);
+            drop(dashboard);
+
+            let reopened = library.load().unwrap();
+            let saved = reopened.record(&paper.id).unwrap();
             let expected = if replace { start } else { next };
-            assert_eq!(library.load().unwrap().position(&paper.id), Some(expected));
+            assert_eq!(saved.position, expected);
+            if replace {
+                assert!(saved.progress.viewed.is_empty());
+            } else {
+                assert_eq!(saved.progress, page_read(next.page, 10));
+            }
         }
     }
 
@@ -1672,6 +2046,7 @@ mod tests {
 
             dashboard.ensure_saved(paper.clone(), Some(start));
             dashboard.update_position(id, intermediate);
+            dashboard.record_page(id, intermediate.page, 10);
             dashboard.update_position(id, latest);
 
             let deadline = Instant::now() + worker_deadline;
@@ -1689,6 +2064,10 @@ mod tests {
                 assert!(saved.entries().contains(&other_record));
             } else {
                 assert_eq!(saved.position(id), Some(latest));
+                assert_eq!(
+                    saved.record(id).unwrap().progress.viewed,
+                    [intermediate.page].into()
+                );
             }
         }
     }

@@ -109,11 +109,15 @@ fn popular_failure_never_switches_to_citation_sort() {
         KeyCode::Enter,
         KeyCode::Enter,
         KeyCode::Char('t'),
-        KeyCode::Char('t'),
+        KeyCode::End,
     ]) {
         let key = KeyEvent::new(code, KeyModifiers::NONE);
         assert!(workspace.handle_key(key).is_continue());
     }
+
+    let picker = render_compact_picker(&workspace);
+    assert!(picker.contains("❯ ○ Popular this month"), "{picker}");
+    assert!(workspace.handle_key(KeyCode::Enter.into()).is_continue());
 
     send_and_complete(&client, &mut workspace);
     let (request, _) = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();

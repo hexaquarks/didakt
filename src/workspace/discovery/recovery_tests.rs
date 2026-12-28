@@ -146,6 +146,8 @@ fn outages_never_broaden_global_single_source_or_unsupported_scopes() {
     let today = OffsetDateTime::now_utc().date();
     for (route, feed) in [
         (Route::global(), Feed::Recent),
+        (Route::Doaj(None), Feed::BestMatch),
+        (Route::Doaj(Some("doaj:linguistics")), Feed::Recent),
         (Route::global(), Feed::MostCited),
         (Route::Arxiv(Some("physics.acc-ph")), Feed::Recent),
         (

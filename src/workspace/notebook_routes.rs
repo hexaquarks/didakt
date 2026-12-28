@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 
-use crossterm::event::{KeyEvent, MouseEvent};
+use crossterm::event::{KeyCode, KeyEvent, MouseEvent};
 use ratatui::{Frame, layout::Rect};
 
 use crate::{
@@ -217,6 +217,9 @@ impl Workspace {
         let Some(capture) = &mut self.notebook.capture else {
             return false;
         };
+        if key.code == KeyCode::Enter && capture.hidden_submit(self.screen.get()) {
+            return true;
+        }
         let command = capture.handle_key(key);
         self.apply_notebook_capture(command);
         true
@@ -444,6 +447,8 @@ mod tests {
             vec![target],
         ));
 
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(96, 28)).unwrap();
         for key in [
             KeyCode::Tab,
             KeyCode::Enter,
@@ -451,6 +456,7 @@ mod tests {
             KeyCode::Tab,
             KeyCode::Enter,
         ] {
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
             assert!(workspace.notebook_dialog_key(KeyEvent::from(key)));
         }
 

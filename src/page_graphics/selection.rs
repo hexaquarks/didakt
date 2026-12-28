@@ -7,7 +7,10 @@ use std::{
 use crossterm::event::KeyCode;
 use ratatui::layout::{Position, Rect};
 
-use super::{PageGraphics, PageHit, PageKey, annotations::HighlightEdit};
+use super::{
+    PageGraphics, PageHit, PageKey,
+    annotations::{HighlightEdit, HighlightRequest},
+};
 use crate::{
     action_picker,
     library::ReadingPosition,
@@ -32,7 +35,7 @@ pub(crate) enum PassageAction {
 
 const COPY_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
 const COPYING: &str = "Copying…";
-const DOUBLE_CLICK: Duration = Duration::from_millis(450);
+const CLICK_INTERVAL: Duration = Duration::from_millis(450);
 const EDGE_INTERVAL: Duration = Duration::from_millis(90);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -81,6 +84,19 @@ struct Cursor {
     index: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Click {
+    Single,
+    Double,
+    Triple,
+}
+
+struct LastClick {
+    point: Point,
+    time: Instant,
+    click: Click,
+}
+
 struct Drag {
     link: Option<Destination>,
     start: Point,
@@ -91,7 +107,7 @@ struct Drag {
 
 #[derive(Default)]
 pub(super) struct Selection {
-    last_click: Option<(Point, Instant)>,
+    last_click: Option<LastClick>,
     drag: Option<Drag>,
     pub(super) picker: Rect,
     pub(super) active_row: Option<usize>,
@@ -102,6 +118,7 @@ pub(super) struct Selection {
     job: Option<Extraction>,
     request: Option<Request>,
     range: Option<(Cursor, Cursor)>,
+    pub(super) word_selected: bool,
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     chat_copied_until: Option<Instant>,
@@ -112,7 +129,7 @@ pub(super) struct Selection {
     visible_pages: VecDeque<(usize, Region)>,
     actions: VecDeque<SelectionAction>,
     unsaved_drags: VecDeque<HighlightEdit>,
-    failed_removal: Option<HighlightEdit>,
+    failed_edit: Option<HighlightEdit>,
     follow_keyboard: bool,
     reveal: Option<(usize, Region)>,
 }
@@ -138,13 +155,14 @@ struct CopyJob {
 enum SelectionAction {
     Extend(KeyCode, ReadingPosition),
     Copy,
-    Highlight(Option<super::Ink>),
+    Highlight(HighlightRequest),
 }
 
 #[derive(Clone, Copy)]
 enum Request {
     Drag(Point, Point),
     Word(Point),
+    Paragraph(Point),
     Keyboard(usize, Region, KeyCode),
     Extend {
         anchor: Cursor,
@@ -158,7 +176,7 @@ impl Request {
     fn pages(self) -> std::ops::RangeInclusive<usize> {
         let (first, last) = match self {
             Self::Drag(start, end) => (start.page, end.page),
-            Self::Word(point) => (point.page, point.page),
+            Self::Word(point) | Self::Paragraph(point) => (point.page, point.page),
             Self::Keyboard(page, _, _) => (page, page),
             Self::Extend { anchor, page, .. } => (anchor.page, page),
         };
@@ -167,6 +185,25 @@ impl Request {
 }
 
 impl Selection {
+    fn next_click(&self, point: Point, now: Instant) -> Click {
+        let Some(last) = &self.last_click else {
+            return Click::Single;
+        };
+
+        if self.drag.is_some()
+            || last.point != point
+            || now.duration_since(last.time) > CLICK_INTERVAL
+        {
+            return Click::Single;
+        }
+
+        match last.click {
+            Click::Single => Click::Double,
+            Click::Double => Click::Triple,
+            Click::Triple => Click::Single,
+        }
+    }
+
     fn take_reveal(&mut self) -> Option<(usize, Region)> {
         self.reveal.take().filter(|_| self.follow_keyboard)
     }
@@ -251,6 +288,7 @@ impl Selection {
         }
 
         self.range = range;
+        self.word_selected = matches!(request, Request::Word(_)) && range.is_some();
         if self.range.is_none() {
             self.fail("No selectable text");
         }
@@ -293,16 +331,22 @@ impl Selection {
                 })?;
                 Some((anchor, head))
             }
-            Request::Word(point) => {
+            Request::Word(point) | Request::Paragraph(point) => {
                 let cursor = hit(point)?;
-                let word = self.pages[&point.page].word(cursor.index);
+                let page = &self.pages[&point.page];
+                let span = if matches!(request, Request::Paragraph(_)) {
+                    page.paragraph(cursor.index)?
+                } else {
+                    page.word(cursor.index)
+                };
+
                 Some((
                     Cursor {
-                        index: word.first,
+                        index: span.first,
                         ..cursor
                     },
                     Cursor {
-                        index: word.last,
+                        index: span.last,
                         ..cursor
                     },
                 ))
@@ -378,7 +422,7 @@ impl Selection {
         if let (Some(text), Some(path)) = (result.ok().and_then(|mut pages| pages.pop()), path) {
             self.pages.insert(page, text);
             self.resolve(path);
-        } else {
+        } else if self.request.is_some() {
             self.fail("PDF text failed");
         }
         true
@@ -528,12 +572,18 @@ impl PageGraphics {
             return false;
         };
 
-        // A previous raster can still be visible while the new one is being painted.
+        // Immediately after release the drag rows may still be covering the
+        // base page. Only accept the range actually drawn at this position.
         let target = Point::from(hit);
+        let mut painted = hit.key;
+        if let Some(page) = self.drag_pages.get(&hit.key) {
+            painted.selection = page.painted_span;
+        }
+
         let selected = selection.has_selected_text()
-            && hit.key.selection == selection.span(target.page)
+            && painted.selection == selection.span(target.page)
             && selection
-                .highlights(hit.key)
+                .highlights(painted)
                 .iter()
                 .any(|line| line.intersects(target.cell));
         let saved = hit.key.annotations == self.annotations.revision(target.page)
@@ -662,7 +712,7 @@ impl PageGraphics {
         // range, so later shortcuts must not carry over to the next selection.
         let mut preceding = VecDeque::new();
         for action in std::mem::take(&mut self.selection.actions) {
-            let SelectionAction::Highlight(color) = action else {
+            let SelectionAction::Highlight(request) = action else {
                 preceding.push_back(action);
                 continue;
             };
@@ -676,7 +726,7 @@ impl PageGraphics {
                 actions: preceding,
                 ..Selection::default()
             };
-            self.pending_drags.push_back((pending, color));
+            self.pending_drags.push_back((pending, request));
             return;
         }
     }
@@ -694,30 +744,46 @@ impl PageGraphics {
         };
 
         let start = Point::from(hit);
-        let double = self
-            .selection
-            .last_click
-            .is_some_and(|(last, time)| last == start && time.elapsed() <= DOUBLE_CLICK);
+        let now = Instant::now();
+        let click = self.selection.next_click(start, now);
 
+        // A second or third press can arrive while the first is still reading glyphs.
+        let pending = self.selection.job.take_if(|job| job.pages[0] == start.page);
         let cached = self.selection.pages.remove(&start.page);
         self.clear_selection();
         if let Some(page) = cached {
             self.selection.pages.insert(start.page, page);
         }
 
-        if double {
-            if let Some(path) = &self.path {
-                self.selection.request(path, Request::Word(start));
-            }
-        } else {
-            self.selection.last_click = Some((start, Instant::now()));
-        }
-
-        let link = if double {
-            None
-        } else {
+        self.selection.last_click = Some(LastClick {
+            point: start,
+            time: now,
+            click,
+        });
+        let link = if click == Click::Single {
             document.and_then(|document| start.link(document))
+        } else {
+            if let Some(path) = &self.path {
+                self.selection.job = pending;
+                let request = if click == Click::Double {
+                    Request::Word(start)
+                } else {
+                    Request::Paragraph(start)
+                };
+                self.selection.request(path, request);
+            }
+            None
         };
+
+        // Start collecting glyphs during the press. A click alone has no
+        // selection request, so a failed speculative read stays silent.
+        if click == Click::Single
+            && link.is_none()
+            && !self.selection.pages.contains_key(&start.page)
+            && let Some(path) = &self.path
+        {
+            self.selection.job = selection::extract(path, start.page).ok();
+        }
 
         self.selection.drag = Some(Drag {
             link,
@@ -739,13 +805,18 @@ impl PageGraphics {
         (Point::from(hit) == drag.start).then_some(target)
     }
 
+    pub(crate) fn dragging_text(&self) -> bool {
+        self.selection.drag.as_ref().is_some_and(|drag| drag.moved)
+    }
+
     pub(crate) fn end_drag(&mut self) {
         self.selection.drag = None;
+        self.selection.last_click = None;
     }
 
     pub(crate) fn release_drag(&mut self, point: Position, auto_copy: bool) -> bool {
         let handled = self.drag_to(point);
-        self.end_drag();
+        self.selection.drag = None;
 
         if handled && auto_copy {
             self.copy_mouse_selection();
@@ -952,15 +1023,16 @@ impl PageGraphics {
             return;
         }
 
+        let request = self.annotations.request(color);
         self.selection
             .actions
-            .push_back(SelectionAction::Highlight(color));
+            .push_back(SelectionAction::Highlight(request));
         self.apply_selection_actions();
     }
 
     pub(super) fn poll_pending_drags(&mut self) -> bool {
         let mut changed = false;
-        while let Some((selection, ink)) = self.pending_drags.front_mut() {
+        while let Some((selection, request)) = self.pending_drags.front_mut() {
             selection.poll(self.path.as_deref());
 
             // Finish earlier keystrokes in order, even if extending the range
@@ -990,11 +1062,9 @@ impl PageGraphics {
             if !selection.has_selected_text() {
                 self.selection.message = selection.message;
             } else {
-                let edit = self.annotations.prepare(selection.passage(), *ink);
+                let edit = request.prepare(selection.passage());
                 self.selection.unsaved_drags.push_back(edit);
-                if let Err(error) = self.flush_released_drags() {
-                    self.report_highlight_error(error.kind());
-                }
+                self.flush_released_drags();
             }
 
             self.pending_drags.pop_front();
@@ -1005,12 +1075,24 @@ impl PageGraphics {
 
     // Keep failed writes with the current selection so retrying it saves
     // earlier releases in order. Cancelling the selection discards retries.
-    fn flush_released_drags(&mut self) -> std::io::Result<()> {
+    fn flush_released_drags(&mut self) -> bool {
+        let mut conflict = false;
         while let Some(edit) = self.selection.unsaved_drags.front() {
-            self.annotations.apply(edit)?;
+            match self.annotations.apply(edit) {
+                Err(error) => {
+                    self.report_highlight_error(error.kind());
+                    return false;
+                }
+                Ok(false) if matches!(edit, HighlightEdit::Paint { .. }) => conflict = true,
+                Ok(_) => {}
+            }
             self.selection.unsaved_drags.pop_front();
         }
-        Ok(())
+
+        if conflict {
+            self.report_highlight_error(std::io::ErrorKind::AlreadyExists);
+        }
+        !conflict
     }
 
     fn report_highlight_error(&mut self, kind: std::io::ErrorKind) {
@@ -1021,33 +1103,34 @@ impl PageGraphics {
         });
     }
 
-    fn save_highlight(&mut self, color: Option<super::Ink>) {
+    fn save_highlight(&mut self, request: HighlightRequest) {
+        let edit = self.selection.has_selected_text().then(|| {
+            let passage = self.selection.passage();
+            match self.selection.failed_edit.take() {
+                Some(edit) if edit.matches(&passage, request.color) => edit,
+                _ => request.prepare(passage),
+            }
+        });
+
         // A click may have cleared the visible range before a queued write failed.
         let retrying = self.has_unsaved_highlights();
-        if let Err(error) = self.flush_released_drags() {
-            self.report_highlight_error(error.kind());
+        if !self.flush_released_drags() {
+            self.selection.failed_edit = edit;
             return;
         }
 
-        if !self.selection.has_selected_text() {
+        let Some(edit) = edit else {
             if retrying {
                 self.selection.message = None;
             }
             return;
-        }
-
-        let passage = self.selection.passage();
-        let edit = match self.selection.failed_removal.take() {
-            Some(HighlightEdit::Remove { selected, target })
-                if color.is_none() && selected == passage =>
-            {
-                HighlightEdit::Remove { selected, target }
-            }
-            _ => self.annotations.prepare(passage, color),
         };
         let result = self.annotations.apply(&edit);
-        if result.is_err() && color.is_none() {
-            self.selection.failed_removal = Some(edit);
+        if result.is_err() {
+            self.selection.failed_edit = Some(edit);
+        } else if matches!(result, Ok(false)) && request.color.is_some() {
+            self.report_highlight_error(std::io::ErrorKind::AlreadyExists);
+            return;
         }
 
         // Edits to selected text consume it. Menu removal can target unrelated text.
@@ -1110,7 +1193,7 @@ impl PageGraphics {
             };
 
             match action {
-                SelectionAction::Highlight(color) => self.save_highlight(color),
+                SelectionAction::Highlight(request) => self.save_highlight(request),
                 SelectionAction::Copy => self.selection.copy_text(),
                 SelectionAction::Extend(key, position) => {
                     self.selection.move_selection(
@@ -1138,6 +1221,7 @@ impl Selection {
         };
 
         self.last_click = None;
+        self.word_selected = false;
 
         let Some((anchor, head)) = self.range else {
             // A page turn can precede its first painted frame. Follow the keyboard destination.
@@ -1273,7 +1357,11 @@ mod tests {
         let mut selection = Selection::default();
         selection.pages.insert(1, text);
 
-        for request in [Request::Word(blank), Request::Drag(blank, letter)] {
+        for request in [
+            Request::Word(blank),
+            Request::Paragraph(blank),
+            Request::Drag(blank, letter),
+        ] {
             selection.actions.push_back(SelectionAction::Copy);
             selection.request(Path::new("unused"), request);
 
@@ -1465,7 +1553,7 @@ mod tests {
 
             if mouse {
                 graphics.begin_drag(Position::new(0, 0), None);
-                graphics.end_drag();
+                graphics.release_drag(Position::new(0, 0), false);
                 graphics.begin_drag(Position::new(0, 0), None);
             } else {
                 graphics.extend_selection(KeyCode::Right, position);
@@ -1478,6 +1566,69 @@ mod tests {
 
     fn keyboard_reader(page_count: usize, displayed: ReadingPosition) -> PageGraphics {
         reader_with_height(page_count, displayed, 5)
+    }
+
+    fn click(graphics: &mut PageGraphics, point: Position) {
+        graphics.begin_drag(point, None);
+        assert!(graphics.release_drag(point, false));
+    }
+
+    #[test]
+    fn repeated_presses_select_word_then_paragraph_and_restart() {
+        let mut graphics = keyboard_reader(1, ReadingPosition::default());
+        graphics.selection.pages.insert(1, page("First sentence."));
+        let point = Position::new(2, 1);
+        click(&mut graphics, point);
+
+        graphics.begin_drag(point, None);
+        assert_eq!(graphics.selection.selected_text(), "First");
+        assert!(graphics.release_drag(point, false));
+
+        graphics.begin_drag(point, None);
+        assert_eq!(graphics.selection.selected_text(), "First sentence.");
+        assert!(graphics.release_drag(point, false));
+        assert_eq!(
+            graphics.selected_passage().as_deref(),
+            Some("First sentence.")
+        );
+
+        click(&mut graphics, point);
+        assert_eq!(graphics.selected_passage(), None);
+    }
+
+    #[test]
+    fn interrupted_clicks_do_not_promote_the_next_press() {
+        let point = Position::new(2, 1);
+        let other = Position::new(3, 1);
+        let mut graphics = keyboard_reader(2, ReadingPosition::default());
+        graphics.selection.pages.insert(1, page("First sentence."));
+
+        click(&mut graphics, point);
+        click(&mut graphics, point);
+        graphics.selection.last_click.as_mut().unwrap().time -=
+            CLICK_INTERVAL + Duration::from_millis(1);
+        click(&mut graphics, point);
+        assert_eq!(graphics.selected_passage(), None);
+
+        click(&mut graphics, point);
+        click(&mut graphics, other);
+        assert_eq!(graphics.selected_passage(), None);
+
+        graphics.begin_drag(other, None);
+        graphics.end_drag();
+        click(&mut graphics, other);
+        assert_eq!(graphics.selected_passage(), None);
+
+        click(&mut graphics, other);
+        graphics.begin_drag(other, None);
+        assert!(graphics.release_drag(point, false));
+        assert_eq!(graphics.selected_passage().as_deref(), Some("F"));
+        click(&mut graphics, other);
+        assert_eq!(graphics.selected_passage(), None);
+
+        graphics.selection.last_click.as_mut().unwrap().point.page = 2;
+        click(&mut graphics, other);
+        assert_eq!(graphics.selected_passage(), None);
     }
 
     fn picker_reader(page_count: usize) -> PageGraphics {
@@ -1627,7 +1778,8 @@ mod tests {
             graphics.selection = selection;
             graphics.change_highlight(None);
         } else {
-            graphics.pending_drags.push_back((selection, None));
+            let request = graphics.annotations.request(None);
+            graphics.pending_drags.push_back((selection, request));
             assert!(graphics.poll_pending_drags());
             assert!(graphics.has_unsaved_highlights());
         }
@@ -1657,6 +1809,132 @@ mod tests {
         assert_eq!(reopened.lines(1), [(line, Ink::Pink)]);
         assert_eq!(graphics.annotations.lines(1), reopened.lines(1));
         assert_eq!(reopened.lines(2).is_empty(), remove_other);
+    }
+
+    #[test]
+    fn draining_an_older_drag_cannot_retarget_a_queued_highlight_edit() {
+        use super::super::{Ink, annotations::Annotations};
+        use crate::{library::Library, paper::PaperId};
+        use std::num::NonZeroU32;
+
+        let selected_line = |number| {
+            let cursor = Cursor {
+                page: number,
+                index: 0,
+            };
+            let mut selection = Selection::default();
+            selection.pages.insert(number, page("A"));
+            selection.range = Some((cursor, cursor));
+            selection
+        };
+        for color in [Some(Ink::Green), None] {
+            for held in [true, false] {
+                let directory = tempfile::tempdir().unwrap();
+                let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+                let mut graphics = picker_reader(2);
+                graphics.open_highlights(Some(directory.path()), &id);
+                let target = selected_line(2).passage();
+                let line = target[&2][0];
+                graphics
+                    .annotations
+                    .update(target.clone(), Some(Ink::Yellow))
+                    .unwrap();
+
+                let library = Library::new(directory.path().to_owned());
+                let lock = held.then(|| library.try_lock_writes().unwrap());
+                let request = graphics.annotations.request(Some(Ink::Purple));
+                graphics
+                    .pending_drags
+                    .push_back((selected_line(1), request));
+                graphics.selection = selected_line(2);
+                graphics.change_highlight(color);
+                if held {
+                    assert!(graphics.poll_pending_drags());
+                    graphics.apply_selection_actions();
+                    assert!(graphics.has_unsaved_highlights());
+                } else {
+                    graphics.preserve_pending_highlight();
+                }
+                drop(lock);
+
+                let mut peer = Annotations::open(directory.path(), &id);
+                peer.update(target.clone(), Some(Ink::Pink)).unwrap();
+                if held {
+                    graphics.change_highlight(color);
+                } else {
+                    assert!(graphics.poll_pending_drags());
+                }
+
+                let reopened = Annotations::open(directory.path(), &id);
+                assert_eq!(reopened.lines(1), [(line, Ink::Purple)]);
+                assert_eq!(reopened.lines(2), [(line, Ink::Pink)]);
+                assert!(
+                    graphics
+                        .annotations
+                        .update(target, Some(Ink::Green))
+                        .unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn retrying_a_recolor_does_not_overwrite_a_peer_after_the_reader_refreshes() {
+        use super::super::{Ink, annotations::Annotations};
+        use crate::{library::Library, paper::PaperId};
+        use std::num::NonZeroU32;
+
+        for selected in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+            let mut graphics = picker_reader(2);
+            graphics.open_highlights(Some(directory.path()), &id);
+
+            let cursor = Cursor { page: 1, index: 0 };
+            let mut selection = Selection::default();
+            selection.pages.insert(1, page("A"));
+            selection.range = Some((cursor, cursor));
+            let target = selection.passage();
+            let line = target[&1][0];
+            graphics
+                .annotations
+                .update(target.clone(), Some(Ink::Yellow))
+                .unwrap();
+
+            let library = Library::new(directory.path().to_owned());
+            let lock = library.try_lock_writes().unwrap();
+            if selected {
+                graphics.selection = selection;
+                graphics.change_highlight(Some(Ink::Green));
+            } else {
+                let request = graphics.annotations.request(Some(Ink::Green));
+                graphics.pending_drags.push_back((selection, request));
+                assert!(graphics.poll_pending_drags());
+            }
+            assert_eq!(
+                graphics.selection_status(),
+                Some(("Library busy", selected))
+            );
+            drop(lock);
+
+            let mut peer = Annotations::open(directory.path(), &id);
+            peer.update(target, Some(Ink::Pink)).unwrap();
+            let other = BTreeMap::from([(2, vec![line])]);
+            graphics
+                .annotations
+                .update(other, Some(Ink::Purple))
+                .unwrap();
+            graphics.change_highlight(Some(Ink::Green));
+
+            let reopened = Annotations::open(directory.path(), &id);
+            assert_eq!(reopened.lines(1), [(line, Ink::Pink)]);
+            assert_eq!(reopened.lines(2), [(line, Ink::Purple)]);
+            assert!(!graphics.has_unsaved_highlights());
+            assert_eq!(
+                graphics.selection_status(),
+                Some(("Highlight failed", selected))
+            );
+        }
     }
 
     #[test]
@@ -1690,7 +1968,7 @@ mod tests {
 
         assert_eq!(graphics.selection_status(), Some(("Library busy", false)));
         assert!(graphics.has_unsaved_highlights());
-        let HighlightEdit::Paint(pages, _) = &graphics.selection.unsaved_drags[0] else {
+        let HighlightEdit::Paint { pages, .. } = &graphics.selection.unsaved_drags[0] else {
             panic!("expected a queued highlight");
         };
         let original = pages[&1][0];
@@ -1801,9 +2079,10 @@ mod tests {
         graphics.dismiss_picker();
 
         let ink = Some(graphics.ink);
+        let request = graphics.annotations.request(ink);
         graphics
             .pending_drags
-            .push_back((Selection::default(), ink));
+            .push_back((Selection::default(), request));
         graphics.change_highlight(ink);
         assert!(graphics.selection_has_queued_highlight());
         assert!(!graphics.open_picker(point, true));

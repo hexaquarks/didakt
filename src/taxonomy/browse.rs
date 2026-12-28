@@ -45,8 +45,16 @@ impl BrowseNode {
             Route::OpenAlex(Some(filter)) if self.openalex_filter() == Some(filter) => {
                 self.openalex_subscription()
             }
+            Route::Doaj(Some(key)) if self.doaj_subscription() == Some(key) => Some(key),
             Route::EuropePmc(Some(key)) if self.europe_subscription() == Some(key) => Some(key),
             _ => None,
+        }
+    }
+
+    fn doaj_subscription(&self) -> Option<&'static str> {
+        match self.scope {
+            Scope::Subject(subject) => subject.doaj,
+            Scope::Topic(_) => None,
         }
     }
 
@@ -58,11 +66,14 @@ impl BrowseNode {
     }
 
     pub fn subscription_keys(&self) -> impl Iterator<Item = &'static str> {
-        self.arxiv
-            .iter()
-            .copied()
-            .chain(self.openalex_subscription())
+        self.arxiv.iter().copied().chain(self.external_keys())
+    }
+
+    fn external_keys(&self) -> impl Iterator<Item = &'static str> {
+        self.openalex_subscription()
+            .into_iter()
             .chain(self.europe_subscription())
+            .chain(self.doaj_subscription())
     }
 
     pub(crate) fn openalex_subscription(&self) -> Option<&'static str> {
@@ -116,7 +127,14 @@ impl BrowseNode {
         }
 
         match (&self.scope, native) {
-            (_, Some(Route::Arxiv(Some(code)) | Route::EuropePmc(Some(code)))) => code,
+            (
+                _,
+                Some(
+                    Route::Arxiv(Some(code))
+                    | Route::EuropePmc(Some(code))
+                    | Route::Doaj(Some(code)),
+                ),
+            ) => code,
             (Scope::Subject(subject), Some(Route::OpenAlex(_))) => {
                 subject.openalex_key.unwrap_or(self.code)
             }
@@ -131,6 +149,17 @@ impl BrowseNode {
         native: Option<Route>,
         also_shown: impl Fn(&str) -> bool,
     ) -> Cow<'static, str> {
+        if matches!(native, Some(Route::Doaj(_))) {
+            if self
+                .subscription_keys()
+                .any(|key| Some(key) != self.doaj_subscription() && also_shown(key))
+            {
+                return format!("{} DOAJ", self.code).into();
+            }
+
+            return self.code.into();
+        }
+
         if matches!(native, Some(Route::EuropePmc(_))) {
             if self
                 .subscription_keys()
@@ -166,6 +195,12 @@ impl BrowseNode {
     pub fn native_route(&self, key: &str) -> Option<Route> {
         match self.scope {
             Scope::Subject(subject) => {
+                if let Some(code) = subject.doaj
+                    && code.eq_ignore_ascii_case(key)
+                {
+                    return Some(Route::Doaj(Some(code)));
+                }
+
                 if let Some(code) = subject.europe_pmc
                     && code.eq_ignore_ascii_case(key)
                 {
@@ -228,6 +263,7 @@ impl BrowseTree {
                 .chain(subject.aliases.iter().copied())
                 .chain(subject.openalex_key)
                 .chain(subject.europe_pmc)
+                .chain(subject.doaj)
             {
                 if Some(code) != subject.openalex_key {
                     terms.push(code);
@@ -287,12 +323,9 @@ impl BrowseTree {
     }
 
     pub fn external_subscriptions(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.tree_order.iter().flat_map(|&index| {
-            let node = self.node(index);
-            node.openalex_subscription()
-                .into_iter()
-                .chain(node.europe_subscription())
-        })
+        self.tree_order
+            .iter()
+            .flat_map(|&index| self.node(index).external_keys())
     }
 
     pub fn tree_indices(&self) -> impl Iterator<Item = usize> + '_ {
@@ -391,6 +424,14 @@ impl BrowseTree {
 
     pub fn matches(&self, index: usize, words: &[&str]) -> bool {
         let node = self.node(index);
+
+        // A native slug can be the prefix of another subject's key.
+        if let [key] = words
+            && key.starts_with("doaj:")
+            && let Some(exact) = self.by_code.get(*key)
+        {
+            return index == *exact;
+        }
 
         // A full provider key selects a native scope. Its numeric fragments aren't subject names.
         if let [key] = words

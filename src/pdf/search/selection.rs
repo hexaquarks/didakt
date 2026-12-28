@@ -22,6 +22,7 @@ pub(crate) struct Span {
 pub(crate) struct Page {
     value: String,
     glyphs: Vec<Glyph>,
+    paragraphs: Vec<Span>,
 }
 
 struct Glyph {
@@ -32,27 +33,129 @@ struct Glyph {
 
 #[derive(Default)]
 struct Block {
-    lines: Vec<(String, Vec<Region>)>,
+    lines: Vec<Line>,
+}
+
+#[derive(Default)]
+struct Line {
+    value: String,
+    bounds: Vec<Region>,
+    font_size: Option<f32>,
 }
 
 impl text::TextBlock for Block {
-    fn line_break(&mut self) {
-        self.lines.push(Default::default());
+    fn line_break(&mut self, line: roxmltree::Node<'_, '_>) {
+        // Use the longest run so a short superscript does not split a paragraph.
+        let font_size = line
+            .children()
+            .filter(|node| node.has_tag_name("font"))
+            .max_by_key(|font| font.children().count())
+            .and_then(|font| font.attribute("size")?.parse::<f32>().ok());
+
+        self.lines.push(Line {
+            font_size,
+            ..Line::default()
+        });
     }
 
     fn push(&mut self, value: &str, _: usize, region: Region) {
-        let (line, bounds) = self.lines.last_mut().expect("line before glyph");
-        line.push_str(value);
-        bounds.extend(value.chars().map(|_| region));
+        let line = self.lines.last_mut().expect("line before glyph");
+        line.value.push_str(value);
+        line.bounds.extend(value.chars().map(|_| region));
     }
+}
+
+fn line_region(line: &[Glyph]) -> Region {
+    let mut region = line[0].region;
+    for glyph in &line[1..] {
+        region.include(glyph.region.left, glyph.region.top);
+        region.include(glyph.region.right, glyph.region.bottom);
+    }
+    region
+}
+
+// A heading can share a text block with the first few lines of body text.
+struct LineStyle {
+    font_size: Option<f32>,
+    uppercase_title: bool,
+}
+
+impl LineStyle {
+    fn from_line(line: &Line) -> Self {
+        // A lone acronym or number can be part of a wrapped sentence.
+        let mut words = line
+            .value
+            .split_whitespace()
+            .filter(|word| word.chars().any(char::is_uppercase));
+        let uppercase_title = !line.value.chars().any(char::is_lowercase) && words.nth(1).is_some();
+
+        Self {
+            font_size: line.font_size,
+            uppercase_title,
+        }
+    }
+
+    fn similar_to(&self, other: &Self) -> bool {
+        const MAX_SIZE_RATIO: f32 = 1.15;
+
+        if self.uppercase_title != other.uppercase_title {
+            return false;
+        }
+
+        match (self.font_size, other.font_size) {
+            (Some(a), Some(b)) => a.max(b) <= a.min(b) * MAX_SIZE_RATIO,
+            _ => true,
+        }
+    }
+}
+
+// MuPDF can group separate columns or indented paragraphs in one block.
+// Compare offsets in the same axis as the glyphs since coordinates are normalized.
+fn continues_paragraph(previous: Region, next: Region, glyph_count: usize) -> bool {
+    const MAX_LINE_STEP: f32 = 2.0;
+    const INDENT_GLYPHS: f32 = 2.0;
+
+    let height = previous.bottom - previous.top;
+    let step = next.top - previous.top;
+    let indent = next.left - previous.left;
+    let width = (next.right - next.left) / glyph_count as f32;
+
+    step > 0.0
+        && step <= height * MAX_LINE_STEP
+        && previous.left < next.right
+        && next.left < previous.right
+        && indent <= width * INDENT_GLYPHS
 }
 
 impl Page {
     pub(crate) fn parse(xml: &str) -> io::Result<Self> {
         let mut page = Self::default();
         text::visit_blocks(xml, |block: Block| {
-            for (line, bounds) in block.lines {
-                page.append_line(&line, bounds);
+            let mut previous: Option<(Region, LineStyle)> = None;
+            for line in block.lines {
+                let style = LineStyle::from_line(&line);
+                let start = page.len();
+                page.append_line(&line.value, line.bounds);
+                if page.len() == start {
+                    previous = None;
+                    continue;
+                }
+
+                let span = page.trim_line(start);
+                let glyphs = &page.glyphs[span.first..=span.last];
+                let region = line_region(glyphs);
+
+                let continues = previous.is_some_and(|(prior, prior_style)| {
+                    style.similar_to(&prior_style)
+                        && continues_paragraph(prior, region, glyphs.len())
+                });
+
+                if continues {
+                    page.paragraphs.last_mut().unwrap().last = span.last;
+                } else {
+                    page.paragraphs.push(span);
+                }
+                previous = Some((region, style));
             }
         })?;
 
@@ -130,6 +233,33 @@ impl Page {
             .map(|(index, _)| index)
     }
 
+    fn is_space(&self, index: usize) -> bool {
+        self.value[self.glyphs[index].bytes.clone()]
+            .trim()
+            .is_empty()
+    }
+
+    fn trim_line(&self, mut first: usize) -> Span {
+        let mut last = self.len() - 1;
+        while self.is_space(first) {
+            first += 1;
+        }
+        while self.is_space(last) {
+            last -= 1;
+        }
+
+        Span { first, last }
+    }
+
+    pub fn paragraph(&self, index: usize) -> Option<Span> {
+        if self.is_space(index) {
+            return None;
+        }
+
+        let paragraph = self.paragraphs.partition_point(|span| span.last < index);
+        self.paragraphs.get(paragraph).copied()
+    }
+
     pub fn word(&self, index: usize) -> Span {
         let offset = self.glyphs[index].bytes.start;
         let (start, word) = self
@@ -156,14 +286,7 @@ impl Page {
     pub fn highlights(&self, span: Span) -> Vec<Region> {
         self.glyphs[span.first..=span.last]
             .chunk_by(|a, b| a.line_start == b.line_start)
-            .map(|line| {
-                let mut region = line[0].region;
-                for glyph in &line[1..] {
-                    region.include(glyph.region.left, glyph.region.top);
-                    region.include(glyph.region.right, glyph.region.bottom);
-                }
-                region
-            })
+            .map(line_region)
             .collect()
     }
 
@@ -207,6 +330,84 @@ impl Page {
 mod tests {
     use super::*;
     use crossterm::event::KeyCode;
+
+    #[test]
+    fn paragraph_excludes_a_larger_heading_inside_the_same_block() {
+        let page = Page::parse(
+            r#"<page width="200" height="100">
+                <block>
+                    <line><font size="16"><char quad="30 28 96 28 30 43 96 43" c="Findings"/></font></line>
+                    <line><font size="12"><char quad="30 48 180 48 30 59 180 59" c="First line"/></font></line>
+                    <line><font size="12"><char quad="30 62 180 62 30 71 180 71" c="Next line"/></font></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+
+        assert_eq!(page.text(page.paragraph(0).unwrap()), "Findings");
+        assert_eq!(
+            page.text(page.paragraph(8).unwrap()),
+            "First line\nNext line"
+        );
+    }
+
+    #[test]
+    fn paragraph_separates_all_caps_headings_from_same_size_prose() {
+        let page = Page::parse(
+            r#"<page width="240" height="120">
+                <block>
+                    <line><char quad="30 0 215 0 30 10 215 10" c="Previous text."/></line>
+                    <line><char quad="40 14 223 14 40 24 223 24" c="MOUNTAINS AND WATERWAYS"/></line>
+                    <line><char quad="30 28 223 28 30 38 223 38" c="The sample was obtained last week."/></line>
+                    <line><char quad="30 42 165 42 30 52 165 52" c="The counter briefly failed."/></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+
+        let selected = |index| page.text(page.paragraph(index).unwrap());
+        assert_eq!(selected(0), "Previous text.");
+        assert_eq!(selected(14), "MOUNTAINS AND WATERWAYS");
+        assert_eq!(
+            selected(37),
+            "The sample was obtained last week.\nThe counter briefly failed."
+        );
+    }
+
+    #[test]
+    fn paragraph_stops_at_blank_lines_gaps_indents_columns_and_blocks() {
+        let page = Page::parse(
+            r#"<page width="100" height="160">
+                <block>
+                    <line><char quad="0 0 40 0 0 10 40 10" c=" First "/></line>
+                    <line><char quad="0 12 40 12 0 22 40 22" c="second "/></line>
+                    <line><char quad="18 24 40 24 18 34 40 34" c="indent"/></line>
+                    <line><char quad="0 36 40 36 0 46 40 46" c="wrap"/></line>
+                    <line><char quad="0 48 40 48 0 58 40 58" c=" "/></line>
+                    <line><char quad="0 54 40 54 0 64 40 64" c="after"/></line>
+                    <line><char quad="0 90 40 90 0 100 40 100" c="gap"/></line>
+                    <line><char quad="60 90 95 90 60 100 95 100" c="right"/></line>
+                    <line><char quad="0 102 40 102 0 112 40 112" c="left"/></line>
+                </block>
+                <block>
+                    <line><char quad="0 114 40 114 0 124 40 124" c="end"/></line>
+                </block>
+            </page>"#,
+        )
+        .unwrap();
+
+        assert_eq!(page.paragraph(0), None);
+        assert_eq!(page.paragraph(13), None);
+        let selected = |index| page.text(page.paragraph(index).unwrap());
+        assert_eq!(selected(1), "First \nsecond");
+        assert_eq!(selected(12), selected(1));
+        assert_eq!(selected(14), "indent\nwrap");
+        assert_eq!(selected(24), "after");
+        assert_eq!(selected(29), "gap");
+        assert_eq!(selected(32), "right");
+        assert_eq!(selected(37), "left");
+        assert_eq!(selected(41), "end");
+    }
 
     #[test]
     fn selection_preserves_combining_marks_case_and_separate_columns() {

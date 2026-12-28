@@ -36,6 +36,17 @@ pub(crate) fn file_stem(id: &PaperId) -> io::Result<String> {
         return Ok(format!("europe-pmc-{pmcid}.{version}-{pdf_digest}"));
     }
 
+    if let PaperId::Doaj {
+        doaj_id,
+        pdf_digest,
+    } = id
+    {
+        PaperId::doaj(doaj_id, pdf_digest)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid DOAJ edition"))?;
+
+        return Ok(format!("doaj-{doaj_id}-{pdf_digest}"));
+    }
+
     if let PaperId::OpenAlex {
         openalex_id,
         pdf_digest,
@@ -87,6 +98,9 @@ pub(crate) fn external_edition(stem: &str) -> Option<PaperId> {
         }
     } else if let Some(record) = stem.strip_prefix("record-") {
         PaperId::record(record)?
+    } else if let Some(edition) = stem.strip_prefix("doaj-") {
+        let (work, digest) = edition.split_once('-')?;
+        PaperId::doaj(work, digest)?
     } else if let Some(edition) = stem.strip_prefix("openalex-") {
         let (work, digest) = edition.split_once('-')?;
         PaperId::openalex(work, digest)?

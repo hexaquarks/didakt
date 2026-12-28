@@ -11,13 +11,16 @@ use unicode_segmentation::UnicodeSegmentation;
 mod prose;
 mod structured;
 
-pub(crate) use prose::render_prose;
+pub(crate) use prose::{render_prose, tex_markers};
 
 const MAX_MATH_BYTES: usize = 4_096;
 
 const MAX_ROWS: usize = 16;
 const MAX_COLUMNS: usize = 256;
 const MAX_NESTING_DEPTH: usize = 32;
+
+const SUPERSCRIPTS: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ";
+const SUBSCRIPTS: &str = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ";
 
 pub(super) fn display_width(text: &str) -> usize {
     // Ratatui draws each cluster in its own cells. A whole string can count
@@ -92,6 +95,7 @@ pub(super) struct RenderedMath {
 pub(super) enum MathMode {
     Inline,
     ChatInline,
+    ChatDisplay,
     Display,
     NestedDisplay,
 }
@@ -99,6 +103,10 @@ pub(super) enum MathMode {
 impl MathMode {
     pub(super) fn is_inline(self) -> bool {
         matches!(self, Self::Inline | Self::ChatInline)
+    }
+
+    fn compact_fractions(self, stack_annotations: bool) -> bool {
+        self == Self::ChatInline || (self == Self::ChatDisplay && !stack_annotations)
     }
 }
 
@@ -199,10 +207,14 @@ impl MathParser<'_> {
             if !ch.is_whitespace() && ch != '^' && ch != '_' {
                 if let Some(base) = atom.single() {
                     has_base = !base.trim().is_empty();
-                    // Keep a script on the whole group when flattening it to one terminal row.
-                    if self.remaining.trim_start().starts_with(['^', '_'])
-                        && base.graphemes(true).count() > 1
-                    {
+                    let has_script = self.remaining.trim_start().starts_with(['^', '_']);
+                    let inline_fraction = self.mode.compact_fractions(self.stack_annotations)
+                        && base.contains('/')
+                        && fraction_needs_group(&result, self.remaining);
+
+                    // Group the whole expression before attaching a script or
+                    // adjoining another factor to a compact fraction.
+                    if (has_script || inline_fraction) && base.graphemes(true).count() > 1 {
                         atom = Layout::text(format!("({base})"));
                     }
                 } else {
@@ -252,15 +264,9 @@ impl MathParser<'_> {
             '^' | '_' => {
                 let arg = self.compact_argument()?;
                 let (plain, alphabet) = if ch == '^' {
-                    (
-                        "0123456789+-=()abcdefghijklmnoprstuvwxyz",
-                        "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ",
-                    )
+                    ("0123456789+-=()abcdefghijklmnoprstuvwxyz", SUPERSCRIPTS)
                 } else {
-                    (
-                        "0123456789+-=()aehijklmnoprstuvx",
-                        "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ",
-                    )
+                    ("0123456789+-=()aehijklmnoprstuvx", SUBSCRIPTS)
                 };
                 let text = arg.single()?;
                 if text.is_empty() {
@@ -313,47 +319,16 @@ impl MathParser<'_> {
         self.remaining = &self.remaining[length..];
         match name {
             "sum" | "bigwedge" | "int"
-                if self.stack_annotations && (name != "int" || self.mode == MathMode::Display) =>
+                if self.stack_annotations
+                    && (name != "int"
+                        || matches!(self.mode, MathMode::Display | MathMode::ChatDisplay)) =>
             {
                 self.display_operator(symbol(name)?)
             }
             "begin" | "boxed" | "underset" | "overset" | "substack" | "mathcal" => {
                 self.structured_command(name)
             }
-            "frac" | "dfrac" | "tfrac" => {
-                let numerator = self.compact_argument()?;
-                let denominator = self.compact_argument()?;
-                if self.mode.is_inline() {
-                    return Some(Layout::text(format!(
-                        "(({})/({}))",
-                        numerator.single()?,
-                        denominator.single()?
-                    )));
-                }
-                // Nested bars need a richer layout to preserve fraction hierarchy.
-                let numerator = numerator.single()?;
-                let denominator = denominator.single()?;
-                let width = display_width(numerator)
-                    .max(display_width(denominator))
-                    .max(/*other*/ 1);
-                if width > MAX_COLUMNS {
-                    return None;
-                }
-                Some(Layout {
-                    rows: vec![
-                        format!(
-                            "{}{numerator}",
-                            " ".repeat((width - display_width(numerator)) / 2)
-                        ),
-                        "─".repeat(width),
-                        format!(
-                            "{}{denominator}",
-                            " ".repeat((width - display_width(denominator)) / 2)
-                        ),
-                    ],
-                    baseline: 1,
-                })
-            }
+            "frac" | "dfrac" | "tfrac" => self.fraction(),
             "sqrt" => {
                 if self.remaining.trim_start().starts_with('[') {
                     return None;
@@ -423,6 +398,48 @@ impl MathParser<'_> {
         }
     }
 
+    fn fraction(&mut self) -> Option<Layout> {
+        let top = self.compact_argument()?;
+        let bottom = self.compact_argument()?;
+        let numerator = top.single()?;
+        let denominator = bottom.single()?;
+
+        if self.mode == MathMode::Inline {
+            return Some(Layout::text(format!("(({numerator})/({denominator}))")));
+        }
+
+        if matches!(self.mode, MathMode::ChatInline | MathMode::ChatDisplay)
+            && (numerator.trim().is_empty() || denominator.trim().is_empty())
+        {
+            return None;
+        }
+
+        // A nested ratio gets its own grouping inside the outer horizontal bar.
+        if self.mode.compact_fractions(self.stack_annotations) {
+            let top = fraction_operand(numerator);
+            let bottom = fraction_operand(denominator);
+            return Some(Layout::text(format!("{top}/{bottom}")));
+        }
+
+        let width = top.width().max(bottom.width()).max(1);
+        if width > MAX_COLUMNS {
+            return None;
+        }
+
+        let centered = |text: &str| {
+            let padding = " ".repeat((width - display_width(text)) / 2);
+            format!("{padding}{text}")
+        };
+        Some(Layout {
+            rows: vec![
+                centered(numerator),
+                "─".repeat(width),
+                centered(denominator),
+            ],
+            baseline: 1,
+        })
+    }
+
     fn read_delimiter(&mut self) -> Option<Layout> {
         self.remaining = self.remaining.trim_start();
         match self.take()? {
@@ -444,6 +461,33 @@ impl MathParser<'_> {
             _ => None,
         }
     }
+}
+
+fn fraction_operand(text: &str) -> String {
+    let text = text.trim();
+    let mut characters = text.chars();
+    let single_symbol = characters.next().is_some_and(char::is_alphanumeric)
+        && characters.all(|ch| SUPERSCRIPTS.contains(ch) || SUBSCRIPTS.contains(ch));
+    let number = text.chars().all(|ch| ch.is_ascii_digit());
+    let simple_root = text
+        .strip_prefix("√(")
+        .and_then(|inner| inner.strip_suffix(')'))
+        .is_some_and(|inner| !inner.contains(['(', ')']));
+
+    if single_symbol || number || simple_root {
+        text.to_owned()
+    } else {
+        format!("({text})")
+    }
+}
+
+fn fraction_needs_group(left: &Layout, remaining: &str) -> bool {
+    let before = left.rows[left.baseline].trim_end();
+    let after = remaining.trim_start();
+    let starts_term = before.is_empty() || before.ends_with(['+', '-', '=', '(', '[', ',']);
+    let ends_term = after.is_empty() || after.starts_with(['+', '-', '=', ')', ']', '}', ',']);
+
+    !starts_term || !ends_term
 }
 
 fn symbol(name: &str) -> Option<&'static str> {

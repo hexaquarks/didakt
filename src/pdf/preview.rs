@@ -53,6 +53,17 @@ impl StagedPreviews {
     pub(super) fn take(&self, id: &PaperId) -> Option<Arc<TempPath>> {
         self.files.lock().unwrap().pop(id)
     }
+
+    #[cfg(unix)]
+    pub(super) fn shares_file(&self, id: &PaperId, metadata: &fs::Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt;
+
+        let staged = self.files.lock().unwrap().peek(id).cloned();
+        staged.is_some_and(|path| {
+            fs::symlink_metadata(path.as_ref())
+                .is_ok_and(|file| file.dev() == metadata.dev() && file.ino() == metadata.ino())
+        })
+    }
 }
 
 impl Drop for PdfTransfer<'_> {
@@ -137,7 +148,10 @@ impl PdfCache {
         url: &str,
         cancelled: &AtomicBool,
     ) -> io::Result<PreviewPdf> {
-        if matches!(paper, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
+        if matches!(
+            paper,
+            PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. } | PaperId::Doaj { .. }
+        ) {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;

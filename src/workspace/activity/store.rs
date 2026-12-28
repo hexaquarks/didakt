@@ -279,7 +279,7 @@ fn resolve(library: &Library, event: Event) -> Option<Resolution> {
             let text = notebook_store::load(&path).ok()??;
             (!text.trim().is_empty()).then_some(Resolution::Notebook(NotebookTarget { id, name }))
         }
-        Target::Subject { .. } => None,
+        Target::Subject { .. } | Target::ExportFile => None,
     }
 }
 
