@@ -43,6 +43,7 @@ FRAME_END = b"\x1b[?2026l"
 LEAVE_SCREEN = b"\x1b[?1049l"
 DOWN = b"\x1b[B"
 UP = b"\x1b[A"
+LEFT = b"\x1b[D"
 RIGHT = b"\x1b[C"
 PAN_STEP_COLUMNS = 4
 FOCUS_CHAT = b"\x0a"
@@ -342,8 +343,13 @@ def terminal_environment(term):
 
 
 @contextmanager
-def launch(binary, profile, rows=17, columns=108, herdr=False, shim=None, reply=KITTY_REPLY, wayland=False):
+def launch(
+    binary, profile, rows=17, columns=108, herdr=False, shim=None, reply=KITTY_REPLY,
+    wayland=False, no_color=False,
+):
     environment = terminal_environment("xterm-kitty")
+    if no_color:
+        environment["NO_COLOR"] = "1"
     if wayland:
         environment["WAYLAND_DISPLAY"] = "fixture"
     if herdr:
@@ -636,6 +642,27 @@ def test_pdf_selection_copy_and_recovery(binary, profile):
         terminal.quit()
 
     assert paste.read_text() == "FIELD"
+
+
+def test_no_color_shows_the_search_caret_after_paste_and_movement(binary, profile):
+    create_profile(profile, source="pixel-smoke.pdf")
+    with launch(binary, profile, rows=43, columns=144, no_color=True) as terminal:
+        # Wait for the reader action independently of how the page is displayed.
+        terminal.wait_frame(lambda data: b"Find" in data)
+
+        terminal.send(b"/")
+        terminal.wait_frame(lambda data: b"/" in data and b"\x1b[7m " in data)
+        terminal.send(b"\x1b[200~FindQ\x1b[201~")
+        terminal.wait_frame(lambda data: b"FindQ" in data)
+
+        terminal.send(LEFT)
+        frame = terminal.wait_frame(lambda data: b"Q" in data)
+        # Reverse video must survive up to the character under the caret.
+        assert b"\x1b[7mQ" in frame, frame
+
+        terminal.send(b"\x1b")
+        terminal.wait(FRAME_END)
+        terminal.quit()
 
 
 def test_zoom_pan_and_resume_use_the_same_physical_page(binary, profile):
@@ -1884,6 +1911,7 @@ if __name__ == "__main__":
             test_missing_mutool_offers_retry,
             test_resume,
             test_pdf_selection_copy_and_recovery,
+            test_no_color_shows_the_search_caret_after_paste_and_movement,
             test_zoom_pan_and_resume_use_the_same_physical_page,
             test_trackpad_pans_both_axes_without_changing_zoom,
             test_zoom_reversal_keeps_the_original_row_on_reopen,

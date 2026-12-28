@@ -3,8 +3,9 @@ pub(crate) use hover::{HOVER_BUTTON, Hover};
 
 use ratatui::{
     Frame,
+    buffer::Buffer,
     layout::{Margin, Rect},
-    style::{Color, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Clear},
 };
@@ -44,6 +45,27 @@ pub const TEAL: Color = Color::Rgb(148, 226, 213);
 pub const ERROR: Color = Color::Rgb(243, 139, 168);
 pub const PANEL_PADDING: u16 = 2;
 pub(crate) const LIST_POINTER: &str = "❯";
+
+pub fn apply_monochrome(buffer: &mut Buffer) {
+    for cell in &mut buffer.content {
+        // Preserve the caret and focused controls before discarding their colors.
+        if matches!(cell.bg, FOCUS | FOCUS_TINT | PRIMARY_ACTION | ERROR) {
+            cell.modifier.insert(Modifier::REVERSED);
+        } else if cell.bg == SELECTION {
+            // Some terminals use the same font weight for plain and bold text.
+            cell.modifier.insert(Modifier::BOLD);
+            if cell.symbol() != " " {
+                cell.modifier.insert(Modifier::UNDERLINED);
+            }
+        } else if cell.fg == FOCUS {
+            cell.modifier.insert(Modifier::BOLD);
+        }
+
+        // An empty SGR color command under NO_COLOR would reset those attributes.
+        cell.fg = Color::Reset;
+        cell.bg = Color::Reset;
+    }
+}
 
 pub fn text() -> Style {
     Style::default().fg(TEXT).bg(BACKGROUND)
@@ -244,10 +266,37 @@ pub fn shortcuts(bindings: &[(&str, &str)]) -> Line<'static> {
 mod tests {
     use super::*;
     use ratatui::{
-        buffer::Buffer,
         layout::Rect,
         widgets::{Paragraph, Widget},
     };
+
+    #[test]
+    fn monochrome_keeps_the_caret_distinct_from_the_selection_and_plain_text() {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 5, 1));
+        buffer[(0, 0)].set_style(text().underlined());
+        buffer[(1, 0)]
+            .set_symbol("a")
+            .set_style(text().bg(SELECTION));
+        buffer[(2, 0)].set_style(text().fg(CANVAS).bg(FOCUS));
+        buffer[(3, 0)].set_style(active_tab(true));
+        buffer[(4, 0)].set_style(text().bg(SELECTION));
+
+        apply_monochrome(&mut buffer);
+
+        assert_eq!(buffer[(0, 0)].modifier, Modifier::UNDERLINED);
+        assert_eq!(
+            buffer[(1, 0)].modifier,
+            Modifier::BOLD | Modifier::UNDERLINED
+        );
+        assert_eq!(buffer[(2, 0)].modifier, Modifier::REVERSED);
+        assert_eq!(buffer[(3, 0)].modifier, Modifier::BOLD | Modifier::REVERSED);
+        // Padding around a selected thumbnail must not turn into a grid of rules.
+        assert_eq!(buffer[(4, 0)].modifier, Modifier::BOLD);
+        for cell in buffer.content {
+            assert_eq!(cell.fg, Color::Reset);
+            assert_eq!(cell.bg, Color::Reset);
+        }
+    }
 
     #[test]
     fn shortcut_keys_are_shaded_and_descriptions_keep_the_panel_background() {
