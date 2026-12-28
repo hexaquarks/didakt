@@ -63,14 +63,14 @@
 
     nav a:hover,
     nav a[aria-current] {
-        border-color: var(--jade);
-        color: var(--jade);
+        border-color: var(--accent);
+        color: var(--accent);
         background: var(--tint);
     }
 
     article {
         min-width: 0;
-        color: #283632;
+        color: var(--ink);
         font-size: clamp(15px, 1.15vw, 16px);
         overflow-wrap: anywhere;
     }
@@ -121,7 +121,7 @@
     article :global(p code),
     article :global(li code) {
         font-size: 0.85em;
-        color: #1a463f;
+        color: var(--lavender);
     }
 
     article :global(kbd) {
@@ -147,7 +147,7 @@
     }
 
     article :global(li::marker) {
-        color: var(--jade);
+        color: var(--accent);
         font-weight: 600;
     }
 
@@ -189,7 +189,7 @@
         nav a {
             padding: 6px 0;
             border: 0;
-            color: var(--jade);
+            color: var(--accent);
         }
 
         article :global(section) {

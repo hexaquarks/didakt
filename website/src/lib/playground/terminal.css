@@ -1,13 +1,12 @@
 .terminal {
-    --text: #e4e5ed;
+    --text: var(--ink);
     --muted-terminal: #9197ab;
-    --meta: #a2a8bd;
-    --line: #3c3e49;
-    --surface: #181825;
+    --meta: var(--muted);
+    --line: var(--rule);
+    --surface: var(--page);
     --select: #2b2c34;
-    --cyan: #68e2fb;
+    --cyan: var(--accent);
     --lime: #a1de70;
-    --lavender: #cba6f7;
     --gutter: 8px;
     --extension: 0px;
     --tree: 17.5%;
@@ -23,9 +22,7 @@
     color-scheme: dark;
     background: black;
     color: var(--text);
-    box-shadow:
-        0 12px 24px -18px #001b1580,
-        0 0 0 1px #0001;
+    box-shadow: 0 0 0 1px var(--line);
     font: 400 clamp(13px, 1.04vw, 15px)/1.36 var(--mono);
     font-variant-ligatures: none;
     scrollbar-color: #535666 #09090b;

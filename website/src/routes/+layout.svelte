@@ -3,7 +3,7 @@
     import { tick } from 'svelte';
     import { afterNavigate } from '$app/navigation';
     import { page } from '$app/state';
-    import wordmark from '../../../assets/didakt-light.svg?no-inline';
+    import wordmark from '../../../assets/didakt-dark.svg?no-inline';
     import { links, repository } from '../lib/site';
     import { setSession, Workspace } from '../lib/playground/workspace.svelte';
     import './site.css';
@@ -153,7 +153,7 @@
 
     nav a:hover,
     nav a[aria-current] {
-        color: var(--jade);
+        color: var(--accent);
         text-decoration: underline;
     }
 
@@ -183,7 +183,7 @@
             border: 1px solid var(--rule);
             border-radius: 9px;
             background: var(--page);
-            box-shadow: 0 12px 24px #10252014;
+            box-shadow: 0 12px 24px #0006;
         }
 
         .menu {

@@ -86,6 +86,17 @@
         </div>
     </div>
     <figure class="raven">
+        <svg aria-hidden="true" width="0" height="0">
+            <filter id="raven-ink" color-interpolation-filters="sRGB">
+                <!-- Drop the white paper and keep the dark feathers against a lighter coast. -->
+                <feColorMatrix type="luminanceToAlpha" />
+                <feComponentTransfer result="ink">
+                    <feFuncA type="table" tableValues="0 .11 .28 .53 .78 .94 .87 .64 .4 .19 0" />
+                </feComponentTransfer>
+                <feFlood flood-color="#abcbdf" />
+                <feComposite in2="ink" operator="in" />
+            </filter>
+        </svg>
         <img
             src="/raven.webp"
             fetchpriority="high"
@@ -201,7 +212,7 @@
 
     .prompt {
         display: inline-block;
-        color: var(--jade);
+        color: var(--accent);
         font-size: 0.81em;
         margin-right: 0.34em;
         user-select: none;
@@ -240,7 +251,7 @@
         white-space: nowrap;
         font-weight: 540;
         font-style: normal;
-        color: var(--jade);
+        color: var(--accent);
     }
 
     .summary {
@@ -266,10 +277,10 @@
         width: 34%;
         max-width: 400px;
         margin: 0 3% 0 2%;
-        mix-blend-mode: multiply;
     }
 
     .raven img {
+        filter: url(#raven-ink);
         display: block;
         height: auto;
         width: 100%;
@@ -320,7 +331,7 @@
     }
 
     .tools button:hover {
-        color: var(--jade);
+        color: var(--accent);
         background: var(--tint);
     }
 

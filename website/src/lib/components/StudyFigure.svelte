@@ -106,7 +106,10 @@
     }
 
     .plate {
+        --plate-ink: #07445a;
         position: relative;
+        isolation: isolate;
+        background: var(--ink);
     }
 
     img {
@@ -142,31 +145,31 @@
         width: 29px;
         height: 27px;
         font: 600 15px/1 var(--mono);
-        background: var(--paper);
-        color: var(--jade);
+        background: var(--ink);
+        color: var(--plate-ink);
     }
 
     input:checked + span::after {
         content: '';
         position: absolute;
         inset: 1px 0;
-        border: 2px solid var(--jade);
+        border: 2px solid var(--plate-ink);
         border-radius: 47% 55% 50% 46%;
         transform: rotate(-14deg);
     }
 
     label:has(input:checked) {
-        background: rgb(5 104 83 / 5%);
+        background: rgb(0 168 214 / 15%);
     }
 
     @media (hover: hover) {
         label:hover {
-            box-shadow: inset 0 0 0 1px var(--jade);
+            box-shadow: inset 0 0 0 1px var(--plate-ink);
         }
     }
 
     label:has(input:focus-visible) {
-        outline: 2px solid var(--jade);
+        outline: 2px solid var(--plate-ink);
         outline-offset: -3px;
     }
 
@@ -190,7 +193,7 @@
     button,
     a {
         display: inline;
-        color: var(--jade);
+        color: var(--accent);
         text-decoration: underline;
         text-underline-offset: 3px;
     }

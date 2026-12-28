@@ -112,14 +112,14 @@
         align-items: center;
         gap: 14px;
         padding: 0 16px;
-        border: 1px solid #838f85;
+        border: 1px solid #71778b;
         border-radius: 8px;
         background: var(--page);
         color: var(--muted);
     }
 
     label:focus-within {
-        outline: 2px solid var(--jade);
+        outline: 2px solid var(--accent);
         outline-offset: 1px;
     }
 
@@ -172,7 +172,7 @@
         padding: 10px 0;
         font-size: 18px;
         line-height: 1.35;
-        border-bottom: 1px solid #15211f19;
+        border-bottom: 1px solid var(--rule);
     }
 
     .binding:last-child {

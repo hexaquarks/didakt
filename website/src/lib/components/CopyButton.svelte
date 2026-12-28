@@ -69,7 +69,7 @@
     }
 
     .copy:hover {
-        color: var(--jade);
+        color: var(--accent);
         background-color: var(--tint);
     }
 

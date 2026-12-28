@@ -280,7 +280,7 @@
     }
     summary {
         padding-block: 14px;
-        color: var(--jade);
+        color: var(--accent);
         font-weight: 600;
     }
     details[open] {
@@ -316,7 +316,7 @@
         align-items: center;
         gap: 6px;
         font-weight: 620;
-        color: var(--jade);
+        color: var(--accent);
         min-height: 32px;
     }
 </style>

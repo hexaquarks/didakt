@@ -30,7 +30,7 @@
 
     .command:focus-within,
     .command:hover {
-        border-color: var(--jade);
+        border-color: var(--accent);
     }
 
     @media (prefers-reduced-motion: no-preference) {
@@ -42,7 +42,7 @@
     span {
         align-self: flex-start;
         padding-top: 10px;
-        color: var(--jade);
+        color: var(--accent);
         user-select: none;
     }
 

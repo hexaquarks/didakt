@@ -169,7 +169,6 @@
     img {
         height: auto;
         border: 1px solid var(--rule);
-        box-shadow: 0 2px 5px #15211f13;
     }
 
     @media (max-width: 520px) {

@@ -28,11 +28,12 @@ test('the static site uses the original wordmark and links to real local pages a
             await expect(rendered(page, 4)).toContainText('Figure 1');
         }
 
+        await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
         await expect(page.locator('h1')).toHaveCount(1);
         const logo = page.locator('header .brand img');
         await expect(logo).toBeVisible();
         const image = await page.request.get(await logo.evaluate((element: HTMLImageElement) => element.src));
-        expect(await image.body()).toEqual(await readFile('../assets/didakt-light.svg'));
+        expect(await image.body()).toEqual(await readFile('../assets/didakt-dark.svg'));
         const links = await page
             .locator('a[href]')
             .evaluateAll((links) => links.map((link) => (link as HTMLAnchorElement).href));
