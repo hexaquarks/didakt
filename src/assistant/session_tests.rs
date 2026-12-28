@@ -160,9 +160,9 @@ fn scrolling_the_draft_leaves_the_caret_in_place_until_editing_resumes() {
         row: 8,
         modifiers: KeyModifiers::NONE,
     };
-    assert!(!assistant.handle_draft_scroll(MouseEvent { row: 0, ..wheel }));
+    assert!(!assistant.handle_chat_scroll(MouseEvent { row: 0, ..wheel }));
     for _ in 0..30 {
-        assert!(assistant.handle_draft_scroll(wheel));
+        assert!(assistant.handle_chat_scroll(wheel));
     }
 
     let top = draw(&assistant);
@@ -185,7 +185,7 @@ fn scrolling_the_draft_leaves_the_caret_in_place_until_editing_resumes() {
         KeyModifiers::CONTROL,
     );
     assert!(!draw(&assistant).contains('▐'));
-    assert!(!assistant.handle_draft_scroll(wheel));
+    assert!(!assistant.handle_chat_scroll(wheel));
 }
 
 #[test]
@@ -1871,4 +1871,379 @@ fn text_readiness_never_sends_a_draft_or_an_explanation_automatically() {
     assert_eq!(request.input["question"], "  What changed?");
     assert_eq!(request.input["current_pdf_page"], 2);
     assert!(requests.try_recv().is_err());
+}
+
+#[test]
+fn a_blank_page_explanation_never_sends_other_pages_as_a_substitute() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = [
+        "Page one.".to_owned(),
+        "  ".to_owned(),
+        "Page three.".to_owned(),
+    ];
+    let paper = evidence(&id, &pages, 2);
+
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("Keep this draft");
+    assistant.explain(super::ChatPaper::Ready(paper));
+
+    assert!(!assistant.is_pending());
+    assert!(requests.try_recv().is_err());
+    assert_eq!(assistant.conversation().unwrap().draft, "Keep this draft");
+    assert!(assistant.notice().unwrap().to_string().contains("page 2"));
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let question = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(question.input["question"], "Keep this draft");
+    assert_eq!(question.input["current_page_has_text"], false);
+}
+
+#[test]
+fn only_supplied_pages_can_be_cited_and_failed_turns_never_enter_history() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(2);
+    let pages: Vec<_> = (1..=16).map(|page| format!("Sheet {page}")).collect();
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+    assistant.paste_into_draft("Compare pp. 9–15.");
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let first = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(
+        first.input["omitted_requested_pages"],
+        serde_json::json!([15])
+    );
+
+    // Page 15 exists but was not included in this turn's evidence.
+    first.reply.send(Ok(supported("Unchecked.", 15))).unwrap();
+    finish(&mut assistant);
+    assert!(assistant.turns().is_empty());
+    assert!(matches!(
+        assistant.notice(),
+        Some(super::session::Notice::Failed(AssistantError::InvalidReply))
+    ));
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let retry = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(retry.input, first.input);
+
+    let limited = Answer {
+        passages: vec![],
+        evidence_limit: "The final requested page is missing.".to_owned(),
+    };
+    retry.reply.send(Ok(limited)).unwrap();
+    finish(&mut assistant);
+
+    let turn = &assistant.turns()[0];
+    assert!(turn.cited_pages.is_empty());
+    assert_eq!(
+        turn.answer,
+        "Evidence limit\nThe final requested page is missing."
+    );
+}
+
+#[test]
+fn restored_turns_do_not_influence_excerpt_selection_or_follow_up_history() {
+    use super::prompt::Turn;
+
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(2);
+    let pages = vec!["Plain text".to_owned(); 15];
+    let paper = evidence(&id, &pages, 1);
+    let archived = Turn {
+        question: "Previous private question".to_owned(),
+        answer: "Previous private answer.\n[PDF p. 15]".to_owned(),
+        cited_pages: vec![15],
+    };
+    assistant.restore_chat(&id, vec![archived]);
+    assistant.select_paper(Some(&id));
+
+    submit_character(&mut assistant, paper, '?');
+    let request = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(request.input["earlier_dialogue"], serde_json::json!([]));
+    assert!(!request.input.to_string().contains("private"));
+    let pages = request.input["excerpts"].as_array().unwrap();
+    assert!(pages.iter().all(|excerpt| excerpt["pdf_page"] != 15));
+    assert_eq!(assistant.turns().len(), 1);
+}
+
+#[test]
+fn typing_a_follow_up_during_a_reply_never_submits_it_automatically() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["The first three samples.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    submit_character(&mut assistant, paper, 'A');
+    let pending = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+
+    for character in "Why λ?".chars() {
+        key(
+            &mut assistant,
+            paper,
+            KeyCode::Char(character),
+            KeyModifiers::NONE,
+        );
+    }
+    key(&mut assistant, paper, KeyCode::Left, KeyModifiers::NONE);
+    assistant.paste_into_draft("₂");
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(assistant.conversation().unwrap().draft, "Why λ₂?");
+    assert_eq!(assistant.pending_question(), Some("A"));
+    assert!(requests.try_recv().is_err());
+
+    pending.reply.send(Ok(supported("Three.", 1))).unwrap();
+    finish(&mut assistant);
+    assert!(requests.try_recv().is_err());
+    assert_eq!(assistant.turns()[0].question, "A");
+    assert_eq!(assistant.conversation().unwrap().draft, "Why λ₂?");
+
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let next = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(next.input["question"], "Why λ₂?");
+    assert_eq!(next.input["earlier_dialogue"][0]["question"], "A");
+}
+
+#[test]
+fn interruption_restores_quotes_and_keeps_new_pastes_editable_without_resending() {
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    let pages = ["Evidence on page one.".to_owned()];
+    let paper = evidence(&id, &pages, 1);
+    assistant.select_paper(Some(&id));
+    let original = "α".repeat(1_001);
+    let next = "β".repeat(1_001);
+
+    assistant.append_pdf_quote("PDF p. 1", "A precise measurement.");
+    assistant.paste_into_draft(&original);
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let cancelled = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    let original_question = format!("PDF p. 1\n“A precise measurement.”\n{original}");
+    assert_eq!(cancelled.input["question"], original_question);
+
+    assistant.paste_into_draft("Another measurement ");
+    assistant.paste_into_draft(&next);
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    );
+    assert!(!assistant.is_pending());
+    let _ = cancelled.reply.send(Ok(supported("Late answer.", 1)));
+    assistant.poll();
+
+    let chat = assistant.conversation().unwrap();
+    assert!(chat.draft.contains("PDF p. 1  ×"));
+    assert!(chat.draft.ends_with("[Pasted Content 1001 chars] #2"));
+    assert!(!chat.draft.contains('β'));
+    assert!(assistant.turns().is_empty());
+    assert!(requests.try_recv().is_err());
+
+    key(
+        &mut assistant,
+        paper,
+        KeyCode::Backspace,
+        KeyModifiers::NONE,
+    );
+    key(&mut assistant, paper, KeyCode::Enter, KeyModifiers::NONE);
+    let retry = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assert_eq!(
+        retry.input["question"],
+        format!("{original_question}\nAnother measurement ")
+    );
+}
+
+#[test]
+fn pending_follow_ups_and_errors_stay_in_their_own_edition() {
+    let (mut assistant, requests) = fake_assistant();
+    let original = version(1);
+    let revision = version(2);
+    let first_pages = ["Original evidence.".to_owned()];
+    let second_pages = ["Revised evidence.".to_owned()];
+    let first = evidence(&original, &first_pages, 1);
+    let second = evidence(&revision, &second_pages, 1);
+
+    submit_character(&mut assistant, first, 'A');
+    let held = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assistant.paste_into_draft("First follow-up");
+    assistant.activate_tab(Some(&revision));
+    submit_character(&mut assistant, second, 'B');
+    let newer = requests.recv_timeout(FIXTURE_TIMEOUT).unwrap();
+    assistant.paste_into_draft("Second follow-up");
+
+    assert_eq!(newer.input["paper_version"], "2611.01234v2");
+    assert!(!newer.input.to_string().contains("Original"));
+    assert_eq!(newer.input["earlier_dialogue"], serde_json::json!([]));
+    held.reply.send(Err(AssistantError::TimedOut)).unwrap();
+    newer
+        .reply
+        .send(Ok(supported("Revised result.", 1)))
+        .unwrap();
+    finish(&mut assistant);
+
+    assert_eq!(assistant.conversation().unwrap().draft, "Second follow-up");
+    assert!(assistant.notice().is_none());
+    assert_eq!(assistant.turns()[0].question, "B");
+
+    assistant.activate_tab(Some(&original));
+    finish(&mut assistant);
+    assert_eq!(
+        assistant.conversation().unwrap().draft,
+        "A\nFirst follow-up"
+    );
+    assert!(assistant.turns().is_empty());
+    assert!(matches!(
+        assistant.notice(),
+        Some(super::session::Notice::Failed(AssistantError::TimedOut))
+    ));
+}
+
+#[test]
+fn a_clipped_chat_citation_cannot_open_or_submit_the_draft_on_enter() {
+    use super::{CitationKey, prompt::Turn};
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, requests) = fake_assistant();
+    let id = version(1);
+    assistant.select_paper(Some(&id));
+    assistant.restore_chat(
+        &id,
+        vec![Turn {
+            question: "Where?".to_owned(),
+            answer: "Measured on the ridge.\n[PDF p. 1]".to_owned(),
+            cited_pages: vec![1],
+        }],
+    );
+    assistant.paste_into_draft("Keep me");
+
+    let draw = |assistant: &Assistant, width, height| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+
+        terminal.backend().to_string()
+    };
+
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    for (width, height) in [(7, 20), (46, 2)] {
+        assert!(draw(&assistant, 46, 20).contains("[p. 1]"));
+        assistant.move_citation_focus(true);
+        assert!(!draw(&assistant, width, height).contains("[p. 1]"));
+        assert!(matches!(
+            assistant.citation_key(enter),
+            CitationKey::Handled
+        ));
+        assert_eq!(assistant.conversation().unwrap().draft, "Keep me");
+        assert!(requests.try_recv().is_err());
+    }
+
+    draw(&assistant, 46, 20);
+    assistant.move_citation_focus(true);
+    draw(&assistant, 46, 20);
+    assert!(matches!(
+        assistant.citation_key(enter),
+        CitationKey::Open(page) if page.get() == 1
+    ));
+}
+
+#[test]
+fn a_long_transcript_has_a_draggable_track_separate_from_the_draft() {
+    use super::prompt::Turn;
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, _) = fake_assistant();
+    let id = version(1);
+    let turn = Turn {
+        question: "What happened?".to_owned(),
+        answer: format!("First line\n{}Last line\n[PDF p. 1]", "Detail\n".repeat(40)),
+        cited_pages: vec![1],
+    };
+    assistant.select_paper(Some(&id));
+    assistant.restore_chat(&id, vec![turn]);
+    assistant.paste_into_draft("Still editing");
+
+    let mut terminal = Terminal::new(TestBackend::new(54, 21)).unwrap();
+    let mut draw = |assistant: &Assistant| {
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+
+        terminal.backend().clone()
+    };
+    let top = draw(&assistant);
+    let track: Vec<_> = top
+        .buffer()
+        .area
+        .positions()
+        .filter(|&point| matches!(top.buffer()[point].symbol(), "▐" | "▕"))
+        .map(|point| (point.x, point.y))
+        .collect();
+    let &(column, first) = track.first().expect("overflowing chat has a track");
+    let &(_, last) = track.last().unwrap();
+    assert!(top.to_string().contains("First line"));
+
+    let mouse = |kind, row| MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    let left = MouseButton::Left;
+    assert!(assistant.handle_chat_scroll(mouse(MouseEventKind::Down(left), first)));
+    assert!(assistant.handle_chat_scroll(mouse(MouseEventKind::Drag(left), last)));
+    assert!(assistant.handle_chat_scroll(mouse(MouseEventKind::Up(left), last)));
+
+    let bottom = draw(&assistant).to_string();
+    assert!(bottom.contains("Last line") && bottom.contains("Still editing"));
+    assert!(!bottom.contains("First line"));
+    assert!(assistant.handle_chat_scroll(mouse(MouseEventKind::Down(left), first)));
+    assert!(draw(&assistant).to_string().contains("First line"));
+    assert_eq!(assistant.conversation().unwrap().draft, "Still editing");
+}
+
+#[test]
+fn reflow_and_an_archive_merge_do_not_reuse_another_editions_rendered_turns() {
+    use super::prompt::Turn;
+    use ratatui::{Terminal, backend::TestBackend, style::Color};
+
+    let (mut assistant, _) = fake_assistant();
+    let first = version(1);
+    let second = version(2);
+    let turn = |label: &str, page| Turn {
+        question: label.to_owned(),
+        answer: format!("Source {label}\n[PDF p. {page}]"),
+        cited_pages: vec![page],
+    };
+    assistant.restore_chat(&first, vec![turn("Orion", 1)]);
+    assistant.restore_chat(&second, vec![turn("Lyra", 2)]);
+
+    let draw = |assistant: &Assistant, width| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 32)).unwrap();
+        terminal
+            .draw(|frame| {
+                assistant.draw(frame, frame.area(), Some(1), true, Color::Blue, Color::Gray);
+            })
+            .unwrap();
+        terminal.backend().to_string()
+    };
+
+    assistant.activate_tab(Some(&first));
+    assert!(draw(&assistant, 42).contains("Source Orion"));
+    assistant.activate_tab(Some(&second));
+    let switched = draw(&assistant, 42);
+    assert!(switched.contains("Source Lyra") && !switched.contains("Orion"));
+
+    assistant.activate_tab(Some(&first));
+    assert!(draw(&assistant, 32).contains("Source Orion"));
+    assistant.restore_chat(&first, vec![turn("Pegasus", 3)]);
+    let merged = draw(&assistant, 32);
+    assert!(merged.contains("Source Orion") && merged.contains("Source Pegasus"));
+    assert!(!merged.contains("Lyra") && !merged.contains("[p. 2]"));
 }

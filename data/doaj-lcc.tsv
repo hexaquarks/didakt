@@ -1,0 +1,607 @@
+code	name	parent
+S	Agriculture	-
+SH1-691	Aquaculture. Fisheries. Angling	Agriculture
+SD1-669.5	Forestry	Agriculture
+SB1-1110	Plant culture	Agriculture
+N	Fine Arts	-
+NA1-9428	Architecture	Fine Arts
+L	Education	-
+LA5-2396	History of education	Education
+LC8-6691	Special aspects of education	Education
+LB5-3640	Theory and practice of education	Education
+T	Technology	-
+TG1-470	Bridge engineering	Technology
+TH1-9745	Building construction	Technology
+TP1-1185	Chemical technology	Technology
+TK1-9971	Electrical engineering. Electronics. Nuclear engineering	Technology
+TK7800-8360	Electronics	Electrical engineering. Electronics. Nuclear engineering
+TK7885-7895	Computer engineering. Computer hardware	Electronics
+TA1-2040	Engineering (General). Civil engineering (General)	Technology
+TA1001-1280	Transportation engineering	Engineering (General). Civil engineering (General)
+TD1-1066	Environmental technology. Sanitary engineering	Technology
+TD169-171.8	Environmental protection	Environmental technology. Sanitary engineering
+TD172-193.5	Environmental pollution	Environmental technology. Sanitary engineering
+TD194-195	Environmental effects of industries and plants	Environmental technology. Sanitary engineering
+TT1-999	Handicrafts. Arts and crafts	Technology
+TE1-450	Highway engineering. Roads and pavements	Technology
+TX1-1110	Home economics	Technology
+TC1-978	Hydraulic engineering	Technology
+TS1-2301	Manufactures	Technology
+TJ1-1570	Mechanical engineering and machinery	Technology
+TN1-997	Mining engineering. Metallurgy	Technology
+TL1-4050	Motor vehicles. Aeronautics. Astronautics	Technology
+TR1-1050	Photography	Technology
+V	Naval Science	-
+VM1-989	Naval architecture. Shipbuilding. Marine engineering	Naval Science
+A	General Works	-
+AS1-945	Academies and learned societies	General Works
+AG2-600	Dictionaries and other general reference works	General Works
+AZ20-999	History of scholarship and learning. The humanities	General Works
+AM1-501	Museums. Collectors and collecting	General Works
+AN	Newspapers	General Works
+AP1-271	Periodicals	General Works
+G	Geography. Anthropology. Recreation	-
+GN1-890	Anthropology	Geography. Anthropology. Recreation
+GN301-674	Ethnology. Social and cultural anthropology	Anthropology
+GR1-950	Folklore	Geography. Anthropology. Recreation
+GF1-900	Human ecology. Anthropogeography	Geography. Anthropology. Recreation
+GT1-7070	Manners and customs (General)	Geography. Anthropology. Recreation
+GV1-1860	Recreation. Leisure	Geography. Anthropology. Recreation
+GE1-350	Environmental sciences	Geography. Anthropology. Recreation
+GC1-1581	Oceanography	Geography. Anthropology. Recreation
+GB3-5030	Physical geography	Geography. Anthropology. Recreation
+C	Auxiliary sciences of history	-
+CC1-960	Archaeology	Auxiliary sciences of history
+CD1-6471	Diplomatics. Archives. Seals	Auxiliary sciences of history
+CT21-9999	Biography	Auxiliary sciences of history
+CB3-482	History of Civilization	Auxiliary sciences of history
+D	History (General) and history of Europe	-
+DT1-3415	History of Africa	History (General) and history of Europe
+DS1-937	History of Asia	History (General) and history of Europe
+PT7101-7338	Old Norse literature: Old Icelandic and Old Norwegian	Language and Literature
+DC1-947	History of France	History (General) and history of Europe
+DD1-905	History of Germany	History (General) and history of Europe
+DA1-995	History of Great Britain	History (General) and history of Europe
+DF10-951	History of Greece	History (General) and history of Europe
+DG11-999	History of Italy	History (General) and history of Europe
+DL1-1180	History of Northern Europe. Scandinavia	History (General) and history of Europe
+DU1-950	History of Oceania (South Seas)	History (General) and history of Europe
+DK1-4735	History of Russia. Soviet Union. Former Soviet Republics	History (General) and history of Europe
+DP1-402	History of Spain	History (General) and history of Europe
+DE1-100	History of the Greco-Roman World	History (General) and history of Europe
+E-F	History America	-
+E11-143	America	History America
+E151-889	United States	History America
+P	Language and Literature	-
+PS1-3576	American literature	Language and Literature
+PE1-3729	English language	Language and Literature
+PR1-9680	English literature	Language and Literature
+PQ1-3999	French literature - Italian literature - Spanish literature - Portuguese literature	Language and Literature
+PT1-4897	German literature	Language and Literature
+PA	Greek language and literature. Latin language and literature	Language and Literature
+PA201-899	Greek philology and language	Greek language and literature. Latin language and literature
+PK1-9601	Indo-Iranian languages and literature	Language and Literature
+PL1-8844	Languages and literature of Eastern Asia, Africa, Oceania	Language and Literature
+PN1-6790	Literature (General)	Language and Literature
+PN1600-3307	Drama	Literature (General)
+PN1993-1999	Motion pictures	Drama
+PN2000-3307	Dramatic representation. The theater	Drama
+PJ	Oriental languages and literatures	Language and Literature
+PC1-5498	Romanic languages	Language and Literature
+PG1-9665	Slavic languages. Baltic languages. Albanian languages	Language and Literature
+PH1-5490	Ural-Altaic languages	Language and Literature
+K	Law	-
+DAW1001-1051	History of Central Europe	History (General) and history of Europe
+DJK1-77	History of Eastern Europe	History (General) and history of Europe
+KJ-KKZ	Law of Europe	Law
+KJ2-1040	History of Law	Law of Europe
+NC1-1940	Drawing. Design. Illustration	Fine Arts
+K7585-7595	Social legislation	Private international law. Conflict of laws
+KZ2-6785	Law of nations	Law
+NA2695-2793	Architectural drawing and design	Architecture
+Z	Bibliography. Library science. Information resources	-
+ZA3040-5185	Information resources (General)	Bibliography. Library science. Information resources
+R	Medicine	-
+RK1-715	Dentistry	Medicine
+RL1-803	Dermatology	Medicine
+RG1-991	Gynecology and obstetrics	Medicine
+RX1-681	Homeopathy	Medicine
+RC31-1245	Internal medicine	Medicine
+RC321-571	Neurosciences. Biological psychiatry. Neuropsychiatry	Internal medicine
+RC346-429	Neurology. Diseases of the nervous system	Neurosciences. Biological psychiatry. Neuropsychiatry
+RC952-1245	Special situations and conditions	Internal medicine
+RC952-954.6	Geriatrics	Special situations and conditions
+RT1-120	Nursing	Medicine
+RE1-994	Ophthalmology	Medicine
+RZ201-999	Other systems of medicine	Medicine
+RF1-547	Otorhinolaryngology	Medicine
+RB1-214	Pathology	Medicine
+RJ1-570	Pediatrics	Medicine
+RS1-441	Pharmacy and materia medica	Medicine
+RA1-1270	Public aspects of medicine	Medicine
+RD1-811	Surgery	Medicine
+RM1-950	Therapeutics. Pharmacology	Medicine
+M	Music and books on Music	-
+M1-5000	Music	Music and books on Music
+R858-859.7	Computer applications to medicine. Medical informatics	Medicine (General)
+U	Military Science	-
+J	Political science	-
+JV1-9480	Colonies and colonization. Emigration and immigration. International migration	Political science
+JZ2-6530	International relations	Political science
+JF20-2112	Political institutions and public administration (General)	Political science
+JA1-92	Political science (General)	Political science
+JC11-607	Political theory	Political science
+B	Philosophy. Psychology. Religion	-
+B1-5802	Philosophy (General)	Philosophy. Psychology. Religion
+BH1-301	Aesthetics	Philosophy. Psychology. Religion
+BJ1-1725	Ethics	Philosophy. Psychology. Religion
+BC1-199	Logic	Philosophy. Psychology. Religion
+BF1-990	Psychology	Philosophy. Psychology. Religion
+BQ1-9800	Buddhism	Philosophy. Psychology. Religion
+BX1-9999	Christian Denominations	Philosophy. Psychology. Religion
+BR1-1725	Christianity	Philosophy. Psychology. Religion
+BT10-1480	Doctrinal Theology	Philosophy. Psychology. Religion
+BP1-610	Islam. Bahai Faith. Theosophy, etc.	Philosophy. Psychology. Religion
+BM1-990	Judaism	Philosophy. Psychology. Religion
+BV1-5099	Practical Theology	Philosophy. Psychology. Religion
+BL1-2790	Religions. Mythology. Rationalism	Philosophy. Psychology. Religion
+BS1-2970	The Bible	Philosophy. Psychology. Religion
+Q	Science	-
+QB1-991	Astronomy	Science
+QK1-989	Botany	Science
+QH1-278.5	Natural history (General)	Science
+QD1-65	General. Including alchemy	Chemistry
+QR1-502	Microbiology	Science
+QP1-981	Physiology	Science
+QL1-991	Zoology	Science
+QD1-999	Chemistry	Science
+QD71-142	Analytical chemistry	Chemistry
+QD146-197	Inorganic chemistry	Chemistry
+QD241-441	Organic chemistry	Chemistry
+QE1-996.5	Geology	Science
+QA1-939	Mathematics	Science
+QA273-280	Probabilities. Mathematical statistics	Mathematics
+QA71-90	Instruments and machines	Mathematics
+QA75.5-76.95	Electronic computers. Computer science	Instruments and machines
+QC1-999	Physics	Science
+QM1-695	Human anatomy	Science
+H	Social Sciences	-
+HF1-6182	Commerce	Social Sciences
+HF5001-6182	Business	Commerce
+HF5410-5417.5	Marketing. Distribution of products	Business
+HF5601-5689	Accounting. Bookkeeping	Business
+HT51-1595	Communities. Classes. Races	Social Sciences
+HT101-395	Urban groups. The city. Urban sociology	Communities. Classes. Races
+HT170-178	Urban renewal. Urban redevelopment	Urban groups. The city. Urban sociology
+HB1-3840	Economic theory. Demography	Social Sciences
+HB71-74	Economics as a science	Economic theory. Demography
+HC10-1085	Economic history and conditions	Social Sciences
+HG1-9999	Finance	Social Sciences
+HD28-9999	Industries. Land use. Labor	Social Sciences
+HD28-70	Management. Industrial management	Industries. Land use. Labor
+HJ9-9940	Public finance	Social Sciences
+HN1-995	Social history and conditions. Social problems. Social reform	Social Sciences
+HV1-9960	Social pathology. Social and public welfare. Criminology	Social Sciences
+HS1-3371	Societies: secret, benevolent, etc.	Social Sciences
+HM401-1281	Sociology (General)	Social Sciences
+HX1-970.7	Socialism. Communism. Anarchism	Social Sciences
+HE1-9990	Transportation and communications	Social Sciences
+HQ1-2044	The family. Marriage. Woman	Social Sciences
+HQ1101-2030.7	Women. Feminism	The family. Marriage. Woman
+HA1-4737	Statistics	Social Sciences
+SF1-1100	Animal culture	Agriculture
+RZ201-275	Chiropractic	Other systems of medicine
+RZ301-397.5	Osteopathy	Other systems of medicine
+RZ400-408	Mental healing	Other systems of medicine
+RZ399	Osteo-magnetics, neuropathy, etc.	Other systems of medicine
+RZ409.7-999	Miscellaneous systems and treatments	Other systems of medicine
+HD2321-4730.9	Industry	Industries. Land use. Labor
+HF5801-6182	Advertising	Business
+HF5387-5387.5	Business ethics	Business
+HF5549-5549.5	Personnel management. Employment management	Business
+HG8011-9999	Insurance	Finance
+HG1501-3550	Banking	Finance
+TD201-500	Water supply for domestic and industrial purposes	Environmental technology. Sanitary engineering
+TK5101-6720	Telecommunication	Electrical engineering. Electronics. Nuclear engineering
+K1-7720	Law in general. Comparative and uniform law. Jurisprudence	Law
+HD101-1395.5	Land use	Industries. Land use. Labor
+HD1361-1395.5	Real estate business	Land use
+HF5520-5541	Office equipment and supplies	Business
+HF5546-5548.6	Office management	Business
+HF5717-5734.7	Business communication. Including business report writing, business correspondence	Business
+K201-487	Jurisprudence. Philosophy and theory of law	Law in general. Comparative and uniform law. Jurisprudence
+K623-968	Civil law	Comparative law. International uniform law
+K3581-3598	Environmental law	Comparative law. International uniform law
+K520-5582	Comparative law. International uniform law	Law in general. Comparative and uniform law. Jurisprudence
+K1000-1395	Commercial law	Comparative law. International uniform law
+K5000-5582	Criminal law and procedure	Comparative law. International uniform law
+K3601-3611	Medical legislation	Comparative law. International uniform law
+K7000-7720	Private international law. Conflict of laws	Law in general. Comparative and uniform law. Jurisprudence
+K3150	Public law	Comparative law. International uniform law
+K4430-4675	Public finance	Comparative law. International uniform law
+P1-1091	Philology. Linguistics	Language and Literature
+PN4699-5650	Journalism. The periodical press, etc.	Literature (General)
+TH9025-9745	Protection of buildings. Including protection from dampness, fire, burglary	Building construction
+Q1-390	Science (General)	Science
+H1-99	Social sciences (General)	Social Sciences
+G1-922	Geography (General)	Geography. Anthropology. Recreation
+S1-972	Agriculture (General)	Agriculture
+L7-991	Education (General)	Education
+R5-920	Medicine (General)	Medicine
+T1-995	Technology (General)	Technology
+QD450-801	Physical and theoretical chemistry	Chemistry
+QH301-705.5	Biology (General)	Science
+QH359-425	Evolution	Biology (General)
+QH426-470	Genetics	Biology (General)
+QH540-549.5	Ecology	Biology (General)
+QH573-671	Cytology	Biology (General)
+QH201-278.5	Microscopy	Natural history (General)
+QP351-495	Neurophysiology and neuropsychology	Physiology
+QP501-801	Animal biochemistry	Physiology
+RD78.3-87.3	Anesthesiology	Surgery
+PT9201-9999	Swedish literature	Language and Literature
+PH501-1109	Other Finnic languages and dialects	Ural-Altaic languages
+R895-920	Medical physics. Medical radiology. Nuclear medicine	Medicine (General)
+PD1501-7159	North Germanic. Scandinavian	Germanic languages. Scandinavian languages
+F1-975	United States local history	History America
+PH91-98.5	Finnic. Baltic-Finnic	Ural-Altaic languages
+TC160-181	Technical hydraulics	Hydraulic engineering
+RC963-969	Industrial medicine. Industrial hygiene	Special situations and conditions
+TA170-171	Environmental engineering	Engineering (General). Civil engineering (General)
+GV181.35-181.6	Recreation leadership. Administration of recreation services	Recreation. Leisure
+SF600-1100	Veterinary medicine	Animal culture
+D1-2009	History (General)	History (General) and history of Europe
+TP690-692.5	Petroleum refining. Petroleum products	Oils, fats, and waxes
+PH101-405	Finnish	Ural-Altaic languages
+PL1001-3208	Chinese language and literature	Languages and literature of Eastern Asia, Africa, Oceania
+PT7351-7550	Modern Icelandic literature	Language and Literature
+PT7601-8260	Danish literature	Language and Literature
+PT8301-9155	Norwegian literature	Language and Literature
+PL501-889	Japanese language and literature	Languages and literature of Eastern Asia, Africa, Oceania
+GV1580-1799.4	Dancing	Recreation. Leisure
+GV557-1198.995	Sports	Recreation. Leisure
+HD72-88	Economic growth, development, planning	Industries. Land use. Labor
+R5-130.5	General works	Medicine (General)
+R131-687	History of medicine. Medical expeditions	Medicine (General)
+R723-726	Medical philosophy. Medical ethics	Medicine (General)
+R855-855.5	Medical technology	Medicine (General)
+QE500-639.5	Dynamic and structural geology	Geology
+RC648-665	Diseases of the endocrine glands. Clinical endocrinology	Specialties of internal medicine
+QE701-760	Paleontology	Geology
+RC955-962	Arctic medicine. Tropical medicine	Special situations and conditions
+RC109-216	Infectious and parasitic diseases	Internal medicine
+RC705-779	Diseases of the respiratory system	Specialties of internal medicine
+RC86-88.9	Medical emergencies. Critical care. Intensive care. First aid	Internal medicine
+RC620-627	Nutritional diseases. Deficiency diseases	Specialties of internal medicine
+RC633-647.5	Diseases of the blood and blood-forming organs	Specialties of internal medicine
+NX1-820	Arts in general	Fine Arts
+NX440-632	History of the arts	Arts in general
+P87-96	Communication. Mass media	Philology. Linguistics
+RC925-935	Diseases of the musculoskeletal system	Specialties of internal medicine
+DR1-2285	History of Balkan Peninsula	History (General) and history of Europe
+DP501-900.22	History of Portugal	History (General) and history of Europe
+HQ1088-1090.7	Men	The family. Marriage. Woman
+Q300-390	Cybernetics	Science (General)
+Q350-390	Information theory	Cybernetics
+QC120-168.85	Descriptive and experimental mechanics	Physics
+QC221-246	Acoustics. Sound	Physics
+QC251-338.5	Heat	Physics
+QC350-467	Optics. Light	Physics
+QC501-766	Electricity and magnetism	Physics
+QC770-798	Nuclear and particle physics. Atomic energy. Radioactivity	Physics
+QC801-809	Geophysics. Cosmic physics	Physics
+QC811-849	Geomagnetism	Physics
+QC851-999	Meteorology. Climatology	Physics
+QD415-436	Biochemistry	Organic chemistry
+RA1190-1270	Toxicology. Poisons	Public aspects of medicine
+RC1200-1245	Sports medicine	Special situations and conditions
+RC254-282	Neoplasms. Tumors. Oncology. Including cancer and carcinogens	Internal medicine
+RC435-571	Psychiatry	Neurology. Diseases of the nervous system
+RC475-489	Therapeutics. Psychotherapy	Psychiatry
+RC581-951	Specialties of internal medicine	Internal medicine
+RC581-607	Immunologic diseases. Allergy	Specialties of internal medicine
+RC666-701	Diseases of the circulatory (Cardiovascular) system	Specialties of internal medicine
+RC799-869	Diseases of the digestive system. Gastroenterology	Specialties of internal medicine
+RC870-923	Diseases of the genitourinary system. Urology	Specialties of internal medicine
+T55.4-60.8	Industrial engineering. Management engineering	Technology (General)
+TP368-456	Food processing and manufacture	Chemical technology
+TA401-492	Materials of engineering and construction. Mechanics of materials	Engineering (General). Civil engineering (General)
+TF1-1620	Railroad engineering and operation	Technology
+TP155-156	Chemical engineering	Chemical technology
+TP248.13-248.65	Biotechnology	Chemical technology
+TX341-641	Nutrition. Foods and food supply	Home economics
+P95-95.6	Oral communication. Speech	Communication. Mass media
+KN	South Asia. Southeast Asia. East Asia	Asia and Eurasia, Africa, Pacific Area, and Antarctica
+KBP1-4860	Islamic law	Law
+D51-90	Ancient history	History (General)
+D111-203	Medieval history	History (General)
+D204-475	Modern history, 1453-	History (General)
+D299-475	1789-	Modern history, 1453-
+D900-2009	Europe (General)	1789-
+DH1-925	History of Low Countries - Benelux Countries	History (General) and history of Europe
+DJ1-500	History of Netherlands (Holland)	History (General) and history of Europe
+F1201-3799	Latin America. Spanish America	History America
+DL101-291	Denmark	History of Northern Europe. Scandinavia
+DL301-398	Iceland	History of Northern Europe. Scandinavia
+DL401-596	Norway	History of Northern Europe. Scandinavia
+DL601-991	Sweden	History of Northern Europe. Scandinavia
+DL1002-1180	Finland	History of Northern Europe. Scandinavia
+DB1-3150	History of Austria. Liechtenstein. Hungary. Czechoslovakia	History (General) and history of Europe
+DB1-879	Austria. Austro-Hungarian Empire	History of Austria. Liechtenstein. Hungary. Czechoslovakia
+DB901-999	Hungary	History of Austria. Liechtenstein. Hungary. Czechoslovakia
+DB2000-3150	Czechoslovakia	History of Austria. Liechtenstein. Hungary. Czechoslovakia
+DQ1-851	History of Switzerland	History (General) and history of Europe
+DK4010-4800	History of Poland	History (General) and history of Europe
+PL8000-8844	African languages and literature	Languages and literature of Eastern Asia, Africa, Oceania
+P98-98.5	Computational linguistics. Natural language processing	Philology. Linguistics
+P101-410	Language. Linguistic theory. Comparative grammar	Philology. Linguistics
+P302-302.87	Discourse analysis	Language. Linguistic theory. Comparative grammar
+P118-118.7	Language acquisition	Language. Linguistic theory. Comparative grammar
+P327-327.5	Lexicography	Language. Linguistic theory. Comparative grammar
+P201-299	Comparative grammar	Language. Linguistic theory. Comparative grammar
+P325-325.5	Semantics	Language. Linguistic theory. Comparative grammar
+P301-301.5	Style. Composition. Rhetoric	Language. Linguistic theory. Comparative grammar
+P306-310	Translating and interpreting	Language. Linguistic theory. Comparative grammar
+BL660-2680	History and principles of religions	Religions. Mythology. Rationalism
+BL1000-2370	Asian. Oriental	History and principles of religions
+G9900-9980	Unlocalized maps (Asian studies only)	Maps
+HG3810-4000	Foreign exchange (Asian studies only)	Finance
+H53	Social sciences and state - Asia (Asian studies only)	Social Sciences
+JQ1-6651	Political institutions and public administration - Asia (Asian studies only)	Political science
+G3180-9980	Maps	Geography. Anthropology. Recreation
+KL-KWX	Asia and Eurasia, Africa, Pacific Area, and Antarctica	Law
+AE1-90	Encyclopedias	General Works
+Z1001-8999	Bibliography	Bibliography. Library science. Information resources
+Z1001-1121	General bibliography	Bibliography
+SK1-664	Hunting sports	Agriculture
+CB305-430	By period	History of Civilization
+GN49-298	Physical anthropology. Somatology	Anthropology
+GN281-289	Human evolution	Physical anthropology. Somatology
+GN282-286.7	Fossil man. Human paleontology	Human evolution
+GN700-890	Prehistoric archaeology	Anthropology
+TA174	Engineering design	Engineering (General). Civil engineering (General)
+TJ227-240	Machine design and drawing	Mechanical engineering and machinery
+T351-385	Mechanical drawing. Engineering graphics	Technology (General)
+T58.6-58.62	Management information systems	Industrial engineering. Management engineering
+T58.7-58.8	Production capacity. Manufacturing capacity	Industrial engineering. Management engineering
+T59.5	Automation	Industrial engineering. Management engineering
+TA177.4-185	Engineering economy	Engineering (General). Civil engineering (General)
+TS155-194	Production management. Operations management	Manufactures
+TS195-198.8	Packaging	Manufactures
+HD56-57.5	Industrial productivity	Management. Industrial management
+TD878-894	Special types of environment	Environmental technology. Sanitary engineering
+TD1020-1066	Hazardous substances and their disposal	Environmental technology. Sanitary engineering
+RD701-811	Orthopedic surgery	Surgery
+N1-9211	Visual arts	Fine Arts
+NB1-1952	Sculpture	Fine Arts
+ND25-3416	Painting	Fine Arts
+NE1-3002	Print media	Fine Arts
+NK1-9990	Decorative arts	Fine Arts
+ML1-3930	Literature on music	Music and books on Music
+MT1-960	Musical instruction and study	Music and books on Music
+PN1560-1590	The performing arts. Show business	Literature (General)
+PN4001-4355	Oratory. Elocution, etc.	Literature (General)
+HF294-343	Boards of trade. Chambers of commerce. Merchants associations	Commerce
+HF1014	Balance of trade	Commerce
+HF1021-1027	Commercial geography. Economic geography	Commerce
+HF1040-1054	Commodities. Commercial products	Commerce
+HF1701-2701	Tariff. Free trade. Protectionism	Commerce
+HF3000-4055	By region or country	Commerce
+HF5381-5386	Vocational guidance. Career development	Business
+HF5419-5422	Wholesale trade	Business
+HF5428-5429.6	Retail trade	Business
+HF5429.7-5430.6	Shopping centers. Shopping malls	Business
+HF5437-5444	Purchasing. Selling. Sales personnel. Sales executives	Business
+HF5446-5459	Canvassing. Peddling	Business
+HF5460-5469.5	Department stores. Mail order business. Supermarkets. Convenience stores	Business
+HF5469.7-5481	Markets. Fairs	Business
+HF5482-5482.4	Secondhand trade	Business
+HF5482.6-5482.65	Black market	Business
+HF5484-5495	Warehouses. Storage	Business
+HF5548.7-5548.85	Industrial psychology	Business
+HF5691-5716	Business mathematics. Commercial arithmetic. Including tables, etc.	Business
+HF5735-5746	Business records management	Business
+HF5761-5780	Shipment of goods. Delivery of goods	Business
+HD2350.8-2356	Large industry. Factory system. Big business	Industries. Land use. Labor
+HD4801-8943	Labor. Work. Working class	Industries. Land use. Labor
+HD9000-9999	Special industries and trades	Industries. Land use. Labor
+HD39-40.7	Capital. Capital investments	Management. Industrial management
+HD41	Competition	Management. Industrial management
+HD45-45.2	Technological innovations. Automation	Management. Industrial management
+HD47-47.4	Costs	Management. Industrial management
+HD49-49.5	Crisis management. Emergency management. Inflation	Management. Industrial management
+HD50-50.5	Delegation of authority. Decentralization. Span of control	Management. Industrial management
+HD60-60.5	Social responsibility of business	Management. Industrial management
+HD58	Location industry	Management. Industrial management
+HD58.7-58.95	Organizational behaviour, change and effectiveness. Corporate culture	Management. Industrial management
+HD59-59.6	Public relations. Industrial publicity	Management. Industrial management
+HD61	Risk in industry. Risk management	Management. Industrial management
+HD62	Standardization. Simplification. Waste	Management. Industrial management
+HD62.2-62.8	Management of special enterprises	Management. Industrial management
+HD66-66.2	Work groups. Team work in industry. Quality circles	Management. Industrial management
+HD69	Other	Management. Industrial management
+HD1286-1339	Land tenure	Land use
+HD1286-1289	Communal ownership	Land tenure
+HD1290-1291	Municipal ownership	Land tenure
+HD1301-1313	Nationalization (Agrarian socialism)	Land tenure
+HD1326-1329	Large holdings	Land tenure
+HD1330-1331	Landlord and peasant	Land tenure
+HD1332-1333.5	Land reform. Agrarian reform	Land tenure
+HD1334-1335	Consolidation of land holdings	Land tenure
+HD1336-1339	Small holdings. Peasant proprietors. Parcellation	Land tenure
+HD2329	Industrialization	Industry
+HD2330	Rural industries	Industry
+HD2331-2336	Home labor. Home-based businesses	Industry
+HD2337-2339	Sweatshops	Industry
+HD2340.8-2346.5	Small and medium-sized businesses, artisans, handicrafts, trades	Industry
+HD2365-2385	Contracting. Letting of contracts	Large industry. Factory system. Big business
+HD2421-2429	Trade associations	Large industry. Factory system. Big business
+HD2709-2930.7	Corporations	Large industry. Factory system. Big business
+HD2951-3575	Cooperation. Cooperative societies	Large industry. Factory system. Big business
+HD3611-4730.9	Industrial policy. The state and industrial organization	Large industry. Factory system. Big business
+HD4861-4895	Labor systems	Labor. Work. Working class
+HD4909-5100.9	Wages	Labor. Work. Working class
+HD5106-5267	Hours of labor	Labor. Work. Working class
+HD5306-5474	Labor disputes. Strikes and lockouts	Labor. Work. Working class
+HD5481-5630.7	Industrial arbitration. Meditation and conciliation	Labor. Work. Working class
+HD5650-5660	Employee participation in management. Employee ownership. Industrial democracy. Works councils	Labor. Work. Working class
+HD5701-6000.9	Labor market. Labor supply. Labor demand	Labor. Work. Working class
+HD6050-6305	Classes of labor	Labor. Work. Working class
+HD6350-6940.7	Trade unions. Labor unions. Workers associations	Labor. Work. Working class
+HD6941-6948	Employers associations	Labor. Work. Working class
+HD6951-6957	Industrial sociology. Social conditions of labor	Labor. Work. Working class
+HD6958.5-6976	Industrial relations	Labor. Work. Working class
+HD6977-7080	Cost and standard of living	Labor. Work. Working class
+HD7088-7252	Social insurance. Social security. Pension	Labor. Work. Working class
+HD7255-7256	Vocational rehabilitation. Employment of people with disabilities	Labor. Work. Working class
+HD7260-7780.8	Industrial hygiene. Industrial welfare	Labor. Work. Working class
+HD8031	Labor in politics. Political activity of the working class	Labor. Work. Working class
+HD7795-8027	Labor policy. Labor and the state	Labor. Work. Working class
+HD8038	Professions (General). Professional employees	Labor. Work. Working class
+HD8039	By industry or trade	Labor. Work. Working class
+HD8045-8943	By region or country	Labor. Work. Working class
+HD9000-9495	Agricultural industries	Special industries and trades
+HD9502-9502.5	Energy industries. Energy policy. Fuel trade	Special industries and trades
+HD9506-9624	Mineral industries. Metal trade	Special industries and trades
+HD9650-9663	Chemical industries	Special industries and trades
+HD9665-9675	Pharmaceutical industry	Special industries and trades
+HD9680-9714	Mechanical industries	Special industries and trades
+HD9715-9717.5	Construction industry	Special industries and trades
+HD9720-9975	Manufacturing industries	Special industries and trades
+HD9999	Miscellaneous industries and trades	Special industries and trades
+TX901-946.5	Hospitality industry. Hotels, clubs, restaurants, etc. Food service	Home economics
+BF309-499	Consciousness. Cognition	Psychology
+BD10-701	Speculative philosophy	Philosophy. Psychology. Religion
+BD143-237	Epistemology. Theory of knowledge	Speculative philosophy
+BD95-131	Metaphysics	Speculative philosophy
+BD300-450	Ontology	Speculative philosophy
+QC1-75	General	Physics
+QC794.95-798	Radioactivity and radioactive substances	Nuclear and particle physics. Atomic energy. Radioactivity
+QH705-705.5	Economic biology	Biology (General)
+QH471-489	Reproduction	Biology (General)
+QH501-531	Life	Biology (General)
+QH1-199.5	General. Including nature conservation, geographical distribution	Natural history (General)
+QL951-991	Embryology	Zoology
+QK900-989	Plant ecology	Botany
+QR100-130	Microbial ecology	Microbiology
+QD901-999	Crystallography	Chemistry
+QE351-399.2	Mineralogy	Geology
+QE420-499	Petrology	Geology
+QE640-699	Stratigraphy	Geology
+QA299.6-433	Analysis	Mathematics
+QA801-939	Analytic mechanics	Mathematics
+T57-57.97	Applied mathematics. Quantitative methods	Industrial engineering. Management engineering
+TA2001-2040	Plasma engineering. Applied plasma dynamics	Engineering (General). Civil engineering (General)
+TK9001-9401	Nuclear engineering. Atomic power	Engineering (General). Civil engineering (General)
+TA1501-1820	Applied optics. Photonics	Engineering (General). Civil engineering (General)
+QC170-197	Atomic physics. Constitution and properties of matter	Physics
+QB460-466	Astrophysics	Astronomy
+QC793-793.5	Elementary particle physics	Nuclear and particle physics. Atomic energy. Radioactivity
+QC501-721	Electricity	Electricity and magnetism
+QC701-715.4	Electric discharge	Electricity
+QC717.6-718.8	Plasma physics. Ionized gases	Electricity
+QC310.15-319	Thermodynamics	Heat
+GA1-1776	Mathematical geography. Cartography	Geography. Anthropology. Recreation
+GF101-127	Settlements	Human ecology. Anthropogeography
+GF125	Cities. Urban geography	Settlements
+HB848-3697	Demography. Population. Vital events	Economic theory. Demography
+HC92	Economic geography of the oceans (General)	Economic history and conditions
+HT51-65	Human settlements. Communities	Communities. Classes. Races
+HT161-165	Garden cities. The city beautiful	Urban groups. The city. Urban sociology
+HT165.5-169.9	City planning	Urban groups. The city. Urban sociology
+HT201-221	City population. Including children in cities, immigration	Urban groups. The city. Urban sociology
+HT231	Effect of city life	Urban groups. The city. Urban sociology
+HT321-325	The city as an economic factor. City promotion	Urban groups. The city. Urban sociology
+HT330-334	Metropolitan areas	Urban groups. The city. Urban sociology
+HT351-352	Suburban cities and towns	Urban groups. The city. Urban sociology
+HT361-384	Urbanization. City and country	Urban groups. The city. Urban sociology
+HT388	Regional economics. Space in economics	Urban groups. The city. Urban sociology
+HT390-395	Regional planning	Urban groups. The city. Urban sociology
+TD511-780	Sewage collection and disposal systems. Sewerage	Environmental technology. Sanitary engineering
+TD783-812.5	Municipal refuse. Solid wastes	Environmental technology. Sanitary engineering
+TD920-934	Rural and farm sanitary engineering	Environmental technology. Sanitary engineering
+TH845-895	Architectural engineering. Structural engineering of buildings	Building construction
+NA9000-9428	Aesthetics of cities. City planning and beautifying	Architecture
+TP200-248	Chemicals: Manufacture, use, etc.	Chemical technology
+TP250-261	Industrial electrochemistry	Chemical technology
+TP267.5-301	Explosives and pyrotechnics	Chemical technology
+TP315-360	Fuel	Chemical technology
+TP480-498	Low temperature engineering. Cryogenic engineering. Refrigeration	Chemical technology
+TP670-699	Oils, fats, and waxes	Chemical technology
+TP700-746	Illuminating industries (Nonelectric)	Chemical technology
+TP751-762	Gas industry	Chemical technology
+TP785-869	Clay industries. Ceramics. Glass	Chemical technology
+TP875-888	Cement industries	Chemical technology
+TP890-933	Textile bleaching, dyeing, printing, etc.	Chemical technology
+TP934-945	Paints, pigments, varnishes, etc.	Chemical technology
+TP1080-1185	Polymers and polymer manufacture	Chemical technology
+T58.5-58.64	Information technology	Industrial engineering. Management engineering
+TH2025-3000	Details in building design and construction. Including walls, roofs	Building construction
+QA76.75-76.765	Computer software	Electronic computers. Computer science
+QB275-343	Geodesy	Astronomy
+TK452-454.4	Electric apparatus and materials. Electric circuits. Electric networks	Electrical engineering. Electronics. Nuclear engineering
+TK1001-1841	Production of electric energy or power. Powerplants. Central stations	Electrical engineering. Electronics. Nuclear engineering
+TK3001-3521	Distribution or transmission of electric power	Electrical engineering. Electronics. Nuclear engineering
+TK4001-4102	Applications of electric power	Electrical engineering. Electronics. Nuclear engineering
+TK9001-9401	Nuclear engineering. Atomic power	Electrical engineering. Electronics. Nuclear engineering
+TJ163.26-163.5	Energy conservation	Mechanical engineering and machinery
+TJ807-830	Renewable energy sources	Mechanical engineering and machinery
+TJ212-225	Control engineering systems. Automatic machinery (General)	Mechanical engineering and machinery
+TH7005-7699	Heating and ventilation. Air conditioning	Building construction
+TH1000-1725	Systems of building construction. Including fireproof construction, concrete construction	Building construction
+T11.95-12.5	Industrial directories	Technology (General)
+T55-55.3	Industrial safety. Industrial accident prevention	Industrial directories
+TA495	Disasters and engineering	Engineering (General). Civil engineering (General)
+TA703-712	Engineering geology. Rock mechanics. Soil mechanics. Underground construction	Engineering (General). Civil engineering (General)
+TA715-787	Earthwork. Foundations	Engineering (General). Civil engineering (General)
+TA213-215	Engineering machinery, tools, and implements	Engineering (General). Civil engineering (General)
+TA349-359	Mechanics of engineering. Applied mechanics	Engineering (General). Civil engineering (General)
+TA365-367	Acoustics in engineering. Acoustical engineering	Electrical engineering. Electronics. Nuclear engineering
+TA401-492	Materials of engineering and construction. Mechanics of materials	Electrical engineering. Electronics. Nuclear engineering
+TA501-625	Surveying	Engineering (General). Civil engineering (General)
+TA168	Systems engineering	Engineering (General). Civil engineering (General)
+TA630-695	Structural engineering (General)	Engineering (General). Civil engineering (General)
+TP500-660	Fermentation industries. Beverages. Alcohol	Chemical technology
+SF191-275	Cattle	Animal culture
+SF221-250	Dairying	Cattle
+SF250.5-275	Dairy processing. Dairy products	Cattle
+TX642-840	Cookery	Home economics
+TC203-380	Harbors and coast protective works. Coastal engineering. Lighthouses	Hydraulic engineering
+TC401-506	River, lake, and water-supply engineering (General)	Hydraulic engineering
+TC530-537	River protective works. Regulation. Flood control	Hydraulic engineering
+TC540-558	Dams. Barrages	Hydraulic engineering
+TC601-791	Canals and inland navigation. Waterways	Hydraulic engineering
+TC801-978	Irrigation engineering. Reclamation of wasteland. Drainage	Hydraulic engineering
+TC1501-1800	Ocean engineering	Technology
+GA101-1776	Cartography	Mathematical geography. Cartography
+GA51-87	Surveys (General)	Mathematical geography. Cartography
+GA109.5	Cadastral mapping	Cartography
+HE9713-9715	Cellular telephone services industry. Wireless telephone industry	Transportation and communications
+HJ2240-5908	Revenue. Taxation. Internal revenue	Public finance
+HJ4113-4601	Property tax	Revenue. Taxation. Internal revenue
+K720-792	Property	Civil law
+K3840-4375	Regulation of industry, trade, and commerce. Occupational law	Comparative law. International uniform law
+K4011-4343	Transportation and communication	Regulation of industry, trade, and commerce. Occupational law
+BL1-50	Religion (General)	Religions. Mythology. Rationalism
+BL74-99	Religions of the world	Religions. Mythology. Rationalism
+BP300-395	Bahai Faith	Islam. Bahai Faith. Theosophy, etc.
+BP500-585	Theosophy	Islam. Bahai Faith. Theosophy, etc.
+BP595-597	Anthroposophy	Islam. Bahai Faith. Theosophy, etc.
+BP600-610	Other beliefs and movements	Islam. Bahai Faith. Theosophy, etc.
+BP1-253	Islam	Islam. Bahai Faith. Theosophy, etc.
+BJ1188-1295	Religious ethics	Ethics
+BV4485-5099	Practical religion. The Christian life	Practical Theology
+BV4625-4780	Moral theology	Practical religion. The Christian life
+BL51-65	Philosophy of religion. Psychology of religion. Religion in relation to other subjects	Religions. Mythology. Rationalism
+B108-5802	By period	Philosophy (General)
+B790-5802	Modern	By period
+B5800-5802	By religion	Modern
+BR140-1510	History	Christianity
+BR60-67	Early Christian literature. Fathers of the Church, etc.	Christianity
+BT1313-1480	History of specific doctrines and movements. Heresies and schisms	Doctrinal Theology
+BS701-1830	Old Testament	The Bible
+BS1901-2970	New Testament	The Bible
+PD1-7159	Germanic languages. Scandinavian languages	Language and Literature
+CS1-3090	Genealogy	Auxiliary sciences of history
+NE1-978	Printmaking and engraving	Print media
+NE380	Conservation and restoration of prints	Printmaking and engraving

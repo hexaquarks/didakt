@@ -12,13 +12,14 @@ use crossterm::{
         EnableFocusChange, EnableMouseCapture, Event, MouseButton, MouseEvent, MouseEventKind,
     },
     execute,
+    style::Colored,
 };
 use didakt::{
     arxiv::{CoverageCompletion, CoverageResult},
     discovery::{ArrivalCompletion, Client},
     workspace::Workspace,
 };
-use ratatui::{DefaultTerminal, layout::Rect};
+use ratatui::{Terminal, backend::CrosstermBackend, layout::Rect};
 use zeroize::Zeroize;
 
 const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -33,6 +34,38 @@ const READER_BURST_GAP: Duration = Duration::from_millis(1);
 const RAPID_TICK_INTERVAL: Duration = Duration::from_millis(30);
 const RAPID_TICKS_PER_EXTRA_STEP: usize = 4;
 
+type AppTerminal = Terminal<CrosstermBackend<FrameWriter<io::Stdout>>>;
+
+// Keep Kitty placeholder rows together until Ratatui flushes the draw.
+// Unlike BufWriter, a failed frame must never retry on drop after terminal cleanup.
+struct FrameWriter<W> {
+    output: W,
+    pending: Vec<u8>,
+}
+
+impl<W> FrameWriter<W> {
+    fn new(output: W) -> Self {
+        Self {
+            output,
+            pending: Vec::new(),
+        }
+    }
+}
+
+impl<W: io::Write> io::Write for FrameWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.pending.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let result = self.output.write_all(&self.pending);
+        self.pending.clear();
+        result?;
+        self.output.flush()
+    }
+}
+
 fn main() -> io::Result<()> {
     let shutdown_requested = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
@@ -41,7 +74,10 @@ fn main() -> io::Result<()> {
     }
 
     let mut workspace = Workspace::local()?;
-    let session = ratatui::try_init().and_then(|terminal| {
+    let session = ratatui::try_init().and_then(|_| {
+        let backend = CrosstermBackend::new(FrameWriter::new(io::stdout()));
+        let terminal = Terminal::new(backend)?;
+
         // Preserve the original terminal mode before a graphics probe can time out.
         workspace.detect_pdf_graphics();
         run(terminal, &mut workspace, &shutdown_requested)
@@ -52,7 +88,7 @@ fn main() -> io::Result<()> {
 }
 
 fn run(
-    mut terminal: DefaultTerminal,
+    mut terminal: AppTerminal,
     workspace: &mut Workspace,
     shutdown_requested: &AtomicBool,
 ) -> io::Result<()> {
@@ -71,18 +107,19 @@ fn run(
         )
     });
     drop(input_mode);
-    let cleanup = workspace.stop_pdf_graphics(terminal.backend_mut());
+    let cleanup = workspace.stop_pdf_graphics(&mut io::stdout());
 
     workspace.finish_notes().and(session).and(cleanup)
 }
 
 fn run_events(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut AppTerminal,
     workspace: &mut Workspace,
     shutdown_requested: &AtomicBool,
     input_mode: &mut InputMode,
 ) -> io::Result<()> {
     let discovery = workspace.discovery_client()?;
+    let monochrome = Colored::ansi_color_disabled_memoized();
     let mut redraw = true;
     let mut bracketed_paste = false;
     let mut provider_paste_active = false;
@@ -99,6 +136,7 @@ fn run_events(
             redraw = true;
         }
 
+        let frame_start = Instant::now();
         let discovery_changed = update_discovery(workspace, &discovery);
         let inbox_changed = update_inbox(workspace, &discovery);
         redraw |= workspace.poll() || discovery_changed || inbox_changed;
@@ -123,19 +161,28 @@ fn run_events(
                 workspace.draw_synchronized(&mut io::stdout(), |workspace, writer| {
                     input_mode.update_selection_keys(writer, workspace.pdf_selection_active())?;
                     input_mode.update_cursor(writer, workspace.vim_insert_cursor())?;
-                    terminal.draw(|frame| workspace.draw(frame))?;
-                    workspace.flush_pdf_graphics(terminal.backend_mut())
+                    terminal.draw(|frame| {
+                        if monochrome {
+                            workspace.draw_monochrome(frame);
+                        } else {
+                            workspace.draw(frame);
+                        }
+                    })?;
+                    workspace.flush_pdf_graphics(writer)
                 })?;
                 workspace.record_pdf_presentation();
                 redraw = false;
             }
 
-            if workspace.recover_pdf_uploads(terminal.backend_mut())? {
+            if workspace.recover_pdf_uploads(&mut io::stdout())? {
                 redraw = true;
                 continue;
             }
 
-            let poll_interval = if workspace.pdf_graphics_pending() {
+            let poll_interval = if workspace.tmux_scroll_pending() {
+                // Placement and redraw time already count toward this wheel frame.
+                GRAPHICS_POLL_INTERVAL.saturating_sub(frame_start.elapsed())
+            } else if workspace.pdf_graphics_pending() {
                 GRAPHICS_POLL_INTERVAL
             } else if workspace.assistant_reply_pending() {
                 // Reply deltas arrive independently of terminal input.
@@ -155,7 +202,7 @@ fn run_events(
             }
         }
 
-        let input = read_input(&mut pending_event)?;
+        let input = read_input(&mut pending_event, workspace.dragging_pdf_text())?;
         if let Event::Mouse(mouse) = input
             && plain_wheel(mouse)
         {
@@ -165,7 +212,7 @@ fn run_events(
         }
 
         if !matches!(input, Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved)
-            && workspace.finish_reader_scroll()
+            && workspace.finish_reader_scroll_before(&input)
         {
             pending_event = Some(input);
             redraw = true;
@@ -228,33 +275,46 @@ fn poll_buffered_paste(
     Ok(false)
 }
 
-fn read_input(pending: &mut Option<Event>) -> io::Result<Event> {
+fn read_input(pending: &mut Option<Event>, dragging_pdf_text: bool) -> io::Result<Event> {
     let input = match pending.take() {
         Some(input) => input,
         None => event::read()?,
     };
-    let Event::Mouse(mut mouse) = input else {
+    let Event::Mouse(mouse) = input else {
         return Ok(input);
     };
-    if mouse.kind != MouseEventKind::Moved {
-        return Ok(Event::Mouse(mouse));
+
+    latest_motion(mouse, dragging_pdf_text, pending, ready_event).map(Event::Mouse)
+}
+
+fn latest_motion(
+    mut mouse: MouseEvent,
+    dragging_pdf_text: bool,
+    pending: &mut Option<Event>,
+    mut read_ready: impl FnMut() -> io::Result<Option<Event>>,
+) -> io::Result<MouseEvent> {
+    let selecting = dragging_pdf_text && mouse.kind == MouseEventKind::Drag(MouseButton::Left);
+    if mouse.kind != MouseEventKind::Moved && !selecting {
+        return Ok(mouse);
     }
 
-    // Keep only the latest position in a burst and leave clicks, drags and keys in order.
+    // Only an established text drag is endpoint-based. Preserve its first
+    // movement (even if it returns to a link), release, and all other input.
     for _ in 1..MAX_MOUSE_MOVE_BATCH {
-        if !event::poll(Duration::ZERO)? {
-            break;
-        }
-        match event::read()? {
-            Event::Mouse(next) if next.kind == MouseEventKind::Moved => mouse = next,
-            next => {
-                *pending = Some(next);
+        match read_ready()? {
+            Some(Event::Mouse(next))
+                if next.kind == mouse.kind && (!selecting || next.modifiers == mouse.modifiers) =>
+            {
+                mouse = next;
+            }
+            boundary => {
+                *pending = boundary;
                 break;
             }
         }
     }
 
-    Ok(Event::Mouse(mouse))
+    Ok(mouse)
 }
 
 fn ready_event() -> io::Result<Option<Event>> {
@@ -380,7 +440,7 @@ impl WheelSpeed {
                 Event::Mouse(next) if shares_wheel_frame(next) => next,
                 next => {
                     // Refresh hit targets before processing a click, drag or other input.
-                    redraw |= workspace.finish_reader_scroll();
+                    redraw |= workspace.finish_reader_scroll_before(&next);
                     *pending = Some(next);
                     break;
                 }
@@ -406,7 +466,7 @@ impl WheelSpeed {
 }
 
 fn update_bracketed_paste(
-    terminal: &mut DefaultTerminal,
+    terminal: &mut AppTerminal,
     enable: bool,
     enabled: &mut bool,
 ) -> io::Result<()> {
@@ -551,7 +611,8 @@ fn disable_workspace_input(writer: &mut impl io::Write) -> io::Result<()> {
         writer,
         DisableMouseCapture,
         DisableFocusChange,
-        DisableBracketedPaste
+        DisableBracketedPaste,
+        crossterm::cursor::Show
     )
 }
 
@@ -559,6 +620,59 @@ fn disable_workspace_input(writer: &mut impl io::Write) -> io::Result<()> {
 mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
+
+    #[test]
+    fn page_rows_reach_stdout_together_at_the_draw_boundary() {
+        use std::io::Write;
+
+        let mut frame = FrameWriter::new(Vec::new());
+        let row = [b'X'; 150];
+        for _ in 0..58 {
+            frame.write_all(&row).unwrap();
+        }
+
+        assert!(frame.output.is_empty());
+        frame.flush().unwrap();
+        assert_eq!(frame.output.len(), 58 * row.len());
+    }
+
+    #[test]
+    fn failed_frame_is_discarded_before_cursor_cleanup() {
+        use std::io::Write;
+
+        #[derive(Default)]
+        struct FailOnce {
+            bytes: Vec<u8>,
+            failed: bool,
+        }
+
+        impl Write for FailOnce {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if !self.failed && bytes.len() > 1024 {
+                    self.failed = true;
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+
+                self.bytes.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut output = FailOnce::default();
+        let mut frame = FrameWriter::new(&mut output);
+        frame.write_all(&[b'X'; 4096]).unwrap();
+        let error = execute!(frame, crossterm::cursor::Hide).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+
+        disable_workspace_input(frame.output).unwrap();
+        frame.flush().unwrap();
+        drop(frame);
+        assert!(output.bytes.ends_with(b"\x1b[?25h"));
+        assert!(!output.bytes.contains(&b'X'));
+    }
 
     #[test]
     fn buffered_paste_claims_partial_frames_before_polling_and_after_idle() {
@@ -594,6 +708,59 @@ mod tests {
         let error = poll_buffered_paste(false, failed_poll, || claims += 1).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
         assert_eq!(claims, 2);
+    }
+
+    #[test]
+    fn pending_release_and_escape_are_delivered_once_without_reading_more_input() {
+        let release = MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..wheel_down()
+        };
+
+        for boundary in [
+            Event::Mouse(release),
+            Event::Key(event::KeyCode::Esc.into()),
+        ] {
+            let mut pending = Some(boundary.clone());
+            assert_eq!(read_input(&mut pending, true).unwrap(), boundary);
+            assert!(pending.is_none());
+        }
+    }
+
+    #[test]
+    fn only_established_text_drags_skip_stale_positions_before_release_or_cancel() {
+        let drag = MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            ..wheel_down()
+        };
+        let latest = MouseEvent { column: 2, ..drag };
+        let release = MouseEvent {
+            column: 5,
+            kind: MouseEventKind::Up(MouseButton::Left),
+            ..drag
+        };
+
+        let mut pending = None;
+        let first = latest_motion(drag, false, &mut pending, || panic!("first movement")).unwrap();
+        assert_eq!(first, drag);
+
+        for boundary in [
+            Event::Mouse(release),
+            Event::Key(event::KeyCode::Esc.into()),
+            Event::Resize(60, 20),
+            Event::Mouse(MouseEvent {
+                modifiers: KeyModifiers::SHIFT,
+                ..drag
+            }),
+        ] {
+            let mut queued =
+                [Event::Mouse(latest), boundary.clone(), Event::Mouse(drag)].into_iter();
+            let motion = latest_motion(drag, true, &mut pending, || Ok(queued.next())).unwrap();
+
+            assert_eq!(motion, latest);
+            assert_eq!(pending.take(), Some(boundary));
+            assert_eq!(queued.next(), Some(Event::Mouse(drag)));
+        }
     }
 
     fn wheel_down() -> MouseEvent {

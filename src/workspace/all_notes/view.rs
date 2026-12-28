@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-use super::{AllNotes, Entry, Mode, Picker, Sort, Source, TITLE, catalog::local};
+use super::{AllNotes, Entry, Kind, Mode, Picker, Sort, Source, TITLE, catalog::local};
 
 const FULL_FILTER_COLUMNS: u16 = 82;
 const ENTRY_ROWS: u16 = 4;
@@ -148,6 +148,13 @@ impl Workspace {
             }
         }
 
+        if !self.overlay_open() && !notes.typing() {
+            let controls = notes.header_hits.borrow();
+            self.hover
+                .borrow()
+                .paint_all(frame, controls.iter().map(|(area, _)| *area));
+        }
+
         let preview_active = matches!(notes.mode, Mode::Preview | Mode::Edit { .. });
         let preview_focused = focused && preview_active;
 
@@ -251,9 +258,6 @@ impl Workspace {
             .find(|(area, _)| area.contains(point))
             .map(|(_, key)| *key);
         if let Some(key) = action {
-            if key != KeyCode::Char('r') {
-                notes.mode = Mode::List;
-            }
             self.notes_key(key.into());
             return true;
         }
@@ -386,7 +390,11 @@ impl AllNotes {
     }
 
     fn draw_sort(&self, frame: &mut Frame, area: Rect, compact: bool) -> u16 {
-        if self.behind.is_some() || self.pending.is_some() || self.catalog.warning.is_some() {
+        if self.typing()
+            || self.behind.is_some()
+            || self.pending.is_some()
+            || self.catalog.warning.is_some()
+        {
             return area.width;
         }
 
@@ -412,10 +420,15 @@ impl AllNotes {
 
     fn draw_filters(&self, frame: &mut Frame, area: Rect) {
         let kind = self.kind.label();
-        let project = self
+        let project_name = self
             .project
             .and_then(|id| self.catalog.projects.get(id))
-            .map_or("All projects", |project| project.name());
+            .map(super::project_filter_name);
+        let project = match (self.project, project_name.as_deref()) {
+            (None, _) => "All projects",
+            (Some(_), None) => super::UNAVAILABLE_PROJECT,
+            (_, Some(name)) => name,
+        };
         let mut row = Rect {
             height: area.height.min(1),
             ..area
@@ -437,7 +450,27 @@ impl AllNotes {
             row.width = self.draw_sort(frame, row, false);
         }
 
-        let type_control = theme::subject_picker("t", kind);
+        // Keep space for both filter values, especially when one hides every note.
+        let narrow = row.width < 52;
+        let gap = if narrow { 1 } else { HEADER_GAP };
+        let filter = |key: &'static str, label: &str| {
+            if self.typing() {
+                Line::styled(label.to_owned(), theme::muted())
+            } else if narrow {
+                Line::from(vec![
+                    Span::styled(key, theme::text().bg(theme::KEYCAP)),
+                    Span::styled(format!(" {label}▾"), theme::active_tab(true)),
+                ])
+            } else {
+                theme::subject_picker(key, label)
+            }
+        };
+        let kind = match self.kind {
+            Kind::All if row.width < 36 => "Types",
+            Kind::Paper if row.width < 38 => "Papers",
+            _ => kind,
+        };
+        let type_control = filter("t", kind);
         let type_width = row.width.min(type_control.width() as u16);
         let type_area = Rect {
             width: type_width,
@@ -448,31 +481,31 @@ impl AllNotes {
             .borrow_mut()
             .push((type_area, KeyCode::Char('t')));
 
-        let remaining = row.width.saturating_sub(type_width + 2 * HEADER_GAP);
-        let compact = remaining < 38;
+        let remaining = row.width.saturating_sub(type_width + 2 * gap);
+        // Shorten the unfiltered subject label before truncating a chosen project's name.
+        let compact = remaining < 38
+            || (self.project.is_some()
+                && filter("f", project).width() + filter("s", "All subjects").width()
+                    > usize::from(remaining));
         let subject = Picker::subject_label(self.subjects.as_ref(), compact);
         let project = if compact && self.project.is_none() {
             "Projects"
         } else {
             project
         };
-        let desired = theme::subject_picker("s", &subject).width() as u16;
-        let project_control = theme::subject_picker("f", project);
+        let desired = filter("s", &subject).width() as u16;
+        let project_control = filter("f", project);
         let project_reserve = (project_control.width() as u16).min(remaining / 2);
         let subject_width = desired.min(remaining - project_reserve);
         let project_width = (remaining - subject_width).min(project_control.width() as u16);
-        let project_x = type_area.right() + HEADER_GAP;
+        let project_x = type_area.right() + gap;
         let project_area = Rect::new(project_x, row.y, project_width, row.height);
 
-        if self.catalog.projects.records().is_empty() {
-            frame.render_widget(
-                Line::styled(format!("{project} ▾"), theme::muted()),
-                project_area,
-            );
+        if !self.can_choose_project() {
+            frame.render_widget(Line::styled(project, theme::muted()), project_area);
         } else {
-            let label_width =
-                usize::from(project_width).saturating_sub(theme::subject_picker("f", "").width());
-            let control = theme::subject_picker("f", &project_label(project, label_width));
+            let label_width = usize::from(project_width).saturating_sub(filter("f", "").width());
+            let control = filter("f", &project_label(project, label_width));
             let hit = Rect {
                 width: project_width.min(control.width() as u16),
                 ..project_area
@@ -483,15 +516,9 @@ impl AllNotes {
                 .push((hit, KeyCode::Char('f')));
         }
 
-        let subject_area = Rect::new(
-            project_area.right() + HEADER_GAP,
-            row.y,
-            subject_width,
-            row.height,
-        );
-        let label_width =
-            usize::from(subject_width).saturating_sub(theme::subject_picker("s", "").width());
-        let control = theme::subject_picker("s", &truncate(&subject, label_width));
+        let subject_area = Rect::new(project_area.right() + gap, row.y, subject_width, row.height);
+        let label_width = usize::from(subject_width).saturating_sub(filter("s", "").width());
+        let control = filter("s", &truncate(&subject, label_width));
         frame.render_widget(control, subject_area);
         self.header_hits
             .borrow_mut()

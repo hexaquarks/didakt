@@ -171,6 +171,7 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
     let choices = Sources::combinations();
     let cardiac = subject_route("d033", Feed::Recent, &[Provider::OpenAlex]).unwrap();
     let europe = Route::EuropePmc(Some("epmc:cardiology"));
+    let doaj = Route::Doaj(Some("doaj:cardiology-and-cardiovascular-medicine"));
 
     for &enabled in &choices {
         for &selected in &choices {
@@ -194,6 +195,8 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
             Some(Route::Arxiv(None))
         } else if allows(Provider::EuropePmc) {
             Some(Route::EuropePmc(None))
+        } else if allows(Provider::Doaj) {
+            Some(Route::Doaj(None))
         } else {
             Repository::ALL
                 .into_iter()
@@ -204,6 +207,8 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
             Some(cardiac)
         } else if allows(Provider::EuropePmc) {
             Some(europe)
+        } else if allows(Provider::Doaj) {
+            Some(doaj)
         } else {
             allows(Provider::Repository(Repository::Hal)).then_some(Route::Repository(
                 Repository::Hal,
@@ -212,6 +217,10 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
         };
         assert_eq!(sources.resolve(sources.global()), global);
         assert_eq!(sources.resolve(cardiac), scoped);
+        assert_eq!(
+            sources.resolve(doaj),
+            allows(Provider::Doaj).then_some(doaj)
+        );
 
         let (arxiv, next_arxiv) = arxiv::Client::capture_requests();
         let (external, mut updates) = openalex::Client::capture_requests();
@@ -234,6 +243,8 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
             Route::Repository(Repository::Usgs, None),
             cardiac,
             europe,
+            doaj,
+            Route::Doaj(None),
         ] {
             let query = Query::new(route, "heart").unwrap();
             let request = Request {
@@ -260,6 +271,7 @@ fn every_source_intersection_dispatches_only_the_expected_requests() {
         let today = OffsetDateTime::now_utc().date();
         for filter in [
             ArrivalFilter::EuropePmc("epmc:cardiology"),
+            ArrivalFilter::Doaj("doaj:cardiology-and-cardiovascular-medicine"),
             ArrivalFilter::Repository(Repository::Hal, "hal:materials-science"),
             ArrivalFilter::Repository(Repository::PsyArxiv, "psyarxiv:clinical-psychology"),
             ArrivalFilter::Repository(Repository::Osti, "osti:materials-science"),

@@ -1,6 +1,7 @@
 // Location URLs come from publishers and repositories. Check each redirect before
 // connecting and pin the approved addresses so a second DNS lookup cannot change them.
 use std::{
+    collections::HashMap,
     fs,
     io::{self, Write},
     net::{IpAddr, Ipv4Addr},
@@ -62,6 +63,29 @@ fn is_pmc_bucket(domain: &str, path: &str) -> bool {
     first.starts_with("s3") && path.split('/').find(|part| !part.is_empty()) == Some(BUCKET)
 }
 
+pub(crate) fn publisher_url(source: &str) -> Option<Url> {
+    let url = external_url(source)?;
+    let host = url.domain()?.trim_end_matches('.');
+    let excluded = [
+        "arxiv.org",
+        "europepmc.org",
+        "ebi.ac.uk",
+        "ncbi.nlm.nih.gov",
+        "unpaywall.org",
+        "huggingface.co",
+    ];
+    if excluded.iter().any(|domain| {
+        host == *domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    }) {
+        return None;
+    }
+
+    Some(url)
+}
+
 fn public_url(source: &str) -> Option<Url> {
     let mut url = Url::parse(source).ok()?;
     let domain = url.domain()?.trim_end_matches('.');
@@ -70,6 +94,10 @@ fn public_url(source: &str) -> Option<Url> {
         || !url.username().is_empty()
         || url.password().is_some()
         || !domain.contains('.')
+        || domain == "shs-conferences.org"
+        || domain.ends_with(".shs-conferences.org")
+        || domain == "doaj.org"
+        || domain.ends_with(".doaj.org")
         || domain == "openalex.org"
         || domain.ends_with(".openalex.org")
         || domain.ends_with(".local")
@@ -145,10 +173,73 @@ fn denied(error: DiscoveryError) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, error.into_message())
 }
 
+#[derive(Debug, Default)]
+pub(super) struct Publishers {
+    hosts: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Host>>>>,
+}
+
+#[derive(Debug, Default)]
+struct Host {
+    next: Option<tokio::time::Instant>,
+    retry: Option<tokio::time::Instant>,
+}
+
+impl Host {
+    fn restrict(&mut self, delay: Option<Duration>) {
+        let now = tokio::time::Instant::now();
+        let default = Duration::from_secs(900);
+        let delay = delay.filter(|value| !value.is_zero()).unwrap_or(default);
+        self.retry = Some(now.checked_add(delay).unwrap_or(now + default));
+    }
+}
+
+impl Publishers {
+    fn host(&self, domain: &str) -> io::Result<Arc<tokio::sync::Mutex<Host>>> {
+        let mut hosts = self.hosts.lock().map_err(|_| unavailable())?;
+        if hosts.len() >= 256 {
+            let now = tokio::time::Instant::now();
+            hosts.retain(|_, host| {
+                Arc::strong_count(host) > 1
+                    || host.try_lock().map_or(true, |state| {
+                        state.next > Some(now) || state.retry > Some(now)
+                    })
+            });
+            if hosts.len() >= 256 && !hosts.contains_key(domain) {
+                return Err(unavailable());
+            }
+        }
+
+        Ok(hosts.entry(domain.to_owned()).or_default().clone())
+    }
+
+    async fn send(&self, url: Url) -> io::Result<reqwest::Response> {
+        let host = self.host(url.domain().ok_or_else(unavailable)?.trim_end_matches('.'))?;
+        let mut state = host.lock().await;
+        if state.retry > Some(tokio::time::Instant::now()) {
+            return Err(unavailable());
+        }
+        if let Some(next) = state.next {
+            tokio::time::sleep_until(next).await;
+        }
+
+        state.next = Some(tokio::time::Instant::now() + Duration::from_millis(500));
+        let response = request(url).await?;
+        let delay = crate::openalex::retry_after(response.headers());
+        if matches!(response.status().as_u16(), 401 | 403 | 429 | 451 | 503) || delay.is_some() {
+            state.restrict(delay);
+            return Err(unavailable());
+        }
+
+        Ok(response)
+    }
+}
+
 async fn fetch(
     cache: &PdfCache,
     mut url: Url,
     file: &mut NamedTempFile,
+    publishers: Option<&Publishers>,
+    redirect: fn(&str) -> Option<Url>,
     pinned: Option<Repository>,
 ) -> io::Result<()> {
     for _ in 0..=MAX_REDIRECTS {
@@ -164,7 +255,10 @@ async fn fetch(
             ),
             None => None,
         };
-        let mut response = request(url).await?;
+        let mut response = match publishers {
+            Some(publishers) => publishers.send(url).await?,
+            None => request(url).await?,
+        };
         if let Some(repo) = repository {
             let gate = cache.repositories.gate(repo);
             gate.observe(&response);
@@ -193,7 +287,7 @@ async fn fetch(
                 repository_redirect(repo, response.url(), target.as_str())
                     .ok_or_else(unavailable)?
             } else {
-                external_url(target.as_str()).ok_or_else(unavailable)?
+                redirect(target.as_str()).ok_or_else(unavailable)?
             };
             continue;
         }
@@ -250,25 +344,42 @@ impl PdfCache {
         let url = public_url(source)
             .filter(|url| repo.permits_file(native, version, url))
             .ok_or_else(unavailable)?;
-        self.stage_url(url, Some(repo)).await
+        self.stage_url(url, None, external_url, Some(repo)).await
     }
 
     pub(crate) async fn stage_external(&self, source: &str) -> io::Result<NamedTempFile> {
         let url = external_url(source).ok_or_else(unavailable)?;
-        self.stage_url(url, None).await
+        self.stage_url(url, Some(&self.publishers), external_url, None)
+            .await
     }
 
     pub(crate) async fn stage_reserved_article(&self, source: &str) -> io::Result<NamedTempFile> {
         let url = public_url(source)
             .filter(|url| url.domain() == Some(PMC_CLOUD))
             .ok_or_else(unavailable)?;
-        self.stage_url(url, None).await
+        self.stage_url(url, None, external_url, None).await
     }
 
-    async fn stage_url(&self, url: Url, pinned: Option<Repository>) -> io::Result<NamedTempFile> {
+    pub(crate) async fn stage_publisher(&self, source: &str) -> io::Result<NamedTempFile> {
+        let url = publisher_url(source).ok_or_else(unavailable)?;
+        self.stage_url(url, Some(&self.publishers), publisher_url, None)
+            .await
+    }
+
+    async fn stage_url(
+        &self,
+        url: Url,
+        publishers: Option<&Publishers>,
+        redirect: fn(&str) -> Option<Url>,
+        pinned: Option<Repository>,
+    ) -> io::Result<NamedTempFile> {
         fs::create_dir_all(self.directory())?;
         let mut staged = NamedTempFile::new_in(self.directory())?;
-        tokio::time::timeout(TRANSFER_TIMEOUT, fetch(self, url, &mut staged, pinned)).await??;
+        tokio::time::timeout(
+            TRANSFER_TIMEOUT,
+            fetch(self, url, &mut staged, publishers, redirect, pinned),
+        )
+        .await??;
 
         Ok(staged)
     }
@@ -297,7 +408,8 @@ impl PdfCache {
             .arg(script.path())
             .arg(staged.path())
             .arg(MAX_DISCOVERY_PAGES.to_string());
-        if version.is_some() || Repository::identify(work).is_some() {
+        let doaj = crate::paper::valid_doaj_id(work);
+        if doaj || version.is_some() || Repository::identify(work).is_some() {
             command.arg("readable");
         }
         let child = command
@@ -314,6 +426,7 @@ impl PdfCache {
             _ if Repository::identify(work).is_some() => {
                 PaperId::repository(work, version, &digest)
             }
+            None if doaj => PaperId::doaj(work, &digest),
             None => PaperId::openalex(work, &digest),
             Some(_) => None,
         }
@@ -348,6 +461,44 @@ pub(super) fn check_edition_digest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doaj_publisher_capacity_preserves_active_and_restricted_hosts() {
+        let publishers = Publishers::default();
+        let active = publishers.host("active.example").unwrap();
+        for index in 0..255 {
+            let host = publishers.host(&format!("{index}.example")).unwrap();
+            host.blocking_lock().restrict(None);
+        }
+
+        assert!(publishers.host("new.example").is_err());
+        assert!(Arc::ptr_eq(
+            &active,
+            &publishers.host("active.example").unwrap()
+        ));
+
+        drop(active);
+        assert!(publishers.host("new.example").is_ok());
+        let restricted = publishers.host("0.example").unwrap();
+        assert!(restricted.blocking_lock().retry.is_some());
+    }
+
+    #[test]
+    fn doaj_restricted_publisher_leaves_no_staged_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let host = cache.publishers.host("journal.example").unwrap();
+        host.blocking_lock().restrict(None);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(cache.stage_publisher("https://journal.example./paper.pdf"));
+        assert_eq!(result.unwrap_err().to_string(), unavailable().to_string());
+        assert!(directory.path().read_dir().unwrap().next().is_none());
+        assert!(publisher_url("https://export.arxiv.org/paper.pdf").is_none());
+    }
 
     #[test]
     fn repository_redirects_preserve_the_trusted_host_family_and_edition() {
@@ -494,6 +645,76 @@ mod tests {
             assert!(!public_address(address.parse().unwrap()));
         }
         assert!(external_url("https://arxiv.org/pdf/2501.12345").is_some());
+    }
+
+    #[test]
+    fn external_links_and_redirects_never_enter_doaj() {
+        for target in ["doaj.org", "doaj.org.", "www.doaj.org", "api.doaj.org."] {
+            let url = format!("https://{target}/article/1");
+            assert!(external_url(&url).is_none());
+            assert!(publisher_url(&url).is_none());
+        }
+        assert!(external_url("https://publisher.example/paper.pdf").is_some());
+    }
+
+    #[test]
+    fn publisher_limits_are_shared_by_host_and_survive_missing_or_zero_delays() {
+        let publishers = Publishers::default();
+        let host = publishers.host("restricted.example").unwrap();
+        for delay in [
+            None,
+            Some(Duration::ZERO),
+            Some(Duration::MAX),
+            Some(Duration::from_secs(3000)),
+        ] {
+            let now = tokio::time::Instant::now();
+            host.blocking_lock().restrict(delay);
+            let shared = publishers.host("restricted.example").unwrap();
+            let until = shared.blocking_lock().retry.unwrap();
+            let minimum = if delay == Some(Duration::from_secs(3000)) {
+                3000
+            } else {
+                900
+            };
+            assert!(until >= now + Duration::from_secs(minimum));
+            let other = publishers.host("other.example").unwrap();
+            assert!(other.blocking_lock().retry.is_none());
+        }
+    }
+
+    #[test]
+    fn doaj_saved_editions_remain_distinct_even_for_one_trailing_byte() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let work = "0123456789abcdef0123456789abcdef";
+        let verify = |bytes: &[u8]| {
+            let mut file = NamedTempFile::new_in(directory.path()).unwrap();
+            file.write_all(bytes).unwrap();
+            runtime.block_on(cache.accept_copy(work, None, file))
+        };
+
+        assert!(verify(include_bytes!("../../tests/fixtures/graphics-pages.pdf")).is_err());
+        let mut bytes = include_bytes!("../../tests/fixtures/pixel-smoke.pdf").to_vec();
+        let original = verify(&bytes).unwrap();
+        cache.open(&original, "").unwrap();
+        bytes.push(b' ');
+        let revised = verify(&bytes).unwrap();
+        assert_ne!(original, revised);
+        cache.open(&revised, "").unwrap();
+        drop(cache);
+
+        let reopened = PdfCache::new(directory.path().to_owned());
+        reopened.open(&original, "").unwrap();
+        reopened.open(&revised, "").unwrap();
+        let original_path = reopened.cached_path(&original).unwrap();
+        assert_ne!(original_path, reopened.cached_path(&revised).unwrap());
+        fs::write(original_path, bytes).unwrap();
+        assert!(reopened.open(&original, "").is_err());
+        reopened.open(&revised, "").unwrap();
     }
 
     #[test]

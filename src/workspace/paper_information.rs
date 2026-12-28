@@ -6,7 +6,7 @@ use ratatui::{
     layout::{Constraint, Position, Rect},
     style::Style,
     text::Line,
-    widgets::{Block, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
 use super::{text::search_paste, view};
@@ -57,7 +57,6 @@ impl Dialog {
             page: Cell::default(),
             scrollbar: RefCell::default(),
         };
-        dialog.space();
 
         let title = search_paste(&paper.title);
         let heading = if title.is_empty() {
@@ -90,6 +89,7 @@ impl Dialog {
             }
             PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),
+            PaperId::Doaj { doaj_id, .. } => (format!("DOAJ {doaj_id}"), "Published"),
             PaperId::EuropePmc { pmcid, .. } => (format!("Europe PMC {pmcid}"), "Published"),
             PaperId::OpenAlex { openalex_id, .. } => {
                 (format!("OpenAlex {openalex_id}"), "Published")
@@ -97,6 +97,15 @@ impl Dialog {
         };
         if let Some(date) = paper.published_at {
             dialog.push(&format!("{date_label}  {}", date.date()), theme::dialog());
+        } else if let Some(year) = paper.publication_year() {
+            dialog.push(&format!("{date_label}  {year}"), theme::dialog());
+        }
+        if let Some(indexed) = paper
+            .publication
+            .as_ref()
+            .and_then(|details| details.indexed_at)
+        {
+            dialog.push(&format!("Indexed  {}", indexed.date()), theme::dialog());
         }
         dialog.push(&source, theme::muted());
         if !paper.categories.is_empty() {
@@ -200,13 +209,7 @@ impl Dialog {
             Constraint::Length(max_height - unused as u16),
         );
         self.area.set(area);
-        let block = Block::bordered()
-            .border_style(theme::focus_rail(true))
-            .style(theme::dialog())
-            .title(Line::styled(" Paper information ", theme::dialog_title()));
-
-        frame.render_widget(Clear, area);
-        frame.render_widget(block, area);
+        theme::draw_dialog(frame, area, "Paper information");
 
         let [content, rule, footer] =
             view::shortcut_rows(view::dialog_content(area), footer_rows, 1);
@@ -239,13 +242,30 @@ impl Dialog {
         frame.render_widget(close, close_area);
 
         let cite_x = close_area.right().saturating_add(gap as u16);
-        let cite_width = footer
-            .right()
-            .saturating_sub(cite_x)
-            .min(cite.width() as u16);
-        let cite_area = Rect::new(cite_x, footer.y, cite_width, close_area.height);
+        let cite_width = cite.width() as u16;
+        let cite_area = if footer.right().saturating_sub(cite_x) >= cite_width {
+            Rect::new(cite_x, footer.y, cite_width, close_area.height)
+        } else {
+            Rect::new(cite_x, footer.y, 0, 0)
+        };
         self.cite.set(cite_area);
         frame.render_widget(cite, cite_area);
+
+        if self.limit.get() > 0 {
+            let reserved = if self.doi_link.is_some() && !stacked {
+                copy.width() as u16 + 1
+            } else {
+                0
+            };
+            let x = cite_area.right() + reserved + 2;
+            let rest = Rect::new(
+                x,
+                footer.y,
+                footer.right().saturating_sub(x),
+                close_area.height,
+            );
+            theme::draw_keys(frame, rest, &[("↑/↓", "Scroll")], false);
+        }
 
         self.copy.set(Rect::default());
         if self.doi_link.is_none() || footer.height < footer_rows {
@@ -466,10 +486,17 @@ mod tests {
             doi: Some("doi:10.1234/Study".into()),
             ..Default::default()
         });
+        let cite = Event::Key(KeyEvent::from(KeyCode::Char('y')));
         for (width, height) in [(26, 5), (10, 6)] {
             terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
             assert!(dialog.copy.get().is_empty());
+            let shows_cite = terminal.backend().to_string().contains("y  Cite");
+            assert_eq!(shows_cite, width == 26);
+            assert_eq!(
+                crate::workspace::cite::requested(&cite, dialog.cite.get()),
+                shows_cite
+            );
             assert!(!dialog.handle(key.clone(), &mut graphics));
             assert!(!dialog.copy_requested);
             assert!(!graphics.is_pending());
@@ -480,6 +507,7 @@ mod tests {
         assert!(!dialog.handle(key, &mut graphics));
         let compact = terminal.backend().to_string();
         assert!(compact.contains("Copy DOI link"));
+        assert!(crate::workspace::cite::requested(&cite, dialog.cite.get()));
         assert!(compact.contains("Close"));
         wait_for_feedback(&mut graphics, "Copy failed");
 

@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
 };
 
@@ -24,6 +24,9 @@ pub struct Project {
     name: String,
     archived: bool,
     papers: Vec<PaperId>,
+    // Removing and then restoring a member can leave the paper list identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_paper_removal: Option<Uuid>,
     // Preserve unrecognized project data when rewriting the shared research file.
     #[serde(flatten)]
     extra_fields: BTreeMap<String, serde_json::Value>,
@@ -46,11 +49,35 @@ impl Project {
         &self.papers
     }
 
+    pub(crate) fn last_paper_removal(&self) -> Option<Uuid> {
+        self.last_paper_removal
+    }
+
+    fn remove_paper(&mut self, paper: &PaperId) -> bool {
+        let Some(index) = self.papers.iter().position(|member| member == paper) else {
+            return false;
+        };
+
+        self.papers.remove(index);
+        self.last_paper_removal = Some(Uuid::new_v4());
+        true
+    }
+
     fn extend_papers(&mut self, papers: impl IntoIterator<Item = PaperId>) -> usize {
         let initial_count = self.papers.len();
-        for paper in papers {
-            if !self.papers.contains(&paper) {
-                self.papers.push(paper);
+        let papers = papers.into_iter();
+
+        // Keep small edits allocation-free for existing members. For bulk
+        // selections, avoid scanning the growing project for every edition.
+        if papers.size_hint().0 >= 32 {
+            let mut seen: HashSet<_> = self.papers.iter().cloned().collect();
+            let additions = papers.filter(|paper| seen.insert(paper.clone()));
+            self.papers.extend(additions);
+        } else {
+            for paper in papers {
+                if !self.papers.contains(&paper) {
+                    self.papers.push(paper);
+                }
             }
         }
 
@@ -108,10 +135,12 @@ impl ProjectCommand {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectMemberships {
     pub active: usize,
     pub archived: usize,
+    // Consent covers the exact projects and their membership at confirmation time.
+    by_id: HashMap<ProjectId, (bool, Option<Uuid>)>,
 }
 
 impl Projects {
@@ -169,27 +198,29 @@ impl Projects {
     }
 
     pub fn memberships(&self, paper: &PaperId) -> ProjectMemberships {
-        let mut counts = ProjectMemberships::default();
+        let mut memberships = ProjectMemberships::default();
         for project in &self.records {
-            if project.papers.contains(paper) {
-                if project.archived {
-                    counts.archived += 1;
-                } else {
-                    counts.active += 1;
-                }
+            if !project.papers.contains(paper) {
+                continue;
+            }
+
+            let state = (project.archived, project.last_paper_removal);
+            memberships.by_id.insert(project.id, state);
+            if project.archived {
+                memberships.archived += 1;
+            } else {
+                memberships.active += 1;
             }
         }
 
-        counts
+        memberships
     }
 
     /// Remove library membership in every project during coordinated Saved removal.
     pub fn remove_saved_edition(&mut self, paper: &PaperId) -> bool {
         let mut changed = false;
         for project in &mut self.records {
-            let before = project.papers.len();
-            project.papers.retain(|member| member != paper);
-            changed |= before != project.papers.len();
+            changed |= project.remove_paper(paper);
         }
 
         changed
@@ -219,6 +250,7 @@ impl Projects {
             name,
             archived: false,
             papers: Vec::new(),
+            last_paper_removal: None,
             extra_fields: BTreeMap::new(),
         };
         project.extend_papers(papers);
@@ -264,11 +296,7 @@ impl Projects {
 
     pub fn remove_paper(&mut self, id: ProjectId, paper: &PaperId) -> Result<bool, ProjectError> {
         let index = self.active_index(id)?;
-        let project_papers = &mut self.records[index].papers;
-        let initial_count = project_papers.len();
-
-        project_papers.retain(|member| member != paper);
-        Ok(project_papers.len() != initial_count)
+        Ok(self.records[index].remove_paper(paper))
     }
 
     fn index(&self, id: ProjectId) -> Result<usize, ProjectError> {

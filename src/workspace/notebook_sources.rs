@@ -13,6 +13,7 @@ use crate::paper::PaperId;
 
 const REPOSITORY_PREFIX: &str = "didakt://repository/";
 const EUROPE_PMC_PREFIX: &str = "didakt://europe-pmc/";
+const DOAJ_PREFIX: &str = "didakt://doaj/";
 const OPENALEX_PREFIX: &str = "didakt://openalex/";
 const SOURCE_PREFIX: &str = "didakt://arxiv/";
 const PAGE_QUERY_PREFIX: &str = "?p=";
@@ -103,6 +104,12 @@ impl SourceLink {
             } => {
                 format!("{EUROPE_PMC_PREFIX}{pmcid}.{version}/{pdf_digest}")
             }
+            PaperId::Doaj {
+                doaj_id,
+                pdf_digest,
+            } => {
+                format!("{DOAJ_PREFIX}{doaj_id}/{pdf_digest}")
+            }
             PaperId::OpenAlex {
                 openalex_id,
                 pdf_digest,
@@ -131,6 +138,9 @@ impl SourceLink {
         } else if let Some(path) = edition.strip_prefix(REPOSITORY_PREFIX) {
             let (work, digest) = path.split_once('/')?;
             PaperId::repository_edition(work, digest)?
+        } else if let Some(path) = edition.strip_prefix(DOAJ_PREFIX) {
+            let (work, digest) = path.split_once('/')?;
+            PaperId::doaj(work, digest)?
         } else if let Some(path) = edition.strip_prefix(OPENALEX_PREFIX) {
             let (work, digest) = path.split_once('/')?;
             PaperId::openalex(work, digest)?
@@ -248,6 +258,27 @@ mod tests {
             paper_id: paper(id, version),
             page: page.map(|page| NonZeroUsize::new(page).unwrap()),
         }
+    }
+
+    #[test]
+    fn doaj_notebook_link_and_cached_filename_pin_the_same_edition() {
+        use crate::paper_files::{external_edition, file_stem};
+
+        let work = "0123456789abcdef0123456789abcdef";
+        let digest = blake3::hash(b"original").to_hex();
+        let destination = format!("didakt://doaj/{work}/{digest}?p=4");
+        let source = SourceLink::parse_destination(&destination).unwrap();
+        let id = source.paper_id();
+        let stem = file_stem(id).unwrap();
+
+        assert_eq!(id.work_id(), work);
+        assert_eq!(id.version(), None);
+        assert_eq!(id.source_url(), format!("https://doaj.org/article/{work}"));
+        assert_eq!(id.label(), format!("DOAJ {work}@{digest:.8}"));
+        assert_eq!(external_edition(&stem).as_ref(), Some(id));
+        assert_eq!(source.page().unwrap().get(), 4);
+        assert_eq!(extract(&source.markdown_link()), vec![source]);
+        assert!(external_edition(&format!("doaj-{work}-short")).is_none());
     }
 
     #[test]

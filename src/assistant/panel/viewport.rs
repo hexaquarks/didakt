@@ -2,6 +2,7 @@ use ratatui::{Frame, buffer::CellWidth, layout::Rect, style::Style, text::Line};
 
 use crate::assistant::{citations, prompt::Turn};
 use crate::markdown::SoftWraps;
+use crate::scrollbar::{ListRows, ListScroll};
 use crate::theme;
 
 #[derive(Default)]
@@ -9,6 +10,8 @@ pub(in crate::assistant) struct Transcript {
     pub offset: usize,
     pub bottom: usize,
     pub button: Rect,
+    pub scrollbar: ListScroll,
+    pub(super) history: Option<super::history::History>,
     unread_reply: bool,
     unread_preview: bool,
     position: TranscriptPosition,
@@ -31,6 +34,11 @@ struct Anchor {
 }
 
 impl Transcript {
+    pub fn leave_tab(&mut self) {
+        self.history = None;
+        self.hide_controls();
+    }
+
     pub fn open_saved_history(&mut self) {
         self.position = TranscriptPosition::SavedHistory;
     }
@@ -150,7 +158,22 @@ impl Transcript {
         }
     }
 
-    pub fn draw_button(&mut self, frame: &mut Frame, gap: Rect) {
+    pub fn hide_controls(&mut self) {
+        self.button = Rect::default();
+        self.scrollbar.clear_geometry();
+        self.scrollbar.cancel_drag();
+    }
+
+    pub fn draw_controls(&mut self, frame: &mut Frame, history: Rect, gap: Rect, focused: bool) {
+        if history.is_empty() || self.bottom == 0 {
+            self.hide_controls();
+            return;
+        }
+
+        let rows = ListRows::single_lines(self.starts.len(), history.height);
+        self.scrollbar
+            .draw(frame, history, rows, self.offset, focused);
+
         self.button = Rect::default();
         if !self.paused() || self.offset >= self.bottom || gap.is_empty() {
             return;

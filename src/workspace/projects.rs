@@ -1,6 +1,5 @@
 mod bibliography;
 mod dialog;
-mod list;
 mod native;
 
 pub(super) use bibliography::ExportDialog;
@@ -21,7 +20,7 @@ use crate::{
     projects::{Project, ProjectCommand, ProjectId, Projects},
 };
 
-use super::keybindings::ACTIONS_KEY;
+use super::{keybindings::ACTIONS_KEY, list};
 
 use dialog::{Dialog, DialogAction};
 use list::Cursor;
@@ -53,6 +52,12 @@ pub(super) enum ProjectOption {
 pub(super) struct ProjectWrite {
     pub(super) command: ProjectCommand,
     pub(super) ensure_saved: Option<Box<ProjectSourceSave>>,
+    pub(super) expected: Option<ProjectGuard>,
+}
+
+pub(super) enum ProjectGuard {
+    Name(String),
+    LastRemoval(Option<uuid::Uuid>),
 }
 
 pub(super) struct ProjectSourceSave {
@@ -109,8 +114,8 @@ impl ProjectUi {
         self.feedback.as_deref()
     }
 
-    pub(super) fn show_add(&mut self, id: ProjectId) {
-        self.show_dialog(Dialog::add_papers(id));
+    pub(super) fn show_add(&mut self, id: ProjectId, saved: &SavedPapers) {
+        self.show_dialog(Dialog::add_papers(id, saved));
     }
 
     pub(super) fn show_destinations(
@@ -124,7 +129,12 @@ impl ProjectUi {
 
     pub(super) fn show_remove(&mut self, id: ProjectId, paper: &Paper) {
         if let Some(project) = self.projects.get(id) {
-            self.show_dialog(Dialog::remove_paper(id, project.name(), paper));
+            self.show_dialog(Dialog::remove_paper(
+                id,
+                project.name(),
+                project.last_paper_removal(),
+                paper,
+            ));
         }
     }
 
@@ -169,6 +179,7 @@ impl ProjectUi {
             ProjectOption::Restore(id) => Some(self.submit(ProjectWrite {
                 command: ProjectCommand::Restore(id),
                 ensure_saved: None,
+                expected: None,
             })),
         }
     }
@@ -178,6 +189,14 @@ impl ProjectUi {
             return None;
         }
         if let Some(dialog) = &mut self.dialog {
+            let activation = matches!(key.code, KeyCode::Enter | KeyCode::Char(' '));
+            let selection = matches!(dialog, Dialog::Confirm(_))
+                && matches!(key.code, KeyCode::Right | KeyCode::Tab | KeyCode::BackTab);
+            if (activation || selection)
+                && dialog.key_hidden(self.screen.get(), self.error.is_some(), key.code)
+            {
+                return None;
+            }
             let action = dialog.key(key, saved, &self.projects);
             return self.dialog_action(action);
         }

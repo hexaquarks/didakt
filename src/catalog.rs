@@ -22,6 +22,9 @@ pub struct Subject {
     pub arxiv: Vec<&'static str>,
     pub repositories: Vec<RepositoryScope>,
     pub europe_pmc: Option<&'static str>,
+    pub doaj: Option<&'static str>,
+    pub doaj_codes: Vec<&'static str>,
+    pub doaj_terms: Vec<&'static str>,
     pub europe_terms: Vec<&'static str>,
     pub openalex_key: Option<&'static str>,
     pub openalex: Option<OpenAlexFilter>,
@@ -93,6 +96,9 @@ impl Catalog {
         self.subjects.iter().find(|subject| {
             subject.code.eq_ignore_ascii_case(code)
                 || subject
+                    .doaj
+                    .is_some_and(|key| key.eq_ignore_ascii_case(code))
+                || subject
                     .repositories
                     .iter()
                     .any(|scope| scope.key.eq_ignore_ascii_case(code))
@@ -129,6 +135,10 @@ impl Catalog {
                 .subjects
                 .iter()
                 .find(|subject| subject.europe_pmc == Some(key)),
+            Route::Doaj(Some(key)) => self
+                .subjects
+                .iter()
+                .find(|subject| subject.doaj == Some(key)),
             Route::Repository(_, Some(_)) => self.subjects.iter().find(|subject| {
                 subject
                     .repositories
@@ -138,6 +148,7 @@ impl Catalog {
             Route::Arxiv(None)
             | Route::OpenAlex(None)
             | Route::EuropePmc(None)
+            | Route::Doaj(None)
             | Route::Repository(_, None) => None,
         }
     }
@@ -147,6 +158,7 @@ impl Catalog {
         if matches!(
             route,
             Route::EuropePmc(_)
+                | Route::Doaj(_)
                 | Route::Repository(..)
                 | Route::OpenAlex(Some(OpenAlexFilter::Topic(_)))
         ) || !route.provider().supports(feed)
@@ -199,6 +211,13 @@ impl Subject {
             && available(Provider::EuropePmc)
         {
             return Some(Route::EuropePmc(Some(key)));
+        }
+
+        if let Some(key) = self.doaj
+            && Provider::Doaj.supports(feed)
+            && available(Provider::Doaj)
+        {
+            return Some(Route::Doaj(Some(key)));
         }
 
         self.repositories

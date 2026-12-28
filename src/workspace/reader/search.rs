@@ -110,7 +110,7 @@ impl Reader {
                 | KeyCode::End
                 | KeyCode::Backspace
                 | KeyCode::Delete => {
-                    field.editor.input(key);
+                    crate::workspace::text::edit_text(&mut field.editor, key);
                     self.update_preview();
                 }
                 _ => {}
@@ -187,7 +187,7 @@ impl Reader {
             ])
             .areas(area);
             frame.render_widget(label, prompt);
-            frame.render_widget(&field.editor, input);
+            crate::workspace::text::draw_single_line(frame, input, &field.editor);
         }
     }
 }

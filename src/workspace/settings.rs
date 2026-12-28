@@ -1,5 +1,6 @@
 mod general;
 mod providers;
+mod theme_picker;
 
 use std::{
     cell::RefCell,
@@ -12,7 +13,7 @@ use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Margin, Position, Rect},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+    widgets::{Block, Borders, Paragraph},
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,16 +25,18 @@ use crate::{
     theme,
 };
 use general::Preference;
+use theme::ThemeName;
+use theme_picker::ThemePicker;
 
 const DIALOG_WIDTH: u16 = 76;
 const DIALOG_HEIGHT: u16 = 20;
 const SIDEBAR_WIDTH: u16 = 17;
 const STACKED_WIDTH: u16 = 61;
-const PADDED_HEIGHT: u16 = 19;
+const PADDED_HEIGHT: u16 = 12;
 const LAST_PROVIDER: &str = "Keep one provider enabled";
 const SECTION_HEIGHT: u16 = 9;
-const FOOTER_RULE_HEIGHT: u16 = 16;
-const STACKED_MENU_GAP_HEIGHT: u16 = 6;
+const FOOTER_RULE_HEIGHT: u16 = 10;
+const STACKED_MENU_GAP_HEIGHT: u16 = 8;
 const PROVIDER_LABEL: &str = "Paper provider";
 const GENERAL_LABEL: &str = "General";
 const MENU_ROW_WIDTH: u16 =
@@ -88,6 +91,8 @@ pub(super) struct EditorSettings {
     pub(super) auto_copy: bool,
     pdf_fit: PdfFit,
     chat_level: ExplanationLevel,
+    #[serde(default, deserialize_with = "theme_choice")]
+    pub(super) theme: ThemeName,
 }
 
 impl Default for EditorSettings {
@@ -101,8 +106,15 @@ impl Default for EditorSettings {
             auto_copy: true,
             pdf_fit: PdfFit::default(),
             chat_level: ExplanationLevel::default(),
+            theme: ThemeName::default(),
         }
     }
+}
+
+// A bad theme name must not reset the editor or the user's provider choices.
+fn theme_choice<'de, D: serde::Deserializer<'de>>(input: D) -> Result<ThemeName, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 // "both" meant All in the picker, but records two explicit switches in Settings.
@@ -120,6 +132,30 @@ impl EditorSettings {
 
     pub(super) fn inbox_sources(self) -> Sources {
         self.inbox_provider.intersect(self.sources)
+    }
+
+    fn save(self, path: &Path, previous: Self) -> io::Result<()> {
+        // The provider picker shares this file. Merge only changed fields, preserving
+        // unknown keys and unrelated changes made since this workspace opened.
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return workspace_state::save(path, &self);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut saved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&bytes)?;
+        let before = serde_json::to_value(previous)?;
+        let after = serde_json::to_value(self)?;
+        for (name, value) in after.as_object().expect("settings serialize as an object") {
+            if before.get(name) != Some(value) {
+                saved.insert(name.clone(), value.clone());
+            }
+        }
+
+        let saved = serde_json::Value::Object(saved);
+        Self::deserialize(&saved)?;
+        workspace_state::save(path, &saved)
     }
 
     pub(super) fn path(library: &Path) -> PathBuf {
@@ -141,6 +177,8 @@ enum Control {
 
 pub(super) struct SettingsDialog {
     draft: EditorSettings,
+    original_theme: ThemeName,
+    picker: Option<ThemePicker>,
     focus: Control,
     show_sources: bool,
     detail: Provider,
@@ -161,7 +199,7 @@ struct SettingsLayout {
     sidebar: [Rect; 3],
     divider: Rect,
     content: Rect,
-    error: Rect,
+    hints: Rect,
     cancel: Rect,
     apply: Rect,
 }
@@ -186,14 +224,19 @@ impl SettingsLayout {
         let dialog = dialog_area(screen);
         let width = dialog.width;
         let stacked = width < STACKED_WIDTH;
-        let inset = if width < MENU_ROW_WIDTH + 4 { 1 } else { 2 };
+        let inset = if width < MENU_ROW_WIDTH + 6 {
+            1
+        } else {
+            1 + theme::PANEL_PADDING
+        };
         let inner = dialog.inner(Margin::new(inset, 1));
         let padded = dialog.height >= PADDED_HEIGHT;
+        let separate = inner.width < LAST_PROVIDER.len() as u16 + 22 && padded;
         let [_, body, _, actions] = Layout::vertical([
             Constraint::Length(u16::from(padded)),
             Constraint::Min(0),
             Constraint::Length(u16::from(dialog.height >= FOOTER_RULE_HEIGHT)),
-            Constraint::Length(1),
+            Constraint::Length(if separate { 2 } else { 1 }),
         ])
         .areas(inner);
 
@@ -202,14 +245,13 @@ impl SettingsLayout {
             (menu, Rect::default(), content)
         } else {
             let gap = if width >= DIALOG_WIDTH { 2 } else { 1 };
-            let [menu, mut divider, content] = Layout::horizontal([
+            let [menu, divider, content] = Layout::horizontal([
                 Constraint::Length(SIDEBAR_WIDTH),
                 Constraint::Length(1),
                 Constraint::Min(0),
             ])
             .spacing(gap)
             .areas(body);
-            divider.height = actions.bottom() - divider.y;
 
             let grouped = menu.height >= SECTION_HEIGHT;
             let [general, providers, _, keys, _] = Layout::vertical([
@@ -223,16 +265,10 @@ impl SettingsLayout {
             ([general, providers, keys], divider, content)
         };
 
-        let footer = if stacked {
-            actions
-        } else {
-            Rect {
-                x: content.x,
-                width: content.width,
-                ..actions
-            }
-        };
-        let [mut error, cancel, apply] = Layout::horizontal([
+        let [hints, footer] =
+            Layout::vertical([Constraint::Length(u16::from(separate)), Constraint::Min(0)])
+                .areas(actions);
+        let [mut shortcuts, cancel, apply] = Layout::horizontal([
             Constraint::Min(0),
             Constraint::Length(CANCEL_LABEL.len() as u16 + 4),
             Constraint::Length(APPLY_LABEL.len() as u16 + 4),
@@ -240,9 +276,8 @@ impl SettingsLayout {
         .spacing(1)
         .areas(footer);
 
-        // A very narrow footer needs its full width for the two actions.
-        if error.width < LAST_PROVIDER.len() as u16 {
-            error = Rect::new(inner.x, inner.bottom(), inner.width, 1);
+        if separate {
+            shortcuts = hints;
         }
 
         Self {
@@ -250,7 +285,7 @@ impl SettingsLayout {
             sidebar,
             divider,
             content,
-            error,
+            hints: shortcuts,
             cancel,
             apply,
         }
@@ -305,6 +340,8 @@ impl SettingsDialog {
     pub(super) fn new(draft: EditorSettings) -> Self {
         Self {
             draft,
+            original_theme: draft.theme,
+            picker: None,
             focus: Control::General,
             show_sources: false,
             detail: Provider::OpenAlex,
@@ -316,6 +353,11 @@ impl SettingsDialog {
     }
 
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<SettingsAction> {
+        if self.picker.is_some() {
+            self.handle_theme_picker(event, screen);
+            return None;
+        }
+
         // Keyboard input can arrive before the first frame supplies a terminal size.
         if screen != Rect::ZERO && !SettingsLayout::new(screen).usable() {
             return matches!(event, Event::Key(key) if key.code == KeyCode::Esc)
@@ -337,7 +379,13 @@ impl SettingsDialog {
             Event::Key(key) if key.modifiers.is_empty() || key.code == KeyCode::BackTab => {
                 match key.code {
                     KeyCode::Esc => return Some(SettingsAction::Cancel),
-                    KeyCode::Enter | KeyCode::Char(' ') => return self.activate(),
+                    KeyCode::Enter | KeyCode::Char(' ') => {
+                        if screen.is_empty()
+                            || !self.focus_area(&SettingsLayout::new(screen)).is_empty()
+                        {
+                            return self.activate();
+                        }
+                    }
                     code => self.move_focus(code),
                 }
             }
@@ -407,7 +455,9 @@ impl SettingsDialog {
         };
         let page = if self.show_sources { Sources } else { General };
 
-        if let Row(row) = self.focus {
+        if let Row(row) = self.focus
+            && row != Preference::Theme
+        {
             match key {
                 KeyCode::Left | KeyCode::Char('h') => return self.change(row, false),
                 KeyCode::Right | KeyCode::Char('l') => return self.change(row, true),
@@ -432,7 +482,7 @@ impl SettingsDialog {
             KeyCode::BackTab => match self.focus {
                 Apply => Cancel,
                 Cancel if self.show_sources => ReadableOnly,
-                Cancel => Row(Preference::ChatLevel),
+                Cancel => Row(Preference::Theme),
                 Row(row) => row.previous(),
                 ReadableOnly => Source(*providers::ORDER.last().unwrap()),
                 Source(provider) => adjacent(provider, false),
@@ -505,6 +555,21 @@ impl SettingsDialog {
         None
     }
 
+    fn focus_area(&self, layout: &SettingsLayout) -> Rect {
+        match self.focus {
+            Control::General => layout.sidebar[0],
+            Control::Sources => layout.sidebar[1],
+            Control::Keybindings => layout.sidebar[2],
+            Control::ReadableOnly => providers::pdf_row(layout),
+            Control::Source(provider) => {
+                self.provider_rows(layout).options[providers::index(provider)]
+            }
+            Control::Cancel => layout.cancel,
+            Control::Apply => layout.apply,
+            Control::Row(_) => layout.content,
+        }
+    }
+
     fn activate(&mut self) -> Option<SettingsAction> {
         match self.focus {
             Control::General => self.select(Control::Row(Preference::InputMode)),
@@ -533,6 +598,11 @@ impl SettingsDialog {
         if !layout.usable() {
             return;
         }
+        if let Some(picker) = &self.picker {
+            picker.hover(frame, hover, self.theme_menu_area(&layout));
+            return;
+        }
+
         hover.paint_all(frame, layout.sidebar);
         if self.show_sources {
             hover.paint_all(frame, self.provider_rows(&layout).options);
@@ -545,16 +615,17 @@ impl SettingsDialog {
 
     pub(super) fn draw(&self, frame: &mut Frame, quota: Option<OpenAlexQuota>) {
         let layout = SettingsLayout::new(frame.area());
-        frame.render_widget(Clear, layout.dialog);
-        frame.render_widget(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .title(Line::styled(" Settings ", theme::title(true)))
-                .border_style(theme::focus_rail(true))
-                .style(theme::dialog()),
-            layout.dialog,
-        );
-
+        let previewing =
+            self.preview_theme() != self.draft.theme || self.draft.theme != self.original_theme;
+        let notice = self.error.or(previewing.then_some("Theme preview"));
+        let title = match notice {
+            Some(message) if layout.dialog.width as usize >= message.len() + 15 => {
+                format!("Settings — {message}")
+            }
+            Some(message) => message.to_owned(),
+            None => "Settings".to_owned(),
+        };
+        theme::draw_dialog(frame, layout.dialog, &title);
         if !layout.usable() {
             frame.render_widget(
                 Line::raw("Resize terminal"),
@@ -578,7 +649,11 @@ impl SettingsDialog {
         }
 
         if layout.dialog.height >= FOOTER_RULE_HEIGHT {
-            draw_rule(frame, layout.content, layout.cancel.y - 1);
+            draw_rule(
+                frame,
+                layout.sidebar[0].union(layout.content),
+                layout.hints.y.saturating_sub(1),
+            );
         }
 
         draw_control(
@@ -593,12 +668,31 @@ impl SettingsDialog {
             APPLY_LABEL,
             self.focus == Control::Apply,
         );
-        if let Some(message) = self.error {
-            let style = theme::title(false).fg(theme::ERROR);
-            frame.render_widget(Line::styled(message, style), layout.error);
+        let action = match self.focus {
+            Control::Apply | Control::Cancel => "Select",
+            Control::Row(_) | Control::ReadableOnly | Control::Source(_) => "Change",
+            _ => "Open",
+        };
+        let mut hints = layout.hints;
+        if self.show_sources {
+            let checkbox = providers::pdf_row(&layout);
+            if hints.intersects(checkbox) {
+                hints.width = checkbox.x.saturating_sub(hints.x);
+            }
         }
+        let keys = [("Enter", action), ("Esc", "Back"), ("Tab", "Focus")];
+        let visible = !self.focus_area(&layout).is_empty();
+        theme::draw_keys(
+            frame,
+            hints,
+            &keys[usize::from(!visible)..],
+            visible && self.focus != Control::Cancel,
+        );
 
         self.draw_focus_marker(frame, &layout);
+        if let Some(picker) = &self.picker {
+            picker.draw(frame, self.theme_menu_area(&layout), self.draft.theme);
+        }
     }
 
     fn draw_menu(&self, frame: &mut Frame, layout: &SettingsLayout) {
@@ -642,19 +736,18 @@ impl SettingsDialog {
 
     // Without colors a terminal can reset reverse video before drawing the label.
     fn draw_focus_marker(&self, frame: &mut Frame, layout: &SettingsLayout) {
-        let area = match self.focus {
+        match self.focus {
             Control::Cancel | Control::Apply => return,
-            Control::ReadableOnly => providers::pdf_row(layout),
-            Control::Source(provider) => {
-                self.provider_rows(layout).options[providers::index(provider)]
-            }
             // The vertical menu already marks the focused item.
-            _ if !layout.divider.is_empty() => return,
-            Control::Row(_) => return,
-            Control::General => layout.sidebar[0],
-            Control::Sources => layout.sidebar[1],
-            Control::Keybindings => layout.sidebar[2],
-        };
+            Control::General | Control::Sources | Control::Keybindings
+                if !layout.divider.is_empty() =>
+            {
+                return;
+            }
+            _ => {}
+        }
+
+        let area = self.focus_area(layout);
         if area.is_empty() {
             return;
         }
@@ -730,7 +823,16 @@ impl Workspace {
         }
 
         if let Some(path) = &self.editor_settings_path {
-            workspace_state::save(path, &settings)?;
+            settings.save(path, self.editor_settings)?;
+        }
+
+        let updated_theme = EditorSettings {
+            theme: settings.theme,
+            ..self.editor_settings
+        };
+        if settings == updated_theme {
+            self.editor_settings = settings;
+            return Ok(());
         }
 
         if let Some(loads) = &self.pdf_loads {
@@ -802,6 +904,65 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doaj_keyboard_focus_returns_to_adjacent_sources_on_short_screens() {
+        use Control::Source;
+        use KeyCode::{BackTab, Down, Up};
+        use Provider::{Arxiv, Doaj, EuropePmc};
+
+        let mut dialog = SettingsDialog::new(Default::default());
+        dialog.select(Control::Sources);
+        dialog.select(Source(Arxiv));
+        let hal = Provider::Repository(crate::discovery::Repository::Hal);
+        for (key, expected) in [
+            (Down, EuropePmc),
+            (Down, Doaj),
+            (Down, hal),
+            (BackTab, Doaj),
+            (Up, EuropePmc),
+            (Up, Arxiv),
+        ] {
+            dialog.move_focus(key);
+            assert!(
+                dialog.focus == Source(expected),
+                "unexpected focus after {key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dialog_hidden_settings_menu_cannot_open_keybindings() {
+        let mut dialog = SettingsDialog::new(Default::default());
+        dialog.select(Control::Keybindings);
+        let enter = Event::Key(KeyCode::Enter.into());
+        let short = Rect::new(0, 0, 100, 4);
+        assert!(dialog.handle(enter.clone(), short).is_none());
+
+        let wide = Rect::new(0, 0, 100, 24);
+        assert!(matches!(
+            dialog.handle(enter, wide),
+            Some(SettingsAction::Keybindings)
+        ));
+    }
+
+    #[test]
+    fn dialog_source_settings() {
+        let mut dialog = SettingsDialog::new(Default::default());
+        dialog.show_sources = true;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(66, 4)).unwrap();
+        terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("Readable PDFs only"), "{screen}");
+
+        for error in [None, Some(LAST_PROVIDER)] {
+            dialog.error = error;
+            crate::workspace::dialog_tests::assert_dialog("Settings", "Esc", |frame| {
+                dialog.draw(frame, None)
+            });
+        }
+    }
 
     #[test]
     fn readable_only_defaults_on_and_does_not_expand_provider_choices() {

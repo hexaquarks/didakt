@@ -1,3 +1,4 @@
+use crate::scrollbar::{ListRows, ListScroll};
 use std::cell::{Cell, RefCell};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
@@ -5,13 +6,12 @@ use ratatui::{
     Frame,
     layout::{Constraint, Position, Rect},
     text::{Line, Span},
-    widgets::{Block, Clear, Paragraph},
+    widgets::Paragraph,
 };
 
 use super::{Workspace, terminal_icons, view};
 use crate::{
     discovery::{Provider, Sources},
-    scrollbar::{ListRows, ListScroll},
     theme,
 };
 
@@ -73,22 +73,53 @@ pub(super) struct Picker {
 
 struct Dialog {
     area: Rect,
+    options: [Rect; OPTION_COUNT],
     list: Rect,
+    rows: ListRows,
+    start: usize,
     rule: Rect,
     footer: Rect,
 }
 
 impl Dialog {
-    fn new(screen: Rect) -> Self {
+    fn labels_visible(&self) -> bool {
+        self.options
+            .iter()
+            .any(|row| row.width > 4 && row.height > 0)
+    }
+
+    fn new(screen: Rect, focus: Sources, scroll: &ListScroll) -> Self {
         let area = screen.centered(
             Constraint::Length(view::CHECKLIST_WIDTH),
             Constraint::Length(HEIGHT),
         );
         let content = view::dialog_content(area);
-        let [list, rule, footer] = view::shortcut_rows(content, 1, OPTION_COUNT as u16);
+        // Keep actions visible with four rows and scroll the focused choice into view.
+        let footer = u16::from(content.height >= 5);
+        let [list, rule, footer] = view::shortcut_rows(content, footer, options().len() as u16);
+        let selected = options()
+            .iter()
+            .position(|&option| option == focus)
+            .unwrap_or_default();
+        let rows = ListRows::single_lines(options().len(), list.height);
+        let body = rows.body(list);
+        let start = scroll.visible(&rows, Some(selected)).start;
+        let options = std::array::from_fn(|index| {
+            let Some(row) = index.checked_sub(start) else {
+                return Rect::default();
+            };
+            if row >= usize::from(list.height) {
+                return Rect::default();
+            }
+            Rect::new(body.x, body.y + row as u16, body.width, 1)
+        });
+
         Self {
             area,
+            options,
             list,
+            rows,
+            start,
             rule,
             footer,
         }
@@ -96,22 +127,18 @@ impl Dialog {
 }
 
 impl Picker {
-    fn visible_options(&self, list: Rect) -> [Rect; OPTION_COUNT] {
-        let mut areas = [Rect::ZERO; OPTION_COUNT];
-        let rows = ListRows::single_lines(OPTION_COUNT, list.height);
-        let selected = options().iter().position(|&choice| choice == self.focus);
-        let visible = self.scroll.borrow().visible(&rows, selected);
-        for (index, area) in visible.zip(rows.body(list).rows()) {
-            areas[index] = area;
-        }
-        areas
+    fn dialog(&self, screen: Rect) -> Dialog {
+        Dialog::new(screen, self.focus, &self.scroll.borrow())
     }
 
     fn target(&self, point: Position, screen: Rect) -> Option<Control> {
-        let dialog = Dialog::new(screen);
+        let dialog = self.dialog(screen);
         let [apply, cancel, toggle] = self.actions.get();
         if !dialog.area.contains(point) || cancel.contains(point) {
             return Some(Control::Cancel);
+        }
+        if !dialog.labels_visible() {
+            return None;
         }
         if apply.contains(point) {
             return Some(Control::Apply);
@@ -120,7 +147,8 @@ impl Picker {
             return Some(Control::Choice(self.focus));
         }
 
-        self.visible_options(dialog.list)
+        dialog
+            .options
             .into_iter()
             .zip(options())
             .find_map(|(row, choice)| row.contains(point).then_some(Control::Choice(choice)))
@@ -146,7 +174,36 @@ impl Picker {
             .unwrap_or(Sources::ALL);
     }
 
+    fn scroll_list(&mut self, mouse: crossterm::event::MouseEvent, dialog: &Dialog) -> bool {
+        let scroll = self.scroll.get_mut();
+        let previous = scroll.start();
+        if !scroll.wheel(mouse) && scroll.mouse(mouse).is_none() {
+            return false;
+        }
+
+        // Keep the draft unchanged while moving focus to the newly revealed edge.
+        let start = scroll.start();
+        if start != previous {
+            scroll.reveal_selection();
+            let window = scroll.visible(&dialog.rows, None);
+            let choices = &options()[window];
+            let enabled = |choice: &Sources| self.available(*choice);
+            let next = if start > previous {
+                choices.iter().copied().rfind(enabled)
+            } else {
+                choices.iter().copied().find(enabled)
+            };
+            // A viewport containing only disabled rows must not toggle an offscreen choice.
+            if let Some(choice) = next.or_else(|| choices.first().copied()) {
+                self.focus = choice;
+            }
+        }
+        true
+    }
+
     fn handle(&mut self, event: Event, screen: Rect) -> Option<Control> {
+        let dialog = self.dialog(screen);
+        let visible = dialog.labels_visible();
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Control::Cancel),
@@ -159,15 +216,16 @@ impl Picker {
                 }
                 KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => self.navigate(false),
                 KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => self.navigate(true),
-                KeyCode::Enter if key.kind == KeyEventKind::Press => return Some(Control::Apply),
-                KeyCode::Char(' ') if key.kind == KeyEventKind::Press => {
+                KeyCode::Enter if visible && key.kind == KeyEventKind::Press => {
+                    return Some(Control::Apply);
+                }
+                KeyCode::Char(' ') if visible && key.kind == KeyEventKind::Press => {
                     return Some(Control::Choice(self.focus));
                 }
                 _ => {}
             },
             Event::Mouse(mouse) => {
-                let scroll = self.scroll.get_mut();
-                if scroll.wheel(mouse) || scroll.mouse(mouse).is_some() {
+                if visible && self.scroll_list(mouse, &dialog) {
                     return None;
                 }
                 if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
@@ -180,9 +238,12 @@ impl Picker {
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
-        let dialog = Dialog::new(frame.area());
-        for (area, choice) in self.visible_options(dialog.list).into_iter().zip(options()) {
-            if !area.is_empty() && self.available(choice) {
+        let dialog = self.dialog(frame.area());
+        if !dialog.labels_visible() {
+            return;
+        }
+        for (area, choice) in dialog.options.into_iter().zip(options()) {
+            if self.available(choice) {
                 hover.paint(frame, area);
             }
         }
@@ -191,33 +252,29 @@ impl Picker {
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
-        let dialog = Dialog::new(frame.area());
+        let dialog = self.dialog(frame.area());
         let title = if self.save_failed {
             " Could not save settings "
         } else {
             " Providers "
         };
-        let block = Block::bordered()
-            .border_style(theme::focus_rail(true))
-            .style(theme::dialog())
-            .title(Line::styled(title, theme::dialog_title()));
-        frame.render_widget(Clear, dialog.area);
-        frame.render_widget(block, dialog.area);
+        theme::draw_dialog(frame, dialog.area, title);
 
-        for (area, choice) in self.visible_options(dialog.list).into_iter().zip(options()) {
-            if area.is_empty() {
-                continue;
-            }
-            let label = Line::from(vec![
+        for (area, choice) in dialog.options.into_iter().zip(options()) {
+            let style = if !self.available(choice) {
+                theme::muted()
+            } else if self.focus == choice {
+                theme::title(true).bg(theme::PICKER_SELECTION)
+            } else {
+                theme::dialog()
+            };
+
+            let line = Line::from(vec![
                 terminal_icons::checkbox(choice == self.choice),
                 Span::raw(label(choice)),
             ]);
-            let mut line = theme::choice_line(label, self.focus == choice, true);
+            frame.render_widget(Paragraph::new(line).style(style), area);
             if !self.available(choice) {
-                line = line.style(theme::muted());
-            }
-            frame.render_widget(Paragraph::new(line).style(theme::dialog()), area);
-            if !self.available(choice) && area.width >= 22 {
                 frame.render_widget(
                     Line::styled("Disabled", theme::muted()).right_aligned(),
                     area,
@@ -225,14 +282,21 @@ impl Picker {
             }
         }
 
-        let rows = ListRows::single_lines(OPTION_COUNT, dialog.list.height);
-        let selected = options().iter().position(|&choice| choice == self.focus);
-        let mut scroll = self.scroll.borrow_mut();
-        let start = scroll.visible(&rows, selected).start;
-        scroll.draw(frame, dialog.list, rows, start, true);
+        if !dialog.labels_visible() {
+            self.scroll.borrow_mut().clear_geometry();
+            self.actions.set([Rect::default(); 3]);
+            return;
+        }
+
+        self.scroll
+            .borrow_mut()
+            .draw(frame, dialog.list, dialog.rows, dialog.start, true);
         view::draw_footer_rule(frame, dialog.rule);
-        self.actions
-            .set(view::draw_checklist_actions(frame, dialog.footer));
+        self.actions.set(view::draw_checklist_actions(
+            frame,
+            dialog.footer,
+            self.available(self.focus),
+        ));
     }
 }
 
@@ -267,7 +331,6 @@ impl Workspace {
 
         match picker.handle(event, self.screen.get()) {
             Some(Control::Choice(choice)) if picker.available(choice) => {
-                picker.scroll.get_mut().reveal_selection();
                 picker.focus = choice;
                 picker.choice = if picker.choice == choice {
                     Sources::ALL
@@ -294,5 +357,129 @@ impl Workspace {
             _ => {}
         }
         true
+    }
+}
+
+#[test]
+fn dialog_save_failure() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    picker.save_failed = true;
+    super::dialog_tests::assert_dialog("Could not save settings", "Esc", |frame| {
+        picker.draw(frame)
+    });
+}
+
+#[test]
+fn dialog_ignores_unlabelled_provider_clicks_and_keys() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    let click = |screen| {
+        let row = Dialog::new(screen, Sources::ALL, &ListScroll::default()).options[1];
+        Event::Mouse(crossterm::event::MouseEvent {
+            column: row.x,
+            row: row.y,
+            kind: MouseEventKind::Down(MouseButton::Left),
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        })
+    };
+
+    let tiny = Rect::new(0, 0, 4, 8);
+    for event in [
+        click(tiny),
+        Event::Key(KeyCode::Char(' ').into()),
+        Event::Key(KeyCode::Enter.into()),
+    ] {
+        assert!(picker.handle(event, tiny).is_none());
+    }
+    let wide = Rect::new(0, 0, 120, 32);
+    assert!(matches!(
+        picker.handle(click(wide), wide),
+        Some(Control::Choice(Sources::ARXIV))
+    ));
+}
+
+#[test]
+fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
+    use crossterm::event::{KeyModifiers, MouseEvent};
+
+    let mouse = |row: Rect, kind| {
+        Event::Mouse(MouseEvent {
+            column: row.x,
+            row: row.y,
+            kind,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let draw = |workspace: &Workspace, screen: Rect| {
+        let picker = workspace.provider_picker.as_ref().unwrap();
+        let backend = ratatui::backend::TestBackend::new(screen.width, screen.height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| picker.draw(frame)).unwrap();
+        picker.dialog(screen)
+    };
+
+    for height in [7, 8] {
+        let screen = Rect::new(0, 0, 80, height);
+        let mut workspace = Workspace::default();
+        workspace.screen.set(screen);
+        workspace.open_provider_picker();
+        let initial = draw(&workspace, screen);
+        assert!(initial.options[4].is_empty());
+
+        workspace.handle_provider_picker(mouse(initial.options[1], MouseEventKind::ScrollDown));
+        let picker = workspace.provider_picker.as_ref().unwrap();
+        assert_eq!(
+            picker.focus,
+            options()[picker
+                .dialog(screen)
+                .options
+                .iter()
+                .rposition(|rect| !rect.is_empty())
+                .unwrap()]
+        );
+        assert_eq!(picker.choice, Sources::ALL);
+
+        draw(&workspace, Rect::new(0, 0, 80, 18));
+        let scrolled = draw(&workspace, screen);
+        assert!(!scrolled.options[4].is_empty());
+        let click = MouseEventKind::Down(MouseButton::Left);
+        workspace.handle_provider_picker(mouse(scrolled.options[4], click));
+        workspace.handle_provider_picker(Event::Key(KeyCode::Enter.into()));
+        assert_eq!(
+            workspace.editor_settings.inbox_provider,
+            Sources::only(Provider::Doaj)
+        );
+
+        workspace.open_provider_picker();
+        draw(&workspace, screen);
+        workspace.handle_provider_picker(mouse(scrolled.options[1], MouseEventKind::ScrollUp));
+        let picker = workspace.provider_picker.as_ref().unwrap();
+        assert_eq!(picker.focus, Sources::ALL);
+        assert_eq!(picker.choice, Sources::only(Provider::Doaj));
+
+        let top = draw(&workspace, screen);
+        let mut track = top.list;
+        track.x = top.list.right() - 1;
+        assert_eq!(top.options[0].right(), track.x);
+        workspace.handle_provider_picker(mouse(track, click));
+        track.y = top.list.bottom() - 1;
+        workspace.handle_provider_picker(mouse(track, MouseEventKind::Drag(MouseButton::Left)));
+        workspace.handle_provider_picker(mouse(track, MouseEventKind::Up(MouseButton::Left)));
+        let bottom = draw(&workspace, screen);
+        assert!(!bottom.options[OPTION_COUNT - 1].is_empty());
+        assert!(bottom.options[0].is_empty());
+
+        let roomy = draw(&workspace, Rect::new(0, 0, 80, 18));
+        assert_eq!(roomy.options[4].width, roomy.list.width);
+        assert!(roomy.options.iter().all(|row| !row.is_empty()));
+
+        let compact = draw(&workspace, screen);
+        assert!(!compact.options[OPTION_COUNT - 1].is_empty());
+        workspace.handle_provider_picker(Event::Key(KeyCode::Char(' ').into()));
+        workspace.handle_provider_picker(Event::Key(KeyCode::Enter.into()));
+        assert_eq!(workspace.editor_settings.inbox_provider, Sources::ALL);
     }
 }

@@ -25,13 +25,15 @@ pub enum Provider {
     OpenAlex,
     EuropePmc,
     Repository(Repository),
+    Doaj,
 }
 
 impl Provider {
-    pub(crate) const ALL: [Self; 3 + Repository::ALL.len()] = [
+    pub(crate) const ALL: [Self; 4 + Repository::ALL.len()] = [
         Self::Arxiv,
         Self::OpenAlex,
         Self::EuropePmc,
+        Self::Doaj,
         Self::Repository(Repository::Hal),
         Self::Repository(Repository::PsyArxiv),
         Self::Repository(Repository::Osti),
@@ -45,6 +47,7 @@ impl Provider {
             Self::Arxiv => "arXiv",
             Self::OpenAlex => "OpenAlex",
             Self::EuropePmc => "Europe PMC",
+            Self::Doaj => "DOAJ",
             Self::Repository(repo) => repo.name(),
         }
     }
@@ -76,6 +79,7 @@ pub enum OpenAlexFilter {
 pub enum Route {
     Arxiv(Option<&'static str>),
     OpenAlex(Option<OpenAlexFilter>),
+    Doaj(Option<&'static str>),
     EuropePmc(Option<&'static str>),
     Repository(Repository, Option<&'static str>),
 }
@@ -89,6 +93,7 @@ impl Route {
         match self {
             Self::Arxiv(_) => Provider::Arxiv,
             Self::OpenAlex(_) => Provider::OpenAlex,
+            Self::Doaj(_) => Provider::Doaj,
             Self::EuropePmc(_) => Provider::EuropePmc,
             Self::Repository(repo, _) => Provider::Repository(repo),
         }

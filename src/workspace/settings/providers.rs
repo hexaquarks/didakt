@@ -239,6 +239,7 @@ fn provider_details(
 fn coverage(provider: Provider) -> &'static str {
     match provider {
         Provider::OpenAlex => "Papers across all fields",
+        Provider::Doaj => "Open access journals",
         Provider::EuropePmc => "Biomedical research",
         Provider::Arxiv => "Science and math preprints",
         Provider::Repository(Repository::Hal) => "Research across disciplines",
@@ -266,6 +267,7 @@ fn metrics(provider: Provider, quota: Option<OpenAlexQuota>, width: u16) -> Vec<
                 lines.push(metric("Daily credits", "Unavailable"));
             }
         }
+        Provider::Doaj => lines.push(metric("Requests/second", "2")),
         Provider::EuropePmc => lines.push(metric("Quota", "Unknown")),
         Provider::Repository(_) => {}
         Provider::Arxiv => lines.push(metric("Request interval", "3 seconds")),

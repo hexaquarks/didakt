@@ -641,7 +641,10 @@ fn saved_search_previews_and_cancels_without_losing_the_selected_edition() {
         for _ in "Fixture Author ".chars() {
             press(&mut workspace, KeyCode::Backspace);
         }
-        assert!(workspace.handle_paste("2501.01234v3".into()));
+        assert!(workspace.handle_paste("2501.01234v".into()));
+        assert_selected(&workspace, screen, "2501.01234v2");
+
+        press(&mut workspace, KeyCode::Char('3'));
         let preview = render_at(&workspace, width, height);
         assert!(preview.contains("1 of 3"), "{preview}");
         assert_selected(&workspace, screen, "Comet");
@@ -718,6 +721,54 @@ fn searching_a_legacy_id_ignores_case_and_the_caret_follows_focus() {
     assert_ne!(terminal.backend().buffer()[caret].bg, didakt::theme::ACCENT);
     assert!(!workspace.accepts_paste());
     assert!(library.load().unwrap().position(&id).is_some());
+}
+
+#[test]
+fn saved_search_reveals_the_draft_after_widening_and_after_deletion() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Marine observations"]);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Marine observations in Montréal".into()));
+
+    let compact = render_at(&workspace, 28, 12);
+    assert!(compact.contains("Montréal"), "{compact}");
+    let wide = render_at(&workspace, 144, 43);
+    assert!(
+        wide.contains("Search Marine observations in Montréal"),
+        "{wide}"
+    );
+
+    render_at(&workspace, 28, 12);
+    for _ in " observations in Montréal".chars() {
+        press(&mut workspace, KeyCode::Backspace);
+    }
+    let edited = render_at(&workspace, 28, 12);
+    assert!(edited.contains("Search Marine"), "{edited}");
+}
+
+#[test]
+fn saved_search_keeps_combining_marks_and_joined_glyphs_with_the_caret() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Marine observations"]);
+    press(&mut workspace, KeyCode::Char('/'));
+
+    let query = "Cafe\u{301}👩‍🔬";
+    assert!(workspace.handle_paste(query.into()));
+    press(&mut workspace, KeyCode::Left);
+    let wide = render_at(&workspace, 120, 28);
+    assert!(wide.contains(query), "{wide}");
+
+    press(&mut workspace, KeyCode::Left);
+    let compact = render_at(&workspace, 58, 18);
+    assert!(compact.contains(query), "{compact}");
+    assert!(workspace.handle_paste("X".into()));
+    assert!(render_at(&workspace, 120, 28).contains("CafXe\u{301}👩‍🔬"));
+
+    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Delete);
+    assert!(render_at(&workspace, 120, 28).contains("Search CafXe\u{301} "));
+    press(&mut workspace, KeyCode::Backspace);
+    assert!(render_at(&workspace, 120, 28).contains("Search CafX "));
 }
 
 #[test]
@@ -1051,7 +1102,15 @@ fn a_failed_removal_keeps_retry_clickable_alongside_the_error() {
         let original = fs::read(root.join(record)).unwrap();
 
         press(&mut workspace, KeyCode::Char('x'));
-        assert!(render_at(&workspace, width, height).contains("Remove from Library?"));
+        let prompt = render_at(&workspace, width, height);
+        assert!(prompt.contains("Remove from Library?"));
+        if height == 7 {
+            assert!(prompt.contains("More"));
+            press(&mut workspace, KeyCode::Right);
+            assert!(render_at(&workspace, width, height).contains("› Cancel"));
+            press(&mut workspace, KeyCode::PageDown);
+            assert!(render_at(&workspace, width, height).contains("kept."));
+        }
         fs::rename(&root, &backup).unwrap();
         fs::write(&root, "library path is unavailable").unwrap();
         press(&mut workspace, KeyCode::Right);
@@ -2073,7 +2132,7 @@ fn following_scrollbar_accepts_track_click_drag_wheel_and_resize() {
 }
 
 fn navigation_thumb(workspace: &Workspace, screen: Rect, sidebar: Rect) -> Position {
-    const THUMB_FOREGROUND: Color = Color::Rgb(108, 112, 134);
+    const THUMB_FOREGROUND: Color = didakt::theme::MUTED;
 
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
@@ -2257,7 +2316,7 @@ fn saved_cards_show_note_word_count_above_completion() {
     let note = dashboard_label(&workspace, area, "Notes  4 words");
     assert_eq!(note.y + 1, finished.y);
     assert_eq!(note.x, finished.x + 2);
-    assert_eq!(buffer[note].fg, theme::METADATA);
+    assert_eq!(buffer[note].fg, theme::TEXT);
     assert!(!render(&workspace).contains("Compare estimates"));
     assert!(!render(&workspace).contains("Second line"));
 }
@@ -2284,9 +2343,9 @@ fn dashboard_insets_card_text_and_draws_the_selection_rail_at_full_height() {
     let edition = dashboard_label(&workspace, wide, "arXiv 2501.01234v1");
     assert_eq!(edition.y, author.y);
     assert!(author.x < edition.x && edition.x < published.x);
-    assert_eq!(buffer[edition].fg, theme::MUTED);
+    assert_eq!(buffer[edition].fg, theme::TEXT);
     assert_eq!(buffer[author].fg, didakt::theme::LAVENDER);
-    assert_eq!(buffer[published].fg, didakt::theme::METADATA);
+    assert_eq!(buffer[published].fg, theme::TEXT);
 
     for y in rail.y..second_title.y - 1 {
         let cell = &buffer[Position::new(rail.x, y)];
@@ -2634,9 +2693,9 @@ fn compact_library_removal_shows_complete_keyboard_actions() {
 
     let dialog = render_at(&workspace, 44, 12);
     assert!(dialog.contains("› Cancel"), "{dialog}");
-    assert!(dialog.contains("←/→  move"), "{dialog}");
-    assert!(dialog.contains("Enter  select"), "{dialog}");
-    assert!(dialog.contains("Esc  cancel"), "{dialog}");
+    assert!(dialog.contains("←/→  Move"), "{dialog}");
+    assert!(dialog.contains("Enter  Select"), "{dialog}");
+    assert!(dialog.contains("Esc  Close"), "{dialog}");
 }
 
 #[test]
@@ -2651,8 +2710,8 @@ fn remove_from_library_confirms_the_selected_version_and_preserves_the_other_ver
         press(&mut workspace, KeyCode::Char('x'));
         let dialog = render(&workspace);
         assert!(dialog.contains("Remove from Library?"), "{dialog}");
-        assert!(dialog.contains("│ 2501.01234v2"), "{dialog}");
-        assert!(dialog.contains("│ Galaxy survey"), "{dialog}");
+        assert!(dialog.contains("│  2501.01234v2"), "{dialog}");
+        assert!(dialog.contains("│  Galaxy survey"), "{dialog}");
         assert!(!dialog.contains("0 active"), "{dialog}");
         assert!(
             dialog.contains("The PDF, notes, and chat are kept."),
@@ -3821,7 +3880,10 @@ fn paper_tabs_bulk_menu_preserves_pins_in_order_and_restores_the_nearest_reader(
     assert_eq!(paper.title, "Birch");
     assert_eq!(restored, position);
     assert!(workspace.handle_paste("still focused".into()));
-    let view = render_at(&workspace, screen.width, screen.height);
+
+    let view = wait_until_screen_at(&mut workspace, screen.width, screen.height, |view| {
+        view.contains("2/3")
+    });
     assert!(view.contains("draft still focused"), "{view}");
     let strip = view.lines().next().unwrap();
     assert_eq!(strip.matches('📌').count(), 2);
@@ -3850,7 +3912,10 @@ fn paper_tabs_keyboard_menu_closes_unpinned_and_final_tabs_at_both_sizes() {
         let mut workspace = profile.workspace();
         workspace.open(profile.paper("Aster", 1));
         wait_for_page(&mut workspace, PAGE_ONE);
-        let before = render_at(&workspace, width, height);
+
+        let before = wait_until_screen_at(&mut workspace, width, height, |screen| {
+            screen.contains("1/3")
+        });
 
         tab_shortcut(&mut workspace, 'W');
         let menu = render_at(&workspace, width, height);

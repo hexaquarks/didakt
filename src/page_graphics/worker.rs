@@ -8,6 +8,7 @@ use std::{
         mpsc::{self, Receiver, TryRecvError},
     },
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use image::DynamicImage;
@@ -28,12 +29,17 @@ pub(super) struct PageSource {
     pub(super) page: NonZeroUsize,
 }
 
-type PreparedRaster = io::Result<(Arc<DynamicImage>, Arc<DynamicImage>, PreparedPage)>;
+pub(super) struct PreparedRaster {
+    pub(super) raster: Arc<DynamicImage>,
+    pub(super) raster_time: Duration,
+    pub(super) pixels: Arc<DynamicImage>,
+    pub(super) page: PreparedPage,
+}
 
 pub(super) struct RasterJob {
     pub(super) key: PageKey,
     cancelled: Arc<AtomicBool>,
-    result: Receiver<PreparedRaster>,
+    result: Receiver<io::Result<PreparedRaster>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -67,7 +73,7 @@ impl RasterJob {
         })
     }
 
-    pub(super) fn try_finish(&self) -> Option<PreparedRaster> {
+    pub(super) fn try_finish(&self) -> Option<io::Result<PreparedRaster>> {
         match self.result.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
@@ -103,20 +109,27 @@ fn prepare_page(
     cached: Option<Arc<DynamicImage>>,
     marks: Marks,
     cancelled: &AtomicBool,
-) -> PreparedRaster {
+) -> io::Result<PreparedRaster> {
     let bounds = backend.reader_bounds(key.cells);
+    let start = Instant::now();
     let raster = page_raster(source, bounds, cached, cancelled)?;
+    let raster_time = start.elapsed();
 
     raster::check_cancelled(cancelled)?;
 
     let pixels = marks.paint(&raster, key.highlight.and_then(|hit| hit.current));
-    let page = backend.prepare_region(&pixels, key.cells, key.crop, bounds)?;
+    let page = backend.prepare_reader_page(&pixels, key.cells, key.crop, bounds)?;
 
     // A resize can invalidate a page while the terminal upload is being encoded.
     // Drop those buffers here instead of queuing them for the next UI poll.
     raster::check_cancelled(cancelled)?;
 
-    Ok((raster, pixels, page))
+    Ok(PreparedRaster {
+        raster,
+        raster_time,
+        pixels,
+        page,
+    })
 }
 
 fn page_raster(

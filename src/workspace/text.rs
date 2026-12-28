@@ -1,5 +1,20 @@
+mod editor;
+
 use ratatui::{style::Style, text::Span};
 use unicode_segmentation::UnicodeSegmentation;
+
+pub(super) use editor::{
+    align_caret, byte_at, draw_caret_row, draw_single_line, edit_text, place_caret,
+};
+
+pub(super) fn pop_grapheme(text: &mut String) -> bool {
+    let Some((start, _)) = text.grapheme_indices(true).next_back() else {
+        return false;
+    };
+
+    text.truncate(start);
+    true
+}
 
 pub(super) fn search_paste(text: &str) -> String {
     let printable: String = text
@@ -55,6 +70,19 @@ pub(super) fn truncate_with_suffix(text: &str, width: usize, suffix: &str) -> St
 
 pub(super) fn trailing_excerpt(text: &str, width: usize) -> &str {
     let text = text.trim_end();
+    let suffix = fitted_suffix(text, width);
+    let start = text.len() - suffix.len();
+    if start == 0 || text[..start].ends_with(char::is_whitespace) {
+        return suffix.trim_start();
+    }
+
+    // Prefer whole words. If the last word cannot fit, keep its complete graphemes.
+    suffix
+        .split_once(char::is_whitespace)
+        .map_or(suffix, |(_, words)| words.trim_start())
+}
+
+pub(super) fn fitted_suffix(text: &str, width: usize) -> &str {
     let mut start = text.len();
     let mut remaining = width;
     for (index, grapheme) in text.grapheme_indices(true).rev() {
@@ -67,15 +95,7 @@ pub(super) fn trailing_excerpt(text: &str, width: usize) -> &str {
         remaining = next;
     }
 
-    let suffix = &text[start..];
-    if start == 0 || text[..start].ends_with(char::is_whitespace) {
-        return suffix.trim_start();
-    }
-
-    // Prefer whole words. If the last word cannot fit, keep its complete graphemes.
-    suffix
-        .split_once(char::is_whitespace)
-        .map_or(suffix, |(_, words)| words.trim_start())
+    &text[start..]
 }
 
 fn with_suffix(text: &str, width: usize, suffix: &str) -> String {

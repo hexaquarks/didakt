@@ -8,9 +8,9 @@ use ratatui::{
 use super::{Control, EditorInputMode, PdfFit, SECTION_HEIGHT, SettingsDialog, draw_heading};
 use crate::{scrollbar::ListRows, theme};
 
-const GROUPED_ROW_OFFSETS: [u16; 4] = [2, 3, 7, 8];
-const SPACIOUS_ROW_OFFSETS: [u16; 4] = [2, 4, 8, 10];
-const SPACIOUS_HEIGHT: u16 = 12;
+const GROUPED_ROW_OFFSETS: [u16; 5] = [2, 3, 6, 7, 8];
+const SPACIOUS_ROW_OFFSETS: [u16; 5] = [2, 4, 8, 10, 12];
+const SPACIOUS_HEIGHT: u16 = 13;
 // Align both radio columns using the widest pair that fits.
 const RADIO_PREFIX: u16 = 2;
 const RADIO_GAP: u16 = 2;
@@ -31,14 +31,16 @@ pub(super) enum Preference {
     AutoCopy,
     PdfFit,
     ChatLevel,
+    Theme,
 }
 
 impl Preference {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::InputMode,
         Self::AutoCopy,
         Self::PdfFit,
         Self::ChatLevel,
+        Self::Theme,
     ];
 
     pub(super) fn next(self) -> Control {
@@ -46,7 +48,8 @@ impl Preference {
             Self::InputMode => Control::Row(Self::AutoCopy),
             Self::AutoCopy => Control::Row(Self::PdfFit),
             Self::PdfFit => Control::Row(Self::ChatLevel),
-            Self::ChatLevel => Control::Cancel,
+            Self::ChatLevel => Control::Row(Self::Theme),
+            Self::Theme => Control::Cancel,
         }
     }
 
@@ -56,6 +59,7 @@ impl Preference {
             Self::AutoCopy => Control::Row(Self::InputMode),
             Self::PdfFit => Control::Row(Self::AutoCopy),
             Self::ChatLevel => Control::Row(Self::PdfFit),
+            Self::Theme => Control::Row(Self::ChatLevel),
         }
     }
 
@@ -69,6 +73,7 @@ impl Preference {
             (Self::AutoCopy, true) => "Auto-copy",
             (Self::PdfFit, true) => "PDF",
             (Self::ChatLevel, true) => "Level",
+            (Self::Theme, _) => "Theme",
         }
     }
 }
@@ -104,6 +109,7 @@ impl SettingsDialog {
                 };
             }
             Preference::ChatLevel => draft.chat_level = draft.chat_level.step(forward),
+            Preference::Theme => self.picker = Some(super::ThemePicker::new(draft.theme)),
         }
     }
 
@@ -120,6 +126,22 @@ impl SettingsDialog {
             Preference::AutoCopy => (["On", "Off"], draft.auto_copy),
             Preference::PdfFit => (["Fit width", "Fit page"], draft.pdf_fit == PdfFit::Width),
             Preference::ChatLevel => return stepper(area, draft.chat_level.label()),
+            Preference::Theme => {
+                let label = draft.theme.label();
+                let width = area.width.min(FIT_WIDTH);
+                let text = if Line::raw(label).width() + 2 <= usize::from(width) {
+                    format!("{label} ▾")
+                } else {
+                    format!(
+                        "{}… ▾",
+                        label
+                            .chars()
+                            .take(usize::from(width - 3))
+                            .collect::<String>()
+                    )
+                };
+                return vec![(Rect { width, ..area }, text, true)];
+            }
         };
 
         let second_column = if area.width >= FIT_WIDTH {
@@ -157,7 +179,17 @@ impl SettingsDialog {
                 }
                 true
             }
-            Event::Mouse(mouse) => scroll.wheel(*mouse) || scroll.mouse(*mouse).is_some(),
+            Event::Mouse(mouse) => {
+                if !scroll.wheel(*mouse) && scroll.mouse(*mouse).is_none() {
+                    return false;
+                }
+                if let Control::Row(row) = self.focus {
+                    let window = scroll.start()..scroll.visible_end(Preference::ALL.len());
+                    let index = crate::scrollbar::clamp_selection(row as usize, &window);
+                    self.select(Control::Row(Preference::ALL[index]));
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -192,6 +224,10 @@ impl SettingsDialog {
             let mut x = body.x + column;
             if preference == Preference::ChatLevel {
                 x = x.min(body.right() - LEVEL_WIDTH);
+            } else if preference == Preference::Theme {
+                x = x
+                    .min(body.right().saturating_sub(FIT_WIDTH))
+                    .max(body.x + 8);
             }
 
             let values = Rect::new(x, y, body.right() - x, 1);
@@ -204,6 +240,13 @@ impl SettingsDialog {
             });
         }
         result
+    }
+
+    pub(super) fn theme_anchor(&self, content: Rect) -> Option<Rect> {
+        self.general_rows(content)
+            .into_iter()
+            .find(|row| row.preference == Preference::Theme)
+            .map(|row| row.choices[0].0)
     }
 
     pub(super) fn click_general(&mut self, content: Rect, point: Position) {
@@ -287,6 +330,17 @@ impl SettingsDialog {
             frame.render_widget(Line::styled(format!("{pointer} {label}"), style), row.area);
 
             for (area, text, selected) in row.choices {
+                if row.preference == Preference::Theme {
+                    let style = if focused && self.picker.is_none() {
+                        theme::title(true).fg(theme::CANVAS).bg(theme::ACCENT)
+                    } else {
+                        theme::dialog().bg(theme::MENU)
+                    };
+                    frame.buffer_mut().set_style(area, style);
+                    frame.render_widget(Line::styled(text, style).centered(), area);
+                    continue;
+                }
+
                 let style = if selected {
                     theme::page_title(true)
                 } else {

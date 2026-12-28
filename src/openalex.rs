@@ -1,5 +1,6 @@
 mod citations;
 pub(crate) use citations::PAGE_SIZE as CITATION_PAGE_SIZE;
+mod doaj;
 mod europe;
 pub(crate) use europe::EuropeAccess;
 pub(crate) mod inbox;
@@ -171,6 +172,7 @@ struct Shared {
     quota: Quota,
     next_request: Mutex<Instant>,
     europe: europe::Archive,
+    doaj: Mutex<doaj::Access>,
     #[cfg(test)]
     repository_responses: RefCell<std::collections::VecDeque<(Url, repository::Response)>>,
     #[cfg(test)]
@@ -259,6 +261,7 @@ impl Worker {
         let url = works::url(&query)
             .or_else(|| europe::url(&query))
             .or_else(|| repository::url(&query))
+            .or_else(|| doaj::url(&query))
             .ok_or("Unsupported discovery route")?;
         if !self.pages.contains(&url) {
             if query.start == 0 {
@@ -314,6 +317,7 @@ impl Shared {
             quota,
             next_request: Mutex::new(Instant::now()),
             europe: europe::Archive::default(),
+            doaj: Mutex::default(),
             #[cfg(test)]
             repository_responses: Default::default(),
             #[cfg(test)]
@@ -332,9 +336,11 @@ impl Shared {
         slots: Option<&tokio::sync::Semaphore>,
         mut publish: impl FnMut(usize, Paper),
     ) -> Result<usize, DiscoveryError> {
-        let mut candidates = candidates.peekable();
-        let mut offset = 0;
         let mut remaining = target + MAX_EXTRA_ATTEMPTS;
+        let mut batch: Vec<_> = candidates.enumerate().collect();
+        doaj::prioritize_publishers(&mut batch, target, remaining);
+        let mut candidates = batch.into_iter().peekable();
+        let mut offset = 0;
         let mut found = 0;
         let mut active = FuturesUnordered::new();
         // A slow publication day must leave room for other days in the
@@ -349,7 +355,7 @@ impl Shared {
             // Leave slots for all pending successes. Never download the whole
             // metadata page merely because the provider returned it.
             while active.len() < parallel && found + active.len() < target {
-                let Some(work) = candidates.peek() else {
+                let Some(&(index, work)) = candidates.peek() else {
                     break;
                 };
 
@@ -371,9 +377,10 @@ impl Shared {
                     break;
                 }
 
-                let work = candidates.next().expect("peeked at the next work");
-                let index = offset;
-                offset += 1;
+                candidates.next();
+                // A promoted publisher may precede malformed records. Resume
+                // after the last original rank, even if the viewport filled.
+                offset = offset.max(index + 1);
                 if attempts == 0 || work.key().is_none() {
                     if include_without_pdf && let Some(paper) = work.metadata() {
                         publish(index, paper);
@@ -411,6 +418,9 @@ impl Shared {
     }
 
     async fn load_page(&self, url: Url) -> Result<Page, DiscoveryError> {
+        if url.host_str() == Some("doaj.org") {
+            return self.doaj_page(url).await;
+        }
         if url.scheme() == "didakt" {
             return self.repository_page(&url).await;
         }
@@ -484,10 +494,14 @@ impl Shared {
             .clone()
     }
 
-    async fn stage_copy(&self, url: &Url) -> io::Result<tempfile::NamedTempFile> {
+    async fn stage_copy(&self, url: &Url, doaj: bool) -> io::Result<tempfile::NamedTempFile> {
         #[cfg(test)]
         if let Some(file) = self.pdf_responses.borrow_mut().remove(url) {
             return Ok(file);
+        }
+
+        if doaj {
+            return self.cache.stage_publisher(url.as_str()).await;
         }
 
         self.cache.stage_external(url.as_str()).await
@@ -537,7 +551,7 @@ impl Shared {
 
         let mut copies = copies.into_iter();
         while let Some(url) = copies.next() {
-            if let Ok(file) = self.stage_copy(&url).await
+            if let Ok(file) = self.stage_copy(&url, work.doaj.is_some()).await
                 && let Ok(id) = self.cache.accept_external(key, file).await
             {
                 *verified = Some((id.clone(), url.clone()));

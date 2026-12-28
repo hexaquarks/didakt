@@ -107,7 +107,7 @@ pub(super) struct Preview {
     width: u16,
     rows: Vec<PreviewRow>,
     rows_with_scrollbar: Option<Vec<PreviewRow>>,
-    offset: usize,
+    pub(super) offset: usize,
     scroll_limit: usize,
     height: u16,
     scroll: ListScroll,
@@ -234,6 +234,12 @@ impl Notes {
 
     pub(super) fn detach(&mut self) {
         self.draft = None;
+    }
+
+    pub(super) fn editor_loaded(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| draft.editor.is_ok())
     }
 
     pub(super) fn vim_inserting(&self) -> bool {
@@ -472,13 +478,9 @@ impl Notes {
     pub(super) fn handle_key(&mut self, key: KeyEvent, mode: EditorInputMode) -> bool {
         if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
             let indentation_key = Indentation::for_key(key).is_some();
-            let editor_loaded = self
-                .draft
-                .as_ref()
-                .is_some_and(|draft| draft.editor.is_ok());
             let writing = mode == EditorInputMode::Standard || self.vim_inserting();
 
-            if !(indentation_key && editor_loaded && writing) {
+            if !(indentation_key && self.editor_loaded() && writing) {
                 return false;
             }
         }
@@ -1209,7 +1211,12 @@ impl Indentation {
 
 pub(super) fn markdown_editor_key(widget: &mut TextArea<'_>, key: KeyEvent) -> bool {
     let Some(indentation) = Indentation::for_key(key) else {
-        return widget.input(key);
+        let before = widget.cursor();
+        let changed = super::text::edit_text(widget, key);
+        if !changed && widget.cursor() != before {
+            super::text::align_caret(widget);
+        }
+        return changed;
     };
     let DataCursor(row, column) = widget.cursor();
     let width = match indentation {
@@ -1297,7 +1304,8 @@ fn write_note(
 
     let result = store
         .remember(paper)
-        .and_then(|_| replace_if_unchanged(&path, text, saved_text));
+        .and_then(|_| stage_note(store.directory(), text))
+        .and_then(|staged| replace_if_unchanged(staged, &path, text, saved_text));
 
     // A child starting during a save can still hold a copy of this file descriptor.
     // Release the lock as soon as the save finishes, even if that copy is still open.
@@ -1305,7 +1313,20 @@ fn write_note(
     result.and(unlocked)
 }
 
-fn replace_if_unchanged(path: &Path, text: &str, saved_text: Option<&str>) -> io::Result<()> {
+fn stage_note(directory: &Path, text: &str) -> io::Result<NamedTempFile> {
+    let mut staged = NamedTempFile::new_in(directory)?;
+    staged.write_all(text.as_bytes())?;
+    staged.as_file().sync_all()?;
+    Ok(staged)
+}
+
+fn replace_if_unchanged(
+    staged: NamedTempFile,
+    path: &Path,
+    text: &str,
+    saved_text: Option<&str>,
+) -> io::Result<()> {
+    // External editors do not take the notes lock. Check after the slow write and sync.
     let current_text = read_markdown(path)?;
     if current_text.as_deref() == Some(text) {
         return Ok(());
@@ -1315,12 +1336,6 @@ fn replace_if_unchanged(path: &Path, text: &str, saved_text: Option<&str>) -> io
             "notes changed on disk. {EDITOR_RECOVERY_HINT} keeps a copy"
         )));
     }
-
-    let directory = path.parent().expect("the note path has a parent");
-    let mut staged = NamedTempFile::new_in(directory)?;
-
-    staged.write_all(text.as_bytes())?;
-    staged.as_file().sync_all()?;
 
     if saved_text.is_some() {
         staged.persist(path).map_err(|error| error.error)?;
@@ -1335,4 +1350,29 @@ fn replace_if_unchanged(path: &Path, text: &str, saved_text: Option<&str>) -> io
 
 fn save_error(error: &io::Error) -> String {
     format!("Could not save notes: {error}")
+}
+
+#[test]
+fn an_external_edit_during_note_staging_survives_publication_and_retry() {
+    let profile = tempfile::tempdir().unwrap();
+    let path = profile.path().join("2501.01234v1.notes.md");
+    let original = "# Field notes\n";
+    let draft = "# Field notes\n\nFigure 2 shows a second peak.\n";
+    let external = "# Field notes\n\nCorrection from the second observer.\n";
+    fs::write(&path, original).unwrap();
+
+    let staged = stage_note(profile.path(), draft).unwrap();
+    fs::write(&path, external).unwrap();
+    let error = replace_if_unchanged(staged, &path, draft, Some(original)).unwrap_err();
+    assert!(error.to_string().contains("notes changed on disk"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), external);
+
+    let retry = stage_note(profile.path(), draft).unwrap();
+    assert!(replace_if_unchanged(retry, &path, draft, Some(original)).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), external);
+
+    let combined = format!("{external}\nFigure 2 shows a second peak.\n");
+    let merged = stage_note(profile.path(), &combined).unwrap();
+    replace_if_unchanged(merged, &path, &combined, Some(external)).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), combined);
 }

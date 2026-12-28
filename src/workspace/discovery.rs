@@ -37,7 +37,10 @@ use self::{
     tree::{CategoryList, SubjectRow, SubjectTree},
 };
 
-use super::keybindings::ABSTRACT_KEY;
+use super::{
+    choice_picker::{Choice, Picker},
+    keybindings::ABSTRACT_KEY,
+};
 
 const DEFAULT_BROWSE_SUBJECT: &str = "cs.AI";
 
@@ -73,6 +76,7 @@ pub(super) struct Discovery {
 
 pub(super) enum Action {
     Providers,
+    Choose(Box<Picker>),
     Dismiss,
     OpenPaper(Paper),
     RequestFindings(Paper),
@@ -479,7 +483,7 @@ impl Discovery {
                 self.begin_input(self.visible_pane().other());
             }
             (KeyCode::Backspace, _) => {
-                draft.pop();
+                super::text::pop_grapheme(draft);
             }
             (KeyCode::Char('u'), KeyModifiers::CONTROL) => draft.clear(),
             (KeyCode::Char(character), KeyModifiers::NONE | KeyModifiers::SHIFT)
@@ -591,10 +595,17 @@ impl Discovery {
             return false;
         }
 
-        let target = self.hits.get_mut().click(point);
+        let hits = self.hits.get_mut();
+        let target = hits.click(point);
         let clearing_draft = matches!(target, Some(Target::ClearQuery))
             && matches!(self.input, Some(Input::Search(_)));
-        if clearing_draft || matches!(target, Some(Target::Field(_))) {
+        // A picker temporarily owns input. Keep the underlying draft and its scroll position.
+        let picker = hits.papers.feed.contains(point)
+            || matches!(
+                target,
+                Some(Target::Date | Target::Trending | Target::Providers)
+            );
+        if clearing_draft || picker || matches!(target, Some(Target::Field(_))) {
             return false;
         }
 
@@ -686,10 +697,7 @@ impl Discovery {
                 self.focus_pane(pane);
                 None
             }
-            Target::Feed => {
-                self.cycle_feed();
-                None
-            }
+            Target::Feed => self.sort_picker(),
             Target::Trending => self.handle_picker_key(KeyCode::Char('t')),
             Target::Date => self.handle_picker_key(KeyCode::Char('d')),
             Target::ClearQuery => {
@@ -750,7 +758,7 @@ impl Discovery {
         }
     }
 
-    fn subject_for_star(&self) -> Option<SubjectRow> {
+    fn focused_subject(&self) -> Option<SubjectRow> {
         if self.pane == Pane::Categories {
             self.tree.cursor
         } else {
@@ -795,40 +803,102 @@ impl Discovery {
                 .is_none_or(|query| matches!(query.route(), Route::Arxiv(Some(_))))
     }
 
-    fn next_sort(&self) -> Option<Feed> {
-        // Sort also exits Trending, even when the saved sort is the only choice.
-        if self.trending.is_some() {
-            return Some(self.feed);
-        }
+    fn sort_options(&self) -> impl Iterator<Item = (Feed, &'static str)> {
+        let route = self.eligible_route();
+        let best_match = route.is_some_and(|route| route.provider().supports(Feed::BestMatch))
+            && Query::has_keywords(&self.text);
+        let most_cited = route.is_some_and(|route| route.provider().supports(Feed::MostCited));
 
-        match self.feed {
-            Feed::Recent
-                if Query::has_keywords(&self.text)
-                    && self
-                        .eligible_route()
-                        .is_some_and(|route| route.provider().supports(Feed::BestMatch)) =>
-            {
-                Some(Feed::BestMatch)
-            }
-            Feed::Recent | Feed::BestMatch
-                if self
-                    .eligible_route()
-                    .is_some_and(|route| route.provider().supports(Feed::MostCited)) =>
-            {
-                Some(Feed::MostCited)
-            }
-            Feed::Recent => None,
-            _ => Some(Feed::Recent),
-        }
+        [
+            Some((Feed::Recent, "Newest")),
+            best_match.then_some((Feed::BestMatch, "Best match")),
+            most_cited.then_some((Feed::MostCited, "Most cited")),
+        ]
+        .into_iter()
+        .flatten()
     }
 
-    fn cycle_feed(&mut self) {
-        let Some(sort) = self.next_sort() else {
-            return;
-        };
+    fn can_sort(&self) -> bool {
+        // Selecting the regular order also exits Trending, even if only Newest is available.
+        self.trending.is_some() || self.sort_options().nth(1).is_some()
+    }
 
-        self.trending = None;
+    fn sort_picker(&self) -> Option<Action> {
+        if !self.can_sort() {
+            return None;
+        }
+
+        let options = self
+            .sort_options()
+            .map(|(feed, label)| (Choice::Feed(feed), label.to_owned()));
+        let picker = Picker::new("Sort papers", Choice::Feed(self.feed), options);
+
+        Some(Action::Choose(Box::new(picker)))
+    }
+
+    fn date_picker(&self) -> Action {
+        let windows = [
+            PublicationWindow::Any,
+            PublicationWindow::Week,
+            PublicationWindow::Month,
+        ];
+        let picker = Picker::new(
+            "Publication date",
+            Choice::Date(self.publication_window),
+            windows.map(|window| (Choice::Date(window), window.label())),
+        );
+
+        Action::Choose(Box::new(picker))
+    }
+
+    fn trending_picker(&self) -> Action {
+        let choices = [
+            (None, "Off"),
+            (Some(Feed::Hot), "Hot this week"),
+            (Some(Feed::Popular), "Popular this month"),
+        ];
+        let picker = Picker::new(
+            "Trending",
+            Choice::Trending(self.trending),
+            choices.map(|(feed, label)| (Choice::Trending(feed), label.to_owned())),
+        );
+
+        Action::Choose(Box::new(picker))
+    }
+
+    pub(super) fn apply_sort(&mut self, sort: Feed) {
+        if !self.sort_options().any(|(feed, _)| feed == sort) {
+            return;
+        }
+        if self.feed == sort && self.trending.is_none() {
+            return;
+        }
+
         self.feed = sort;
+        self.apply_regular_feed();
+    }
+
+    pub(super) fn apply_window(&mut self, window: PublicationWindow) {
+        if self.publication_window == window && self.trending.is_none() {
+            return;
+        }
+
+        self.publication_window = window;
+        self.apply_regular_feed();
+    }
+
+    fn apply_regular_feed(&mut self) {
+        self.trending = None;
+        self.pane = Pane::Papers;
+        self.queue_query(false);
+    }
+
+    pub(super) fn apply_trending(&mut self, feed: Option<Feed>) {
+        if self.trending == feed || !self.supports_trending() {
+            return;
+        }
+
+        self.trending = feed;
         self.pane = Pane::Papers;
         self.queue_query(false);
     }
@@ -922,30 +992,14 @@ impl Discovery {
             KeyCode::Char('f') => self.begin_input(Pane::Categories),
             KeyCode::Char('v') => self.show_category_list(self.tree.list.other()),
             KeyCode::Char('s') => {
-                if let Some(row) = self.subject_for_star() {
+                if let Some(row) = self.focused_subject() {
                     self.tree.toggle_favorite(row);
                 } else {
-                    self.cycle_feed();
+                    return self.sort_picker();
                 }
             }
-            KeyCode::Char('t') if self.supports_trending() => {
-                self.trending = match self.trending {
-                    None => Some(Feed::Hot),
-                    Some(Feed::Hot) => Some(Feed::Popular),
-                    _ => None,
-                };
-
-                self.pane = Pane::Papers;
-                self.queue_query(false);
-            }
-            KeyCode::Char('d') => {
-                if self.trending.take().is_none() {
-                    self.publication_window = self.publication_window.next();
-                }
-
-                self.pane = Pane::Papers;
-                self.queue_query(false);
-            }
+            KeyCode::Char('t') if self.supports_trending() => return Some(self.trending_picker()),
+            KeyCode::Char('d') => return Some(self.date_picker()),
             KeyCode::Char('g') => {
                 self.trending = None;
                 self.subject = None;
@@ -992,6 +1046,18 @@ impl Discovery {
     }
 
     fn handle_tree_key(&mut self, key: KeyCode, focus_after_choice: Pane) {
+        if matches!(key, KeyCode::Enter | KeyCode::Right | KeyCode::Char('l'))
+            && let Some(record) = self.tree.open_filtered_branch()
+        {
+            // Start at the branch so its children are visible even in a short pane.
+            self.unfiltered_all = None;
+            self.hits.get_mut().categories.scroll = ListScroll::at(ListPosition {
+                record,
+                ..ListPosition::default()
+            });
+            return;
+        }
+
         if let Some(row) = self.tree.handle_key(key) {
             let native = self.tree.requested_route(row);
             self.choose_subject(row.index, native, focus_after_choice);

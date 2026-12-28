@@ -72,17 +72,14 @@ function verifyReadable() {
     var total = 0;
     var readable = 0;
     for (var i = 0; i < count; i++) {
-        var letters = 0;
-        pdf.loadPage(i).toStructuredText().walk({
-            onChar: function (character) {
-                if (/[a-zA-Z]/.test(character)) {
-                    letters++;
-                }
-            }
-        });
+        var text = pdf.loadPage(i).toStructuredText().asText();
+        var letters = text.replace(/[^a-zA-Z]/g, "").length;
         total += letters;
         if (letters >= minimumPageLetters) {
             readable++;
+            if (total >= minimumLetters && readable >= count * minimumFraction) {
+                return;
+            }
         }
     }
     if (total < minimumLetters || readable < count * minimumFraction) {

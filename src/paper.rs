@@ -26,6 +26,10 @@ pub enum PaperId {
         version: NonZeroU32,
         pdf_digest: String,
     },
+    Doaj {
+        doaj_id: String,
+        pdf_digest: String,
+    },
     Repository {
         repository_id: String,
         version: Option<NonZeroU32>,
@@ -35,6 +39,13 @@ pub enum PaperId {
         openalex_id: String,
         pdf_digest: String,
     },
+}
+
+pub(crate) fn valid_doaj_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 impl PaperId {
@@ -63,6 +74,7 @@ impl PaperId {
         match self {
             Self::OpenAlex { pdf_digest, .. }
             | Self::EuropePmc { pdf_digest, .. }
+            | Self::Doaj { pdf_digest, .. }
             | Self::Repository { pdf_digest, .. } => Some(pdf_digest),
             Self::Arxiv { .. } | Self::ArxivRecord { .. } | Self::Record { .. } => None,
         }
@@ -90,6 +102,18 @@ impl PaperId {
 
         Some(Self::OpenAlex {
             openalex_id: work.to_owned(),
+            pdf_digest: digest.to_owned(),
+        })
+    }
+
+    pub(crate) fn doaj(work: &str, digest: &str) -> Option<Self> {
+        let hash = blake3::Hash::from_hex(digest).ok()?;
+        if !valid_doaj_id(work) || hash.to_hex().as_str() != digest {
+            return None;
+        }
+
+        Some(Self::Doaj {
+            doaj_id: work.to_owned(),
             pdf_digest: digest.to_owned(),
         })
     }
@@ -135,6 +159,7 @@ impl PaperId {
         match self {
             Self::Arxiv { .. } | Self::ArxivRecord { .. } => Provider::Arxiv,
             Self::OpenAlex { .. } => Provider::OpenAlex,
+            Self::Doaj { .. } => Provider::Doaj,
             Self::EuropePmc { .. } => Provider::EuropePmc,
             Self::Record { .. } | Self::Repository { .. } => {
                 let work = self.work_id();
@@ -172,6 +197,7 @@ impl PaperId {
             Self::Arxiv { arxiv_id, .. } => arxiv_id,
             Self::EuropePmc { pmcid, .. } => pmcid,
             Self::Repository { repository_id, .. } => repository_id,
+            Self::Doaj { doaj_id, .. } => doaj_id,
             Self::OpenAlex { openalex_id, .. } => openalex_id,
         }
     }
@@ -182,6 +208,7 @@ impl PaperId {
             Self::Record { .. }
             | Self::OpenAlex { .. }
             | Self::EuropePmc { .. }
+            | Self::Doaj { .. }
             | Self::Repository { .. } => None,
         }
     }
@@ -257,6 +284,7 @@ impl PaperId {
                 format!("https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}.{version}/")
             }
             Self::Repository { .. } => String::new(),
+            Self::Doaj { doaj_id, .. } => format!("https://doaj.org/article/{doaj_id}"),
             Self::OpenAlex { openalex_id, .. } => format!("https://openalex.org/{openalex_id}"),
             Self::Record { record_id } => {
                 if record_id.starts_with('W') {
@@ -277,6 +305,7 @@ impl PaperId {
             | Self::Record { .. }
             | Self::OpenAlex { .. }
             | Self::Repository { .. }
+            | Self::Doaj { .. }
             | Self::EuropePmc { .. } => String::new(),
         }
     }
@@ -340,6 +369,10 @@ impl fmt::Display for PaperId {
             } => {
                 write!(formatter, "{pmcid}.{version}@{pdf_digest:.8}")
             }
+            Self::Doaj {
+                doaj_id,
+                pdf_digest,
+            } => write!(formatter, "{doaj_id}@{pdf_digest:.8}"),
             Self::OpenAlex {
                 openalex_id,
                 pdf_digest,
@@ -379,6 +412,10 @@ pub struct Publication {
     pub journal_year: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indexed_at: Option<OffsetDateTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<i32>,
     pub doi: Option<String>,
     pub venue: Option<String>,
     pub volume: Option<String>,
@@ -400,6 +437,19 @@ impl Publication {
 }
 
 impl Paper {
+    pub(crate) fn publication_year(&self) -> Option<i32> {
+        self.publication
+            .as_ref()
+            .and_then(|info| info.journal_year)
+            .or_else(|| self.published_at.map(|date| date.year()))
+            .or_else(|| self.publication.as_ref()?.year)
+    }
+
+    pub(crate) fn discovery_time(&self) -> Option<OffsetDateTime> {
+        self.published_at
+            .or_else(|| self.publication.as_ref()?.indexed_at)
+    }
+
     // A PMC edition can arrive after the original MED record was saved.
     // Keep the archive identifier and digest intact for page-specific state.
     pub(crate) fn medline_id(&self) -> Option<&str> {

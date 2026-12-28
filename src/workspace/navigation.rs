@@ -173,7 +173,8 @@ impl Workspace {
     pub(super) fn browse_inbox_subjects(&mut self) {
         let subjects = self.discovery.followed_subjects();
         let destination = match subjects.as_slice() {
-            [code] => Destination::Followed(code),
+            // Another window may have removed the last star since Browse was opened.
+            [code] if !self.inbox.has_no_follows() => Destination::Followed(code),
             _ => Destination::Browse,
         };
         self.show_browse(destination, BrowseEntry::Shortcut);

@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
     layout::{Position, Rect},
     text::{Line, Span},
-    widgets::{Block, Paragraph},
+    widgets::{Block, Paragraph, Wrap},
 };
 use time::{Date, OffsetDateTime};
 
@@ -93,6 +93,7 @@ impl DayEnding {
 
 #[derive(Default)]
 pub(in crate::workspace) struct Status {
+    pub(super) offer_browse: bool,
     pub(super) lines: Vec<String>,
     pub(super) errors: Vec<String>,
     pub(super) problems: Vec<String>,
@@ -199,6 +200,7 @@ pub(in crate::workspace) struct InboxView {
 struct HitTargets {
     area: Rect,
     inline_preview: bool,
+    browse_focused: bool,
     rows: Vec<(usize, Rect)>,
     commands: Vec<(Command, Rect)>,
 }
@@ -253,6 +255,10 @@ impl InboxView {
             feed::Key::Day(date) => Some(date),
             _ => None,
         })
+    }
+
+    pub(super) fn empty_unfiltered_feed(&self) -> bool {
+        self.rows.is_empty() && self.subjects.is_none() && !self.unread_only
     }
 
     pub(super) fn matches_subject(&self, subject: &str) -> bool {
@@ -767,6 +773,9 @@ impl InboxView {
     pub(in crate::workspace) fn key(&mut self, key: KeyCode) -> Option<Command> {
         self.scroll.get_mut().cancel_drag();
         let command = match key {
+            KeyCode::Enter if self.rows.is_empty() && self.hits.get_mut().browse_focused => {
+                Command::Browse
+            }
             KeyCode::Enter => match self.rows.get(self.selected)?.key {
                 feed::Key::Day(date) => Command::ToggleDay(date),
                 feed::Key::Paper(_) => Command::Open,
@@ -929,9 +938,21 @@ impl InboxView {
 
         // Keep a paper and its neighboring row visible while scrolling tiny feeds.
         const MIN_FEED_ROWS: u16 = 2;
-        let keys = u16::from(content.height > 1);
+        let refresh_in_header = hits
+            .commands
+            .iter()
+            .any(|(command, _)| *command == Command::Refresh);
+        let needs_footer = !status.offer_browse || !refresh_in_header;
+        let keys = u16::from(content.height > 1 && needs_footer);
         let [body, rule, footer] = shortcut_rows(content, keys, MIN_FEED_ROWS);
         draw_footer_rule(frame, rule);
+
+        if status.offer_browse {
+            self.scroll.borrow_mut().clear_geometry();
+            draw_subject_invitation(frame, body, controls.focused, &mut hits);
+            self.draw_footer(frame, footer, state, status.retry, &controls, &mut hits);
+            return;
+        }
 
         if let Some(message) = self.empty_label(state).filter(|_| !body.is_empty()) {
             frame.render_widget(Line::styled(message, theme::muted()), line_at(body, 0));
@@ -1594,9 +1615,6 @@ impl InboxView {
                 "Mark read"
             };
             controls.push(("m", mark, Command::ToggleRead));
-        } else if self.rows.is_empty() && state.follows.is_empty() {
-            let browse = if compact { "Browse" } else { "Browse subjects" };
-            controls.push(("b", browse, Command::Browse));
         }
 
         if !retry
@@ -1856,6 +1874,42 @@ fn retry_progress(status: &Status, error: bool) -> Option<&str> {
         .as_deref()
         .filter(|_| error)
         .map(|checking| checking.strip_suffix(" subjects").unwrap_or(checking))
+}
+
+fn draw_subject_invitation(frame: &mut Frame, area: Rect, focused: bool, hits: &mut HitTargets) {
+    if area.is_empty() {
+        return;
+    }
+
+    let style = if focused {
+        theme::primary_action()
+    } else {
+        theme::active_tab(false)
+    };
+    let mut button = theme::keycap_action("b", "Browse subjects", style);
+    if button.width() > usize::from(area.width) {
+        button = theme::keycap_action("b", "Browse", style);
+    }
+
+    let heading = "You don’t follow any subjects yet";
+    let message = "Star subjects of interest to see new papers here.";
+    let lines = vec![
+        Line::styled(heading, theme::text()),
+        Line::styled(message, theme::muted()),
+    ];
+    let text = Paragraph::new(lines).centered().wrap(Wrap { trim: true });
+    let rows = text.line_count(area.width) as u16;
+    let gap = u16::from(area.height > rows + 1);
+    let top = area.y + area.height.saturating_sub(rows + gap + 1) / 2;
+    let height = rows.min(area.height - 1);
+    frame.render_widget(text, Rect::new(area.x, top, area.width, height));
+
+    let width = (button.width() as u16).min(area.width);
+    let x = area.x + (area.width - width) / 2;
+    let bounds = Rect::new(x, top + height + gap, width, 1);
+    frame.render_widget(button, bounds);
+    hits.browse_focused = focused;
+    hits.commands.push((Command::Browse, bounds));
 }
 
 fn draw_browse_status(frame: &mut Frame, area: Rect, message: &str, hits: &mut HitTargets) {

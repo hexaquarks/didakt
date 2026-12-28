@@ -1,5 +1,6 @@
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{Event, Parser, Tag};
@@ -62,7 +63,9 @@ pub(super) fn append_recording(
 pub(super) fn append_to_text(text: &str, transfer: Uuid, markdown: &str) -> io::Result<String> {
     // Store the marker with the capture so retries still recognize it after restarting.
     let marker = format!("{TRANSFER_MARKER_PREFIX}{transfer}{TRANSFER_MARKER_SUFFIX}");
-    if text.lines().any(|line| line == marker) {
+    if text.contains(&marker)
+        && transfer_markers(text).any(|range| text[range].starts_with(&marker))
+    {
         return Ok(text.to_owned());
     }
 
@@ -110,27 +113,47 @@ pub(super) fn visible_markdown(text: &str) -> String {
         return text.to_owned();
     }
 
-    // Match the standalone block written by append_to_text. Examples in code are literal text.
     let mut visible = String::with_capacity(text.len());
     let mut start = 0;
-    for (event, range) in Parser::new_ext(text, markdown::parser_options()).into_offset_iter() {
-        if !matches!(event, Event::Start(Tag::HtmlBlock)) {
-            continue;
-        }
-        if range.start != 0 && !text[..range.start].ends_with('\n') {
-            continue;
-        }
-
-        let block = &text[range.clone()];
-        let line = block.strip_suffix('\n').unwrap_or(block);
-        if is_transfer_marker(line.strip_suffix('\r').unwrap_or(line)) {
-            visible.push_str(&text[start..range.start]);
-            start = range.end;
-        }
+    for range in transfer_markers(text) {
+        visible.push_str(&text[start..range.start]);
+        start = range.end;
     }
 
     visible.push_str(&text[start..]);
     visible
+}
+
+fn transfer_markers(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    Parser::new_ext(text, markdown::parser_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            // Typing before a capture can turn its comment into inline HTML. Code stays literal.
+            matches!(event, Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock)).then_some(range)
+        })
+        .flat_map(move |range| html_markers(text, range))
+}
+
+fn html_markers(text: &str, range: Range<usize>) -> impl Iterator<Item = Range<usize>> + '_ {
+    // Deleting a line break can join several capture comments in one Markdown HTML block.
+    let mut remaining = &text[range.clone()];
+    std::iter::from_fn(move || {
+        let html = remaining.trim_start_matches([' ', '\t']);
+        let end = html.find(TRANSFER_MARKER_SUFFIX)? + TRANSFER_MARKER_SUFFIX.len();
+        let (comment, rest) = html.split_at(end);
+        if !is_transfer_marker(comment) {
+            return None;
+        }
+        remaining = rest;
+
+        let start = range.end - html.len();
+        let at_line_start = start == 0 || text[..start].ends_with('\n');
+        if at_line_start && matches!(rest, "\n" | "\r\n") {
+            return Some(start..range.end);
+        }
+
+        Some(start..start + comment.len())
+    })
 }
 
 fn is_transfer_marker(line: &str) -> bool {
@@ -204,7 +227,15 @@ fn replace_if_unchanged(path: &Path, baseline: Option<&str>, text: &str) -> io::
         return Err(io::Error::other("notebook changed on disk"));
     }
 
-    staged.persist(path).map_err(|error| error.error)?;
+    if baseline.is_some() {
+        staged.persist(path).map_err(|error| error.error)?;
+    } else {
+        // Another editor can create the first notebook between the check and publication.
+        staged
+            .persist_noclobber(path)
+            .map_err(|error| error.error)?;
+    }
+
     Ok(())
 }
 
@@ -243,6 +274,37 @@ mod tests {
         let markdown = "# Arguments\n\nβ evaluation\n\n";
         save(&notebook, None, markdown).unwrap();
         assert_eq!(load(&notebook).unwrap().as_deref(), Some(markdown));
+    }
+
+    #[test]
+    fn concurrent_first_notebook_saves_preserve_the_winner_and_allow_an_identical_retry() {
+        let library = TempDir::new().unwrap();
+        let notebook = library.path().join("notebook.md");
+        let drafts = [
+            "# First writer\n\nField data.\n",
+            "# Second writer\n\nControl.\n",
+        ];
+        let ready = std::sync::Barrier::new(2);
+        let write = |draft| {
+            ready.wait();
+            save(&notebook, None, draft)
+        };
+
+        let results = std::thread::scope(|scope| {
+            let other = scope.spawn(|| write(drafts[1]));
+            [write(drafts[0]), other.join().unwrap()]
+        });
+
+        let (saved, rejected) = match results {
+            [Ok(()), Err(_)] => (drafts[0], drafts[1]),
+            [Err(_), Ok(())] => (drafts[1], drafts[0]),
+            _ => panic!("expected only one new notebook: {results:?}"),
+        };
+        assert_eq!(fs::read_to_string(&notebook).unwrap(), saved);
+
+        assert!(save(&notebook, None, rejected).is_err());
+        save(&notebook, None, saved).unwrap();
+        assert_eq!(fs::read_to_string(notebook).unwrap(), saved);
     }
 
     #[test]
@@ -368,9 +430,73 @@ mod tests {
     }
 
     #[test]
-    fn hides_only_standalone_markers_and_preserves_markdown_examples() {
+    fn editing_before_a_capture_keeps_its_retry_marker_out_of_the_text() {
+        let transfer = Uuid::new_v4();
+        let excerpt = "## Paper note\n\n> Earlier observation.\n";
+        let capture = append_to_text("", transfer, excerpt).unwrap();
+        let citation = "[Sample, p. 9](didakt://arxiv/2612.90001/v1?p=9)";
+        let edited = format!("{citation}{capture}");
+
+        assert_eq!(
+            visible_markdown(&edited),
+            format!("{citation}\n\n{excerpt}")
+        );
+        assert_eq!(append_to_text(&edited, transfer, excerpt).unwrap(), edited);
+    }
+
+    #[test]
+    fn edits_around_a_capture_preserve_surrounding_text_and_do_not_repeat_the_excerpt() {
+        let transfer = Uuid::new_v4();
+        let marker = format!("<!-- didakt-transfer:{transfer} -->");
+        let excerpt = "## Paper note\n\n> Earlier observation.\n";
+
+        for (prefix, suffix) in [
+            ("  ", ""),
+            ("", "Field summary"),
+            ("  ", "Résumé du terrain"),
+            ("- ", "Compare both nights"),
+            ("> ", "Compare both nights"),
+        ] {
+            let edited = format!("{prefix}{marker}{suffix}\r\n\r\n{excerpt}");
+            assert_eq!(
+                visible_markdown(&edited),
+                format!("{prefix}{suffix}\r\n\r\n{excerpt}"),
+            );
+            assert_eq!(append_to_text(&edited, transfer, excerpt).unwrap(), edited);
+        }
+    }
+
+    #[test]
+    fn adjacent_capture_comments_are_hidden_and_both_prevent_duplicate_retries() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let marker = |id| format!("<!-- didakt-transfer:{id} -->");
+        let literal = format!("\n\n```html\n{}{}\n```\n", marker(first), marker(second));
+
+        for gap in ["", "  "] {
+            let edited = format!(
+                "{}{}{}Tail text{literal}",
+                marker(first),
+                gap,
+                marker(second)
+            );
+            assert_eq!(
+                visible_markdown(&edited),
+                format!("{gap}Tail text{literal}")
+            );
+            for id in [first, second] {
+                assert_eq!(append_to_text(&edited, id, "Excerpt").unwrap(), edited);
+            }
+        }
+    }
+
+    #[test]
+    fn hides_transfer_comments_and_preserves_markdown_examples() {
         let marker = format!("<!-- didakt-transfer:{} -->", Uuid::new_v4());
         let examples = [
+            format!("Example: `{marker}`"),
+            format!("Literal: \\{marker}"),
+            "Label <!-- didakt-transfer:example -->".to_owned(),
             format!("```html\n{marker}\n```"),
             format!("  ~~~\r\n{marker}\r\n  ~~~"),
             format!("    {marker}\n\n>     {marker}"),

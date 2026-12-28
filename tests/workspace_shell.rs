@@ -18,10 +18,11 @@ use time::OffsetDateTime;
 const COLUMNS: u16 = 120;
 const ROWS: u16 = 28;
 const COMPACT_COLUMNS: u16 = 58;
-const PAPER_PROVIDERS: [&str; 9] = [
+const PAPER_PROVIDERS: [&str; 10] = [
     "OpenAlex",
     "arXiv",
     "Europe PMC",
+    "DOAJ",
     "HAL",
     "PsyArXiv",
     "OSTI",
@@ -545,6 +546,70 @@ fn compact_tree_toggle_returns_to_the_open_page_and_preserves_the_wide_sidebar()
 }
 
 #[test]
+fn compact_notes_keeps_the_library_save_status_beside_navigation() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    let reader = draw(&workspace, COLUMNS, ROWS);
+    let action = if text(&reader).contains('') {
+        "s  "
+    } else {
+        "s  Save"
+    };
+    click_label(&mut workspace, &reader, action);
+    prefix(&mut workspace, '2');
+
+    for status in ["Saving…", "Saved"] {
+        for width in [44, 50, 59] {
+            let screen = text(&draw(&workspace, width, 15));
+            let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                controls.contains(&format!("Ctrl-x p PDF {status}")),
+                "{screen}"
+            );
+        }
+        if status == "Saving…" {
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, 50, 15)).contains("Saved")
+            });
+        }
+    }
+}
+
+#[test]
+fn compact_footer_keeps_the_pdf_shortcut_and_editor_draft() {
+    for mode in ['1', '2'] {
+        let profile = tempfile::tempdir().unwrap();
+        let mut workspace = offline_workspace(profile.path());
+        draw(&workspace, 48, 18);
+        prefix(&mut workspace, mode);
+        for ch in "paper draft".chars() {
+            press(&mut workspace, KeyCode::Char(ch));
+        }
+
+        for (width, height) in [(48, 15), (48, 18), (58, 18), (38, 15)] {
+            let editor = draw(&workspace, width, height);
+            let screen = text(&editor);
+            let controls = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+            for action in ["Actions", "Esc Back", "Ctrl-x p PDF"] {
+                assert!(controls.contains(action), "{screen}");
+            }
+            if width >= 48 {
+                assert!(controls.contains("Ctrl-x a Actions"), "{screen}");
+            }
+
+            click_label(&mut workspace, &editor, "Ctrl-x p");
+            let reader = text(&draw(&workspace, width, height));
+            assert!(!reader.contains("paper draft"), "{reader}");
+            assert!(workspace.active_document().is_some(), "{reader}");
+
+            prefix(&mut workspace, mode);
+            let restored = text(&draw(&workspace, width, height));
+            assert!(restored.contains("paper draft"), "{restored}");
+        }
+    }
+}
+
+#[test]
 fn tiny_chat_keeps_escape_clickable_for_slash_suggestions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());
@@ -869,6 +934,185 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
     assert!(!browse.contains("No saved papers"), "{browse}");
 }
 
+fn open_theme_picker(workspace: &mut Workspace) {
+    prefix(workspace, 's');
+    for _ in 0..5 {
+        press(workspace, KeyCode::Tab);
+    }
+    press(workspace, KeyCode::Enter);
+}
+
+#[test]
+fn monochrome_theme_preview_preserves_focus_and_dims_the_workspace() {
+    let mut workspace = Workspace::default();
+    open_theme_picker(&mut workspace);
+    press(&mut workspace, KeyCode::End);
+
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    terminal
+        .draw(|frame| workspace.draw_monochrome(frame))
+        .unwrap();
+    let screen = terminal.backend().buffer();
+    let highlighted = screen[label_location(screen, "Vesper")].modifier;
+    let backdrop = screen[label_location(screen, "Saved papers")].modifier;
+
+    assert!(highlighted.contains(Modifier::REVERSED));
+    assert!(!highlighted.contains(Modifier::DIM));
+    assert!(backdrop.contains(Modifier::DIM));
+}
+
+#[test]
+fn theme_picker_shows_the_current_preview_even_with_one_content_row() {
+    for (width, height) in [(80, 4), (80, 5), (28, 6)] {
+        let mut workspace = Workspace::default();
+        open_theme_picker(&mut workspace);
+        press(&mut workspace, KeyCode::End);
+        let preview = text(&draw(&workspace, width, height));
+        assert!(preview.contains("Vesper"), "{preview}");
+
+        press(&mut workspace, KeyCode::Esc);
+        let restored = text(&draw(&workspace, width, height));
+        assert!(restored.contains("Texo"), "{restored}");
+    }
+}
+
+#[test]
+fn theme_picker_previews_all_choices_and_rolls_back_in_two_steps() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, COLUMNS, ROWS);
+    open_theme_picker(&mut workspace);
+    press(&mut workspace, KeyCode::Up);
+
+    for (index, name) in theme::ThemeName::ALL.into_iter().enumerate() {
+        if index > 0 {
+            press(&mut workspace, KeyCode::Char('j'));
+        }
+
+        let screen = draw(&workspace, COLUMNS, ROWS);
+        assert!(text(&screen).contains(name.label()), "{}", name.label());
+        let title = label_location(&screen, "Settings");
+        assert_eq!(screen[title].bg, name.palette().elevated);
+    }
+
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Char(' '));
+    let staged = draw(&workspace, COMPACT_COLUMNS, 16);
+    assert!(text(&staged).contains("Vesper ▾"));
+    assert!(text(&staged).contains("Theme preview"));
+
+    for close in [KeyCode::Esc, KeyCode::Tab, KeyCode::BackTab] {
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Home);
+        assert!(text(&draw(&workspace, 28, 6)).contains("Texo"));
+        press(&mut workspace, close);
+        assert_eq!(draw(&workspace, COMPACT_COLUMNS, 16), staged);
+    }
+
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), before);
+}
+
+#[test]
+fn theme_picker_mouse_hover_and_outside_click_stay_inside_the_modal() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 's');
+    let settings = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &settings, "Texo");
+    let menu = draw(&workspace, COLUMNS, ROWS);
+    let (column, row) = label_location(&menu, "Catppuccin Latte");
+    let pointer = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(pointer, menu.area));
+
+    let hovered = draw(&workspace, COLUMNS, ROWS);
+    let selected = label_location(&menu, "› Texo");
+    assert_eq!(hovered[selected], menu[selected]);
+    assert_ne!(hovered[(column, row)].bg, menu[(column, row)].bg);
+    assert_ne!(hovered[(column, row)].bg, hovered[selected].bg);
+    click_label(&mut workspace, &hovered, "Apply");
+    let closed = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&closed).contains("Texo ▾"));
+    assert!(!text(&closed).contains("Catppuccin"));
+
+    click_label(&mut workspace, &closed, "Texo");
+    let menu = draw(&workspace, COLUMNS, ROWS);
+    assert!(workspace.handle_mouse(
+        MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            ..pointer
+        },
+        menu.area
+    ));
+    let scrolled = draw(&workspace, COLUMNS, ROWS);
+    assert!(!text(&scrolled).contains("› Texo"));
+    click_label(&mut workspace, &scrolled, "Catppuccin Latte");
+    let staged = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&staged).contains("Catppuccin Latte ▾"));
+    click_label(&mut workspace, &staged, "Cancel");
+    prefix(&mut workspace, 's');
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Texo ▾"));
+}
+
+#[test]
+fn theme_apply_retries_without_replacing_unrelated_profile_fields() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let path = library.join("workspace/editor-settings.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let initial = serde_json::json!({"input_mode":"vim","theme":"not-a-theme","extension":[1,2]});
+    fs::write(&path, initial.to_string()).unwrap();
+    let open = || Workspace::with_profile(library.clone(), profile.path().join("pdf")).unwrap();
+
+    let mut workspace = open();
+    assert_eq!(workspace.editor_input_mode(), EditorInputMode::Vim);
+    open_theme_picker(&mut workspace);
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("› Texo"));
+    press(&mut workspace, KeyCode::End);
+    press(&mut workspace, KeyCode::Char('k'));
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Tab);
+
+    for invalid in [
+        "{",
+        "[]",
+        r#"{"input_mode":"vim","auto_copy":"off","extension":[1,2]}"#,
+    ] {
+        fs::write(&path, invalid).unwrap();
+        press(&mut workspace, KeyCode::Enter);
+        let screen = text(&draw(&workspace, COLUMNS, ROWS));
+        assert!(screen.contains("Could not save settings"));
+        assert!(screen.contains("Rosé Pine Dawn ▾"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+    }
+
+    let mut expected = initial;
+    expected["auto_copy"] = false.into();
+    fs::write(&path, expected.to_string()).unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    let applied = draw(&workspace, COLUMNS, ROWS);
+    drop(workspace);
+
+    expected["theme"] = "rose-pine-dawn".into();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+
+    let mut reopened = open();
+    assert_eq!(reopened.editor_input_mode(), EditorInputMode::Vim);
+    assert_eq!(
+        draw(&reopened, COLUMNS, ROWS)[(0, 0)].bg,
+        applied[(0, 0)].bg
+    );
+    prefix(&mut reopened, 's');
+    let settings = text(&draw(&reopened, COLUMNS, ROWS));
+    assert!(settings.contains("Rosé Pine Dawn ▾"));
+    assert!(settings.contains("● Off"));
+}
+
 #[test]
 fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     let profile = tempfile::tempdir().unwrap();
@@ -910,6 +1154,8 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::BackTab);
     press(&mut workspace, KeyCode::Tab);
+    assert!(text(&draw(&workspace, 60, 18)).contains("❯ Theme"));
+    press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Enter);
     drop(workspace);
@@ -927,13 +1173,16 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
 }
 
 #[test]
-fn general_shortcuts_reveal_the_staged_mode_after_scrolling() {
+fn general_shortcuts_change_only_the_visible_row_after_scrolling() {
     let mut workspace = Workspace::default();
     let screen = Rect::new(0, 0, 28, 6);
     prefix(&mut workspace, 's');
 
     press(&mut workspace, KeyCode::Enter);
-    for (key, value) in [(KeyCode::Right, "‹ Vim ›"), (KeyCode::Left, "‹ Standard ›")] {
+    for (key, auto_copy, previous, value) in [
+        (KeyCode::Right, "‹ Off ›", "‹ Standard ›", "‹ Vim ›"),
+        (KeyCode::Left, "‹ On ›", "‹ Vim ›", "‹ Standard ›"),
+    ] {
         let settings = draw(&workspace, screen.width, screen.height);
         let (column, row) = label_location(&settings, "Mode");
         let wheel = MouseEvent {
@@ -945,6 +1194,17 @@ fn general_shortcuts_reveal_the_staged_mode_after_scrolling() {
 
         assert!(workspace.handle_mouse(wheel, screen));
         assert!(!text(&draw(&workspace, screen.width, screen.height)).contains("Mode"));
+
+        press(&mut workspace, key);
+        let visible = text(&draw(&workspace, screen.width, screen.height));
+        assert!(
+            visible.contains("Auto-copy") && visible.contains(auto_copy),
+            "{visible}"
+        );
+
+        press(&mut workspace, KeyCode::Up);
+        let mode = text(&draw(&workspace, screen.width, screen.height));
+        assert!(mode.contains(previous), "{mode}");
 
         press(&mut workspace, key);
         let staged = text(&draw(&workspace, screen.width, screen.height));
@@ -1064,7 +1324,7 @@ fn settings_match_dialog_actions_and_space_the_focused_row() {
 
 #[test]
 fn settings_keep_the_same_frame_across_all_sections() {
-    let corners = |screen: &Buffer| (label_location(screen, "╭"), label_location(screen, "╯"));
+    let corners = |screen: &Buffer| (label_location(screen, "┌"), label_location(screen, "┘"));
 
     for (width, height) in [(COLUMNS, ROWS), (80, 24), (58, 18), (54, 11), (36, 7)] {
         let mut workspace = Workspace::default();
@@ -1285,6 +1545,58 @@ fn status_bar_opens_keybindings_directly_in_wide_and_compact_terminals() {
         press(&mut workspace, KeyCode::Esc);
         assert_eq!(draw(&workspace, width, ROWS), before);
     }
+}
+
+#[test]
+fn keybindings_search_erases_one_grapheme_and_restores_matches() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, '?');
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("resize pan👩‍🔬".into()));
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("Ctrl-x H/J/K/L"));
+
+    press(&mut workspace, KeyCode::Backspace);
+    let help = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(help.contains("Ctrl-x H/J/K/L"), "{help}");
+}
+
+#[test]
+fn keybindings_mouse_controls_search_apply_clear_and_close() {
+    for (width, height, name) in [(144, 43, "Keybindings"), (58, 18, "Help")] {
+        let mut workspace = Workspace::default();
+        let initial = draw(&workspace, width, height);
+        click_label(&mut workspace, &initial, name);
+        let help = draw(&workspace, width, height);
+        click_label(&mut workspace, &help, "Search commands");
+        assert!(workspace.handle_paste("resize".into()));
+
+        let editing = draw(&workspace, width, height);
+        click_label(&mut workspace, &editing, "Apply");
+        let filtered = draw(&workspace, width, height);
+        assert!(text(&filtered).contains("Resize pane"));
+        assert!(!workspace.handle_paste("ignored".into()));
+
+        click_label(&mut workspace, &filtered, "Search");
+        let editing = draw(&workspace, width, height);
+        click_label(&mut workspace, &editing, "Clear");
+        let cleared = draw(&workspace, width, height);
+        assert_eq!(text(&cleared), text(&help));
+        click_label(&mut workspace, &cleared, "Esc  Close");
+        assert_eq!(draw(&workspace, width, height), initial);
+    }
+}
+
+#[test]
+fn keybindings_search_recognizes_the_compact_help_label() {
+    let mut workspace = Workspace::default();
+    let compact = draw(&workspace, 58, 18);
+    click_label(&mut workspace, &compact, "Help");
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("help".into()));
+
+    let results = text(&draw(&workspace, 58, 18));
+    assert!(results.contains("Ctrl-x ?"), "{results}");
+    assert!(!results.contains("No matching shortcuts"), "{results}");
 }
 
 #[test]
@@ -1774,7 +2086,7 @@ fn interrupted_chat_selection_never_submits_or_clears_a_pasted_draft() {
         let start = label_location(&selected, "[Pasted");
         assert_eq!(selected[start].bg, theme::FOCUS);
 
-        let resized = draw(&workspace, COMPACT_COLUMNS, ROWS);
+        let resized = draw_with_ready_pdf(&mut workspace, COMPACT_COLUMNS, ROWS);
         let start = label_location(&resized, "[Pasted");
         assert_ne!(resized[start].bg, theme::FOCUS);
 
@@ -1820,13 +2132,13 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     draw(&workspace, COLUMNS, ROWS);
     prefix(&mut workspace, 'c');
     press(&mut workspace, KeyCode::Char('x'));
-    let reader = draw(&workspace, COLUMNS, ROWS);
+    let reader = draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS);
     let status = label_location(&reader, "Settings");
 
     prefix(&mut workspace, '?');
     let help = draw(&workspace, COLUMNS, ROWS);
     let title = label_location(&help, "Keybindings");
-    assert_eq!(help[title].fg, theme::TEXT);
+    assert_eq!(help[title].fg, theme::ACCENT);
     assert_eq!(help[status].symbol(), reader[status].symbol());
     assert_ne!(help[status].fg, reader[status].fg);
 
@@ -1834,19 +2146,19 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     assert_eq!(workspace.handle_key(quit), ControlFlow::Continue(()));
     let nested = draw(&workspace, COLUMNS, ROWS);
     let confirmation = label_location(&nested, "Quit Didakt?");
-    assert_eq!(nested[confirmation].fg, theme::TEXT);
+    assert_eq!(nested[confirmation].fg, theme::ACCENT);
     assert_eq!(nested[title].symbol(), help[title].symbol());
     assert_ne!(nested[title].fg, help[title].fg);
     assert_eq!(nested[status], help[status]);
 
     let compact = draw(&workspace, COMPACT_COLUMNS, ROWS);
     let compact_confirmation = label_location(&compact, "Quit Didakt?");
-    assert_eq!(compact[compact_confirmation].fg, theme::TEXT);
+    assert_eq!(compact[compact_confirmation].fg, theme::ACCENT);
 
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw(&workspace, COLUMNS, ROWS), help);
     press(&mut workspace, KeyCode::Esc);
-    assert_eq!(draw(&workspace, COLUMNS, ROWS), reader);
+    assert_eq!(draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS), reader);
 }
 
 fn click_tree_action(workspace: &mut Workspace, width: u16, height: u16, label: &str) {
@@ -1924,6 +2236,16 @@ fn press(workspace: &mut Workspace, key: KeyCode) {
     );
 }
 
+fn draw_with_ready_pdf(workspace: &mut Workspace, width: u16, height: u16) -> Buffer {
+    // A resize can show the previous raster while the new one is being prepared.
+    wait_for_worker(workspace, |workspace| {
+        draw(workspace, width, height);
+        workspace.visible_pdf_page() == Some(1) && !workspace.pdf_graphics_pending()
+    });
+
+    draw(workspace, width, height)
+}
+
 fn draw(workspace: &Workspace, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
@@ -1985,7 +2307,7 @@ fn mouse_focus_divider_and_browse_routing_follow_the_rendered_workspace() {
     assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Subjects"));
 
     press(&mut workspace, KeyCode::Esc);
-    let restored = draw(&workspace, COLUMNS, ROWS);
+    let restored = draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS);
     assert_eq!(restored[(CHAT_LEFT + 6, 1)].symbol(), "┌");
 
     let (column, row) = label_location(&restored, "Saved papers");
@@ -2056,7 +2378,7 @@ fn prefix_n_opens_browse_and_escape_restores_chat_focus() {
         prefix(&mut workspace, 'p');
         prefix(&mut workspace, 'c');
         assert!(workspace.handle_paste("Unsent question".into()));
-        let chat = draw(&workspace, width, height);
+        let chat = draw_with_ready_pdf(&mut workspace, width, height);
 
         prefix(&mut workspace, 'n');
         let browse = text(&draw(&workspace, width, height));
@@ -2276,7 +2598,8 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         let providers = draw(&workspace, width, height);
         let (_, first) = label_location(&providers, "General");
         let (_, last) = label_location(&providers, "Apply");
-        for row in first..=last {
+        assert_eq!(providers[(divider, last - 1)].symbol(), "─");
+        for row in first..last - 1 {
             assert_eq!(providers[(divider, row)].symbol(), "│");
         }
 
@@ -2307,6 +2630,33 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         press(&mut workspace, KeyCode::Enter);
         let guard = draw(&workspace, width, height);
         assert!(text(&guard).contains("Keep one provider enabled"));
-        assert_eq!(guard[(divider, last)].symbol(), "│");
+        assert_eq!(guard[(divider, last - 1)].symbol(), "─");
+    }
+}
+
+#[test]
+fn theme_preview_fits_inside_settings_and_covers_adjacent_values() {
+    let mut workspace = Workspace::default();
+    open_theme_picker(&mut workspace);
+    press(&mut workspace, KeyCode::Down);
+
+    for width in [58, 61, 72, COLUMNS] {
+        let menu = draw(&workspace, width, 20);
+        if width == 58 {
+            assert!(text(&menu).contains("Paper provider"));
+            assert!(text(&menu).contains("Keybindings"));
+        }
+        let (x, y) = label_location(&menu, "Theme preview");
+        assert!(y < menu.area.bottom() - 1);
+        assert!(x < label_location(&menu, "Cancel").0);
+        press(&mut workspace, KeyCode::Esc);
+        let general = draw(&workspace, width, 20);
+        if text(&general).contains("Fit page") {
+            let (column, row) = label_location(&general, "Fit page");
+            assert_ne!(menu[(column + 7, row)].symbol(), "e");
+        }
+
+        press(&mut workspace, KeyCode::Enter);
+        press(&mut workspace, KeyCode::Down);
     }
 }

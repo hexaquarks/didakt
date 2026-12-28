@@ -152,6 +152,7 @@ fn page_url(request: &CitationRequest) -> Result<Url, DiscoveryError> {
                 .append_pair("pageSize", &PAGE_SIZE.to_string());
             url
         }
+        Provider::Doaj => return Err("DOAJ does not provide citation lists.".into()),
         Provider::Arxiv => return Err("arXiv does not provide citation lists.".into()),
         Provider::Repository(_) => return Err("No citation index for this edition.".into()),
     };

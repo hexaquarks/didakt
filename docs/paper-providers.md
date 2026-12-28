@@ -2,7 +2,7 @@
 
 Last evaluated **27 December 2026**. Didakt prioritizes papers readers can open, exact subject filters and reliable updates without a new account, paid service or local search index.
 
-**✓ Implemented** in this tree   |   **◷ Separate work**   |   **✕ Deferred** under current constraints   |   **? Open question**
+**✓ Implemented** in this tree   |   **✕ Deferred** under current constraints   |   **? Open question**
 
 ## Implemented sources
 
@@ -11,6 +11,7 @@ Last evaluated **27 December 2026**. Didakt prioritizes papers readers can open,
 | ✓ arXiv | STEM preprints | Control | Existing provider |
 | ✓ OpenAlex | Cross-disciplinary search and alternate copies | Control | Existing provider |
 | ✓ Europe PMC | Biomedical and life sciences literature | Control | Existing provider |
+| ✓ DOAJ | Open access journals by subject | Separate study | Match the journal subject and verify the publisher copy |
 | ✓ [HAL](https://api.archives-ouvertes.fr/docs/search) | Journal articles across humanities, social sciences and STEM | 6/6 | Paging, PDF reuse and recovery after a failed download |
 | ✓ [PsyArXiv](https://www.psyarxiv.org/api) | Psychology and behavioral preprints | 3/3 | Check subject hierarchy and preprint version before download |
 | ✓ [OSTI](https://www.osti.gov/api/v1/docs) | US Department of Energy reports and articles | 2/3 | Verify subject, document type and full-text identifier |
@@ -18,17 +19,11 @@ Last evaluated **27 December 2026**. Didakt prioritizes papers readers can open,
 | ✓ [eLife](https://github.com/elifesciences/developer-resources) | Published life sciences articles | 3/3 | Match the full author list to the verified edition |
 | ✓ [USGS](https://pubs.usgs.gov/documentation/web_service_documentation) | Scientific Investigations Reports | 3/5 | Filter by series, release date, title and file size |
 
-**Live sample.** We opened 20 of 24 selected files in MuPDF and extracted text beyond page one. One OSTI and two USGS files exceeded the 12 MiB evaluation limit. One older World Bank link returned an HTML server error. The three existing sources served as comparison controls. These small, deliberately varied samples cannot predict availability across a whole catalog.
+**Live sample.** We opened 20 of 24 selected files in MuPDF and extracted text beyond page one. One OSTI and two USGS files exceeded the 12 MiB evaluation limit. One older World Bank link returned an HTML server error. The three controls were arXiv, OpenAlex and Europe PMC. A separate DOAJ study opened four of six files, all from one journal. These small, deliberately varied samples cannot predict availability across a whole catalog.
 
 **Added coverage.** Three HAL and two PsyArXiv papers had no match in the PDF-filtered OpenAlex lookups. The other 15 matched, sometimes through a different edition or host. Direct subject search and access to a specific copy were the main benefits for those sources.
 
 **Offline checks.** We replayed 30 search pages and checked 389 provider filters across 306 subjects. Shared tests covered disabled sources, throttling, cancellation, metadata-only results, Following, citations and reopening saved copies. HAL also had a full search-to-reader restart check using captured data.
-
-## Separate work
-
-| Source | Status | Next action |
-| --- | --- | --- |
-| ◷ DOAJ | Implemented separately in `doaj-discovery`. Publication on hold. | Check that work before starting another integration. Four of six file attempts succeeded, all from one journal. |
 
 ## Tested and deferred
 

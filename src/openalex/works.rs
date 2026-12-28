@@ -112,6 +112,8 @@ pub(super) struct Meta {
 #[derive(Default, Deserialize)]
 pub(super) struct Work {
     #[serde(skip)]
+    pub(super) doaj: Option<super::doaj::Article>,
+    #[serde(skip)]
     pub(super) article: Option<super::europe::Article>,
     #[serde(skip)]
     pub(super) deposit: Option<Box<super::repository::Deposit>>,
@@ -168,6 +170,14 @@ struct Location {
 }
 
 impl Work {
+    pub(super) fn from_doaj(article: super::doaj::Article) -> Self {
+        Self {
+            publication_date: Some(article.indexed.date().to_string()),
+            doaj: Some(article),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn from_deposit(deposit: super::repository::Deposit) -> Self {
         Self {
             publication_date: deposit
@@ -202,6 +212,9 @@ impl Work {
         if let Some(article) = &self.article {
             return self.publication_date().map(|_| article.key());
         }
+        if let Some(article) = &self.doaj {
+            return Some(&article.key);
+        }
         let key = self.id.strip_prefix("https://openalex.org/")?;
         let number = key.strip_prefix('W')?;
         if number.starts_with('0') || !number.as_bytes().first()?.is_ascii_digit() {
@@ -217,6 +230,10 @@ impl Work {
     }
 
     pub(super) fn copies(&self) -> Vec<Url> {
+        if let Some(article) = &self.doaj {
+            return article.copies.clone();
+        }
+
         if let Some(deposit) = &self.deposit {
             return deposit.file.iter().cloned().collect();
         }
@@ -274,6 +291,9 @@ impl Work {
     }
 
     pub(super) fn metadata(&self) -> Option<Paper> {
+        if self.doaj.is_some() {
+            return None;
+        }
         if self.article.is_none()
             && self.deposit.is_none()
             && (self.language.as_deref() != Some(ENGLISH) || self.title.as_ref()?.trim().is_empty())
@@ -294,6 +314,9 @@ impl Work {
 
         if let Some(article) = &self.article {
             return article.paper(id, url, self.publication_date());
+        }
+        if let Some(article) = &self.doaj {
+            return article.paper(id, url);
         }
 
         let title = self
@@ -519,6 +542,7 @@ mod tests {
             "abstract_inverted_index": {"again": [1, 2], "Here": [0]},
             "locations": [
                 {"pdf_url": "https://content.openalex.org/W123.pdf", "is_oa": true},
+                {"pdf_url": "https://doaj.org/article/copy.pdf", "is_oa": true},
                 {"pdf_url": "https://example.org/restricted", "is_oa": false},
                 {"pdf_url": "https://example.org/copy", "is_oa": true},
                 {"pdf_url": "https://example.org/copy", "is_oa": true}

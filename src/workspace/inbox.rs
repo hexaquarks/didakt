@@ -33,6 +33,8 @@ pub struct InboxState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     viewed_openalex: Option<OffsetDateTime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    viewed_doaj: Option<OffsetDateTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     viewed_europe_pmc: Option<OffsetDateTime>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     viewed_repositories: BTreeMap<String, OffsetDateTime>,
@@ -97,7 +99,7 @@ impl InboxEvent {
     }
 
     pub fn event_time(&self) -> OffsetDateTime {
-        self.paper.published_at.unwrap_or(self.observed_at)
+        self.paper.discovery_time().unwrap_or(self.observed_at)
     }
 
     fn arrival_date(&self) -> Date {
@@ -290,6 +292,7 @@ impl InboxState {
         let viewed = match event.provider() {
             Provider::Arxiv => self.viewed_arxiv,
             Provider::OpenAlex => self.viewed_openalex,
+            Provider::Doaj => self.viewed_doaj,
             Provider::EuropePmc => self.viewed_europe_pmc,
             Provider::Repository(repo) => self.viewed_repositories.get(repo.key()).copied(),
         };
@@ -342,6 +345,7 @@ impl InboxState {
         for (provider, checkpoint) in [
             (Provider::Arxiv, &mut self.viewed_arxiv),
             (Provider::OpenAlex, &mut self.viewed_openalex),
+            (Provider::Doaj, &mut self.viewed_doaj),
             (Provider::EuropePmc, &mut self.viewed_europe_pmc),
         ] {
             if sources.allows(provider) {

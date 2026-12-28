@@ -134,10 +134,16 @@ impl FormLayout {
                 + HEADER_GAP
                 + toggle.map_or(0, |pane| pane.label().len() as u16 + HEADER_GAP);
             let available = heading.width.saturating_sub(reserved);
-            let button = crate::workspace::provider_picker::button(
+            let mut button = crate::workspace::provider_picker::button(
                 workspace.editor_settings.browse_provider,
                 available,
             );
+            if workspace.discovery.input.is_some()
+                && let Some(keycap) = button.spans.first_mut()
+            {
+                *keycap = Span::raw(" ".repeat(keycap.width()));
+            }
+
             if button.width() <= usize::from(available) {
                 hits.providers = draw_header_control(frame, &mut heading, button);
             }

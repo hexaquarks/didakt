@@ -35,7 +35,8 @@ impl Sources {
             Provider::Arxiv => Self::ARXIV,
             Provider::OpenAlex => Self::OPEN_ALEX,
             Provider::EuropePmc => Self::EUROPE_PMC,
-            Provider::Repository(repo) => Self(1 << (3 + repo as usize)),
+            Provider::Doaj => Self(8),
+            Provider::Repository(repo) => Self(1 << (4 + repo as usize)),
         }
     }
 
@@ -67,6 +68,10 @@ impl Sources {
             return Route::EuropePmc(None);
         }
 
+        if self.allows(Provider::Doaj) {
+            return Route::Doaj(None);
+        }
+
         Repository::ALL
             .into_iter()
             .find(|&repo| self.allows(Provider::Repository(repo)))
@@ -88,6 +93,7 @@ impl Sources {
         if matches!(
             route,
             Route::OpenAlex(Some(OpenAlexFilter::Topic(_)))
+                | Route::Doaj(_)
                 | Route::EuropePmc(_)
                 | Route::Repository(..)
         ) {
@@ -97,8 +103,10 @@ impl Sources {
         Catalog::bundled()
             .by_route(route)?
             .route_with(Feed::Recent, |source| {
-                matches!(source, Provider::EuropePmc | Provider::Repository(_))
-                    && self.allows(source)
+                matches!(
+                    source,
+                    Provider::Doaj | Provider::EuropePmc | Provider::Repository(_)
+                ) && self.allows(source)
             })
     }
 
@@ -118,6 +126,7 @@ fn setting_key(provider: Provider) -> &'static str {
         Provider::Arxiv => "arxiv",
         Provider::OpenAlex => "open_alex",
         Provider::EuropePmc => "europe_pmc",
+        Provider::Doaj => "doaj",
         Provider::Repository(repo) => repo.key(),
     }
 }

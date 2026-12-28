@@ -1,7 +1,5 @@
-use ratatui::{Frame, style::Color};
+use ratatui::{Frame, style::Modifier};
 
-use crate::page_graphics::KITTY_PLACEHOLDER;
-use crate::theme::BACKDROP_CHANNEL_DIVISOR;
 use crate::workspace::{
     Workspace, actions::Menu, confirmation::Confirmation, notebook_capture::Capture,
     settings::SettingsDialog, shortcut_help::ShortcutHelp,
@@ -14,6 +12,7 @@ enum Overlay<'a> {
     Inbox,
     PaperInformation(&'a super::super::paper_information::Dialog),
     Providers(&'a super::super::provider_picker::Picker),
+    Choice(&'a super::super::choice_picker::Picker),
     NotebookCapture(&'a Capture),
     Settings(&'a SettingsDialog),
     Shortcuts(&'a ShortcutHelp),
@@ -39,6 +38,7 @@ impl Workspace {
                 .as_ref()
                 .map(Overlay::PaperInformation),
             self.provider_picker.as_ref().map(Overlay::Providers),
+            self.choice_picker.as_ref().map(Overlay::Choice),
             self.settings.as_ref().map(Overlay::Settings),
             self.shortcuts.as_ref().map(Overlay::Shortcuts),
             self.actions.as_ref().map(Overlay::Actions),
@@ -75,6 +75,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
                 dialog.draw(frame, workspace.graphics.borrow().doi_feedback());
             }
             Overlay::Providers(dialog) => dialog.draw(frame),
+            Overlay::Choice(dialog) => dialog.draw(frame),
             Overlay::Inbox => workspace.draw_inbox_overlay(frame),
             Overlay::NotebookCapture(capture) => capture.draw(frame),
             Overlay::Settings(dialog) => dialog.draw(frame, workspace.inbox.quota),
@@ -89,23 +90,9 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
 }
 
 fn dim_backdrop(frame: &mut Frame) {
+    // The top dialog clears its own cells. Resolve and dim everything left
+    // underneath it once, after the frame's palette has been selected.
     for cell in &mut frame.buffer_mut().content {
-        // Kitty uses the foreground as the image ID. The image pixels are already dimmed.
-        if !cell.symbol().starts_with(KITTY_PLACEHOLDER) {
-            cell.fg = dim_color(cell.fg);
-        }
-        cell.bg = dim_color(cell.bg);
-    }
-}
-
-fn dim_color(color: Color) -> Color {
-    match color {
-        Color::Rgb(red, green, blue) => Color::Rgb(
-            red / BACKDROP_CHANNEL_DIVISOR,
-            green / BACKDROP_CHANNEL_DIVISOR,
-            blue / BACKDROP_CHANNEL_DIVISOR,
-        ),
-        // Transparent cells still inherit the terminal's color.
-        color => color,
+        cell.modifier.insert(Modifier::DIM);
     }
 }

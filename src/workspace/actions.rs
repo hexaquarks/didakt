@@ -1,12 +1,16 @@
-use std::{cell::RefCell, num::NonZeroUsize};
+use std::{
+    cell::{Cell, RefCell},
+    num::NonZeroUsize,
+};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
-    layout::{Margin, Position, Rect},
+    layout::{Position, Rect},
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Paragraph},
+    widgets::Paragraph,
 };
+use time::OffsetDateTime;
 
 use super::{notebook::ReaderAction, notebook_sources::SourceLink};
 use crate::{
@@ -21,13 +25,15 @@ use super::{
 };
 
 const MENU_WIDTH: u16 = 68;
-const MENU_MARGIN: Margin = Margin::new(2, 1);
+
 const HEADER_ROWS: u16 = 3;
+// The focus marker and its following space precede every action.
+const MARKER_WIDTH: u16 = 2;
 
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     Saved,
-    ReadingQueue,
+    ReadingQueue(OffsetDateTime),
     ProjectPapers,
     Browse,
     Inbox,
@@ -132,6 +138,7 @@ pub(super) struct Menu {
     commands: Vec<Command>,
     selected: usize,
     scroll: RefCell<ListScroll>,
+    buttons: Cell<[Rect; 2]>,
 }
 
 enum Outcome {
@@ -144,24 +151,26 @@ impl Menu {
         let width = screen.width.min(MENU_WIDTH);
         let height = screen
             .height
-            .min(2 + HEADER_ROWS + self.commands.len() as u16);
+            .min(5 + HEADER_ROWS + self.commands.len() as u16);
         let area = Rect::new(
             screen.x + (screen.width - width) / 2,
             screen.y + (screen.height - height) / 2,
             width,
             height,
         );
-        let inner = if area.width >= 8 && area.height >= 3 {
-            area.inner(MENU_MARGIN)
-        } else {
-            area
-        };
+        let [body, _, _] = Self::rows(area);
+        (area, body)
+    }
 
-        (area, inner)
+    fn rows(area: Rect) -> [Rect; 3] {
+        let inner = super::view::dialog_content(area);
+        let footer = u16::from(inner.height >= 3);
+        super::view::shortcut_rows(inner, footer, 1)
     }
 
     fn list_area(&self, inner: Rect) -> Rect {
-        let header = HEADER_ROWS.min(inner.height.saturating_sub(1));
+        let commands = if inner.height > 2 { 2 } else { 1 };
+        let header = HEADER_ROWS.min(inner.height.saturating_sub(commands));
         Rect {
             y: inner.y + header,
             height: inner.height - header,
@@ -186,13 +195,12 @@ impl Menu {
         let (_, inner) = self.layout(screen);
         let area = self.list_area(inner);
         let body = ListRows::single_lines(self.commands.len(), area.height).body(area);
-        // The focus marker and its space occupy the first two columns.
-        let label_visible = body.width > 2 && body.height > 0;
+        let label_visible = body.width > MARKER_WIDTH && body.height > 0;
 
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Outcome::Cancel),
-                KeyCode::Enter if label_visible => {
+                KeyCode::Enter if label_visible && key.kind == KeyEventKind::Press => {
                     let command = self.commands[self.selected];
                     return command.enabled().then_some(Outcome::Run(command));
                 }
@@ -229,16 +237,28 @@ impl Menu {
                     }
                     return None;
                 }
-                if label_visible
-                    && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-                    && body.contains(Position::new(mouse.column, mouse.row))
-                    && let Some(&command) = self
-                        .commands
-                        .get(scroll.start() + usize::from(mouse.row - body.y))
-                    && command.enabled()
-                {
-                    return Some(Outcome::Run(command));
+                if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
+                    return None;
                 }
+
+                let point = Position::new(mouse.column, mouse.row);
+                let [select, cancel] = self.buttons.get();
+                if cancel.contains(point) {
+                    return Some(Outcome::Cancel);
+                }
+                if !label_visible {
+                    return None;
+                }
+
+                let index = if select.contains(point) {
+                    self.selected
+                } else if body.contains(point) {
+                    scroll.start() + usize::from(mouse.row - body.y)
+                } else {
+                    return None;
+                };
+                let command = *self.commands.get(index)?;
+                return command.enabled().then_some(Outcome::Run(command));
             }
             _ => {}
         }
@@ -257,6 +277,7 @@ impl Menu {
             .filter_map(|(area, command)| command.enabled().then_some(area));
 
         hover.paint_rows(frame, enabled_rows);
+        hover.paint_all(frame, self.buttons.get());
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
@@ -266,21 +287,29 @@ impl Menu {
         let rows = geometry.body(list);
         let mut scroll = self.scroll.borrow_mut();
         let visible = scroll.visible(&geometry, Some(self.selected));
-        frame.render_widget(Clear, area);
-
-        let surface = Block::default().style(theme::dialog());
-        if area == inner {
-            frame.render_widget(surface, area);
-        } else {
-            frame.render_widget(
-                surface
-                    .borders(ratatui::widgets::Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(Line::styled(" Actions ", theme::title(true)))
-                    .border_style(theme::focus_rail(true)),
-                area,
+        theme::draw_dialog(frame, area, "Actions");
+        let [_, rule, keys] = Self::rows(area);
+        super::view::draw_footer_rule(frame, rule);
+        let enabled = rows.width > MARKER_WIDTH
+            && self.commands[self.selected].enabled()
+            && visible.contains(&self.selected);
+        let cancel = ("Esc", "Cancel");
+        let movement = ("↑/↓", "Move");
+        let buttons = if enabled {
+            let primary = !matches!(
+                self.commands[self.selected],
+                Command::RemoveFromQueue | Command::Project(ProjectOption::Archive(_))
             );
-        }
+            let bindings = [("Enter", "Select"), cancel, movement];
+            let [select, cancel, _] =
+                super::view::draw_dialog_actions(frame, keys, bindings, primary);
+            [select, cancel]
+        } else {
+            let [cancel, _] =
+                super::view::draw_dialog_actions(frame, keys, [cancel, movement], false);
+            [Rect::default(), cancel]
+        };
+        self.buttons.set(buttons);
 
         let header_height = rows.y - inner.y;
         if header_height > 0 {
@@ -382,13 +411,14 @@ impl Workspace {
         }
         if self.on_reading_queue() {
             let id = self.dashboard.queue.selected_id()?;
+            let since = self.dashboard.queue.active_since(id)?;
             return self
                 .dashboard
                 .saved()
                 .entries()
                 .iter()
                 .find(|entry| entry.paper.id == *id)
-                .map(|entry| (&entry.paper, Source::ReadingQueue));
+                .map(|entry| (&entry.paper, Source::ReadingQueue(since)));
         }
         if self.project_screen() {
             return self
@@ -434,7 +464,7 @@ impl Workspace {
 
     fn library_and_queue_actions(&self, paper: &Paper, source: Source) -> Vec<Command> {
         let queue = &self.dashboard.queue;
-        if matches!(source, Source::ReadingQueue) {
+        if matches!(source, Source::ReadingQueue(_)) {
             let mut commands = Vec::new();
             if queue.is_up_next(&paper.id) {
                 commands.push(Command::MoveEarlier(
@@ -617,19 +647,27 @@ impl Workspace {
                 }
             }
             (Command::RetryQueue, _) => self.retry_queue_add(&target.paper.id),
-            (Command::MoveEarlier(true), Source::ReadingQueue) => {
+            (Command::MoveEarlier(true), Source::ReadingQueue(since)) => {
+                self.dashboard.queue_job(QueueJob::Move(
+                    target.paper.id,
+                    since,
+                    MoveDirection::Earlier,
+                ));
+            }
+            (Command::MoveLater(true), Source::ReadingQueue(since)) => {
+                self.dashboard.queue_job(QueueJob::Move(
+                    target.paper.id,
+                    since,
+                    MoveDirection::Later,
+                ));
+            }
+            (Command::FinishReading, Source::ReadingQueue(since)) => {
                 self.dashboard
-                    .queue_job(QueueJob::Move(target.paper.id, MoveDirection::Earlier));
+                    .queue_job(QueueJob::Finish(target.paper.id, since));
             }
-            (Command::MoveLater(true), Source::ReadingQueue) => {
+            (Command::RemoveFromQueue, Source::ReadingQueue(since)) => {
                 self.dashboard
-                    .queue_job(QueueJob::Move(target.paper.id, MoveDirection::Later));
-            }
-            (Command::FinishReading, Source::ReadingQueue) => {
-                self.dashboard.queue_job(QueueJob::Finish(target.paper.id));
-            }
-            (Command::RemoveFromQueue, Source::ReadingQueue) => {
-                self.dashboard.queue_job(QueueJob::Remove(target.paper.id));
+                    .queue_job(QueueJob::Remove(target.paper.id, since));
             }
             _ => {}
         }
@@ -669,7 +707,7 @@ impl Workspace {
             source,
             Source::Browse
                 | Source::Saved
-                | Source::ReadingQueue
+                | Source::ReadingQueue(_)
                 | Source::Inbox
                 | Source::ProjectPapers
                 | Source::ReaderCitation { .. }
@@ -690,6 +728,7 @@ impl Workspace {
             commands,
             selected,
             scroll: RefCell::default(),
+            buttons: Cell::default(),
         });
         self.graphics.get_mut().set_occluded(true);
     }
@@ -717,6 +756,7 @@ impl Workspace {
             commands,
             selected: 0,
             scroll: RefCell::default(),
+            buttons: Cell::default(),
         });
     }
 
@@ -740,6 +780,7 @@ impl Workspace {
             commands: options.into_iter().map(Command::Project).collect(),
             selected: 0,
             scroll: RefCell::default(),
+            buttons: Cell::default(),
         });
     }
 
@@ -772,4 +813,17 @@ impl Workspace {
 
         true
     }
+}
+
+#[test]
+fn dialog_frame_and_keys() {
+    use crate::workspace::dialog_tests::assert_dialog;
+    let menu = Menu {
+        target: MenuTarget::Note(crate::workspace::dialog_tests::paper()),
+        commands: vec![Command::Cite, Command::Sources, Command::ExportNote],
+        selected: 0,
+        scroll: RefCell::default(),
+        buttons: Cell::default(),
+    };
+    assert_dialog("Actions", "Enter", |frame| menu.draw(frame));
 }

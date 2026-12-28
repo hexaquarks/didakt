@@ -19,7 +19,7 @@ impl SearchRow {
                 .iter()
                 .map(|name| name.to_lowercase())
                 .collect(),
-            year: paper.published_at.map(|date| date.year().to_string()),
+            year: paper.publication_year().map(|year| year.to_string()),
         }
     }
 

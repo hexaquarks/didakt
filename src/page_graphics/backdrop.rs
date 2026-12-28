@@ -42,7 +42,14 @@ impl Backdrop {
             return;
         }
 
-        page.draw_slice(frame, area, slice.skip, slice.left, true);
+        page.draw_slice(
+            frame,
+            area,
+            slice.skip,
+            slice.left,
+            true,
+            &Default::default(),
+        );
         if let Some(upload) = thumbnail::take_upload(&mut frame.buffer_mut()[area.as_position()]) {
             self.uploads.push(upload);
         }
@@ -68,7 +75,14 @@ impl Backdrop {
         }
 
         if let Some(page @ PreparedPage::Kitty { .. }) = self.pages.get_mut(&key) {
-            page.draw_slice(frame, area, slice.skip, slice.left, true);
+            page.draw_slice(
+                frame,
+                area,
+                slice.skip,
+                slice.left,
+                true,
+                &Default::default(),
+            );
             if let Some(upload) =
                 thumbnail::take_upload(&mut frame.buffer_mut()[area.as_position()])
             {

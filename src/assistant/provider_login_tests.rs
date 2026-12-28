@@ -112,7 +112,9 @@ fn openai_sign_in_shows_only_chatgpt_and_api_key() {
         assert_eq!(last, first + 1);
 
         assert_eq!(first, row("Choose a sign-in method") + 2);
-        assert_eq!(row("╰"), last + 2);
+        assert_eq!(row("│  ───"), last + 1);
+        assert_eq!(row("Enter  Select"), last + 2);
+        assert_eq!(row("└"), last + 3);
         assert!(lines[first].contains("│   › Sign in"), "{image}");
 
         let padding = Position::new(width / 2, (last + 1) as u16);
@@ -293,7 +295,7 @@ fn scrolling_the_inline_picker_keeps_enter_on_a_visible_choice() {
         .unwrap();
 
     let wheel = mouse_at(
-        Position::new(chat.x + 1, chat.bottom() - 2),
+        Position::new(chat.x + 1, chat.y + 1),
         MouseEventKind::ScrollDown,
     );
     assert!(assistant.handle_provider_dialog(Event::Mouse(wheel)));
@@ -626,24 +628,18 @@ fn empty_model_picker_aligns_wrapped_feedback_and_keeps_the_status_separate() {
         };
         let first = row("No supported");
         let last = row("account.");
-        let status = row(OPENAI_LABEL);
-
         assert_eq!(last, first + 1, "{screen}");
-        assert!(last < status, "{screen}");
+        assert!(screen.contains("Choose a model"), "{screen}");
         if height >= 6 {
+            let status = row(OPENAI_LABEL);
+            assert!(last < status, "{screen}");
             let title = row("Choose a model");
-            assert_eq!(first, title + 2, "{screen}");
-            assert_eq!(status, last + 2, "{screen}");
-            assert_eq!(
-                lines[title].find("Choose"),
-                lines[first].find("No"),
-                "{screen}"
-            );
-            assert_eq!(
-                lines[title].find("Choose"),
-                lines[last].find("available"),
-                "{screen}"
-            );
+            let gap = usize::from(height >= 7);
+            assert!(screen.contains('┌'), "{screen}");
+            assert_eq!(first, title + 1 + gap, "{screen}");
+            assert_eq!(row("Enter  Retry"), last + 1 + gap, "{screen}");
+            assert_eq!(status, last + 3 + gap, "{screen}");
+            assert_eq!(lines[first].find("No"), lines[last].find("for"), "{screen}");
         }
     }
 }
@@ -1143,8 +1139,10 @@ fn api_key_entry_shows_only_the_prompt_until_input_is_invalid() {
 
         let idle = render_dialog(&assistant);
         assert!(idle.contains("Enter an API key"), "{provider}: {idle}");
+        assert!(idle.contains("Enter  Continue"), "{idle}");
         let visible_body: Vec<_> = idle
             .lines()
+            .take_while(|line| !line.contains("────") || line.contains('┌'))
             .filter_map(|line| {
                 let (_, after_left_border) = line.split_once('│')?;
                 let (body, _) = after_left_border.split_once('│')?;
@@ -1236,6 +1234,9 @@ fn local(path: &std::path::Path, base: &str, store: &Arc<MemoryStore>) -> Assist
 }
 
 fn press(assistant: &mut Assistant, code: KeyCode, paper: Option<PaperEvidence<'_>>) {
+    if code == KeyCode::Enter {
+        render_dialog(assistant);
+    }
     let key = KeyEvent::from(code);
     if !assistant.handle_provider_dialog(Event::Key(key)) {
         assert!(assistant.handle_key(key, paper));
@@ -2322,4 +2323,24 @@ fn copilot_device_login_retries_an_empty_catalog_and_routes_auto_after_restart()
     wait_screen(&mut reopened, "› Auto");
     press(&mut reopened, KeyCode::Esc, None);
     ask_about_paper(&mut reopened);
+}
+
+#[test]
+fn dialog_provider_requires_a_visible_label_for_click_and_enter() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut assistant = Assistant::with_profile(profile.path().join("provider.json"));
+    submit(&mut assistant, "/login", None);
+    let mut terminal = Terminal::new(TestBackend::new(5, 16)).unwrap();
+    terminal
+        .draw(|frame| assistant.draw_provider_dialog(frame, frame.area()))
+        .unwrap();
+    let marker = scrollbar_point(&terminal, "›");
+    let click = mouse_at(marker, MouseEventKind::Down(MouseButton::Left));
+
+    assistant.handle_provider_dialog(Event::Mouse(click));
+    assistant.handle_provider_dialog(Event::Key(KeyCode::Enter.into()));
+    assert!(render_dialog(&assistant).contains("Choose a provider"));
+
+    press(&mut assistant, KeyCode::Enter, None);
+    assert!(render_dialog(&assistant).contains("Choose a sign-in method"));
 }

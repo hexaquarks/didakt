@@ -5,7 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -332,6 +334,142 @@ fn reading_progress_requires_one_continuous_foreground_visit() {
 }
 
 #[test]
+fn retrying_a_failed_first_bookmark_counts_continued_reading_on_the_same_page() {
+    let (profile, mut workspace, id) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    // Drain only library replies so real-time polls cannot interrupt the simulated visit.
+    let start = Instant::now();
+    for second in 0..6 {
+        workspace.poll_reading_progress(start + Duration::from_secs(second));
+    }
+
+    let root = profile.path().join("library");
+    let lock = root.join(".lock");
+    if lock.is_file() {
+        fs::remove_file(&lock).unwrap();
+    }
+    fs::create_dir_all(&lock).unwrap();
+    workspace
+        .dashboard
+        .save(test_paper(id.clone()), ReadingPosition::default());
+    workspace.poll_reading_progress(start + Duration::from_secs(6));
+
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while workspace.dashboard.membership_error(&id).is_none() {
+        workspace.poll_library();
+        assert!(Instant::now() < deadline, "Expected a failed bookmark");
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    fs::remove_dir(lock).unwrap();
+    workspace
+        .dashboard
+        .save(test_paper(id.clone()), ReadingPosition::default());
+
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while workspace.dashboard.saved().position(&id).is_none() {
+        workspace.poll_library();
+        assert!(Instant::now() < deadline, "Bookmark retry did not finish");
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    let library = Library::new(root);
+    let retried = library.load().unwrap();
+    assert!(retried.record(&id).unwrap().progress.viewed.is_empty());
+
+    for second in 7..=13 {
+        workspace.poll_reading_progress(start + Duration::from_secs(second));
+    }
+    drop(workspace);
+
+    let saved = library.load().unwrap();
+    assert_eq!(saved.record(&id).unwrap().progress.viewed, [1].into());
+}
+
+#[test]
+fn chat_recovery_after_unbookmark_counts_a_new_visit_to_a_previously_finished_edition() {
+    use super::research::{QueueCommand, ResearchStore};
+    use crate::conversation_storage::{CompletedTurn, ConversationStorage};
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path().join("library");
+    let pdf = profile.path().join("pdf");
+    fs::create_dir_all(&pdf).unwrap();
+    let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    let sibling = PaperId::new(id.work_id(), NonZeroU32::new(2).unwrap());
+    fs::write(pdf.join(format!("{id}.pdf")), PDF).unwrap();
+
+    let library = Library::new(root.clone());
+    let other = library.ensure_saved(test_paper(sibling.clone())).unwrap();
+    library.ensure_saved(test_paper(id.clone())).unwrap();
+    let store = ResearchStore::new(root.clone());
+    store
+        .apply_queue(QueueCommand::Add {
+            id: id.clone(),
+            queued_at: OffsetDateTime::UNIX_EPOCH,
+            opened_at: None,
+        })
+        .unwrap();
+    store.apply_queue(QueueCommand::Finish(id.clone())).unwrap();
+
+    let open = || {
+        let mut workspace = Workspace::with_profile(root.clone(), pdf.clone()).unwrap();
+        *workspace.graphics.get_mut() = PageGraphics::for_test();
+        workspace.open(test_paper(id.clone()));
+        workspace
+    };
+    let mut reader = open();
+    assert!(wait_for_pdf(&mut reader).contains("1/2"));
+    reader.record_pdf_presentation();
+    let chats = ConversationStorage::new(&root);
+    let turn = CompletedTurn {
+        question: "Which page shows the first figure?".into(),
+        answer: "The first physical page.".into(),
+        cited_pages: vec![1],
+    };
+
+    let conversations = root.join("conversations");
+    fs::create_dir_all(&conversations).unwrap();
+    let lock = fs::File::create(conversations.join(".lock")).unwrap();
+    lock.lock().unwrap();
+    reader.assistant.restore_chat(&id, vec![turn.clone()]);
+    reader.checkpoint_chat(&id);
+    wait_for_frame(&mut reader, |frame| frame.contains("Could not save chat"));
+    assert!(reader.dashboard.queue.is_finished(&id));
+    assert!(chats.load(&id).unwrap().is_empty());
+    drop(lock);
+
+    store.unlink_saved(&id).unwrap();
+    assert!(!store.load_queue().unwrap().is_finished(&id));
+    press(&mut reader, KeyCode::Char('s'));
+    let deadline = Instant::now() + WAIT_FOR_WORKER;
+    while reader.dashboard.persisted_chat_turns(&id) != 1 {
+        reader.poll();
+        assert!(Instant::now() < deadline, "{}", render(&reader));
+        thread::sleep(WORKER_POLL_INTERVAL);
+    }
+
+    press(&mut reader, KeyCode::Right);
+    wait_for_frame(&mut reader, |frame| frame.contains("2/2"));
+    reader.record_pdf_presentation();
+    let now = Instant::now();
+    for second in 0..=6 {
+        reader.poll_reading_progress(now + Duration::from_secs(second));
+    }
+    drop(reader);
+
+    let saved = Library::new(root.clone()).load().unwrap();
+    assert_eq!(saved.record(&sibling), Some(&other));
+    assert!(chats.load(&sibling).unwrap().is_empty());
+    assert_eq!(chats.load(&id).unwrap(), [turn]);
+    assert!(wait_for_pdf(&mut open()).contains("2/2"));
+    let record = saved.record(&id).unwrap();
+    assert_eq!(record.position.page, 2);
+    assert_eq!(record.progress.viewed, [2].into());
+    assert_eq!(record.progress.page_count, 2);
+}
+
+#[test]
 fn discovery_opens_pdf_graphics_and_restores_the_selected_result() {
     let (_profile, mut workspace, id) = open_graphics_fixture();
     let first = wait_for_pdf(&mut workspace);
@@ -504,9 +642,42 @@ fn finishing_a_reader_swipe_keeps_the_full_wheel_distance_for_the_next_input() {
         );
     }
 
-    assert!(workspace.finish_reader_scroll());
-    assert!(!workspace.finish_reader_scroll());
+    let down = Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    assert!(workspace.finish_reader_scroll_before(&down));
+    assert!(!workspace.finish_reader_scroll_before(&down));
     assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 3);
+}
+
+#[test]
+fn tmux_arrows_continue_a_reader_swipe_without_skipping_to_its_end() {
+    let (profile, mut workspace, _) = open_graphics_fixture();
+    *workspace.graphics.get_mut() = PageGraphics::for_tmux_test(profile.path());
+    wait_for_pdf(&mut workspace);
+
+    let pane = workspace.reader_pane.get();
+    let point = Position::new(pane.x + pane.width / 2, pane.y + pane.height / 2);
+    for _ in 0..6 {
+        mouse(
+            &mut workspace,
+            point,
+            MouseEventKind::ScrollDown,
+            KeyModifiers::NONE,
+        );
+    }
+
+    for (key, row) in [(KeyCode::Down, 7), (KeyCode::Up, 6)] {
+        let arrow = Event::Key(KeyEvent::new(key, KeyModifiers::NONE));
+        assert!(!workspace.finish_reader_scroll_before(&arrow));
+        press(&mut workspace, key);
+        assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, row);
+        assert!(workspace.tmux_scroll_pending());
+    }
+
+    let selection = Event::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    assert!(workspace.finish_reader_scroll_before(&selection));
+    press(&mut workspace, KeyCode::Down);
+    assert!(!workspace.tmux_scroll_pending());
+    assert_eq!(workspace.active_document().unwrap().2.pdf_scroll_row, 7);
 }
 
 #[test]
@@ -2226,6 +2397,24 @@ fn pdf_search_owns_plain_q_and_printable_shortcuts_only_while_editing() {
 }
 
 #[test]
+fn pdf_find_reveals_the_query_after_widening_without_moving_the_caret() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Marine readings in Montréal".into()));
+    press(&mut workspace, KeyCode::Left);
+
+    let mut narrow = Terminal::new(TestBackend::new(20, 12)).unwrap();
+    narrow.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(narrow.backend().to_string().contains("Montréal"));
+
+    let wide = render(&workspace);
+    assert!(wide.contains("/ Marine readings in Montréal"), "{wide}");
+    assert!(workspace.handle_paste("Z".into()));
+    assert!(render(&workspace).contains("Marine readings in MontréaZl"));
+}
+
+#[test]
 fn pdf_search_control_q_remains_global() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);
@@ -2438,6 +2627,41 @@ fn pdf_search_footer_clicks_cancel_then_clear_without_leaving_the_reader() {
 
         press(&mut workspace, KeyCode::Right);
         assert_eq!(workspace.active_document().unwrap().2.page, 2);
+    }
+}
+
+#[test]
+fn open_sections_distinguishes_keyboard_focus_in_solarized() {
+    use crate::theme::ThemeName;
+
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('t'));
+    wait_for_frame(&mut workspace, |frame| frame.contains("No sections"));
+    press(&mut workspace, KeyCode::Char('w'));
+
+    let sections = KeyCode::Char('t');
+    let icon = |workspace: &Workspace| {
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let mut point = toolbar_control(workspace, sections).unwrap();
+        point.x += 1;
+        terminal.backend().buffer()[point].clone()
+    };
+
+    for name in [ThemeName::SolarizedDark, ThemeName::SolarizedLight] {
+        workspace.editor_settings.theme = name;
+        let open = icon(&workspace);
+        assert_eq!(open.symbol(), "▾");
+
+        let reader = workspace.reader.as_ref().unwrap();
+        reader.toolbar_focus.set(Some(sections));
+        let focused = icon(&workspace);
+        assert_eq!(focused.symbol(), open.symbol());
+        assert_ne!(focused.bg, open.bg);
+
+        reader.toolbar_focus.set(None);
+        assert_eq!(icon(&workspace), open);
     }
 }
 

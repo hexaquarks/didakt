@@ -313,14 +313,28 @@ fn disabled_or_unavailable_providers_never_widen_scope() {
                 .filter(|_| matches!(feed, Feed::Recent | Feed::BestMatch | Feed::MostCited))
                 .map(|key| Route::EuropePmc(Some(key)));
 
+            let expected_doaj = subject
+                .doaj
+                .filter(|_| matches!(feed, Feed::Recent | Feed::BestMatch))
+                .map(|key| Route::Doaj(Some(key)));
+            if let Some(route) = expected_doaj {
+                assert_eq!(catalog.by_route(route).unwrap().id, subject.id);
+                assert_eq!(catalog.alternate(route, feed), None);
+            }
+
             assert_eq!(subject.route_with(feed, |_| false), None);
             assert_eq!(arxiv_only, expected_arxiv, "{} {feed:?}", subject.id);
             assert_eq!(openalex_only, expected_openalex, "{} {feed:?}", subject.id);
             assert_eq!(europe_only, expected_europe, "{} {feed:?}", subject.id);
-            let mut candidates = [expected_arxiv, expected_openalex, expected_europe]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>();
+            let mut candidates = [
+                expected_arxiv,
+                expected_openalex,
+                expected_europe,
+                expected_doaj,
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
             if matches!(feed, Feed::Recent | Feed::BestMatch) {
                 for repository in Repository::ALL {
                     if repository == Repository::Usgs && feed == Feed::BestMatch {

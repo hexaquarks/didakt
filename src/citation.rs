@@ -150,9 +150,7 @@ impl<'a> Record<'a> {
                 clean(&paper.title)
             },
             authors,
-            year: publication
-                .and_then(|entry| entry.journal_year)
-                .or_else(|| paper.published_at.map(|date| date.year())),
+            year: paper.publication_year(),
             venue,
             report_number: field(publication.and_then(|p| p.report_number.as_deref())),
             volume: field(publication.and_then(|p| p.volume.as_deref())),

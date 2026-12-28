@@ -61,6 +61,7 @@ impl Check {
     pub fn new(state: &InboxState, subject: &str, at: OffsetDateTime, more: bool) -> Option<Self> {
         let filter = match subscription_route(subject)? {
             Route::OpenAlex(Some(filter)) => ArrivalFilter::OpenAlex(filter),
+            Route::Doaj(Some(key)) => ArrivalFilter::Doaj(key),
             Route::EuropePmc(Some(key)) => ArrivalFilter::EuropePmc(key),
             Route::Repository(repo, Some(key)) => ArrivalFilter::Repository(repo, key),
             _ => return None,
@@ -349,6 +350,7 @@ impl InboxEvent {
                 | PaperId::OpenAlex { .. }
                 | PaperId::EuropePmc { .. }
                 | PaperId::Repository { .. }
+                | PaperId::Doaj { .. }
         )
     }
 }
@@ -393,7 +395,7 @@ impl InboxState {
             return self.sources.allows(crate::discovery::Provider::Arxiv);
         }
 
-        event.paper.published_at.is_some()
+        event.paper.discovery_time().is_some()
             && (oldest_day(today)..=today).contains(&event.feed_date())
             && event
                 .subjects
@@ -901,6 +903,44 @@ mod tests {
         assert_eq!(state.selected_work.as_deref(), Some("PMC5678"));
         assert!(!state.events["PMC5678"].is_read());
         assert!(state.events["MED5678"].is_read());
+    }
+
+    #[test]
+    fn doaj_unread_state_belongs_to_its_own_star() {
+        let subject = "doaj:cardiology-and-cardiovascular-medicine";
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        state.follow(subject, now);
+        let check = Check::new(&state, subject, now, false).unwrap();
+        assert_eq!(
+            check.request(1, &state).filter,
+            ArrivalFilter::Doaj(subject)
+        );
+
+        let mut article = paper(1, now.date());
+        article.id = PaperId::doaj(
+            "0123456789abcdef0123456789abcdef",
+            &blake3::hash(b"article").to_string(),
+        )
+        .unwrap();
+        article.published_at = None;
+        article.publication = Some(Box::new(crate::paper::Publication {
+            indexed_at: Some(now),
+            year: Some(2018),
+            ..Default::default()
+        }));
+
+        let batch = ArrivalBatch {
+            papers: vec![article.clone(), article],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(batch), now);
+        state.acknowledge_arrivals(now, Sources::ARXIV_OPEN_ALEX);
+        let mut state = restart(&state);
+        assert_eq!(state.unseen_edition_count(), 1);
+
+        state.acknowledge_arrivals(now, Sources::only(crate::discovery::Provider::Doaj));
+        assert_eq!(restart(&state).unseen_edition_count(), 0);
     }
 
     #[test]
