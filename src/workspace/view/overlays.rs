@@ -1,4 +1,8 @@
-use ratatui::{Frame, style::Color};
+use crossterm::style::Colored;
+use ratatui::{
+    Frame,
+    style::{Color, Modifier},
+};
 
 use crate::page_graphics::KITTY_PLACEHOLDER;
 use crate::theme::BACKDROP_CHANNEL_DIVISOR;
@@ -95,7 +99,12 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
 }
 
 fn dim_backdrop(frame: &mut Frame) {
+    let monochrome = Colored::ansi_color_disabled_memoized();
     for cell in &mut frame.buffer_mut().content {
+        if monochrome {
+            cell.modifier.insert(Modifier::DIM);
+        }
+
         // Kitty uses the foreground as the image ID. The image pixels are already dimmed.
         if !cell.symbol().starts_with(KITTY_PLACEHOLDER) {
             cell.fg = dim_color(cell.fg);

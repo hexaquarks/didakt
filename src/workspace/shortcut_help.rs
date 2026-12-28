@@ -452,7 +452,7 @@ impl ShortcutHelp {
                 }
                 KeyCode::Enter => self.searching = false,
                 KeyCode::Backspace => {
-                    self.query.pop();
+                    super::text::pop_grapheme(&mut self.query);
                 }
                 KeyCode::Char(character)
                     if !key

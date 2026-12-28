@@ -49,6 +49,102 @@ fn project_creation_cancels_without_a_command_and_keeps_draft_after_failure() {
 }
 
 #[test]
+fn project_click_after_joined_glyphs_preserves_the_name() {
+    let mut ui = ProjectUi::default();
+    ui.replace(Projects::default());
+    let saved = SavedPapers::default();
+    ui.key(key(KeyCode::Char('n')), &saved);
+    assert!(ui.paste("Field notes 👩‍🔬Québec"));
+
+    let mut terminal = Terminal::new(TestBackend::new(58, 18)).unwrap();
+    draw_dialog(&ui, &saved, &mut terminal);
+    ui.mouse(click_symbol(&terminal, "Q"), &saved);
+    assert!(ui.paste(" - "));
+
+    let Some(ProjectAction::Submit(write)) = ui.key(key(KeyCode::Enter), &saved) else {
+        panic!("expected a project name");
+    };
+    assert!(matches!(
+        write.command,
+        ProjectCommand::Create { name, .. } if name == "Field notes 👩‍🔬 - Québec"
+    ));
+}
+
+#[test]
+fn project_name_and_click_target_recover_after_widening() {
+    let mut ui = ProjectUi::default();
+    ui.replace(Projects::default());
+    let saved = SavedPapers::default();
+    ui.key(key(KeyCode::Char('n')), &saved);
+    assert!(ui.paste("Marine observations in Québec"));
+
+    let mut narrow = Terminal::new(TestBackend::new(18, 10)).unwrap();
+    draw_dialog(&ui, &saved, &mut narrow);
+    assert!(narrow.backend().to_string().contains("Québec"));
+    ui.mouse(click_symbol(&narrow, "Q"), &saved);
+    assert!(ui.paste("northern "));
+    ui.key(key(KeyCode::End), &saved);
+    draw_dialog(&ui, &saved, &mut narrow);
+
+    let mut wide = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    draw_dialog(&ui, &saved, &mut wide);
+    let screen = wide.backend().to_string();
+    assert!(
+        screen.contains("Marine observations in northern Québec"),
+        "{screen}"
+    );
+    ui.mouse(click_symbol(&wide, "Q"), &saved);
+    assert!(ui.paste("rural "));
+    draw_dialog(&ui, &saved, &mut wide);
+    assert!(wide.backend().to_string().contains("northern rural Québec"));
+}
+
+fn click_symbol(terminal: &Terminal<TestBackend>, symbol: &str) -> MouseEvent {
+    let buffer = terminal.backend().buffer();
+    let point = buffer
+        .area
+        .positions()
+        .find(|&point| buffer[point].symbol() == symbol)
+        .unwrap();
+
+    MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: point.x,
+        row: point.y,
+        modifiers: KeyModifiers::NONE,
+    }
+}
+
+#[test]
+fn add_papers_click_tracks_the_visible_query_after_resize() {
+    let saved = SavedPapers::default();
+    let mut projects = Projects::default();
+    let project = projects.create("Survey").unwrap();
+    let mut ui = ProjectUi::default();
+    ui.replace(projects);
+    ui.show_add(project, &saved);
+    ui.key(key(KeyCode::Char('/')), &saved);
+    assert!(ui.paste("Marine observations from 👩‍🔬 Québec"));
+
+    let mut narrow = Terminal::new(TestBackend::new(28, 16)).unwrap();
+    draw_dialog(&ui, &saved, &mut narrow);
+    ui.mouse(click_symbol(&narrow, "Q"), &saved);
+    assert!(ui.paste("northern "));
+
+    let mut wide = Terminal::new(TestBackend::new(100, 24)).unwrap();
+    draw_dialog(&ui, &saved, &mut wide);
+    ui.mouse(click_symbol(&wide, "Q"), &saved);
+    assert!(ui.paste("rural "));
+    draw_dialog(&ui, &saved, &mut wide);
+
+    let screen = wide.backend().to_string();
+    assert!(
+        screen.contains("Marine observations from 👩‍🔬 northern rural Québec"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn picker_can_filter_multiple_editions_without_losing_a_checked_row() {
     let profile = tempfile::tempdir().unwrap();
     let library = Library::new(profile.path().join("library"));

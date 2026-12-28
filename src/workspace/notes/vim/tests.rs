@@ -180,6 +180,31 @@ fn find_till_and_matching_pairs_work_with_operators() {
 }
 
 #[test]
+fn search_prompt_erases_one_grapheme_at_a_time() {
+    let mut buffer = Buffer::new("sample");
+    buffer.keys("/Cafe\u{301}👩‍🔬");
+    let backspace = KeyEvent::from(KeyCode::Backspace);
+    buffer.vim.key(&mut buffer.widget, backspace, 10);
+    assert_eq!(buffer.vim.status().as_deref(), Some("/Cafe\u{301}"));
+
+    buffer.vim.key(&mut buffer.widget, backspace, 10);
+    assert_eq!(buffer.vim.status().as_deref(), Some("/Caf"));
+}
+
+#[test]
+fn repeated_insert_erases_one_grapheme_in_every_copy() {
+    let mut buffer = Buffer::new("sample");
+    buffer.keys("3iA👩‍🔬");
+    let backspace = KeyEvent::from(KeyCode::Backspace);
+    buffer.vim.key(&mut buffer.widget, backspace, 10);
+    buffer.escape();
+    assert_eq!(buffer.text(), "AAAsample");
+
+    buffer.keys("u");
+    assert_eq!(buffer.text(), "sample");
+}
+
+#[test]
 fn counted_insert_replace_join_and_open_line_have_grouped_undo() {
     let mut buffer = Buffer::new("one\n  two");
     buffer.keys("3iλ");

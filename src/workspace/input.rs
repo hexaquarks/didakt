@@ -616,6 +616,12 @@ impl Workspace {
         true
     }
 
+    pub(super) fn reader_notes_use_vim(&self) -> bool {
+        self.notes.visible
+            && self.editor_input_mode() == super::EditorInputMode::Vim
+            && self.notes.editor_loaded()
+    }
+
     fn handle_right_pane_key(&mut self, key: KeyEvent) -> bool {
         if self.showing_citations() {
             return self.reader_citation_key(key);
@@ -624,7 +630,9 @@ impl Workspace {
             let mode = self.editor_input_mode();
             let handled = self.notes.handle_key(key, mode);
             self.ensure_noted_paper();
-            handled
+
+            // In Normal mode, Escape must not fall through to the reader's Back action.
+            handled || (key.code == KeyCode::Esc && self.reader_notes_use_vim())
         } else {
             self.finish_chat_press();
             let action = self.assistant.chat_selection_key(key);

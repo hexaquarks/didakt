@@ -41,6 +41,7 @@ pub(in crate::workspace) struct Dialog {
 #[derive(Default, Clone, Copy)]
 struct Targets {
     path: Rect,
+    first_column: usize,
     submit: Rect,
     back: Rect,
 }
@@ -253,7 +254,7 @@ impl Dialog {
                     return self.submit(dashboard);
                 }
                 if targets.path.contains(point) {
-                    place_caret(&mut self.path, targets.path, point);
+                    place_caret(&mut self.path, targets.path, point, targets.first_column);
                 }
             }
             MouseEventKind::ScrollUp => self.scroll.set(self.scroll.get().saturating_sub(3)),
@@ -322,7 +323,8 @@ impl Dialog {
                 frame.render_widget(Line::styled("Zotero RDF file", theme::title(true)), body);
                 let gap = if body.height >= 5 { 2 } else { 1 };
                 targets.path = body.rows().nth(gap).unwrap_or_default();
-                frame.render_widget(&self.path, targets.path);
+                targets.first_column =
+                    crate::workspace::text::draw_single_line(frame, targets.path, &self.path);
                 let feedback = view::below_header(body, gap as u16 + 1);
                 let message = match &self.error {
                     Some(error) => Line::styled(error, theme::attention(true)),
@@ -523,6 +525,27 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn click_position_follows_a_scrolled_unicode_export_path_after_resize() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut dialog = Dialog::new();
+        let path = format!("/{}光/e\u{301}tude.rdf", "文献".repeat(12));
+        assert!(dialog.paste(&path));
+        for width in [38, 100] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 22)).unwrap();
+            terminal.draw(|frame| dialog.draw(frame)).unwrap();
+            let targets = dialog.targets.get();
+            assert_eq!(targets.first_column > 0, width == 38);
+
+            let offset = Line::raw(path.strip_suffix(".rdf").unwrap()).width();
+            let x = targets.path.x + (offset - targets.first_column) as u16;
+            let point = Position::new(x, targets.path.y);
+            place_caret(&mut dialog.path, targets.path, point, targets.first_column);
+            assert_eq!(dialog.path.cursor().1, path.chars().count() - 4);
+        }
+    }
 
     #[test]
     fn receipt_keeps_counts_under_their_headings_and_stacks_on_narrow_screens() {

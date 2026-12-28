@@ -1021,6 +1021,20 @@ fn serve_pdf(path: &str) -> (String, thread::JoinHandle<String>) {
 }
 
 #[test]
+fn browse_backspace_erases_one_grapheme_at_a_time() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Cafe\u{301}👩‍🔬".into()));
+
+    press(&mut workspace, KeyCode::Backspace);
+    press(&mut workspace, KeyCode::Backspace);
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    assert_eq!(request.query.unwrap().terms(), ["Caf"]);
+}
+
+#[test]
 fn discovery_paste_keeps_the_full_search_draft_until_enter() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);

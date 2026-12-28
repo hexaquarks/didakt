@@ -849,7 +849,7 @@ impl Vim {
                 return self.apply_motion(widget, Motion::Search(prompt.direction));
             }
             (KeyCode::Backspace, _) => {
-                prompt.query.pop();
+                crate::workspace::text::pop_grapheme(&mut prompt.query);
             }
             (KeyCode::Char(ch), KeyModifiers::NONE | KeyModifiers::SHIFT) if !ch.is_control() => {
                 prompt.query.push(ch);
@@ -997,7 +997,9 @@ fn inserted_text(actions: &[InsertAction]) -> Option<String> {
                     KeyCode::Char(ch) => text.push(ch),
                     KeyCode::Enter => text.push('\n'),
                     KeyCode::Backspace => {
-                        text.pop()?;
+                        if !crate::workspace::text::pop_grapheme(&mut text) {
+                            return None;
+                        }
                     }
                     _ => return None,
                 }

@@ -483,7 +483,7 @@ impl Discovery {
                 self.begin_input(self.visible_pane().other());
             }
             (KeyCode::Backspace, _) => {
-                draft.pop();
+                super::text::pop_grapheme(draft);
             }
             (KeyCode::Char('u'), KeyModifiers::CONTROL) => draft.clear(),
             (KeyCode::Char(character), KeyModifiers::NONE | KeyModifiers::SHIFT)

@@ -1356,6 +1356,19 @@ fn status_bar_opens_keybindings_directly_in_wide_and_compact_terminals() {
 }
 
 #[test]
+fn keybindings_search_erases_one_grapheme_and_restores_matches() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, '?');
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("resize pan👩‍🔬".into()));
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("Ctrl-x H/J/K/L"));
+
+    press(&mut workspace, KeyCode::Backspace);
+    let help = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(help.contains("Ctrl-x H/J/K/L"), "{help}");
+}
+
+#[test]
 fn keybindings_mouse_controls_search_apply_clear_and_close() {
     for (width, height, name) in [(144, 43, "Keybindings"), (58, 18, "Help")] {
         let mut workspace = Workspace::default();
@@ -1953,7 +1966,7 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw(&workspace, COLUMNS, ROWS), help);
     press(&mut workspace, KeyCode::Esc);
-    assert_eq!(draw(&workspace, COLUMNS, ROWS), reader);
+    assert_eq!(draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS), reader);
 }
 
 fn click_tree_action(workspace: &mut Workspace, width: u16, height: u16, label: &str) {
