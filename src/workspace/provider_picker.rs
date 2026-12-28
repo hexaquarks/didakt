@@ -84,7 +84,8 @@ impl Dialog {
             Constraint::Length(HEIGHT),
         );
         let content = view::dialog_content(area);
-        let footer = u16::from(content.height > OPTIONS.len() as u16);
+        // Keep actions visible with four rows and scroll the focused choice into view.
+        let footer = u16::from(content.height >= 5);
         let [list, rule, footer] = view::shortcut_rows(content, footer, OPTIONS.len() as u16);
         let selected = OPTIONS
             .iter()
