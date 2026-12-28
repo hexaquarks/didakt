@@ -58,10 +58,7 @@ impl PdfCache {
     ) -> io::Result<Option<PdfDocument>> {
         let _transfer = self.reserve_pdf(id, None)?;
         match self.plan_open(id, repair)? {
-            OpenPlan::Cached(document) => {
-                self.recent.remember(id, &document);
-                Ok(Some(document))
-            }
+            OpenPlan::Cached(document) => Ok(Some(document)),
             OpenPlan::Download { .. } => Ok(None),
         }
     }
@@ -74,25 +71,21 @@ impl PdfCache {
         download_started: impl FnOnce(),
     ) -> io::Result<PdfDocument> {
         let _transfer = self.reserve_pdf(id, None)?;
-        let document = match self.plan_open(id, repair)? {
-            OpenPlan::Cached(document) => document,
+        let (path, repair_target) = match self.plan_open(id, repair)? {
+            OpenPlan::Cached(document) => return Ok(document),
             OpenPlan::Download {
                 path,
                 repair_target,
-            } => {
-                download_started();
-                let (staged, dimensions) = self.stage_download(id, url)?;
-
-                if let Some(target) = repair_target {
-                    replace_corrupt_pdf(id, path, target, staged, dimensions)?
-                } else {
-                    publish_new_pdf(id, path, staged, dimensions)?
-                }
-            }
+            } => (path, repair_target),
         };
 
-        self.recent.remember(id, &document);
-        Ok(document)
+        download_started();
+        let (staged, dimensions) = self.stage_download(id, url)?;
+        if let Some(target) = repair_target {
+            return replace_corrupt_pdf(id, path, target, staged, dimensions);
+        }
+
+        publish_new_pdf(id, path, staged, dimensions)
     }
 
     pub(crate) fn directory(&self) -> &Path {
@@ -117,7 +110,12 @@ impl PdfCache {
             }
 
             match read_cached_pdf(path.clone(), id)? {
-                CachedPdf::Ready(document) => return Ok(OpenPlan::Cached(document)),
+                CachedPdf::Ready(document) => {
+                    // Only this read checks the same revision before and after parsing.
+                    // Downloads and previews are parsed before publication changes the revision.
+                    self.recent.remember(id, &document);
+                    return Ok(OpenPlan::Cached(document));
+                }
                 CachedPdf::Corrupt { target, .. } if repair && target.can_replace(&path)? => {
                     Some(target)
                 }

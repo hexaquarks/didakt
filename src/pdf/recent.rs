@@ -88,7 +88,7 @@ fn geometry_bytes(geometry: &PageGeometry) -> usize {
 mod tests {
     use super::*;
     use crate::pdf::{
-        InternalLink, PdfCache, open_pdf_file, read_open_geometry, read_page_dimensions,
+        InternalLink, PdfCache, PreviewPdf, open_pdf_file, read_open_geometry, read_page_dimensions,
     };
     use std::{fs, num::NonZeroU32};
 
@@ -156,6 +156,27 @@ mod tests {
         fs::rename(&original, &directory).unwrap();
         revision.check_path(&path).unwrap();
         assert_eq!(geometry, read_page_dimensions(&path).unwrap());
+    }
+
+    #[test]
+    fn promoted_geometry_is_cached_only_after_a_stable_read() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let staged = tempfile::NamedTempFile::new_in(root.path()).unwrap();
+        fs::write(staged.path(), PAPER).unwrap();
+        let preview = PreviewPdf::Staged(Arc::new(staged.into_temp_path()));
+        cache.keep_preview(id.clone(), preview);
+
+        let published = cache.open_cached(&id, false).unwrap().unwrap();
+        assert!(cache.recent.entries.lock().unwrap().is_empty());
+
+        let stable = cache.open(&id, "offline").unwrap();
+        assert_eq!(published.geometry, stable.geometry);
+        assert!(!Arc::ptr_eq(&published.geometry, &stable.geometry));
+
+        let reopened = cache.open_cached(&id, false).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&stable.geometry, &reopened.geometry));
     }
 
     #[test]
