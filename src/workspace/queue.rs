@@ -1,6 +1,10 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError},
+    },
 };
 
 use crossterm::event::{KeyCode, MouseEvent};
@@ -23,9 +27,10 @@ use super::{
     actions::Source,
     input::{is_list_navigation, move_list_selection},
     keybindings::REMOVE_PAPER_KEY,
-    library::search::Search,
+    library::{Dashboard, search::Search},
+    library_worker::Request,
     navigation::ReaderOrigin,
-    queue_worker::{QueueDetails, QueueJob, QueueReply},
+    queue_worker::{QueueJob, QueuePdfStatus, QueueReply},
     research::{MoveDirection, QueueOutcome, QueueUndo, ReadingQueue},
     sidebar::Destination,
 };
@@ -40,7 +45,7 @@ const HEADING_ROWS: u16 = 2;
 #[derive(Default)]
 pub(super) struct QueueView {
     queue: ReadingQueue,
-    details: HashMap<PaperId, QueueDetails>,
+    pdfs: RefCell<VisiblePdfs>,
     paper_ids: Vec<PaperId>,
     reading_count: usize,
     repeated_titles: HashSet<String>,
@@ -59,6 +64,58 @@ pub(super) struct QueueView {
     working: bool,
     loading: bool,
     geometry: RefCell<Geometry>,
+}
+
+#[derive(Default)]
+struct VisiblePdfs {
+    checked: HashMap<PaperId, QueuePdfStatus>,
+    pending: Option<(Arc<PaperId>, Receiver<QueuePdfStatus>)>,
+}
+
+impl VisiblePdfs {
+    fn retain_visible(&mut self, visible: impl Fn(&PaperId) -> bool) {
+        self.checked.retain(|id, _| visible(id));
+
+        if self.pending.as_ref().is_some_and(|(id, _)| !visible(id)) {
+            self.pending = None;
+        }
+    }
+
+    fn status(&mut self, id: &PaperId, dashboard: &Dashboard) -> Option<QueuePdfStatus> {
+        if let Some(status) = self.checked.get(id) {
+            return Some(*status);
+        }
+
+        // Let the next redraw pick the next visible row. Fast scrolling should
+        // never leave a backlog of offscreen PDFs ahead of library operations.
+        if self.pending.is_none() {
+            let (sender, receiver) = mpsc::channel();
+            let id = Arc::new(id.clone());
+            if !dashboard.send(Request::CheckQueuePdf(Arc::downgrade(&id), sender)) {
+                return Some(QueuePdfStatus::Unavailable);
+            }
+
+            self.pending = Some((id, receiver));
+        }
+
+        None
+    }
+
+    fn poll(&mut self) -> bool {
+        let Some((id, receiver)) = &self.pending else {
+            return false;
+        };
+
+        let status = match receiver.try_recv() {
+            Ok(status) => status,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => QueuePdfStatus::Unavailable,
+        };
+
+        self.checked.insert(id.as_ref().clone(), status);
+        self.pending = None;
+        true
+    }
 }
 
 #[derive(Default)]
@@ -101,6 +158,14 @@ fn repeated_reading_titles(saved: &SavedPapers, reading: &[&PaperId]) -> HashSet
 }
 
 impl QueueView {
+    pub(super) fn checking_pdf(&self) -> bool {
+        self.pdfs.borrow().pending.is_some()
+    }
+
+    pub(super) fn poll_pdf(&mut self) -> bool {
+        self.pdfs.get_mut().poll()
+    }
+
     pub(super) fn up_next_count(&self) -> usize {
         self.queue.up_next().len()
     }
@@ -132,6 +197,7 @@ impl QueueView {
     }
 
     pub(super) fn depart(&mut self) {
+        *self.pdfs.get_mut() = VisiblePdfs::default();
         self.search = None;
         self.offer_undo = false;
         self.undo = None;
@@ -184,6 +250,7 @@ impl QueueView {
         if !self.paper_ids.iter().eq(ids.iter().copied()) {
             self.paper_ids = ids.into_iter().cloned().collect();
             let geometry = self.geometry.get_mut();
+            *self.pdfs.get_mut() = VisiblePdfs::default();
             geometry.clear();
             geometry.scroll.reveal_selection();
         }
@@ -303,7 +370,10 @@ impl QueueView {
         }
 
         self.queue = snapshot.queue;
-        self.details = snapshot.details;
+
+        // Drop the old receiver too, so a late check cannot describe the refreshed queue.
+        *self.pdfs.get_mut() = VisiblePdfs::default();
+
         match snapshot.outcome {
             QueueOutcome::UndoAvailable(token) => {
                 if self.offer_undo
@@ -520,6 +590,7 @@ impl QueueView {
         geometry.hits.clear();
         geometry.obscured_selection = Some(self.selected);
         if area.is_empty() {
+            *self.pdfs.borrow_mut() = VisiblePdfs::default();
             geometry.clear();
             return;
         }
@@ -551,6 +622,7 @@ impl QueueView {
         }
 
         if self.paper_ids.is_empty() {
+            *self.pdfs.borrow_mut() = VisiblePdfs::default();
             geometry.scroll.clear_geometry();
             let message = if self.loading {
                 "Loading reading queue…"
@@ -739,11 +811,88 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use std::{io, num::NonZeroU32};
+    use std::{
+        io,
+        num::NonZeroU32,
+        thread,
+        time::{Duration, Instant},
+    };
 
     use ratatui::{Terminal, backend::TestBackend};
 
     use super::*;
+    use crate::{
+        library::Library,
+        workspace::research::{QueueCommand, ResearchStore},
+    };
+
+    #[test]
+    fn queue_validation_follows_visible_rows_and_discards_late_results() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("library");
+        let library = Library::new(directory.clone());
+        let store = ResearchStore::new(directory.clone());
+        let feed = include_str!("../../tests/fixtures/arxiv/papers.xml");
+        let mut paper = crate::arxiv::parse_feed(feed).unwrap().remove(0);
+        paper.pdf_url.clear();
+
+        const QUEUE_LENGTH: usize = 12;
+        for index in 0..QUEUE_LENGTH {
+            paper.id = PaperId::new(format!("2501.{index:05}"), NonZeroU32::MIN);
+            library.ensure_saved(paper.clone()).unwrap();
+            store
+                .apply_queue(QueueCommand::Add {
+                    id: paper.id.clone(),
+                    queued_at: OffsetDateTime::UNIX_EPOCH,
+                    opened_at: None,
+                })
+                .unwrap();
+        }
+
+        let mut workspace = Workspace::with_profile(directory, root.path().join("pdf")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while workspace.dashboard.queue.up_next_count() != QUEUE_LENGTH {
+            workspace.poll();
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!workspace.dashboard.queue.checking_pdf());
+        assert!(workspace.dashboard.queue.pdfs.borrow().checked.is_empty());
+
+        assert!(workspace.show_reading_queue());
+        let mut terminal = Terminal::new(TestBackend::new(80, 18)).unwrap();
+        loop {
+            workspace.poll();
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
+            let queue = &workspace.dashboard.queue;
+            if !queue.loading && !queue.checking_pdf() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        let queue = &mut workspace.dashboard.queue;
+        let checked = &queue.pdfs.get_mut().checked;
+        assert!(!checked.is_empty());
+        assert!(checked.len() < QUEUE_LENGTH);
+        assert!(!checked.contains_key(&paper.id));
+
+        let (sender, receiver) = mpsc::channel();
+        let pending = Arc::new(paper.id);
+        let request = Arc::downgrade(&pending);
+        queue.pdfs.get_mut().pending = Some((pending, receiver));
+
+        queue.pdfs.get_mut().retain_visible(|_| false);
+        assert!(request.upgrade().is_none());
+        assert!(sender.send(QueuePdfStatus::Ready).is_err());
+
+        let (sender, receiver) = mpsc::channel();
+        queue.pdfs.get_mut().pending = Some((Arc::new(queue.paper_ids[0].clone()), receiver));
+        queue.depart();
+        assert!(sender.send(QueuePdfStatus::Ready).is_err());
+        assert!(queue.pdfs.get_mut().checked.is_empty());
+    }
 
     #[test]
     fn late_refresh_failure_keeps_the_open_retry_visible_on_the_first_draw() {

@@ -16,7 +16,7 @@ use crate::{
     workspace::{
         Workspace,
         library::{row, thumbnails},
-        queue_worker::{QueueDetails, QueuePdfStatus},
+        queue_worker::QueuePdfStatus,
         text::wrapped_excerpt,
     },
 };
@@ -114,6 +114,7 @@ impl QueueView {
         geometry: &mut Geometry,
     ) {
         if area.is_empty() {
+            *self.pdfs.borrow_mut() = Default::default();
             geometry.scroll.clear_geometry();
             return;
         }
@@ -134,11 +135,18 @@ impl QueueView {
         let first = window.start;
         geometry.pinned_count = pinned.len();
 
+        // A file may be replaced while its row is off screen. Ask the worker
+        // to recheck the file identity when it comes back into view.
+        let rows = window.chain(pinned.clone());
+        self.pdfs
+            .borrow_mut()
+            .retain_visible(|id| rows.clone().any(|index| &self.paper_ids[index] == id));
+
         let show_workspace = !workspace.overlay_open();
         let mut previews = workspace.dashboard.thumbnails.borrow_mut();
         let hover = show_workspace.then(|| workspace.hover.borrow());
 
-        for index in window.chain(pinned.clone()) {
+        for index in rows {
             let (area, visible) = geometry
                 .scroll
                 .clip_with_preview(&heights, body, first, index, &pinned);
@@ -432,7 +440,10 @@ fn draw_paper_text(
         return None;
     }
 
-    let details = queue.details.get(&paper.id);
+    let pdf_status = queue
+        .pdfs
+        .borrow_mut()
+        .status(&paper.id, &workspace.dashboard);
     let page_label = if layout.reading {
         None
     } else {
@@ -452,7 +463,7 @@ fn draw_paper_text(
         let mut byline = publication(width.saturating_sub(note_space));
         byline.spans.insert(0, Span::raw(" ".repeat(note_space)));
         lines.push(byline);
-        lines.push(status_line(width, record, None, details));
+        lines.push(status_line(width, record, None, pdf_status));
         note_row = byline_row;
     } else if layout.reading {
         lines.push(publication(width));
@@ -460,11 +471,11 @@ fn draw_paper_text(
         if label.is_some() {
             lines.push(Line::default());
         }
-        lines.push(status_line(width, record, None, details));
+        lines.push(status_line(width, record, None, pdf_status));
     } else {
         // Up next has no bar. Put the link beside the page status.
         let available = width.saturating_sub(note_space);
-        let status = status_line(available, record, page_label, details);
+        let status = status_line(available, record, page_label, pdf_status);
         let offset = (status.width() + NOTE_GAP).min(width) as u16;
         note_columns.x += offset;
         note_columns.width -= offset;
@@ -496,12 +507,12 @@ fn status_line(
     width: usize,
     record: &SavedPaper,
     page_label: Option<String>,
-    details: Option<&QueueDetails>,
+    pdf_status: Option<QueuePdfStatus>,
 ) -> Line<'static> {
-    let availability = match details.map(|details| details.pdf_status) {
-        Some(QueuePdfStatus::Ready) => None,
+    let availability = match pdf_status {
+        Some(QueuePdfStatus::Ready) | None => None,
         Some(QueuePdfStatus::Missing) => Some("PDF downloads on open"),
-        Some(QueuePdfStatus::Unavailable) | None => Some("Cached PDF unavailable"),
+        Some(QueuePdfStatus::Unavailable) => Some("Cached PDF unavailable"),
     };
     let separator = "  |  ";
     let available = availability.map_or(width, |message| {

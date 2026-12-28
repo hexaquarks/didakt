@@ -315,6 +315,7 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|search| search.pending())
         }) || self.graphics.borrow().is_pending()
+            || self.dashboard.queue.checking_pdf()
             || self.dashboard.thumbnails.borrow().is_pending()
             || self.discovery.preview.borrow().is_pending()
     }
@@ -546,6 +547,7 @@ impl Workspace {
         self.poll_reading_progress(now);
 
         let dashboard_changed = self.poll_library();
+        let queue_pdf_changed = self.dashboard.queue.poll_pdf();
         if dashboard_changed {
             self.poll_projects();
         }
@@ -620,6 +622,7 @@ impl Workspace {
         self.poll_activity()
             || browse_started
             || dashboard_changed
+            || queue_pdf_changed
             || preview_changed
             || thumbnails_changed
             || cite_changed
