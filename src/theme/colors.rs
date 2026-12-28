@@ -9,6 +9,7 @@ use crate::page_graphics::KITTY_PLACEHOLDER;
 
 const TEXT_CONTRAST: f64 = 4.5;
 const INDICATOR_CONTRAST: f64 = 3.0;
+const HOVER_TINT: f64 = 0.35;
 // Leave enough of the canvas visible for code, links and emphasis to keep their hues.
 const SELECTION_TINT: f64 = 1.0 / 3.0;
 
@@ -83,6 +84,10 @@ impl Theme {
     }
 
     fn paint_control(&self, cell: &mut Cell) {
+        if self.background == Color::Reset {
+            emphasize_terminal_hover(cell);
+        }
+
         let (ink, surface) = (cell.fg, cell.bg);
         cell.bg = if surface == Color::Reset {
             self.background
@@ -101,34 +106,19 @@ impl Theme {
             return;
         }
 
-        let hovered = matches!(
-            surface,
-            HOVER_ROW | HOVER_DIALOG_ROW | HOVER_BUTTON | HOVER_KEYCAP
-        ) || matches!(
-            ink,
-            HOVER_TEXT | HOVER_ACCENT | HOVER_ATTENTION | HOVER_PRIMARY | HOVER_ERROR
-        );
-        let hovered = hovered && cell.symbol() != " ";
         let filled = matches!(
             surface,
             ACCENT | PRIMARY_ACTION | ERROR | LAVENDER | HOVER_ACCENT | HOVER_PRIMARY | HOVER_ERROR
         );
 
         if self.background == Color::Reset {
-            paint_terminal_control(cell, surface, filled, hovered);
+            paint_terminal_control(cell, surface, filled);
         } else {
-            self.paint_rgb_control(cell, ink, surface, filled, hovered);
+            self.paint_rgb_control(cell, ink, surface, filled);
         }
     }
 
-    fn paint_rgb_control(
-        &self,
-        cell: &mut Cell,
-        ink: Color,
-        surface: Color,
-        filled: bool,
-        hovered: bool,
-    ) {
+    fn paint_rgb_control(&self, cell: &mut Cell, ink: Color, surface: Color, filled: bool) {
         if surface == FOCUS_TINT && self.hover == self.elevated {
             // Solarized uses the same color for hover, selection and dialog backgrounds.
             (cell.fg, cell.bg) = self.filled(self.primary);
@@ -140,19 +130,24 @@ impl Theme {
             return;
         }
 
-        if hovered
-            && (ink == HOVER_TEXT
-                || self.hover == self.selection
-                || self.hover == self.elevated
-                || cell.bg == self.elevated)
+        // Keep hover distinct on palettes that reuse a selection or dialog fill.
+        if matches!(surface, HOVER_ROW | HOVER_DIALOG_ROW | HOVER_BUTTON)
+            && (self.hover == self.selection || self.hover == self.elevated)
         {
-            cell.modifier.insert(Modifier::UNDERLINED);
+            cell.bg = blend(self.hover, self.primary, HOVER_TINT);
         }
 
         if surface == HOVER_KEYCAP && contrast(self.foreground, cell.bg) < TEXT_CONTRAST {
             // Some palettes use a midtone hover fill with no legible neutral on it.
             cell.bg = self.keycap;
-            cell.modifier.insert(Modifier::UNDERLINED);
+            cell.modifier.insert(Modifier::BOLD);
+        }
+
+        if is_hover_label(ink)
+            && !matches!(surface, HOVER_ROW | HOVER_DIALOG_ROW)
+            && cell.symbol() != " "
+        {
+            cell.modifier.insert(Modifier::BOLD);
         }
 
         // A thin scrollbar uses the same glyph for its thumb and track.
@@ -200,7 +195,7 @@ impl Theme {
     }
 }
 
-fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool, hovered: bool) {
+fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool) {
     if surface == TEXT_SELECTION {
         // Keep the terminal's own ANSI colors. Reverse colored spans against black
         // so they remain distinct even when the host background is light.
@@ -220,8 +215,30 @@ fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool, hovered
     } else if surface == HOVER_KEYCAP {
         cell.fg = Color::Black;
     }
-    if hovered {
-        cell.modifier.insert(Modifier::UNDERLINED);
+}
+
+fn is_hover_label(ink: Color) -> bool {
+    matches!(
+        ink,
+        HOVER_TEXT | HOVER_ACCENT | HOVER_ATTENTION | HOVER_PRIMARY | HOVER_ERROR
+    )
+}
+
+pub(super) fn emphasize_terminal_hover(cell: &mut Cell) {
+    let surface = matches!(
+        cell.bg,
+        HOVER_ROW
+            | HOVER_DIALOG_ROW
+            | HOVER_BUTTON
+            | HOVER_KEYCAP
+            | HOVER_ACCENT
+            | HOVER_PRIMARY
+            | HOVER_ERROR
+    );
+
+    // Titles may already be bold, and reverse video marks keyboard focus.
+    if (surface || is_hover_label(cell.fg)) && cell.symbol() != " " {
+        cell.modifier.insert(Modifier::BOLD | Modifier::ITALIC);
     }
 }
 
@@ -481,21 +498,69 @@ mod tests {
     }
 
     #[test]
-    fn hover_underlines_labels_without_drawing_rules_through_padding() {
+    fn hover_keeps_rows_and_controls_distinct_without_underlining() {
         for name in ThemeName::ALL {
-            for surface in [HOVER_ROW, HOVER_DIALOG_ROW] {
-                for symbol in [" ", "A"] {
-                    let mut cell = Cell::new(symbol);
-                    cell.set_fg(HOVER_TEXT).set_bg(surface);
-                    name.palette().paint_control(&mut cell);
-                    assert_eq!(
-                        cell.modifier.contains(Modifier::UNDERLINED),
-                        symbol != " ",
-                        "{name:?}"
-                    );
+            let palette = name.palette();
+            for (normal, hovered) in [
+                (CANVAS, HOVER_ROW),
+                (ELEVATED, HOVER_DIALOG_ROW),
+                (BUTTON, HOVER_BUTTON),
+                (KEYCAP, HOVER_KEYCAP),
+            ] {
+                let mut idle = Cell::new("A");
+                idle.set_fg(TEXT).set_bg(normal);
+                palette.paint_control(&mut idle);
+
+                let mut active = Cell::new("A");
+                active.set_fg(TEXT).set_bg(hovered);
+                palette.paint_control(&mut active);
+
+                assert_ne!(idle, active, "{name:?} {hovered:?}");
+                assert!(!active.modifier.contains(Modifier::UNDERLINED));
+                if name != ThemeName::Terminal {
+                    assert!(contrast(active.fg, active.bg) >= TEXT_CONTRAST);
+                    if hovered == HOVER_ROW {
+                        assert_ne!(active.bg, palette.selection, "{name:?}");
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn hovered_labels_keep_existing_link_underlines_only() {
+        for name in ThemeName::ALL {
+            for surface in [CANVAS, HOVER_ROW, HOVER_DIALOG_ROW, SELECTION] {
+                for symbol in [" ", "A"] {
+                    let mut label = Cell::new(symbol);
+                    label.set_fg(HOVER_TEXT).set_bg(surface);
+                    let mut link = label.clone();
+                    link.modifier.insert(Modifier::UNDERLINED);
+
+                    name.palette().paint_control(&mut label);
+                    name.palette().paint_control(&mut link);
+
+                    assert!(!label.modifier.contains(Modifier::UNDERLINED));
+                    assert!(link.modifier.contains(Modifier::UNDERLINED));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn monochrome_hover_stands_out_even_on_bold_titles() {
+        let mut frame = Buffer::empty(ratatui::layout::Rect::new(0, 0, 3, 1));
+        for (cell, surface) in frame.content.iter_mut().zip([CANVAS, HOVER_ROW, SELECTION]) {
+            cell.set_symbol("A").set_fg(TEXT).set_bg(surface);
+            cell.modifier.insert(Modifier::BOLD);
+        }
+
+        apply_monochrome(&mut frame);
+
+        let hovered = &frame[(1, 0)];
+        assert_ne!(hovered, &frame[(0, 0)]);
+        assert_ne!(hovered, &frame[(2, 0)]);
+        assert!(!hovered.modifier.contains(Modifier::UNDERLINED));
     }
 
     #[test]
@@ -514,7 +579,7 @@ mod tests {
         }
         assert!(normal.modifier.is_empty());
         assert!(selected.modifier.contains(Modifier::REVERSED));
-        assert!(hovered.modifier.contains(Modifier::UNDERLINED));
+        assert!(hovered.modifier.contains(Modifier::BOLD | Modifier::ITALIC));
         assert!(!hovered.modifier.contains(Modifier::REVERSED));
     }
 }

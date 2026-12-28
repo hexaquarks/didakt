@@ -60,6 +60,8 @@ pub(crate) const LIST_POINTER: &str = "❯";
 
 pub fn apply_monochrome(buffer: &mut Buffer) {
     for cell in &mut buffer.content {
+        colors::emphasize_terminal_hover(cell);
+
         // Preserve the caret and focused controls before discarding their colors.
         if matches!(cell.bg, TEXT_SELECTION | LAVENDER) {
             cell.modifier
