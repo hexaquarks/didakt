@@ -379,10 +379,6 @@ pub(crate) struct Destination {
 
 /// Check reader compatibility without downloading, publishing previews, or repairing files.
 pub(crate) fn validate_cached_pdf(path: &Path) -> io::Result<()> {
-    if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "Not a PDF file"));
-    }
-
     read_page_dimensions(path).map(|_| ())
 }
 
@@ -396,6 +392,8 @@ fn page_bounds_script() -> io::Result<NamedTempFile> {
 }
 
 fn read_page_dimensions(path: &Path) -> io::Result<PageGeometry> {
+    // MuPDF opens the path itself and would wait indefinitely for a pipe writer.
+    regular_file_metadata(path)?;
     let mut script = page_bounds_script()?;
     script.write_all(include_bytes!("pdf/links.js"))?;
     let output = Command::new("mutool")
@@ -676,7 +674,7 @@ struct ExtractedText {
 
 impl ExtractedText {
     fn read(pdf_path: &Path) -> Option<Self> {
-        let cached = fs::File::open(pdf_path.with_extension("text.json")).ok()?;
+        let cached = open_pdf_file(&pdf_path.with_extension("text.json")).ok()?;
 
         serde_json::from_reader(BufReader::new(cached)).ok()
     }
@@ -702,11 +700,17 @@ impl ExtractedText {
     }
 }
 
-fn open_pdf_file(path: &Path) -> io::Result<fs::File> {
-    let not_regular = || io::Error::new(io::ErrorKind::InvalidData, "Not a PDF file");
-    if !fs::metadata(path)?.is_file() {
-        return Err(not_regular());
+pub(crate) fn regular_file_metadata(path: &Path) -> io::Result<fs::Metadata> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Not a PDF file"));
     }
+
+    Ok(metadata)
+}
+
+pub(crate) fn open_pdf_file(path: &Path) -> io::Result<fs::File> {
+    regular_file_metadata(path)?;
 
     let mut options = fs::File::options();
     options.read(true);
@@ -721,7 +725,7 @@ fn open_pdf_file(path: &Path) -> io::Result<fs::File> {
 
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
-        return Err(not_regular());
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Not a PDF file"));
     }
 
     Ok(file)
@@ -807,6 +811,40 @@ fn extract_text(pdf: &Path, page_count: usize) -> io::Result<Vec<String>> {
     Ok(pages)
 }
 
+#[cfg(all(test, unix))]
+pub(crate) fn check_linked_pipe(path: PathBuf, check: impl FnOnce() + Send + 'static) {
+    use std::os::unix::fs::{OpenOptionsExt, symlink};
+    use std::sync::mpsc;
+
+    let pipe = path.with_extension("fifo");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    symlink(&pipe, &path).unwrap();
+
+    let (done, result) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        check();
+        let _ = done.send(());
+    });
+
+    // Release a blocked reader on regression so the test can finish.
+    if let Err(mpsc::RecvTimeoutError::Timeout) = result.recv_timeout(Duration::from_secs(3)) {
+        let _ = fs::File::options()
+            .write(true)
+            .custom_flags(nix::libc::O_NONBLOCK)
+            .open(&pipe);
+        panic!("reading a linked pipe blocked");
+    }
+
+    worker.join().unwrap();
+    assert_eq!(fs::read_link(path).unwrap(), pipe);
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
@@ -859,6 +897,25 @@ mod tests {
             assert!(cache.open_cached(&id, true).unwrap().is_none());
             assert_eq!(fs::read(&path).unwrap(), pdf);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cached_pdf_and_text_reads_skip_linked_pipes() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let path = cache.cached_path(&id).unwrap();
+
+        check_linked_pipe(path, move || {
+            let error = cache.open_cached(&id, true).err().unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        });
+
+        let pdf = root.path().join("other.pdf");
+        check_linked_pipe(pdf.with_extension("text.json"), move || {
+            assert!(ExtractedText::read(&pdf).is_none());
+        });
     }
 
     #[cfg(unix)]

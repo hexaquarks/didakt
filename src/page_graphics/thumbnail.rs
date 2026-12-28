@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File},
+    fs,
     io::{self, BufReader},
     num::{NonZeroU32, NonZeroUsize},
     ops::Range,
@@ -43,7 +43,7 @@ pub(crate) struct PdfRevision {
 
 impl PdfRevision {
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
-        let metadata = fs::metadata(path)?;
+        let metadata = crate::pdf::regular_file_metadata(path)?;
 
         Ok(Self {
             modified: metadata.modified()?,
@@ -270,7 +270,7 @@ fn page_raster(
 }
 
 fn read_cached_image(path: &Path, revision: PdfRevision) -> Option<DynamicImage> {
-    let file = File::open(path).ok()?;
+    let file = crate::pdf::open_pdf_file(path).ok()?;
     if file.metadata().ok()?.modified().ok()? != revision.modified {
         return None;
     }
@@ -486,6 +486,20 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         let cached = cached_raster(&pdf, &cover, revision, &cancelled).unwrap();
         assert_eq!(cached, image);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn thumbnail_reads_skip_linked_pipes() {
+        let source = NamedTempFile::new().unwrap();
+        let revision = PdfRevision::read(source.path()).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let cover = directory.path().join("cover.png");
+
+        crate::pdf::check_linked_pipe(cover.clone(), move || {
+            assert!(PdfRevision::read(&cover).is_err());
+            assert!(read_cached_image(&cover, revision).is_none());
+        });
     }
 
     #[cfg(unix)]
