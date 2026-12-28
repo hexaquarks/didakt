@@ -277,7 +277,7 @@ impl Dialog {
                 importing: false, ..
             } => (" Reviewing Zotero export ", 7),
             Step::Running { .. } => (" Importing from Zotero ", 7),
-            Step::Review(_) => (" Review Zotero import ", 18),
+            Step::Review(_) => (" Review Zotero import ", 21),
             Step::Finished(report) if report.stopped => (" Import stopped ", 14),
             Step::Finished(report) if report.failed > 0 => (" Partial import ", 16),
             Step::Finished(_) => (" Import complete ", 14),
@@ -303,7 +303,11 @@ impl Dialog {
         view::draw_footer_rule(frame, rule);
         let mut x = footer.x;
         let mut button = |frame: &mut Frame, key: &str, label: &str| {
-            let line = theme::shortcuts(&[(key, label)]);
+            let line = if matches!(self.step, Step::Review(_)) && key == "y" {
+                theme::keycap_action(key, label, theme::primary_action())
+            } else {
+                theme::shortcuts(&[(key, label)])
+            };
             let width = line.width() as u16;
             if width > footer.right().saturating_sub(x) {
                 return Rect::default();
@@ -348,33 +352,30 @@ impl Dialog {
                 targets.back = button(frame, "Esc", "Stop");
             }
             Step::Review(plan) => {
-                self.draw_summary(frame, body, plan.summary(), &plan.notices);
+                self.draw_summary(frame, body, plan.summary(body.width), &plan.notices);
                 targets.back = button(frame, "Esc", "Back");
                 targets.submit = button(frame, "y", "Import");
             }
             Step::Finished(report) => {
-                self.draw_summary(frame, body, report.summary(), &report.notices);
+                self.draw_summary(frame, body, report.summary(body.width), &report.notices);
                 targets.submit = button(frame, "Enter", "Close");
             }
         }
         self.targets.set(targets);
     }
 
-    fn draw_summary(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        summary: Vec<(String, Style)>,
-        notices: &Notices,
-    ) {
+    fn draw_summary(&self, frame: &mut Frame, area: Rect, summary: Summary, notices: &Notices) {
         let mut text = summary;
         if !notices.lines.is_empty() {
+            text.push((String::new(), theme::dialog()));
+            let total = notices.lines.len() + notices.omitted;
+            text.push((format!("Notices  {total}"), theme::attention(true).bold()));
             text.push((String::new(), theme::dialog()));
             text.extend(
                 notices
                     .lines
                     .iter()
-                    .map(|line| (line.clone(), theme::attention(true))),
+                    .map(|line| (line.clone(), theme::dialog())),
             );
         }
         if notices.omitted > 0 {
@@ -415,76 +416,89 @@ impl Dialog {
     }
 }
 
+type Summary = Vec<(String, Style)>;
+
+fn counts(width: u16, added: &str, papers: (usize, usize), projects: (usize, usize)) -> Summary {
+    let rows = [("Saved papers", papers), ("Projects", projects)];
+    let mut summary = Vec::new();
+    if width >= 40 {
+        summary.push((
+            format!("{:14}{added:>9}{:>13}", "In Didakt", "Unchanged"),
+            theme::dialog_title().bold(),
+        ));
+        for (label, (new, kept)) in rows {
+            summary.push((format!("{label:14}{new:>9}{kept:>13}"), theme::title(true)));
+        }
+    } else {
+        for (label, (new, kept)) in rows {
+            summary.push((label.to_owned(), theme::dialog_title().bold()));
+            summary.push((format!("{added}  {new}"), theme::dialog()));
+            summary.push((format!("Unchanged  {kept}"), theme::dialog()));
+        }
+    }
+    summary
+}
+
 impl Plan {
-    fn summary(&self) -> Vec<(String, Style)> {
+    fn summary(&self, width: u16) -> Summary {
         let copies = self.editions.iter().filter(|e| e.id.has_pdf()).count();
         let records = self.editions.len() - copies;
+        let notes = self.editions.iter().filter(|e| !e.notes.is_empty()).count();
         let new = self.editions.len() - self.existing;
         let projects = self.collections.len() - self.matching_projects - self.conflicts;
-        let conflict_label = if self.conflicts == 1 {
-            "conflict"
-        } else {
-            "conflicts"
-        };
-        let notes = self.editions.iter().filter(|e| !e.notes.is_empty()).count();
-        vec![
-            (
-                format!(
-                    "Saved papers    {new} new    {} already saved",
-                    self.existing
-                ),
-                theme::title(true),
-            ),
-            (self.source.clone(), theme::muted()),
-            (String::new(), theme::dialog()),
-            (
-                format!("Zotero items    {}    PDF copies    {copies}", self.items),
-                theme::dialog(),
-            ),
-            (
-                format!("Metadata only   {records}    With notes or tags    {notes}"),
-                theme::dialog(),
-            ),
-            (
-                format!(
-                    "Projects        {projects} new    {} unchanged    {} {conflict_label}",
-                    self.matching_projects, self.conflicts
-                ),
-                theme::dialog(),
-            ),
-            (String::new(), theme::dialog()),
-            (
-                "Collections become Projects. Notes and tags become plain text. Only core citation fields and abstracts are kept. No Zotero annotations or sync.".into(),
-                theme::muted(),
-            ),
-            (
-                "Existing papers, notes and Projects stay unchanged.".into(),
-                theme::muted(),
-            ),
-        ]
+        let items = if self.items == 1 { "item" } else { "items" };
+
+        let mut text = vec![(
+            format!("{}    {} Zotero {items}", self.source, self.items),
+            theme::title(true),
+        )];
+        text.extend(counts(
+            width,
+            "New",
+            (new, self.existing),
+            (projects, self.matching_projects),
+        ));
+        if self.conflicts > 0 {
+            text.push((
+                format!("Project conflicts  {}", self.conflicts),
+                theme::attention(true),
+            ));
+        }
+
+        text.push((String::new(), theme::dialog()));
+        text.push((
+            format!("{copies} with PDF    {records} metadata only    {notes} with notes or tags"),
+            theme::title(false),
+        ));
+        text.push((String::new(), theme::dialog()));
+        text.push(("Collections     → Projects".into(), theme::dialog()));
+        text.push(("Notes and tags  → Plain text".into(), theme::dialog()));
+        text.push((
+            "Paper details   → Citation fields and abstracts".into(),
+            theme::dialog(),
+        ));
+        text.push((
+            "Excluded          Annotations and sync".into(),
+            theme::dialog(),
+        ));
+        text
     }
 }
 
 impl Report {
-    fn summary(&self) -> Vec<(String, Style)> {
-        let mut text = vec![
-            (
-                format!(
-                    "Saved papers    {} added    {} kept",
-                    self.saved, self.existing
-                ),
-                theme::title(true),
-            ),
-            (String::new(), theme::dialog()),
-            (
-                format!(
-                    "Projects    {} added    {} unchanged",
-                    self.projects, self.kept_projects
-                ),
-                theme::dialog(),
-            ),
-            (format!("Notes       {} added", self.notes), theme::dialog()),
-        ];
+    fn summary(&self, width: u16) -> Summary {
+        let mut text = counts(
+            width,
+            "Added",
+            (self.saved, self.existing),
+            (self.projects, self.kept_projects),
+        );
+        let notes = if width >= 40 {
+            format!("{:14}{:>9}", "Notes", self.notes)
+        } else {
+            format!("Notes added  {}", self.notes)
+        };
+        text.push((notes, theme::title(true)));
         if self.failed > 0 {
             text.push((format!("{} failed", self.failed), theme::attention(true)));
         }
@@ -495,5 +509,36 @@ impl Report {
             ));
         }
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receipt_keeps_counts_under_their_headings_and_stacks_on_narrow_screens() {
+        let report = Report {
+            saved: 12,
+            existing: 2345,
+            projects: 3,
+            kept_projects: 42,
+            notes: 9,
+            ..Report::default()
+        };
+        let table = report.summary(52);
+        let added = table[0].0.find("Added").unwrap() + "Added".len();
+        for (row, count) in table[1..].iter().zip(["12", "3", "9"]) {
+            assert!(row.0[..added].ends_with(count));
+        }
+        assert!(table[1].0.ends_with("2345"));
+        assert!(table[2].0.ends_with("42"));
+
+        let compact = report.summary(32);
+        assert_eq!(compact[1].0, "Added  12");
+        assert_eq!(compact[2].0, "Unchanged  2345");
+        assert_eq!(compact[4].0, "Added  3");
+        assert_eq!(compact[5].0, "Unchanged  42");
+        assert_eq!(compact[6].0, "Notes added  9");
     }
 }
