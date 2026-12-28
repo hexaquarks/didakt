@@ -195,13 +195,15 @@ impl Worker {
             return Err("Invalid publication date window or offset.".into());
         }
 
+        let ordinary = request.from;
+        request.from = request.initial_start();
         let mut url = request
             .cached_range(&self.pages)
             .unwrap_or_else(|| request.url());
         // Refresh the head on every check. Explicit continuations can reuse its metadata.
         if !request.continuation || !self.pages.contains(&url) {
             let mut page = self.shared.load_page(url.clone()).await?;
-            if let Some(from) = request.history_start(&page) {
+            if let Some(from) = request.replacement_start(&page, ordinary) {
                 request.from = from;
                 url = request.url();
                 page = self.shared.load_page(url.clone()).await?;
@@ -278,6 +280,35 @@ impl ArrivalRequest {
                 .as_ref()
                 .is_some_and(|article| article.offers_pdf())
             || !work.copies().is_empty()
+    }
+
+    fn initial_start(&self) -> Date {
+        // A still-quiet subject needs only one request on subsequent checks.
+        if !self.continuation
+            && let Some(from) = self.previous_sample.from
+        {
+            let oldest = self
+                .through
+                .saturating_sub(Duration::days(HISTORY_DAYS - 1));
+            return from.max(oldest).min(self.from);
+        }
+        self.from
+    }
+
+    fn replacement_start(&self, page: &Page, ordinary: Date) -> Option<Date> {
+        if self.from < ordinary {
+            // A deep page can hide the oldest recent day's exact count.
+            // Restore the ordinary range before scanning a newly busy feed.
+            let crowded = page.meta.count > PAGE_SIZE
+                && page
+                    .results
+                    .last()
+                    .and_then(|work| work.publication_date())
+                    .is_some_and(|date| date >= ordinary);
+            return crowded.then_some(ordinary);
+        }
+
+        self.history_start(page)
     }
 
     fn history_start(&self, page: &Page) -> Option<Date> {
@@ -977,15 +1008,74 @@ mod tests {
         assert_eq!(check.history_start(&page(&[("W2", today)], 1)), None);
         let busy = page(&[("W2", third), ("W3", third)], 120);
         assert_eq!(check.history_start(&busy), None);
-        let mut first = check.plan(&busy, third, 0).batch;
-        check.confirm_dense_arrivals(&busy, third, 0, &mut first);
-        check.previous_sample = first.sample.unwrap();
+    }
+
+    #[test]
+    fn a_quiet_subject_that_turns_dense_still_detects_third_day_insertions() {
+        let mut check = request();
+        let today = check.through;
+        let third = today - Duration::days(2);
+        check.from = third;
+        let empty = page(&[], 0);
+        check.from = check.replacement_start(&empty, third).unwrap();
+        check.previous_sample = check.plan(&empty, today, 0).batch.sample.unwrap();
         check.checkpoint = Some(today);
 
-        let inserted = page(&[("W4", third), ("W2", third)], 121);
-        let mut next = check.plan(&inserted, third, 0).batch;
-        check.confirm_dense_arrivals(&inserted, third, 0, &mut next);
-        assert_eq!(next.arrivals, [("W4".into(), third)].into());
+        check.from = third;
+        check.from = check.initial_start();
+        assert!(check.from < third);
+        assert_eq!(check.replacement_start(&empty, third), None);
+        let crowded = page(&[("W1", today)], 360);
+        check.from = check.replacement_start(&crowded, third).unwrap();
+        assert_eq!(check.from, third);
+
+        let directory = tempfile::tempdir().unwrap();
+        let shared = Shared::new(
+            PdfCache::new(directory.path().to_owned()),
+            reqwest::Client::new(),
+            Quota::default(),
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (outgoing, _) = mpsc::channel();
+        check.include_without_pdf = true;
+
+        // Metadata-only rows exercise the scanner without PDF transfers.
+        let inspect = |request: &ArrivalRequest, first: usize, count: usize| {
+            let rows: Vec<_> = (first..first + PAGE_SIZE)
+                .map(|id| {
+                    json!({
+                        "id": format!("https://openalex.org/W{id}"),
+                        "title": "Late indexing",
+                        "language": "en",
+                        "publication_date": third.to_string()
+                    })
+                })
+                .collect();
+            let data = serde_json::from_value(json!({
+                "meta": {"count": count},
+                "results": rows
+            }))
+            .unwrap();
+            let scan = Scan {
+                request,
+                shared: &shared,
+                outgoing: &outgoing,
+                slots: Semaphore::new(MAX_PARALLEL_PDFS),
+            };
+            runtime.block_on(scan.inspect(&data, third, 0)).unwrap()
+        };
+
+        let first = inspect(&check, 4, 120);
+        check.previous_sample = first.sample.unwrap();
+        assert_eq!(check.previous_sample.daily_counts, [(third, 120)]);
+        let reordered = inspect(&check, 3, 120);
+        assert!(reordered.arrivals.is_empty());
+
+        check.previous_sample = reordered.sample.unwrap();
+        let inserted = inspect(&check, 2, 121);
+        assert_eq!(inserted.arrivals, [("W2".into(), third)].into());
     }
 
     #[test]

@@ -78,14 +78,13 @@ impl Check {
             previous?.within_week(at.date())?
         } else {
             let since = checkpoint.map_or(at.date(), |_| follow.followed_at.date());
+            // A wider history sample owns its cursor, not the next refresh.
+            let ordinary = first_day(since, at.date());
             let from = follow
                 .sample
                 .as_ref()
                 .and_then(|sample| sample.from)
-                .map_or_else(
-                    || first_day(since, at.date()),
-                    |day| day.max(oldest_day(at.date())),
-                );
+                .map_or(ordinary, |day| day.max(ordinary));
 
             Cursor {
                 from,
@@ -997,7 +996,8 @@ mod tests {
 
         let refresh = Check::new(&state, SUBJECT, now, false).unwrap();
         let request = refresh.request(1, &state);
-        assert_eq!(request.from, oldest);
+        assert_eq!(request.from, initial.page.from);
+        assert_eq!(request.previous_sample.from, Some(oldest));
         assert!(request.previous_sample.complete_days.contains(&oldest));
     }
 
