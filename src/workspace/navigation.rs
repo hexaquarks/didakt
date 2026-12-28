@@ -172,6 +172,14 @@ impl Workspace {
                 .restore(sidebar, &self.discovery.followed_subjects());
         }
         self.reindex_project_papers();
+
+        // Closing a citing tab can also remove its suspended notebook.
+        if self.notebook_screen()
+            && let Destination::ProjectNotebook(project) = self.destination
+            && !self.notebook.showing(project)
+        {
+            self.show_project_notebook(project, false);
+        }
     }
 
     pub(super) fn show_discovery(&mut self) {
@@ -273,14 +281,6 @@ impl Workspace {
                 }
                 Some(ClosedReader::Notebook(source)) => self.restore_notebook_source(*source),
                 None => self.restore_panes(visit.behind),
-            }
-
-            // The citing tab may itself have closed while Browse was covered.
-            if self.notebook_screen()
-                && let Destination::ProjectNotebook(project) = self.destination
-                && !self.notebook.showing(project)
-            {
-                self.show_project_notebook(project, false);
             }
         }
     }
@@ -501,7 +501,9 @@ impl Workspace {
         });
         let panes = self.pane_origin();
         let notebook = match self.destination {
-            Destination::ProjectNotebook(project) => Some(self.suspend_notebook(project)),
+            Destination::ProjectNotebook(project) if self.notebook.showing(project) => {
+                Some(self.suspend_notebook(project))
+            }
             _ => None,
         };
         // The live filter editor owns its draft and cursor while the reader covers it.

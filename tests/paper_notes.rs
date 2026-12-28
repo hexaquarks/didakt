@@ -1128,7 +1128,13 @@ fn follow_citation(workspace: &mut Workspace, text: &str, paper: &Paper, page: u
 }
 
 #[test]
-fn closing_a_nested_citation_under_browse_resumes_the_citing_reader() {
+fn closing_either_nested_citation_under_browse_keeps_the_notebook_available() {
+    for close_parent in [false, true] {
+        close_nested_citation(close_parent);
+    }
+}
+
+fn close_nested_citation(close_parent: bool) {
     let profile = Profile::new();
     let first = save_citation_paper(&profile, 1);
     let second = save_citation_paper(&profile, 2);
@@ -1144,7 +1150,12 @@ fn closing_a_nested_citation_under_browse_resumes_the_citing_reader() {
     let area = Rect::new(0, 0, 160, 32);
     let browse = screen_at(&workspace, area.width, area.height);
     let row = browse.lines().next().unwrap();
-    let x = row.rfind("Study edition").expect(row);
+    let target = if close_parent {
+        "Study edition 1"
+    } else {
+        "Study edition 2"
+    };
+    let x = row.find(target).expect(row);
     let menu = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Right),
         column: row[..x].chars().count() as u16,
@@ -1158,6 +1169,19 @@ fn closing_a_nested_citation_under_browse_resumes_the_citing_reader() {
     assert!(screen(&workspace).contains("Subjects"));
 
     press(&mut workspace, KeyCode::Esc);
+    if close_parent {
+        wait_for_document(&mut workspace, &second.id);
+        prefix(&mut workspace, 'p');
+        press(&mut workspace, KeyCode::Esc);
+        wait_for_text(&mut workspace, "First");
+        prefix(&mut workspace, ']');
+        wait_for_document(&mut workspace, &second.id);
+        prefix(&mut workspace, 'p');
+        press(&mut workspace, KeyCode::Esc);
+        wait_for_text(&mut workspace, "First");
+        return;
+    }
+
     wait_for_document(&mut workspace, &first.id);
     assert!(workspace.handle_paste("?".into()));
     prefix(&mut workspace, 'p');
