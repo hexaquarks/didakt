@@ -34,14 +34,14 @@ A reload or reset starts a new session. Search only covers the sample library.
 
 PDF.js loads as the reader comes into view. It draws nearby pages and their selectable text.
 The older papers use CCITT images. The build copies the matching decoder from PDF.js to
-`/decoders/` and includes its license in `/credits/notices.txt`.
+`/decoders/` and includes its license in `/licenses.txt`.
 
 ## Updating content
 
 - Check the current release and Homebrew formula before changing `src/lib/site.ts`.
   Compare shortcuts with `../src/workspace/shortcut_help.rs` and `../src/workspace/keybindings.rs`.
   The playground lists its smaller set of commands separately in `Overlay.svelte`.
-- The six PLOS ONE papers live in `static/papers/`. See [Papers and credits](src/routes/credits/+page.svelte)
+- The six PLOS ONE papers live in `static/papers/`. See [license notices](src/routes/licenses.txt/+server.ts)
   for attribution. Check the article and figure licenses before replacing a paper.
 - Keep titles, authors, page counts, section locations and citation links in `src/lib/playground/papers.ts`
   consistent with the PDFs. These editions have the same page dimensions and no embedded bookmarks.

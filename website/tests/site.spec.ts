@@ -21,7 +21,7 @@ test('the static site uses the original wordmark and links to real local pages a
 }) => {
     const targets = new Map<string, Set<string>>();
 
-    for (const path of ['/', '/docs/', '/shortcuts/', '/credits/']) {
+    for (const path of ['/', '/docs/', '/shortcuts/']) {
         await page.goto(path);
         if (path === '/') {
             // Let the opening PDF finish before navigating away in WebKit.
@@ -53,17 +53,14 @@ test('the static site uses the original wordmark and links to real local pages a
         }
     }
 
-    expect([...targets.keys()].filter((path) => path.endsWith('.pdf'))).toHaveLength(6);
+    expect(targets.has('/licenses.txt')).toBe(true);
+    expect(targets.has('/credits/')).toBe(false);
     for (const [path, anchors] of targets) {
         const response = await page.request.get(path);
         expect(response.status(), path).toBe(200);
-        if (path.endsWith('.pdf')) {
-            expect((await response.body()).subarray(0, 5).toString()).toBe('%PDF-');
-        } else {
-            const source = await response.text();
-            for (const anchor of anchors) {
-                expect(source, path + '#' + anchor).toContain('id="' + anchor + '"');
-            }
+        const source = await response.text();
+        for (const anchor of anchors) {
+            expect(source, path + '#' + anchor).toContain('id="' + anchor + '"');
         }
     }
 });
@@ -309,7 +306,7 @@ test('WCAG A and AA rules across the home page, results and static guides', asyn
     await button(page, 'Browse papers').click();
     await checkAccessibility(page);
 
-    for (const route of ['/docs/', '/shortcuts/', '/credits/']) {
+    for (const route of ['/docs/', '/shortcuts/']) {
         await page.goto(route);
         await checkAccessibility(page);
     }
@@ -517,10 +514,17 @@ test('wheel scrolling updates the guide while the pointer stays over a different
     await expect(current).toHaveText('Find a paper');
 });
 
-test('credits keep the paper sources available on demand', async ({ page }) => {
-    await page.goto('/credits/');
-    const sources = page.locator('#papers');
-    await expect(sources.getByRole('link', { name: /^PDF of / })).toHaveCount(0);
-    await sources.locator('summary').click();
-    await expect(sources.getByRole('link', { name: /^PDF of / })).toHaveCount(6);
+test('the plain-text licenses cover all six bundled PDFs', async ({ page }) => {
+    const response = await page.request.get('/licenses.txt');
+    expect(response.headers()['content-type']).toContain('text/plain');
+    const text = await response.text();
+    expect(text).toContain('MIT License');
+    expect(text).toContain('CC BY 4.0');
+    expect(text).toContain('PDF.js');
+    const papers = [...text.matchAll(/doi\.org\/10\.1371\/journal\.pone\.(\d+)/g)];
+    expect(papers).toHaveLength(6);
+    for (const [, id] of papers) {
+        const pdf = await page.request.get('/papers/' + id + '.pdf');
+        expect((await pdf.body()).subarray(0, 5).toString()).toBe('%PDF-');
+    }
 });

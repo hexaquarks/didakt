@@ -96,8 +96,7 @@
     <nav aria-label="Footer">
         <a href="/docs/">Docs</a>
         <a href="/shortcuts/">Shortcuts</a>
-        <a href="/credits/">Credits</a>
-        <a href={repository + '/blob/main/LICENSE'} target="_blank" rel="noreferrer">MIT license</a>
+        <a href="/licenses.txt" target="_blank" rel="noreferrer" data-sveltekit-reload>Licenses</a>
     </nav>
 </footer>
 
