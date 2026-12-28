@@ -24,6 +24,7 @@ use crate::workspace::{
     library::Dashboard,
     library_worker::Request,
     projects::dialog::{edit_field, field, place_caret, value},
+    text::align_caret,
     view,
 };
 
@@ -197,7 +198,15 @@ impl Dialog {
         }
 
         self.error = None;
-        self.path.insert_str(text)
+        let inserted = self.path.insert_str(text);
+        align_caret(&mut self.path);
+        inserted
+    }
+
+    fn edit_path(&mut self, key: KeyEvent) {
+        edit_field(&mut self.path, key);
+        // Removing a separator can join the characters on either side into one glyph.
+        align_caret(&mut self.path);
     }
 
     pub(in crate::workspace) fn key(&mut self, key: KeyEvent, dashboard: &Dashboard) -> bool {
@@ -216,7 +225,7 @@ impl Dialog {
             if key.code == KeyCode::Char('a') && key.modifiers == KeyModifiers::CONTROL {
                 self.path.select_all();
             } else {
-                edit_field(&mut self.path, key);
+                self.edit_path(key);
             }
             return false;
         }
@@ -525,6 +534,22 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_separator_keeps_the_caret_after_the_joined_glyph() {
+        for (path, glyph) in [("🇨X🇦.rdf", "🇨🇦"), ("👩‍X🔬.rdf", "👩‍🔬")] {
+            let mut dialog = Dialog::new();
+            assert!(dialog.paste(path));
+            for key in [KeyCode::Home, KeyCode::Right, KeyCode::Delete] {
+                dialog.edit_path(key.into());
+            }
+
+            assert_eq!(value(&dialog.path), format!("{glyph}.rdf"));
+            assert_eq!(dialog.path.cursor().1, glyph.chars().count());
+            dialog.edit_path(KeyCode::Backspace.into());
+            assert_eq!(value(&dialog.path), ".rdf");
+        }
+    }
 
     #[test]
     fn click_position_follows_a_scrolled_unicode_export_path_after_resize() {
