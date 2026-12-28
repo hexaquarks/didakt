@@ -112,6 +112,11 @@ fn explanation_skills_supply_five_distinct_teaching_tasks() {
     for (level, marker) in markers {
         let (instructions, input) = pages_for(&pages, 1, level, Action::Explain);
 
+        let heading = format!("# {}", level.label());
+        assert!(
+            instructions.lines().any(|line| line == heading),
+            "{heading}"
+        );
         assert!(instructions.contains(marker), "skill for {}", level.label());
         assert!(instructions.contains("physical PDF"));
         assert!(instructions.contains("current page's main point"));

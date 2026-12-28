@@ -173,7 +173,7 @@ fn paint_label(
     selected: Color,
     normal: Color,
 ) -> Option<()> {
-    let mut glyphs = image::load_from_memory(include_bytes!("picker-glyphs.png"))
+    let mut glyphs = image::load_from_memory(include_bytes!("../assets/picker-glyphs.png"))
         .ok()?
         .into_rgba8();
     let multiline = label.contains('\n');

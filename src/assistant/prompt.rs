@@ -117,11 +117,11 @@ impl ExplanationLevel {
 
     fn instructions(self) -> &'static str {
         match self {
-            Self::Beginner => include_str!("../../skills/explain-beginner.md"),
-            Self::Novice => include_str!("../../skills/explain-novice.md"),
-            Self::Intermediate => include_str!("../../skills/explain-intermediate.md"),
-            Self::Advanced => include_str!("../../skills/explain-advanced.md"),
-            Self::Expert => include_str!("../../skills/explain-expert.md"),
+            Self::Beginner => include_str!("../../assets/prompts/explain-beginner.md"),
+            Self::Novice => include_str!("../../assets/prompts/explain-novice.md"),
+            Self::Intermediate => include_str!("../../assets/prompts/explain-intermediate.md"),
+            Self::Advanced => include_str!("../../assets/prompts/explain-advanced.md"),
+            Self::Expert => include_str!("../../assets/prompts/explain-expert.md"),
         }
     }
 }
