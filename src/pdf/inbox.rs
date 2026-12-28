@@ -1,13 +1,42 @@
-use std::{fs, io, path::PathBuf};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use crate::{paper::PaperId, paper_files};
 
-use super::{PdfCache, PreviewPdf};
+use super::{CachedPdfRevision, PdfCache, PreviewPdf, check_edition, is_unshared_file};
 
 // Keep a small offline working set separate from reader and Saved files.
 // Removing an inbox link never removes the reader's copy.
 const INBOX_CACHE_BYTES: u64 = 128 * 1024 * 1024;
 const INBOX_CACHE_FILES: usize = 32;
+
+struct InboxFile {
+    id: PaperId,
+    path: PathBuf,
+    modified: SystemTime,
+    bytes: u64,
+    revision: CachedPdfRevision,
+}
+
+impl InboxFile {
+    fn evict(self) -> io::Result<()> {
+        // Only hash eviction candidates. A matching filename alone cannot prove
+        // that the file still holds the copy downloaded for this edition.
+        if check_edition(&self.id, &self.path).is_err() {
+            return Ok(());
+        }
+
+        let current = fs::symlink_metadata(&self.path)?;
+        if current.is_file() && CachedPdfRevision::from_metadata(&current)? == self.revision {
+            fs::remove_file(self.path)?;
+        }
+
+        Ok(())
+    }
+}
 
 impl PdfCache {
     fn inbox_path(&self, id: &PaperId) -> io::Result<PathBuf> {
@@ -31,16 +60,20 @@ impl PdfCache {
 
         let directory = self.directory.join("inbox");
         fs::create_dir_all(&directory)?;
+        if !fs::symlink_metadata(&directory)?.is_dir() {
+            return Ok(());
+        }
+
         match fs::hard_link(staged.as_ref(), self.inbox_path(id)?) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
 
-        Self::trim_inbox(directory)
+        self.trim_inbox(&directory, INBOX_CACHE_BYTES)
     }
 
-    fn trim_inbox(directory: PathBuf) -> io::Result<()> {
+    fn trim_inbox(&self, directory: &Path, byte_limit: u64) -> io::Result<()> {
         let mut files = Vec::new();
         for entry in fs::read_dir(directory)? {
             let entry = entry?;
@@ -48,24 +81,56 @@ impl PdfCache {
             let Some(name) = name.to_str().and_then(|name| name.strip_suffix(".pdf")) else {
                 continue;
             };
-            if paper_files::external_edition(name).is_none() {
+            let Some(id) = paper_files::external_edition(name) else {
+                continue;
+            };
+
+            let metadata = entry.metadata()?;
+            if !self.owns_inbox_file(&id, &metadata) {
                 continue;
             }
 
-            let metadata = entry.metadata()?;
-            files.push((metadata.modified()?, entry.path(), metadata.len()));
+            files.push(InboxFile {
+                id,
+                path: entry.path(),
+                modified: metadata.modified()?,
+                bytes: metadata.len(),
+                revision: CachedPdfRevision::from_metadata(&metadata)?,
+            });
         }
 
-        files.sort_unstable();
-        let mut bytes = 0;
-        for (index, (_, path, size)) in files.into_iter().rev().enumerate() {
-            bytes += size;
-            if index >= INBOX_CACHE_FILES || bytes > INBOX_CACHE_BYTES {
-                fs::remove_file(path)?;
+        files.sort_unstable_by(|a, b| (a.modified, &a.path).cmp(&(b.modified, &b.path)));
+        let mut bytes = 0u64;
+        for (index, file) in files.into_iter().rev().enumerate() {
+            bytes = bytes.saturating_add(file.bytes);
+            if index >= INBOX_CACHE_FILES || bytes > byte_limit {
+                file.evict()?;
             }
         }
 
         Ok(())
+    }
+
+    fn owns_inbox_file(&self, id: &PaperId, metadata: &fs::Metadata) -> bool {
+        if !matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
+            return false;
+        }
+
+        if is_unshared_file(metadata) {
+            return true;
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+
+            // A live staged preview and its inbox entry share one inode by design.
+            if metadata.is_file() && metadata.nlink() == 2 {
+                return self.previews.shares_file(id, metadata);
+            }
+        }
+
+        false
     }
 }
 
@@ -77,6 +142,50 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn trimming_keeps_links_records_and_unverified_files() {
+        use std::os::unix::fs::symlink;
+        use std::time::{Duration, SystemTime};
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let inbox = root.path().join("inbox");
+        fs::create_dir(&inbox).unwrap();
+
+        let original = root.path().join("import.pdf");
+        let pdf = include_bytes!("../../tests/fixtures/graphics-pages.pdf");
+        fs::write(&original, pdf).unwrap();
+        let digest = blake3::hash(pdf).to_string();
+        let path = |number| {
+            let id = PaperId::openalex(&format!("W{number}"), &digest).unwrap();
+            cache.inbox_path(&id).unwrap()
+        };
+
+        let linked = path(1);
+        let unrelated = path(2);
+        let record = inbox.join("record-W3.pdf");
+        let hard_link = path(3);
+        symlink(&original, &linked).unwrap();
+        fs::hard_link(&original, &hard_link).unwrap();
+        fs::write(&unrelated, b"locally replaced").unwrap();
+        fs::write(&record, pdf).unwrap();
+
+        let newer = SystemTime::now() + Duration::from_secs(60);
+        for index in 0..INBOX_CACHE_FILES {
+            let mut file = fs::File::create(path(index + 4)).unwrap();
+            file.write_all(pdf).unwrap();
+            file.set_modified(newer).unwrap();
+        }
+
+        cache.trim_inbox(&inbox, INBOX_CACHE_BYTES).unwrap();
+        assert_eq!(fs::read_link(linked).unwrap(), original);
+        assert_eq!(fs::read(hard_link).unwrap(), pdf);
+        assert_eq!(fs::read(unrelated).unwrap(), b"locally replaced");
+        assert_eq!(fs::read(record).unwrap(), pdf);
+        assert_eq!(fs::read(original).unwrap(), pdf);
+    }
+
     #[test]
     fn byte_limit_prunes_inbox_files_only() {
         let root = tempfile::tempdir().unwrap();
@@ -86,15 +195,44 @@ mod tests {
         let unrelated = inbox.join("unrelated.pdf");
         fs::write(&unrelated, b"untouched").unwrap();
 
-        let digest = blake3::hash(b"sparse fixture").to_string();
+        let pdf = include_bytes!("../../tests/fixtures/graphics-pages.pdf");
+        let digest = blake3::hash(pdf).to_string();
         let edition = PaperId::openalex("W1", &digest).unwrap();
-        let path = cache.inbox_path(&edition).unwrap();
-        let file = fs::File::create(&path).unwrap();
-        file.set_len(INBOX_CACHE_BYTES + 1).unwrap();
+        let mut staged = NamedTempFile::new_in(root.path()).unwrap();
+        staged.write_all(pdf).unwrap();
+        let preview = Arc::new(staged.into_temp_path());
+        cache.keep_preview(edition.clone(), PreviewPdf::Staged(preview.clone()));
+        cache.keep_inbox_pdf(&edition).unwrap();
 
-        PdfCache::trim_inbox(inbox).unwrap();
+        let path = cache.inbox_path(&edition).unwrap();
+        assert!(path.exists());
+        cache.trim_inbox(&inbox, pdf.len() as u64 - 1).unwrap();
         assert!(!path.exists());
+        assert_eq!(fs::read(preview.as_ref()).unwrap(), pdf);
         assert!(unrelated.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inbox_linked_to_an_external_directory_is_not_managed() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let external = root.path().join("elsewhere");
+        fs::create_dir(&external).unwrap();
+        std::os::unix::fs::symlink(&external, root.path().join("inbox")).unwrap();
+
+        let pdf = include_bytes!("../../tests/fixtures/graphics-pages.pdf");
+        let id = PaperId::openalex("W1", &blake3::hash(pdf).to_string()).unwrap();
+        let mut staged = NamedTempFile::new_in(root.path()).unwrap();
+        staged.write_all(pdf).unwrap();
+        cache.keep_preview(
+            id.clone(),
+            PreviewPdf::Staged(Arc::new(staged.into_temp_path())),
+        );
+        cache.keep_inbox_pdf(&id).unwrap();
+
+        assert_eq!(fs::read_dir(external).unwrap().count(), 0);
+        assert!(cache.open_cached(&id, false).unwrap().is_some());
     }
 
     #[test]

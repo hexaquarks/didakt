@@ -68,18 +68,18 @@ impl PdfCache {
         download_started: impl FnOnce(),
     ) -> io::Result<PdfDocument> {
         let _transfer = self.reserve_pdf(id, None)?;
-        let (path, corrupt_digest) = match self.plan_open(id, repair)? {
+        let (path, repair_target) = match self.plan_open(id, repair)? {
             OpenPlan::Cached(document) => return Ok(document),
             OpenPlan::Download {
                 path,
-                corrupt_digest,
-            } => (path, corrupt_digest),
+                repair_target,
+            } => (path, repair_target),
         };
 
         download_started();
         let (staged, dimensions) = self.stage_download(id, url)?;
-        if let Some(digest) = corrupt_digest {
-            return replace_corrupt_pdf(id, path, &digest, staged, dimensions);
+        if let Some(target) = repair_target {
+            return replace_corrupt_pdf(id, path, target, staged, dimensions);
         }
 
         publish_new_pdf(id, path, staged, dimensions)
@@ -101,10 +101,12 @@ impl PdfCache {
 
     fn plan_open(&self, id: &PaperId, repair: bool) -> io::Result<OpenPlan> {
         let path = self.cached_path(id)?;
-        let corrupt_digest = if path.try_exists()? {
+        let repair_target = if path.try_exists()? {
             match read_cached_pdf(path.clone(), id)? {
                 CachedPdf::Ready(document) => return Ok(OpenPlan::Cached(document)),
-                CachedPdf::Corrupt { digest, .. } if repair => Some(digest),
+                CachedPdf::Corrupt { target, .. } if repair && target.can_replace(&path)? => {
+                    Some(target)
+                }
                 CachedPdf::Corrupt { error, .. } => return Err(error),
             }
         } else {
@@ -128,7 +130,7 @@ impl PdfCache {
 
         Ok(OpenPlan::Download {
             path,
-            corrupt_digest,
+            repair_target,
         })
     }
 
@@ -165,7 +167,7 @@ enum OpenPlan {
     Cached(PdfDocument),
     Download {
         path: PathBuf,
-        corrupt_digest: Option<String>,
+        repair_target: Option<RepairTarget>,
     },
 }
 
@@ -306,7 +308,7 @@ impl PdfDocument {
         &self,
         extract: impl FnOnce(&Path, usize) -> io::Result<Vec<String>>,
     ) -> io::Result<Vec<String>> {
-        let file = fs::File::open(&self.path)?;
+        let file = open_pdf_file(&self.path)?;
         let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
         self.revision.check_revision(revision)?;
 
@@ -468,7 +470,47 @@ fn page_dimensions([left, top, right, bottom]: [f64; 4]) -> io::Result<PageDimen
 
 enum CachedPdf {
     Ready(PdfDocument),
-    Corrupt { digest: String, error: io::Error },
+    Corrupt {
+        target: RepairTarget,
+        error: io::Error,
+    },
+}
+
+struct RepairTarget {
+    revision: CachedPdfRevision,
+    digest: String,
+}
+
+impl RepairTarget {
+    fn can_replace(&self, path: &Path) -> io::Result<bool> {
+        // A retry may replace an ordinary cache entry, but must never detach a local link.
+        let metadata = fs::symlink_metadata(path)?;
+        if !is_unshared_file(&metadata) {
+            return Ok(false);
+        }
+
+        Ok(CachedPdfRevision::from_metadata(&metadata)? == self.revision)
+    }
+}
+
+fn is_unshared_file(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return false;
+        }
+    }
+
+    metadata.is_file()
+}
+
+pub(crate) fn can_refresh_sidecar(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(is_unshared_file(&metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 impl CachedPdf {
@@ -494,7 +536,8 @@ fn read_cached_pdf(path: PathBuf, id: &PaperId) -> io::Result<CachedPdf> {
             let digest = pdf_digest(&path)?;
             revision.check_path(&path)?;
 
-            Ok(CachedPdf::Corrupt { digest, error })
+            let target = RepairTarget { revision, digest };
+            Ok(CachedPdf::Corrupt { target, error })
         }
         Err(error) => Err(error),
     }
@@ -516,7 +559,7 @@ fn open_staged_preview(
     path: PathBuf,
     preview: PreviewPdf,
 ) -> io::Result<Option<PdfDocument>> {
-    let file = match fs::File::open(preview.path()) {
+    let file = match open_pdf_file(preview.path()) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -581,7 +624,7 @@ fn resolve_publication(
 fn replace_corrupt_pdf(
     id: &PaperId,
     path: PathBuf,
-    corrupt_digest: &str,
+    target: RepairTarget,
     staged: NamedTempFile,
     dimensions: PageGeometry,
 ) -> io::Result<PdfDocument> {
@@ -594,7 +637,7 @@ fn replace_corrupt_pdf(
 
     // Another process may have repaired this version while the replacement downloaded.
     match pdf_digest(&path) {
-        Ok(digest) if digest == corrupt_digest => {
+        Ok(digest) if digest == target.digest && target.can_replace(&path)? => {
             let file = staged.persist(&path).map_err(|error| error.error)?;
             PdfDocument::published(path, dimensions, file)
         }
@@ -649,17 +692,43 @@ impl ExtractedText {
         output.flush()?;
         drop(output);
 
-        revision.check_path(pdf_path)?;
-        staged
-            .persist(pdf_path.with_extension("text.json"))
-            .map_err(|error| error.error)?;
+        let path = pdf_path.with_extension("text.json");
+        if can_refresh_sidecar(&path)? {
+            revision.check_path(pdf_path)?;
+            staged.persist(path).map_err(|error| error.error)?;
+        }
 
         Ok(())
     }
 }
 
+fn open_pdf_file(path: &Path) -> io::Result<fs::File> {
+    let not_regular = || io::Error::new(io::ErrorKind::InvalidData, "Not a PDF file");
+    if !fs::metadata(path)?.is_file() {
+        return Err(not_regular());
+    }
+
+    let mut options = fs::File::options();
+    options.read(true);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        // A link can switch to a pipe between the check and open. Never wait for a writer.
+        options.custom_flags(nix::libc::O_NONBLOCK);
+    }
+
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+
+    Ok(file)
+}
+
 fn pdf_digest(path: &Path) -> io::Result<String> {
-    let file = fs::File::open(path)?;
+    let file = open_pdf_file(path)?;
     let mut digest = blake3::Hasher::new();
     digest.update_reader(file)?;
 
@@ -790,6 +859,65 @@ mod tests {
             assert!(cache.open_cached(&id, true).unwrap().is_none());
             assert_eq!(fs::read(&path).unwrap(), pdf);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retries_do_not_detach_linked_local_pdfs() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().join("pdf"));
+        fs::create_dir(cache.directory()).unwrap();
+
+        let original = root.path().join("local.pdf");
+        fs::write(&original, b"not a readable PDF").unwrap();
+
+        let symbolic = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let hard = PaperId::new("2501.01235", NonZeroU32::MIN);
+        let link = cache.cached_path(&symbolic).unwrap();
+        let alias = cache.cached_path(&hard).unwrap();
+        symlink(&original, &link).unwrap();
+        fs::hard_link(&original, &alias).unwrap();
+
+        for id in [&symbolic, &hard] {
+            assert!(cache.open_cached(id, true).is_err());
+        }
+        assert_eq!(fs::read_link(&link).unwrap(), original);
+        assert_eq!(fs::metadata(&alias).unwrap().nlink(), 2);
+        assert_eq!(fs::read(&original).unwrap(), b"not a readable PDF");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_rechecks_the_file_after_a_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let path = cache.cached_path(&id).unwrap();
+        fs::write(&path, b"not a readable PDF").unwrap();
+
+        let OpenPlan::Download {
+            repair_target: Some(target),
+            ..
+        } = cache.plan_open(&id, true).unwrap()
+        else {
+            panic!("a damaged regular cache entry should allow repair");
+        };
+
+        let mut download = NamedTempFile::new_in(directory.path()).unwrap();
+        download
+            .write_all(include_bytes!("../tests/fixtures/graphics-pages.pdf"))
+            .unwrap();
+        let geometry = read_page_dimensions(download.path()).unwrap();
+
+        // The original bytes still match, but this entry now belongs to another file.
+        let local = directory.path().join("local.pdf");
+        fs::write(&local, b"not a readable PDF").unwrap();
+        fs::rename(local, &path).unwrap();
+
+        assert!(replace_corrupt_pdf(&id, path.clone(), target, download, geometry).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"not a readable PDF");
     }
 
     #[test]

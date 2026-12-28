@@ -304,7 +304,7 @@ fn write_cached_image(
 
     // Stamp the source revision, so a repair racing publication cannot give an old image a fresh timestamp.
     staged.as_file().set_modified(revision.modified)?;
-    if PdfRevision::read(pdf)? == revision {
+    if crate::pdf::can_refresh_sidecar(path)? && PdfRevision::read(pdf)? == revision {
         staged.persist(path)?;
     }
 
@@ -486,6 +486,25 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         let cached = cached_raster(&pdf, &cover, revision, &cancelled).unwrap();
         assert_eq!(cached, image);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rebuilding_a_thumbnail_does_not_detach_a_link() {
+        let directory = tempfile::tempdir().unwrap();
+        let pdf = directory.path().join("paper.pdf");
+        let cover = directory.path().join("cover.png");
+        let original = directory.path().join("local.png");
+        fs::write(&pdf, b"fixture").unwrap();
+        fs::write(&original, b"local image").unwrap();
+        std::os::unix::fs::symlink(&original, &cover).unwrap();
+
+        let revision = PdfRevision::read(&pdf).unwrap();
+        let image = DynamicImage::new_rgb8(12, 16);
+        write_cached_image(&cover, &image, &pdf, revision).unwrap();
+
+        assert_eq!(fs::read_link(cover).unwrap(), original);
+        assert_eq!(fs::read(original).unwrap(), b"local image");
     }
 
     #[test]
