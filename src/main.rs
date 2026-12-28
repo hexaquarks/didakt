@@ -162,9 +162,10 @@ fn run_events(
                     input_mode.update_selection_keys(writer, workspace.pdf_selection_active())?;
                     input_mode.update_cursor(writer, workspace.vim_insert_cursor())?;
                     terminal.draw(|frame| {
-                        workspace.draw(frame);
                         if monochrome {
-                            didakt::theme::apply_monochrome(frame.buffer_mut());
+                            workspace.draw_monochrome(frame);
+                        } else {
+                            workspace.draw(frame);
                         }
                     })?;
                     workspace.flush_pdf_graphics(writer)

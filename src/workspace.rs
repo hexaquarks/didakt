@@ -879,6 +879,19 @@ impl Workspace {
     }
 
     pub fn draw(&self, frame: &mut Frame) {
+        let theme = self.draw_contents(frame);
+        theme
+            .palette()
+            .paint(frame.buffer_mut(), self.overlay_open());
+    }
+
+    pub fn draw_monochrome(&self, frame: &mut Frame) {
+        // Focus and selection still carry their original roles before palette resolution.
+        self.draw_contents(frame);
+        crate::theme::apply_monochrome(frame.buffer_mut());
+    }
+
+    fn draw_contents(&self, frame: &mut Frame) -> crate::theme::ThemeName {
         let area = frame.area();
         let resized = self.screen.replace(area) != area;
         if resized {
@@ -894,12 +907,18 @@ impl Workspace {
             self.focus.set(self.last_work_pane);
         }
 
+        let theme = self
+            .settings
+            .as_ref()
+            .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
+        self.graphics.borrow_mut().set_theme(theme);
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();
         view::draw(frame, self);
         view::hover_dialog_actions(frame, self);
         self.discovery.preview.borrow_mut().end_frame();
         self.pdf_loading.end_frame();
+        theme
     }
 
     fn reset_reader(&mut self) {

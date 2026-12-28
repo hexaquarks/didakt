@@ -252,7 +252,7 @@ impl Picker {
             let style = if !self.available(choice) {
                 theme::muted()
             } else if self.focus == choice {
-                theme::title(true).bg(theme::SELECTION)
+                theme::title(true).bg(theme::PICKER_SELECTION)
             } else {
                 theme::dialog()
             };

@@ -158,14 +158,12 @@ impl Reader {
             .set_style(area, Style::new().bg(theme::HOVER_ROW));
         let drawer_open = self.pages.borrow().drawer.open;
         let label = if area.width >= 46 { "Sections" } else { "" };
-        let mut sections = Item::button(KeyCode::Char('t'), "≡", label, true);
+        // Show the drawer state independently of keyboard focus.
+        let icon = if drawer_open { "▾" } else { "≡" };
+        let mut sections = Item::button(KeyCode::Char('t'), icon, label, true);
         if area.width < 20 {
-            sections.line.spans[0].content = if area.width == 1 { "≡" } else { "≡ " }.into();
-        }
-        if drawer_open {
-            for span in &mut sections.line.spans {
-                span.style = theme::selected_control(theme::ACCENT);
-            }
+            let padding = if area.width == 1 { "" } else { " " };
+            sections.line.spans[0].content = format!("{icon}{padding}").into();
         }
         let width = (sections.line.width() as u16).min(area.width);
         let button = Rect { width, ..area };
@@ -343,12 +341,12 @@ impl Reader {
                     theme::METADATA
                 };
                 for span in &mut item.line.spans {
-                    let foreground = if span.content.trim() == "■" {
-                        span.style.fg.unwrap_or(color)
+                    // The toolbar itself already uses the focus background.
+                    span.style = if span.content.trim() == "■" {
+                        theme::selected_control(span.style.fg.unwrap_or(color))
                     } else {
-                        color
+                        theme::selected_control(color).reversed()
                     };
-                    span.style = theme::selected_control(foreground);
                 }
             }
         }
