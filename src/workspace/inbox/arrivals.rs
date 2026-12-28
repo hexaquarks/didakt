@@ -611,6 +611,7 @@ impl Checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::inbox::feed::latest_day;
     use crate::{discovery::Sources, openalex::inbox::Sample, paper::Paper};
 
     const SUBJECT: &str = "field:17";
@@ -655,14 +656,14 @@ mod tests {
             ..ArrivalBatch::default()
         };
         state.apply_arrivals(&check, Ok(batch), now);
-        assert_eq!(state.paper_count_on(now.date(), None), 1);
+        assert_eq!(latest_day(&state, None, now.date()), Some((now.date(), 1)));
         assert_eq!(
-            state.paper_count_on(now.date().next_day().unwrap(), None),
-            0
+            latest_day(&state, None, now.date().next_day().unwrap()),
+            Some((now.date(), 1))
         );
         assert_eq!(state.unseen_edition_count(), 1);
         let mut state = restart(&state);
-        assert_eq!(state.paper_count_on(now.date(), None), 0);
+        assert_eq!(latest_day(&state, None, now.date()), None);
         assert_eq!(state.unseen_edition_count(), 0);
         state.include_without_pdf = true;
         assert_eq!(state.unseen_edition_count(), 1);
@@ -1003,6 +1004,7 @@ mod tests {
         let expired = start + Duration::days(19);
         assert!(Check::new(&state, SUBJECT, expired, true).is_none());
         assert!(!state.visible_at(&state.events["W1"], expired.date()));
+        assert_eq!(latest_day(&state, None, expired.date()), None);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Position, 
 use time::{Duration as Span, OffsetDateTime};
 
 #[test]
-fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
+fn sidebar_counts_the_latest_date_independently_of_visits_and_unread_papers() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
     let pdf = profile.path().join("pdf");
@@ -28,10 +28,8 @@ fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
 
     let empty = render(&workspace, width, height);
     assert!(empty.contains("What's new"), "{empty}");
-    assert!(!empty.contains("new papers"), "{empty}");
-    wait(&mut workspace, |app| {
-        render(app, width, height).contains("0 new papers")
-    });
+    assert!(!empty.contains("cached"), "{empty}");
+    assert!(!empty.contains("0 new"), "{empty}");
     drop(workspace);
 
     write_followed_subjects(&library);
@@ -40,14 +38,14 @@ fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
     workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
     wait(&mut workspace, |workspace| {
         let sidebar = render(workspace, width, height);
-        sidebar.contains("0 new papers")
+        sidebar.contains("2 cached") && !sidebar.contains("cached today")
     });
     drop(workspace);
 
     save_edition_arrival(&store, arrival + Span::days(1), "2501.00003");
     workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("1 new paper")
+        render(workspace, width, height).contains("1 cached today")
     });
     drop(workspace);
 
@@ -55,7 +53,7 @@ fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("2 unread") && feed.contains("1 new paper")
+        feed.contains("2 unread") && feed.contains("1 cached today")
     });
     drop(workspace);
 
@@ -69,7 +67,7 @@ fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
     );
     let mut reopened = Workspace::with_profile(library, pdf).unwrap();
     wait(&mut reopened, |workspace| {
-        render(workspace, width, height).contains("2 new papers")
+        render(workspace, width, height).contains("2 cached today")
     });
 }
 
@@ -86,7 +84,7 @@ fn sidebar_includes_arrivals_from_opening_and_refresh_snapshots() {
 
     let mut workspace = Workspace::with_profile(library, pdf).unwrap();
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("1 new paper")
+        render(workspace, width, height).contains("1 cached today")
     });
 
     // Another workspace saves a same-day arrival before this view reloads the store.
@@ -94,23 +92,23 @@ fn sidebar_includes_arrivals_from_opening_and_refresh_snapshots() {
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("2 unread") && feed.contains("2 new papers")
+        feed.contains("2 unread") && feed.contains("2 cached today")
     });
 
     save_edition_arrival(&store, arrival + Span::hours(2), "2501.00003");
     press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("3 unread") && feed.contains("3 new papers")
+        feed.contains("3 unread") && feed.contains("3 cached today")
     });
 }
 
 #[test]
-fn sidebar_counts_beyond_the_first_page_and_caps_only_above_one_hundred() {
+fn sidebar_counts_the_whole_cached_date_beyond_the_first_page() {
     for (count, label) in [
-        (1, "1 new paper"),
-        (100, "100 new papers"),
-        (101, "100+ new papers"),
+        (1, "1 cached today"),
+        (100, "100 cached today"),
+        (270, "270 cached today"),
     ] {
         let profile = tempfile::tempdir().unwrap();
         let library = profile.path().join("library");
@@ -122,7 +120,10 @@ fn sidebar_counts_beyond_the_first_page_and_caps_only_above_one_hundred() {
 
         let sidebar = render(&workspace, 125, 32);
         assert!(sidebar.contains(&format!("{label} ")), "{sidebar}");
-        assert!(!sidebar.contains(&format!("{label} today")), "{sidebar}");
+        open_inbox(&mut workspace);
+        let feed = render(&workspace, 125, 32);
+        assert!(feed.contains(&format!("{count} unread")), "{feed}");
+        assert!(feed.contains(label), "{feed}");
     }
 }
 
@@ -430,7 +431,7 @@ fn first_visit_uses_papers_that_arrived_while_the_inbox_was_closed() {
         result: CoverageResult::Complete(vec![paper]),
     }));
     wait(&mut workspace, |workspace| {
-        render(workspace, 125, 32).contains("1 new paper")
+        render(workspace, 125, 32).contains("1 cached today")
     });
 
     open_inbox(&mut workspace);
@@ -944,7 +945,7 @@ fn inbox_keeps_a_selected_paper_through_refresh_and_toggles_read_independently()
     });
     let state = InboxStore::new(&library).load().unwrap();
     assert!(state.events()["2501.01234"].is_read());
-    assert!(render(&workspace, 110, 28).contains("2 new papers"));
+    assert!(render(&workspace, 110, 28).contains("2 cached today"));
 
     let short = render(&workspace, 36, 7);
     assert!(short.contains("Galaxies"), "{short}");

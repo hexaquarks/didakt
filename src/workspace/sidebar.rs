@@ -142,7 +142,7 @@ struct ProjectEntry {
 pub(super) struct Counts {
     pub saved: usize,
     pub up_next: usize,
-    pub inbox_papers_today: Option<usize>,
+    pub latest_inbox_day: Option<(time::Date, usize)>,
 }
 
 #[derive(Default)]
@@ -747,8 +747,8 @@ impl Entry {
                     None,
                     secondary,
                 );
-                if let Some(count) = counts.inbox_papers_today {
-                    lines[1] = papers_today_line(width, count);
+                if let Some((date, count)) = counts.latest_inbox_day {
+                    lines[1] = inbox_count_line(width, date, count);
                 }
                 lines
             }
@@ -878,21 +878,23 @@ pub(super) fn paper_count(count: usize) -> String {
     format!("{count} {unit}")
 }
 
-fn papers_today_line(width: usize, count: usize) -> Line<'static> {
-    const MAX_EXACT_COUNT: usize = 100;
-    let number = if count > MAX_EXACT_COUNT {
-        format!("{MAX_EXACT_COUNT}+")
+fn inbox_count_line(width: usize, date: time::Date, count: usize) -> Line<'static> {
+    let today = time::OffsetDateTime::now_utc().date();
+    let when = if date == today {
+        "today".to_owned()
+    } else if date.year() == today.year() {
+        let month = date.month().to_string();
+        format!("{} {}", &month[..3], date.day())
     } else {
-        count.to_string()
+        date.to_string()
     };
-    let unit = if count == 1 { "paper" } else { "papers" };
-    let full = format!("{number} new {unit}");
 
     // Keep the first cell clear for the selection rail.
+    let full = format!("{count} cached {when}");
     let label = if full.len() < width {
         full
     } else {
-        format!("{number} new")
+        format!("{count} cached")
     };
     let indent = width
         .saturating_sub(label.len())

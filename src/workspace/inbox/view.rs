@@ -171,6 +171,7 @@ pub(in crate::workspace) enum Command {
 pub(in crate::workspace) struct InboxView {
     rows: Vec<feed::Row>,
     today: Date,
+    pub(in crate::workspace) latest_day: Option<(Date, usize)>,
     pub(super) checking: BTreeSet<String>,
     pub(super) quota_paused: bool,
     pub(super) deferred: BTreeSet<String>,
@@ -208,6 +209,7 @@ impl Default for InboxView {
         Self {
             rows: Vec::new(),
             today: OffsetDateTime::now_utc().date(),
+            latest_day: None,
             checking: BTreeSet::new(),
             quota_paused: false,
             deferred: BTreeSet::new(),
@@ -384,7 +386,9 @@ impl InboxView {
     }
 
     pub(in crate::workspace) fn update(&mut self, state: &InboxState) {
-        // Background checks can populate the store before the user opens the feed.
+        // Keep the sidebar current even before the first visit, without building rows on startup.
+        self.latest_day = feed::latest_day(state, self.subjects.as_ref(), self.today);
+
         if !self.has_opened {
             return;
         }

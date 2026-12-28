@@ -61,20 +61,45 @@ pub(super) struct Day {
     unread: usize,
 }
 
+fn visible_events<'a>(
+    state: &'a InboxState,
+    subjects: Option<&'a BTreeSet<String>>,
+    today: Date,
+) -> impl Iterator<Item = (&'a String, &'a InboxEvent)> {
+    state.events().iter().filter(move |(_, event)| {
+        state.visible_at(event, today)
+            && subjects.is_none_or(|keys| matching_subject(state, event, keys).is_some())
+    })
+}
+
+// Count each cached work once, before unread filtering or expansion. A provider
+// can still be paging, so this describes the cache, never a remote total.
+pub(super) fn latest_day(
+    state: &InboxState,
+    subjects: Option<&BTreeSet<String>>,
+    today: Date,
+) -> Option<(Date, usize)> {
+    let mut latest = None;
+    for (_, event) in visible_events(state, subjects, today) {
+        let date = event.feed_date();
+        match &mut latest {
+            Some((day, count)) if date == *day => *count += 1,
+            Some((day, _)) if date < *day => continue,
+            _ => latest = Some((date, 1)),
+        }
+    }
+
+    latest
+}
+
 pub(super) fn days(
     state: &InboxState,
     unread_only: bool,
     subjects: Option<&BTreeSet<String>>,
 ) -> Vec<Day> {
     let today = time::OffsetDateTime::now_utc().date();
-    let mut events: Vec<_> = state
-        .events()
-        .iter()
-        .filter(|(_, event)| state.visible_at(event, today))
+    let mut events: Vec<_> = visible_events(state, subjects, today)
         .filter(|(_, event)| !unread_only || !event.is_read())
-        .filter(|(_, event)| {
-            subjects.is_none_or(|keys| matching_subject(state, event, keys).is_some())
-        })
         .collect();
 
     // A check can ingest many papers at once. Within that batch, order by publication time.

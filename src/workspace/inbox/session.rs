@@ -205,18 +205,6 @@ impl Inbox {
         Ok(inbox)
     }
 
-    pub fn papers_today(&self) -> Option<usize> {
-        if self.awaiting_initial_state {
-            return None;
-        }
-
-        let today = OffsetDateTime::now_utc().date();
-        Some(
-            self.state
-                .paper_count_on(today, self.view.subjects.as_ref()),
-        )
-    }
-
     pub fn refresh(&mut self, force: bool) {
         if self.worker.is_none() {
             return;
@@ -469,16 +457,9 @@ impl Inbox {
 
         self.replace_state(state);
 
-        let pending: Vec<_> = self
-            .state
-            .follows
-            .iter()
-            .filter(|(_, follow)| follow.checkpoint.is_none())
-            .map(|(subject, _)| subject.clone())
-            .collect();
-        let now = OffsetDateTime::now_utc();
-        for subject in pending {
-            self.queue_subject(&subject, now);
+        // Opening the feed during startup already requested a fresh snapshot.
+        if self.refresh_pending.is_empty() && !self.state.follows.is_empty() {
+            self.queue_refresh(OffsetDateTime::now_utc(), Refresh::Automatic);
         }
     }
 
@@ -637,7 +618,7 @@ impl Inbox {
     }
 
     fn queue_refresh(&mut self, at: OffsetDateTime, scope: Refresh) {
-        let subjects: Vec<_> = self
+        let mut subjects: Vec<_> = self
             .state
             .follows
             .iter()
@@ -654,6 +635,11 @@ impl Inbox {
             })
             .map(|(subject, _)| subject.clone())
             .collect();
+
+        // First checks should not wait behind stale subscriptions on the shared arXiv queue.
+        if scope == Refresh::Automatic {
+            subjects.sort_by_key(|subject| self.state.follows[subject].checkpoint.is_some());
+        }
 
         let mut arrivals = Vec::new();
         for subject in subjects {
@@ -882,19 +868,6 @@ impl Inbox {
         changed
     }
 
-    fn has_cached_papers(&self) -> bool {
-        let today = OffsetDateTime::now_utc().date();
-        self.state.events().values().any(|event| {
-            self.state.visible_at(event, today)
-                && self.view.subjects.as_ref().is_none_or(|keys| {
-                    self.state
-                        .matching_subjects(event)
-                        .into_iter()
-                        .any(|subject| keys.contains(subject))
-                })
-        })
-    }
-
     fn failure_labels(&self) -> BTreeMap<&str, String> {
         let mut labels = BTreeMap::new();
         let mut counts = BTreeMap::new();
@@ -1004,7 +977,7 @@ impl Inbox {
                 }
                 RefreshStatus::Offline(reason) => {
                     offline.get_or_insert_with(|| {
-                        if self.has_cached_papers() {
+                        if self.view.latest_day.is_some() {
                             "Offline. Cached papers"
                         } else {
                             "Offline"
@@ -1471,7 +1444,7 @@ mod tests {
         let mut inbox = Inbox::default();
         inbox.awaiting_initial_state = true;
         inbox.apply_reply(Reply::Loaded(Err(io::Error::other("read failed"))));
-        assert_eq!(inbox.papers_today(), None);
+        assert_eq!(inbox.view.latest_day, None);
         assert!(inbox.status().retry);
 
         inbox.filter_providers(Sources::Arxiv, Sources::Arxiv);

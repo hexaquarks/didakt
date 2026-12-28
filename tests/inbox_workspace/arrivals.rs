@@ -147,7 +147,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     click_label(&mut workspace, 141, 35, "Apply");
 
     let filtered = render(&workspace, 141, 35);
-    assert!(filtered.contains("2 new papers"), "{filtered}");
+    assert!(filtered.contains("2 cached today"), "{filtered}");
     assert!(filtered.contains("2 subjects ▾"), "{filtered}");
     assert_eq!(filtered.matches("Shared paper").count(), 1, "{filtered}");
     assert!(filtered.contains("Clinical study"), "{filtered}");
@@ -175,7 +175,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
         render(app, 141, 35).contains("2 subjects ▾")
     });
     assert!(!render(&restarted, 141, 35).contains("Excluded paper"));
-    assert!(render(&restarted, 141, 35).contains("2 new papers"));
+    assert!(render(&restarted, 141, 35).contains("2 cached today"));
     key(&mut restarted, KeyCode::Char('s'));
     click_label(&mut restarted, 141, 35, "☐ All subjects");
     key(&mut restarted, KeyCode::Enter);
@@ -189,7 +189,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     wait(&mut all, |app| {
         render(app, 141, 35).contains("Excluded paper")
     });
-    assert!(render(&all, 141, 35).contains("3 new papers"));
+    assert!(render(&all, 141, 35).contains("3 cached today"));
     key(&mut all, KeyCode::Char('s'));
     let picker = render(&all, 141, 35);
     assert!(picker.contains("☑ All subjects"), "{picker}");
@@ -1277,6 +1277,80 @@ fn select_subject_match(workspace: &mut Workspace, query: &str) {
 }
 
 #[test]
+fn startup_shows_the_latest_cached_date_and_switches_to_cs_ai_before_refresh_finishes() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let library = root.join("library");
+    subscriptions(root, &["cs.AI", "field:17"]);
+
+    let yesterday = OffsetDateTime::now_utc() - Span::days(1);
+    let store = InboxStore::new(&library);
+    store
+        .update(|state| {
+            state.follow("cs.AI", yesterday - Span::days(1));
+            state.follow("field:17", yesterday);
+            let request = state.refresh_request("cs.AI", yesterday).unwrap();
+            let papers = (1..=270)
+                .map(|index| {
+                    let mut paper = sample_paper();
+                    paper.id = PaperId::new(format!("2501.{index:05}"), 1.try_into().unwrap());
+                    paper.categories = vec!["cs.AI".into()];
+                    paper.published_at = Some(yesterday - Span::minutes(index));
+                    paper
+                })
+                .collect();
+
+            state.apply(
+                CoverageCompletion {
+                    request,
+                    result: CoverageResult::Complete(papers),
+                },
+                yesterday,
+            )
+        })
+        .unwrap();
+
+    let mut workspace = Workspace::with_profile(library, root.join("pdf")).unwrap();
+    let native = next_request(&mut workspace);
+    let field = next(&mut workspace);
+    let startup = render(&workspace, 144, 43);
+    assert!(startup.contains("270 cached"), "{startup}");
+    assert!(!startup.contains("cached today"), "{startup}");
+
+    let papers = (1..=10)
+        .map(|index| arrival(&format!("W{index}"), "Computing"))
+        .collect();
+    deliver(
+        &mut workspace,
+        &field,
+        ArrivalBatch {
+            papers,
+            next: Some(10),
+            ..ArrivalBatch::default()
+        },
+    );
+    wait(&mut workspace, |app| {
+        render(app, 144, 43).contains("10 cached today")
+    });
+
+    open_inbox(&mut workspace);
+    key(&mut workspace, KeyCode::Char('s'));
+    select_subject_match(&mut workspace, "cs.AI");
+    let selected = render(&workspace, 144, 43);
+    assert!(selected.contains("270 cached"), "{selected}");
+    assert!(selected.contains("270 unread"), "{selected}");
+    assert!(!selected.contains("10 cached"), "{selected}");
+
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request: native,
+        result: CoverageResult::Offline("Disconnected".into()),
+    }));
+    let offline = render(&workspace, 144, 43);
+    assert!(offline.contains("270 cached"), "{offline}");
+    assert!(offline.contains("Offline"), "{offline}");
+}
+
+#[test]
 fn mixed_date_can_be_checking_before_its_first_openalex_paper() {
     let profile = tempfile::tempdir().unwrap();
     subscriptions(profile.path(), &["cs.AI", "field:17"]);
@@ -1300,6 +1374,7 @@ fn mixed_date_can_be_checking_before_its_first_openalex_paper() {
     });
 
     let all = render(&workspace, 95, 24);
+    assert!(render(&workspace, 144, 43).contains("1 cached today"));
     assert!(matches!(day_spinners(&all).as_slice(), [Some(_)]), "{all}");
 
     key(&mut workspace, KeyCode::Char('s'));
@@ -1351,6 +1426,7 @@ fn date_counts_follow_the_active_subject_through_filter_changes() {
         render(app, 141, 35).contains("2 papers")
     });
     let all = render(&workspace, 141, 35);
+    assert!(all.contains("2 cached today"), "{all}");
     assert!(matches!(day_spinners(&all).as_slice(), [Some(_)]), "{all}");
 
     key(&mut workspace, KeyCode::Char('s'));
@@ -1358,6 +1434,7 @@ fn date_counts_follow_the_active_subject_through_filter_changes() {
 
     let science = render(&workspace, 141, 35);
     assert!(science.contains("1 paper"), "{science}");
+    assert!(science.contains("1 cached today"), "{science}");
     assert_eq!(day_spinners(&science), [None], "{science}");
 
     // Reopening a single selection focuses it. Clear it before switching subjects.
@@ -1708,7 +1785,7 @@ fn seed_unseen_editions(root: &Path) {
 }
 
 #[test]
-fn today_count_tracks_provider_changes_across_early_visit_and_restart() {
+fn latest_count_tracks_provider_changes_across_early_visit_and_restart() {
     for hidden in ["arXiv", "OpenAlex"] {
         let profile = tempfile::tempdir().unwrap();
         let root = profile.path();
@@ -1724,21 +1801,21 @@ fn today_count_tracks_provider_changes_across_early_visit_and_restart() {
         toggle_source(&mut workspace, hidden);
 
         wait(&mut workspace, |app| {
-            render(app, 110, 28).contains("1 new paper")
+            render(app, 110, 28).contains("1 cached today")
         });
         drop(workspace);
 
         let mut reopened = open();
         wait(&mut reopened, |app| {
-            render(app, 110, 28).contains("1 new paper")
+            render(app, 110, 28).contains("1 cached today")
         });
 
         toggle_source(&mut reopened, hidden);
         let sidebar = render(&reopened, 110, 28);
         let expected = if hidden == "OpenAlex" {
-            "0 new papers"
+            "1 cached 2025-01-12"
         } else {
-            "1 new paper"
+            "1 cached today"
         };
         assert!(sidebar.contains(expected), "{hidden}: {sidebar}");
     }
