@@ -212,9 +212,9 @@ impl Publishers {
         Ok(hosts.entry(domain.to_owned()).or_default().clone())
     }
 
-    async fn send(&self, url: Url) -> io::Result<reqwest::Response> {
+    async fn reserve(&self, url: &Url) -> io::Result<tokio::sync::OwnedMutexGuard<Host>> {
         let host = self.host(url.domain().ok_or_else(unavailable)?.trim_end_matches('.'))?;
-        let mut state = host.lock().await;
+        let mut state = host.lock_owned().await;
         if state.retry > Some(tokio::time::Instant::now()) {
             return Err(unavailable());
         }
@@ -223,15 +223,38 @@ impl Publishers {
         }
 
         state.next = Some(tokio::time::Instant::now() + Duration::from_millis(500));
-        let response = request(url).await?;
-        let delay = crate::openalex::retry_after(response.headers());
-        if matches!(response.status().as_u16(), 401 | 403 | 429 | 451 | 503) || delay.is_some() {
-            state.restrict(delay);
+        Ok(state)
+    }
+}
+
+fn check_response(
+    cache: &PdfCache,
+    repository: Option<Repository>,
+    publisher: Option<&mut Host>,
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+) -> io::Result<()> {
+    // Indirect copies share both limits. Record both pauses before rejecting the response.
+    if let Some(repo) = repository {
+        cache.repositories.gate(repo).observe(status, headers);
+    }
+
+    if let Some(host) = publisher {
+        let delay = crate::openalex::retry_after(headers);
+        if matches!(status.as_u16(), 401 | 403 | 429 | 451 | 503) || delay.is_some() {
+            host.restrict(delay);
             return Err(unavailable());
         }
-
-        Ok(response)
     }
+
+    if let Some(repo) = repository {
+        cache
+            .repositories
+            .gate(repo)
+            .available(repo)
+            .map_err(denied)?;
+    }
+    Ok(())
 }
 
 async fn fetch(
@@ -255,15 +278,19 @@ async fn fetch(
             ),
             None => None,
         };
-        let mut response = match publishers {
-            Some(publishers) => publishers.send(url).await?,
-            None => request(url).await?,
+        let mut publisher = match publishers {
+            Some(publishers) => Some(publishers.reserve(&url).await?),
+            None => None,
         };
-        if let Some(repo) = repository {
-            let gate = cache.repositories.gate(repo);
-            gate.observe(&response);
-            gate.available(repo).map_err(denied)?;
-        }
+        let mut response = request(url).await?;
+        check_response(
+            cache,
+            repository,
+            publisher.as_deref_mut(),
+            response.status(),
+            response.headers(),
+        )?;
+        drop(publisher);
 
         if response.url().host_str() == Some(PMC_CLOUD)
             && (response.status().is_redirection()
@@ -481,6 +508,31 @@ mod tests {
         assert!(publishers.host("new.example").is_ok());
         let restricted = publishers.host("0.example").unwrap();
         assert!(restricted.blocking_lock().retry.is_some());
+    }
+
+    #[test]
+    fn indirect_repository_throttling_pauses_both_routes_only_for_that_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let mut publisher = Host::default();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::RETRY_AFTER, "600".parse().unwrap());
+        let before = tokio::time::Instant::now();
+
+        let result = check_response(
+            &cache,
+            Some(Repository::Hal),
+            Some(&mut publisher),
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            &headers,
+        );
+
+        assert!(result.is_err());
+        assert!(publisher.retry.unwrap() >= before + Duration::from_secs(600));
+        let hal = cache.repositories.gate(Repository::Hal);
+        assert!(hal.available(Repository::Hal).is_err());
+        let osti = cache.repositories.gate(Repository::Osti);
+        assert!(osti.available(Repository::Osti).is_ok());
     }
 
     #[test]

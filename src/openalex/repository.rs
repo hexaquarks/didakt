@@ -286,7 +286,7 @@ async fn fetch_metadata(
         .await
         .map_err(|error| DiscoveryError::transport(&error, super::UNAVAILABLE.into()))?;
 
-    gate.observe(&response);
+    gate.observe(response.status(), response.headers());
     gate.available(repo)?;
     let status = response.status();
     if matches!(status.as_u16(), 404 | 410) {

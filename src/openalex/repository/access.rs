@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use reqwest::Response;
+use reqwest::{StatusCode, header::HeaderMap};
 use tokio::{
     sync::{Mutex as Schedule, Semaphore, SemaphorePermit},
     time::Instant,
@@ -105,9 +105,9 @@ impl Gate {
         Ok(permit)
     }
 
-    pub(crate) fn observe(&self, response: &Response) {
-        let retry = crate::openalex::retry_after(response.headers());
-        if retry.is_some() || matches!(response.status().as_u16(), 401 | 403 | 429 | 451 | 503) {
+    pub(crate) fn observe(&self, status: StatusCode, headers: &HeaderMap) {
+        let retry = crate::openalex::retry_after(headers);
+        if retry.is_some() || matches!(status.as_u16(), 401 | 403 | 429 | 451 | 503) {
             self.pause(retry);
         }
     }
