@@ -3508,6 +3508,63 @@ fn external_viewer_handles_missing_file_without_leaving_reader() {
 }
 
 #[test]
+fn fallback_search_reveals_matches_across_physical_pages() {
+    let bytes = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    let (_profile, mut workspace, _) = open_reader_fixture(bytes);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    wait_for_frame(&mut workspace, |screen| screen.contains("m PDF"));
+
+    press(&mut workspace, KeyCode::Char('/'));
+    workspace.handle_paste("the".to_owned());
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_frame(&mut workspace, |screen| screen.contains("1 / 2"));
+
+    press(&mut workspace, KeyCode::Char('n'));
+    wait_for_frame(&mut workspace, |screen| screen.contains("2 / 2"));
+    workspace.record_pdf_presentation();
+    assert_eq!(workspace.reader.as_ref().unwrap().position.page, 3);
+
+    press(&mut workspace, KeyCode::Esc);
+    let page = render(&workspace);
+    assert!(page.contains("3 / 3"), "{page}");
+    assert!(page.contains("m PDF"));
+}
+
+#[test]
+fn dismissing_the_graphics_notice_keeps_the_viewer_and_text_navigation_available() {
+    let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    wait_for_frame(&mut workspace, |screen| screen.contains("m PDF"));
+
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let close = buffer
+        .area
+        .positions()
+        .filter(|&point| buffer[point].symbol() == "×")
+        .max_by_key(|point| point.x)
+        .unwrap();
+    let event = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: close.x,
+        row: close.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    workspace.handle_mouse(event, buffer.area);
+
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(!screen.contains("PDF graphics unavailable"));
+    assert!(screen.contains("Open in PDF viewer"));
+
+    press(&mut workspace, KeyCode::Down);
+    wait_for_frame(&mut workspace, |screen| screen.contains("Landscape page"));
+}
+
+#[test]
 fn external_viewer_warning_survives_resize_then_expires_once() {
     let (_profile, mut workspace, _) = open_reader_fixture(PDF);
     wait_for_pdf(&mut workspace);
@@ -3586,6 +3643,10 @@ fn external_viewer_delayed_failure_stays_with_its_paper() {
         .unwrap()
         .viewer
         .simulate_launch(launch);
+
+    let reader = workspace.reader.as_mut().unwrap();
+    reader.open_in_viewer();
+    assert!(reader.viewer.opened.is_none());
 
     let second = PaperId::new("2501.05678", NonZeroU32::MIN);
     let path = profile.path().join("pdf").join(format!("{second}.pdf"));

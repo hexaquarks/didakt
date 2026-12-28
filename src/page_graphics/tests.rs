@@ -2404,3 +2404,40 @@ fn pdf_search_failed_jump_keeps_previous_pixels_position_and_ordinal() {
     assert_eq!(graphics.displayed_position(), Some(position));
     assert_eq!(search.status(), "1/2  Reveal failed");
 }
+
+#[test]
+fn fallback_requests_one_redraw_when_pdf_text_arrives() {
+    let directory = tempfile::tempdir().unwrap();
+    let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    let path = directory.path().join(format!("{id}.pdf"));
+    let pdf = include_bytes!("../../tests/fixtures/physical-pages.pdf");
+    std::fs::write(&path, pdf).unwrap();
+
+    let cache = PdfCache::new(directory.path().to_owned());
+    let document = cache.open_cached(&id, false).unwrap().unwrap();
+    let mut graphics = PageGraphics::plain_for_test();
+    graphics.update_layout(VIEWPORT, &document, 1);
+    let mut terminal = new_terminal();
+    let position = ReadingPosition::default();
+
+    terminal
+        .draw(|frame| {
+            assert!(!graphics.draw_plain(frame, VIEWPORT, &document, position, None));
+        })
+        .unwrap();
+    graphics.toggle_text();
+    assert_eq!(graphics.text_action(), None);
+    assert!(!graphics.poll());
+
+    assert!(!document.pages().is_empty());
+    assert!(graphics.poll());
+    assert!(!graphics.poll());
+
+    terminal
+        .draw(|frame| {
+            assert!(graphics.draw_plain(frame, VIEWPORT, &document, position, None));
+        })
+        .unwrap();
+    assert!(terminal.backend().to_string().contains("An original"));
+    assert_eq!(graphics.text_action(), Some("PDF"));
+}

@@ -1548,6 +1548,28 @@ mod tests {
     }
 
     #[test]
+    fn monochrome_preview_fits_the_page_to_the_requested_grid() {
+        use super::{GraphicsBackend, PreparedPage};
+
+        let backend = GraphicsBackend::Halfblocks {
+            cell: (8, 16).into(),
+            color: false,
+        };
+        let page = GrayImage::from_fn(80, 80, |x, _| Luma([if x < 40 { 0 } else { 255 }]));
+        let size = Size::new(10, 5);
+        let prepared = backend
+            .prepare_reader_page(&page.into(), size, None, (80, 80))
+            .unwrap();
+        let PreparedPage::Halfblocks(buffer) = prepared else {
+            panic!("expected a monochrome preview");
+        };
+
+        assert_eq!(buffer.area.as_size(), size);
+        assert_eq!(buffer[(0, 2)].symbol(), " ");
+        assert_eq!(buffer[(9, 2)].symbol(), "█");
+    }
+
+    #[test]
     fn monochrome_cells_keep_ink_on_both_axes_without_color_attributes() {
         let pixels = GrayImage::from_fn(4, 4, |x, y| {
             let white = match (x / 2, y / 2) {

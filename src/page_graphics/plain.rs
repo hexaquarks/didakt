@@ -447,6 +447,7 @@ mod tests {
         let bottom = first.at(first.rows, 2);
         let next = first.scroll(bottom, 1, 2, 2);
         assert_eq!(next.page, 2);
+        assert_eq!(first.scroll(next, 1, 2, 2), next);
         assert_eq!(next.pdf_scroll_row, 0);
         assert_eq!(second.scroll(next, 1, 2, 2), next);
 
