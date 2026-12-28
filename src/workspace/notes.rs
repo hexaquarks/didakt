@@ -236,6 +236,12 @@ impl Notes {
         self.draft = None;
     }
 
+    pub(super) fn editor_loaded(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| draft.editor.is_ok())
+    }
+
     pub(super) fn vim_inserting(&self) -> bool {
         self.draft
             .as_ref()
@@ -472,13 +478,9 @@ impl Notes {
     pub(super) fn handle_key(&mut self, key: KeyEvent, mode: EditorInputMode) -> bool {
         if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
             let indentation_key = Indentation::for_key(key).is_some();
-            let editor_loaded = self
-                .draft
-                .as_ref()
-                .is_some_and(|draft| draft.editor.is_ok());
             let writing = mode == EditorInputMode::Standard || self.vim_inserting();
 
-            if !(indentation_key && editor_loaded && writing) {
+            if !(indentation_key && self.editor_loaded() && writing) {
                 return false;
             }
         }
