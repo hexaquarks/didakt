@@ -226,6 +226,50 @@ fn a_quiet_weekend_samples_one_older_page_without_new_arrivals_or_repeat_request
 }
 
 #[test]
+fn hidden_metadata_does_not_block_readable_history_or_lose_late_arrivals() {
+    let now = timestamp("2026-12-28T12:00:30Z");
+    let metadata = inbox_page(0, 1, 100..101)
+        .replace("2026-10-01", "2026-12-27")
+        .replace("application/pdf", "text/html");
+    let older = inbox_page(0, 1, 101..102).replace("2026-10-01", "2026-12-24");
+
+    let mut inbox = InboxState::default();
+    inbox.follow("cs.AI", now);
+    let mut request = inbox.refresh_request("cs.AI", now).unwrap();
+    request.include_without_pdf = true;
+    let mut all = CoverageJob::new(request);
+    let result = all
+        .accept_page(parse_search_page(&metadata).unwrap())
+        .unwrap();
+    assert!(matches!(result, CoverageResult::Complete(_)));
+    let completion = CoverageCompletion {
+        request: all.request,
+        result,
+    };
+    assert_eq!(inbox.apply(completion, now), RefreshStatus::Complete);
+
+    let through = now + time::Duration::HOUR;
+    let mut pdfs = CoverageJob::new(inbox.refresh_request("cs.AI", through).unwrap());
+    let late = metadata.replace("00100", "00102");
+    assert!(
+        pdfs.accept_page(parse_search_page(&late).unwrap())
+            .is_none()
+    );
+    let result = pdfs
+        .accept_page(parse_search_page(&older).unwrap())
+        .unwrap();
+    let completion = CoverageCompletion {
+        request: pdfs.request,
+        result,
+    };
+    assert_eq!(inbox.apply(completion, through), RefreshStatus::Complete);
+    assert_eq!(inbox.events().len(), 3);
+    assert!(inbox.events()["2610.00101"].is_read());
+    assert!(!inbox.events()["2610.00102"].is_read());
+    assert!(!inbox.events()["2610.00102"].paper.id.has_pdf());
+}
+
+#[test]
 fn a_failed_history_page_keeps_the_checkpoint_and_can_be_retried() {
     let mut inbox = InboxState::default();
     let at = timestamp("2026-12-28T12:00:30Z");
@@ -561,7 +605,11 @@ fn unfollowing_during_a_held_page_skips_the_remaining_pages() {
         .recv_timeout(FIXTURE_TIMEOUT)
         .unwrap();
     assert_eq!(completion.request.subject(), "cs.CL");
-    assert!(matches!(completion.result, CoverageResult::Recent(papers) if papers.is_empty()));
+    let CoverageResult::WithHistory { covered, history } = completion.result else {
+        panic!("the remaining subject should finish its history check");
+    };
+    assert!(covered.is_empty());
+    assert!(history.is_empty());
 }
 
 #[test]

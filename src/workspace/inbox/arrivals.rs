@@ -87,16 +87,8 @@ impl Check {
                     |day| day.max(oldest_day(at.date())),
                 );
 
-            // Widen the metadata query for an empty subject. Keep populated
-            // ranges and explicit paging intact.
-            let oldest = oldest_day(at.date());
-            let needs_history = from > oldest
-                && !state.events.values().any(|event| {
-                    event.subjects.contains(subject) && state.visible_at(event, at.date())
-                });
-
             Cursor {
-                from: if needs_history { oldest } else { from },
+                from,
                 through: at.date(),
                 start: 0,
                 remaining_through: None,
@@ -471,7 +463,16 @@ impl InboxState {
                 follow.sample = None;
                 follow.cursor = None;
             }
-            follow.commit_progress(check, &mut batch);
+
+            // A quiet first page may have been replaced by a wider sample.
+            // Its offsets are meaningful only in the range actually fetched.
+            let mut progress = check.clone();
+            if !check.continuation
+                && let Some(from) = batch.sample.as_ref().and_then(|sample| sample.from)
+            {
+                progress.page.from = from;
+            }
+            follow.commit_progress(&progress, &mut batch);
         }
 
         for work in batch.matched_known {
@@ -970,31 +971,34 @@ mod tests {
     }
 
     #[test]
-    fn empty_subjects_expand_once_without_discarding_the_previous_sample() {
+    fn a_wider_empty_subject_sample_keeps_its_range_for_paging_and_restart() {
         let now = OffsetDateTime::UNIX_EPOCH;
         let mut state = InboxState::default();
         state.follow(SUBJECT, now);
         let initial = Check::new(&state, SUBJECT, now, false).unwrap();
-        assert_eq!(initial.page.from, oldest_day(now.date()));
+        let oldest = oldest_day(now.date());
+        assert!(initial.page.from > oldest);
 
-        let short = first_day(now.date(), now.date());
-        let sample = Sample {
-            from: Some(short),
-            complete_days: [short].into(),
-            ..Sample::default()
-        };
         let batch = ArrivalBatch {
-            sample: Some(sample),
+            sample: Some(Sample {
+                from: Some(oldest),
+                complete_days: [oldest].into(),
+                ..Sample::default()
+            }),
+            next: Some(PAGE_SIZE),
             ..ArrivalBatch::default()
         };
         state.apply_arrivals(&initial, Ok(batch), now);
 
         let state = restart(&state);
+        let more = Check::new(&state, SUBJECT, now, true).unwrap();
+        assert_eq!(more.page.from, oldest);
+        assert_eq!(more.page.start, PAGE_SIZE);
+
         let refresh = Check::new(&state, SUBJECT, now, false).unwrap();
         let request = refresh.request(1, &state);
-        assert_eq!(request.from, oldest_day(now.date()));
-        assert_eq!(request.previous_sample.from, Some(short));
-        assert!(request.previous_sample.complete_days.contains(&short));
+        assert_eq!(request.from, oldest);
+        assert!(request.previous_sample.complete_days.contains(&oldest));
     }
 
     #[test]
@@ -1002,15 +1006,6 @@ mod tests {
         let start = OffsetDateTime::UNIX_EPOCH;
         let mut state = InboxState::default();
         state.follow(SUBJECT, start);
-
-        // A populated profile that started with three days keeps its
-        // existing range and grows normally on later visits.
-        let initial = Check::new(&state, SUBJECT, start, false).unwrap();
-        let batch = ArrivalBatch {
-            papers: vec![paper(3, start.date())],
-            ..ArrivalBatch::default()
-        };
-        state.apply_arrivals(&initial, Ok(batch), start);
 
         for (elapsed, days) in [(0, 3), (1, 4), (4, 7), (5, 7), (12, 7)] {
             let now = start + Duration::days(elapsed);

@@ -380,10 +380,10 @@ impl InboxState {
 
         // Older empty profiles have a checkpoint but have never sampled history.
         let seed_if_empty = !follow.history_checked
-            && !self
-                .events
-                .values()
-                .any(|event| event.subjects.contains(subject));
+            && !self.events.values().any(|event| {
+                event.subjects.contains(subject)
+                    && (self.include_without_pdf || event.paper.id.has_pdf())
+            });
 
         Some(CoverageRequest {
             check_id: Uuid::new_v4(),
@@ -392,6 +392,7 @@ impl InboxState {
             followed_at: follow.followed_at,
             checkpoint: follow.checkpoint,
             seed_if_empty,
+            include_without_pdf: self.include_without_pdf,
             through,
         })
     }
@@ -411,16 +412,20 @@ impl InboxState {
             return RefreshStatus::Stale;
         }
 
-        let history_sample = matches!(result, CoverageResult::Recent(_));
-        let (papers, complete) = match result {
-            CoverageResult::Complete(papers) | CoverageResult::Recent(papers) => (papers, true),
-            CoverageResult::Announcements(papers) => (papers, false),
+        let (papers, history, complete) = match result {
+            CoverageResult::Complete(papers) => (papers, None, true),
+            CoverageResult::WithHistory { covered, history } => (covered, Some(history), true),
+            CoverageResult::Announcements(papers) => (papers, None, false),
             CoverageResult::Limited { reason } => return RefreshStatus::Limited(reason),
             CoverageResult::Offline(reason) => return RefreshStatus::Offline(reason),
             CoverageResult::Failed(reason) => return RefreshStatus::Failed(reason),
         };
 
-        for paper in papers {
+        let sampled = history.is_some();
+        let covered = papers.into_iter().map(|paper| (paper, false));
+        let older = history.into_iter().flatten().map(|paper| (paper, true));
+
+        for (paper, history_sample) in covered.chain(older) {
             if !complete && !paper.categories.contains(&request.subject) {
                 continue;
             }
@@ -468,7 +473,9 @@ impl InboxState {
             return RefreshStatus::Limited("Only daily announcements are available".into());
         }
 
-        follow.history_checked = true;
+        // A metadata-only result in the inclusive view must still allow
+        // a first readable sample if the user later switches to PDFs.
+        follow.history_checked |= sampled || !request.include_without_pdf;
         follow.checkpoint = Some(request.through);
         RefreshStatus::Complete
     }

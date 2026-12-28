@@ -333,7 +333,7 @@ impl Inbox {
         if matches!(
             completion.result,
             CoverageResult::Complete(_)
-                | CoverageResult::Recent(_)
+                | CoverageResult::WithHistory { .. }
                 | CoverageResult::Announcements(_)
         ) {
             let request = completion.request.clone();
@@ -358,7 +358,7 @@ impl Inbox {
                     self.complete_request(&request, RefreshStatus::Offline(reason))
                 }
                 CoverageResult::Complete(_)
-                | CoverageResult::Recent(_)
+                | CoverageResult::WithHistory { .. }
                 | CoverageResult::Announcements(_) => {
                     unreachable!("coverage with papers is persisted in the worker")
                 }

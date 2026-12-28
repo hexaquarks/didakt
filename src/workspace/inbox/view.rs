@@ -1039,9 +1039,13 @@ impl InboxView {
             return Some("No subjects selected");
         }
 
-        if !state.follows.is_empty() && !self.unread_only {
+        if !state.follows.is_empty() {
             if status.retry {
-                return Some("No cached papers");
+                return Some(if self.unread_only {
+                    "No cached unread papers"
+                } else {
+                    "No cached papers"
+                });
             }
             if status.checking.is_some() {
                 return None;

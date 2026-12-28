@@ -1078,11 +1078,20 @@ fn empty_followed_inbox_distinguishes_offline_from_a_quiet_week_and_offers_brows
     assert!(offline.contains("Retry"), "{offline}");
     assert!(!offline.contains("No recent papers"), "{offline}");
 
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
+    let unread = render(&workspace, 58, 18);
+    assert!(unread.contains("No cached unread papers"), "{unread}");
+    assert!(!unread.contains("No recent papers"), "{unread}");
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
+
     press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
     let request = next_request(&mut workspace);
     assert!(workspace.finish_inbox_coverage(CoverageCompletion {
         request,
-        result: CoverageResult::Recent(Vec::new()),
+        result: CoverageResult::WithHistory {
+            covered: Vec::new(),
+            history: Vec::new()
+        },
     }));
     wait(&mut workspace, |app| {
         render(app, 58, 18).contains("No recent papers")

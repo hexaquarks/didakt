@@ -22,6 +22,7 @@ pub struct CoverageRequest {
     pub(crate) checkpoint: Option<OffsetDateTime>,
     pub(crate) through: OffsetDateTime,
     pub(crate) seed_if_empty: bool,
+    pub(crate) include_without_pdf: bool,
 }
 
 impl CoverageRequest {
@@ -50,12 +51,17 @@ pub struct CoverageCompletion {
 #[derive(Debug)]
 pub enum CoverageResult {
     Complete(Vec<Paper>),
-    // The normal interval was empty and complete. Only the newest page
-    // of the older interval was sampled, without claiming coverage there.
-    Recent(Vec<Paper>),
+    // Only the normal interval is complete. Keep its hidden metadata
+    // separate from the older page so late indexing still counts.
+    WithHistory {
+        covered: Vec<Paper>,
+        history: Vec<Paper>,
+    },
     // Daily announcements can supply metadata without proving submitted-date coverage.
     Announcements(Vec<Paper>),
-    Limited { reason: String },
+    Limited {
+        reason: String,
+    },
     Offline(String),
     Failed(String),
 }
@@ -113,7 +119,10 @@ impl CoverageJob {
         }
 
         if self.sampling_history {
-            return Some(CoverageResult::Recent(page.papers));
+            return Some(CoverageResult::WithHistory {
+                covered: std::mem::take(&mut self.papers).into_values().collect(),
+                history: page.papers,
+            });
         }
 
         let end_offset = self.offset + page.papers.len();
@@ -138,7 +147,7 @@ impl CoverageJob {
         }
 
         if self.window_end == self.final_minute {
-            if self.papers.is_empty() && self.request.seed_if_empty && self.start_history_sample() {
+            if self.request.seed_if_empty && self.start_history_sample() {
                 return None;
             }
 
@@ -152,6 +161,14 @@ impl CoverageJob {
     }
 
     fn start_history_sample(&mut self) -> bool {
+        if self
+            .papers
+            .values()
+            .any(|paper| self.request.include_without_pdf || paper.id.has_pdf())
+        {
+            return false;
+        }
+
         // Never sample a catch-up interval. Its normal search already
         // reaches at least a week back, even after advancing the window.
         let oldest = self.final_minute.saturating_sub(SEARCH_WINDOW);
