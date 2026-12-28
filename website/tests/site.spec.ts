@@ -125,14 +125,18 @@ test('installation methods switch on the homepage and link to the guide', async 
     await install.getByRole('link', { name: 'Installation guide' }).click();
     await expect(page).toHaveURL(/\/docs\/#install$/);
     await expect(install.locator('h2')).toHaveText('Install Didakt');
-    await expect(install.locator('details[open]')).toHaveCount(0);
-    await install.getByText('Download a binary').click();
+    await expect(install.locator('details')).toHaveCount(0);
+    await expect(install.getByRole('heading', { level: 3 })).toHaveText([
+        'Build with Cargo',
+        'Download a binary',
+        'System requirements'
+    ]);
     await expect(install.getByRole('link', { name: /Didakt v/ })).toHaveAttribute(
         'href',
         /didakt\/releases\/tag\/v[\d.]+$/
     );
-    await install.getByText('Build with Cargo').click();
-    const cargo = install.locator('details').filter({ hasText: 'Build with Cargo' });
+    const cargo = install.locator('.command').filter({ hasText: 'cargo install' });
+    await expect(cargo).toBeVisible();
     await button(cargo, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute(
         'data-copied',
@@ -488,7 +492,7 @@ test('wheel scrolling updates the guide while the pointer stays over a different
 }) => {
     await page.goto('/');
     await expect(rendered(page, 4)).toContainText('Figure 1');
-    await expect(page.locator('.raven img')).toBeVisible();
+    await expect(page.locator('svg.raven')).toBeVisible();
     if (hasTouch) {
         await button(page, 'Open menu').click();
     }

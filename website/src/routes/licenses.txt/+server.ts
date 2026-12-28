@@ -57,12 +57,7 @@ export function GET() {
     const decoder = ['LICENSE_JBIG2', 'LICENSE_PDFJS_JBIG2', 'LICENSE_QCMS', 'LICENSE_PDFJS_QCMS'].map(
         (filename) => readFileSync(join('node_modules/pdfjs-dist/wasm', filename), 'utf8').trim()
     );
-    const raven =
-        'Raven engraving, Philip Henry Gosse, Natural History, Birds (1849). Public domain.\n' +
-        'https://commons.wikimedia.org/wiki/File:Natural_History,_Birds_-_Raven.jpg';
-    const notices = [didakt, paperNotices(), raven, ...packages.map(notice), ...decoder].join(
-        '\n\n----------\n\n'
-    );
+    const notices = [didakt, paperNotices(), ...packages.map(notice), ...decoder].join('\n\n----------\n\n');
 
     return new Response(notices, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
     import { ArrowDown, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
+    import wordmark from '../../../assets/didakt-dark.svg?no-inline';
     import { tick } from 'svelte';
     import { afterNavigate } from '$app/navigation';
     import Command from '../lib/components/Command.svelte';
@@ -86,26 +87,9 @@
             <a class="text-link" href="#walkthrough">Walkthrough <ArrowDown size={16} /></a>
         </div>
     </div>
-    <figure class="raven">
-        <svg aria-hidden="true" width="0" height="0">
-            <filter id="raven-ink" color-interpolation-filters="sRGB">
-                <!-- Drop the white paper and keep the dark feathers against a lighter coast. -->
-                <feColorMatrix type="luminanceToAlpha" />
-                <feComponentTransfer result="ink">
-                    <feFuncA type="table" tableValues="0 .11 .28 .53 .78 .94 .87 .64 .4 .19 0" />
-                </feComponentTransfer>
-                <feFlood flood-color="#abcbdf" />
-                <feComposite in2="ink" operator="in" />
-            </filter>
-        </svg>
-        <img
-            src="/raven.webp"
-            fetchpriority="high"
-            width="920"
-            height="775"
-            alt="A raven perched above a rocky coastline"
-        />
-    </figure>
+    <svg class="raven" viewBox="-6 42 408 408" aria-hidden="true">
+        <image href={wordmark} width="1976" height="460" />
+    </svg>
 </section>
 
 <section
@@ -300,16 +284,10 @@
     }
 
     .raven {
-        width: 34%;
-        max-width: 400px;
-        margin: 0 3% 0 2%;
-    }
-
-    .raven img {
-        filter: url(#raven-ink);
-        display: block;
-        height: auto;
-        width: 100%;
+        width: 26%;
+        max-width: 310px;
+        margin: 0 7% 0 2%;
+        overflow: hidden;
     }
 
     .playground {
@@ -467,7 +445,7 @@
         }
 
         .raven {
-            max-width: 40vh;
+            max-width: 32vh;
         }
 
         .summary p {

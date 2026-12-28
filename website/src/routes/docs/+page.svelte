@@ -53,35 +53,27 @@
             as Ghostty or kitty.
         </p>
 
-        <details>
-            <summary>Download a binary</summary>
-            <p>
-                Choose a <a href={repository + '/releases/tag/' + release} target="_blank" rel="noreferrer">
-                    Didakt {release} archive
-                </a>
-                for macOS or Linux. Use <code>aarch64</code> for Apple silicon or 64-bit Arm and
-                <code>x86_64</code> for Intel or AMD.
-            </p>
-            <p>
-                Extract the archive and run <code>./didakt</code> from that folder. The binary needs MuPDF’s
-                <code>mutool</code> for PDFs.
-            </p>
-        </details>
-        <details>
-            <summary>Build with Cargo</summary>
-            <p>
-                Building from source requires Rust and Cargo. Linux builds also need <code>pkg-config</code>
-                and D-Bus development headers. PDF reading requires MuPDF’s <code>mutool</code>.
-            </p>
-            <Command command={cargo} />
-        </details>
-        <details>
-            <summary>Linux requirements</summary>
-            <p>
-                Didakt uses D-Bus on Linux. Saving API keys also requires a Secret Service provider on your
-                session bus.
-            </p>
-        </details>
+        <h3>Build with Cargo</h3>
+        <p>
+            Use Rust and Cargo to build from source. On Linux, you’ll also need <code>pkg-config</code> and the
+            D-Bus development headers.
+        </p>
+        <Command command={cargo} />
+
+        <h3>Download a binary</h3>
+        <p>
+            Download the <a href={repository + '/releases/tag/' + release} target="_blank" rel="noreferrer">
+                Didakt {release} archive
+            </a>
+            for your system. Choose <code>aarch64</code> for Apple silicon or 64-bit Arm and
+            <code>x86_64</code> for Intel or AMD. Extract it and run <code>./didakt</code>.
+        </p>
+
+        <h3>System requirements</h3>
+        <p>
+            For PDFs, Didakt uses MuPDF’s <code>mutool</code>. Homebrew includes it. On Linux, Didakt uses
+            D-Bus and needs a Secret Service provider to save API keys.
+        </p>
     </section>
 
     <section id="browse">
@@ -272,21 +264,6 @@
 </Guide>
 
 <style>
-    details {
-        border-top: 1px solid var(--rule);
-    }
-    details:first-of-type {
-        margin-top: 24px;
-    }
-    summary {
-        padding-block: 14px;
-        color: var(--accent);
-        font-weight: 600;
-    }
-    details[open] {
-        padding-bottom: 20px;
-    }
-
     figure {
         margin-block: 26px 30px;
     }
