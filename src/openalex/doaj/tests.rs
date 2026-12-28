@@ -453,3 +453,80 @@ fn arrivals_verify_once_per_work_and_keep_the_index_day_separate_from_publicatio
         paper.id
     );
 }
+
+#[test]
+fn doaj_transport_keeps_local_filters_private_and_recovers_after_http_errors() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let request = Url::parse(&format!(
+        "http://{address}/?pageSize=1&page=2&sort=date&term=private&through=2026-12-26"
+    ))
+    .unwrap();
+    let server = std::thread::spawn(move || {
+        for (status, body) in [
+            ("502 Bad Gateway", ""),
+            ("200 OK", r#"{"total":2,"results":[{},{}]}"#),
+            ("200 OK", r#"{"total":0,"results":[]}"#),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            let first = lines.next().unwrap().unwrap();
+            assert_eq!(first, "GET /?pageSize=1&page=2&sort=date HTTP/1.1");
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let directory = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(directory.path().to_owned());
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let shared = Shared::new(cache, http, Quota::default());
+    runtime().block_on(async {
+        let failure = shared.doaj_page(request.clone()).await;
+        assert!(matches!(failure, Err(DiscoveryError::Failed(message)) if message.contains("502")));
+        assert!(shared.doaj_page(request.clone()).await.is_err());
+        let page = shared.doaj_page(request).await.unwrap();
+        assert!(page.results.is_empty());
+    });
+    server.join().unwrap();
+}
+
+#[test]
+fn doaj_article_preserves_citation_fields_and_bounds_copy_candidates() {
+    let mut row = article(1);
+    row["bibjson"]["author"] = json!([{"name":"Alice"}, {}]);
+    row["bibjson"]["identifier"] = json!([
+        {"type":"issn","id":"other"},
+        {"type":"doi","id":"10.1234/example"}
+    ]);
+    row["bibjson"]["link"] = json!([
+        {"type":"fulltext","content_type":"pdf","url":"https://one.example/a"},
+        {"type":"fulltext","content_type":"pdf","url":"https://two.example/b"},
+        {"type":"fulltext","content_type":"pdf","url":"https://three.example/c"}
+    ]);
+
+    let parsed = Article::parse(row.clone(), None, &[], "", "2026-12-26").unwrap();
+    assert_eq!(parsed.authors, ["Alice"]);
+    assert_eq!(parsed.publication.doi.as_deref(), Some("10.1234/example"));
+    assert_eq!(parsed.copies.len(), 2);
+    assert_eq!(parsed.copies[1].host_str(), Some("two.example"));
+
+    row["created_date"] = json!("invalid");
+    assert!(Article::parse(row, None, &[], "", "2026-12-26").is_none());
+}

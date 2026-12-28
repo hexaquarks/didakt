@@ -848,6 +848,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn doaj_keyboard_focus_returns_to_adjacent_sources_on_short_screens() {
+        use Control::{ReadableOnly, Source};
+        use KeyCode::{BackTab, Down, Left, Right, Up};
+        use Provider::{Arxiv, Doaj, EuropePmc};
+
+        let screen = Rect::new(0, 0, 90, 6);
+        let mut dialog = SettingsDialog::new(Default::default());
+        dialog.select(Control::Sources);
+        dialog.select(Source(Arxiv));
+        for (key, expected) in [
+            (Right, Source(EuropePmc)),
+            (Right, Source(Doaj)),
+            (Down, ReadableOnly),
+            (BackTab, Source(Doaj)),
+            (BackTab, Source(EuropePmc)),
+            (Down, Source(Doaj)),
+            (Down, ReadableOnly),
+            (Up, Source(Doaj)),
+            (Up, Source(EuropePmc)),
+            (Right, Source(Doaj)),
+            (Left, Source(EuropePmc)),
+            (Left, Source(Arxiv)),
+        ] {
+            dialog.move_focus(key, screen);
+            assert!(dialog.focus == expected, "unexpected focus after {key:?}");
+        }
+    }
+
+    #[test]
     fn dialog_hidden_settings_menu_cannot_open_keybindings() {
         let mut dialog = SettingsDialog::new(Default::default());
         dialog.select(Control::Keybindings);

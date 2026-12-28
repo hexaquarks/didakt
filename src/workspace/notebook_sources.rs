@@ -249,6 +249,27 @@ mod tests {
     }
 
     #[test]
+    fn doaj_notebook_link_and_cached_filename_pin_the_same_edition() {
+        use crate::paper_files::{external_edition, file_stem};
+
+        let work = "0123456789abcdef0123456789abcdef";
+        let digest = blake3::hash(b"original").to_hex();
+        let destination = format!("didakt://doaj/{work}/{digest}?p=4");
+        let source = SourceLink::parse_destination(&destination).unwrap();
+        let id = source.paper_id();
+        let stem = file_stem(id).unwrap();
+
+        assert_eq!(id.work_id(), work);
+        assert_eq!(id.version(), None);
+        assert_eq!(id.source_url(), format!("https://doaj.org/article/{work}"));
+        assert_eq!(id.label(), format!("DOAJ {work}@{digest:.8}"));
+        assert_eq!(external_edition(&stem).as_ref(), Some(id));
+        assert_eq!(source.page().unwrap().get(), 4);
+        assert_eq!(extract(&source.markdown_link()), vec![source]);
+        assert!(external_edition(&format!("doaj-{work}-short")).is_none());
+    }
+
+    #[test]
     fn metadata_records_cannot_create_notebook_pdf_sources() {
         let preprint = PaperId::ArxivRecord {
             submission: "2501.12345".into(),

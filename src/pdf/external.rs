@@ -412,6 +412,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn doaj_publisher_capacity_preserves_active_and_restricted_hosts() {
+        let publishers = Publishers::default();
+        let active = publishers.host("active.example").unwrap();
+        for index in 0..255 {
+            let host = publishers.host(&format!("{index}.example")).unwrap();
+            host.blocking_lock().restrict(None);
+        }
+
+        assert!(publishers.host("new.example").is_err());
+        assert!(Arc::ptr_eq(
+            &active,
+            &publishers.host("active.example").unwrap()
+        ));
+
+        drop(active);
+        assert!(publishers.host("new.example").is_ok());
+        let restricted = publishers.host("0.example").unwrap();
+        assert!(restricted.blocking_lock().retry.is_some());
+    }
+
+    #[test]
+    fn doaj_restricted_publisher_leaves_no_staged_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let host = cache.publishers.host("journal.example").unwrap();
+        host.blocking_lock().restrict(None);
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(cache.stage_publisher("https://journal.example./paper.pdf"));
+        assert_eq!(result.unwrap_err().to_string(), unavailable().to_string());
+        assert!(directory.path().read_dir().unwrap().next().is_none());
+        assert!(publisher_url("https://export.arxiv.org/paper.pdf").is_none());
+    }
+
+    #[test]
     fn openalex_locations_and_redirects_cannot_bypass_the_archive_gate() {
         let publisher = Url::parse("https://example.org/paper.pdf").unwrap();
         let article = "https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/PMC1.1.pdf";
