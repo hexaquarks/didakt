@@ -903,6 +903,31 @@ mod tests {
     }
 
     #[test]
+    fn selection_after_a_joined_emoji_matches_replacement_in_both_directions() {
+        use ratatui::style::Modifier;
+
+        for (start, direction) in [(3, CursorMove::Forward), (4, CursorMove::Back)] {
+            let mut widget = editor_widget("👩‍🔬fox");
+            widget.move_cursor(CursorMove::Jump(0, start));
+            widget.start_selection();
+            widget.move_cursor(direction);
+
+            let mut hybrid = Hybrid::default();
+            let mut selected = render(&mut hybrid, &widget, (24, 2), Hidden, None);
+            assert_eq!(selected[(2, 0)].symbol(), "f");
+            assert_ne!(selected[(4, 0)].bg, theme::TEXT_SELECTION);
+
+            theme::apply_monochrome(&mut selected);
+            let highlight = selected[(2, 0)].modifier;
+            assert!(highlight.contains(Modifier::REVERSED | Modifier::UNDERLINED));
+            assert_ne!(highlight, selected[(3, 0)].modifier);
+
+            widget.insert_char('X');
+            assert_eq!(widget.lines(), &["👩‍🔬Xox"]);
+        }
+    }
+
+    #[test]
     fn selection_at_a_word_wrap_does_not_mark_the_previous_rows_padding() {
         let mut widget = editor_widget("one hello");
         widget.move_cursor(CursorMove::Jump(0, 4));

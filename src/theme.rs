@@ -61,10 +61,10 @@ pub(crate) const LIST_POINTER: &str = "❯";
 pub fn apply_monochrome(buffer: &mut Buffer) {
     for cell in &mut buffer.content {
         // Preserve the caret and focused controls before discarding their colors.
-        if matches!(
-            cell.bg,
-            FOCUS | FOCUS_TINT | PRIMARY_ACTION | ERROR | TEXT | TEXT_SELECTION
-        ) {
+        if matches!(cell.bg, TEXT_SELECTION | LAVENDER) {
+            cell.modifier
+                .insert(Modifier::REVERSED | Modifier::UNDERLINED);
+        } else if matches!(cell.bg, FOCUS | FOCUS_TINT | PRIMARY_ACTION | ERROR | TEXT) {
             cell.modifier.insert(Modifier::REVERSED);
         } else if matches!(cell.bg, SELECTION | PICKER_SELECTION) {
             // Some terminals use the same font weight for plain and bold text.
@@ -305,9 +305,12 @@ mod tests {
 
         assert_eq!(
             buffer[(0, 0)].modifier,
-            Modifier::ITALIC | Modifier::REVERSED
+            Modifier::ITALIC | Modifier::REVERSED | Modifier::UNDERLINED
         );
-        assert_eq!(buffer[(1, 0)].modifier, Modifier::REVERSED);
+        assert_eq!(
+            buffer[(1, 0)].modifier,
+            Modifier::REVERSED | Modifier::UNDERLINED
+        );
     }
 
     #[test]

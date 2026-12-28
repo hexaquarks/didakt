@@ -160,7 +160,7 @@ pub(in crate::workspace) fn draw_caret_row(
 
         let mut style = base;
         if selection.is_some_and(|(start, end)| (start..end).contains(&(first.0, column))) {
-            style = style.bg(theme::SELECTION).underlined();
+            style = style.patch(theme::field_selection());
         }
 
         if at_cursor {
@@ -283,6 +283,33 @@ mod tests {
         assert!(!edit_text(&mut field, control('b')));
         assert!(edit_text(&mut field, control('d')));
         assert_eq!(field.lines(), &["ab"]);
+    }
+
+    #[test]
+    fn selection_stands_out_on_picker_and_reader_field_backgrounds() {
+        for background in [theme::SELECTION, theme::HOVER_ROW] {
+            let mut field = TextArea::from(["fox"]);
+            field.set_style(theme::text().bg(background));
+            field.set_cursor_line_style(ratatui::style::Style::default());
+            field.start_selection();
+            field.move_cursor(CursorMove::Forward);
+
+            let mut terminal = Terminal::new(TestBackend::new(6, 1)).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw_single_line(frame, frame.area(), &field);
+                })
+                .unwrap();
+
+            let buffer = terminal.backend().buffer();
+            assert_eq!(buffer[(0, 0)].bg, theme::TEXT_SELECTION);
+            assert!(
+                buffer[(0, 0)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::UNDERLINED)
+            );
+            assert_eq!(buffer[(2, 0)].bg, background);
+        }
     }
 
     #[test]

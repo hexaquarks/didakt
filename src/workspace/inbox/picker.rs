@@ -315,7 +315,6 @@ impl Picker {
         search.set_style(theme::dialog().bg(theme::SELECTION));
         search.set_cursor_line_style(theme::dialog().bg(theme::SELECTION));
         search.set_cursor_style(Style::default());
-        search.set_selection_style(theme::field_selection());
         search.set_placeholder_text(prompt);
         search.set_placeholder_style(theme::muted());
 

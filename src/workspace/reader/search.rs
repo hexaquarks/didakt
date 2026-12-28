@@ -32,7 +32,6 @@ impl Reader {
         let mut editor = TextArea::new(vec![query]);
         editor.set_style(theme::text().bg(theme::HOVER_ROW));
         editor.set_cursor_line_style(Style::default());
-        editor.set_selection_style(theme::field_selection());
         editor.set_cursor_style(Style::new().fg(theme::CANVAS).bg(theme::FOCUS));
         editor.move_cursor(CursorMove::End);
         self.search_field = Some(SearchField {

@@ -1159,7 +1159,6 @@ pub(super) fn field(text: &str) -> TextArea<'static> {
     let mut editor = TextArea::new(vec![text.to_owned()]);
     editor.set_style(theme::text());
     editor.set_cursor_line_style(Style::default());
-    editor.set_selection_style(theme::field_selection());
     editor.set_cursor_style(Style::new().fg(theme::CANVAS).bg(theme::FOCUS));
     editor.move_cursor(ratatui_textarea::CursorMove::End);
     editor

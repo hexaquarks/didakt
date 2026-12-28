@@ -284,7 +284,6 @@ impl Drawer {
         if self.editing && focused {
             self.query.set_style(background.fg(theme::TEXT));
             self.query.set_cursor_line_style(background);
-            self.query.set_selection_style(theme::field_selection());
             self.query
                 .set_cursor_style(Style::new().fg(theme::CANVAS).bg(theme::FOCUS));
             crate::workspace::text::draw_single_line(frame, field, &self.query);

@@ -2,8 +2,9 @@ use std::ops::Range;
 
 use ratatui::{Frame, buffer::CellWidth, layout::Rect, style::Style, text::Line};
 use ratatui_textarea::TextArea;
+use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{markdown::StyledText, theme};
+use crate::{markdown::StyledText, theme, workspace::text::byte_at};
 
 use super::vim::Selection;
 
@@ -155,17 +156,25 @@ pub(super) fn selected_cells(
         return 0..0;
     }
 
+    let line = &raw.lines()[0];
+    let slice = &line[byte_at(line, start)..byte_at(line, end)];
     let tab = u16::from(raw.tab_length()).max(1);
+    let mut column = start;
     let mut left = 0;
     let mut right = 0;
-    for (column, ch) in raw.lines()[0].chars().enumerate().take(last).skip(start) {
-        let cells = match ch {
-            '\t' => tab - right % tab,
-            ch if ch.is_control() => 0,
-            ch => ch.encode_utf8(&mut [0; 4]).cell_width(),
+    for glyph in slice.graphemes(true) {
+        if column >= last {
+            break;
+        }
+
+        let cells = match glyph {
+            "\t" => tab - right % tab,
+            _ if glyph.starts_with(char::is_control) => 0,
+            _ => glyph.cell_width(),
         };
         right = right.saturating_add(cells).min(width);
-        if column < first {
+        column += glyph.chars().count();
+        if column <= first {
             left = right;
         }
     }
