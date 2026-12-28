@@ -1,8 +1,8 @@
 <script lang="ts">
-    import { SquareTerminal } from '@lucide/svelte';
+    import { Info, TriangleAlert, SquareTerminal } from '@lucide/svelte';
     import Guide from '../../lib/components/Guide.svelte';
     import Command from '../../lib/components/Command.svelte';
-    import { brew, cargo, release, repository, type Example } from '../../lib/site';
+    import { brew, cargo, download, type Example } from '../../lib/site';
 
     const chapters = [
         { id: 'install', title: 'Installation' },
@@ -28,7 +28,6 @@
     <figure>
         <img src={'/guide/' + feature + '.webp'} {width} {height} {alt} loading="lazy" />
         <figcaption>
-            <span>{caption}</span>
             <a href={'/?demo=' + feature + '#playground'} aria-label={'Open in playground — ' + caption}>
                 <SquareTerminal size={16} /> Open in playground
             </a>
@@ -48,24 +47,23 @@
             Didakt and its dependencies.
         </p>
         <Command command={brew} />
-        <p>
-            Run <code>didakt</code> to open your library. For sharp PDFs, use a terminal with image support such
-            as Ghostty or kitty.
-        </p>
+        <p>Run <code>didakt</code> to open your library.</p>
+        <aside role="note">
+            <strong><Info size={17} /> Note</strong>
+            For sharp PDFs, use a terminal with image support, such as Ghostty or kitty.
+        </aside>
 
         <h3>Build with Cargo</h3>
         <p>
-            Use Rust and Cargo to build from source. On Linux, you’ll also need <code>pkg-config</code> and the
+            Cargo builds the latest source from GitHub. On Linux, you’ll also need <code>pkg-config</code> and the
             D-Bus development headers.
         </p>
         <Command command={cargo} />
 
         <h3>Download a binary</h3>
         <p>
-            Download the <a href={repository + '/releases/tag/' + release} target="_blank" rel="noreferrer">
-                Didakt {release} archive
-            </a>
-            for your system. Choose <code>aarch64</code> for Apple silicon or 64-bit Arm and
+            <a href={download} target="_blank" rel="noreferrer">Download</a> the archive for your system.
+            Choose <code>aarch64</code> for Apple silicon or 64-bit Arm and
             <code>x86_64</code> for Intel or AMD. Extract it and run <code>./didakt</code>.
         </p>
 
@@ -78,9 +76,12 @@
 
     <section id="browse">
         <h2>Find a paper</h2>
+        <p>
+            Press <kbd>prefix</kbd> (default <kbd>Ctrl-x</kbd>), then the next key.
+        </p>
         <ol>
             <li>
-                Open <strong>Browse</strong> from the library tree or press <kbd>Ctrl-x</kbd> <kbd>n</kbd>.
+                Open <strong>Browse</strong> from the library tree or press <kbd>prefix</kbd> <kbd>n</kbd>.
             </li>
             <li>
                 Pick a subject. Press <kbd>/</kbd> to search for papers or <kbd>f</kbd> to find a subject by name.
@@ -91,12 +92,12 @@
         </ol>
         <p>
             Didakt searches arXiv for preprints, Europe PMC for biomedical research and OpenAlex across
-            fields. Open Settings with <kbd>Ctrl-x</kbd> <kbd>s</kbd> to choose sources or limit results to papers
+            fields. Open Settings with <kbd>prefix</kbd> <kbd>s</kbd> to choose sources or limit results to papers
             with readable PDFs.
         </p>
         {@render example(
             'browse',
-            'Papers by Sarah Jelbert',
+            'Browse',
             'Two crow studies in Browse match the author search for Jelbert.',
             1582,
             720
@@ -113,7 +114,7 @@
         <h2>Read a PDF</h2>
         <p>
             Open two papers to compare them in separate tabs. Switch between them with
-            <kbd>Ctrl-x</kbd> <kbd>[</kbd> and <kbd>Ctrl-x</kbd> <kbd>]</kbd>. Press <kbd>Ctrl-x</kbd>
+            <kbd>prefix</kbd> <kbd>[</kbd> and <kbd>prefix</kbd> <kbd>]</kbd>. Press <kbd>prefix</kbd>
             <kbd>p</kbd> to focus the PDF.
         </p>
         <p>
@@ -129,7 +130,7 @@
         </p>
         {@render example(
             'sections',
-            'The six experiments in Figure 1',
+            'PDF sections',
             'The Sections panel beside the crow experiment diagrams on page 4.',
             1538,
             908
@@ -166,22 +167,22 @@
     <section id="notes">
         <h2>Notes and notebooks</h2>
         <p>
-            Open <strong>Notes</strong> with <kbd>Ctrl-x</kbd> <kbd>2</kbd> to write beside the paper. To keep
+            Open <strong>Notes</strong> with <kbd>prefix</kbd> <kbd>2</kbd> to write beside the paper. To keep
             a result traceable, open the page that reports it and choose
-            <strong>Insert link to PDF page</strong> from <kbd>Ctrl-x</kbd> <kbd>a</kbd>. Find your paper
+            <strong>Insert link to PDF page</strong> from <kbd>prefix</kbd> <kbd>a</kbd>. Find your paper
             notes together in <strong>All notes</strong>.
         </p>
         {@render example(
             'notes',
-            'A note about the U-tube',
+            'Paper notes',
             'A note compares the water level and the hidden connection in the U-tube on page 4.',
             1920,
             710
         )}
         <p>
             Use a project notebook to compare findings across papers. While editing, press
-            <kbd>Ctrl-x</kbd> <kbd>i</kbd> to insert a source and <kbd>Ctrl-x</kbd> <kbd>g</kbd>
-            to review your sources. Press <kbd>Ctrl-x</kbd> <kbd>e</kbd> to export the note as Markdown.
+            <kbd>prefix</kbd> <kbd>i</kbd> to insert a source and <kbd>prefix</kbd> <kbd>g</kbd>
+            to review your sources. Press <kbd>prefix</kbd> <kbd>e</kbd> to export the note as Markdown.
         </p>
         <p>
             The standard editor uses <kbd>Ctrl-u</kbd> to undo and <kbd>Ctrl-r</kbd> to redo. Vim mode adds
@@ -192,14 +193,14 @@
     <section id="cite">
         <h2>Citations and export</h2>
         <p>
-            With a paper open, press <kbd>Ctrl-x</kbd> <kbd>3</kbd>.
+            With a paper open, press <kbd>prefix</kbd> <kbd>3</kbd>.
             <strong>References</strong> lists earlier work the authors cited.
             <strong>Cited by</strong> looks forward to papers that cite this one. Coverage depends on the
             source. Press <kbd>Space</kbd> to filter for available PDFs.
         </p>
         {@render example(
             'citations',
-            'References from the crow study',
+            'Citations',
             'Citations shows the earlier string-pulling study under References.',
             1920,
             710
@@ -223,17 +224,20 @@
             You can browse, read and take notes without connecting an assistant. To ask about a paper, open <strong>
                 AI Chat
             </strong>
-            with <kbd>Ctrl-x</kbd> <kbd>1</kbd>
-            and connect your chosen provider. Your question and paper context go to that provider.
+            with <kbd>prefix</kbd> <kbd>1</kbd>
+            and connect your chosen provider.
         </p>
+        <aside role="note" class="warning">
+            <strong><TriangleAlert size={17} /> Warning</strong>
+            Your provider receives your question and the paper context you send.
+        </aside>
         <p>
-            In chat, press <kbd>Ctrl-x</kbd> <kbd>e</kbd> to ask about the current page. Select a cited page
+            In chat, press <kbd>prefix</kbd> <kbd>e</kbd> to ask about the current page. Select a cited page
             to check the answer against the paper.
-            <kbd>Ctrl-x</kbd> <kbd>f</kbd> focuses the citations in a reply.
+            <kbd>prefix</kbd> <kbd>f</kbd> focuses the citations in a reply.
         </p>
         <p>
-            The <a href="/#playground">browser playground</a> includes six published papers, fictional studies labeled
-            “Sample” and scripted answers. It never contacts an assistant. Reloading clears your changes.
+            The <a href="/#playground">playground</a> uses scripted replies and never contacts a provider.
         </p>
     </section>
 
@@ -257,13 +261,31 @@
         </p>
         <h3>A note won’t save</h3>
         <p>
-            Keep the editor open. Use <kbd>Ctrl-x</kbd> <kbd>y</kbd> to keep a recovery copy. Check available
-            disk space and write access, then retry a paper note with <kbd>Ctrl-x</kbd> <kbd>b</kbd>.
+            Keep the editor open. Use <kbd>prefix</kbd> <kbd>y</kbd> to keep a recovery copy. Check available
+            disk space and write access, then retry a paper note with <kbd>prefix</kbd> <kbd>b</kbd>.
         </p>
     </section>
 </Guide>
 
 <style>
+    aside {
+        --tone: var(--accent);
+        margin-block: 24px;
+        padding: 4px 18px;
+        border-left: 3px solid var(--tone);
+        color: var(--secondary);
+    }
+    aside.warning {
+        --tone: #f9bc60;
+    }
+    aside strong {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--tone);
+        margin-bottom: 5px;
+    }
+
     figure {
         margin-block: 26px 30px;
     }
@@ -280,7 +302,7 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        justify-content: space-between;
+        justify-content: flex-end;
         gap: 10px 16px;
         margin-top: 10px;
         color: var(--secondary);

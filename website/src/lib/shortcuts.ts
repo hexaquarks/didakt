@@ -14,31 +14,31 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'General',
                 bindings: [
-                    ['Ctrl-x ?', 'Show keybindings'],
-                    ['Ctrl-x s', 'Open settings'],
-                    ['Ctrl-x q / Ctrl+Q', 'Quit. In the tree or PDF, q and Ctrl+C also work.'],
-                    ['Ctrl-x n / Ctrl+D', 'Open Browse for a new paper tab']
+                    ['prefix ?', 'Show keybindings'],
+                    ['prefix s', 'Open settings'],
+                    ['prefix q / Ctrl+Q', 'Quit. In the tree or PDF, q and Ctrl+C also work.'],
+                    ['prefix n / Ctrl+D', 'Open Browse for a new paper tab']
                 ]
             },
             {
                 name: 'Panes and tabs',
                 bindings: [
-                    ['Ctrl-x h/j/k/l', 'Move between panes'],
-                    ['Ctrl-x H/J/K/L', 'Resize the focused pane'],
-                    ['Ctrl-x =', 'Reset pane sizes to defaults'],
-                    ['Ctrl-x [ / Ctrl-x ]', 'Previous or next paper'],
-                    ['Ctrl-x { / Ctrl-x }', 'Move paper tab left or right'],
-                    ['Ctrl-x P', 'Pin or unpin paper tab'],
-                    ['Ctrl-x W', 'Paper tab menu'],
-                    ['Ctrl-x w', 'Close paper tab'],
-                    ['Ctrl-x c', 'Cycle pane'],
-                    ['Ctrl-x z / Ctrl-x u', 'Zoom or restore pane'],
-                    ['Ctrl-x t', 'Show or hide the tree'],
-                    ['Ctrl-x r', 'Focus library tree'],
-                    ['Ctrl-x p', 'Focus PDF preview'],
+                    ['prefix h/j/k/l', 'Move between panes'],
+                    ['prefix H/J/K/L', 'Resize the focused pane'],
+                    ['prefix =', 'Reset pane sizes to defaults'],
+                    ['prefix [ / prefix ]', 'Previous or next paper'],
+                    ['prefix { / prefix }', 'Move paper tab left or right'],
+                    ['prefix P', 'Pin or unpin paper tab'],
+                    ['prefix W', 'Paper tab menu'],
+                    ['prefix w', 'Close paper tab'],
+                    ['prefix c', 'Cycle pane'],
+                    ['prefix z / prefix u', 'Zoom or restore pane'],
+                    ['prefix t', 'Show or hide the tree'],
+                    ['prefix r', 'Focus library tree'],
+                    ['prefix p', 'Focus PDF preview'],
                     ['Ctrl+J', 'Focus chat or notes'],
-                    ['Ctrl-x m', 'Switch between AI Chat and Notes'],
-                    ['Ctrl-x 1/2/3', 'AI Chat, Notes or Citations']
+                    ['prefix m', 'Switch between AI Chat and Notes'],
+                    ['prefix 1/2/3', 'AI Chat, Notes or Citations']
                 ]
             }
         ]
@@ -202,16 +202,16 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'Both editors',
                 bindings: [
-                    ['Ctrl-x y', 'Keep a recovery copy'],
+                    ['prefix y', 'Keep a recovery copy'],
                     ['Tab / Shift+Tab', 'Indent / outdent'],
-                    ['Ctrl-x e', 'Export note as Markdown']
+                    ['prefix e', 'Export note as Markdown']
                 ]
             },
             {
                 name: 'Sources while editing',
                 bindings: [
-                    ['Ctrl-x i', 'Insert source'],
-                    ['Ctrl-x g', 'Show Sources']
+                    ['prefix i', 'Insert source'],
+                    ['prefix g', 'Show Sources']
                 ]
             },
             { name: 'Standard editor', bindings: [['Ctrl-u / Ctrl-r', 'Undo / redo']] },
@@ -230,14 +230,14 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'Paper notes',
                 bindings: [
-                    ['Ctrl-x a', 'Reader actions'],
-                    ['Ctrl-x b', 'Retry after an error']
+                    ['prefix a', 'Reader actions'],
+                    ['prefix b', 'Retry after an error']
                 ]
             },
             {
                 name: 'Notebook',
                 bindings: [
-                    ['o / Ctrl-x o', 'Open after appending'],
+                    ['o / prefix o', 'Open after appending'],
                     ['p', 'Project paper notes'],
                     ['e / g', 'Edit / show Sources'],
                     ['Enter', 'Write the first note'],
@@ -254,7 +254,7 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'Editing a notebook',
                 bindings: [
-                    ['Ctrl-x a', 'Focus editor / footer'],
+                    ['prefix a', 'Focus editor / footer'],
                     ['Esc', 'Back or finish editing']
                 ]
             },
@@ -277,13 +277,13 @@ export const shortcuts: ShortcutSection[] = [
                 name: 'Conversation',
                 bindings: [
                     ['←/→', 'Change level with empty draft'],
-                    ['Ctrl-x d / Ctrl-x i', 'Change level while typing'],
+                    ['prefix d / prefix i', 'Change level while typing'],
                     ['↑/↓', 'Scroll transcript'],
                     ['Enter', 'Send question'],
-                    ['Ctrl-x a', 'Actions for the reading pane'],
-                    ['Ctrl-x e', 'Explain current PDF page'],
-                    ['Ctrl-x f', 'Focus citations'],
-                    ['Ctrl-x v', 'Select text with Shift+arrows'],
+                    ['prefix a', 'Actions for the reading pane'],
+                    ['prefix e', 'Explain current PDF page'],
+                    ['prefix f', 'Focus citations'],
+                    ['prefix v', 'Select text with Shift+arrows'],
                     ['←/→, Enter, Esc', 'Select citation, open page, return to draft']
                 ]
             },

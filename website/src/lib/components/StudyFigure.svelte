@@ -8,7 +8,7 @@
         {
             letter: 'A',
             title: 'Water or sand',
-            finding: 'The crows dropped 76% of their stones into the water and the rest into the sand.',
+            finding: '76% of the stones landed in water.',
             page: 4
         },
         {

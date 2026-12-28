@@ -8,7 +8,7 @@
     import { openingPaper } from '../lib/playground/papers';
     import Terminal from '../lib/playground/Terminal.svelte';
     import { useSession, Workspace } from '../lib/playground/workspace.svelte';
-    import { brew, cargo, release, repository, examples, type Example } from '../lib/site';
+    import { brew, cargo, download, examples, type Example } from '../lib/site';
 
     const session = useSession();
     let method = $state('Homebrew');
@@ -146,13 +146,8 @@
                 {/each}
             </div>
             {#if method === 'Download'}
-                <a
-                    class="button"
-                    href={repository + '/releases/tag/' + release}
-                    target="_blank"
-                    rel="noreferrer"
-                >
-                    Download {release}
+                <a class="button" href={download} target="_blank" rel="noreferrer">
+                    Download
                     <ExternalLink size={16} />
                 </a>
             {:else}
@@ -167,36 +162,27 @@
     <section class="paths" id="walkthrough" aria-labelledby="paths-title">
         <div class="experiment">
             <h2 id="paths-title">Playground walkthrough</h2>
-            <p>
-                Can crows solve Aesop’s puzzle? Use Didakt to compare two studies of how crows reach food
-                floating in a tube.
-            </p>
+            <p>Can crows solve Aesop’s puzzle? Compare two experiments.</p>
             <StudyFigure openPage={start} />
         </div>
         <div class="descriptions">
             <article>
                 <h3>Find a study</h3>
-                <p>
-                    Sarah Jelbert’s team gave six crows stones to drop into tubes. Open the paper to see which
-                    tubes the birds chose.
-                </p>
+                <p>Which tube did the crows drop stones into?</p>
                 <button class="text-link" disabled={!session.ready} onclick={() => start('browse')}>
                     Find Jelbert’s papers <ArrowRight size={18} />
                 </button>
             </article>
             <article>
                 <h3>Follow a citation</h3>
-                <p>
-                    The crows struggled when a hidden pipe connected two tubes. Find Corina Logan’s follow-up
-                    under “Cited by” to see how her team changed the test.
-                </p>
+                <p>Find Logan’s follow-up under “Cited by”.</p>
                 <button class="text-link" disabled={!session.ready} onclick={() => start('citations')}>
                     Explore citations <ArrowRight size={18} />
                 </button>
             </article>
             <article>
                 <h3>Compare the results</h3>
-                <p>Record what changed between the trials and link your note to the page with the results.</p>
+                <p>Link a note about the differences to the results page.</p>
                 <button class="text-link" disabled={!session.ready} onclick={() => start('notes')}>
                     Open paper notes <ArrowRight size={18} />
                 </button>
@@ -239,7 +225,7 @@
 
     @media (prefers-reduced-motion: no-preference) {
         .cursor {
-            animation: blink 1.1s step-end 3;
+            animation: blink 1.1s step-end infinite;
         }
 
         .start:has(.button:hover) :global(svg) {
@@ -390,10 +376,40 @@
         font-size: 16px;
     }
 
-    article + article {
-        margin-top: 30px;
-        padding-top: 34px;
-        border-top: 1px solid var(--rule);
+    article {
+        position: relative;
+        padding-left: 34px;
+    }
+
+    article:not(:last-child) {
+        padding-bottom: clamp(36px, 5vw, 68px);
+    }
+
+    article:not(:last-child)::before {
+        content: '';
+        position: absolute;
+        left: 6px;
+        top: 15px;
+        height: 100%;
+        width: 1px;
+        background: var(--rule);
+    }
+
+    article::after {
+        content: '';
+        position: absolute;
+        left: 2px;
+        top: 11px;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--accent);
+        box-shadow: 0 0 0 5px var(--paper);
+        transition: transform 160ms ease;
+    }
+
+    article:is(:hover, :focus-within)::after {
+        transform: scale(1.4);
     }
 
     .methods {
@@ -481,9 +497,8 @@
             font-size: 28px;
         }
 
-        article + article {
-            margin-top: 24px;
-            padding-top: 24px;
+        article {
+            padding-left: 26px;
         }
     }
 

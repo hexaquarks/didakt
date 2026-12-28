@@ -113,12 +113,12 @@ test('installation methods switch on the homepage and link to the guide', async 
     await button(install, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute(
         'data-copied',
-        /^cargo install --locked --git https:.+ --tag v[\d.]+$/
+        'cargo install --locked --git https://github.com/hexaquarks/didakt'
     );
     await button(install, 'Download').click();
-    await expect(install.getByRole('link', { name: /Download v/ })).toHaveAttribute(
+    await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
-        /didakt\/releases\/tag\/v[\d.]+$/
+        'https://github.com/hexaquarks/didakt/releases/latest'
     );
     await button(install, 'Homebrew').click();
     await expect(install.locator('code')).toHaveText('brew install hexaquarks/tap/didakt');
@@ -131,16 +131,16 @@ test('installation methods switch on the homepage and link to the guide', async 
         'Download a binary',
         'System requirements'
     ]);
-    await expect(install.getByRole('link', { name: /Didakt v/ })).toHaveAttribute(
+    await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
-        /didakt\/releases\/tag\/v[\d.]+$/
+        'https://github.com/hexaquarks/didakt/releases/latest'
     );
     const cargo = install.locator('.command').filter({ hasText: 'cargo install' });
     await expect(cargo).toBeVisible();
     await button(cargo, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute(
         'data-copied',
-        /^cargo install --locked --git https:.+ --tag v[\d.]+$/
+        'cargo install --locked --git https://github.com/hexaquarks/didakt'
     );
 });
 
@@ -153,6 +153,8 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page).toHaveURL(/\/shortcuts\/#notes$/);
 
     const filter = page.getByRole('searchbox', { name: 'Search shortcuts' });
+    await filter.fill('prefix browse');
+    await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
     await filter.fill('ctrl+x browse');
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
     await filter.fill('this is not a real binding');
@@ -284,7 +286,7 @@ test('expand, reset and return from documentation without losing draft notes', a
     await expect(page.locator('.expanded')).toHaveCount(0);
 
     await page.locator('footer').getByRole('link', { name: 'Docs' }).click();
-    await page.getByRole('link', { name: 'browser playground' }).click();
+    await page.locator('#chat').getByRole('link', { name: 'playground', exact: true }).click();
     await expect(notes).toHaveValue('A draft note.');
     await button(page, 'Reset playground').click();
     await button(page.getByRole('dialog'), 'Reset playground').click();
@@ -531,4 +533,16 @@ test('the plain-text licenses cover all six bundled PDFs', async ({ page }) => {
         const pdf = await page.request.get('/papers/' + id + '.pdf');
         expect((await pdf.body()).subarray(0, 5).toString()).toBe('%PDF-');
     }
+});
+
+test('the terminal caret keeps blinking after a click unless motion is reduced', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/');
+    await expect(rendered(page, 4)).toContainText('Figure 1');
+    await page.locator('h1').click();
+    const cursor = page.locator('.cursor');
+    await expect(cursor).toHaveCSS('animation-iteration-count', 'infinite');
+    await expect(cursor).toHaveCSS('animation-play-state', 'running');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(cursor).toHaveCSS('animation-name', 'none');
 });

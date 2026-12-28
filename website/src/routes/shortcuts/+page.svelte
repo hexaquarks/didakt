@@ -9,7 +9,11 @@
     let input: HTMLInputElement;
 
     function normalize(value: string) {
-        return value.toLowerCase().replaceAll('ctrl+', 'ctrl-').replaceAll('’', "'");
+        return value
+            .toLowerCase()
+            .replaceAll('ctrl+', 'ctrl-')
+            .replaceAll('ctrl-x', 'prefix')
+            .replaceAll('’', "'");
     }
 
     const terms = $derived(normalize(search.trim()).split(/\s+/));
@@ -70,7 +74,7 @@
             {/if}
         </label>
         <div class="meta">
-            <span>Press <kbd>Ctrl-x</kbd>, release, then press the next key.</span>
+            <span>The default <kbd>prefix</kbd> is <kbd>Ctrl-x</kbd>. Press it before the next key.</span>
             <span role="status">{count} {count === 1 ? 'shortcut' : 'shortcuts'}</span>
         </div>
     </div>

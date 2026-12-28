@@ -57,11 +57,11 @@
     };
 
     const commands = [
-        ['Ctrl-x n', 'Browse'],
-        ['Ctrl-x r / p', 'Library tree / PDF'],
-        ['Ctrl-x 1 / 2 / 3', 'AI Chat / Notes / Citations'],
-        ['Ctrl-x [ / ]', 'Previous / next tab'],
-        ['Ctrl-x w', 'Close tab'],
+        ['prefix n', 'Browse'],
+        ['prefix r / p', 'Library tree / PDF'],
+        ['prefix 1 / 2 / 3', 'AI Chat / Notes / Citations'],
+        ['prefix [ / ]', 'Previous / next tab'],
+        ['prefix w', 'Close tab'],
         ['j / k', 'Scroll down / up'],
         ['h / l', 'Previous / next page'],
         ['+ / -', 'Zoom in / out'],
@@ -72,8 +72,8 @@
         ['i', 'Paper details'],
         ['/', 'Find in the PDF or filter sections'],
         ['h / c / u', 'Highlight selection / choose color / remove'],
-        ['Ctrl-x e', 'Explain page in chat or export a note'],
-        ['Ctrl-x f', 'Focus a page link in chat'],
+        ['prefix e', 'Explain page in chat or export a note'],
+        ['prefix f', 'Focus a page link in chat'],
         ['s', 'Save or remove paper'],
         ['a', 'Actions'],
         ['y', 'Cite paper'],

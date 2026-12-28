@@ -459,16 +459,16 @@
             <button onclick={() => prefixKey('?')}><kbd>?</kbd> Keys</button>
         {:else}
             <button class="toggle-tree" onclick={() => w.toggleTree()}>
-                <kbd>Ctrl-x t</kbd>
+                <kbd>prefix t</kbd>
                 {w.treeHidden ? 'Show' : 'Hide'} tree
             </button>
             <span class="feedback" role="status">{w.status}</span>
             <button class="prefix" onclick={startPrefix}><kbd>Ctrl-x</kbd> Prefix</button>
             <button class="settings" onclick={() => (w.dialog = 'settings')}>
-                <kbd>Ctrl-x s</kbd> Settings
+                <kbd>prefix s</kbd> Settings
             </button>
             <button class="keys" onclick={() => (w.dialog = 'shortcuts')}>
-                <kbd>Ctrl-x ?</kbd> Keybindings
+                <kbd>prefix ?</kbd> Keybindings
             </button>
         {/if}
     </div>

@@ -300,7 +300,7 @@
             </button>
         </div>
         <div class="pane-footer">
-            <button onclick={() => w.actionFor(w.activeId)}><kbd>Ctrl-x a</kbd> Actions</button>
+            <button onclick={() => w.actionFor(w.activeId)}><kbd>prefix a</kbd> Actions</button>
             <button onclick={() => send('Summarize this paper.')}>Summarize</button>
             <button onclick={explainCurrentPage}>Explain p. {reading.page}</button>
         </div>
@@ -340,8 +340,8 @@
             </div>
         </div>
         <div class="pane-footer">
-            <button onclick={() => w.focus('main')}><kbd>Ctrl-x p</kbd> PDF</button>
-            <button onclick={() => w.actionFor(w.activeId)}><kbd>Ctrl-x a</kbd> Actions</button>
+            <button onclick={() => w.focus('main')}><kbd>prefix p</kbd> PDF</button>
+            <button onclick={() => w.actionFor(w.activeId)}><kbd>prefix a</kbd> Actions</button>
         </div>
     {:else}
         <div class="citations" bind:this={citations}>
