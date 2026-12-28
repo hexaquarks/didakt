@@ -33,16 +33,16 @@ The screenshot shows sample papers, a scripted chat, and sample weekly quota dat
 
 | Provider | Papers covered |
 | --- | --- |
-| [OpenAlex](https://openalex.org/) | Research papers across all disciplines |
-| [arXiv](https://arxiv.org/) | Preprints in physics, math and computer science |
-| [DOAJ](https://doaj.org/) | Open access journal articles across all disciplines |
-| [HAL](https://hal.science/) | Journal articles across the sciences and humanities |
-| [OSTI](https://www.osti.gov/) | Papers and technical reports on energy research |
-| [USGS](https://pubs.usgs.gov/) | Scientific reports on geology, water and ecosystems |
-| [Europe PMC](https://europepmc.org/) | Articles and preprints in medicine and life sciences |
-| [eLife](https://elifesciences.org/) | Research articles in biology and medicine |
-| [PsyArXiv](https://osf.io/preprints/psyarxiv) | Preprints in psychology and behavioral science |
-| [World Bank](https://www.worldbank.org/en/research/brief/world-bank-policy-research-working-papers) | Working papers on economics and development |
+| <a href="https://openalex.org/"><img src="assets/providers/openalex.png" width="16" height="16" alt=""> OpenAlex</a> | Research papers across all disciplines |
+| <a href="https://arxiv.org/"><img src="assets/providers/arxiv.png" width="16" height="16" alt=""> arXiv</a> | Preprints in physics, math and computer science |
+| <a href="https://doaj.org/"><img src="assets/providers/doaj.png" width="16" height="16" alt=""> DOAJ</a> | Open access journal articles across all disciplines |
+| <a href="https://hal.science/"><img src="assets/providers/hal.png" width="16" height="16" alt=""> HAL</a> | Journal articles across the sciences and humanities |
+| <a href="https://www.osti.gov/"><img src="assets/providers/osti.png" width="16" height="16" alt=""> OSTI</a> | Papers and technical reports on energy research |
+| <a href="https://pubs.usgs.gov/"><img src="assets/providers/usgs.png" width="16" height="16" alt=""> USGS</a> | Scientific reports on geology, water and ecosystems |
+| <a href="https://europepmc.org/"><img src="assets/providers/europe-pmc.png" width="16" height="16" alt=""> Europe PMC</a> | Articles and preprints in medicine and life sciences |
+| <a href="https://elifesciences.org/"><img src="assets/providers/elife.png" width="16" height="16" alt=""> eLife</a> | Research articles in biology and medicine |
+| <a href="https://osf.io/preprints/psyarxiv"><img src="assets/providers/psyarxiv.png" width="16" height="16" alt=""> PsyArXiv</a> | Preprints in psychology and behavioral science |
+| <a href="https://www.worldbank.org/en/research/brief/world-bank-policy-research-working-papers"><img src="assets/providers/world-bank.png" width="16" height="16" alt=""> World Bank</a> | Working papers on economics and development |
 
 ## Install
 
