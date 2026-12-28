@@ -23,12 +23,6 @@ struct InboxFile {
 
 impl InboxFile {
     fn evict(self) -> io::Result<()> {
-        // Only hash eviction candidates. A matching filename alone cannot prove
-        // that the file still holds the copy downloaded for this edition.
-        if check_edition(&self.id, &self.path).is_err() {
-            return Ok(());
-        }
-
         let current = fs::symlink_metadata(&self.path)?;
         if current.is_file() && CachedPdfRevision::from_metadata(&current)? == self.revision {
             fs::remove_file(self.path)?;
@@ -99,13 +93,30 @@ impl PdfCache {
             });
         }
 
+        let total_bytes = files
+            .iter()
+            .fold(0u64, |total, file| total.saturating_add(file.bytes));
+        if files.len() <= INBOX_CACHE_FILES && total_bytes <= byte_limit {
+            return Ok(());
+        }
+
+        // Only hash under pressure. A local replacement must neither be removed
+        // nor displace a verified download from the offline working set.
         files.sort_unstable_by(|a, b| (a.modified, &a.path).cmp(&(b.modified, &b.path)));
-        let mut bytes = 0u64;
-        for (index, file) in files.into_iter().rev().enumerate() {
-            bytes = bytes.saturating_add(file.bytes);
-            if index >= INBOX_CACHE_FILES || bytes > byte_limit {
-                file.evict()?;
+        let mut remaining_bytes = byte_limit;
+        let mut remaining_files = INBOX_CACHE_FILES;
+        for file in files.into_iter().rev() {
+            if check_edition(&file.id, &file.path).is_err() {
+                continue;
             }
+
+            if remaining_files == 0 || file.bytes > remaining_bytes {
+                file.evict()?;
+                continue;
+            }
+
+            remaining_files -= 1;
+            remaining_bytes -= file.bytes;
         }
 
         Ok(())
@@ -223,6 +234,48 @@ mod tests {
         drop(cache);
 
         assert_eq!(fs::metadata(path).unwrap().len(), INBOX_CACHE_BYTES + 1);
+        let reopened = PdfCache::new(root.path().to_owned());
+        for id in arrivals {
+            assert!(reopened.open_cached(&id, false).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn local_replacements_do_not_consume_the_file_or_byte_budget() {
+        use std::time::Duration;
+
+        let root = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(root.path().to_owned());
+        let inbox = root.path().join("inbox");
+        fs::create_dir(&inbox).unwrap();
+
+        let pdf = include_bytes!("../../tests/fixtures/graphics-pages.pdf");
+        let digest = blake3::hash(pdf).to_string();
+        let newer = SystemTime::now() + Duration::from_secs(60);
+        let replacement = vec![0; pdf.len()];
+        let mut local_paths = Vec::new();
+        for number in 1..=INBOX_CACHE_FILES {
+            let id = PaperId::openalex(&format!("W{number}"), &digest).unwrap();
+            let path = cache.inbox_path(&id).unwrap();
+            let mut file = fs::File::create(&path).unwrap();
+            file.write_all(&replacement).unwrap();
+            file.set_modified(newer).unwrap();
+            local_paths.push(path);
+        }
+
+        let mut arrivals = Vec::new();
+        for work in ["W101", "W102"] {
+            let id = PaperId::openalex(work, &digest).unwrap();
+            fs::write(cache.inbox_path(&id).unwrap(), pdf).unwrap();
+            cache.trim_inbox(&inbox, INBOX_CACHE_BYTES).unwrap();
+            cache.trim_inbox(&inbox, 2 * pdf.len() as u64).unwrap();
+            arrivals.push(id);
+        }
+
+        for path in local_paths {
+            assert_eq!(fs::read(path).unwrap(), replacement);
+        }
+
         let reopened = PdfCache::new(root.path().to_owned());
         for id in arrivals {
             assert!(reopened.open_cached(&id, false).unwrap().is_some());
