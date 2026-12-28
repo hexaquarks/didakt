@@ -179,7 +179,7 @@ impl Picker {
         // Keep the draft unchanged while moving focus to the newly revealed edge.
         let start = scroll.start();
         if start != previous {
-            scroll.keep_viewport();
+            scroll.reveal_selection();
             let window = scroll.visible(&dialog.rows, None);
             let choices = &OPTIONS[window];
             let enabled = |choice: &Sources| self.available(*choice);
@@ -422,7 +422,9 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         assert_eq!(picker.focus, Sources::Doaj);
         assert_eq!(picker.choice, Sources::All);
 
+        draw(&workspace, Rect::new(0, 0, 80, 18));
         let scrolled = draw(&workspace, screen);
+        assert!(!scrolled.options[4].is_empty());
         let click = MouseEventKind::Down(MouseButton::Left);
         workspace.handle_provider_picker(mouse(scrolled.options[4], click));
         workspace.handle_provider_picker(Event::Key(KeyCode::Enter.into()));
@@ -450,5 +452,11 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         let roomy = draw(&workspace, Rect::new(0, 0, 80, 18));
         assert_eq!(roomy.options[4].width, roomy.list.width);
         assert!(roomy.options.iter().all(|row| !row.is_empty()));
+
+        let compact = draw(&workspace, screen);
+        assert!(!compact.options[4].is_empty());
+        workspace.handle_provider_picker(Event::Key(KeyCode::Char(' ').into()));
+        workspace.handle_provider_picker(Event::Key(KeyCode::Enter.into()));
+        assert_eq!(workspace.editor_settings.inbox_provider, Sources::All);
     }
 }
