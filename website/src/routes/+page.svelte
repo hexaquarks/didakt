@@ -1,7 +1,10 @@
 <script lang="ts">
     import { ArrowDown, ArrowRight, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
     import { tick } from 'svelte';
-    import { afterNavigate } from '$app/navigation';
+    import { afterNavigate, replaceState } from '$app/navigation';
+    import { page } from '$app/state';
+    import Cover from '../lib/motion/Cover.svelte';
+    import Trail from '../lib/motion/Trail.svelte';
     import Command from '../lib/components/Command.svelte';
     import StudyFigure from '../lib/components/StudyFigure.svelte';
     import { openingPaper } from '../lib/playground/papers';
@@ -12,9 +15,25 @@
     const session = useSession();
     let workspace = $derived(session.current);
     let terminal = $state<Terminal>()!;
-    let playground: HTMLElement;
+    let playground = $state<HTMLElement>()!;
+    const styles = { flight: 'Flight', type: 'Typeset', still: 'Original' };
+    let motion = $state('flight');
+    let comparing = $state(false);
+
+    function preview(style: string) {
+        motion = style;
+        const url = new URL(page.url.href);
+        url.searchParams.set('motion', style);
+        replaceState(url, page.state);
+    }
 
     afterNavigate(({ to }) => {
+        const choice = to?.url.searchParams.get('motion');
+        if (choice && Object.hasOwn(styles, choice)) {
+            comparing = true;
+            motion = choice;
+        }
+
         if (to?.url.hash !== '#playground') {
             return;
         }
@@ -48,7 +67,11 @@
         }
 
         await tick();
-        playground.scrollIntoView({ block: 'start' });
+        const animate =
+            action === undefined &&
+            motion !== 'still' &&
+            !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        playground.scrollIntoView({ block: 'start', behavior: animate ? 'smooth' : 'instant' });
         terminal.focusPane();
     }
 
@@ -69,6 +92,13 @@
 </svelte:head>
 
 <section inert={workspace.expanded} class="wrap intro" aria-labelledby="intro-title">
+    {#if comparing}
+        <div class="versions" role="group" aria-label="Motion preview">
+            {#each Object.entries(styles) as [key, label]}
+                <button aria-pressed={motion === key} onclick={() => preview(key)}>{label}</button>
+            {/each}
+        </div>
+    {/if}
     <div class="summary">
         <h1 id="intro-title">
             <span aria-hidden="true" class="prompt">❯</span>Research papers<br />
@@ -86,24 +116,9 @@
         </div>
     </div>
     <figure class="raven">
-        <svg aria-hidden="true" width="0" height="0">
-            <filter id="raven-ink" color-interpolation-filters="sRGB">
-                <!-- Drop the white paper and keep the dark feathers against a lighter coast. -->
-                <feColorMatrix type="luminanceToAlpha" />
-                <feComponentTransfer result="ink">
-                    <feFuncA type="table" tableValues="0 .11 .28 .53 .78 .94 .87 .64 .4 .19 0" />
-                </feComponentTransfer>
-                <feFlood flood-color="#abcbdf" />
-                <feComposite in2="ink" operator="in" />
-            </filter>
-        </svg>
-        <img
-            src="/raven.webp"
-            fetchpriority="high"
-            width="920"
-            height="775"
-            alt="A raven perched above a rocky coastline"
-        />
+        {#key motion}
+            <Cover mode={motion} {playground} />
+        {/key}
     </figure>
 </section>
 
@@ -163,7 +178,8 @@
             </p>
             <StudyFigure openPage={start} />
         </div>
-        <div class="descriptions">
+        <div class={['descriptions', { guided: motion !== 'still' }]}>
+            {#if motion !== 'still'}<Trail mode={motion} />{/if}
             <article>
                 <h3>Find a study</h3>
                 <p>
@@ -197,6 +213,7 @@
 
 <style>
     .intro {
+        position: relative;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -279,11 +296,54 @@
         margin: 0 3% 0 2%;
     }
 
-    .raven img {
-        filter: url(#raven-ink);
-        display: block;
-        height: auto;
-        width: 100%;
+    .versions {
+        position: absolute;
+        top: 10px;
+        left: 0;
+        display: flex;
+        gap: 4px;
+    }
+
+    .versions button {
+        font-size: 13px;
+        color: var(--secondary);
+        min-height: 34px;
+        padding: 0 12px;
+        border-radius: 5px;
+    }
+
+    .versions button[aria-pressed='true'] {
+        background: var(--tint);
+        color: var(--accent);
+    }
+
+    .versions button:hover {
+        color: var(--accent);
+    }
+
+    .intro:has(.versions) {
+        padding-top: max(68px, 5vw);
+    }
+
+    .guided {
+        position: relative;
+        padding-left: 84px;
+    }
+    .guided h3 {
+        transition: color 200ms ease;
+    }
+    .guided article:global(.current) h3 {
+        color: var(--accent);
+    }
+    .guided article + article {
+        padding-top: clamp(52px, 8vh, 96px);
+        margin-top: 0;
+        border: 0;
+    }
+    @media (max-width: 960px) {
+        .guided {
+            padding-left: 54px;
+        }
     }
 
     .playground {
@@ -490,6 +550,9 @@
 
         .start {
             grid-column: 1 / -1;
+            position: relative;
+            z-index: 1;
+            background: var(--paper);
             gap: 16px;
         }
 
