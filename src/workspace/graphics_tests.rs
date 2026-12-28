@@ -2397,6 +2397,24 @@ fn pdf_search_owns_plain_q_and_printable_shortcuts_only_while_editing() {
 }
 
 #[test]
+fn pdf_find_reveals_the_query_after_widening_without_moving_the_caret() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Marine readings in Montréal".into()));
+    press(&mut workspace, KeyCode::Left);
+
+    let mut narrow = Terminal::new(TestBackend::new(20, 12)).unwrap();
+    narrow.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(narrow.backend().to_string().contains("Montréal"));
+
+    let wide = render(&workspace);
+    assert!(wide.contains("/ Marine readings in Montréal"), "{wide}");
+    assert!(workspace.handle_paste("Z".into()));
+    assert!(render(&workspace).contains("Marine readings in MontréaZl"));
+}
+
+#[test]
 fn pdf_search_control_q_remains_global() {
     let (_profile, mut workspace, _) = open_graphics_fixture();
     wait_for_pdf(&mut workspace);

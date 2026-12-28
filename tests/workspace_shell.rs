@@ -931,6 +931,25 @@ fn open_theme_picker(workspace: &mut Workspace) {
 }
 
 #[test]
+fn monochrome_theme_preview_preserves_focus_and_dims_the_workspace() {
+    let mut workspace = Workspace::default();
+    open_theme_picker(&mut workspace);
+    press(&mut workspace, KeyCode::End);
+
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    terminal
+        .draw(|frame| workspace.draw_monochrome(frame))
+        .unwrap();
+    let screen = terminal.backend().buffer();
+    let highlighted = screen[label_location(screen, "Vesper")].modifier;
+    let backdrop = screen[label_location(screen, "Saved papers")].modifier;
+
+    assert!(highlighted.contains(Modifier::REVERSED));
+    assert!(!highlighted.contains(Modifier::DIM));
+    assert!(backdrop.contains(Modifier::DIM));
+}
+
+#[test]
 fn theme_picker_shows_the_current_preview_even_with_one_content_row() {
     for (width, height) in [(80, 4), (80, 5), (28, 6)] {
         let mut workspace = Workspace::default();
@@ -1515,6 +1534,19 @@ fn status_bar_opens_keybindings_directly_in_wide_and_compact_terminals() {
         press(&mut workspace, KeyCode::Esc);
         assert_eq!(draw(&workspace, width, ROWS), before);
     }
+}
+
+#[test]
+fn keybindings_search_erases_one_grapheme_and_restores_matches() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, '?');
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("resize pan👩‍🔬".into()));
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("Ctrl-x H/J/K/L"));
+
+    press(&mut workspace, KeyCode::Backspace);
+    let help = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(help.contains("Ctrl-x H/J/K/L"), "{help}");
 }
 
 #[test]
@@ -2115,7 +2147,7 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw(&workspace, COLUMNS, ROWS), help);
     press(&mut workspace, KeyCode::Esc);
-    assert_eq!(draw(&workspace, COLUMNS, ROWS), reader);
+    assert_eq!(draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS), reader);
 }
 
 fn click_tree_action(workspace: &mut Workspace, width: u16, height: u16, label: &str) {

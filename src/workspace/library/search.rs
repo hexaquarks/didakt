@@ -48,12 +48,15 @@ impl<T> Search<T> {
                 field.insert_char(character);
                 true
             }
-            (KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End, KeyModifiers::NONE) => {
-                field.input(key)
-            }
-            (KeyCode::Backspace | KeyCode::Delete, KeyModifiers::NONE) => {
-                field.input_without_shortcuts(key)
-            }
+            (
+                KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Backspace
+                | KeyCode::Delete,
+                KeyModifiers::NONE,
+            ) => crate::workspace::text::edit_text(field, key),
             _ => false,
         }
     }
@@ -72,6 +75,6 @@ impl<T> Search<T> {
         };
 
         field.set_cursor_style(caret);
-        frame.render_widget(&*field, area);
+        crate::workspace::text::draw_single_line(frame, area, &field);
     }
 }

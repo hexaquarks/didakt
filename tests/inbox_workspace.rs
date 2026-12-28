@@ -1848,6 +1848,56 @@ fn doaj_star_survives_restart_in_the_inbox_picker() {
 }
 
 #[test]
+fn browse_subjects_opens_the_tree_and_returns_to_the_first_follow() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let pdf = profile.path().join("pdf");
+    let mut workspace = Workspace::with_profile(library, pdf).unwrap();
+    open_inbox(&mut workspace);
+
+    assert!(!render(&workspace, 144, 43).contains("Browse subjects"));
+    wait(&mut workspace, |app| {
+        render(app, 144, 43).contains("Browse subjects")
+    });
+
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
+    let filtered = render(&workspace, 58, 18);
+    assert!(!filtered.contains("Browse subjects"), "{filtered}");
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
+
+    for (width, height) in [(144, 43), (58, 18)] {
+        let welcome = render(&workspace, width, height);
+        assert!(
+            welcome.contains("You don’t follow any subjects yet"),
+            "{welcome}"
+        );
+        assert!(welcome.contains("Star subjects"), "{welcome}");
+        assert!(welcome.contains("b  Browse subjects"), "{welcome}");
+
+        click_label(&mut workspace, width, height, "Browse subjects");
+        let browser = render(&workspace, width, height);
+        assert!(browser.contains("Favorites"), "{browser}");
+        press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+
+        assert!(render(&workspace, width, height).contains("Browse subjects"));
+        press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(render(&workspace, width, height).contains("Favorites"));
+        press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    }
+
+    press(&mut workspace, KeyCode::Char('b'), KeyModifiers::NONE);
+    filter_and_star_galaxies(&mut workspace);
+    let request = next_request(&mut workspace);
+    assert_eq!(request.subject(), "astro-ph.GA");
+
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
+    let checking = render(&workspace, 144, 43);
+    assert!(checking.contains("Checking"), "{checking}");
+    assert!(!checking.contains("Browse subjects"), "{checking}");
+}
+
+#[test]
 fn starring_a_subject_adds_it_to_favorites_and_the_inbox_picker() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
@@ -1984,6 +2034,10 @@ fn a_held_response_cannot_commit_after_another_workspace_unfollows() {
     wait(&mut workspace, |workspace| {
         render(workspace, 80, 24).contains("No starred subjects")
     });
+    let retained = render(&workspace, 80, 24);
+    assert!(retained.contains("Galaxies"), "{retained}");
+    assert!(!retained.contains("Browse subjects"), "{retained}");
+
     let state = InboxStore::new(&library).load().unwrap();
     assert_eq!(state.events().len(), 1);
     assert_eq!(state.checkpoint("astro-ph.GA"), None);
@@ -2029,6 +2083,10 @@ fn open_inbox(workspace: &mut Workspace) {
 
 fn star_galaxies(workspace: &mut Workspace) {
     press(workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
+    filter_and_star_galaxies(workspace);
+}
+
+fn filter_and_star_galaxies(workspace: &mut Workspace) {
     press(workspace, KeyCode::Char('f'), KeyModifiers::NONE);
     for letter in "astro-ph.GA".chars() {
         press(workspace, KeyCode::Char(letter), KeyModifiers::NONE);

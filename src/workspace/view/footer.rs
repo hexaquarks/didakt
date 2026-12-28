@@ -11,7 +11,7 @@ use crate::theme;
 
 use super::{WorkspaceLayout, pane_content};
 use crate::workspace::{
-    EditorInputMode, Focus, Workspace,
+    Focus, Workspace,
     actions::{Command, Source},
     cite,
     keybindings::{
@@ -1449,12 +1449,12 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     let dismiss = !workspace.notes.visible && workspace.assistant.command_suggestions_open();
     let escape = if dismiss {
         Some("Dismiss")
-    } else if !workspace.notes.visible {
-        workspace.assistant.is_pending().then_some("Cancel")
-    } else if workspace.editor_input_mode() == EditorInputMode::Vim {
+    } else if !workspace.notes.visible && workspace.assistant.is_pending() {
+        Some("Cancel")
+    } else if workspace.reader_notes_use_vim() {
         workspace.notes.vim_escape_label()
     } else {
-        None
+        standalone.then_some("Back")
     };
 
     let extra = if workspace.notes.visible {
@@ -1472,12 +1472,7 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     };
 
     if standalone {
-        standalone_editor_controls(
-            footer,
-            escape.unwrap_or("Back"),
-            extra,
-            editor_save_width(workspace),
-        );
+        standalone_editor_controls(footer, escape, extra, editor_save_width(workspace));
         return;
     }
 
@@ -1512,18 +1507,19 @@ fn editor_save_width(workspace: &Workspace) -> usize {
 
 fn standalone_editor_controls(
     footer: &mut PaneFooter,
-    escape: &str,
+    escape: Option<&str>,
     extra: Option<(StatusCommand, &str, &str)>,
     save_width: usize,
 ) {
     let back = StatusCommand::Key(KeyCode::Esc);
     let navigation = [
-        (StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions"),
-        (back, "Esc", escape),
-        (StatusCommand::FocusPdf, "Ctrl-x p", "PDF"),
+        Some((StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions")),
+        escape.map(|label| (back, "Esc", label)),
+        Some((StatusCommand::FocusPdf, "Ctrl-x p", "PDF")),
     ];
     let bindings = navigation
         .into_iter()
+        .flatten()
         .chain(extra)
         .map(|(_, key, label)| (key, label))
         .collect::<Vec<_>>();
@@ -1531,16 +1527,19 @@ fn standalone_editor_controls(
         if save_width > 0 { gap + save_width } else { 0 }
     };
     if footer.fits_width(theme::shortcuts(&bindings).width() + status_width(footer.gap)) {
-        for (command, key, label) in navigation.into_iter().chain(extra) {
+        for (command, key, label) in navigation.into_iter().flatten().chain(extra) {
             footer.shortcut(command, key, label);
         }
         return;
     }
 
     footer.gap = 1;
-    let [actions, escape, pdf] =
-        navigation.map(|(_, key, label)| compact_shortcut(key, label, theme::muted()));
-    let reserved = escape.width() + pdf.width() + 2 * footer.gap + status_width(footer.gap);
+    let actions = compact_shortcut(EDITOR_ACTIONS_HINT, "Actions", theme::muted());
+    let escape = escape.map(|label| compact_shortcut("Esc", label, theme::muted()));
+    let pdf = compact_shortcut("Ctrl-x p", "PDF", theme::muted());
+
+    let escape_width = escape.as_ref().map_or(0, |line| line.width() + footer.gap);
+    let reserved = escape_width + pdf.width() + footer.gap + status_width(footer.gap);
     if actions.width() + reserved <= footer.width {
         footer.push(actions, Some(StatusCommand::Actions));
     } else {
@@ -1548,7 +1547,9 @@ fn standalone_editor_controls(
     }
 
     // Keep the current Escape action visible before shortening the PDF shortcut.
-    if !footer.push(escape, Some(back)) {
+    if let Some(escape) = escape
+        && !footer.push(escape, Some(back))
+    {
         footer.push(Line::from(theme::keycap("Esc")), Some(back));
     }
     if !footer.push(pdf, Some(StatusCommand::FocusPdf)) {

@@ -1,0 +1,35 @@
+{
+    "name": "didakt-website",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite dev --host 127.0.0.1",
+        "build": "vite build",
+        "preview": "vite preview --host 127.0.0.1",
+        "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+        "format": "prettier --write src tests *.ts package.json tsconfig.json",
+        "format:check": "prettier --check src tests *.ts package.json tsconfig.json",
+        "test": "playwright test"
+    },
+    "devDependencies": {
+        "@axe-core/playwright": "4.14.1",
+        "@playwright/test": "1.65.1",
+        "@sveltejs/adapter-static": "4.0.2",
+        "@sveltejs/kit": "3.7.0",
+        "@sveltejs/vite-plugin-svelte": "7.4.0",
+        "@types/node": "26.6.12",
+        "playwright-core": "1.65.1",
+        "prettier": "3.10.3",
+        "prettier-plugin-svelte": "4.2.0",
+        "svelte": "5.63.0",
+        "svelte-check": "4.8.2",
+        "typescript": "6.0.3",
+        "vite": "8.4.6"
+    },
+    "dependencies": {
+        "@fontsource-variable/jetbrains-mono": "6.0.1",
+        "@lucide/svelte": "1.96.0",
+        "pdf-lib": "1.17.1",
+        "pdfjs-dist": "6.5.438"
+    }
+}
