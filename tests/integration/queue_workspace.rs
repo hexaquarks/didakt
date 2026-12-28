@@ -492,9 +492,18 @@ fn queue_rechecks_files_when_scrolling_back_and_refreshing() {
     key(&mut workspace, KeyCode::Home);
     wait_at(&mut workspace, "Page 1  |  Cached PDF unavailable", 80, 18);
 
-    fs::remove_file(path).unwrap();
+    fs::remove_file(&path).unwrap();
     key(&mut workspace, KeyCode::Char('r'));
-    wait_at(&mut workspace, "Page 1  |  PDF downloads on open", 80, 18);
+    wait_at(&mut workspace, "Page 1  |  PDF downloads on open", 55, 18);
+
+    let toggle_tree = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    assert!(workspace.handle_key(toggle_tree).is_continue());
+    let sidebar = wait_at(&mut workspace, "Saved papers", 55, 18);
+    assert!(!sidebar.contains("First paper"), "{sidebar}");
+
+    fs::write(&path, b"damaged while hidden").unwrap();
+    assert!(workspace.handle_key(toggle_tree).is_continue());
+    wait_at(&mut workspace, "Page 1  |  Cached PDF unavailable", 55, 18);
 }
 
 #[test]

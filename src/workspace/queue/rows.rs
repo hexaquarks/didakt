@@ -114,7 +114,7 @@ impl QueueView {
         geometry: &mut Geometry,
     ) {
         if area.is_empty() {
-            *self.pdfs.borrow_mut() = Default::default();
+            self.hide_pdfs();
             geometry.scroll.clear_geometry();
             return;
         }

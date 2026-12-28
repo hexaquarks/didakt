@@ -158,6 +158,10 @@ fn repeated_reading_titles(saved: &SavedPapers, reading: &[&PaperId]) -> HashSet
 }
 
 impl QueueView {
+    pub(super) fn hide_pdfs(&self) {
+        *self.pdfs.borrow_mut() = VisiblePdfs::default();
+    }
+
     pub(super) fn checking_pdf(&self) -> bool {
         self.pdfs.borrow().pending.is_some()
     }
@@ -590,7 +594,7 @@ impl QueueView {
         geometry.hits.clear();
         geometry.obscured_selection = Some(self.selected);
         if area.is_empty() {
-            *self.pdfs.borrow_mut() = VisiblePdfs::default();
+            self.hide_pdfs();
             geometry.clear();
             return;
         }
@@ -622,7 +626,7 @@ impl QueueView {
         }
 
         if self.paper_ids.is_empty() {
-            *self.pdfs.borrow_mut() = VisiblePdfs::default();
+            self.hide_pdfs();
             geometry.scroll.clear_geometry();
             let message = if self.loading {
                 "Loading reading queue…"
@@ -818,6 +822,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use crossterm::event::{KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend};
 
     use super::*;
@@ -860,7 +865,7 @@ mod tests {
         assert!(workspace.dashboard.queue.pdfs.borrow().checked.is_empty());
 
         assert!(workspace.show_reading_queue());
-        let mut terminal = Terminal::new(TestBackend::new(80, 18)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(55, 18)).unwrap();
         loop {
             workspace.poll();
             terminal.draw(|frame| workspace.draw(frame)).unwrap();
@@ -879,19 +884,30 @@ mod tests {
         assert!(!checked.contains_key(&paper.id));
 
         let (sender, receiver) = mpsc::channel();
-        let pending = Arc::new(paper.id);
+        let pending = Arc::new(queue.paper_ids[0].clone());
         let request = Arc::downgrade(&pending);
         queue.pdfs.get_mut().pending = Some((pending, receiver));
 
-        queue.pdfs.get_mut().retain_visible(|_| false);
+        let toggle_tree = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        assert!(workspace.handle_key(toggle_tree).is_continue());
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert!(workspace.dashboard.queue.pdfs.borrow().checked.is_empty());
         assert!(request.upgrade().is_none());
         assert!(sender.send(QueuePdfStatus::Ready).is_err());
 
+        assert!(workspace.handle_key(toggle_tree).is_continue());
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        assert!(workspace.dashboard.queue.checking_pdf());
+
         let (sender, receiver) = mpsc::channel();
-        queue.pdfs.get_mut().pending = Some((Arc::new(queue.paper_ids[0].clone()), receiver));
-        queue.depart();
+        let queue = &mut workspace.dashboard.queue;
+        let pending = Arc::new(queue.paper_ids[0].clone());
+        queue.pdfs.get_mut().pending = Some((pending, receiver));
+
+        workspace.destination = Destination::Saved;
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
         assert!(sender.send(QueuePdfStatus::Ready).is_err());
-        assert!(queue.pdfs.get_mut().checked.is_empty());
+        assert!(!workspace.dashboard.queue.checking_pdf());
     }
 
     #[test]

@@ -282,6 +282,11 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
     let mut layout = workspace.workspace_layout(area);
     workspace.reader_pane.set(layout.paper);
 
+    // Compact navigation can hide the queue without changing destinations.
+    if !workspace.on_reading_queue() || layout.paper.is_empty() {
+        workspace.dashboard.queue.hide_pdfs();
+    }
+
     frame.render_widget(Block::default().style(theme::text()), area);
     {
         let mut graphics = workspace.graphics.borrow_mut();
