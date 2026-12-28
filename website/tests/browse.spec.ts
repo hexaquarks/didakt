@@ -148,3 +148,17 @@ test('cancel returns to the old row and feed sort follows the applied search', a
     await search.press('Escape');
     await expect(search).toHaveValue('crow');
 });
+
+test('DOAJ includes sample papers for a mapped subject', async ({ page }) => {
+    await page.keyboard.press('u');
+    await button(page.getByRole('dialog'), 'DOAJ').click();
+    await page.keyboard.press('Enter');
+    await expect(button(page, /u DOAJ/)).toBeVisible();
+
+    await button(page, 'Expand Agriculture & Biology').click();
+    await page.locator('[data-subject="bio.ASZ"] .subject-name').click();
+    await page.keyboard.press('Tab');
+    await expect(
+        page.locator('.open-paper:visible').filter({ hasText: 'food caching in urban crows' })
+    ).toHaveCount(5);
+});

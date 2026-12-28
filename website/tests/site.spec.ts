@@ -157,11 +157,13 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
     await filter.fill('ctrl+x browse');
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
+    await filter.fill('zotero');
+    await expect(page.locator('.binding kbd')).toHaveText('i');
     await filter.fill('this is not a real binding');
     await expect(page.getByText('No shortcuts found')).toBeVisible();
     await button(page, 'Show all shortcuts').click();
     await expect(filter).toBeFocused();
-    await expect(page.locator('.binding')).toHaveCount(132);
+    await expect(page.locator('.binding')).toHaveCount(133);
 });
 
 test('illustrated examples open their playground panes and preserve edits', async ({ page }) => {
@@ -545,4 +547,13 @@ test('the terminal caret keeps blinking after a click unless motion is reduced',
     await expect(cursor).toHaveCSS('animation-play-state', 'running');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(cursor).toHaveCSS('animation-name', 'none');
+});
+
+test('the homepage links to the Zotero source build instructions', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Bring your Zotero library' }).click();
+    await expect(page).toHaveURL(/\/docs\/#zotero$/);
+    await expect(page.locator('#zotero')).toBeInViewport();
+    await expect(page.locator('#library')).toContainText('Zotero RDF');
+    await expect(page.locator('#help')).toContainText('Open in PDF viewer');
 });

@@ -53,7 +53,7 @@
             For sharp PDFs, use a terminal with image support, such as Ghostty or kitty.
         </aside>
 
-        <h3>Build with Cargo</h3>
+        <h3 id="source">Build with Cargo</h3>
         <p>
             Cargo builds the latest source from GitHub. On Linux, you’ll also need <code>pkg-config</code> and the
             D-Bus development headers.
@@ -92,8 +92,9 @@
         </ol>
         <p>
             Didakt searches arXiv for preprints, Europe PMC for biomedical research and OpenAlex across
-            fields. Open Settings with <kbd>prefix</kbd> <kbd>s</kbd> to choose sources or limit results to papers
-            with readable PDFs.
+            fields. Open Settings with <kbd>prefix</kbd> <kbd>s</kbd> to choose sources or limit results to
+            papers with readable PDFs. The <a href="#source">source build</a> also searches the Directory of Open
+            Access Journals (DOAJ).
         </p>
         {@render example(
             'browse',
@@ -106,7 +107,7 @@
         <p>
             Select a subject and press <kbd>s</kbd> to star it. Open <strong>What’s new</strong>
             to see recent papers from the subjects you follow. Press <kbd>f</kbd> to show unread papers and
-            <kbd>m</kbd> to change a paper’s read status.
+            <kbd>m</kbd> to change a paper’s read status. Press <kbd>b</kbd> to browse more subjects.
         </p>
     </section>
 
@@ -148,6 +149,13 @@
         <p>
             Press <kbd>s</kbd> in a PDF to bookmark the paper. Find it in <strong>Saved papers</strong>
             by title, author or paper ID. Press <kbd>c</kbd> in that list to clear search and subject filters.
+        </p>
+        <h3 id="zotero">Import from Zotero</h3>
+        <p>
+            In the <a href="#source">source build</a>, you can bring an existing library into Didakt. Export
+            it from Zotero as <strong>Zotero RDF</strong>. In <strong>Saved papers</strong>, press
+            <kbd>i</kbd>, enter the RDF file path and review the import before confirming. This is a one-time
+            import. Changes in Didakt won’t sync back to Zotero.
         </p>
         <h3>Set a reading order</h3>
         <p>
@@ -253,11 +261,11 @@
             If only one paper fails, check whether the source offers an accessible PDF. Press <kbd>r</kbd> in the
             reader to retry.
         </p>
-        <h3>Pages look blocky</h3>
+        <h3>My terminal doesn’t show PDF images</h3>
         <p>
-            Didakt checks for image support at startup. If the check fails, it draws a low-resolution preview
-            with half-block characters. Try Ghostty or kitty directly, outside your multiplexer. A multiplexer
-            can block image commands even when the terminal supports them.
+            Try Ghostty or kitty outside your multiplexer. In the <a href="#source">source build</a>, you can
+            read and search the paper’s text in a terminal without graphics. Choose
+            <strong>Open in PDF viewer</strong> to see figures or scanned pages.
         </p>
         <h3>A note won’t save</h3>
         <p>

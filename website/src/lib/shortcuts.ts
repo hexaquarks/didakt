@@ -91,6 +91,7 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'Saved papers',
                 bindings: [
+                    ['i', 'Import from Zotero (source build)'],
                     ['/', 'Search title, authors or paper ID'],
                     ['f', 'Choose saved subjects'],
                     ['c', 'Clear search and subjects'],

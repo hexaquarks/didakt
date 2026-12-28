@@ -1,8 +1,9 @@
 import source from '../../../../data/catalog/subjects.tsv?raw';
 import aliases from '../../../../data/catalog/aliases.tsv?raw';
 import europe from '../../../../data/catalog/europe-pmc.tsv?raw';
+import doaj from '../../../../data/catalog/doaj.tsv?raw';
 
-export const providers = ['All providers', 'arXiv', 'OpenAlex', 'Europe PMC'] as const;
+export const providers = ['All providers', 'arXiv', 'OpenAlex', 'Europe PMC', 'DOAJ'] as const;
 export type Provider = (typeof providers)[number];
 
 interface SubjectRow {
@@ -30,6 +31,7 @@ function catalog() {
         aliasesById.set(id, names);
     }
     const europeById = new Map(rows(europe).map(([id, key]) => [id, key]));
+    const doajIds = new Set(rows(doaj).map(([id]) => id));
     const byId = new Map<string, SubjectRow>();
     const roots: SubjectRow[] = [];
 
@@ -41,9 +43,18 @@ function catalog() {
         const parent = openAlex.startsWith('field:') ? undefined : byId.get(parentId);
         const path = parent ? [...parent.path, parent.code] : [];
         const routes: Provider[] = [];
-        if (arxiv !== '-') routes.push('arXiv');
-        if (openAlex !== '-') routes.push('OpenAlex');
-        if (europeById.has(id)) routes.push('Europe PMC');
+        if (arxiv !== '-') {
+            routes.push('arXiv');
+        }
+        if (openAlex !== '-') {
+            routes.push('OpenAlex');
+        }
+        if (europeById.has(id)) {
+            routes.push('Europe PMC');
+        }
+        if (doajIds.has(id)) {
+            routes.push('DOAJ');
+        }
 
         const terms = [code, name, ...(aliasesById.get(id) ?? []), europeById.get(id), arxiv]
             .join(' ')

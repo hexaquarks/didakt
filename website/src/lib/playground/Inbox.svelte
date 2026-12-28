@@ -108,7 +108,7 @@
                 if (paper) w.actionFor(paper.id);
                 break;
             case 'b':
-                if (paper) w.actionFor(paper.id, 'paper');
+                w.showCollection('Browse');
                 break;
             case 'y':
                 if (paper) w.actionFor(paper.id, 'cite');
@@ -250,6 +250,7 @@
         </div>
     </div>
     <div class="pane-footer">
+        <button onclick={() => key('b')}><kbd>b</kbd> Browse subjects</button>
         {#if selected}
             <button onclick={() => key('Enter')}>
                 <kbd>Enter</kbd>

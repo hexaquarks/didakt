@@ -79,6 +79,7 @@
         <p>
             Search arXiv, OpenAlex and Europe PMC. Read PDFs, follow citations and keep your notes beside the
             paper.
+            <a href="/docs/#zotero">Bring your Zotero library</a> with the source build.
         </p>
         <div class="start">
             <button class="button" disabled={!session.ready} onclick={() => start()}>
@@ -260,6 +261,12 @@
         font-size: clamp(15px, 1.23vw, 18px);
         line-height: 1.58;
         color: var(--secondary);
+    }
+
+    .summary p a {
+        color: var(--accent);
+        text-decoration: underline;
+        text-underline-offset: 3px;
     }
 
     .start {

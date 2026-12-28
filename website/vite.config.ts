@@ -11,7 +11,8 @@ export default defineConfig({
                 '../assets/didakt-light.svg',
                 '../data/catalog/subjects.tsv',
                 '../data/catalog/aliases.tsv',
-                '../data/catalog/europe-pmc.tsv'
+                '../data/catalog/europe-pmc.tsv',
+                '../data/catalog/doaj.tsv'
             ]
         }
     }

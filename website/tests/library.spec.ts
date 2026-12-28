@@ -497,3 +497,21 @@ test('leaving All notes with the prefix saves the open draft', async ({ page }) 
     await editNote();
     await expect(editor).toHaveValue('Compare the two groups.');
 });
+
+test('What’s new keeps the daily total after reading and opens Browse by key or click', async ({ page }) => {
+    await start(page);
+    const inbox = button(await openTree(page), /What’s new/);
+    await expect(inbox).toContainText('5 papers today');
+    const dailyTotal = await inbox.innerText();
+    await inbox.click();
+
+    await page.locator('.open-paper').first().press('m');
+    await page.keyboard.press('b');
+    await expect(page.getByRole('textbox', { name: 'Filter subjects' })).toBeVisible();
+
+    const reopened = button(await openTree(page), /What’s new/);
+    await expect(reopened).toHaveText(dailyTotal);
+    await reopened.click();
+    await button(page, 'b Browse subjects').click();
+    await expect(page.getByRole('textbox', { name: 'Filter subjects' })).toBeVisible();
+});

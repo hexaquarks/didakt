@@ -189,10 +189,7 @@ export class Workspace {
             })
             .sort((a, b) => b.date.localeCompare(a.date))
     );
-    newCount = $derived(
-        this.arrivals.filter(({ paper, date }) => date === dateAgo(0) && !this.readIds.includes(paper.id))
-            .length
-    );
+    latestCount = $derived(this.arrivals.filter(({ date }) => date === this.arrivals[0]?.date).length);
     unread = $derived(this.feed.filter((paper) => !this.readIds.includes(paper.id)));
 
     // A jump to the current page must also return the reader to the top of that page.
