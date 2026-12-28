@@ -127,8 +127,10 @@ fn tmux_replays_only_after_discards_stop_and_releases_the_frame() {
         );
         assert!(bytes.starts_with(&original));
         assert!(bytes.ends_with(b"\x1b[?2026l\x1b\\"));
+
+        let verified = Instant::now() + TMUX_UPLOAD_CHECK_INTERVAL;
         assert_eq!(
-            page.advance_staged_upload(&mut bytes, quiet + TMUX_UPLOAD_CHECK_INTERVAL, false)
+            page.advance_staged_upload(&mut bytes, verified, false)
                 .unwrap(),
             UploadCheck::Settled
         );
