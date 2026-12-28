@@ -161,13 +161,7 @@ impl QueueView {
             let slice = row::Slice::new(row_area, layout.height, visible);
 
             let id = &self.paper_ids[index];
-            let Some(record) = workspace
-                .dashboard
-                .saved()
-                .entries()
-                .iter()
-                .find(|entry| &entry.paper.id == id)
-            else {
+            let Some(record) = workspace.dashboard.saved().record(id) else {
                 continue;
             };
 

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -54,6 +54,7 @@ pub(crate) struct ReadingProgress {
 #[derive(Default)]
 pub struct SavedPapers {
     entries: Vec<SavedPaper>,
+    by_edition: HashMap<PaperId, usize>,
     unreadable_records: usize,
 }
 
@@ -104,7 +105,13 @@ impl SavedPapers {
     }
 
     pub(crate) fn record(&self, id: &PaperId) -> Option<&SavedPaper> {
-        self.entries.iter().find(|entry| entry.paper.id == *id)
+        let index = *self.by_edition.get(id)?;
+        self.entries.get(index)
+    }
+
+    fn record_mut(&mut self, id: &PaperId) -> Option<&mut SavedPaper> {
+        let index = *self.by_edition.get(id)?;
+        self.entries.get_mut(index)
     }
 
     pub fn position(&self, id: &PaperId) -> Option<ReadingPosition> {
@@ -112,24 +119,17 @@ impl SavedPapers {
     }
 
     pub(crate) fn confirm_position(&mut self, id: &PaperId, position: ReadingPosition) {
-        if let Some(record) = self.entries.iter_mut().find(|entry| entry.paper.id == *id) {
+        if let Some(record) = self.record_mut(id) {
             record.position = position;
         }
     }
 
     pub(crate) fn progress_mut(&mut self, id: &PaperId) -> Option<&mut ReadingProgress> {
-        self.entries
-            .iter_mut()
-            .find(|entry| entry.paper.id == *id)
-            .map(|entry| &mut entry.progress)
+        self.record_mut(id).map(|entry| &mut entry.progress)
     }
 
     pub(crate) fn insert(&mut self, record: SavedPaper) {
-        if let Some(entry) = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.paper.id == record.paper.id)
-        {
+        if let Some(entry) = self.record_mut(&record.paper.id) {
             *entry = record;
         } else {
             self.entries.push(record);
@@ -140,6 +140,7 @@ impl SavedPapers {
 
     pub(crate) fn remove(&mut self, id: &PaperId) {
         self.entries.retain(|entry| entry.paper.id != *id);
+        self.rebuild_edition_index();
     }
 
     fn sort_by_title(&mut self) {
@@ -150,6 +151,18 @@ impl SavedPapers {
                 .cmp(&second.paper.title)
                 .then_with(|| first.paper.id.cmp(&second.paper.id))
         });
+        self.rebuild_edition_index();
+    }
+
+    fn rebuild_edition_index(&mut self) {
+        self.by_edition.clear();
+        self.by_edition.reserve(self.entries.len());
+
+        for (index, record) in self.entries.iter().enumerate() {
+            self.by_edition
+                .entry(record.paper.id.clone())
+                .or_insert(index);
+        }
     }
 }
 
@@ -510,6 +523,99 @@ fn read_record(path: &Path) -> io::Result<SavedPaper> {
     }
 
     Ok(record)
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+    use std::num::NonZeroU32;
+
+    fn saved(id: PaperId, title: &str, page: usize) -> SavedPaper {
+        let feed = include_str!("../tests/fixtures/arxiv/papers.xml");
+        let mut paper = crate::arxiv::parse_feed(feed).unwrap().remove(0);
+        paper.id = id;
+        paper.title = title.into();
+
+        SavedPaper {
+            paper,
+            position: ReadingPosition {
+                page,
+                ..ReadingPosition::default()
+            },
+            save_id: uuid::Uuid::new_v4(),
+            progress: ReadingProgress::default(),
+        }
+    }
+
+    #[test]
+    fn refresh_recognizes_an_identical_resave_and_rejects_a_stale_position() {
+        let directory = tempfile::tempdir().unwrap();
+        let reader = Library::new(directory.path().to_owned());
+        let other_window = Library::new(directory.path().to_owned());
+        let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let original = saved(id.clone(), "Same title", 3);
+
+        reader
+            .save(original.paper.clone(), original.position)
+            .unwrap();
+        let snapshot = reader.load().unwrap();
+        let stale = snapshot.record(&id).unwrap();
+
+        other_window.remove(&id).unwrap();
+        let replacement = other_window
+            .save(original.paper, original.position)
+            .unwrap();
+        assert_ne!(stale.save_id, replacement.save_id);
+
+        let refreshed = reader.load().unwrap();
+        assert_eq!(refreshed.record(&id), Some(&replacement));
+
+        let pending = ReadingPosition {
+            page: 9,
+            ..original.position
+        };
+        let current = reader.advance_position_from(stale, pending).unwrap();
+        assert_eq!(current.as_ref(), Some(&replacement));
+        assert_eq!(
+            reader.load().unwrap().position(&id),
+            Some(original.position)
+        );
+    }
+
+    #[test]
+    fn lookup_tracks_edition_identity_across_resort_removal_and_reinsertion() {
+        let first = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let second = PaperId::new("2501.01234", NonZeroU32::new(2).unwrap());
+        let other = PaperId::new("2501.05678", NonZeroU32::MIN);
+        let mut papers = SavedPapers::default();
+
+        papers.insert(saved(first.clone(), "C", 1));
+        papers.insert(saved(second.clone(), "B", 2));
+        papers.insert(saved(other.clone(), "B", 3));
+        assert_eq!(papers.position(&first).unwrap().page, 1);
+
+        papers.insert(saved(first.clone(), "A", 4));
+        assert_eq!(papers.entries()[0].paper.id, first);
+        assert_eq!(papers.position(&first).unwrap().page, 4);
+        assert_eq!(papers.position(&second).unwrap().page, 2);
+
+        papers.remove(&first);
+        assert!(papers.position(&first).is_none());
+        assert_eq!(papers.position(&other).unwrap().page, 3);
+
+        let resume = ReadingPosition {
+            page: 9,
+            ..ReadingPosition::default()
+        };
+        papers.confirm_position(&second, resume);
+        papers.progress_mut(&other).unwrap().viewed.insert(1);
+
+        papers.insert(saved(first.clone(), "D", 5));
+        assert_eq!(papers.position(&second), Some(resume));
+        assert_eq!(papers.position(&first).unwrap().page, 5);
+        assert!(papers.record(&other).unwrap().progress.viewed.contains(&1));
+        assert!(papers.record(&second).unwrap().progress.viewed.is_empty());
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

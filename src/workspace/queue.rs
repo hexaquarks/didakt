@@ -88,12 +88,12 @@ fn repeated_reading_titles(saved: &SavedPapers, reading: &[&PaperId]) -> HashSet
         return repeated;
     }
 
-    let ids: HashSet<_> = reading.iter().copied().collect();
     let mut seen = HashSet::new();
-    for entry in saved.entries() {
-        let paper = &entry.paper;
-        if ids.contains(&paper.id) && !seen.insert(&paper.title) {
-            repeated.insert(paper.title.clone());
+    for id in reading {
+        if let Some(record) = saved.record(id)
+            && !seen.insert(&record.paper.title)
+        {
+            repeated.insert(record.paper.title.clone());
         }
     }
 
@@ -147,20 +147,10 @@ impl QueueView {
 
         let query = self.query.to_lowercase();
         let terms: Vec<_> = query.split_whitespace().collect();
-        let mut papers = HashMap::new();
-        if !self.queue.reading().is_empty() || !self.queue.up_next().is_empty() {
-            papers.extend(
-                saved
-                    .entries()
-                    .iter()
-                    .map(|entry| (&entry.paper.id, &entry.paper)),
-            );
-        }
-
         let visible = |id: &&PaperId| {
-            papers
-                .get(*id)
-                .is_some_and(|paper| filter::matches(paper, &terms))
+            saved
+                .record(id)
+                .is_some_and(|entry| filter::matches(&entry.paper, &terms))
         };
 
         let mut ids: Vec<_> = self
@@ -717,9 +707,7 @@ impl Workspace {
                 let paper = self
                     .dashboard
                     .saved()
-                    .entries()
-                    .iter()
-                    .find(|entry| entry.paper.id == id)
+                    .record(&id)
                     .map(|entry| entry.paper.clone());
                 if let Some(paper) = paper
                     && self.prepare_paper_change()
