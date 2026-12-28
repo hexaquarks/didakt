@@ -223,6 +223,13 @@ impl Stores<'_> {
                     continue;
                 }
 
+                if id.has_pdf() && !existing.contains_key(&id) && existing.contains_key(&paper.id) {
+                    plan.notices.item(
+                        &paper.title,
+                        "New PDF edition. Existing metadata-only paper and notes stay separate",
+                    );
+                }
+
                 if let Some(stored) = existing.get(&id) {
                     plan.existing += 1;
                     if stored.title != paper.title

@@ -39,12 +39,16 @@ impl Selection {
     }
 
     fn rows<'a>(&self, papers: &'a [Paper]) -> Vec<(PaperId, Line<'a>)> {
+        let repeated = Paper::repeated_titles(papers.iter());
         papers
             .iter()
             .map(|paper| {
                 let line = Line::from(vec![
                     terminal_icons::checkbox(self.checked.contains(&paper.id)),
-                    Span::styled(format!("{}  ", paper.id), theme::muted()),
+                    Span::styled(
+                        paper.identifier_prefix(repeated.contains(&paper.title)),
+                        theme::muted(),
+                    ),
                     Span::raw(&paper.title),
                 ]);
                 (paper.id.clone(), line)

@@ -105,7 +105,7 @@ impl PdfCache {
             return match read_cached_pdf(path, id) {
                 Ok(CachedPdf::Ready(document)) => Ok(OpenPlan::Cached(document)),
                 _ => Err(io::Error::other(
-                    "Cannot open local PDF. Reimport the Zotero export or check the saved copy.",
+                    "Cannot open local PDF. Check the saved copy or import the file again.",
                 )),
             };
         }

@@ -78,7 +78,7 @@ impl Dialog {
         }
 
         let (source, date_label) = match &paper.id {
-            PaperId::Zotero { .. } => (paper.id.label(), "Published"),
+            PaperId::Zotero { .. } => (String::new(), "Published"),
             PaperId::ArxivRecord { .. } => (paper.id.source_url(), "Submitted"),
             PaperId::Record { .. } => (paper.id.source_url(), "Published"),
             PaperId::Arxiv { .. } => (paper.id.label(), "Submitted"),

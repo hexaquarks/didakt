@@ -252,13 +252,16 @@ pub(in crate::workspace) fn saved_publication_line(
 ) -> (Line<'static>, Option<String>) {
     const MIN_AUTHOR_COLUMNS_WITH_EDITION: usize = 12;
 
+    let Some(id) = paper.id.public_id() else {
+        return (publication_line(paper, width), None);
+    };
+
     let date = publication_date(paper);
     let date_columns = date
         .as_ref()
         .map_or(0, |date| date.len() + METADATA_RIGHT_INSET + METADATA_GAP);
     let edition = paper.id.label();
     let reserved = MIN_AUTHOR_COLUMNS_WITH_EDITION + METADATA_GAP + date_columns;
-    let id = paper.id.to_string();
     let label = if reserved + edition.len() <= width {
         &edition
     } else if reserved + id.len() <= width {

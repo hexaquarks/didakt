@@ -1,4 +1,4 @@
-use std::{fmt, num::NonZeroU32};
+use std::{collections::HashSet, fmt, num::NonZeroU32};
 
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
@@ -151,9 +151,31 @@ impl PaperId {
         }
     }
 
+    // Local fingerprints identify saved files, not bibliographic sources.
+    pub(crate) fn public_id(&self) -> Option<String> {
+        match self {
+            Self::Zotero { .. } => None,
+            _ => Some(self.to_string()),
+        }
+    }
+
+    pub(crate) fn edition_hint(&self) -> String {
+        match self {
+            Self::Zotero {
+                zotero_id,
+                pdf_digest: Some(digest),
+            } => format!("PDF {zotero_id:.4}-{digest:.6}"),
+            Self::Zotero {
+                zotero_id,
+                pdf_digest: None,
+            } => format!("Record {zotero_id:.8}"),
+            _ => self.to_string(),
+        }
+    }
+
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::Zotero { .. } => format!("Zotero {self}"),
+            Self::Zotero { .. } => "Paper".to_owned(),
             Self::Record { record_id } if record_id.starts_with('W') => format!("OpenAlex {self}"),
             Self::Record { .. } => format!("Europe PMC {self}"),
             Self::ArxivRecord { .. } | Self::Arxiv { .. } => format!("arXiv {self}"),
@@ -308,6 +330,28 @@ impl Publication {
 }
 
 impl Paper {
+    pub(crate) fn repeated_titles<'a>(papers: impl Iterator<Item = &'a Paper>) -> HashSet<String> {
+        let mut seen = HashSet::new();
+        let mut repeated = HashSet::new();
+        for paper in papers {
+            if !seen.insert(&paper.title) {
+                repeated.insert(paper.title.clone());
+            }
+        }
+        repeated
+    }
+
+    pub(crate) fn identifier_prefix(&self, repeated: bool) -> String {
+        if repeated {
+            return format!("{}  ", self.id.edition_hint());
+        }
+
+        self.id
+            .public_id()
+            .map(|id| format!("{id}  "))
+            .unwrap_or_default()
+    }
+
     // A PMC edition can arrive after the original MED record was saved.
     // Keep the archive identifier and digest intact for page-specific state.
     pub(crate) fn medline_id(&self) -> Option<&str> {

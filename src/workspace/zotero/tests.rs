@@ -576,3 +576,313 @@ fn busy_library_fails_promptly_without_pending_writes_and_can_be_retried() {
     assert!(!profile.cache.directory().exists());
     assert_eq!(profile.import(ARTICLE).saved, 1);
 }
+
+#[test]
+fn private_manuscript_survives_offline_reopen_queue_and_repeat_without_identifiers() {
+    use crate::workspace::research::QueueCommand;
+
+    let profile = Profile::new();
+    let manuscript = ARTICLE
+        .replace("journalArticle", "manuscript")
+        .replace("Σ and 光", "Unpublished field notes")
+        .replace("<dc:identifier>DOI 10.1234/light</dc:identifier>", "");
+    fs::write(profile.source(), PDF).unwrap();
+    let report = profile.import(&manuscript);
+    assert_eq!(
+        (report.saved, report.projects, report.notes, report.failed),
+        (1, 2, 1, 0)
+    );
+
+    let library = Library::new(profile.library.directory().to_owned());
+    let saved = library.load().unwrap();
+    let paper = &saved.entries()[0].paper;
+    assert_eq!(paper.title, "Unpublished field notes");
+    assert!(paper.id.source_url().is_empty());
+    assert!(paper.publication.as_ref().unwrap().doi.is_none());
+    assert_eq!(
+        profile.notes.read(&paper.id).unwrap().unwrap(),
+        "Read again\n\nTags: light, 微"
+    );
+
+    let research = ResearchStore::new(library.directory().to_owned());
+    research
+        .apply_queue(QueueCommand::Add {
+            id: paper.id.clone(),
+            queued_at: time::OffsetDateTime::now_utc(),
+            opened_at: None,
+        })
+        .unwrap();
+    let again = profile.import(&manuscript);
+    assert_eq!(
+        (
+            again.saved,
+            again.existing,
+            again.notes,
+            again.kept_projects
+        ),
+        (0, 1, 0, 2)
+    );
+    let queue = research.load_queue().unwrap();
+    assert_eq!(queue.up_next().len(), 1);
+    assert_eq!(queue.up_next()[0].id, paper.id);
+
+    fs::remove_file(profile.source()).unwrap();
+    let cache = PdfCache::new(profile.cache.directory().to_owned());
+    let document = cache.open(&paper.id, "").unwrap();
+    assert_eq!(fs::read(document.path()).unwrap(), PDF);
+}
+
+#[test]
+fn saved_byline_and_references_show_publication_data_without_import_ids() {
+    use crate::citation::{CitationStyle, format_ris, format_set};
+    use crate::workspace::library::row::saved_publication_line;
+
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    assert_eq!(profile.import(&format!("{ARTICLE}{BOOK}")).saved, 2);
+    let saved = profile.library.load().unwrap();
+    for entry in saved.entries() {
+        let paper = &entry.paper;
+        let id = paper.id.to_string();
+        for width in [18, 42, 120] {
+            let (line, overflow) = saved_publication_line(paper, width);
+            assert!(overflow.is_none());
+            assert!(!line.to_string().contains("Zotero"));
+            assert!(!line.to_string().contains(&id));
+        }
+
+        let ris = format_ris(&[paper]);
+        assert!(ris.contains(&paper.title));
+        assert!(!ris.contains("Zotero"));
+        assert!(!ris.contains(&id));
+        if paper.id.has_pdf() {
+            assert!(ris.contains("DO  - 10.1234/light"));
+            assert!(ris.contains("AU  - Şen, Ana"));
+        }
+        for style in CitationStyle::ALL {
+            let citation = format_set(&[paper], style);
+            assert!(citation.contains(&paper.title));
+            assert!(!citation.contains("Zotero"));
+            assert!(!citation.contains(&id));
+        }
+    }
+}
+
+#[test]
+fn matching_doi_does_not_overwrite_a_discovered_edition_or_its_notes() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    let mut discovered = (*profile.review(ARTICLE).editions[0].paper).clone();
+    discovered.id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    let id = discovered.id.clone();
+    let saved = profile.library.ensure_saved(discovered).unwrap();
+    let path = profile.notes.path(&id).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "Personal notes").unwrap();
+
+    let plan = profile.review(ARTICLE);
+    assert!(
+        plan.notices
+            .lines
+            .iter()
+            .any(|line| line.contains("Same DOI"))
+    );
+    let result = profile.stores().import(plan, &Progress::default());
+    assert_eq!((result.saved, result.failed), (1, 0));
+    assert_eq!(profile.import(ARTICLE).existing, 1);
+    let library = profile.library.load().unwrap();
+    assert_eq!(library.entries().len(), 2);
+    assert_eq!(library.record(&id), Some(&saved));
+    assert_eq!(fs::read_to_string(path).unwrap(), "Personal notes");
+}
+
+#[test]
+fn replaced_pdf_after_review_is_rejected_then_a_fresh_review_uses_the_new_bytes() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    let plan = profile.review(ARTICLE);
+    let original = plan.editions[0].id.clone();
+    fs::write(profile.source(), SECOND_PDF).unwrap();
+    let report = profile.stores().import(plan, &Progress::default());
+    assert!(report.failed > 0);
+    assert_eq!((report.saved, report.notes), (0, 0));
+    assert!(!profile.cache.cached_path(&original).unwrap().exists());
+    assert!(profile.library.load().unwrap().entries().is_empty());
+
+    let retry = profile.import(ARTICLE);
+    assert_eq!((retry.saved, retry.failed), (1, 0));
+    let saved = profile.library.load().unwrap();
+    let id = &saved.entries()[0].paper.id;
+    assert_ne!(id, &original);
+    assert_eq!(
+        fs::read(profile.cache.cached_path(id).unwrap()).unwrap(),
+        SECOND_PDF
+    );
+}
+
+#[test]
+fn restoring_a_missing_pdf_previews_a_separate_edition_and_preserves_project_and_note() {
+    let profile = Profile::new();
+    let initial = profile.import(ARTICLE);
+    assert_eq!((initial.saved, initial.notes, initial.projects), (1, 1, 2));
+    let before = profile.library.load().unwrap();
+    let metadata = &before.entries()[0].paper.id;
+    assert!(!metadata.has_pdf());
+    let note = profile.notes.path(metadata).unwrap();
+    fs::write(&note, "Edited locally").unwrap();
+
+    fs::write(profile.source(), PDF).unwrap();
+    let plan = profile.review(ARTICLE);
+    assert_eq!((plan.existing, plan.conflicts), (0, 1));
+    assert!(
+        plan.notices
+            .lines
+            .iter()
+            .any(|line| line.contains("New PDF edition"))
+    );
+    let pdf = plan.editions[0].id.clone();
+    let result = profile.stores().import(plan, &Progress::default());
+    assert_eq!(
+        (result.saved, result.kept_projects, result.failed),
+        (1, 1, 1)
+    );
+
+    let saved = profile.library.load().unwrap();
+    assert_eq!(saved.readable_copy(metadata).unwrap().id, pdf);
+    assert_eq!(fs::read_to_string(note).unwrap(), "Edited locally");
+    let projects = profile.research.load_projects().unwrap();
+    let child = projects
+        .records()
+        .iter()
+        .find(|p| p.name() == "Physics / Photons")
+        .unwrap();
+    assert_eq!(child.papers(), std::slice::from_ref(metadata));
+    let retry = profile.import(ARTICLE);
+    assert_eq!((retry.saved, retry.existing, retry.notes), (0, 1, 0));
+    assert_eq!(profile.library.load().unwrap().entries().len(), 2);
+}
+
+#[test]
+fn corrected_metadata_and_changed_pagination_cannot_inherit_reader_progress() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    assert_eq!(profile.import(ARTICLE).saved, 1);
+    let first = profile.library.load().unwrap();
+    let original = &first.entries()[0].paper.id;
+    let position = ReadingPosition {
+        page: 2,
+        ..ReadingPosition::default()
+    };
+    profile.library.update_position(original, position).unwrap();
+
+    let correction = ARTICLE.replace("Σ and 光", "Corrected title");
+    let plan = profile.review(&correction);
+    assert!(
+        plan.notices
+            .lines
+            .iter()
+            .any(|line| line.contains("Same DOI"))
+    );
+    assert_eq!(profile.import(&correction).saved, 1);
+
+    fs::write(profile.source(), SECOND_PDF).unwrap();
+    assert_eq!(profile.import(ARTICLE).saved, 1);
+    let saved = profile.library.load().unwrap();
+    assert_eq!(saved.entries().len(), 3);
+    assert_eq!(saved.position(original), Some(position));
+    for entry in saved
+        .entries()
+        .iter()
+        .filter(|item| &item.paper.id != original)
+    {
+        assert_eq!(entry.position, ReadingPosition::default());
+    }
+    let repeated = Paper::repeated_titles(saved.entries().iter().map(|entry| &entry.paper));
+    assert!(repeated.contains("Σ and 光"));
+    assert!(!repeated.contains("Corrected title"));
+    let hints: HashSet<_> = saved
+        .entries()
+        .iter()
+        .filter(|entry| repeated.contains(&entry.paper.title))
+        .map(|entry| entry.paper.identifier_prefix(true))
+        .collect();
+    assert_eq!(hints.len(), 2);
+}
+
+#[test]
+fn mixed_library_retains_titled_items_without_doi_date_author_or_pdf() {
+    let profile = Profile::new();
+    let mut body = String::new();
+    for kind in ["book", "thesis", "report", "patent", "dataset", "webpage"] {
+        body.push_str(&format!(
+            r#"<bib:Document><z:itemType>{kind}</z:itemType><dc:title>Private {kind}</dc:title></bib:Document>"#
+        ));
+    }
+    let result = profile.import(&body);
+    assert_eq!((result.saved, result.failed), (6, 0));
+    let saved = profile.library.load().unwrap();
+    assert_eq!(saved.entries().len(), 6);
+    for record in saved.entries() {
+        let paper = &record.paper;
+        assert!(!paper.id.has_pdf());
+        assert!(paper.authors.is_empty());
+        assert!(paper.published_at.is_none());
+        assert!(paper.identifier_prefix(false).is_empty());
+        assert!(paper.id.source_url().is_empty());
+    }
+    assert_eq!(profile.import(&body).existing, 6);
+}
+
+#[test]
+fn metadata_only_details_show_the_citation_and_availability_without_a_local_identifier() {
+    use crate::workspace::paper_information::Dialog;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let profile = Profile::new();
+    assert_eq!(profile.import(ARTICLE).saved, 1);
+    let saved = profile.library.load().unwrap();
+    let paper = &saved.entries()[0].paper;
+    let dialog = Dialog::with_availability(paper, "No readable PDF");
+    for width in [54, 110] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+        terminal.draw(|frame| dialog.draw(frame, None)).unwrap();
+        let text = terminal.backend().to_string();
+        for expected in [
+            "Ana Şen",
+            "Optics",
+            "10.1234/light",
+            "2024",
+            "No readable PDF",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+        assert!(!text.contains("Zotero"));
+        assert!(!text.contains(&paper.id.to_string()));
+    }
+}
+
+#[test]
+fn identical_titles_remain_distinguishable_with_or_without_a_shared_pdf() {
+    for with_pdf in [false, true] {
+        let profile = Profile::new();
+        if with_pdf {
+            fs::write(profile.source(), PDF).unwrap();
+        }
+        let other = ARTICLE.replace("Şen", "Durand");
+        assert_eq!(profile.import(ARTICLE).saved, 1);
+        assert_eq!(profile.import(&other).saved, 1);
+
+        let saved = profile.library.load().unwrap();
+        let first = &saved.entries()[0].paper;
+        let second = &saved.entries()[1].paper;
+        assert_eq!(first.title, second.title);
+        assert_eq!(first.id.has_pdf(), with_pdf);
+        assert_eq!(second.id.has_pdf(), with_pdf);
+        assert_ne!(
+            first.identifier_prefix(true),
+            second.identifier_prefix(true)
+        );
+        assert!(first.identifier_prefix(false).is_empty());
+        assert!(second.identifier_prefix(false).is_empty());
+    }
+}

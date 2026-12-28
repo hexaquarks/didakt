@@ -176,7 +176,7 @@ impl Dialog {
             title: "Remove from project?",
             label: "Remove",
             lines: vec![
-                paper.id.to_string(),
+                paper.id.edition_hint(),
                 project.to_owned(),
                 paper.title.clone(),
                 "The saved paper is kept.".into(),
@@ -423,7 +423,11 @@ impl NameForm {
     fn draw(&self, frame: &mut Frame, layout: Layout) {
         frame.render_widget(Line::styled("Project name", theme::muted()), layout.label);
         if let NameTarget::CreateAndAdd(picker) = &self.target {
-            let source = format!("{}  {}", picker.source.paper.id, picker.source.paper.title);
+            let source = format!(
+                "{}{}",
+                picker.source.paper.identifier_prefix(false),
+                picker.source.paper.title
+            );
             frame.render_widget(Line::styled(source, theme::muted()), layout.body);
         }
         draw_field(
@@ -534,7 +538,11 @@ impl Destinations {
 
     fn draw(&self, frame: &mut Frame, layout: Layout, projects: &Projects) {
         let [title, list] = separated_heading(layout.body);
-        let source = format!("{}  {}", self.source.paper.id, self.source.paper.title);
+        let source = format!(
+            "{}{}",
+            self.source.paper.identifier_prefix(false),
+            self.source.paper.title
+        );
         let rows = self.rows(projects);
         frame.render_widget(Line::styled(source, theme::muted()), title);
         self.cursor.draw(frame, list, &rows, true);
@@ -558,6 +566,7 @@ impl AddPicker {
 
     fn rows(&self, saved: &SavedPapers, projects: &Projects) -> Vec<(PaperId, Line<'static>)> {
         let query = value(&self.search).to_lowercase();
+        let repeated = Paper::repeated_titles(saved.entries().iter().map(|entry| &entry.paper));
         let membership = projects
             .get(self.project)
             .map(|project| project.papers())
@@ -568,7 +577,7 @@ impl AddPicker {
             .iter()
             .filter_map(|record| {
                 let paper = &record.paper;
-                let version = paper.id.to_string();
+                let version = paper.identifier_prefix(repeated.contains(&paper.title));
                 let title = paper.title.to_lowercase();
                 let matches = query.split_whitespace().all(|term| {
                     version.contains(term)
@@ -589,7 +598,7 @@ impl AddPicker {
                 };
                 let label = Line::from(vec![
                     marker,
-                    Span::styled(format!("{version}  "), theme::muted()),
+                    Span::styled(version, theme::muted()),
                     Span::raw(paper.title.clone()),
                 ]);
 
