@@ -463,6 +463,34 @@ fn closing_the_zoomed_reader_behind_browse_restores_a_usable_list() {
 }
 
 #[test]
+fn browse_reselection_of_an_interrupted_strip_visit_returns_to_results() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, first, second) = queued_editions(profile.path());
+    key(&mut workspace, KeyCode::Down);
+    key(&mut workspace, KeyCode::Enter);
+    let queue = wait(&mut workspace, &first.title);
+    click(&mut workspace, &queue, &first.title);
+    key(&mut workspace, KeyCode::Enter);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    key(&mut workspace, KeyCode::Esc);
+
+    wait(&mut workspace, "Continue reading");
+    prefix(&mut workspace, ']');
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+
+    open_browse_result(&mut workspace, &second);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, second.id);
+    open_browse_result(&mut workspace, &first);
+    pdf_screen::wait_for_page(&mut workspace, WIDTH, HEIGHT, "1/9");
+    assert_eq!(workspace.active_document().unwrap().0.id, first.id);
+
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, "Subjects");
+    wait(&mut workspace, &first.title);
+}
+
+#[test]
 fn browse_reuses_an_unrelated_tab_and_returns_to_the_interrupted_reader() {
     let profile = tempfile::tempdir().unwrap();
     let (mut workspace, first, second) = queued_editions(profile.path());

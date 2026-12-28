@@ -1119,6 +1119,52 @@ fn keyboard_citation_can_be_followed_from_the_active_line_and_undone() {
     assert_eq!(fs::read_to_string(profile.notes_path(1)).unwrap(), "tail");
 }
 
+fn follow_citation(workspace: &mut Workspace, text: &str, paper: &Paper, page: usize) {
+    assert!(workspace.handle_paste(text.into()));
+    prefix(workspace, 'g');
+    press(workspace, KeyCode::Enter);
+    wait_for_document(workspace, &paper.id);
+    assert_eq!(workspace.active_document().unwrap().2.page, page);
+}
+
+#[test]
+fn closing_a_nested_citation_under_browse_resumes_the_citing_reader() {
+    let profile = Profile::new();
+    let first = save_citation_paper(&profile, 1);
+    let second = save_citation_paper(&profile, 2);
+    let (mut workspace, _path) = edit_original_notebook(&profile);
+    let first_link = "[First](didakt://arxiv/astro-ph%2F0601001/v1?p=2)";
+    let second_link = "[Second](didakt://arxiv/astro-ph%2F0601001/v2?p=3)";
+
+    follow_citation(&mut workspace, first_link, &first, 2);
+    toggle_notes(&mut workspace);
+    follow_citation(&mut workspace, second_link, &second, 3);
+
+    prefix(&mut workspace, 'n');
+    let area = Rect::new(0, 0, 160, 32);
+    let browse = screen_at(&workspace, area.width, area.height);
+    let row = browse.lines().next().unwrap();
+    let x = row.rfind("Study edition").expect(row);
+    let menu = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Right),
+        column: row[..x].chars().count() as u16,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(menu, area));
+    assert!(screen_at(&workspace, area.width, area.height).contains("Close all"));
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("Subjects"));
+
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_document(&mut workspace, &first.id);
+    assert!(workspace.handle_paste("?".into()));
+    prefix(&mut workspace, 'p');
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "p. 2  Study edition 1");
+}
+
 #[test]
 fn revisiting_an_edition_restores_each_cited_page_and_the_notebook_editor() {
     let profile = Profile::new();
@@ -1129,19 +1175,11 @@ fn revisiting_an_edition_restores_each_cited_page_and_the_notebook_editor() {
     let second_link = "[Second](didakt://arxiv/astro-ph%2F0601001/v2?p=3)";
     let revisit = "[Again](didakt://arxiv/astro-ph%2F0601001/v1?p=1)";
 
-    let follow = |workspace: &mut Workspace, text: &str, paper: &Paper, page: usize| {
-        assert!(workspace.handle_paste(text.into()));
-        prefix(workspace, 'g');
-        press(workspace, KeyCode::Enter);
-        wait_for_document(workspace, &paper.id);
-        assert_eq!(workspace.active_document().unwrap().2.page, page);
-    };
-
-    follow(&mut workspace, first_link, &first, 2);
+    follow_citation(&mut workspace, first_link, &first, 2);
     toggle_notes(&mut workspace);
-    follow(&mut workspace, second_link, &second, 3);
+    follow_citation(&mut workspace, second_link, &second, 3);
     press_control(&mut workspace, 'j');
-    follow(&mut workspace, revisit, &first, 1);
+    follow_citation(&mut workspace, revisit, &first, 1);
 
     press_control(&mut workspace, 'j');
     type_text(&mut workspace, "!");
