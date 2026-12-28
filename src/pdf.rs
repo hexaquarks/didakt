@@ -18,6 +18,7 @@ mod external;
 mod inbox;
 pub(crate) mod outline;
 mod preview;
+mod recent;
 mod revision;
 pub(crate) mod search;
 pub(crate) use external::{ArchiveRestriction, check_edition, external_url};
@@ -31,6 +32,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 pub struct PdfCache {
     directory: PathBuf,
     previews: preview::StagedPreviews,
+    recent: Arc<recent::RecentPdfs>,
     pub(crate) europe: Arc<crate::openalex::EuropeAccess>,
 }
 
@@ -39,6 +41,7 @@ impl PdfCache {
         Self {
             directory,
             previews: preview::StagedPreviews::default(),
+            recent: Arc::default(),
             europe: Arc::default(),
         }
     }
@@ -55,7 +58,10 @@ impl PdfCache {
     ) -> io::Result<Option<PdfDocument>> {
         let _transfer = self.reserve_pdf(id, None)?;
         match self.plan_open(id, repair)? {
-            OpenPlan::Cached(document) => Ok(Some(document)),
+            OpenPlan::Cached(document) => {
+                self.recent.remember(id, &document);
+                Ok(Some(document))
+            }
             OpenPlan::Download { .. } => Ok(None),
         }
     }
@@ -68,21 +74,25 @@ impl PdfCache {
         download_started: impl FnOnce(),
     ) -> io::Result<PdfDocument> {
         let _transfer = self.reserve_pdf(id, None)?;
-        let (path, repair_target) = match self.plan_open(id, repair)? {
-            OpenPlan::Cached(document) => return Ok(document),
+        let document = match self.plan_open(id, repair)? {
+            OpenPlan::Cached(document) => document,
             OpenPlan::Download {
                 path,
                 repair_target,
-            } => (path, repair_target),
+            } => {
+                download_started();
+                let (staged, dimensions) = self.stage_download(id, url)?;
+
+                if let Some(target) = repair_target {
+                    replace_corrupt_pdf(id, path, target, staged, dimensions)?
+                } else {
+                    publish_new_pdf(id, path, staged, dimensions)?
+                }
+            }
         };
 
-        download_started();
-        let (staged, dimensions) = self.stage_download(id, url)?;
-        if let Some(target) = repair_target {
-            return replace_corrupt_pdf(id, path, target, staged, dimensions);
-        }
-
-        publish_new_pdf(id, path, staged, dimensions)
+        self.recent.remember(id, &document);
+        Ok(document)
     }
 
     pub(crate) fn directory(&self) -> &Path {
@@ -102,6 +112,10 @@ impl PdfCache {
     fn plan_open(&self, id: &PaperId, repair: bool) -> io::Result<OpenPlan> {
         let path = self.cached_path(id)?;
         let repair_target = if path.try_exists()? {
+            if let Some(document) = self.recent.reopen(id, &path)? {
+                return Ok(OpenPlan::Cached(document));
+            }
+
             match read_cached_pdf(path.clone(), id)? {
                 CachedPdf::Ready(document) => return Ok(OpenPlan::Cached(document)),
                 CachedPdf::Corrupt { target, .. } if repair && target.can_replace(&path)? => {
