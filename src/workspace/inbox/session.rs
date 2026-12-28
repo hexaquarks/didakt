@@ -1084,11 +1084,14 @@ impl Inbox {
             }
         } else {
             if self.state.follows.is_empty()
-                && !self.state.paused.is_empty()
                 && status.is_empty()
                 && self.state.sources != Sources::Unavailable
             {
-                status.push("No starred subjects for this provider".into());
+                if !self.state.paused.is_empty() {
+                    status.push("No starred subjects for this provider".into());
+                } else if !self.view.empty_unfiltered_feed() {
+                    status.push("No starred subjects".into());
+                }
             }
             None
         };
@@ -1111,7 +1114,8 @@ impl Inbox {
             .map(|check| check.page);
 
         let retry = !errors.is_empty() || !problems.is_empty();
-        let offer_browse = self.has_no_follows()
+        let offer_browse = self.view.empty_unfiltered_feed()
+            && self.has_no_follows()
             && self.state.sources != Sources::Unavailable
             && !retry
             && checking.is_none()

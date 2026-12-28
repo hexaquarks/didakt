@@ -257,6 +257,10 @@ impl InboxView {
         })
     }
 
+    pub(super) fn empty_unfiltered_feed(&self) -> bool {
+        self.rows.is_empty() && self.subjects.is_none() && !self.unread_only
+    }
+
     pub(super) fn matches_subject(&self, subject: &str) -> bool {
         self.subjects
             .as_ref()
@@ -932,21 +936,23 @@ impl InboxView {
         let can_refresh = state.sources != crate::discovery::Sources::Unavailable;
         let content = self.draw_header(frame, area, status, &controls, can_refresh, &mut hits);
 
-        if status.offer_browse
-            && self.rows.is_empty()
-            && self.subjects.is_none()
-            && !self.unread_only
-        {
-            self.scroll.borrow_mut().clear_geometry();
-            draw_subject_invitation(frame, content, controls.focused, &mut hits);
-            return;
-        }
-
         // Keep a paper and its neighboring row visible while scrolling tiny feeds.
         const MIN_FEED_ROWS: u16 = 2;
-        let keys = u16::from(content.height > 1);
+        let refresh_in_header = hits
+            .commands
+            .iter()
+            .any(|(command, _)| *command == Command::Refresh);
+        let needs_footer = !status.offer_browse || !refresh_in_header;
+        let keys = u16::from(content.height > 1 && needs_footer);
         let [body, rule, footer] = shortcut_rows(content, keys, MIN_FEED_ROWS);
         draw_footer_rule(frame, rule);
+
+        if status.offer_browse {
+            self.scroll.borrow_mut().clear_geometry();
+            draw_subject_invitation(frame, body, controls.focused, &mut hits);
+            self.draw_footer(frame, footer, state, status.retry, &controls, &mut hits);
+            return;
+        }
 
         if let Some(message) = self.empty_label(state).filter(|_| !body.is_empty()) {
             frame.render_widget(Line::styled(message, theme::muted()), line_at(body, 0));
@@ -1886,7 +1892,7 @@ fn draw_subject_invitation(frame: &mut Frame, area: Rect, focused: bool, hits: &
     }
 
     let heading = "You don’t follow any subjects yet";
-    let message = "Star subjects you’re interested in to see new papers here.";
+    let message = "Star subjects of interest to see new papers here.";
     let lines = vec![
         Line::styled(heading, theme::text()),
         Line::styled(message, theme::muted()),

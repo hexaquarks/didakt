@@ -1860,6 +1860,11 @@ fn browse_subjects_opens_the_tree_and_returns_to_the_first_follow() {
         render(app, 144, 43).contains("Browse subjects")
     });
 
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
+    let filtered = render(&workspace, 58, 18);
+    assert!(!filtered.contains("Browse subjects"), "{filtered}");
+    press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
+
     for (width, height) in [(144, 43), (58, 18)] {
         let welcome = render(&workspace, width, height);
         assert!(
@@ -2027,11 +2032,11 @@ fn a_held_response_cannot_commit_after_another_workspace_unfollows() {
     }));
 
     wait(&mut workspace, |workspace| {
-        render(workspace, 80, 24).contains("Browse subjects")
+        render(workspace, 80, 24).contains("No starred subjects")
     });
-    press(&mut workspace, KeyCode::Char('b'), KeyModifiers::NONE);
-    let subjects = render(&workspace, 58, 18);
-    assert!(subjects.contains("Favorites"), "{subjects}");
+    let retained = render(&workspace, 80, 24);
+    assert!(retained.contains("Galaxies"), "{retained}");
+    assert!(!retained.contains("Browse subjects"), "{retained}");
 
     let state = InboxStore::new(&library).load().unwrap();
     assert_eq!(state.events().len(), 1);
