@@ -131,9 +131,9 @@ impl Theme {
         }
 
         // Keep hover distinct on palettes that reuse a selection or dialog fill.
-        if matches!(surface, HOVER_ROW | HOVER_DIALOG_ROW | HOVER_BUTTON)
-            && (self.hover == self.selection || self.hover == self.elevated)
-        {
+        let tint_hover = matches!(surface, HOVER_ROW | HOVER_DIALOG_ROW | HOVER_BUTTON)
+            && (self.hover == self.selection || self.hover == self.elevated);
+        if tint_hover {
             cell.bg = blend(self.hover, self.primary, HOVER_TINT);
         }
 
@@ -156,7 +156,8 @@ impl Theme {
             return;
         }
 
-        if surface == TEXT_SELECTION {
+        // A tinted surface can leave both neutral text colors below the contrast threshold.
+        if surface == TEXT_SELECTION || (tint_hover && !matches!(ink, DIVIDER | SELECTION)) {
             cell.fg = readable_tone(cell.fg, cell.bg);
         } else if surface == PICKER_SELECTION && self.selection == self.elevated {
             (cell.fg, cell.bg) = self.filled(self.primary);
@@ -225,7 +226,7 @@ fn is_hover_label(ink: Color) -> bool {
 }
 
 pub(super) fn emphasize_terminal_hover(cell: &mut Cell) {
-    let surface = matches!(
+    let hover_surface = matches!(
         cell.bg,
         HOVER_ROW
             | HOVER_DIALOG_ROW
@@ -237,7 +238,7 @@ pub(super) fn emphasize_terminal_hover(cell: &mut Cell) {
     );
 
     // Titles may already be bold, and reverse video marks keyboard focus.
-    if (surface || is_hover_label(cell.fg)) && cell.symbol() != " " {
+    if (hover_surface || is_hover_label(cell.fg)) && cell.symbol() != " " {
         cell.modifier.insert(Modifier::BOLD | Modifier::ITALIC);
     }
 }
@@ -517,11 +518,14 @@ mod tests {
 
                 assert_ne!(idle, active, "{name:?} {hovered:?}");
                 assert!(!active.modifier.contains(Modifier::UNDERLINED));
-                if name != ThemeName::Terminal {
-                    assert!(contrast(active.fg, active.bg) >= TEXT_CONTRAST);
-                    if hovered == HOVER_ROW {
-                        assert_ne!(active.bg, palette.selection, "{name:?}");
-                    }
+
+                if name == ThemeName::Terminal {
+                    continue;
+                }
+
+                assert!(contrast(active.fg, active.bg) >= TEXT_CONTRAST, "{name:?}");
+                if hovered == HOVER_ROW {
+                    assert_ne!(active.bg, palette.selection, "{name:?}");
                 }
             }
         }
