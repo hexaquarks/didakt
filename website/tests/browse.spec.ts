@@ -162,3 +162,24 @@ test('DOAJ includes sample papers for a mapped subject', async ({ page }) => {
         page.locator('.open-paper:visible').filter({ hasText: 'food caching in urban crows' })
     ).toHaveCount(5);
 });
+
+test('switching to DOAJ clears citation sorting and offers relevance only for searches', async ({ page }) => {
+    await page.keyboard.press('Enter');
+    await button(page, 's Newest').click();
+    await expect(button(page, 's Most cited')).toBeVisible();
+
+    await page.keyboard.press('u');
+    await button(page.getByRole('dialog'), 'DOAJ').click();
+    await page.keyboard.press('Enter');
+    await expect(button(page, 's Newest')).toBeDisabled();
+
+    await page.keyboard.press('/');
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await search.fill('crow');
+    await search.press('Enter');
+    await expect(button(page, 's Best match')).toBeVisible();
+    await page.keyboard.press('s');
+    await expect(button(page, 's Newest')).toBeEnabled();
+    await page.keyboard.press('s');
+    await expect(button(page, 's Best match')).toBeVisible();
+});

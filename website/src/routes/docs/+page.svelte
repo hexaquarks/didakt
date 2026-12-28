@@ -92,9 +92,13 @@
         </ol>
         <p>
             Didakt searches arXiv for preprints, Europe PMC for biomedical research and OpenAlex across
-            fields. Open Settings with <kbd>prefix</kbd> <kbd>s</kbd> to choose sources or limit results to
-            papers with readable PDFs. The <a href="#source">source build</a> also searches the Directory of Open
-            Access Journals (DOAJ).
+            fields. Open Settings with <kbd>prefix</kbd> <kbd>s</kbd> to choose sources or limit results to papers
+            with readable PDFs.
+        </p>
+        <p>
+            The <a href="#source">source build</a> also searches open access journals through DOAJ, psychology preprints
+            on PsyArXiv and articles from HAL and eLife. For working papers and technical reports, try the World
+            Bank, OSTI or USGS.
         </p>
         {@render example(
             'browse',

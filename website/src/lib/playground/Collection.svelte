@@ -29,6 +29,9 @@
     let days = $derived(windows[w.publicationWindow]);
     let cutoff = $derived(Date.now() - days * 86_400_000);
 
+    const supportsMostCited = $derived(w.provider !== 'arXiv' && w.provider !== 'DOAJ');
+    const canSortFeed = $derived(supportsMostCited || !!w.search.trim());
+
     let browsing = $derived(w.collection === 'Browse');
     let inbox = $derived(w.collection === 'What’s new');
     let queue = $derived(w.collection === 'Reading queue');
@@ -67,6 +70,10 @@
     $effect(() => {
         if (browsing && provider !== w.provider) {
             provider = w.provider;
+            if (!supportsMostCited && w.feedSort === 'Most cited') {
+                w.feedSort = 'Newest';
+            }
+
             selectAfterFilter();
         }
     });
@@ -87,9 +94,13 @@
     }
 
     function sortFeed() {
-        if (w.feedSort === 'Newest' && w.search) {
+        if (!canSortFeed) {
+            return;
+        }
+
+        if (w.feedSort === 'Newest' && w.search.trim()) {
             w.feedSort = 'Best match';
-        } else if (w.feedSort !== 'Most cited' && w.provider !== 'arXiv') {
+        } else if (w.feedSort !== 'Most cited' && supportsMostCited) {
             w.feedSort = 'Most cited';
         } else {
             w.feedSort = 'Newest';
@@ -599,7 +610,7 @@
             >
                 {#if browsing}
                     <div class="feed-order muted">
-                        <button onclick={sortFeed} disabled={w.provider === 'arXiv' && !w.search}>
+                        <button onclick={sortFeed} disabled={!canSortFeed}>
                             <kbd>s</kbd>
                             {w.feedSort}
                         </button>

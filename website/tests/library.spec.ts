@@ -515,3 +515,20 @@ test('What’s new keeps the daily total after reading and opens Browse by key o
     await button(page, 'b Browse subjects').click();
     await expect(page.getByRole('textbox', { name: 'Filter subjects' })).toBeVisible();
 });
+
+test('the sidebar hides the daily count when a provider has no updates', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /What’s new/).click();
+    await button(page, /u All providers/).click();
+    await button(page.getByRole('dialog'), 'arXiv').click();
+    await button(page, 'Enter Apply').click();
+    await expect(page.getByText('No updates for this provider.')).toBeVisible();
+
+    const inbox = button(await openTree(page), /What’s new/);
+    await expect(inbox).toHaveText('What’s new');
+    await inbox.click();
+    await button(page, /u arXiv/).click();
+    await button(page.getByRole('dialog'), 'All providers').click();
+    await button(page, 'Enter Apply').click();
+    await expect(button(await openTree(page), /What’s new/)).toContainText('5 papers today');
+});

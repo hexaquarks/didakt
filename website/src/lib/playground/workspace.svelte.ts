@@ -4,7 +4,15 @@ import { createContext } from 'svelte';
 import { includesSubject, type Provider } from './catalog';
 import type { Annotation, Ink } from './highlights';
 import { answerFor, questions, type Answer } from './answers';
-import { openingPaper, paperById, papers, type Destination, type Paper, type Subject } from './papers';
+import {
+    fromProvider,
+    openingPaper,
+    paperById,
+    papers,
+    type Destination,
+    type Paper,
+    type Subject
+} from './papers';
 
 export type Pane = 'tree' | 'main' | 'side';
 export type Side = 'AI Chat' | 'Notes' | 'Citations';
@@ -187,6 +195,7 @@ export class Workspace {
                 const arrival = dateAgo(Math.floor(index / 3));
                 return { paper, date: paper.published > arrival ? paper.published : arrival };
             })
+            .filter(({ paper }) => fromProvider(paper, this.provider))
             .sort((a, b) => b.date.localeCompare(a.date))
     );
     latestCount = $derived(this.arrivals.filter(({ date }) => date === this.arrivals[0]?.date).length);
