@@ -1256,7 +1256,7 @@ fn draw_results_header(
 ) -> ResultsHeader {
     let area = column.area;
 
-    let sort_enabled = discovery.next_sort().is_some();
+    let sort_enabled = discovery.can_sort();
     let sort_key_available = sort_enabled && focused && discovery.focused_subject().is_none();
     let controls = FeedControls::new(discovery, sort_key_available, area.width);
     let controls_width = controls.width().max(MIN_FEED_COLUMNS);
@@ -1587,7 +1587,8 @@ impl FeedControls {
         let share = available / labels.len();
         let mut button = |key: &str, label: &str, active: bool, reserved: usize| {
             let limit = available.saturating_sub(reserved);
-            let mut line = spacing.control(key, label, active, limit);
+            let selectable = key != SORT_KEY || discovery.can_sort();
+            let mut line = spacing.control(key, label, active, selectable, limit);
             available = available.saturating_sub(line.width());
 
             // Preserve label positions and click targets while an edit consumes shortcuts.
@@ -1640,6 +1641,7 @@ impl FeedControls {
 }
 
 enum ControlSpacing {
+    WithArrows,
     Normal,
     Compact,
     LabelsOnly,
@@ -1654,7 +1656,10 @@ impl ControlSpacing {
         let normal = label_width + labels.len() * padding + 2 * usize::from(FEED_CONTROL_GAP);
         let compact = label_width + labels.len() * "s ".len() + 2;
 
-        if usize::from(width) >= normal {
+        let arrows = labels.len() * Span::raw(" ▾").width();
+        if usize::from(width) >= normal + arrows {
+            Self::WithArrows
+        } else if usize::from(width) >= normal {
             Self::Normal
         } else if usize::from(width) >= compact {
             Self::Compact
@@ -1665,14 +1670,26 @@ impl ControlSpacing {
 
     fn gap(&self) -> u16 {
         match self {
-            Self::Normal => FEED_CONTROL_GAP,
+            Self::Normal | Self::WithArrows => FEED_CONTROL_GAP,
             Self::Compact | Self::LabelsOnly => 1,
         }
     }
 
-    fn control(&self, key: &str, label: &str, active: bool, limit: usize) -> Line<'static> {
+    fn control(
+        &self,
+        key: &str,
+        label: &str,
+        active: bool,
+        selectable: bool,
+        limit: usize,
+    ) -> Line<'static> {
         let style = theme::active_tab(active);
         match self {
+            Self::WithArrows => {
+                // A passive sort label keeps its space without implying it can open a menu.
+                let arrow = if selectable { " ▾" } else { "  " };
+                theme::keycap_action(key, &format!("{label}{arrow}"), style)
+            }
             Self::Normal => theme::keycap_action(key, label, style),
             Self::Compact => {
                 let key = Span::styled(key.to_owned(), theme::keycap(key).style);

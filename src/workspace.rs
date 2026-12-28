@@ -961,6 +961,7 @@ impl Workspace {
         self.discovery.discard_mismatched_findings();
         match action {
             Some(discovery::Action::Providers) => self.open_provider_picker(),
+            Some(discovery::Action::Choose(picker)) => self.choice_picker = Some(*picker),
             Some(discovery::Action::Dismiss) => self.back_from_browse(),
             Some(discovery::Action::OpenPaper(paper)) => self.open_discovery_result(paper),
             Some(discovery::Action::RequestFindings(paper)) => self.request_findings(paper),

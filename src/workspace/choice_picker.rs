@@ -15,7 +15,11 @@ use super::{
     text::project_label,
     view,
 };
-use crate::{projects::ProjectId, theme};
+use crate::{
+    discovery::{Feed, PublicationWindow},
+    projects::ProjectId,
+    theme,
+};
 
 // Leave a gap below the title even for a two-option list.
 const MIN_DIALOG_HEIGHT: u16 = 8;
@@ -32,6 +36,9 @@ pub(super) enum Choice {
     Project(Option<ProjectId>),
     NoteOrder(Sort),
     PaperOrder(ProjectSort),
+    Feed(Feed),
+    Date(PublicationWindow),
+    Trending(Option<Feed>),
 }
 
 pub(super) struct Picker {
@@ -217,6 +224,9 @@ impl Workspace {
                 Choice::Project(project) => self.all_notes.apply_project(project),
                 Choice::NoteOrder(sort) => self.all_notes.apply_sort(sort),
                 Choice::PaperOrder(sort) => self.apply_project_sort(sort),
+                Choice::Feed(feed) => self.discovery.apply_sort(feed),
+                Choice::Date(window) => self.discovery.apply_window(window),
+                Choice::Trending(feed) => self.discovery.apply_trending(feed),
             }
         }
         true

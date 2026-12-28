@@ -267,11 +267,17 @@ impl Workspace {
         };
 
         // Keep the key and click target stationary when the order changes.
-        let width = padding + author.len() as u16;
-        if width > available {
+        let minimum = padding + author.len() as u16;
+        if minimum > available {
             return heading;
         }
 
+        let arrow_width = Span::raw(" ▾").width() as u16;
+        let (width, arrow) = if available >= minimum + arrow_width {
+            (minimum + arrow_width, " ▾")
+        } else {
+            (minimum, "")
+        };
         let label = match view.sort {
             ProjectSort::Original => "Sort",
             ProjectSort::Title => "Title",
@@ -279,7 +285,7 @@ impl Workspace {
             ProjectSort::Newest => "Newest",
         };
         let style = theme::active_tab(view.sort != ProjectSort::Original);
-        let control = theme::keycap_action("s", label, style);
+        let control = theme::keycap_action("s", &format!("{label}{arrow}"), style);
 
         let area = Rect {
             x: heading.right() - width,
