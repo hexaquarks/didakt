@@ -185,6 +185,28 @@ fn a_record_without_subject_metadata_can_still_be_found() {
 }
 
 #[test]
+fn large_records_load_in_full_and_reject_trailing_data() {
+    let profile = tempdir().unwrap();
+    let library = Library::new(profile.path().to_path_buf());
+    let mut long = paper(NonZeroU32::MIN, &["astro-ph.GA"]);
+    long.summary = "銀河".repeat(4096);
+
+    let saved = library
+        .save(long.clone(), ReadingPosition::default())
+        .unwrap();
+    assert_eq!(library.load().unwrap().entries(), &[saved]);
+
+    let path = profile.path().join(format!("{}.json", long.id));
+    let mut data = fs::read(&path).unwrap();
+    data.extend_from_slice(b" {}");
+    fs::write(&path, &data).unwrap();
+
+    assert_eq!(library.load().unwrap().unreadable_records(), 1);
+    assert!(library.ensure_saved(long).is_err());
+    assert_eq!(fs::read(path).unwrap(), data);
+}
+
+#[test]
 fn a_damaged_record_does_not_hide_other_saved_papers() {
     let profile = tempdir().unwrap();
     let library = Library::new(profile.path().to_path_buf());

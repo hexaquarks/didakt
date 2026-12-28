@@ -1,5 +1,6 @@
-use std::{collections::HashMap, io, path::Path};
+use std::{fs, io, num::NonZeroUsize, path::Path};
 
+use lru::LruCache;
 use time::OffsetDateTime;
 
 use crate::{
@@ -21,9 +22,9 @@ pub(super) enum QueueJob {
         initial_position: Option<ReadingPosition>,
     },
     Opened(PaperId, OffsetDateTime),
-    Finish(PaperId),
-    Remove(PaperId),
-    Move(PaperId, MoveDirection),
+    Finish(PaperId, OffsetDateTime),
+    Remove(PaperId, OffsetDateTime),
+    Move(PaperId, OffsetDateTime, MoveDirection),
     Undo(QueueUndo),
 }
 
@@ -36,11 +37,6 @@ pub(super) struct QueueReply {
 pub(super) struct QueueSnapshot {
     pub(super) queue: ReadingQueue,
     pub(super) outcome: QueueOutcome,
-    pub(super) details: HashMap<PaperId, QueueDetails>,
-}
-
-pub(super) struct QueueDetails {
-    pub(super) pdf_status: QueuePdfStatus,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,17 +46,36 @@ pub(super) enum QueuePdfStatus {
     Unavailable,
 }
 
-#[derive(Default)]
+// Reuse validation across queue visits and Notebook sources without retaining
+// every edition ever seen during a long session.
+const RECENT_PDF_CHECKS: NonZeroUsize = NonZeroUsize::new(128).unwrap();
+
 pub(super) struct QueuePdfChecks {
-    by_edition: HashMap<PaperId, (CachedPdfRevision, QueuePdfStatus)>,
+    ready: LruCache<PaperId, CachedPdfRevision>,
+}
+
+impl Default for QueuePdfChecks {
+    fn default() -> Self {
+        Self {
+            ready: LruCache::new(RECENT_PDF_CHECKS),
+        }
+    }
 }
 
 impl QueuePdfChecks {
+    pub(super) fn cached_status(&mut self, cache: &PdfCache, id: &PaperId) -> QueuePdfStatus {
+        match cache.cached_path(id) {
+            Ok(path) => self.status(id, &path),
+            Err(_) => QueuePdfStatus::Unavailable,
+        }
+    }
+
     pub(super) fn status(&mut self, id: &PaperId, path: &Path) -> QueuePdfStatus {
-        let revision = match CachedPdfRevision::read(path) {
-            Ok(revision) => revision,
+        // Edition checks can read the entire file. Reject special files before opening them.
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
             Err(error) => {
-                self.by_edition.remove(id);
+                self.ready.pop(id);
                 return if error.kind() == io::ErrorKind::NotFound {
                     QueuePdfStatus::Missing
                 } else {
@@ -68,43 +83,44 @@ impl QueuePdfChecks {
                 };
             }
         };
-        if let Some(&(checked, status)) = self.by_edition.get(id)
-            && checked == revision
-        {
-            return status;
+
+        if !metadata.is_file() {
+            self.ready.pop(id);
+            return QueuePdfStatus::Unavailable;
+        }
+        let Ok(revision) = CachedPdfRevision::from_metadata(&metadata) else {
+            self.ready.pop(id);
+            return QueuePdfStatus::Unavailable;
+        };
+
+        if self.ready.get(id) == Some(&revision) {
+            return QueuePdfStatus::Ready;
         }
 
-        let status = if check_edition(id, path)
+        self.ready.pop(id);
+        if check_edition(id, path)
             .and_then(|_| validate_cached_pdf(path))
-            .is_ok()
+            .is_err()
         {
-            QueuePdfStatus::Ready
-        } else {
-            QueuePdfStatus::Unavailable
-        };
-        // An atomic replacement can race with PDF validation. Only report the revision it checked.
-        if CachedPdfRevision::read(path).ok() != Some(revision) {
-            self.by_edition.remove(id);
             return QueuePdfStatus::Unavailable;
         }
 
-        // Without file identity, validate again on the next queue worker request.
-        if cfg!(unix) {
-            self.by_edition.insert(id.clone(), (revision, status));
+        // An atomic replacement can race with PDF validation. Only report the revision it checked.
+        if CachedPdfRevision::read(path).ok() != Some(revision) {
+            return QueuePdfStatus::Unavailable;
         }
 
-        status
+        // Retry failures on refresh. Only reuse success when file identity is available.
+        if cfg!(unix) {
+            self.ready.put(id.clone(), revision);
+        }
+
+        QueuePdfStatus::Ready
     }
 }
 
 impl QueueJob {
-    pub(super) fn run(
-        self,
-        library: &Library,
-        store: &ResearchStore,
-        cache: &PdfCache,
-        checks: &mut QueuePdfChecks,
-    ) -> QueueReply {
+    pub(super) fn run(self, library: &Library, store: &ResearchStore) -> QueueReply {
         let saved = match &self {
             Self::SaveAndAdd {
                 paper,
@@ -127,14 +143,10 @@ impl QueueJob {
             }
             _ => None,
         };
-        let result = self.apply(store).map(|(queue, outcome)| {
-            let details = paper_details(&queue, cache, checks);
-            QueueSnapshot {
-                queue,
-                outcome,
-                details,
-            }
-        });
+        let result = self
+            .apply(store)
+            .map(|(queue, outcome)| QueueSnapshot { queue, outcome });
+
         // A competing unlink can win after ensure_saved releases the library lock.
         let saved = if result
             .as_ref()
@@ -175,7 +187,13 @@ impl QueueJob {
         let update = if matches!(self, Self::Opened(..)) {
             store.apply_queue(self.command())?
         } else {
-            store.apply_queue_with(|| self.command())?
+            let expected = match self {
+                Self::Move(id, since, _) | Self::Finish(id, since) | Self::Remove(id, since) => {
+                    Some((id, *since))
+                }
+                _ => None,
+            };
+            store.apply_queue_with(expected, || self.command())?
         };
         Ok((update.queue, update.outcome))
     }
@@ -194,9 +212,9 @@ impl QueueJob {
                 id: id.clone(),
                 at: *at,
             },
-            Self::Finish(id) => QueueCommand::Finish(id.clone()),
-            Self::Remove(id) => QueueCommand::Remove(id.clone()),
-            Self::Move(id, direction) => QueueCommand::Move {
+            Self::Finish(id, _) => QueueCommand::Finish(id.clone()),
+            Self::Remove(id, _) => QueueCommand::Remove(id.clone()),
+            Self::Move(id, _, direction) => QueueCommand::Move {
                 id: id.clone(),
                 direction: *direction,
             },
@@ -208,35 +226,39 @@ impl QueueJob {
     }
 }
 
-fn paper_details(
-    queue: &ReadingQueue,
-    cache: &PdfCache,
-    checks: &mut QueuePdfChecks,
-) -> HashMap<PaperId, QueueDetails> {
-    let ids = queue
-        .reading()
-        .iter()
-        .map(|entry| &entry.id)
-        .chain(queue.up_next().iter().map(|entry| &entry.id));
-    let details = ids
-        .filter_map(|id| {
-            let path = cache.cached_path(id).ok()?;
-            let details = QueueDetails {
-                pdf_status: checks.status(id, &path),
-            };
-            Some((id.clone(), details))
-        })
-        .collect::<HashMap<_, _>>();
-    checks.by_edition.retain(|id, _| details.contains_key(id));
-
-    details
-}
-
 #[cfg(test)]
 mod tests {
     use std::{fs, num::NonZeroU32};
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn queue_reuses_only_recent_successful_checks() {
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().join("paper.pdf");
+        fs::write(
+            &path,
+            include_bytes!("../../tests/fixtures/physical-pages.pdf"),
+        )
+        .unwrap();
+
+        let mut checks = QueuePdfChecks {
+            ready: LruCache::new(NonZeroUsize::MIN),
+        };
+        let first = PaperId::new("2601.12345", NonZeroU32::MIN);
+        let second = PaperId::new("2601.12346", NonZeroU32::MIN);
+        assert_eq!(checks.status(&first, &path), QueuePdfStatus::Ready);
+        assert!(checks.ready.contains(&first));
+
+        assert_eq!(checks.status(&second, &path), QueuePdfStatus::Ready);
+        assert!(!checks.ready.contains(&first));
+        assert!(checks.ready.contains(&second));
+
+        fs::write(&path, b"damaged").unwrap();
+        assert_eq!(checks.status(&second, &path), QueuePdfStatus::Unavailable);
+        assert!(checks.ready.is_empty());
+    }
 
     #[test]
     fn queue_rejects_a_readable_but_different_openalex_copy() {
@@ -320,22 +342,19 @@ mod tests {
             opened_at: None,
             initial_position: None,
         }
-        .run(&library, &store, &cache, &mut checks)
+        .run(&library, &store)
         .result
         .unwrap();
         assert_eq!(
-            queued.details[&paper.id].pdf_status,
+            checks.cached_status(&cache, &queued.queue.up_next()[0].id),
             QueuePdfStatus::Missing
         );
         assert_eq!(queued.queue.up_next()[0].id, paper.id);
 
         fs::write(&path, b"%PDF-1.7\nAn incomplete PDF").unwrap();
-        let damaged = QueueJob::Refresh
-            .run(&library, &store, &cache, &mut checks)
-            .result
-            .unwrap();
+        let damaged = QueueJob::Refresh.run(&library, &store).result.unwrap();
         assert_eq!(
-            damaged.details[&paper.id].pdf_status,
+            checks.cached_status(&cache, &damaged.queue.up_next()[0].id),
             QueuePdfStatus::Unavailable
         );
 
@@ -346,12 +365,9 @@ mod tests {
         )
         .unwrap();
         fs::rename(replacement, &path).unwrap();
-        let repaired = QueueJob::Refresh
-            .run(&library, &store, &cache, &mut checks)
-            .result
-            .unwrap();
+        let repaired = QueueJob::Refresh.run(&library, &store).result.unwrap();
         assert_eq!(
-            repaired.details[&paper.id].pdf_status,
+            checks.cached_status(&cache, &repaired.queue.up_next()[0].id),
             QueuePdfStatus::Ready
         );
         assert_eq!(repaired.queue.up_next()[0].id, paper.id);

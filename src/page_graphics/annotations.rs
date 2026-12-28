@@ -51,17 +51,56 @@ pub(super) struct Highlight {
 }
 
 pub(super) enum HighlightEdit {
-    Paint(Passage, Ink),
+    Paint {
+        pages: Passage,
+        previous: Option<Ink>,
+        color: Ink,
+    },
     Remove {
         selected: Passage,
         target: Option<Highlight>,
     },
 }
 
+// Extraction can finish after earlier writes refresh the reader. Keep the marks
+// the reader saw when requesting this edit until its exact passage is available.
+pub(super) struct HighlightRequest {
+    visible: Arc<[Highlight]>,
+    pub(super) color: Option<Ink>,
+}
+
+impl HighlightRequest {
+    pub(super) fn prepare(&self, pages: Passage) -> HighlightEdit {
+        match self.color {
+            Some(color) => HighlightEdit::Paint {
+                previous: color_at(&self.visible, &pages),
+                pages,
+                color,
+            },
+            None => {
+                let target = Annotations::removal_target(&self.visible, &pages);
+                HighlightEdit::Remove {
+                    selected: pages,
+                    target: target.cloned(),
+                }
+            }
+        }
+    }
+}
+
+impl HighlightEdit {
+    pub(super) fn matches(&self, passage: &Passage, ink: Option<Ink>) -> bool {
+        match self {
+            Self::Paint { pages, color, .. } => pages == passage && Some(*color) == ink,
+            Self::Remove { selected, .. } => selected == passage && ink.is_none(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Annotations {
     store: Option<(Library, PaperId)>,
-    marks: Vec<Highlight>,
+    marks: Arc<[Highlight]>,
     // Keep paint order intact when navigating in document order.
     order: Vec<usize>,
     pub(super) focused: Option<Arc<Passage>>,
@@ -86,7 +125,7 @@ impl Annotations {
         let mut annotations = Self {
             store: Some((library, id.clone())),
             unreadable: result.is_err(),
-            marks: result.unwrap_or_default(),
+            marks: result.unwrap_or_default().into(),
             revision: 1,
             ..Self::default()
         };
@@ -149,7 +188,7 @@ impl Annotations {
 
     pub(super) fn lines(&self, page: usize) -> Vec<(Region, Ink)> {
         let mut lines = Vec::new();
-        for mark in &self.marks {
+        for mark in self.marks.iter() {
             if let Some(regions) = mark.pages.get(&page) {
                 lines.extend(regions.iter().map(|line| (*line, mark.color)));
             }
@@ -191,30 +230,34 @@ impl Annotations {
     }
 
     pub(super) fn update(&mut self, pages: Passage, color: Option<Ink>) -> io::Result<bool> {
-        let edit = self.prepare(pages, color);
+        let edit = self.request(color).prepare(pages);
         self.apply(&edit)
     }
 
-    pub(super) fn prepare(&self, pages: Passage, color: Option<Ink>) -> HighlightEdit {
-        match color {
-            Some(ink) => HighlightEdit::Paint(pages, ink),
-            None => {
-                // A retry must still refer to the mark the reader saw, even
-                // if a different edit refreshed our copy in the meantime.
-                let target = Self::removal_target(&self.marks, &pages);
-                HighlightEdit::Remove {
-                    selected: pages,
-                    target: target.cloned(),
-                }
-            }
+    pub(super) fn request(&self, color: Option<Ink>) -> HighlightRequest {
+        HighlightRequest {
+            visible: Arc::clone(&self.marks),
+            color,
         }
     }
 
     pub(super) fn apply(&mut self, edit: &HighlightEdit) -> io::Result<bool> {
         match edit {
-            HighlightEdit::Paint(pages, color) => {
+            HighlightEdit::Paint {
+                pages,
+                previous,
+                color,
+            } => {
                 validate(pages)?;
                 self.edit(|marks, _| {
+                    let current = color_at(marks, pages);
+                    if current == Some(*color) {
+                        return true;
+                    }
+                    if current != *previous {
+                        return false;
+                    }
+
                     marks.retain(|mark| mark.pages != *pages);
                     marks.push(Highlight {
                         pages: pages.clone(),
@@ -261,16 +304,24 @@ impl Annotations {
 
             let mut file = NamedTempFile::new_in(&directory)?;
             serde_json::to_writer(&mut file, &marks)?;
+            file.as_file().sync_all()?;
             file.persist(directory.join(filename(id)?))?;
         }
 
         // Even a skipped removal can reveal another reader's recolor.
-        self.marks = marks;
+        self.marks = marks.into();
         self.reindex();
         self.unreadable = false;
         self.revision += 1;
         Ok(changed)
     }
+}
+
+fn color_at(marks: &[Highlight], pages: &Passage) -> Option<Ink> {
+    marks
+        .iter()
+        .find(|mark| mark.pages == *pages)
+        .map(|mark| mark.color)
 }
 
 fn filename(id: &PaperId) -> io::Result<String> {
@@ -380,6 +431,44 @@ mod tests {
 
         let other = PaperId::new(id.work_id(), NonZeroU32::new(2).unwrap());
         assert!(Annotations::open(directory.path(), &other).marks.is_empty());
+    }
+
+    #[test]
+    fn retrying_a_failed_recolor_preserves_a_concurrent_color_or_removal() {
+        for competing_color in [Some(Ink::Pink), None] {
+            let profile = tempfile::tempdir().unwrap();
+            let id = PaperId::new("2401.12345", NonZeroU32::MIN);
+            let mut reader = Annotations::open(profile.path(), &id);
+            reader.update(passage(1), Some(Ink::Yellow)).unwrap();
+
+            let edit = reader.request(Some(Ink::Green)).prepare(passage(1));
+            let library = Library::new(profile.path().to_owned());
+            let lock = library.lock_writes().unwrap();
+            assert_eq!(
+                reader.apply(&edit).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            drop(lock);
+
+            let mut peer = Annotations::open(profile.path(), &id);
+            peer.update(passage(1), competing_color).unwrap();
+            peer.update(passage(2), Some(Ink::Purple)).unwrap();
+            let path = profile
+                .path()
+                .join("highlights")
+                .join(filename(&id).unwrap());
+            let newer = fs::read(&path).unwrap();
+
+            assert!(!reader.apply(&edit).unwrap());
+            assert_eq!(fs::read(&path).unwrap(), newer);
+            assert_eq!(reader.lines(1), peer.lines(1));
+            assert_eq!(reader.lines(2), peer.lines(2));
+
+            assert!(reader.update(passage(1), Some(Ink::Green)).unwrap());
+            let reopened = Annotations::open(profile.path(), &id);
+            assert_eq!(reopened.lines(1)[0].1, Ink::Green);
+            assert_eq!(reopened.lines(2), peer.lines(2));
+        }
     }
 
     #[test]

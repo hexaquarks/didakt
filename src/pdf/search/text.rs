@@ -96,7 +96,7 @@ struct Glyph {
 }
 
 impl TextBlock for Block {
-    fn line_break(&mut self) {
+    fn line_break(&mut self, _: Node<'_, '_>) {
         self.space();
     }
 
@@ -159,7 +159,7 @@ impl Block {
 }
 
 pub(super) trait TextBlock: Default {
-    fn line_break(&mut self);
+    fn line_break(&mut self, line: Node<'_, '_>);
     fn push(&mut self, value: &str, line: usize, region: Region);
 }
 
@@ -180,7 +180,7 @@ pub(super) fn visit_blocks<B: TextBlock>(xml: &str, mut visit: impl FnMut(B)) ->
             .filter(|node| node.has_tag_name("line"))
             .enumerate()
         {
-            text.line_break();
+            text.line_break(line);
 
             for glyph in line.descendants().filter(|node| node.has_tag_name("char")) {
                 let value = glyph.attribute("c").ok_or_else(invalid_geometry)?;

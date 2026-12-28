@@ -94,6 +94,13 @@ fn press(workspace: &mut Workspace, code: KeyCode) {
 fn prefix(workspace: &mut Workspace, command: char) {
     let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     press(workspace, KeyCode::Char(command));
+    if command == 'g' {
+        let dialog = workspace.source_dialog.as_deref().unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();
+        terminal
+            .draw(|frame| workspace.draw_source_dialog(frame, dialog))
+            .unwrap();
+    }
 }
 
 fn seed(workspace: &mut Workspace) {
@@ -215,6 +222,8 @@ fn reader_actions_target_the_external_record_and_note_escape_restores_the_reader
     render(&workspace, 120, 28);
     press(&mut workspace, KeyCode::Enter);
     assert!(workspace.paper_information.is_some());
+    let information = render(&workspace, 120, 28);
+    assert!(information.contains("y  Cite"), "{information}");
     press(&mut workspace, KeyCode::Char(cite::KEY));
     let cited = render(&workspace, 120, 28);
     assert!(cited.contains("OpenAlex W22"), "{cited}");
@@ -1277,18 +1286,18 @@ fn an_actions_marker_without_a_label_cannot_run_a_command() {
     seed(&mut workspace);
     render(&workspace, 66, 13);
     press(&mut workspace, KeyCode::Char('a'));
-    let clipped = render(&workspace, 1, 4);
+    let clipped = render(&workspace, 4, 4);
     assert!(clipped.contains('❯'), "{clipped}");
 
     press(&mut workspace, KeyCode::Enter);
     assert!(workspace.actions.is_some());
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        column: 0,
-        row: 3,
+        column: 1,
+        row: 2,
         modifiers: KeyModifiers::NONE,
     };
-    workspace.handle_mouse(click, Rect::new(0, 0, 1, 4));
+    workspace.handle_mouse(click, Rect::new(0, 0, 4, 4));
     assert!(workspace.actions.is_some());
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.actions.is_none());

@@ -1,6 +1,7 @@
 // Adapted from Texo 0.4.0 chat_view.rs and chat_transcript.rs. See LICENSE.
 
 mod composer;
+mod history;
 pub(super) mod selection;
 mod viewport;
 
@@ -39,8 +40,10 @@ const MIN_TRANSCRIPT_ROWS: u16 = MIN_HISTORY_ROWS + COMPOSER_GAP_ROWS;
 const MIN_TRANSCRIPT_WITH_HEADING_ROWS: u16 = HEADING_ROWS + HEADER_GAP_ROWS + MIN_TRANSCRIPT_ROWS;
 const INPUT_VERTICAL_PADDING: u16 = 1;
 const MIN_SPARE_ROWS_FOR_HEADER_GAP: u16 = 11;
-const MIN_PADDED_COMPOSER_WIDTH: u16 = 38;
+const MIN_PADDED_COMPOSER_WIDTH: u16 = 24;
+const WIDE_STATUS_WIDTH: u16 = 38;
 const HISTORY_ROWS_BEFORE_PADDING: u16 = 6;
+const PADDED_INPUT_SPARE_ROWS: u16 = HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2;
 const MIN_HISTORY_ROWS: u16 = 1;
 const CHAT_TAB_SPACES: &str = "    ";
 // Reserve a separator, an answer heading, its blank line, and the first body row.
@@ -61,6 +64,10 @@ impl Assistant {
     ) {
         if area.is_empty() {
             self.selection.take();
+            self.citations.borrow_mut().hide();
+            if let Some(chat) = self.conversation() {
+                chat.transcript.borrow_mut().hide_controls();
+            }
             return;
         }
 
@@ -68,6 +75,7 @@ impl Assistant {
         let inner = theme::paper_side_content(area);
         let (Some(conversation), Some(_)) = (self.conversation(), current_page) else {
             self.selection.take();
+            self.citations.borrow_mut().hide();
             let message_area = Rect::new(
                 inner.x,
                 inner.y + 1,
@@ -84,13 +92,7 @@ impl Assistant {
         let feedback = self.feedback(inner.width);
         let feedback_height = self.feedback_height(inner, &feedback);
         let has_transcript = !self.turns().is_empty() || self.is_pending();
-        let layout = ChatLayout::new(
-            inner,
-            feedback_height,
-            conversation,
-            self.is_question_pending(),
-            has_transcript,
-        );
+        let layout = ChatLayout::new(inner, feedback_height, conversation, has_transcript);
 
         let mut visible = VisibleText::default();
         if has_transcript {
@@ -108,9 +110,15 @@ impl Assistant {
 
             let mut transcript = conversation.transcript.borrow_mut();
             if self.command_suggestions_open() {
-                transcript.button = Rect::default();
+                transcript.hide_controls();
             } else {
-                transcript.draw_button(frame, layout.gap);
+                // Use the pane inset for the track when available. The shaded
+                // question keeps its full width, including both padding rows.
+                let mut track = layout.history;
+                if !track.is_empty() && track.right() < area.right() {
+                    track.width += 1;
+                }
+                transcript.draw_controls(frame, track, layout.gap, focused);
             }
 
             if focused {
@@ -118,6 +126,7 @@ impl Assistant {
             }
         } else {
             conversation.transcript.take();
+            self.citations.borrow_mut().hide();
         }
 
         frame.render_widget(feedback, layout.feedback);
@@ -151,17 +160,19 @@ impl Assistant {
             layout.input,
             layout.padding,
             conversation,
-            focused && !self.is_pending() && !self.citations.borrow().has_focus(),
+            focused && !self.citations.borrow().has_focus(),
             !self.selection.borrow().selecting(),
         );
         self.selection.borrow_mut().update(frame, visible);
-        draw_chat_status(
-            frame,
-            layout.status,
-            self.model_label(),
-            self.status_level(),
-            self.usage,
-        );
+        if !layout.status.is_empty() {
+            draw_chat_status(
+                frame,
+                inner,
+                self.model_label(),
+                self.status_level(),
+                self.usage,
+            );
+        }
 
         if focused && !self.is_pending() {
             let menu = layout.history.union(layout.feedback);
@@ -171,20 +182,15 @@ impl Assistant {
     }
 
     fn editable_layout(&self, area: Rect) -> Option<ChatLayout<'_>> {
-        if self.is_pending() {
-            return None;
-        }
-
         let inner = theme::paper_side_content(area);
         let feedback = self.feedback(inner.width);
         let feedback_height = self.feedback_height(inner, &feedback);
-        let has_transcript = !self.turns().is_empty();
+        let has_transcript = !self.turns().is_empty() || self.is_pending();
 
         Some(ChatLayout::new(
             inner,
             feedback_height,
             self.conversation()?,
-            false,
             has_transcript,
         ))
     }
@@ -261,9 +267,11 @@ fn notice_style(notice: Notice) -> (&'static str, Style) {
             ("! ", Style::new().fg(theme::ERROR))
         }
         Notice::Cancelled => ("– ", theme::muted()),
-        Notice::LoadingText | Notice::RetryingText | Notice::TextReady | Notice::NoEvidence => {
-            ("", theme::muted())
-        }
+        Notice::LoadingText
+        | Notice::RetryingText
+        | Notice::TextReady
+        | Notice::NoEvidence
+        | Notice::PageWithoutText(_) => ("", theme::muted()),
     }
 }
 
@@ -283,7 +291,6 @@ impl<'a> ChatLayout<'a> {
         inner: Rect,
         feedback_height: u16,
         conversation: &'a Conversation,
-        question_pending: bool,
         has_transcript: bool,
     ) -> Self {
         let remaining = inner
@@ -299,23 +306,30 @@ impl<'a> ChatLayout<'a> {
         } else {
             0
         };
-        let padded =
-            inner.width >= MIN_PADDED_COMPOSER_WIDTH && spare_rows > HISTORY_ROWS_BEFORE_PADDING;
+
+        // The two gaps are already spoken for. On short screens give those
+        // rows to the answer before adding padding to both prompt and draft.
+        let transcript_gap = if has_transcript && heading_height > 0 {
+            HEADER_GAP_ROWS
+        } else {
+            0
+        };
+        let space_for_padding = spare_rows.saturating_sub(transcript_gap + composer_gap);
+        let padding = if inner.width >= MIN_PADDED_COMPOSER_WIDTH
+            && space_for_padding >= PADDED_INPUT_SPARE_ROWS
+        {
+            INPUT_VERTICAL_PADDING
+        } else {
+            0
+        };
 
         let header_gap = if heading_height > 0
-            && (has_transcript || (padded && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP))
+            && (has_transcript || (padding > 0 && spare_rows >= MIN_SPARE_ROWS_FOR_HEADER_GAP))
         {
             HEADER_GAP_ROWS
         } else {
             0
         };
-
-        let padding =
-            if padded && spare_rows >= HISTORY_ROWS_BEFORE_PADDING + INPUT_VERTICAL_PADDING * 2 {
-                INPUT_VERTICAL_PADDING
-            } else {
-                0
-            };
 
         let composer_spare_rows = spare_rows.saturating_sub(header_gap + composer_gap);
         let extra_rows = composer_spare_rows.saturating_sub(MIN_HISTORY_ROWS + padding * 2);
@@ -332,11 +346,7 @@ impl<'a> ChatLayout<'a> {
         }
         conversation.draft_width.set(width);
 
-        let composer_rows = if question_pending {
-            MIN_COMPOSER_ROWS
-        } else {
-            draft.height().min(usize::from(capacity)) as u16
-        };
+        let composer_rows = draft.height().min(usize::from(capacity)) as u16;
 
         let [_, _, history, feedback_area, gap, input, status] = Layout::vertical([
             Constraint::Length(heading_height),
@@ -348,12 +358,6 @@ impl<'a> ChatLayout<'a> {
             Constraint::Length(status_height),
         ])
         .areas(inner);
-
-        let mut draft = if question_pending && !history.is_empty() {
-            DraftRows::new("", 0, width)
-        } else {
-            draft
-        };
 
         let content = composer::input_block(padding).inner(input);
         draft.fit_viewport(content.height, &conversation.draft_scroll.borrow());
@@ -373,14 +377,20 @@ impl<'a> ChatLayout<'a> {
 
 pub(super) fn draw_chat_status(
     frame: &mut Frame,
-    area: Rect,
+    chat: Rect,
     model: &str,
     selected_level: Option<ExplanationLevel>,
     usage: Usage,
 ) {
     // Anchor the label independently of the draft height, including while the picker is open.
-    let inset = u16::from(area.width >= MIN_PADDED_COMPOSER_WIDTH);
-    let area = area.inner(Margin::new(inset, 0));
+    let Some(row) = chat.rows().next_back() else {
+        return;
+    };
+
+    let empty_input_height = HEADING_AND_STATUS_ROWS + MIN_COMPOSER_ROWS + PADDED_INPUT_SPARE_ROWS;
+    let padded = chat.width >= WIDE_STATUS_WIDTH
+        || (chat.width >= MIN_PADDED_COMPOSER_WIDTH && chat.height >= empty_input_height);
+    let area = row.inner(Margin::new(u16::from(padded), 0));
     let available = area.width.saturating_sub(model.cell_width());
     let level = selected_level.map(|level| status_level_label(level, available));
     let level_width = level.map_or(0, |text| text.cell_width() + 1);
@@ -480,72 +490,57 @@ fn draw_transcript(
     citations: &mut citations::Citations,
 ) -> VisibleText {
     let mut visible = VisibleText::default();
-    let mut wraps = SoftWraps::default();
-    let mut links = Vec::new();
     if area.is_empty() || (turns.is_empty() && pending.is_none()) {
+        citations.hide();
         return visible;
     }
 
     let width = usize::from(area.width)
         .saturating_sub(CONTINUATION.len() + 1)
         .max(1);
-    let mut rows = Vec::new();
-    let mut question_start = 0;
-    let mut question_end = 0;
-
-    for turn in turns {
-        question_start = rows.len();
-        append_prompt(&mut rows, &mut wraps, &turn.question, width, compact);
-        question_end = rows.len();
-        append_reply_rows(
-            &mut rows,
-            &mut wraps,
-            &mut links,
-            Reply::Complete(turn),
-            width,
-        );
-        rows.push(Line::default());
-    }
-
-    if let Some((question, partial_answer)) = pending {
-        append_prompt(&mut rows, &mut wraps, question, width, compact);
-
-        if let Some(source) = partial_answer {
-            append_reply_rows(
-                &mut rows,
-                &mut wraps,
-                &mut links,
-                Reply::Partial(source),
-                width,
-            );
-        }
-    } else {
-        rows.pop();
-    }
-
-    // Restored conversations open at the last question. Live replies follow the bottom.
-    let height = usize::from(area.height);
-    let question_tail = 1 + usize::from(!compact);
-    let mut preview_rows = height.saturating_sub(question_tail).min(REPLY_PREVIEW_ROWS);
-    if rows.len() > question_end {
-        preview_rows = preview_rows.max(SEPARATOR_AND_FIRST_LINE);
-    }
-
-    let saved_history_start =
-        question_start.max((question_end + preview_rows).saturating_sub(height));
     let mut transcript = conversation.transcript.borrow_mut();
-    let requested = transcript.layout(&rows, &wraps, area.height, saved_history_start);
-    let (offset, first_visible) = citations.update(links, area, requested, &rows);
+    let mut history = transcript
+        .history
+        .take()
+        .filter(|history| history.matches(turns, width, compact))
+        .unwrap_or_else(|| history::History::new(turns, width, compact));
+    let completed_rows = history.rows.len();
+    if let Some((question, preview)) = pending {
+        history.append_pending(question, preview);
+    }
+
+    let saved_history_start = history.opening_offset(area.height);
+    let requested = transcript.layout(
+        &history.rows,
+        &history.wraps,
+        area.height,
+        saved_history_start,
+    );
+
+    // The transcript already reserves the rightmost cell when wrapping.
+    let mut content = area;
+    if transcript.bottom > 0 && content.width > 1 {
+        content.width -= 1;
+    }
+
+    let (offset, first_visible) =
+        citations.update(history.links.clone(), content, requested, &history.rows);
     transcript.apply_layout(requested, offset);
 
     for (row, (index, line)) in
-        (area.top()..area.bottom()).zip(rows.iter().enumerate().skip(first_visible))
+        (area.top()..area.bottom()).zip(history.rows.iter().enumerate().skip(first_visible))
     {
         let row_area = Rect::new(area.x, row, area.width, 1);
         frame.buffer_mut().set_style(row_area, line.style);
         frame.render_widget(line, row_area);
-        visible.transcript_row(row_area, line, wraps.get(&index));
+        let text_area = Rect::new(content.x, row, content.width, 1);
+        visible.transcript_row(text_area, line, history.wraps.get(&index));
     }
+
+    if pending.is_some() {
+        history.discard_pending(completed_rows);
+    }
+    transcript.history = Some(history);
     visible
 }
 

@@ -34,6 +34,79 @@ fn press(workspace: &mut Workspace, key: KeyCode) {
 }
 
 #[test]
+fn export_history_records_only_completed_writes_and_keeps_replacements_distinct() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let pdf = root.path().join("pdf");
+    let path = root.path().join("survey.bib");
+    let mut workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+
+    let submit_path = |workspace: &mut Workspace, terminal: &mut Terminal<TestBackend>| {
+        workspace.open_bibliography(vec![paper()], 0, "Survey");
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        press(workspace, KeyCode::Enter);
+        assert!(workspace.handle_paste(path.to_str().unwrap().to_owned()));
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        press(workspace, KeyCode::Enter);
+    };
+
+    submit_path(&mut workspace, &mut terminal);
+    let original = fs::read_to_string(&path).unwrap();
+    for _ in 0..2 {
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    }
+    press(&mut workspace, KeyCode::Enter);
+
+    submit_path(&mut workspace, &mut terminal);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Esc);
+
+    submit_path(&mut workspace, &mut terminal);
+    fs::write(&path, "changed elsewhere").unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    press(&mut workspace, KeyCode::Char('y'));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "changed elsewhere");
+
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(
+        terminal
+            .backend()
+            .to_string()
+            .contains("File changed during export")
+    );
+    press(&mut workspace, KeyCode::Enter);
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    press(&mut workspace, KeyCode::Char('y'));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    press(&mut workspace, KeyCode::Esc);
+
+    drop(workspace);
+    let mut reopened = Workspace::with_profile(library, pdf).unwrap();
+    reopened.show_activity();
+    wait(&mut reopened, |app| !app.activity.events.is_empty());
+
+    let events = &reopened.activity.events;
+    assert_eq!(events.len(), 2);
+    assert_ne!(events[0].id, events[1].id);
+    for event in events {
+        assert_eq!(event.action, Action::Exported);
+        assert_eq!(event.target, Target::ExportFile);
+        assert_eq!(event.label, path.canonicalize().unwrap().to_string_lossy());
+    }
+
+    let result = reopened.activity.recorder.resolve(events[0].clone());
+    assert!(result.recv().unwrap().is_none());
+
+    assert!(!reopened.activity.can_open());
+    press(&mut reopened, KeyCode::Enter);
+    assert!(reopened.activity.pending.is_none());
+    assert!(reopened.activity_screen());
+}
+
+#[test]
 fn only_adjacent_edits_and_reopens_of_the_same_edition_merge() {
     let mut paper = paper();
     let mut event = Event::paper(Action::Opened, &paper);

@@ -354,6 +354,9 @@ impl crate::pdf::PdfCache {
             })?;
         }
 
+        if matches!(id, PaperId::Doaj { .. }) {
+            return self.stage_publisher(url).await;
+        }
         self.stage_external(url).await
     }
 

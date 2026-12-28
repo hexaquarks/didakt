@@ -14,6 +14,7 @@ use crate::{
     theme,
     workspace::{
         Focus, Workspace,
+        choice_picker::{Choice, Picker},
         keybindings::{ADD_PAPERS_KEY, EXPORT_KEY, REMOVE_PAPER_KEY},
         library::{browser::Browser, paper_list_heading},
         library_worker::ProjectReply,
@@ -119,17 +120,30 @@ impl Workspace {
             .refresh_project(self.dashboard.saved(), members, view.sort);
     }
 
-    fn cycle_project_sort(&mut self) {
+    fn open_project_sort(&mut self) {
         if self.project_papers.browser.counts().0 < 2 {
             return;
         }
 
-        self.project_papers.sort = match self.project_papers.sort {
-            ProjectSort::Original => ProjectSort::Title,
-            ProjectSort::Title => ProjectSort::FirstAuthor,
-            ProjectSort::FirstAuthor => ProjectSort::Newest,
-            ProjectSort::Newest => ProjectSort::Original,
-        };
+        let choices = [
+            (ProjectSort::Original, "Original order"),
+            (ProjectSort::Title, "Title"),
+            (ProjectSort::FirstAuthor, "First author"),
+            (ProjectSort::Newest, "Newest"),
+        ];
+        self.choice_picker = Some(Picker::new(
+            "Sort project papers",
+            Choice::PaperOrder(self.project_papers.sort),
+            choices.map(|(sort, label)| (Choice::PaperOrder(sort), label.to_owned())),
+        ));
+    }
+
+    pub(in crate::workspace) fn apply_project_sort(&mut self, sort: ProjectSort) {
+        if self.project_papers.sort == sort || self.project_papers.browser.counts().0 < 2 {
+            return;
+        }
+
+        self.project_papers.sort = sort;
         self.reindex_project_papers();
         self.project_papers.browser.reveal_selection();
     }
@@ -173,8 +187,8 @@ impl Workspace {
         };
         match key.code {
             KeyCode::Char(EXPORT_KEY) if key.modifiers.is_empty() => self.export_project(id),
-            KeyCode::Char(ADD_PAPERS_KEY) => self.project_ui.show_add(id),
-            KeyCode::Char('s') if key.modifiers.is_empty() => self.cycle_project_sort(),
+            KeyCode::Char(ADD_PAPERS_KEY) => self.project_ui.show_add(id, self.dashboard.saved()),
+            KeyCode::Char('s') if key.modifiers.is_empty() => self.open_project_sort(),
             KeyCode::Char(REMOVE_PAPER_KEY) => {
                 if let Some(paper) = self.selected_project_paper().cloned() {
                     self.project_ui.show_remove(id, &paper);
@@ -184,7 +198,7 @@ impl Workspace {
                 if let Some(paper) = self.selected_project_paper().cloned() {
                     self.start_reader(paper, ReaderOrigin::ProjectPapers(id));
                 } else {
-                    self.project_ui.show_add(id);
+                    self.project_ui.show_add(id, self.dashboard.saved());
                 }
             }
             KeyCode::Esc if self.activity.project_origin == Some(id) => {
@@ -227,7 +241,7 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && self.project_papers.sort_area.get().contains(point)
         {
-            self.cycle_project_sort();
+            self.open_project_sort();
             return true;
         }
 
@@ -252,12 +266,18 @@ impl Workspace {
             "Author"
         };
 
-        // Keep the key and click target stationary across the entire cycle.
-        let width = padding + author.len() as u16;
-        if width > available {
+        // Keep the key and click target stationary when the order changes.
+        let minimum = padding + author.len() as u16;
+        if minimum > available {
             return heading;
         }
 
+        let arrow_width = Span::raw(" ▾").width() as u16;
+        let (width, arrow) = if available >= minimum + arrow_width {
+            (minimum + arrow_width, " ▾")
+        } else {
+            (minimum, "")
+        };
         let label = match view.sort {
             ProjectSort::Original => "Sort",
             ProjectSort::Title => "Title",
@@ -265,7 +285,7 @@ impl Workspace {
             ProjectSort::Newest => "Newest",
         };
         let style = theme::active_tab(view.sort != ProjectSort::Original);
-        let control = theme::keycap_action("s", label, style);
+        let control = theme::keycap_action("s", &format!("{label}{arrow}"), style);
 
         let area = Rect {
             x: heading.right() - width,

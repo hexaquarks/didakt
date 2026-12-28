@@ -179,7 +179,17 @@ impl SettingsDialog {
                 }
                 true
             }
-            Event::Mouse(mouse) => scroll.wheel(*mouse) || scroll.mouse(*mouse).is_some(),
+            Event::Mouse(mouse) => {
+                if !scroll.wheel(*mouse) && scroll.mouse(*mouse).is_none() {
+                    return false;
+                }
+                if let Control::Row(row) = self.focus {
+                    let window = scroll.start()..scroll.visible_end(Preference::ALL.len());
+                    let index = crate::scrollbar::clamp_selection(row as usize, &window);
+                    self.select(Control::Row(Preference::ALL[index]));
+                }
+                true
+            }
             _ => false,
         }
     }

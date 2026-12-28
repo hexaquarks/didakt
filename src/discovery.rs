@@ -22,13 +22,14 @@ pub enum Provider {
     Arxiv,
     OpenAlex,
     EuropePmc,
+    Doaj,
 }
 
 impl Provider {
     pub fn supports(self, feed: Feed) -> bool {
         match feed {
             Feed::Recent | Feed::BestMatch => true,
-            Feed::MostCited => self != Self::Arxiv,
+            Feed::MostCited => matches!(self, Self::OpenAlex | Self::EuropePmc),
             Feed::Hot | Feed::Popular => self == Self::Arxiv,
         }
     }
@@ -51,6 +52,7 @@ pub enum OpenAlexFilter {
 pub enum Route {
     Arxiv(Option<&'static str>),
     OpenAlex(Option<OpenAlexFilter>),
+    Doaj(Option<&'static str>),
     EuropePmc(Option<&'static str>),
 }
 
@@ -63,6 +65,7 @@ impl Route {
         match self {
             Self::Arxiv(_) => Provider::Arxiv,
             Self::OpenAlex(_) => Provider::OpenAlex,
+            Self::Doaj(_) => Provider::Doaj,
             Self::EuropePmc(_) => Provider::EuropePmc,
         }
     }
@@ -151,7 +154,7 @@ impl Client {
         let previous = self.sources.replace(sources);
         self.arxiv.set_enabled(sources.allows(Provider::Arxiv));
 
-        if [Provider::OpenAlex, Provider::EuropePmc]
+        if [Provider::OpenAlex, Provider::EuropePmc, Provider::Doaj]
             .into_iter()
             .any(|source| previous.allows(source) && !sources.allows(source))
             && let Some(client) = &self.openalex
@@ -169,6 +172,7 @@ impl Client {
         if !self.sources.get().allows(request.filter.provider()) {
             let message = match request.filter.provider() {
                 Provider::OpenAlex => "OpenAlex is disabled",
+                Provider::Doaj => "DOAJ is disabled",
                 Provider::EuropePmc => "Europe PMC is disabled",
                 Provider::Arxiv => "arXiv is disabled",
             };

@@ -19,10 +19,14 @@ pub(super) fn matches(paper: &Paper, terms: &[&str]) -> bool {
     }
 
     let title = paper.title.to_lowercase();
-    let authors = paper.authors.join(" ").to_lowercase();
-    terms
-        .iter()
-        .all(|term| title.contains(term) || authors.contains(term))
+    let mut authors = None;
+
+    terms.iter().all(|term| {
+        title.contains(term)
+            || authors
+                .get_or_insert_with(|| paper.authors.join(" ").to_lowercase())
+                .contains(term)
+    })
 }
 
 impl QueueView {

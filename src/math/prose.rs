@@ -73,7 +73,7 @@ fn is_inline_dollar_math(body: &str, following: &str) -> bool {
 }
 
 /// Return whole dollar runs and unescaped TeX delimiters with their byte offsets.
-fn tex_markers(source: &str) -> impl Iterator<Item = (usize, &str)> + Clone {
+pub(crate) fn tex_markers(source: &str) -> impl Iterator<Item = (usize, &str)> + Clone {
     let mut cursor = 0;
 
     std::iter::from_fn(move || {

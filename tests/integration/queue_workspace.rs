@@ -98,7 +98,7 @@ fn queue_filter_opens_the_matching_author_and_keeps_the_query_on_return() {
     enter_queue(&mut workspace);
     wait(&mut workspace, "Up next  2");
     key(&mut workspace, KeyCode::Char('/'));
-    assert!(workspace.handle_paste("LoVeLaCe".into()));
+    assert!(workspace.handle_paste("paper LoVeLaCe Ada".into()));
     key(&mut workspace, KeyCode::Enter);
     let filtered = wait(&mut workspace, "Up next  1");
     assert!(!filtered.contains("Hidden paper"), "{filtered}");
@@ -163,8 +163,10 @@ fn queue_filter_cancel_and_empty_results_keep_hidden_papers_safe() {
     assert!(workspace.handle_paste("started".into()));
     let preview = wait(&mut workspace, "Apply");
     assert!(!preview.contains("Next paper"), "{preview}");
+    assert!(!preview.contains("y  Cite"), "{preview}");
     key(&mut workspace, KeyCode::Esc);
     let cancelled = wait(&mut workspace, "Next paper");
+    assert!(cancelled.contains("y  Cite"), "{cancelled}");
     assert!(
         cancelled
             .lines()
@@ -438,7 +440,18 @@ fn queue_reserves_pdf_status_space_only_for_downloads_and_errors() {
     enter_queue(&mut workspace);
 
     for width in [120, 55] {
-        let queue = wait_at(&mut workspace, "Notes  2 words", width, 32);
+        // The visible PDFs are checked independently of the notes index.
+        let queue = wait_for_screen(
+            &mut workspace,
+            width,
+            32,
+            "notes and PDF statuses",
+            |screen| {
+                screen.contains("Notes  2 words")
+                    && screen.contains("PDF downloads on open")
+                    && screen.contains("Cached PDF unavailable")
+            },
+        );
         assert!(!queue.contains("PDF on disk"), "{queue}");
         assert!(queue.contains("━   0%"), "{queue}");
         assert!(!queue.contains("0%  |"), "{queue}");
@@ -457,6 +470,42 @@ fn queue_reserves_pdf_status_space_only_for_downloads_and_errors() {
             "{queue}"
         );
     }
+}
+
+#[test]
+fn queue_rechecks_files_when_scrolling_back_and_refreshing() {
+    let profile = Profile::new();
+    let first = profile.save_and_queue("2611.34930", "First paper", 1, false);
+    for page in 2..=9 {
+        let id = format!("2611.3493{page}");
+        profile.save_and_queue(&id, "Later paper", page, true);
+    }
+
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait_at(&mut workspace, "Page 1  |  PDF downloads on open", 80, 18);
+
+    key(&mut workspace, KeyCode::End);
+    let last = wait_at(&mut workspace, "Page 9", 80, 18);
+    assert!(!last.contains("First paper"), "{last}");
+
+    let path = profile.pdf().join(format!("{}.pdf", first.id));
+    fs::write(&path, b"broken").unwrap();
+    key(&mut workspace, KeyCode::Home);
+    wait_at(&mut workspace, "Page 1  |  Cached PDF unavailable", 80, 18);
+
+    fs::remove_file(&path).unwrap();
+    key(&mut workspace, KeyCode::Char('r'));
+    wait_at(&mut workspace, "Page 1  |  PDF downloads on open", 55, 18);
+
+    let toggle_tree = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    assert!(workspace.handle_key(toggle_tree).is_continue());
+    let sidebar = wait_at(&mut workspace, "Saved papers", 55, 18);
+    assert!(!sidebar.contains("First paper"), "{sidebar}");
+
+    fs::write(&path, b"damaged while hidden").unwrap();
+    assert!(workspace.handle_key(toggle_tree).is_continue());
+    wait_at(&mut workspace, "Page 1  |  Cached PDF unavailable", 55, 18);
 }
 
 #[test]
@@ -597,6 +646,44 @@ fn compact_pdf_opened_from_saved_keeps_actions_for_a_queued_paper() {
 }
 
 #[test]
+fn compact_queue_names_finish_and_remove_and_keeps_undo_clickable() {
+    let profile = Profile::new();
+    profile.save_and_queue("2611.34934", "First paper", 1, false);
+    profile.save_and_queue("2611.34935", "Second paper", 1, false);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+
+    for (width, height, action) in [
+        (38, 15, "Finish"),
+        (38, 18, "Remove"),
+        (48, 18, "Finish"),
+        (48, 15, "Remove"),
+    ] {
+        let queue = wait_at(&mut workspace, "Up next  2", width, height);
+        let controls = queue.split_whitespace().collect::<Vec<_>>().join(" ");
+        let enter = if width == 38 { "↵" } else { "Enter" };
+        assert!(
+            controls.contains(&format!("{enter} Open f Finish x Remove a Actions")),
+            "{queue}"
+        );
+
+        click(&mut workspace, &queue, action, width, height);
+        let changed = wait_at(&mut workspace, "Up next  1", width, height);
+        let controls = changed.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(controls.contains("u Undo"), "{changed}");
+        assert!(
+            controls.contains("f Finish x Remove a Actions"),
+            "{changed}"
+        );
+        click(&mut workspace, &changed, "Undo", width, height);
+    }
+
+    let restored = wait_at(&mut workspace, "Up next  2", 48, 18);
+    assert!(restored.contains("First paper"), "{restored}");
+    assert!(restored.contains("Second paper"), "{restored}");
+}
+
+#[test]
 fn queue_without_a_current_paper_keeps_numbered_rows_and_open_at_compact_sizes() {
     let profile = Profile::new();
     profile.save_and_queue("2611.34934", "First paper to read", 1, false);
@@ -662,7 +749,7 @@ fn queued_saved_paper_keeps_remove_and_actions_paired_with_their_keys() {
     key(&mut workspace, KeyCode::Esc);
 
     key(&mut workspace, KeyCode::Char('a'));
-    wait_at(&mut workspace, "╭ Actions", 37, 13);
+    wait_at(&mut workspace, "┌ Actions", 37, 13);
 }
 
 #[test]
@@ -739,7 +826,7 @@ fn compact_saved_queue_result_preserves_actions_and_the_queue_link() {
         "{saved}"
     );
     click(&mut workspace, &saved, "Actions", 55, 13);
-    let menu = wait_at(&mut workspace, "╭ Actions", 55, 13);
+    let menu = wait_at(&mut workspace, "┌ Actions", 55, 13);
     assert!(menu.contains("Open queue"), "{menu}");
     key(&mut workspace, KeyCode::Esc);
 
@@ -1011,6 +1098,42 @@ fn both_failed_ready_updates_remain_retryable_for_their_own_editions() {
 }
 
 #[test]
+fn stale_finish_cannot_discard_a_new_queue_entry_for_the_same_edition() {
+    let profile = Profile::new();
+    let paper = profile.save_and_queue("2611.34934", "Original queue item", 1, false);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, "Original queue item");
+
+    let peer = ResearchStore::new(profile.library());
+    peer.apply_queue(QueueCommand::Remove(paper.id.clone()))
+        .unwrap();
+    peer.apply_queue(QueueCommand::Add {
+        id: paper.id.clone(),
+        queued_at: OffsetDateTime::UNIX_EPOCH + time::Duration::hours(1),
+        opened_at: None,
+    })
+    .unwrap();
+
+    key(&mut workspace, KeyCode::Char('f'));
+    wait(&mut workspace, "Queue changed. Review queue.");
+
+    let queue = ResearchStore::new(profile.library()).load_queue().unwrap();
+    assert!(!queue.is_finished(&paper.id));
+    assert_eq!(queue.up_next().len(), 1);
+    assert_eq!(queue.up_next()[0].id, paper.id);
+
+    // A fresh action on the same entry still works after an unrelated addition.
+    let other = profile.save_and_queue("2611.34935", "Independent study", 2, false);
+    key(&mut workspace, KeyCode::Char('f'));
+    wait(&mut workspace, "Undo");
+    let queue = peer.load_queue().unwrap();
+    assert!(queue.is_finished(&paper.id));
+    assert_eq!(queue.up_next().len(), 1);
+    assert_eq!(queue.up_next()[0].id, other.id);
+}
+
+#[test]
 fn undo_conflict_refreshes_a_new_exact_edition_saved_by_another_client() {
     let profile = Profile::new();
     profile.save_and_queue("2611.34934", "Original queue item", 1, false);
@@ -1203,6 +1326,59 @@ fn wait_for_screen(
 }
 
 #[test]
+fn queue_actions_reveal_a_scrolled_away_title_before_acting_on_it() {
+    let profile = Profile::new();
+    for index in 1..=9 {
+        let id = format!("2611.1000{index}");
+        let title = format!("Coast survey {index}");
+        profile.save_and_queue(&id, &title, 1, false);
+    }
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    let area = ratatui::layout::Rect::new(0, 0, 48, 18);
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 12,
+        row: 9,
+        modifiers: KeyModifiers::NONE,
+    };
+
+    let actions = [
+        (6, Some(KeyCode::Char('f'))),
+        (3, None),
+        (6, Some(KeyCode::Enter)),
+    ];
+    for (steps, shortcut) in actions {
+        let initial = wait_at(&mut workspace, "Coast survey 1", 48, 18);
+        assert!(initial.contains("Up next  9"), "{initial}");
+        for _ in 0..steps {
+            assert!(workspace.handle_mouse(wheel, area));
+            wait_at(&mut workspace, "Finish", 48, 18);
+        }
+
+        let scrolled = wait_at(&mut workspace, "Finish", 48, 18);
+        assert!(!scrolled.contains("Coast survey 1"), "{scrolled}");
+        assert!(scrolled.contains("Coast survey 3"), "{scrolled}");
+        if let Some(code) = shortcut {
+            key(&mut workspace, code);
+        } else {
+            click(&mut workspace, &scrolled, "Remove", 48, 18);
+        }
+
+        let revealed = wait_at(&mut workspace, "Coast survey 1", 48, 18);
+        assert!(revealed.contains("Up next  9"), "{revealed}");
+        assert!(!revealed.contains("Undo"), "{revealed}");
+    }
+
+    key(&mut workspace, KeyCode::Char('f'));
+    let changed = wait_at(&mut workspace, "Undo", 48, 18);
+    assert!(changed.contains("Up next  8"), "{changed}");
+    assert!(!changed.contains("Coast survey 1"), "{changed}");
+    key(&mut workspace, KeyCode::Char('u'));
+    wait_at(&mut workspace, "Up next  9", 48, 18);
+}
+
+#[test]
 fn scrolling_actions_moves_focus_without_finishing_the_paper() {
     let profile = Profile::new();
     let paper = profile.save("2611.10001", "Disposable queue fixture", 1, true);
@@ -1256,6 +1432,38 @@ fn scrolling_actions_moves_focus_without_finishing_the_paper() {
     key(&mut workspace, KeyCode::Enter);
     wait(&mut workspace, "Browse saved papers");
     assert!(store.load_queue().unwrap().is_finished(&paper.id));
+}
+
+#[test]
+fn actions_footer_clicks_cancel_or_run_only_the_visible_selection() {
+    let profile = Profile::new();
+    let paper = profile.save_and_queue("2611.23014", "Active queue paper", 1, true);
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait(&mut workspace, &paper.title);
+
+    for (width, height) in [(144, 43), (80, 24), (38, 12)] {
+        key(&mut workspace, KeyCode::Char('a'));
+        let menu = wait_at(&mut workspace, "Cancel", width, height);
+        click(&mut workspace, &menu, "Cancel", width, height);
+        let restored = wait_at(&mut workspace, "Up next", width, height);
+        assert!(!restored.contains("Enter  Select"), "{restored}");
+
+        key(&mut workspace, KeyCode::Char('a'));
+        let menu = wait_at(&mut workspace, "Select", width, height);
+        assert!(menu.contains("❯ Finish"), "{menu}");
+        // The old button is stale as soon as the terminal changes size.
+        click(&mut workspace, &menu, "Select", width - 1, height);
+        let menu = wait_at(&mut workspace, "❯ Finish", width, height);
+        click(&mut workspace, &menu, "Select", width, height);
+        let finished = wait_at(&mut workspace, "Undo", width, height);
+        click(&mut workspace, &finished, "Undo", width, height);
+        wait_at(&mut workspace, &paper.title, width, height);
+    }
+
+    let queue = ResearchStore::new(profile.library()).load_queue().unwrap();
+    assert_eq!(queue.up_next()[0].id, paper.id);
+    assert!(!queue.is_finished(&paper.id));
 }
 
 #[test]

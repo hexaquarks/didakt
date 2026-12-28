@@ -84,6 +84,7 @@ impl Workspace {
             || self.paper_information.is_some()
             || self.notebook.appended.is_some()
             || self.provider_picker.is_some()
+            || self.choice_picker.is_some()
             || self.settings.is_some()
             || self.actions.is_some()
             || self.inbox_overlay_open()
@@ -133,6 +134,7 @@ impl Workspace {
         if self.cite.is_some()
             || self.paper_information.is_some()
             || self.provider_picker.is_some()
+            || self.choice_picker.is_some()
             || self.settings.is_some()
         {
             text.zeroize();
@@ -239,6 +241,8 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
+        self.project_ui.clear_feedback();
+
         if let Some(dialog) = &mut self.export_dialog {
             if dialog.key(key) {
                 self.export_dialog = None;
@@ -320,7 +324,8 @@ impl Workspace {
             }
             return ControlFlow::Continue(());
         }
-        if self.handle_provider_picker(Event::Key(key))
+        if self.handle_choice_picker(Event::Key(key), self.screen.get())
+            || self.handle_provider_picker(Event::Key(key))
             || self.handle_settings(Event::Key(key), self.screen.get())
         {
             return ControlFlow::Continue(());
@@ -569,7 +574,7 @@ impl Workspace {
 
         let memberships = SavedMemberships {
             projects: self.project_ui.projects().memberships(&paper.id),
-            queued: self.dashboard.queue.contains(&paper.id),
+            queued_since: self.dashboard.queue.active_since(&paper.id),
             finished: self.dashboard.queue.is_finished(&paper.id),
         };
 
@@ -818,8 +823,21 @@ impl Workspace {
         }
     }
 
-    /// Finish a swipe before dispatching a queued key or button against the reader.
-    pub fn finish_reader_scroll(&mut self) -> bool {
+    /// Settle the reader before dispatching a key or button against its new position.
+    pub fn finish_reader_scroll_before(&mut self, event: &Event) -> bool {
+        // During a passthrough tmux briefly disables mouse reporting. Ghostty
+        // can then send a plain arrow in the middle of a wheel burst.
+        if matches!(event, Event::Key(key) if key.modifiers.is_empty()
+            && matches!(key.code, KeyCode::Up | KeyCode::Down))
+            && self.focus.get() == Focus::Content
+            && self.reader.is_some()
+            && self.browse.is_none()
+            && !self.overlay_open()
+            && self.tmux_scroll_pending()
+        {
+            return false;
+        }
+
         self.graphics.get_mut().finish_wheel_scroll()
     }
 
@@ -860,6 +878,18 @@ impl Workspace {
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        // A resize can arrive before the next frame recalculates modal hit targets.
+        if self.screen.get() != screen && self.overlay_open() {
+            return true;
+        }
+
+        if matches!(mouse.kind, MouseEventKind::Down(_))
+            && (mouse.kind != MouseEventKind::Down(MouseButton::Left)
+                || !self.over_reader(mouse, screen))
+        {
+            self.graphics.get_mut().end_drag();
+        }
+
         if self.tabs.consume_former_menu_click(mouse, screen) {
             self.prefix.cancel();
             return true;
@@ -908,6 +938,12 @@ impl Workspace {
         let handled = activated
             || (!menu_was_open && self.open_passage_picker(mouse, screen))
             || self.handle_mouse_action(mouse, screen);
+
+        // Hit-test the visible footer before dismissing a project confirmation.
+        // A release can belong to the click that submitted the project change.
+        if handled && !matches!(mouse.kind, MouseEventKind::Up(_)) {
+            self.project_ui.clear_feedback();
+        }
 
         let link_cleared = self.graphics.get_mut().clear_link_focus();
         self.prefix.cancel();
@@ -1002,7 +1038,8 @@ impl Workspace {
             }
             return true;
         }
-        if self.handle_provider_picker(Event::Mouse(mouse))
+        if self.handle_choice_picker(Event::Mouse(mouse), screen)
+            || self.handle_provider_picker(Event::Mouse(mouse))
             || self.handle_settings(Event::Mouse(mouse), screen)
         {
             return true;
@@ -1256,7 +1293,7 @@ impl Workspace {
             return true;
         }
         if !layout.chat.is_empty() && self.paper_side_mode() == paper_side::PaperSideMode::Chat {
-            if self.assistant.handle_draft_scroll(mouse) {
+            if self.assistant.handle_chat_scroll(mouse) {
                 return true;
             }
             if self.focus.get() == Focus::Assistant {
@@ -1386,6 +1423,7 @@ impl Workspace {
         let point = Position::new(mouse.column, mouse.row);
 
         match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => false,
             MouseEventKind::Drag(MouseButton::Left) => graphics.drag_to(point),
             MouseEventKind::Up(MouseButton::Left) => {
                 if mouse.modifiers.is_empty()
@@ -1415,6 +1453,10 @@ impl Workspace {
             && !self.editing_pdf_search()
             && !self.prefix.armed
             && self.active_document().is_some()
+    }
+
+    pub fn dragging_pdf_text(&self) -> bool {
+        self.graphics.borrow().dragging_text()
     }
 
     pub fn pdf_selection_active(&self) -> bool {
@@ -1757,6 +1799,8 @@ impl Workspace {
     }
 
     fn activate_reader_control(&mut self, key: KeyCode) {
+        self.graphics.get_mut().end_drag();
+
         // The square opens the same menu as the arrow when there is nothing to mark.
         if key == KeyCode::Char('h') && !self.pdf_selection_active() {
             self.highlight_key(KeyCode::Char('c'));

@@ -275,6 +275,7 @@ pub(super) fn paper_lines(
             .paper
             .published_at
             .map(|published| published.to_offset(UtcOffset::UTC).date().to_string())
+            .or_else(|| event.paper.publication_year().map(|year| year.to_string()))
             .unwrap_or_else(|| "Date unavailable".into());
         let mut metadata = metadata_line(
             &event.paper,

@@ -33,7 +33,7 @@ impl PaperNotes {
         if !sidecars.is_empty() {
             let saved = Library::new(self.library.clone()).load()?;
             for (id, path) in sidecars {
-                let entry = saved.entries().iter().find(|entry| entry.paper.id == id);
+                let entry = saved.record(&id);
                 let result = self.copy_sidecar(&id, &path, entry);
                 if let Err(error) = result {
                     failures.push((id, error));

@@ -243,13 +243,24 @@ fn subject_search_and_date_jump_find_deduplicated_cross_listings() {
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
     let picker = render(&workspace, width, height);
-    assert!(picker.contains("Jump to date"), "{picker}");
+    assert!(picker.contains("┌ Jump to date"), "{picker}");
     assert!(picker.contains("Search by date"), "{picker}");
+    click_label(&mut workspace, width, height, "Esc  Close");
+    let closed = render(&workspace, width, height);
+    assert!(!closed.contains("┌ Jump to date"), "{closed}");
+
+    press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
+    click_label(&mut workspace, width, height, "Enter  Select");
+    let selected = render(&workspace, width, height);
+    assert!(!selected.contains("┌ Jump to date"), "{selected}");
+
+    press(&mut workspace, KeyCode::Char('g'), KeyModifiers::NONE);
     for character in "2025-01-12".chars() {
         press(&mut workspace, KeyCode::Char(character), KeyModifiers::NONE);
     }
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     let jumped = render(&workspace, width, height);
+    assert!(!jumped.contains("┌ Jump to date"), "{jumped}");
     assert!(jumped.contains("Cross-listed arrival"), "{jumped}");
     assert_eq!(
         jumped.matches("Cross-listed arrival").count(),
@@ -1368,6 +1379,21 @@ fn inbox_actions_save_or_queue_exact_editions_without_reading_or_fetching_them()
             .any(|row| row.contains("Close preview") && row.contains("o  Open queue")),
         "{preview}"
     );
+    for (width, height) in [(14, 6), (66, 4)] {
+        let tiny = render(&workspace, width, height);
+        assert!(!tiny.contains("Cite") && !tiny.contains("Open queue"));
+        press(&mut workspace, KeyCode::Char('y'), KeyModifiers::NONE);
+        press(&mut workspace, KeyCode::Char('o'), KeyModifiers::NONE);
+
+        let restored = render(&workspace, 42, 12);
+        assert!(restored.contains("Paper preview"), "{restored}");
+        assert!(restored.contains("o  Queue"), "{restored}");
+        assert!(restored.contains("y  Cite"), "{restored}");
+    }
+
+    press(&mut workspace, KeyCode::Char('y'), KeyModifiers::NONE);
+    assert!(render(&workspace, 42, 12).contains("Cite paper"));
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     click_label(&mut workspace, 55, 20, "Open queue");
     wait(&mut workspace, |workspace| {
         render(workspace, 55, 20).contains("Up next")
@@ -1757,6 +1783,68 @@ fn importing_stars_waits_for_refresh_and_excludes_hidden_domains_and_topics() {
         ))
     );
     assert!(workspace.take_arrival_request().is_none());
+}
+
+#[test]
+fn doaj_star_survives_restart_in_the_inbox_picker() {
+    let profile = tempfile::tempdir().unwrap();
+    let open = || {
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf")).unwrap()
+    };
+    let mut workspace = open();
+    press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
+    press(&mut workspace, KeyCode::Char('u'), KeyModifiers::NONE);
+    let providers = render(&workspace, 120, 28);
+    assert!(providers.contains("DOAJ"), "{providers}");
+
+    for action in [
+        KeyCode::Up,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+        KeyCode::Char('f'),
+    ] {
+        press(&mut workspace, action, KeyModifiers::NONE);
+    }
+    for letter in "doaj:linguistics".chars() {
+        press(&mut workspace, KeyCode::Char(letter), KeyModifiers::NONE);
+    }
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Char('s'), KeyModifiers::NONE);
+    wait(&mut workspace, |workspace| {
+        render(workspace, 120, 28).contains("Following")
+    });
+    drop(workspace);
+
+    let mut restarted = open();
+    wait(&mut restarted, |workspace| {
+        render(workspace, 120, 28).contains("Following")
+    });
+    open_inbox(&mut restarted);
+
+    let started = Instant::now();
+    let request = loop {
+        restarted.poll();
+        assert!(restarted.take_inbox_request().is_none());
+        if let Some(request) = restarted.take_arrival_request() {
+            break request;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{}",
+            render(&restarted, 120, 28)
+        );
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(
+        request.filter,
+        didakt::discovery::ArrivalFilter::Doaj("doaj:linguistics")
+    );
+
+    press(&mut restarted, KeyCode::Char('s'), KeyModifiers::NONE);
+    for (width, height) in [(120, 28), (58, 18)] {
+        let picker = render(&restarted, width, height);
+        assert!(picker.contains("Language and Linguistics"), "{picker}");
+    }
 }
 
 #[test]

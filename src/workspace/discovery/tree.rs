@@ -231,7 +231,7 @@ impl SubjectTree {
             rows.retain(|&row| {
                 row.favorite
                     .is_none_or(|route| self.sources.allows(route.provider()))
-                    && self.is_favorite_for_filter(row, filter)
+                    && self.favorite_for_filter(row, filter) == Some(true)
             });
         }
 
@@ -378,16 +378,13 @@ impl SubjectTree {
     }
 
     pub(super) fn is_favorite(&self, row: SubjectRow) -> bool {
-        self.is_favorite_for_filter(row, &self.filter)
+        self.favorite_for_filter(row, &self.filter).unwrap_or(false)
     }
 
-    pub(super) fn is_favorite_for_filter(&self, row: SubjectRow, filter: &str) -> bool {
-        let Some(route) = self.available_route_for_filter(row, filter) else {
-            return false;
-        };
-
+    pub(super) fn favorite_for_filter(&self, row: SubjectRow, filter: &str) -> Option<bool> {
+        let route = self.available_route_for_filter(row, filter)?;
         let star = self.star_for_route(row.index, Some(route));
-        self.favorites.starred(star)
+        Some(self.favorites.starred(star))
     }
 
     fn saved_scope(&self, key: &str) -> bool {
@@ -541,6 +538,22 @@ impl SubjectTree {
 
         self.expanded.extend(self.taxonomy.ancestors(index));
         self.cursor = Some(SubjectRow::catalog(index));
+    }
+
+    pub(super) fn open_filtered_branch(&mut self) -> Option<usize> {
+        let row = self.cursor?;
+        if self.filter.is_empty()
+            || self.available_route(row).is_some()
+            || !self.has_children(row.index)
+        {
+            return None;
+        }
+
+        // A provider can offer the children but no papers for the parent itself.
+        self.filter.clear();
+        self.expanded.extend(self.taxonomy.ancestors(row.index));
+        self.expanded.insert(row.index);
+        self.visible("").iter().position(|&item| item == row)
     }
 
     pub(super) fn toggle_branch(&mut self, index: usize) {
@@ -703,6 +716,65 @@ mod tests {
         tree.set_sources(Sources::EuropePmc);
         assert_eq!(tree.visible("").len(), 1);
         assert!(tree.follows("epmc:genomics"));
+    }
+
+    #[test]
+    fn paused_doaj_key_cannot_select_a_different_provider_or_inherit_its_star() {
+        let mut tree = SubjectTree::default();
+        tree.set_sources(Sources::Doaj);
+        tree.set_filter("doaj:genomics".into());
+        let row = tree.cursor.unwrap();
+        tree.toggle_favorite(row);
+        assert!(tree.follows("doaj:genomics"));
+
+        tree.set_sources(Sources::EuropePmc);
+        assert_eq!(tree.available_route(row), None);
+        tree.set_filter("Genomics".into());
+        assert_eq!(
+            tree.available_route(row),
+            Some(Route::EuropePmc(Some("epmc:genomics")))
+        );
+        assert!(!tree.is_favorite(row));
+        tree.show_list(CategoryList::Favorites);
+        assert!(tree.visible("").is_empty());
+        tree.set_sources(Sources::Doaj);
+        assert_eq!(tree.visible("").len(), 1);
+        assert!(tree.follows("doaj:genomics"));
+    }
+
+    #[test]
+    fn doaj_native_filter_does_not_include_a_different_scope_with_the_same_prefix() {
+        let mut tree = SubjectTree::default();
+        tree.set_sources(Sources::Doaj);
+        let key = "doaj:linguistics";
+        let other = tree
+            .index("doaj:linguistics-and-language-social-sciences")
+            .unwrap();
+        let matches = tree.visible(key);
+        assert!(matches.iter().any(|row| Some(row.index) == tree.index(key)));
+        assert!(!matches.iter().any(|row| row.index == other));
+        assert!(
+            tree.visible("linguistics")
+                .iter()
+                .any(|row| row.index == other)
+        );
+    }
+
+    #[test]
+    fn doaj_alone_reaches_every_mapped_subject_by_its_shared_code() {
+        let mut tree = SubjectTree::default();
+        tree.set_sources(Sources::Doaj);
+
+        for subject in crate::catalog::Catalog::bundled().subjects() {
+            let Some(key) = subject.doaj else {
+                continue;
+            };
+
+            tree.set_filter(subject.code.into());
+            let row = tree.cursor.expect(subject.code);
+            assert_eq!(tree.node(row.index).id, subject.id);
+            assert_eq!(tree.available_route(row), Some(Route::Doaj(Some(key))));
+        }
     }
 
     #[test]
@@ -872,33 +944,60 @@ mod tests {
                 "subfield:1306",
             ),
             ("med.ONC", "Oncology", "epmc:oncology", "subfield:2730"),
+            (
+                "mol.CR",
+                "Cancer Research",
+                "doaj:cancer-research",
+                "subfield:1306",
+            ),
+            (
+                "bio",
+                "Agriculture & Biology",
+                "doaj:agriculture-biology",
+                "field:11",
+            ),
         ] {
+            let route = crate::taxonomy::subscription_route(key).unwrap();
             let mut tree = SubjectTree::default();
-            tree.set_sources(Sources::EuropePmc);
+            let only = if matches!(route, Route::Doaj(_)) {
+                Sources::Doaj
+            } else {
+                Sources::EuropePmc
+            };
+            tree.set_sources(only);
             tree.set_filter(code.into());
             tree.toggle_favorite(tree.cursor.unwrap());
             tree.show_list(CategoryList::Favorites);
-            let europe = tree.cursor.unwrap();
-            assert_eq!(europe.favorite, Some(Route::EuropePmc(Some(key))));
+            let saved = tree.cursor.unwrap();
+            assert_eq!(saved.favorite, Some(route));
 
             tree.set_sources(Sources::All);
-            assert_eq!(tree.cursor, Some(europe));
-            assert!(tree.is_favorite(europe));
+            assert_eq!(tree.cursor, Some(saved));
+            assert!(tree.is_favorite(saved));
             assert_eq!(tree.visible(code), tree.visible(name));
 
             tree.show_list(CategoryList::All);
+            tree.set_sources(Sources::OpenAlex);
+            tree.set_filter(code.into());
+            let available = tree.cursor.unwrap();
+            assert!(!tree.is_favorite(available));
+            assert_eq!(
+                tree.available_route(available),
+                tree.node(available.index).native_route(subfield)
+            );
+            tree.set_sources(Sources::All);
             tree.set_filter(subfield.into());
             tree.toggle_favorite(tree.cursor.unwrap());
             tree.show_list(CategoryList::Favorites);
             let openalex = tree.cursor.unwrap();
 
-            assert_eq!(tree.visible(code), [openalex, europe]);
-            assert_eq!(tree.visible(name), [openalex, europe]);
-            assert_eq!(tree.visible(key), [europe]);
+            assert_eq!(tree.visible(code), [openalex, saved]);
+            assert_eq!(tree.visible(name), [openalex, saved]);
+            assert_eq!(tree.visible(key), [saved]);
             assert_eq!(tree.visible(subfield), [openalex]);
 
             tree.set_filter(code.into());
-            tree.toggle_favorite(europe);
+            tree.toggle_favorite(saved);
             assert_eq!(tree.visible(code), [openalex]);
             assert!(tree.follows(subfield));
             assert!(!tree.follows(key));
