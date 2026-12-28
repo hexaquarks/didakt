@@ -1837,7 +1837,7 @@ fn interrupted_chat_selection_never_submits_or_clears_a_pasted_draft() {
         let start = label_location(&selected, "[Pasted");
         assert_eq!(selected[start].bg, theme::FOCUS);
 
-        let resized = draw_with_ready_pdf(&mut workspace, COMPACT_COLUMNS);
+        let resized = draw_with_ready_pdf(&mut workspace, COMPACT_COLUMNS, ROWS);
         let start = label_location(&resized, "[Pasted");
         assert_ne!(resized[start].bg, theme::FOCUS);
 
@@ -1883,7 +1883,7 @@ fn nested_confirmation_dims_help_and_workspace_once_across_resize() {
     draw(&workspace, COLUMNS, ROWS);
     prefix(&mut workspace, 'c');
     press(&mut workspace, KeyCode::Char('x'));
-    let reader = draw_with_ready_pdf(&mut workspace, COLUMNS);
+    let reader = draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS);
     let status = label_location(&reader, "Settings");
 
     prefix(&mut workspace, '?');
@@ -1987,14 +1987,14 @@ fn press(workspace: &mut Workspace, key: KeyCode) {
     );
 }
 
-fn draw_with_ready_pdf(workspace: &mut Workspace, width: u16) -> Buffer {
+fn draw_with_ready_pdf(workspace: &mut Workspace, width: u16, height: u16) -> Buffer {
     // A resize can show the previous raster while the new one is being prepared.
     wait_for_worker(workspace, |workspace| {
-        draw(workspace, width, ROWS);
+        draw(workspace, width, height);
         workspace.visible_pdf_page() == Some(1) && !workspace.pdf_graphics_pending()
     });
 
-    draw(workspace, width, ROWS)
+    draw(workspace, width, height)
 }
 
 fn draw(workspace: &Workspace, width: u16, height: u16) -> Buffer {
@@ -2058,7 +2058,7 @@ fn mouse_focus_divider_and_browse_routing_follow_the_rendered_workspace() {
     assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Subjects"));
 
     press(&mut workspace, KeyCode::Esc);
-    let restored = draw_with_ready_pdf(&mut workspace, COLUMNS);
+    let restored = draw_with_ready_pdf(&mut workspace, COLUMNS, ROWS);
     assert_eq!(restored[(CHAT_LEFT + 6, 1)].symbol(), "┌");
 
     let (column, row) = label_location(&restored, "Saved papers");
@@ -2129,7 +2129,7 @@ fn prefix_n_opens_browse_and_escape_restores_chat_focus() {
         prefix(&mut workspace, 'p');
         prefix(&mut workspace, 'c');
         assert!(workspace.handle_paste("Unsent question".into()));
-        let chat = draw(&workspace, width, height);
+        let chat = draw_with_ready_pdf(&mut workspace, width, height);
 
         prefix(&mut workspace, 'n');
         let browse = text(&draw(&workspace, width, height));
