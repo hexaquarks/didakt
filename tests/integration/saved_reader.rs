@@ -3861,7 +3861,10 @@ fn paper_tabs_keyboard_menu_closes_unpinned_and_final_tabs_at_both_sizes() {
         let mut workspace = profile.workspace();
         workspace.open(profile.paper("Aster", 1));
         wait_for_page(&mut workspace, PAGE_ONE);
-        let before = render_at(&workspace, width, height);
+
+        let before = wait_until_screen_at(&mut workspace, width, height, |screen| {
+            screen.contains("1/3")
+        });
 
         tab_shortcut(&mut workspace, 'W');
         let menu = render_at(&workspace, width, height);
