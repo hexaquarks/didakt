@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{self, BufReader},
+    io::{self, BufRead, BufReader, Write},
     num::{NonZeroU32, NonZeroUsize},
     ops::Range,
     path::Path,
@@ -43,8 +43,10 @@ pub(crate) struct PdfRevision {
 
 impl PdfRevision {
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
-        let metadata = crate::pdf::regular_file_metadata(path)?;
+        Self::from_metadata(crate::pdf::regular_file_metadata(path)?)
+    }
 
+    fn from_metadata(metadata: fs::Metadata) -> io::Result<Self> {
         Ok(Self {
             modified: metadata.modified()?,
             bytes: metadata.len(),
@@ -56,20 +58,19 @@ impl PdfRevision {
         })
     }
 
-    #[cfg(unix)]
-    pub(crate) fn cache_key(self) -> String {
-        let (device, inode) = self.file_identity;
-        let (seconds, nanos) = self.changed_at;
-        format!("{}-{device}-{inode}-{seconds}-{nanos}", self.bytes)
-    }
+    pub(crate) fn open(self, pdf: &Path) -> io::Result<fs::File> {
+        let file = crate::pdf::open_pdf_file(pdf)?;
+        self.check_revision(Self::from_metadata(file.metadata()?)?)?;
 
-    #[cfg(not(unix))]
-    pub(crate) fn cache_key(self) -> String {
-        self.bytes.to_string()
+        Ok(file)
     }
 
     fn check(self, pdf: &Path) -> io::Result<()> {
-        if Self::read(pdf)? != self {
+        self.check_revision(Self::read(pdf)?)
+    }
+
+    fn check_revision(self, current: Self) -> io::Result<()> {
+        if current != self {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "PDF changed during thumbnail rendering",
@@ -238,10 +239,11 @@ fn cached_raster(
 ) -> io::Result<DynamicImage> {
     raster::check_cancelled(cancelled)?;
     revision.check(pdf)?;
-    let raster = match read_cached_image(image, revision) {
+    let raster = match read_cached_image(image) {
         Some(raster) => raster,
         None => {
-            let raster = first_page(pdf, cancelled)?;
+            let snapshot = cover_snapshot(pdf, revision, cancelled)?;
+            let raster = first_page(snapshot.path(), cancelled)?;
             let _ = write_cached_image(image, &raster, pdf, revision);
             raster
         }
@@ -251,6 +253,32 @@ fn cached_raster(
     revision.check(pdf)?;
 
     Ok(raster)
+}
+
+// MuPDF opens its input by name. On a cache miss give it a private copy
+// so a link retargeted during rendering cannot poison another PDF's cover.
+fn cover_snapshot(
+    pdf: &Path,
+    revision: PdfRevision,
+    cancelled: &AtomicBool,
+) -> io::Result<NamedTempFile> {
+    let mut source = BufReader::new(revision.open(pdf)?);
+    let mut snapshot = NamedTempFile::new()?;
+
+    loop {
+        raster::check_cancelled(cancelled)?;
+        let bytes = source.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+
+        snapshot.write_all(bytes)?;
+        let count = bytes.len();
+        source.consume(count);
+    }
+
+    revision.check(pdf)?;
+    Ok(snapshot)
 }
 
 pub(super) fn first_page(path: &Path, cancelled: &AtomicBool) -> io::Result<DynamicImage> {
@@ -273,11 +301,8 @@ fn page_raster(
     Ok(raster)
 }
 
-fn read_cached_image(path: &Path, revision: PdfRevision) -> Option<DynamicImage> {
+fn read_cached_image(path: &Path) -> Option<DynamicImage> {
     let file = crate::pdf::open_pdf_file(path).ok()?;
-    if file.metadata().ok()?.modified().ok()? != revision.modified {
-        return None;
-    }
 
     // Allow one pixel for rounding when scaling the page.
     let max_edge = THUMBNAIL_EDGE_PIXELS + raster::RASTER_ROUNDING_PIXELS;
@@ -300,14 +325,15 @@ fn write_cached_image(
         .parent()
         .ok_or_else(|| io::Error::other("Missing thumbnail directory"))?;
     fs::create_dir_all(directory)?;
+    if !fs::symlink_metadata(directory)?.is_dir() {
+        return Ok(());
+    }
     let mut staged = NamedTempFile::new_in(directory)?;
 
     image
         .write_to(staged.as_file_mut(), ImageFormat::Png)
         .map_err(io::Error::other)?;
 
-    // Stamp the source revision, so a repair racing publication cannot give an old image a fresh timestamp.
-    staged.as_file().set_modified(revision.modified)?;
     if crate::pdf::can_refresh_sidecar(path)? && PdfRevision::read(pdf)? == revision {
         staged.persist(path)?;
     }
@@ -512,15 +538,44 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_retargeted_link_cannot_mix_cover_sources() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let link = directory.path().join("paper.pdf");
+        let first = fs::canonicalize("tests/fixtures/pixel-smoke.pdf").unwrap();
+        let second = fs::canonicalize("tests/fixtures/graphics-pages.pdf").unwrap();
+        symlink(&first, &link).unwrap();
+
+        let revision = PdfRevision::read(&link).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let snapshot = cover_snapshot(&link, revision, &cancelled).unwrap();
+
+        fs::remove_file(&link).unwrap();
+        symlink(&second, &link).unwrap();
+        assert_eq!(
+            revision.open(&link).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert!(cover_snapshot(&link, revision, &cancelled).is_err());
+        let rendered = first_page(snapshot.path(), &cancelled).unwrap();
+
+        fs::remove_file(&link).unwrap();
+        symlink(&first, &link).unwrap();
+        revision.check(&link).unwrap();
+        assert_eq!(rendered, first_page(&first, &cancelled).unwrap());
+        assert_ne!(rendered, first_page(&second, &cancelled).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn thumbnail_reads_skip_linked_pipes() {
-        let source = NamedTempFile::new().unwrap();
-        let revision = PdfRevision::read(source.path()).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let cover = directory.path().join("cover.png");
 
         crate::pdf::check_linked_pipe(cover.clone(), move || {
             assert!(PdfRevision::read(&cover).is_err());
-            assert!(read_cached_image(&cover, revision).is_none());
+            assert!(read_cached_image(&cover).is_none());
         });
     }
 

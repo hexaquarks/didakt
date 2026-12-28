@@ -3832,7 +3832,10 @@ fn paper_tabs_bulk_menu_preserves_pins_in_order_and_restores_the_nearest_reader(
     assert_eq!(paper.title, "Birch");
     assert_eq!(restored, position);
     assert!(workspace.handle_paste("still focused".into()));
-    let view = render_at(&workspace, screen.width, screen.height);
+
+    let view = wait_until_screen_at(&mut workspace, screen.width, screen.height, |view| {
+        view.contains("2/3")
+    });
     assert!(view.contains("draft still focused"), "{view}");
     let strip = view.lines().next().unwrap();
     assert_eq!(strip.matches('📌').count(), 2);
@@ -3861,7 +3864,10 @@ fn paper_tabs_keyboard_menu_closes_unpinned_and_final_tabs_at_both_sizes() {
         let mut workspace = profile.workspace();
         workspace.open(profile.paper("Aster", 1));
         wait_for_page(&mut workspace, PAGE_ONE);
-        let before = render_at(&workspace, width, height);
+
+        let before = wait_until_screen_at(&mut workspace, width, height, |screen| {
+            screen.contains("1/3")
+        });
 
         tab_shortcut(&mut workspace, 'W');
         let menu = render_at(&workspace, width, height);

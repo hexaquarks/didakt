@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, Write};
 use std::path::{self, Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -99,8 +100,19 @@ impl PdfCache {
         Ok(self.directory.join(filename))
     }
 
-    pub(crate) fn thumbnail_path(&self, id: &PaperId, revision: &str) -> io::Result<PathBuf> {
-        let filename = format!("{}-{revision}.png", paper_files::file_stem(id)?);
+    /// Only thumbnail workers read the PDF. Replacing a file with the same bytes
+    /// should not produce another permanent cover for the same edition.
+    pub(crate) fn verified_thumbnail_path(
+        &self,
+        id: &PaperId,
+        pdf: fs::File,
+        cancelled: &AtomicBool,
+    ) -> io::Result<PathBuf> {
+        let source = BufReader::new(pdf);
+        let digest = thumbnail_digest(source, || cancelled.load(Ordering::Relaxed))?;
+        external::check_edition_digest(id, || Ok(digest.clone()))?;
+
+        let filename = format!("{}-{digest}.png", paper_files::file_stem(id)?);
         Ok(self.directory.join("thumbnails").join(filename))
     }
 
@@ -760,6 +772,28 @@ pub(crate) fn open_pdf_file(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
+fn thumbnail_digest(
+    mut source: impl BufRead,
+    mut cancelled: impl FnMut() -> bool,
+) -> io::Result<String> {
+    let mut digest = blake3::Hasher::new();
+    while !cancelled() {
+        let bytes = source.fill_buf()?;
+        if bytes.is_empty() {
+            return Ok(digest.finalize().to_string());
+        }
+
+        digest.update(bytes);
+        let count = bytes.len();
+        source.consume(count);
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::Interrupted,
+        "PDF preview cancelled",
+    ))
+}
+
 fn pdf_digest(path: &Path) -> io::Result<String> {
     digest_file(&open_pdf_file(path)?)
 }
@@ -890,6 +924,18 @@ mod tests {
     use std::num::NonZeroU32;
 
     use super::*;
+
+    #[test]
+    fn cancelling_a_cover_stops_between_hash_chunks() {
+        let pdf = include_bytes!("../tests/fixtures/pixel-smoke.pdf");
+        let mut source = BufReader::with_capacity(pdf.len() / 2, pdf.as_slice());
+        let mut cancellation = [false, true].into_iter();
+
+        let error = thumbnail_digest(&mut source, || cancellation.next().unwrap()).unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(source.get_ref().len(), pdf.len() / 2);
+    }
 
     #[test]
     fn inherited_crop_and_rotation_match_the_rotated_sheet() {
