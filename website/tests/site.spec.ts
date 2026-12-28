@@ -456,3 +456,18 @@ test('the field guide pairs each experiment with its source in the reader', asyn
     await button(page, 'Clear search').click();
     await expect(page.getByText('Choose a subject or search papers')).toBeVisible();
 });
+
+test('guide navigation tracks reading position without rewriting the link', async ({ page }) => {
+    await page.goto('/docs/#read');
+    const current = page
+        .getByRole('navigation', { name: 'On this page' })
+        .locator('[aria-current="location"]');
+    await expect(current).toHaveText('Read a PDF');
+    await page.locator('#notes').evaluate((section) => section.scrollIntoView());
+    await expect(current).toHaveText('Notes and notebooks');
+    await expect(page).toHaveURL(/#read$/);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(current).toHaveText('Troubleshooting');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(current).toHaveText('Installation');
+});

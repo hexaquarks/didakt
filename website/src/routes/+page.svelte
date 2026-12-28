@@ -16,7 +16,7 @@
     let workspace = $derived(session.current);
     let terminal = $state<Terminal>()!;
     let playground = $state<HTMLElement>()!;
-    const styles = { flight: 'Flight', type: 'Typeset', still: 'Original' };
+    const styles = { flight: 'Paper plane', raven: 'Origami raven', still: 'Original' };
     let motion = $state('flight');
     let comparing = $state(false);
 
@@ -315,6 +315,13 @@
     .versions button[aria-pressed='true'] {
         background: var(--tint);
         color: var(--accent);
+    }
+
+    @media (max-width: 380px) {
+        .versions button {
+            padding-inline: 5px;
+            font-size: 12px;
+        }
     }
 
     .versions button:hover {

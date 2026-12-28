@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { ArrowRight } from '@lucide/svelte';
+    import { SquareTerminal } from '@lucide/svelte';
     import Guide from '../../lib/components/Guide.svelte';
     import Command from '../../lib/components/Command.svelte';
     import { brew, cargo, release, repository, type Example } from '../../lib/site';
@@ -30,7 +30,7 @@
         <figcaption>
             <span>{caption}</span>
             <a href={'/?demo=' + feature + '#playground'} aria-label={'Open in playground — ' + caption}>
-                Open in playground <ArrowRight size={17} />
+                <SquareTerminal size={16} /> Open in playground
             </a>
         </figcaption>
     </figure>
@@ -304,19 +304,37 @@
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 4px 18px;
+        gap: 10px 16px;
         margin-top: 10px;
         color: var(--secondary);
         line-height: 1.35;
-        font-size: 17px;
+        font-size: 14px;
     }
 
-    figcaption a {
+    figure figcaption a {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        font-weight: 620;
+        gap: 9px;
+        min-height: 40px;
+        padding-inline: 14px;
+        background: var(--page);
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 550;
+        text-decoration: none;
+        color: var(--ink);
+        transition:
+            background 150ms,
+            border-color 150ms;
+    }
+
+    figcaption :global(svg) {
         color: var(--accent);
-        min-height: 32px;
+    }
+
+    figure figcaption a:hover {
+        background: var(--tint);
+        border-color: var(--accent);
     }
 </style>

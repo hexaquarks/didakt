@@ -1,9 +1,9 @@
 <script lang="ts">
-    import { paintBird } from './raven';
+    import Fold from './Fold.svelte';
 
     let { mode }: { mode: string } = $props();
     let rail: HTMLElement;
-    let guide: HTMLCanvasElement;
+    let guide: HTMLElement;
     let active = $state(0);
     let positions = $state<number[]>([]);
 
@@ -12,8 +12,6 @@
         const headings = steps.map((step) => step.querySelector('h3')!);
         const reduced = matchMedia('(prefers-reduced-motion: reduce)');
         const hover = matchMedia('(hover: hover)');
-        const ctx = guide.getContext('2d')!;
-        const flight = mode === 'flight';
         const events = new AbortController();
         const { signal } = events;
         let target = -1;
@@ -24,9 +22,6 @@
             const arc = Math.sin(travel * Math.PI);
             rail.style.setProperty('--travel', distance + 'px');
             guide.style.transform = `translate(${-arc * 12}px, ${distance}px) scaleX(-1)`;
-            if (flight) {
-                paintBird(ctx, arc, Math.sin(travel * Math.PI * 4), 0, false);
-            }
         }
 
         function move(index: number, immediate = false) {
@@ -116,8 +111,7 @@
     {#each positions as pos, i}
         <span class={{ visited: i <= active }} style:top={pos + 'px'}></span>
     {/each}
-    <canvas width="104" height="88" bind:this={guide} hidden={mode !== 'flight'}></canvas>
-    {#if mode === 'type'}<div class="prompt">❯</div>{/if}
+    <div class="marker" bind:this={guide}><Fold {mode} /></div>
 </div>
 
 <style>
@@ -152,28 +146,13 @@
     .visited {
         background: var(--accent);
     }
-    canvas,
-    .prompt {
+    .marker {
         position: absolute;
         left: calc(var(--size) / -2);
         width: var(--size);
         background: var(--paper);
         z-index: 1;
-    }
-    canvas {
-        image-rendering: pixelated;
-        top: calc(var(--size) * -0.47);
-        height: auto;
-    }
-    canvas[hidden] {
-        display: none;
-    }
-    .prompt {
-        font: 600 24px/36px var(--mono);
-        text-align: center;
-        color: var(--accent);
-        top: -18px;
-        transform: translateY(var(--travel));
+        top: calc(var(--size) * -0.4);
     }
     @media (max-width: 960px) {
         .rail {

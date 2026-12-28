@@ -9,14 +9,14 @@
 :root {
     --mono: 'JetBrainsMono Nerd Font', 'JetBrains Mono', monospace;
     --body: var(--mono);
-    --paper: #0c0d12;
-    --page: #181825;
-    --ink: #e4e5ed;
-    --secondary: #bbc0d0;
-    --muted: #a2a8bd;
-    --rule: #3c3e49;
+    --paper: #060606;
+    --page: #141414;
+    --ink: #ececec;
+    --secondary: #bfbfbf;
+    --muted: #b4b4b4;
+    --rule: #353535;
     --accent: #68e2fb;
-    --tint: #162c37;
+    --tint: #122327;
     --lavender: #cba6f7;
     --edge: clamp(18px, 5vw, 82px);
 

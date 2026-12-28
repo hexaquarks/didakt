@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { page } from '$app/state';
     import type { Snippet } from 'svelte';
 
     interface Props {
@@ -10,20 +9,46 @@
     }
 
     let { title, summary, chapters, children }: Props = $props();
+
+    let article: HTMLElement;
+    let active = $state('');
+
+    $effect(() => {
+        const sections = chapters.map(({ id }) => document.getElementById(id));
+        const observer = new ResizeObserver(trackSection);
+
+        function trackSection() {
+            const bottom = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+            const line = Math.min(180, innerHeight * 0.27);
+            const current = sections.findLast(
+                (section) => section && section.getBoundingClientRect().top <= line
+            );
+            const visible = bottom ? sections.at(-1) : (current ?? sections[0]);
+            active = visible?.id ?? '';
+        }
+
+        observer.observe(article);
+        window.addEventListener('scroll', trackSection, { passive: true });
+        window.addEventListener('resize', trackSection);
+        trackSection();
+
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('scroll', trackSection);
+            window.removeEventListener('resize', trackSection);
+        };
+    });
 </script>
 
 <div class="guide wrap">
     <nav aria-label="On this page">
         {#each chapters as chapter}
-            <a
-                href={'#' + chapter.id}
-                aria-current={page.url.hash === '#' + chapter.id ? 'location' : undefined}
-            >
+            <a href={'#' + chapter.id} aria-current={active === chapter.id ? 'location' : undefined}>
                 {chapter.title}
             </a>
         {/each}
     </nav>
-    <article>
+    <article bind:this={article}>
         <header>
             <h1>{title}</h1>
             <p>{summary}</p>
@@ -55,6 +80,10 @@
         padding: 9px 16px;
         border-left: 2px solid var(--rule);
         color: var(--secondary);
+        transition:
+            color 150ms,
+            background 150ms,
+            border-color 150ms;
     }
 
     nav a:focus-visible {
