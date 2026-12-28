@@ -598,7 +598,7 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     conversation.caret = conversation.draft.len();
 
     let inner = Rect::new(7, 4, 56, 11);
-    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+    let layout = ChatLayout::new(inner, 0, &conversation, true);
     let content = composer::input_block(layout.padding).inner(layout.input);
     let mut terminal = Terminal::new(TestBackend::new(inner.right(), inner.bottom())).unwrap();
     terminal
@@ -622,7 +622,7 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     assert!(first_byte > "zero".len());
 
     conversation.caret = first_byte;
-    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+    let layout = ChatLayout::new(inner, 0, &conversation, true);
     assert_eq!(
         layout.draft.byte_at(layout.input, layout.padding, click),
         Some(first_byte)
@@ -661,7 +661,7 @@ fn tall_chat_keeps_the_input_padded_across_width_changes() {
     for width in [34, 37, 38, 41, 42, 68] {
         let area = Rect::new(5, 2, width, 40);
         let inner = theme::paper_side_content(area);
-        let layout = ChatLayout::new(inner, 0, &conversation, false, false);
+        let layout = ChatLayout::new(inner, 0, &conversation, false);
 
         assert_eq!(inner, area.inner(Margin::new(2, 1)), "width {width}");
         assert_eq!(layout.input.height, 3, "width {width}");
@@ -678,7 +678,7 @@ fn wrapped_draft_clicks_follow_the_text_after_resizing() {
 
     for width in [68, 34, 37, 38, 68] {
         let inner = theme::paper_side_content(Rect::new(0, 0, width, 40));
-        let layout = ChatLayout::new(inner, 0, &conversation, false, false);
+        let layout = ChatLayout::new(inner, 0, &conversation, false);
         let content = composer::input_block(layout.padding).inner(layout.input);
 
         let second_row = Position::new(content.x, content.y + 1);
@@ -701,7 +701,7 @@ fn draft_height_leaves_history_visible_at_compact_and_large_sizes() {
 
     for (area, expected_rows) in [(Rect::new(0, 0, 58, 17), 8), (Rect::new(71, 0, 90, 42), 33)] {
         let inner = theme::paper_side_content(area);
-        let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+        let layout = ChatLayout::new(inner, 0, &conversation, true);
         let content = composer::input_block(layout.padding).inner(layout.input);
         assert_eq!(content.height, expected_rows);
         assert!(layout.history.height >= MIN_HISTORY_ROWS);
@@ -724,7 +724,7 @@ fn short_panes_keep_the_last_history_row_and_usable_input() {
         [(4, false, 0, 2, 0), (5, true, 2, 1, 0), (6, true, 2, 1, 1)]
     {
         let inner = Rect::new(0, 0, 40, height);
-        let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+        let layout = ChatLayout::new(inner, 0, &conversation, true);
 
         assert_eq!(heading_fits(inner, 0, true), heading_visible);
         assert_eq!(layout.history.top(), history_top);
@@ -737,7 +737,7 @@ fn short_panes_keep_the_last_history_row_and_usable_input() {
     conversation.draft = "word ".repeat(10);
     conversation.caret = conversation.draft.len();
     let inner = Rect::new(0, 0, 40, 4);
-    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+    let layout = ChatLayout::new(inner, 0, &conversation, true);
 
     assert_eq!(layout.history.height, MIN_HISTORY_ROWS);
     assert_eq!(layout.input.y, layout.history.bottom() + 1);
@@ -745,7 +745,7 @@ fn short_panes_keep_the_last_history_row_and_usable_input() {
     assert!(layout.status.is_empty());
 
     let inner = Rect::new(0, 0, 40, 2);
-    let layout = ChatLayout::new(inner, 1, &conversation, true, true);
+    let layout = ChatLayout::new(inner, 1, &conversation, true);
 
     assert_eq!(layout.feedback.height, 1);
     assert_eq!(layout.input.height, MIN_COMPOSER_ROWS);
@@ -879,7 +879,7 @@ fn narrow_model_label_tracks_the_empty_input_in_tiny_and_tall_panes() {
         let mut terminal = Terminal::new(TestBackend::new(30, height)).unwrap();
         let area = Rect::new(0, 0, 30, height);
         let conversation = Conversation::default();
-        let layout = ChatLayout::new(area, 0, &conversation, false, false);
+        let layout = ChatLayout::new(area, 0, &conversation, false);
         let x = layout.padding + composer::PROMPT.cell_width();
 
         terminal
@@ -1075,5 +1075,64 @@ fn usage_yields_to_the_existing_model_and_level_before_either_is_shortened() {
             ),
             _ => assert!(row.contains("Int.") && !row.contains("12.4K"), "{row}"),
         }
+    }
+}
+
+#[test]
+fn short_chat_preserves_reply_rows_before_adding_vertical_padding() {
+    let conversation = Conversation::default();
+    let short = ChatLayout::new(Rect::new(0, 0, 52, 12), 0, &conversation, true);
+    assert!(short.compact);
+    assert!(short.history.height >= HISTORY_ROWS_BEFORE_PADDING);
+    assert_eq!(short.input.height, 1);
+
+    let taller = ChatLayout::new(Rect::new(0, 0, 52, 16), 0, &conversation, true);
+    assert!(!taller.compact);
+    assert!(taller.history.height >= HISTORY_ROWS_BEFORE_PADDING);
+    assert_eq!(taller.input.height, 3);
+}
+
+#[test]
+fn successive_previews_never_become_completed_rows_or_citation_targets() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let conversation = Conversation::default();
+    let turns = [Turn {
+        question: "Initial question".to_owned(),
+        answer: "One answer.\n[PDF p. 1]".to_owned(),
+        cited_pages: vec![1],
+    }];
+    let mut citations = citations::Citations::default();
+    let mut draw = |width, pending| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_transcript(
+                    frame,
+                    frame.area(),
+                    &conversation,
+                    &turns,
+                    pending,
+                    true,
+                    &mut citations,
+                );
+            })
+            .unwrap();
+        terminal.backend().to_string()
+    };
+
+    let first = draw(40, Some(("Pending one", Some("An unverified answer"))));
+    assert!(first.contains("An unverified answer"));
+
+    let second = draw(40, Some(("Pending two", Some("A different response"))));
+    assert!(second.contains("Pending two"));
+    assert_eq!(second.matches("[p. 1]").count(), 1);
+    assert!(!second.contains("Pending one") && !second.contains("unverified"));
+
+    for width in [40, 18, 60] {
+        let restored = draw(width, None);
+        assert!(restored.contains("One answer."));
+        assert_eq!(restored.matches("[p. 1]").count(), 1);
+        assert!(!restored.contains("Pending") && !restored.contains("different"));
     }
 }

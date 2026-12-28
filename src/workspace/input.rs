@@ -1263,7 +1263,7 @@ impl Workspace {
             return true;
         }
         if !layout.chat.is_empty() && self.paper_side_mode() == paper_side::PaperSideMode::Chat {
-            if self.assistant.handle_draft_scroll(mouse) {
+            if self.assistant.handle_chat_scroll(mouse) {
                 return true;
             }
             if self.focus.get() == Focus::Assistant {

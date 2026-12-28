@@ -443,12 +443,17 @@ impl Assistant {
                     return SelectionAction::Pass;
                 }
 
-                if let Some(index) = state.visible.endpoint(point)
-                    && index != selection.anchor
+                // A reply can grow into the empty cells under a stationary pointer.
+                // Only a held drag may extend the highlighted range.
+                if selection.head != selection.anchor
+                    && state
+                        .visible
+                        .endpoint(point)
+                        .is_some_and(|index| index != selection.anchor)
                 {
-                    selection.head = index;
                     return state.finish(auto_copy);
                 }
+
                 state.active = None;
                 SelectionAction::Handled
             }
@@ -762,6 +767,51 @@ mod tests {
         assert_eq!(
             assistant.drag_chat_text(RELEASE, end, true),
             SelectionAction::Pass
+        );
+    }
+
+    #[test]
+    fn release_after_a_stream_append_copies_only_the_painted_drag() {
+        for automatic in [true, false] {
+            let mut assistant = Assistant::default();
+            paint(&assistant, 40, "λa");
+            let (_, last) = endpoints(&assistant);
+            let first = Position::new(last.x - 1, last.y);
+            let beyond = Position::new(last.x + 7, last.y);
+            assistant.press_chat_text(first);
+            assistant.drag_chat_text(DRAG, beyond, automatic);
+
+            let screen = paint(&assistant, 40, "λabc");
+            assert_eq!(screen.buffer()[last].bg, theme::FOCUS);
+            assert_ne!(screen.buffer()[(last.x + 1, last.y)].bg, theme::FOCUS);
+
+            let released = assistant.drag_chat_text(RELEASE, beyond, automatic);
+            let copied = if automatic {
+                released
+            } else {
+                assert_eq!(released, SelectionAction::Handled);
+                assistant
+                    .chat_selection_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
+            };
+            assert_eq!(copied, SelectionAction::Copy("λa".to_owned()));
+        }
+    }
+
+    #[test]
+    fn another_held_drag_can_include_new_streamed_text() {
+        let mut assistant = Assistant::default();
+        paint(&assistant, 40, "λa");
+        let (_, last) = endpoints(&assistant);
+        let first = Position::new(last.x - 1, last.y);
+        let beyond = Position::new(last.x + 7, last.y);
+        assistant.press_chat_text(first);
+        assistant.drag_chat_text(DRAG, beyond, true);
+
+        paint(&assistant, 40, "λabc");
+        assistant.drag_chat_text(DRAG, beyond, true);
+        assert_eq!(
+            assistant.drag_chat_text(RELEASE, beyond, true),
+            SelectionAction::Copy("λabc".to_owned())
         );
     }
 

@@ -75,6 +75,7 @@ pub(super) fn placement(passage: &str) -> Placement {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Link {
     page: NonZeroUsize,
     row: usize,
@@ -156,7 +157,12 @@ pub(super) struct Citations {
 
 impl Citations {
     pub(super) fn has_focus(&self) -> bool {
-        self.focused.is_some()
+        self.focused.is_some_and(|index| self.area(index).is_some())
+    }
+
+    pub(super) fn hide(&mut self) {
+        self.history = Rect::default();
+        self.pressed = None;
     }
 
     pub(super) fn update(
@@ -302,6 +308,12 @@ impl Assistant {
             (KeyCode::Right | KeyCode::Down, KeyModifiers::NONE) => true,
             (KeyCode::Enter, KeyModifiers::NONE) if key.kind == KeyEventKind::Press => {
                 let index = citations.focused.take().unwrap();
+                // A resize can hide the focused link. Consume this confirmation
+                // without opening an invisible target or submitting a draft.
+                if citations.area(index).is_none() {
+                    return CitationKey::Handled;
+                }
+
                 return CitationKey::Open(citations.links[index].page);
             }
             (KeyCode::Esc, KeyModifiers::NONE) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
