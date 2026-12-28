@@ -202,13 +202,27 @@ impl Stores<'_> {
                     .item(&paper.title, "Same DOI as another work. Kept separate");
             }
 
+            let mut missing_copy = false;
             let mut copies = plan.copies(&paper, item.attachments, progress)?;
             if copies.is_empty() {
                 if let Some(ids) = saved_pdfs.get(work)
                     && !existing.contains_key(&paper.id)
                 {
-                    plan.notices.item(&paper.title, "Using saved PDF copies");
-                    copies.extend(ids.iter().cloned().map(|id| (id, None)));
+                    for id in ids {
+                        progress.check()?;
+                        if files::verify_saved(self.cache, id).is_ok() {
+                            copies.push((id.clone(), None));
+                        } else {
+                            missing_copy = true;
+                            plan.notices.item(
+                                &paper.title,
+                                "Saved PDF unavailable. Restore the original file and retry",
+                            );
+                        }
+                    }
+                    if !copies.is_empty() {
+                        plan.notices.item(&paper.title, "Using saved PDF copies");
+                    }
                 } else {
                     copies.push((paper.id.clone(), None));
                 }
@@ -251,6 +265,10 @@ impl Stores<'_> {
                 });
             }
 
+            // A partial Project would conflict with its own retry after restoring the file.
+            if missing_copy {
+                members.clear();
+            }
             memberships.push(members);
             progress.completed.fetch_add(1, Ordering::Relaxed);
         }
@@ -355,9 +373,16 @@ impl Stores<'_> {
             false
         };
 
+        let reuse = edition.attachment.is_none() && edition.id.has_pdf();
+        if reuse {
+            files::verify_saved(self.cache, &edition.id).map_err(|_| {
+                io::Error::other("Saved PDF unavailable. Restore the original file and retry")
+            })?;
+        }
+
         let lock = self.library.try_lock_writes()?;
         progress.check()?;
-        if edition.attachment.is_none() && edition.id.has_pdf() {
+        if reuse {
             // A fileless export can reuse an edition, never recreate a removed PDF.
             if self.library.saved_paper(&edition.id)?.is_none() {
                 return Err(io::Error::other("Saved copy removed. Review again"));
@@ -460,17 +485,16 @@ impl Plan {
         }
 
         let projects = research.projects_for_review()?;
-        let mut names: HashMap<_, _> = projects
-            .records()
-            .iter()
-            .map(|project| {
-                let active = !project.is_archived();
-                (
-                    project.name().to_lowercase(),
-                    active.then(|| project.papers().to_vec()),
-                )
-            })
-            .collect();
+        let mut names = HashMap::new();
+        for project in projects.records() {
+            let key = project.name().to_lowercase();
+            if project.is_archived() {
+                names.entry(key).or_insert(None);
+            } else {
+                names.insert(key, Some(project.papers().to_vec()));
+            }
+        }
+
         let mut remaining = 500_000usize;
         let mut complete = Vec::new();
         for mut collection in self.collections.drain(..) {

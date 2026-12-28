@@ -335,7 +335,8 @@ impl ResearchStore {
             .projects
             .records()
             .iter()
-            .find(|p| p.name().to_lowercase() == key)
+            .filter(|p| p.name().to_lowercase() == key)
+            .min_by_key(|p| p.is_archived())
         {
             if !existing.is_archived() && same_members(existing.papers(), &papers) {
                 return Ok(false);

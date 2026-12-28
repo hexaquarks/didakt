@@ -159,7 +159,19 @@ pub(super) fn inspect(root: &Path, reference: &str, progress: &Progress) -> io::
     Ok(digest)
 }
 
-fn existing_copy(path: &Path, expected: &str) -> io::Result<bool> {
+pub(super) fn verify_saved(cache: &PdfCache, id: &PaperId) -> io::Result<()> {
+    let PaperId::Zotero {
+        pdf_digest: Some(expected),
+        ..
+    } = id
+    else {
+        return Err(io::Error::other("Expected a Zotero PDF edition"));
+    };
+    let path = cache.cached_path(id)?;
+    verify_copy(&path, expected)
+}
+
+fn verify_copy(path: &Path, expected: &str) -> io::Result<()> {
     let parent = path.parent().unwrap_or(Path::new(".")).canonicalize()?;
     let file = open_regular(&parent.join(path.file_name().unwrap_or_default()))?;
     let mut digest = blake3::Hasher::new();
@@ -169,7 +181,7 @@ fn existing_copy(path: &Path, expected: &str) -> io::Result<bool> {
             "Saved PDF differs. Check the local copy before retrying",
         ));
     }
-    Ok(false)
+    Ok(())
 }
 
 pub(super) fn install(
@@ -189,7 +201,7 @@ pub(super) fn install(
 
     let path = cache.cached_path(id)?;
     if path.try_exists()? {
-        return existing_copy(&path, expected);
+        return verify_copy(&path, expected).map(|()| false);
     }
 
     fs::create_dir_all(cache.directory())?;
@@ -203,7 +215,7 @@ pub(super) fn install(
     match staged.persist_noclobber(&path) {
         Ok(_) => Ok(true),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-            existing_copy(&path, expected)
+            verify_copy(&path, expected).map(|()| false)
         }
         Err(error) => Err(error.error),
     }

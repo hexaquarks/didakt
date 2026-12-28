@@ -286,7 +286,7 @@ fn project_repeats_preserve_member_order_across_reversed_and_fileless_exports() 
 
     let reversed = ARTICLE.replace(first, &format!("{second}{first}"));
     let fileless = ARTICLE.replace(first, "");
-    for export in [format!("{reversed}{attachment}"), fileless] {
+    for export in [format!("{reversed}{attachment}"), fileless.clone()] {
         let plan = profile.review(&export);
         assert_eq!((plan.matching_projects, plan.conflicts), (2, 0));
         let report = profile.stores().import(plan, &Progress::default());
@@ -297,6 +297,23 @@ fn project_repeats_preserve_member_order_across_reversed_and_fileless_exports() 
             assert_eq!(saved.papers(), project.papers());
         }
     }
+
+    let child = before
+        .records()
+        .iter()
+        .find(|p| !p.papers().is_empty())
+        .unwrap();
+    let cache = profile.cache.cached_path(&child.papers()[0]).unwrap();
+    let original = fs::read(&cache).unwrap();
+    fs::remove_file(&cache).unwrap();
+    let renamed = fileless.replace("Photons", "Two copies");
+    let incomplete = profile.review(&renamed);
+    assert_eq!(incomplete.editions.len(), 1);
+    assert_eq!(incomplete.collections.len(), 1);
+    assert_eq!(profile.import(&renamed).projects, 0);
+
+    fs::write(cache, original).unwrap();
+    assert_eq!(profile.import(&renamed).projects, 1);
 }
 
 #[test]
@@ -885,4 +902,79 @@ fn identical_titles_remain_distinguishable_with_or_without_a_shared_pdf() {
         assert!(first.identifier_prefix(false).is_empty());
         assert!(second.identifier_prefix(false).is_empty());
     }
+}
+
+#[test]
+fn active_project_takes_precedence_over_archived_namesakes_on_repeat() {
+    let profile = Profile::new();
+    assert_eq!(profile.import(ARTICLE).projects, 2);
+    let original = profile.research.load_projects().unwrap();
+    let parent = original
+        .records()
+        .iter()
+        .find(|p| p.name() == "Physics")
+        .unwrap();
+    profile
+        .research
+        .apply_project(ProjectCommand::Archive(parent.id()))
+        .unwrap();
+    assert_eq!(profile.review(ARTICLE).conflicts, 1);
+
+    profile
+        .research
+        .apply_project(ProjectCommand::Create {
+            name: "Physics".into(),
+            papers: Vec::new(),
+        })
+        .unwrap();
+    let before = profile.research.load_projects().unwrap();
+    let plan = profile.review(ARTICLE);
+    assert_eq!((plan.matching_projects, plan.conflicts), (2, 0));
+    let result = profile.stores().import(plan, &Progress::default());
+    assert_eq!((result.kept_projects, result.failed), (2, 0));
+    assert_eq!(
+        serde_json::to_value(profile.research.load_projects().unwrap()).unwrap(),
+        serde_json::to_value(before).unwrap()
+    );
+}
+
+#[test]
+fn fileless_import_checks_cached_bytes_at_review_and_confirmation() {
+    let profile = Profile::new();
+    fs::write(profile.source(), PDF).unwrap();
+    assert_eq!(profile.import(ARTICLE).saved, 1);
+    fs::remove_file(profile.source()).unwrap();
+    let export = ARTICLE.replace("Photons", "More light");
+    let plan = profile.review(&export);
+    let id = &plan.editions[0].id;
+    let cache = profile.cache.cached_path(id).unwrap();
+    let note = profile.notes.path(id).unwrap();
+    fs::write(&note, "Local edits").unwrap();
+    let before = profile.library.load().unwrap();
+
+    fs::remove_file(&cache).unwrap();
+    let result = profile.stores().import(plan, &Progress::default());
+    assert_eq!((result.existing, result.projects, result.failed), (0, 0, 2));
+    assert_eq!(profile.research.load_projects().unwrap().records().len(), 2);
+    for replacement in [None, Some(SECOND_PDF)] {
+        if let Some(bytes) = replacement {
+            fs::write(&cache, bytes).unwrap();
+        }
+        let review = profile.review(&export);
+        assert!(review.editions.is_empty());
+        assert_eq!(review.collections.len(), 1);
+        assert!(
+            review
+                .notices
+                .lines
+                .iter()
+                .any(|line| line.contains("Saved PDF unavailable"))
+        );
+    }
+
+    fs::write(&cache, PDF).unwrap();
+    let retry = profile.import(&export);
+    assert_eq!((retry.existing, retry.projects, retry.failed), (1, 1, 0));
+    assert_eq!(profile.library.load().unwrap().entries(), before.entries());
+    assert_eq!(fs::read_to_string(note).unwrap(), "Local edits");
 }
