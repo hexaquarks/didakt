@@ -84,6 +84,7 @@ impl Workspace {
             || self.paper_information.is_some()
             || self.notebook.appended.is_some()
             || self.provider_picker.is_some()
+            || self.choice_picker.is_some()
             || self.settings.is_some()
             || self.actions.is_some()
             || self.inbox_overlay_open()
@@ -133,6 +134,7 @@ impl Workspace {
         if self.cite.is_some()
             || self.paper_information.is_some()
             || self.provider_picker.is_some()
+            || self.choice_picker.is_some()
             || self.settings.is_some()
         {
             text.zeroize();
@@ -322,7 +324,8 @@ impl Workspace {
             }
             return ControlFlow::Continue(());
         }
-        if self.handle_provider_picker(Event::Key(key))
+        if self.handle_choice_picker(Event::Key(key), self.screen.get())
+            || self.handle_provider_picker(Event::Key(key))
             || self.handle_settings(Event::Key(key), self.screen.get())
         {
             return ControlFlow::Continue(());
@@ -1017,7 +1020,8 @@ impl Workspace {
             }
             return true;
         }
-        if self.handle_provider_picker(Event::Mouse(mouse))
+        if self.handle_choice_picker(Event::Mouse(mouse), screen)
+            || self.handle_provider_picker(Event::Mouse(mouse))
             || self.handle_settings(Event::Mouse(mouse), screen)
         {
             return true;

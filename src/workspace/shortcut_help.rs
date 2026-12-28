@@ -100,7 +100,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     (
         "Project papers",
         "s",
-        "Cycle title, first author, newest and original order",
+        "Choose title, first author, newest or original order",
     ),
     (
         "Project papers",

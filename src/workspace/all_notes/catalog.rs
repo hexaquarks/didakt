@@ -55,8 +55,8 @@ impl<'a> ProjectFilter<'a> {
     }
 }
 
-#[derive(Default, Clone, Copy, PartialEq)]
-pub(super) enum Kind {
+#[derive(Default, Clone, Copy, Eq, PartialEq)]
+pub(in crate::workspace) enum Kind {
     #[default]
     All,
     Paper,
@@ -64,14 +64,6 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    pub fn next(self) -> Self {
-        match self {
-            Self::All => Self::Paper,
-            Self::Paper => Self::Notebook,
-            Self::Notebook => Self::All,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "All types",

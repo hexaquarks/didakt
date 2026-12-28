@@ -1,6 +1,5 @@
 mod bibliography;
 mod dialog;
-mod list;
 mod native;
 
 pub(super) use bibliography::ExportDialog;
@@ -21,7 +20,7 @@ use crate::{
     projects::{Project, ProjectCommand, ProjectId, Projects},
 };
 
-use super::keybindings::ACTIONS_KEY;
+use super::{keybindings::ACTIONS_KEY, list};
 
 use dialog::{Dialog, DialogAction};
 use list::Cursor;

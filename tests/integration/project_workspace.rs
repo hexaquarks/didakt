@@ -542,6 +542,15 @@ fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
     assert_order(app.screen(), original);
 
     app.press(KeyCode::Char('s'));
+    app.wait("Sort project papers");
+    app.press(KeyCode::End);
+    app.press(KeyCode::Esc);
+    assert_order(app.screen(), original);
+
+    app.press(KeyCode::Char('s'));
+    app.wait("❯ ● Original order");
+    app.press(KeyCode::Down);
+    app.press(KeyCode::Enter);
     app.wait("Title");
     assert_order(
         app.screen(),
@@ -554,6 +563,8 @@ fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
     );
 
     app.click("Title", PROJECT_SIDEBAR_WIDTH as u16);
+    app.wait("❯ ● Title");
+    app.click("First author", PROJECT_SIDEBAR_WIDTH as u16);
     app.wait("First author");
     assert_order(
         app.screen(),
@@ -571,6 +582,9 @@ fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
     app.wait("First author");
 
     app.press(KeyCode::Char('s'));
+    app.wait("❯ ● First author");
+    app.press(KeyCode::End);
+    app.press(KeyCode::Enter);
     app.wait("Newest");
     assert_order(
         app.screen(),
@@ -587,6 +601,9 @@ fn project_sort_keeps_the_selected_edition_and_restores_saved_order() {
     app.press(KeyCode::Esc);
 
     app.press(KeyCode::Char('s'));
+    app.wait("❯ ● Newest");
+    app.press(KeyCode::Home);
+    app.press(KeyCode::Enter);
     app.wait("Sort");
     assert_order(app.screen(), original);
     let projects = app.store.load_projects().unwrap();

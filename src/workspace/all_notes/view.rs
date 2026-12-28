@@ -148,6 +148,13 @@ impl Workspace {
             }
         }
 
+        if !self.overlay_open() && !notes.typing() {
+            let controls = notes.header_hits.borrow();
+            self.hover
+                .borrow()
+                .paint_all(frame, controls.iter().map(|(area, _)| *area));
+        }
+
         let preview_active = matches!(notes.mode, Mode::Preview | Mode::Edit { .. });
         let preview_focused = focused && preview_active;
 
@@ -251,9 +258,6 @@ impl Workspace {
             .find(|(area, _)| area.contains(point))
             .map(|(_, key)| *key);
         if let Some(key) = action {
-            if key != KeyCode::Char('r') {
-                notes.mode = Mode::List;
-            }
             self.notes_key(key.into());
             return true;
         }
@@ -412,10 +416,15 @@ impl AllNotes {
 
     fn draw_filters(&self, frame: &mut Frame, area: Rect) {
         let kind = self.kind.label();
-        let project = self
+        let project_name = self
             .project
             .and_then(|id| self.catalog.projects.get(id))
-            .map_or("All projects", |project| project.name());
+            .map(super::project_filter_name);
+        let project = match (self.project, project_name.as_deref()) {
+            (None, _) => "All projects",
+            (Some(_), None) => super::UNAVAILABLE_PROJECT,
+            (_, Some(name)) => name,
+        };
         let mut row = Rect {
             height: area.height.min(1),
             ..area
@@ -467,7 +476,11 @@ impl AllNotes {
             .push((type_area, KeyCode::Char('t')));
 
         let remaining = row.width.saturating_sub(type_width + 2 * gap);
-        let compact = remaining < 38;
+        // Shorten the unfiltered subject label before truncating a chosen project's name.
+        let compact = remaining < 38
+            || (self.project.is_some()
+                && filter("f", project).width() + filter("s", "All subjects").width()
+                    > usize::from(remaining));
         let subject = Picker::subject_label(self.subjects.as_ref(), compact);
         let project = if compact && self.project.is_none() {
             "Projects"
@@ -482,11 +495,8 @@ impl AllNotes {
         let project_x = type_area.right() + gap;
         let project_area = Rect::new(project_x, row.y, project_width, row.height);
 
-        if self.catalog.projects.records().is_empty() {
-            frame.render_widget(
-                Line::styled(format!("{project} ▾"), theme::muted()),
-                project_area,
-            );
+        if !self.can_choose_project() {
+            frame.render_widget(Line::styled(project, theme::muted()), project_area);
         } else {
             let label_width = usize::from(project_width).saturating_sub(filter("f", "").width());
             let control = filter("f", &project_label(project, label_width));

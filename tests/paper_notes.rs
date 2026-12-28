@@ -3220,6 +3220,10 @@ fn all_notes_sorts_by_creation_and_keeps_selection_when_dates_are_missing() {
     assert!(edited.contains("Recently edited ↓"), "{edited}");
 
     press(&mut workspace, KeyCode::Char('r'));
+    let order = render(&workspace);
+    assert!(order.contains("Sort notes"), "{order}");
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Enter);
     let added = render(&workspace);
     assert!(added.contains("Recently added ↓"), "{added}");
     let position = |text| added.find(text).unwrap();
@@ -3232,6 +3236,7 @@ fn all_notes_sorts_by_creation_and_keeps_selection_when_dates_are_missing() {
     );
 
     click_label_at(&mut workspace, "Recently added", area);
+    click_label_at(&mut workspace, "Recently edited", area);
     assert_eq!(render(&workspace), edited);
 }
 
@@ -3254,12 +3259,13 @@ fn all_notes_compact_search_preserves_stats_and_preview_focus_when_sorting() {
     press(&mut workspace, KeyCode::Right);
 
     let compact = Rect::new(0, 0, 58, 18);
-    for sort in ["Edited", "Added"] {
+    for (sort, next) in [("Edited", "Recently added"), ("Added", "Recently edited")] {
         let view = screen_at(&workspace, compact.width, compact.height);
         assert!(view.contains("1 note  1205w"), "{view}");
         assert!(view.contains("Notebook 1205w  "), "{view}");
         assert!(view.contains(sort), "{view}");
         click_label_at(&mut workspace, sort, compact);
+        click_label_at(&mut workspace, next, compact);
 
         let wide = screen_at(&workspace, 144, 30);
         assert!(wide.contains("Back"), "{wide}");
@@ -3430,6 +3436,13 @@ fn all_notes_keeps_default_excerpts_and_shortens_links_before_showing_hits() {
     assert_eq!(fs::read_to_string(path).unwrap(), text);
 }
 
+fn select_project_notebooks(workspace: &mut Workspace) {
+    press(workspace, KeyCode::Char('f'));
+    click_label(workspace, &format!("○ {NOTEBOOK_PROJECT}"));
+    press(workspace, KeyCode::Char('t'));
+    click_label(workspace, "○ Notebooks");
+}
+
 #[test]
 fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
     let profile = Profile::new();
@@ -3456,12 +3469,14 @@ fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
     assert!(screen(&workspace).contains("Other edition"));
 
     press(&mut workspace, KeyCode::Char('f'));
+    click_label(&mut workspace, &format!("○ {NOTEBOOK_PROJECT}"));
     let filtered = screen(&workspace);
     assert!(filtered.contains("Shared paper findings"));
     assert!(filtered.contains("Shared notebook findings"));
     assert!(!filtered.contains("Other edition"));
 
     press(&mut workspace, KeyCode::Char('f'));
+    click_label(&mut workspace, "All projects");
     assert!(screen(&workspace).contains("Other edition"));
 
     type_text(&mut workspace, "/SHARED");
@@ -3471,7 +3486,7 @@ fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
     assert!(results.contains("Shared notebook findings"));
     assert!(!results.contains("Other edition"));
 
-    type_text(&mut workspace, "ftt");
+    select_project_notebooks(&mut workspace);
     assert!(!screen(&workspace).contains("Shared paper findings"));
     press(&mut workspace, KeyCode::Char('o'));
     wait_for(&mut workspace, |app| screen(app).contains("Sources"));
@@ -3500,6 +3515,228 @@ fn all_notes_searches_across_types_and_restores_nested_notebook_origins() {
 }
 
 #[test]
+fn all_notes_choice_fields_preview_without_filtering_and_cancel_in_place() {
+    let profile = Profile::new();
+    fs::write(profile.notes_path(1), "Field survey").unwrap();
+    let project = profile.create_notebook_project();
+    let notebook = profile.notebook_path(project);
+    fs::create_dir_all(notebook.parent().unwrap()).unwrap();
+    fs::write(&notebook, "Project overview").unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    let area = Rect::new(0, 0, 80, 24);
+    let render = |app: &Workspace| screen_at(app, area.width, area.height);
+    press(&mut workspace, KeyCode::Right);
+    let before = render(&workspace);
+    assert!(before.contains("2 notes"), "{before}");
+    assert!(before.contains("Esc  Back"), "{before}");
+
+    click_label_at(&mut workspace, "All types", area);
+    let choices = render(&workspace);
+    assert!(choices.contains("Note type"), "{choices}");
+    assert!(choices.contains("Paper notes"), "{choices}");
+    assert!(choices.contains("Notebooks"), "{choices}");
+
+    press(&mut workspace, KeyCode::Down);
+    assert!(!workspace.handle_paste("ftr".into()));
+    assert!(render(&workspace).contains("2 notes"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(render(&workspace), before);
+
+    press(&mut workspace, KeyCode::Char('f'));
+    let projects = render(&workspace);
+    assert!(projects.contains("Filter by project"), "{projects}");
+    assert!(projects.contains(NOTEBOOK_PROJECT), "{projects}");
+    press(&mut workspace, KeyCode::End);
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(render(&workspace), before);
+
+    press(&mut workspace, KeyCode::Char('t'));
+    press(&mut workspace, KeyCode::End);
+    let moved = render(&workspace);
+    assert!(moved.contains("❯ ○ Notebooks"), "{moved}");
+    assert!(moved.contains("● All types"), "{moved}");
+    press(&mut workspace, KeyCode::Enter);
+    let filtered = render(&workspace);
+    assert!(filtered.contains("1 note "), "{filtered}");
+    assert!(filtered.contains("Project overview"), "{filtered}");
+    assert!(!filtered.contains("Field survey"), "{filtered}");
+
+    press(&mut workspace, KeyCode::Char('t'));
+    let reopened = render(&workspace);
+    assert!(reopened.contains("❯ ● Notebooks"), "{reopened}");
+    click_label_at(&mut workspace, "All types", area);
+    assert!(render(&workspace).contains("2 notes"));
+}
+
+#[test]
+fn all_notes_project_picker_tracks_the_visible_choice_through_scroll_and_resize() {
+    let profile = Profile::new();
+    fs::write(profile.notes_path(1), "Unrelated field survey").unwrap();
+    let projects = ResearchStore::new(profile.library_dir());
+    for index in 1..=20 {
+        let project = projects
+            .apply_project(ProjectCommand::Create {
+                name: format!("Observation {index}"),
+                papers: Vec::new(),
+            })
+            .unwrap()
+            .id;
+        let path = profile.notebook_path(project);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("Field journal {index}")).unwrap();
+    }
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    let area = Rect::new(0, 0, 58, 12);
+    let render = |app: &Workspace| screen_at(app, area.width, area.height);
+
+    press(&mut workspace, KeyCode::Char('f'));
+    let first = render(&workspace);
+    assert!(first.contains("All projects"), "{first}");
+    assert!(first.contains('▐'), "{first}");
+
+    press(&mut workspace, KeyCode::End);
+    let last = render(&workspace);
+    assert!(last.contains("❯ ○ Observation 20"), "{last}");
+    screen_at(&workspace, 4, 3);
+    press(&mut workspace, KeyCode::Enter);
+    assert!(render(&workspace).contains("Filter by project"));
+
+    press(&mut workspace, KeyCode::Enter);
+    let filtered = render(&workspace);
+    assert!(filtered.contains("Field journal 20"), "{filtered}");
+    assert!(!filtered.contains("Unrelated field survey"), "{filtered}");
+
+    press(&mut workspace, KeyCode::Char('f'));
+    let reopened = render(&workspace);
+    assert!(reopened.contains("❯ ● Observation 20"), "{reopened}");
+    press(&mut workspace, KeyCode::Home);
+    let top = render(&workspace);
+    assert!(top.contains("❯ ○ All projects"), "{top}");
+    click_label_at(&mut workspace, "Cancel", area);
+    assert_eq!(render(&workspace), filtered);
+}
+
+#[test]
+fn all_notes_distinguishes_archived_and_similarly_named_project_filters() {
+    let profile = Profile::new();
+    let store = ResearchStore::new(profile.library_dir());
+    let archived = profile.create_notebook_project();
+    store
+        .apply_project(ProjectCommand::Archive(archived))
+        .unwrap();
+    let active = profile.create_notebook_project();
+    let path = profile.notebook_path(active);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "Active notebook").unwrap();
+
+    for index in [12, 13] {
+        store
+            .apply_project(ProjectCommand::Create {
+                name: format!("Survey review {index} across regional sites"),
+                papers: Vec::new(),
+            })
+            .unwrap();
+    }
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    let area = Rect::new(0, 0, 80, 24);
+    let render = |app: &Workspace| screen_at(app, area.width, area.height);
+    press(&mut workspace, KeyCode::Char('f'));
+    click_label_at(&mut workspace, "Agent audit (archived)", area);
+    let archived = render(&workspace);
+    assert!(archived.contains("Agent audit (archived)"), "{archived}");
+    assert!(archived.contains("0 notes"), "{archived}");
+
+    press(&mut workspace, KeyCode::Char('f'));
+    click_label_at(&mut workspace, "○ Agent audit", area);
+    assert!(render(&workspace).contains("Active notebook"));
+
+    for index in [12, 13] {
+        let name = format!("Survey review {index}");
+        press(&mut workspace, KeyCode::Char('f'));
+        click_label_at(&mut workspace, &name, area);
+        let filtered = render(&workspace);
+        assert!(filtered.contains(&name), "{filtered}");
+    }
+}
+
+#[test]
+fn all_notes_can_clear_an_unavailable_project_after_returning_from_a_paper() {
+    let profile = Profile::new();
+    let paper = profile.paper(1);
+    Library::new(profile.library_dir())
+        .save(paper.clone(), ReadingPosition::default())
+        .unwrap();
+    fs::write(profile.notes_path(1), "Recover this paper note").unwrap();
+    ResearchStore::new(profile.library_dir())
+        .apply_project(ProjectCommand::Create {
+            name: NOTEBOOK_PROJECT.into(),
+            papers: vec![paper.id.clone()],
+        })
+        .unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    press(&mut workspace, KeyCode::Char('f'));
+    click_label(&mut workspace, &format!("○ {NOTEBOOK_PROJECT}"));
+    assert!(screen(&workspace).contains("Recover this paper note"));
+
+    press(&mut workspace, KeyCode::Char('p'));
+    wait_for_document(&mut workspace, &paper.id);
+    let state = profile.library_dir().join("workspace/research.json");
+    fs::write(&state, "{incomplete").unwrap();
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "Could not load projects");
+
+    let unavailable = screen(&workspace);
+    assert!(unavailable.contains("Unavailable project"), "{unavailable}");
+    assert!(
+        !unavailable.contains("Recover this paper note"),
+        "{unavailable}"
+    );
+    press(&mut workspace, KeyCode::Char('f'));
+    let picker = screen(&workspace);
+    assert!(picker.contains("❯ ● Unavailable project"), "{picker}");
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(screen(&workspace), unavailable);
+
+    click_label(&mut workspace, "Unavailable project");
+    click_label(&mut workspace, "○ All projects");
+    let recovered = screen(&workspace);
+    assert!(recovered.contains("Recover this paper note"), "{recovered}");
+    assert!(recovered.contains("Could not load projects"), "{recovered}");
+    assert_eq!(fs::read_to_string(state).unwrap(), "{incomplete");
+}
+
+#[test]
+fn all_notes_disabled_project_filter_preserves_preview_and_blocks_click_through() {
+    let profile = Profile::new();
+    fs::write(profile.notes_path(1), "Keep preview selection").unwrap();
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    press(&mut workspace, KeyCode::Right);
+    let area = Rect::new(0, 0, 58, 18);
+    let render = |app: &Workspace| screen_at(app, area.width, area.height);
+    let preview = render(&workspace);
+
+    press(&mut workspace, KeyCode::Char('f'));
+    assert_eq!(render(&workspace), preview);
+    click_label_at(&mut workspace, "Projects", area);
+    assert_eq!(render(&workspace), preview);
+
+    press(&mut workspace, KeyCode::Char('t'));
+    assert!(render(&workspace).contains("Note type"));
+    click_label_at(&mut workspace, "Subjects", area);
+    assert_eq!(render(&workspace), preview);
+}
+
+#[test]
 fn compact_all_notes_keeps_project_and_subject_filters_identifiable() {
     let profile = Profile::new();
     fs::write(profile.notes_path(1), "Field survey").unwrap();
@@ -3524,11 +3761,13 @@ fn compact_all_notes_keeps_project_and_subject_filters_identifiable() {
     for width in [38, 48, 58] {
         let area = Rect::new(0, 0, width, 15);
         click_label_at(&mut workspace, "Projects", area);
+        click_label_at(&mut workspace, "Study", area);
         let filtered = screen_at(&workspace, width, 15);
         assert!(filtered.contains("Study"), "{filtered}");
         assert!(!filtered.contains("Field survey"), "{filtered}");
 
         press(&mut workspace, KeyCode::Char('f'));
+        click_label_at(&mut workspace, "All projects", area);
         assert!(screen_at(&workspace, width, 15).contains("Field survey"));
         click_label_at(&mut workspace, "Subjects", area);
         let picker = screen_at(&workspace, width, 15);
@@ -3643,6 +3882,7 @@ fn all_notes_keeps_filters_and_scroll_targets_aligned_below_the_heading() {
     assert!(!initial.contains("Survey 01"), "{initial}");
 
     click_label_at(&mut workspace, "All types", compact);
+    click_label_at(&mut workspace, "Paper notes", compact);
     let filtered = render(&workspace);
     assert_notes_heading_gap(&filtered, "t  Paper notes");
 
@@ -4030,7 +4270,8 @@ fn notebook_in_all_notes(profile: &Profile) -> (Workspace, PathBuf) {
 fn notebook_back_returns_to_the_list_or_reader_that_started_the_edit() {
     let profile = Profile::new();
     let (mut workspace, _) = notebook_in_all_notes(&profile);
-    type_text(&mut workspace, "ftt/audit");
+    select_project_notebooks(&mut workspace);
+    type_text(&mut workspace, "/audit");
     press(&mut workspace, KeyCode::Enter);
     let list = screen_at(&workspace, 67, 18);
     assert!(list.contains("Initial finding"), "{list}");
@@ -4711,7 +4952,7 @@ fn all_notes_filters_cross_listed_papers_and_project_notebooks_by_followed_subje
 
     type_text(&mut workspace, "/shared");
     press(&mut workspace, KeyCode::Enter);
-    type_text(&mut workspace, "ftt");
+    select_project_notebooks(&mut workspace);
     assert!(screen(&workspace).contains("Shared notebook"));
     assert!(screen(&workspace).contains("1 note"));
     assert_eq!(fs::read_to_string(favorites).unwrap(), follows);

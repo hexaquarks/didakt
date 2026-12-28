@@ -1,6 +1,7 @@
 mod actions;
 mod activity;
 mod all_notes;
+mod choice_picker;
 mod cite;
 mod confirmation;
 mod discovery;
@@ -9,6 +10,7 @@ mod input;
 mod keybindings;
 mod library;
 mod library_worker;
+mod list;
 mod navigation;
 mod notebook;
 mod notebook_capture;
@@ -88,6 +90,7 @@ pub struct Workspace {
     export_dialog: Option<Box<projects::ExportDialog>>,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
+    choice_picker: Option<choice_picker::Picker>,
     settings: Option<SettingsDialog>,
     editor_settings: EditorSettings,
     editor_settings_path: Option<PathBuf>,
@@ -150,6 +153,7 @@ impl Default for Workspace {
             export_dialog: None,
             paper_information: None,
             provider_picker: None,
+            choice_picker: None,
             settings: None,
             editor_settings: EditorSettings::default(),
             editor_settings_path: None,
