@@ -49,6 +49,9 @@ nix = { version = "0.31", features = ["process", "signal"] }
 rustix = { version = "1", features = ["event"] }
 signal-hook = { version = "0.3", default-features = false }
 
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", features = ["resource"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
 

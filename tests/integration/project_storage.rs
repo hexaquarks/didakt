@@ -207,6 +207,8 @@ fn paper(version: NonZeroU32) -> Paper {
 fn a_failed_research_write_cannot_start_a_saved_removal() {
     use std::process::Command;
 
+    use nix::sys::resource::{Resource::RLIMIT_FSIZE, getrlimit, setrlimit};
+
     const CHILD_LIBRARY: &str = "DIDAKT_LIMITED_UNLINK_LIBRARY";
     if let Some(directory) = std::env::var_os(CHILD_LIBRARY) {
         let directory = std::path::PathBuf::from(directory);
@@ -214,9 +216,14 @@ fn a_failed_research_write_cannot_start_a_saved_removal() {
         let signal = directory.join("limited-writer");
         assert_eq!(fs::read(&signal).unwrap(), b"ready");
 
-        let error = store.unlink_saved(&paper(NonZeroU32::MIN).id).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
-        fs::write(signal, b"rejected").unwrap();
+        // Restore the soft limit before the test runtime writes its coverage profile.
+        let (soft, hard) = getrlimit(RLIMIT_FSIZE).unwrap();
+        setrlimit(RLIMIT_FSIZE, 512, hard).unwrap();
+        let result = store.unlink_saved(&paper(NonZeroU32::MIN).id);
+        setrlimit(RLIMIT_FSIZE, soft, hard).unwrap();
+
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::FileTooLarge);
+        fs::write(signal, b"rejected".repeat(256)).unwrap();
         return;
     }
 
@@ -243,17 +250,12 @@ fn a_failed_research_write_cannot_start_a_saved_removal() {
     let state = directory.join("workspace/research.json");
     let bytes = fs::read(&state).unwrap();
 
-    // Limit just the child writer to one block. The OS rejects the rest of
-    // the staged JSON without consuming space or affecting the test runner.
     let signal = directory.join("limited-writer");
     fs::write(&signal, b"ready").unwrap();
-    // Pipe the child's output so its file limit cannot apply to the parent test log.
+
+    // Ignore SIGXFSZ only in the child so an oversized write returns FileTooLarge.
     let output = Command::new("sh")
-        .args([
-            "-c",
-            "trap '' XFSZ && ulimit -f 1 && exec \"$@\"",
-            "limited-writer",
-        ])
+        .args(["-c", "trap '' XFSZ && exec \"$@\"", "limited-writer"])
         .arg(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -269,7 +271,8 @@ fn a_failed_research_write_cannot_start_a_saved_removal() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(fs::read(signal).unwrap(), b"rejected");
+    // A larger write must work again after the simulated failure.
+    assert_eq!(fs::read(signal).unwrap(), b"rejected".repeat(256));
 
     assert_eq!(library.load().unwrap().entries(), before.entries());
     assert_eq!(fs::read(&state).unwrap(), bytes);
