@@ -11,15 +11,18 @@
     let { title, summary, chapters, children }: Props = $props();
 
     let article: HTMLElement;
+    let navigation: HTMLElement;
     let active = $state('');
 
     $effect(() => {
-        const sections = chapters.map(({ id }) => document.getElementById(id));
+        const sections = chapters.map(({ id }) =>
+            article.querySelector<HTMLElement>(`section#${CSS.escape(id)}`)
+        );
         const observer = new ResizeObserver(trackSection);
 
         function trackSection() {
             const bottom = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
-            const line = Math.min(180, innerHeight * 0.27);
+            const line = Math.min(360, innerHeight * 0.35);
             const current = sections.findLast(
                 (section) => section && section.getBoundingClientRect().top <= line
             );
@@ -38,10 +41,25 @@
             window.removeEventListener('resize', trackSection);
         };
     });
+
+    $effect(() => {
+        const link = navigation.querySelector<HTMLAnchorElement>(`a[href="#${CSS.escape(active)}"]`);
+        if (!link || navigation.scrollHeight <= navigation.clientHeight) {
+            return;
+        }
+
+        const top = link.offsetTop;
+        const bottom = top + link.offsetHeight;
+        if (top < navigation.scrollTop) {
+            navigation.scrollTop = top;
+        } else if (bottom > navigation.scrollTop + navigation.clientHeight) {
+            navigation.scrollTop = bottom - navigation.clientHeight;
+        }
+    });
 </script>
 
 <div class="guide wrap">
-    <nav aria-label="On this page">
+    <nav bind:this={navigation} aria-label="On this page">
         {#each chapters as chapter}
             <a href={'#' + chapter.id} aria-current={active === chapter.id ? 'location' : undefined}>
                 {chapter.title}
@@ -90,11 +108,15 @@
         outline-offset: -3px;
     }
 
-    nav a:hover,
+    nav a:hover {
+        color: var(--ink);
+    }
+
     nav a[aria-current] {
         border-color: var(--accent);
         color: var(--accent);
         background: var(--tint);
+        font-weight: 700;
     }
 
     article {

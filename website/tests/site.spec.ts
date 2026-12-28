@@ -82,7 +82,7 @@ test('controls wait for scripts while guide links stay available', async ({ page
         await page.goto('/#install', { waitUntil: 'commit' });
         await expect(button(install, 'Copy command')).toBeDisabled();
         await expect(button(page, 'Try the playground')).toBeDisabled();
-        await expect(install.getByRole('link', { name: 'Other installation options' })).toBeVisible();
+        await expect(install.getByRole('link', { name: 'Installation guide' })).toBeVisible();
     } finally {
         scripts.resolve();
     }
@@ -101,7 +101,7 @@ test('the playground and install precede the optional walkthrough', async ({ pag
     await expect(page.locator('#walkthrough')).toBeInViewport();
 });
 
-test('installation offers one command and keeps manual alternatives in the guide', async ({ page }) => {
+test('installation methods switch on the homepage and link to the guide', async ({ page }) => {
     await page.goto('/#install');
     const install = page.locator('#install');
     await button(install, 'Copy command').click();
@@ -112,7 +112,20 @@ test('installation offers one command and keeps manual alternatives in the guide
     await expect(install.getByRole('status')).toHaveText('Copy unavailable. Select the text.');
 
     await page.reload();
-    await install.getByRole('link', { name: 'Other installation options' }).click();
+    await button(install, 'Cargo').click();
+    await button(install, 'Copy command').click();
+    await expect(page.locator('html')).toHaveAttribute(
+        'data-copied',
+        /^cargo install --locked --git https:.+ --tag v[\d.]+$/
+    );
+    await button(install, 'Download').click();
+    await expect(install.getByRole('link', { name: /Download v/ })).toHaveAttribute(
+        'href',
+        /didakt\/releases\/tag\/v[\d.]+$/
+    );
+    await button(install, 'Homebrew').click();
+    await expect(install.locator('code')).toHaveText('brew install hexaquarks/tap/didakt');
+    await install.getByRole('link', { name: 'Installation guide' }).click();
     await expect(page).toHaveURL(/\/docs\/#install$/);
     await expect(install.locator('h2')).toHaveText('Install Didakt');
     await expect(install.locator('details[open]')).toHaveCount(0);
@@ -470,4 +483,36 @@ test('guide navigation tracks reading position without rewriting the link', asyn
     await expect(current).toHaveText('Troubleshooting');
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(current).toHaveText('Installation');
+});
+
+test('wheel scrolling updates the guide while the pointer stays over a different link', async ({
+    page,
+    hasTouch
+}) => {
+    await page.goto('/');
+    await expect(rendered(page, 4)).toContainText('Figure 1');
+    await expect(page.locator('.raven img')).toBeVisible();
+    if (hasTouch) {
+        await button(page, 'Open menu').click();
+    }
+    await page.locator('header').getByRole('link', { name: 'Docs', exact: true }).click();
+    const nav = page.getByRole('navigation', { name: 'On this page' });
+    const current = nav.locator('[aria-current="location"]');
+    await expect(current).toHaveText('Installation');
+    if (hasTouch) {
+        await page.locator('#cite').evaluate((node) => node.scrollIntoView());
+    } else {
+        await page.mouse.wheel(0, 500);
+        const first = nav.getByRole('link', { name: 'Installation' });
+        await first.hover();
+        const distance = await page
+            .locator('#cite')
+            .evaluate((node) => node.getBoundingClientRect().top - 80);
+        await page.mouse.wheel(0, distance);
+        await expect(current).toHaveText('Citations and export');
+        await expect(first).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+    await expect(current).toHaveText('Citations and export');
+    await page.locator('#browse').evaluate((node) => node.scrollIntoView());
+    await expect(current).toHaveText('Find a paper');
 });

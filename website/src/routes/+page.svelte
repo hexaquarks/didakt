@@ -1,39 +1,21 @@
 <script lang="ts">
-    import { ArrowDown, ArrowRight, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
+    import { ArrowDown, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
     import { tick } from 'svelte';
-    import { afterNavigate, replaceState } from '$app/navigation';
-    import { page } from '$app/state';
-    import Cover from '../lib/motion/Cover.svelte';
-    import Trail from '../lib/motion/Trail.svelte';
+    import { afterNavigate } from '$app/navigation';
     import Command from '../lib/components/Command.svelte';
     import StudyFigure from '../lib/components/StudyFigure.svelte';
     import { openingPaper } from '../lib/playground/papers';
     import Terminal from '../lib/playground/Terminal.svelte';
     import { useSession, Workspace } from '../lib/playground/workspace.svelte';
-    import { brew, examples, type Example } from '../lib/site';
+    import { brew, cargo, release, repository, examples, type Example } from '../lib/site';
 
     const session = useSession();
+    let method = $state('Homebrew');
     let workspace = $derived(session.current);
     let terminal = $state<Terminal>()!;
-    let playground = $state<HTMLElement>()!;
-    const styles = { flight: 'Paper plane', raven: 'Origami raven', still: 'Original' };
-    let motion = $state('flight');
-    let comparing = $state(false);
-
-    function preview(style: string) {
-        motion = style;
-        const url = new URL(page.url.href);
-        url.searchParams.set('motion', style);
-        replaceState(url, page.state);
-    }
+    let playground: HTMLElement;
 
     afterNavigate(({ to }) => {
-        const choice = to?.url.searchParams.get('motion');
-        if (choice && Object.hasOwn(styles, choice)) {
-            comparing = true;
-            motion = choice;
-        }
-
         if (to?.url.hash !== '#playground') {
             return;
         }
@@ -67,11 +49,7 @@
         }
 
         await tick();
-        const animate =
-            action === undefined &&
-            motion !== 'still' &&
-            !matchMedia('(prefers-reduced-motion: reduce)').matches;
-        playground.scrollIntoView({ block: 'start', behavior: animate ? 'smooth' : 'instant' });
+        playground.scrollIntoView({ block: 'start' });
         terminal.focusPane();
     }
 
@@ -92,13 +70,6 @@
 </svelte:head>
 
 <section inert={workspace.expanded} class="wrap intro" aria-labelledby="intro-title">
-    {#if comparing}
-        <div class="versions" role="group" aria-label="Motion preview">
-            {#each Object.entries(styles) as [key, label]}
-                <button aria-pressed={motion === key} onclick={() => preview(key)}>{label}</button>
-            {/each}
-        </div>
-    {/if}
     <div class="summary">
         <h1 id="intro-title">
             <span aria-hidden="true" class="prompt">❯</span>Research papers<br />
@@ -116,9 +87,24 @@
         </div>
     </div>
     <figure class="raven">
-        {#key motion}
-            <Cover mode={motion} {playground} />
-        {/key}
+        <svg aria-hidden="true" width="0" height="0">
+            <filter id="raven-ink" color-interpolation-filters="sRGB">
+                <!-- Drop the white paper and keep the dark feathers against a lighter coast. -->
+                <feColorMatrix type="luminanceToAlpha" />
+                <feComponentTransfer result="ink">
+                    <feFuncA type="table" tableValues="0 .11 .28 .53 .78 .94 .87 .64 .4 .19 0" />
+                </feComponentTransfer>
+                <feFlood flood-color="#abcbdf" />
+                <feComposite in2="ink" operator="in" />
+            </filter>
+        </svg>
+        <img
+            src="/raven.webp"
+            fetchpriority="high"
+            width="920"
+            height="775"
+            alt="A raven perched above a rocky coastline"
+        />
     </figure>
 </section>
 
@@ -164,8 +150,33 @@
     <section id="install" aria-labelledby="install-title">
         <h2 id="install-title">Install Didakt</h2>
         <div class="methods">
-            <Command command={brew} />
-            <a class="text-link" href="/docs/#install">Other installation options <ArrowRight size={18} /></a>
+            <div class="choices" role="group" aria-label="Installation method">
+                {#each ['Homebrew', 'Cargo', 'Download'] as choice}
+                    <button
+                        disabled={!session.ready}
+                        aria-pressed={method === choice}
+                        onclick={() => (method = choice)}
+                    >
+                        {choice}
+                    </button>
+                {/each}
+            </div>
+            {#if method === 'Download'}
+                <a
+                    class="button"
+                    href={repository + '/releases/tag/' + release}
+                    target="_blank"
+                    rel="noreferrer"
+                >
+                    Download {release}
+                    <ExternalLink size={16} />
+                </a>
+            {:else}
+                {#key method}
+                    <Command command={method === 'Homebrew' ? brew : cargo} />
+                {/key}
+            {/if}
+            <a class="text-link" href="/docs/#install">Installation guide <ArrowRight size={16} /></a>
         </div>
     </section>
 
@@ -178,8 +189,7 @@
             </p>
             <StudyFigure openPage={start} />
         </div>
-        <div class={['descriptions', { guided: motion !== 'still' }]}>
-            {#if motion !== 'still'}<Trail mode={motion} />{/if}
+        <div class="descriptions">
             <article>
                 <h3>Find a study</h3>
                 <p>
@@ -213,7 +223,6 @@
 
 <style>
     .intro {
-        position: relative;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -296,61 +305,11 @@
         margin: 0 3% 0 2%;
     }
 
-    .versions {
-        position: absolute;
-        top: 10px;
-        left: 0;
-        display: flex;
-        gap: 4px;
-    }
-
-    .versions button {
-        font-size: 13px;
-        color: var(--secondary);
-        min-height: 34px;
-        padding: 0 12px;
-        border-radius: 5px;
-    }
-
-    .versions button[aria-pressed='true'] {
-        background: var(--tint);
-        color: var(--accent);
-    }
-
-    @media (max-width: 380px) {
-        .versions button {
-            padding-inline: 5px;
-            font-size: 12px;
-        }
-    }
-
-    .versions button:hover {
-        color: var(--accent);
-    }
-
-    .intro:has(.versions) {
-        padding-top: max(68px, 5vw);
-    }
-
-    .guided {
-        position: relative;
-        padding-left: 84px;
-    }
-    .guided h3 {
-        transition: color 200ms ease;
-    }
-    .guided article:global(.current) h3 {
-        color: var(--accent);
-    }
-    .guided article + article {
-        padding-top: clamp(52px, 8vh, 96px);
-        margin-top: 0;
-        border: 0;
-    }
-    @media (max-width: 960px) {
-        .guided {
-            padding-left: 54px;
-        }
+    .raven img {
+        filter: url(#raven-ink);
+        display: block;
+        height: auto;
+        width: 100%;
     }
 
     .playground {
@@ -463,7 +422,34 @@
         min-width: 0;
     }
 
-    .methods a {
+    .choices {
+        display: flex;
+        gap: clamp(12px, 2vw, 26px);
+        margin-bottom: 16px;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    .choices button {
+        min-height: 42px;
+        font-size: clamp(13px, 3.5vw, 15px);
+        color: var(--secondary);
+        border-bottom: 2px solid transparent;
+        margin-bottom: -1px;
+    }
+
+    .choices button:hover {
+        color: var(--ink);
+    }
+
+    .choices button[aria-pressed='true'] {
+        border-color: var(--accent);
+        color: var(--accent);
+    }
+
+    .methods .text-link {
+        display: flex;
+        width: fit-content;
+        font-size: 14px;
         margin-top: 16px;
     }
 
@@ -557,9 +543,6 @@
 
         .start {
             grid-column: 1 / -1;
-            position: relative;
-            z-index: 1;
-            background: var(--paper);
             gap: 16px;
         }
 
