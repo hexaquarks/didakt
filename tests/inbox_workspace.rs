@@ -1368,6 +1368,21 @@ fn inbox_actions_save_or_queue_exact_editions_without_reading_or_fetching_them()
             .any(|row| row.contains("Close preview") && row.contains("o  Open queue")),
         "{preview}"
     );
+    for (width, height) in [(14, 6), (66, 4)] {
+        let tiny = render(&workspace, width, height);
+        assert!(!tiny.contains("Cite") && !tiny.contains("Open queue"));
+        press(&mut workspace, KeyCode::Char('y'), KeyModifiers::NONE);
+        press(&mut workspace, KeyCode::Char('o'), KeyModifiers::NONE);
+
+        let restored = render(&workspace, 42, 12);
+        assert!(restored.contains("Paper preview"), "{restored}");
+        assert!(restored.contains("o  Queue"), "{restored}");
+        assert!(restored.contains("y  Cite"), "{restored}");
+    }
+
+    press(&mut workspace, KeyCode::Char('y'), KeyModifiers::NONE);
+    assert!(render(&workspace, 42, 12).contains("Cite paper"));
+    press(&mut workspace, KeyCode::Esc, KeyModifiers::NONE);
     click_label(&mut workspace, 55, 20, "Open queue");
     wait(&mut workspace, |workspace| {
         render(workspace, 55, 20).contains("Up next")

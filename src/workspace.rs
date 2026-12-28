@@ -40,6 +40,8 @@ mod view;
 mod workspace_state;
 
 #[cfg(test)]
+pub(crate) mod dialog_tests;
+#[cfg(test)]
 mod graphics_tests;
 
 use std::cell::{Cell, RefCell};

@@ -42,32 +42,43 @@ fn export_history_records_only_completed_writes_and_keeps_replacements_distinct(
     let mut workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
 
-    let submit_path = |workspace: &mut Workspace| {
+    let submit_path = |workspace: &mut Workspace, terminal: &mut Terminal<TestBackend>| {
         workspace.open_bibliography(vec![paper()], 0, "Survey");
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
         press(workspace, KeyCode::Enter);
         assert!(workspace.handle_paste(path.to_str().unwrap().to_owned()));
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
         press(workspace, KeyCode::Enter);
     };
 
-    submit_path(&mut workspace);
+    submit_path(&mut workspace, &mut terminal);
     let original = fs::read_to_string(&path).unwrap();
     for _ in 0..2 {
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
     }
     press(&mut workspace, KeyCode::Enter);
 
-    submit_path(&mut workspace);
+    submit_path(&mut workspace, &mut terminal);
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     press(&mut workspace, KeyCode::Esc);
     press(&mut workspace, KeyCode::Esc);
     press(&mut workspace, KeyCode::Esc);
 
-    submit_path(&mut workspace);
+    submit_path(&mut workspace, &mut terminal);
     fs::write(&path, "changed elsewhere").unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
     press(&mut workspace, KeyCode::Char('y'));
     assert_eq!(fs::read_to_string(&path).unwrap(), "changed elsewhere");
 
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(
+        terminal
+            .backend()
+            .to_string()
+            .contains("File changed during export")
+    );
     press(&mut workspace, KeyCode::Enter);
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
     press(&mut workspace, KeyCode::Char('y'));
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     press(&mut workspace, KeyCode::Esc);

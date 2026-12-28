@@ -5009,9 +5009,13 @@ fn actions_saves_metadata_and_the_pdf_downloads_when_the_reader_opens() {
     press(&mut workspace, KeyCode::Char('a'));
     let menu = render(&workspace, 55, 13);
     assert!(menu.contains("Bookmark"), "{menu}");
-    assert!(menu.contains("i  Findings"), "{menu}");
+    assert!(menu.contains("Enter  Select"), "{menu}");
+    assert!(menu.contains("Esc  Cancel"), "{menu}");
     assert!(menu.contains(&paper_id.to_string()), "{menu}");
     press(&mut workspace, KeyCode::Esc);
+
+    let restored = render(&workspace, 55, 13);
+    assert!(restored.contains("i  Findings"), "{restored}");
 
     let mut terminal = Terminal::new(TestBackend::new(55, 13)).unwrap();
     assert!(mouse_at(
@@ -7130,6 +7134,9 @@ fn returning_to_all_providers_keeps_the_displayed_europe_favorite_and_opens_its_
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
         press(&mut workspace, KeyCode::Char('u'));
+        let providers = render(&workspace, width, height);
+        assert!(providers.contains("Europe PMC"), "{providers}");
+
         for _ in 0..3 {
             press(&mut workspace, KeyCode::Down);
         }
@@ -7931,6 +7938,9 @@ fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_r
         );
 
         press(&mut workspace, KeyCode::Char('u'));
+        let providers = render(&workspace, width, height);
+        assert!(providers.contains("arXiv"), "{providers}");
+
         press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Char(' '));
         assert!(render(&workspace, width, height).contains("arXiv"));

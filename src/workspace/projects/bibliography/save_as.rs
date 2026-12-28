@@ -193,9 +193,9 @@ impl ExportDialog {
         let activate = key.code == KeyCode::Enter || (on_button && key.code == KeyCode::Char(' '));
         if plain && activate && key.kind == KeyEventKind::Press {
             if self.form.focus == Focus::Cancel {
-                return self.back();
+                return !self.targets.get().back.is_empty() && self.back();
             }
-            if !self.targets.get().path_hidden {
+            if !self.targets.get().submit.is_empty() {
                 return self.submit();
             }
             return false;

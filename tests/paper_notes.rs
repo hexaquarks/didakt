@@ -271,6 +271,7 @@ fn project_notebooks_share_one_paper_note_without_sharing_synthesis() {
     press(&mut workspace, KeyCode::Esc);
     wait_for_text(&mut workspace, "x  Remove");
     press(&mut workspace, KeyCode::Char('x'));
+    assert!(screen(&workspace).contains("Remove from project?"));
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Enter);
     wait_for_text(&mut workspace, "No papers in this project");
@@ -851,7 +852,9 @@ fn notebook_opens_the_exact_edition_from_a_bracketed_citation() {
     press(&mut export, KeyCode::Char('g'));
     assert!(screen(&export).contains("Atlas [x]"));
     press(&mut export, KeyCode::Char('e'));
+    assert!(screen(&export).contains("Bibliography format"));
     press(&mut export, KeyCode::Enter);
+    assert!(screen(&export).contains("Save bibliography as"));
 
     let file = profile.0.path().join("atlas.bib");
     assert!(export.handle_paste(file.display().to_string()));
@@ -942,6 +945,7 @@ fn notebook_citations_validate_pages_and_export_only_live_editions_after_restart
 
     press(&mut reopened, KeyCode::Char('e'));
     press(&mut reopened, KeyCode::Enter);
+    assert!(screen(&reopened).contains("Save bibliography as"));
     let file = profile.0.path().join("references.bib");
     assert!(reopened.handle_paste(file.display().to_string()));
     press(&mut reopened, KeyCode::Enter);
@@ -1099,8 +1103,10 @@ fn keyboard_citation_can_be_followed_from_the_active_line_and_undone() {
     change_notes_mode(&mut workspace, KeyCode::Right);
     type_text(&mut workspace, "i");
     prefix(&mut workspace, 'i');
+    assert!(screen(&workspace).contains("Insert source"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("Whole paper"));
     press(&mut workspace, KeyCode::Enter);
     click_label(&mut workspace, "Chen & Rao");
     wait_for_document(&mut workspace, &other.id);
@@ -4404,6 +4410,9 @@ fn toggle_notes(workspace: &mut Workspace) {
 fn prefix(workspace: &mut Workspace, action: char) {
     press_control(workspace, 'x');
     press(workspace, KeyCode::Char(action));
+    if action == 'g' {
+        screen(workspace);
+    }
 }
 
 fn control(character: char) -> KeyEvent {
@@ -4860,6 +4869,7 @@ fn export_to_suggested_name(workspace: &mut Workspace, parent: &Path, expected: 
 }
 
 fn enter_export_path(workspace: &mut Workspace, path: &Path) {
+    assert!(screen(workspace).contains("Markdown"));
     press_control(workspace, 'a');
     assert!(workspace.handle_paste(path.display().to_string()));
     press(workspace, KeyCode::Enter);
@@ -4871,6 +4881,11 @@ fn export_paper_note_keeps_live_markdown_and_caret_through_replace_and_retry() {
     let mut workspace = profile.workspace();
     open(&mut workspace, profile.paper(1));
     toggle_notes(&mut workspace);
+
+    prefix(&mut workspace, 'e');
+    assert!(screen(&workspace).contains("No text to export"));
+    press(&mut workspace, KeyCode::Enter);
+    assert!(!screen(&workspace).contains("No text to export"));
 
     prefix(&mut workspace, 'e');
     assert!(screen(&workspace).contains("No text to export"));
@@ -4904,12 +4919,14 @@ fn export_paper_note_keeps_live_markdown_and_caret_through_replace_and_retry() {
 
     prefix(&mut workspace, 'e');
     enter_export_path(&mut workspace, &file);
+    assert!(screen(&workspace).contains("Replace existing file?"));
     fs::write(&file, "changed elsewhere").unwrap();
     press(&mut workspace, KeyCode::Char('y'));
     assert!(screen(&workspace).contains("File changed during export"));
     assert_eq!(fs::read_to_string(&file).unwrap(), "changed elsewhere");
 
     press(&mut workspace, KeyCode::Enter);
+    assert!(screen(&workspace).contains("Replace existing file?"));
     press(&mut workspace, KeyCode::Char('y'));
     assert!(screen(&workspace).contains("Markdown saved"));
     assert_eq!(fs::read_to_string(&file).unwrap(), text);
@@ -4980,6 +4997,7 @@ fn export_all_notes_uses_selected_entry_then_its_live_editor() {
     wait_for_text(&mut workspace, "Second edition");
 
     prefix(&mut workspace, 'e');
+    assert!(screen(&workspace).contains("Export note as Markdown"));
     export_to_suggested_name(&mut workspace, profile.0.path(), "Second edition");
     prefix(&mut workspace, 'e');
     let preview = profile.0.path().join("preview.md");

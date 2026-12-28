@@ -1,10 +1,12 @@
+use std::cell::Cell;
+
 use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Alignment, Margin, Position, Rect},
     style::{Modifier, Style},
     text::Line,
-    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 use super::research::{RemovalConsent, SavedMemberships};
@@ -14,7 +16,7 @@ use crate::paper::PaperId;
 use crate::theme;
 
 const FORM_WIDTH: u16 = 76;
-const FORM_MARGIN: Margin = Margin::new(theme::PANEL_PADDING, 1);
+const FORM_MARGIN: Margin = Margin::new(theme::PANEL_PADDING + 1, 1);
 const FOOTER_HEIGHT: u16 = 4;
 const BUTTON_RULE_AND_HELP_ROWS: u16 = 3;
 const BUTTON_GAP: u16 = 2;
@@ -32,7 +34,7 @@ pub(super) enum ConfirmedAction {
 pub(super) struct Confirmation {
     action: ConfirmedAction,
     message: String,
-    submit_focused: bool,
+    submit_focused: Cell<bool>,
     scroll: u16,
 }
 
@@ -69,7 +71,7 @@ impl FormLayout {
         // Give up the gap, then the shortcuts, before scrolling the message.
         let available = inner.height.saturating_sub(rows);
         let compact_footer = available < BUTTON_RULE_AND_HELP_ROWS
-            || usize::from(inner.width) < confirmation_shortcuts("select").width();
+            || usize::from(area.width.saturating_sub(2)) < confirmation_shortcuts("Select").width();
         let footer = if compact_footer {
             1
         } else {
@@ -102,8 +104,11 @@ impl FormLayout {
         let mut shortcuts = super::view::dialog_content(area);
 
         // Compact confirmations need the full message width for all three bindings.
-        if usize::from(shortcuts.width) < confirmation_shortcuts("select").width() {
-            shortcuts = inner;
+        if usize::from(shortcuts.width) < confirmation_shortcuts("Select").width() {
+            let full_width = area.inner(Margin::new(1, 1));
+            let required = confirmation_shortcuts("Select").width() as u16;
+            let inset = (full_width.width.saturating_sub(required)) / 2;
+            shortcuts = full_width.inner(Margin::new(inset, 0));
         }
 
         let [_, rule, help] = super::view::shortcut_rows(shortcuts, help_rows, 1);
@@ -133,7 +138,7 @@ impl Confirmation {
         Some(Self {
             action: ConfirmedAction::Quit,
             message: message.into(),
-            submit_focused: false,
+            submit_focused: Cell::default(),
             scroll: 0,
         })
     }
@@ -147,7 +152,7 @@ impl Confirmation {
         Self {
             message: format!("Clear {count} {noun} from this paper?"),
             action: ConfirmedAction::ClearHighlights(id, count),
-            submit_focused: false,
+            submit_focused: Cell::default(),
             scroll: 0,
         }
     }
@@ -186,7 +191,7 @@ impl Confirmation {
         Self {
             action: ConfirmedAction::Remove(paper.id.clone(), consent),
             message: lines.join("\n"),
-            submit_focused: false,
+            submit_focused: Cell::default(),
             scroll: 0,
         }
     }
@@ -203,26 +208,51 @@ impl Confirmation {
         }
     }
 
+    fn layout(&self, screen: Rect) -> FormLayout {
+        let (_, label) = self.labels();
+        let mut layout = FormLayout::new(screen, &self.message, label);
+        let cancel_width = CANCEL_LABEL.len() as u16;
+        if layout.buttons[0].width < cancel_width {
+            // Use the whole row for Cancel when the buttons cannot fit side by side.
+            let cancel = &mut layout.buttons[0];
+            cancel.x = layout.body.x;
+            cancel.width = if layout.body.width >= cancel_width {
+                layout.body.width
+            } else {
+                0
+            };
+            layout.buttons[1] = Rect::default();
+        }
+
+        if layout.body.is_empty()
+            || self.scroll < layout.max_scroll
+            || layout.buttons[1].width < label.len() as u16 + 2
+        {
+            layout.buttons[1] = Rect::default();
+            self.submit_focused.set(false);
+        }
+        layout
+    }
+
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> Option<DialogAction> {
-        let (_, submit_label) = self.labels();
-        let layout = FormLayout::new(screen, &self.message, submit_label);
+        let layout = self.layout(screen);
+        let can_submit = !layout.buttons[1].is_empty();
 
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Esc => return Some(DialogAction::Cancel),
-                KeyCode::Left => self.submit_focused = false,
-                KeyCode::Right => self.submit_focused = true,
+                KeyCode::Left => self.submit_focused.set(false),
+                KeyCode::Right if can_submit => self.submit_focused.set(true),
                 KeyCode::Up => self.scroll = self.scroll.saturating_sub(1),
                 KeyCode::Down => self.scroll = self.scroll.saturating_add(1),
                 KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(layout.body.height),
                 KeyCode::PageDown => self.scroll = self.scroll.saturating_add(layout.body.height),
-                KeyCode::Tab | KeyCode::BackTab => self.submit_focused = !self.submit_focused,
-                KeyCode::Enter => {
-                    return Some(if self.submit_focused {
-                        DialogAction::Submit
-                    } else {
-                        DialogAction::Cancel
-                    });
+                KeyCode::Tab | KeyCode::BackTab if can_submit => {
+                    self.submit_focused.set(!self.submit_focused.get());
+                }
+                KeyCode::Enter if self.submit_focused.get() => return Some(DialogAction::Submit),
+                KeyCode::Enter if !layout.buttons[0].is_empty() => {
+                    return Some(DialogAction::Cancel);
                 }
                 _ => {}
             },
@@ -235,7 +265,7 @@ impl Confirmation {
                     if cancel.contains(point) {
                         return Some(DialogAction::Cancel);
                     }
-                    if submit.contains(point) {
+                    if can_submit && submit.contains(point) {
                         return Some(DialogAction::Submit);
                     }
                 }
@@ -248,24 +278,16 @@ impl Confirmation {
     }
 
     pub(super) fn hover_actions(&self, frame: &mut Frame, hover: &theme::Hover) {
-        let (_, submit_label) = self.labels();
-        let layout = FormLayout::new(frame.area(), &self.message, submit_label);
+        let layout = self.layout(frame.area());
         hover.paint_all(frame, layout.buttons);
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
         let (title, submit_label) = self.labels();
-        let layout = FormLayout::new(frame.area(), &self.message, submit_label);
+        let layout = self.layout(frame.area());
 
-        frame.render_widget(Clear, layout.area);
-        frame.render_widget(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .title(Line::styled(title, theme::title(true)))
-                .style(theme::dialog())
-                .border_style(theme::focus_rail(true)),
-            layout.area,
-        );
+        theme::draw_dialog(frame, layout.area, title);
+
         frame.render_widget(
             Paragraph::new(self.message.as_str())
                 .wrap(Wrap { trim: false })
@@ -274,33 +296,67 @@ impl Confirmation {
         );
 
         let [cancel, submit] = layout.buttons;
-        draw_button(frame, cancel, CANCEL_LABEL, !self.submit_focused, false);
-        draw_button(frame, submit, submit_label, self.submit_focused, true);
+        draw_button(
+            frame,
+            cancel,
+            CANCEL_LABEL,
+            !self.submit_focused.get(),
+            false,
+        );
+        if self.scroll < layout.max_scroll {
+            let more = Rect::new(
+                cancel.right(),
+                cancel.y,
+                layout.body.right().saturating_sub(cancel.right()),
+                cancel.height,
+            );
+            theme::draw_keys(frame, more, &[("↓", "More")], false);
+        } else {
+            draw_button(frame, submit, submit_label, self.submit_focused.get(), true);
+        }
         if !layout.help.is_empty() {
             super::view::draw_footer_rule(frame, layout.rule);
 
-            let mut help = confirmation_shortcuts("activate");
-            if help.width() > usize::from(layout.help.width) {
-                help = confirmation_shortcuts("select");
-            }
-
-            frame.render_widget(Paragraph::new(help), layout.help);
+            draw_shortcuts(frame, layout.help, !submit.is_empty());
         }
     }
 }
 
-fn confirmation_shortcuts(enter_label: &str) -> Line<'static> {
-    theme::shortcuts(&[("←/→", "move"), ("Enter", enter_label), ("Esc", "cancel")])
+pub(super) fn draw_shortcuts(frame: &mut Frame, area: Rect, can_submit: bool) {
+    if !can_submit {
+        theme::draw_keys(frame, area, &[("Enter/Esc", "Close")], false);
+        return;
+    }
+
+    let mut help = confirmation_shortcuts("Activate");
+    if help.width() > usize::from(area.width) {
+        help = confirmation_shortcuts("Select");
+    }
+    if help.width() <= usize::from(area.width) {
+        frame.render_widget(help, area);
+    } else {
+        theme::draw_keys(frame, area, &[("Esc", "Close"), ("←/→", "Move")], false);
+    }
 }
 
-fn draw_button(frame: &mut Frame, area: Rect, label: &str, focused: bool, destructive: bool) {
+fn confirmation_shortcuts(enter_label: &str) -> Line<'static> {
+    theme::shortcuts(&[("Enter", enter_label), ("Esc", "Close"), ("←/→", "Move")])
+}
+
+pub(super) fn draw_button(
+    frame: &mut Frame,
+    area: Rect,
+    label: &str,
+    focused: bool,
+    destructive: bool,
+) {
     let style = match (destructive, focused) {
         (true, true) => Style::new().bg(theme::ERROR).fg(theme::CANVAS),
         (true, false) => Style::new().fg(theme::ERROR),
         (false, true) => theme::focus_rail(true).bg(theme::SELECTION),
         (false, false) => theme::title(false),
     };
-    let label = if focused {
+    let label = if focused && usize::from(area.width) >= label.len() + 2 {
         format!("› {label}")
     } else {
         label.to_owned()
@@ -316,4 +372,58 @@ fn draw_button(frame: &mut Frame, area: Rect, label: &str, focused: bool, destru
             .style(style),
         area,
     );
+}
+
+#[test]
+fn narrow_quit_requires_a_visible_cancel_button_for_enter() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut confirmation = Confirmation::quit(true, true).unwrap();
+    let wide = Rect::new(0, 0, 80, 24);
+    confirmation.handle(Event::Key(KeyCode::Right.into()), wide);
+
+    for width in [12, 11, 12, 26] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+        terminal.draw(|frame| confirmation.draw(frame)).unwrap();
+        let screen = terminal.backend().to_string();
+        let area = Rect::new(0, 0, width, 16);
+        let enter = confirmation.handle(Event::Key(KeyCode::Enter.into()), area);
+        if width == 11 {
+            assert!(!screen.contains("Cancel"), "{screen}");
+            assert!(enter.is_none());
+        } else {
+            assert!(screen.contains("Cancel"), "{screen}");
+            assert!(matches!(enter, Some(DialogAction::Cancel)));
+        }
+        assert!(matches!(
+            confirmation.handle(Event::Key(KeyCode::Esc.into()), area),
+            Some(DialogAction::Cancel)
+        ));
+    }
+}
+
+#[test]
+fn dialog_requires_visible_consequences_before_confirming() {
+    let mut confirmation = Confirmation::quit(true, true).unwrap();
+    let compact = Rect::new(0, 0, 26, 5);
+    let enter = Event::Key(KeyCode::Enter.into());
+    let wide = Rect::new(0, 0, 120, 32);
+    let right = Event::Key(KeyCode::Right.into());
+    confirmation.handle(right.clone(), wide);
+    assert!(confirmation.layout(compact).buttons[1].is_empty());
+    for key in [KeyCode::Right, KeyCode::Tab, KeyCode::BackTab] {
+        confirmation.handle(Event::Key(key.into()), compact);
+        for screen in [compact, wide] {
+            assert!(matches!(
+                confirmation.handle(enter.clone(), screen),
+                Some(DialogAction::Cancel)
+            ));
+        }
+    }
+
+    confirmation.handle(right, wide);
+    assert!(matches!(
+        confirmation.handle(enter, wide),
+        Some(DialogAction::Submit)
+    ));
 }
