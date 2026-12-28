@@ -60,6 +60,9 @@ const TMUX_PASSTHROUGH: &str = "allow-passthrough";
 // Tmux reports discarded output on a 100 ms timer. Wait for it to account
 // for the loss and have a chance to resume forwarding before replaying.
 const TMUX_UPLOAD_CHECK_INTERVAL: Duration = Duration::from_millis(150);
+// A busy tmux client can still have the file command in its output queue.
+// Replacing it with a full inline page there stalls the following scroll frames.
+const SCROLL_FILE_GRACE: Duration = Duration::from_millis(300);
 const TMUX_UPLOAD_RECOVERY_WINDOW: Duration = Duration::from_secs(3);
 const MAX_TMUX_UPLOAD_REPLAYS: u8 = 3;
 
@@ -427,7 +430,7 @@ pub(super) enum PreparedPage {
     },
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum UploadCheck {
     Waiting,
     Replayed,
@@ -1325,6 +1328,10 @@ impl UploadRecovery {
         // window. An unread file still needs its first inline transfer,
         // even if the viewer no longer reports a discard counter.
         if self.local.is_some() {
+            if scrolling && now < pending.check_at + SCROLL_FILE_GRACE {
+                return Ok(UploadCheck::Waiting);
+            }
+
             writer.write_all(pending.sequence.as_bytes())?;
             self.local = None;
             pending.expires_at = now + TMUX_UPLOAD_RECOVERY_WINDOW;
@@ -1462,6 +1469,48 @@ mod tests {
     use image::{Rgb, RgbImage};
 
     use super::{batch_tmux_upload, fit_reader_pixels, wrap_passthrough};
+
+    #[cfg(unix)]
+    #[test]
+    fn queued_file_can_arrive_during_scroll_without_an_inline_replay() {
+        use super::{
+            LocalUpload, SCROLL_FILE_GRACE, TmuxGraphicsClient, UploadCheck, UploadRecovery,
+        };
+        use std::cell::OnceCell;
+
+        let directory = tempfile::tempdir().unwrap();
+        let client = TmuxGraphicsClient::disconnected(directory.path(), true);
+        let mut recovery = UploadRecovery::new(client);
+        let mut output = Vec::new();
+        let viewer = OnceCell::new();
+
+        for consumed in [true, false] {
+            recovery.local = Some(LocalUpload::probe().unwrap());
+            recovery.watch_transfer("inline", 0);
+            let due = recovery.pending.as_ref().unwrap().check_at;
+            let check = recovery
+                .check_upload(&mut output, due, true, &viewer)
+                .unwrap();
+            assert_eq!(check, UploadCheck::Waiting);
+            assert!(output.is_empty());
+
+            if consumed {
+                std::fs::remove_file(&recovery.local.as_ref().unwrap().path).unwrap();
+            }
+
+            let deadline = due + SCROLL_FILE_GRACE;
+            let check = recovery
+                .check_upload(&mut output, deadline, true, &viewer)
+                .unwrap();
+            if consumed {
+                assert_eq!(check, UploadCheck::Settled);
+                assert!(output.is_empty());
+            } else {
+                assert_eq!(check, UploadCheck::Replayed);
+                assert_eq!(output, b"inline");
+            }
+        }
+    }
 
     #[cfg(unix)]
     #[test]
