@@ -6,11 +6,12 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::paper::{Paper, PaperId};
 
 const MAX_EXCERPTS: usize = 6;
-const MAX_EXCERPT_BYTES: usize = 2_400;
+pub(super) const MAX_EXCERPT_BYTES: usize = 2_400;
+const EXCERPT_OVERLAP_BYTES: usize = MAX_EXCERPT_BYTES / 4;
 const MAX_TITLE_BYTES: usize = 512;
 const MAX_ABSTRACT_BYTES: usize = 6_000;
-const MAX_HISTORY_TURNS: usize = 3;
-const MAX_HISTORY_FIELD_BYTES: usize = 1_200;
+pub(super) const MAX_HISTORY_TURNS: usize = 3;
+pub(super) const MAX_HISTORY_FIELD_BYTES: usize = 1_200;
 const MIN_KEYWORD_CHARS: usize = 3;
 const MAX_FINDINGS_EXCERPTS: usize = 3;
 const FINDINGS_TERMS: &str =
@@ -45,7 +46,9 @@ const GROUNDING: &str = concat!(
     "Leave bracketed PDF citations out of passage text and evidence_limit. Use evidence_limit to say in plain language ",
     "what cannot be established. If there is no usable evidence for the request, return zero passages and explain the ",
     "gap. If the current or explicitly requested pages lack text, say so when this affects the answer. An omitted page ",
-    "or excerpt leaves the claim unresolved. Leave evidence_limit empty when the evidence suffices.",
+    "or excerpt leaves the claim unresolved. Distinguish pages with no available text (unavailable_requested_pages) ",
+    "from pages omitted for space (omitted_requested_pages). Never substitute another page for missing evidence. ",
+    "An excerpt may cover only part of a page. Leave evidence_limit empty when the evidence suffices.",
 );
 
 const CHAT_STYLE: &str = concat!(
@@ -179,6 +182,7 @@ struct PromptInput<'a> {
     physical_page_count: usize,
     current_page_has_text: bool,
     unavailable_requested_pages: Vec<usize>,
+    omitted_requested_pages: Vec<usize>,
     excerpts: Vec<Excerpt<'a>>,
     earlier_dialogue: Vec<Dialogue<'a>>,
 }
@@ -267,7 +271,7 @@ pub(super) fn build_findings_prompt(paper: &Paper, pages: &[String]) -> Option<F
         current_page: 1,
         pages,
     };
-    let mut excerpts = select_excerpts(paper_evidence, Some(FINDINGS_TERMS), &HashSet::new(), &[]);
+    let mut excerpts = select_excerpts(paper_evidence, Some(FINDINGS_TERMS), &[], &[]);
     excerpts.truncate(MAX_FINDINGS_EXCERPTS);
 
     let (evidence, supplied_pages, citation_instruction) = if excerpts.is_empty() {
@@ -324,9 +328,11 @@ pub(super) fn build_prompt(
         Action::Explain => ("explain_current_page", None),
         Action::Question(question) => ("answer_question", Some(question)),
     };
-    let (requested_pages, unavailable_requested_pages) =
-        requested_pages(question.unwrap_or_default(), paper.pages);
-    let excerpts = select_excerpts(paper, question, &requested_pages, history);
+
+    let mut requested = requested_pages(question.unwrap_or_default(), paper.pages);
+    let supplied = requested.available.len().min(MAX_EXCERPTS);
+    let omitted_requested_pages = requested.available.split_off(supplied);
+    let excerpts = select_excerpts(paper, question, &requested.available, history);
 
     if excerpts.is_empty() {
         return None;
@@ -342,7 +348,8 @@ pub(super) fn build_prompt(
         current_pdf_page: paper.current_page,
         physical_page_count: paper.pages.len(),
         current_page_has_text: page_has_text(paper.pages, paper.current_page),
-        unavailable_requested_pages,
+        unavailable_requested_pages: requested.unavailable,
+        omitted_requested_pages,
         excerpts,
         earlier_dialogue: recent_dialogue(history),
     };
@@ -376,27 +383,30 @@ pub(super) fn build_prompt(
 fn select_excerpts<'a>(
     paper: PaperEvidence<'a>,
     question: Option<&str>,
-    requested_pages: &HashSet<usize>,
+    requested_pages: &[usize],
     history: &[Turn],
 ) -> Vec<Excerpt<'a>> {
     let terms = keywords(question.unwrap_or_default());
-    let previous_pages = history
-        .last()
-        .map(|turn| turn.cited_pages.as_slice())
-        .unwrap_or(&[]);
+    let previous = question.and_then(|_| history.last());
+    let previous_terms = previous
+        .map(|turn| keywords(limit(&turn.question, MAX_HISTORY_FIELD_BYTES)))
+        .unwrap_or_default();
     let mut candidates = Vec::new();
 
     for (index, page) in paper.pages.iter().enumerate() {
         let number = index + 1;
-        let Some((text, matches)) = best_excerpt(page, &terms) else {
+        let previous_source = previous.is_some_and(|turn| turn.cited_pages.contains(&number));
+        let context = previous_source.then_some(&previous_terms);
+        let Some((text, matches)) = best_excerpt(page, &terms, context) else {
             continue;
         };
 
+        let request_order = requested_pages.iter().position(|&page| page == number);
         let priority = (
+            request_order.map(Reverse),
             number == paper.current_page,
-            requested_pages.contains(&number),
             matches,
-            question.is_some() && previous_pages.contains(&number),
+            previous_source,
             question.is_none() && number == 1,
             Reverse(number.abs_diff(paper.current_page)),
             Reverse(number),
@@ -416,17 +426,22 @@ fn select_excerpts<'a>(
         .collect()
 }
 
-fn best_excerpt<'a>(page: &'a str, terms: &HashSet<String>) -> Option<(&'a str, usize)> {
+fn best_excerpt<'a>(
+    page: &'a str,
+    terms: &HashSet<String>,
+    previous_terms: Option<&HashSet<String>>,
+) -> Option<(&'a str, usize)> {
     let mut remainder = page.trim();
 
     if remainder.is_empty() {
         return None;
     }
-    if terms.is_empty() {
+    if terms.is_empty() && previous_terms.is_none() {
         return Some((limit(remainder, MAX_EXCERPT_BYTES), 0));
     }
 
-    let mut best = ("", 0);
+    let mut best_text = "";
+    let mut best_score = (0, 0);
 
     // Score every window so a relevant passage can win even when it is well below the page header.
     while !remainder.is_empty() {
@@ -439,49 +454,138 @@ fn best_excerpt<'a>(page: &'a str, terms: &HashSet<String>) -> Option<(&'a str, 
                 .unwrap_or(head.len())
         };
         let (excerpt, rest) = remainder.split_at(split_at);
-        let matched: HashSet<_> = words(excerpt)
-            .filter_map(|word| terms.get(&word.to_lowercase()))
-            .collect();
-
-        if best.0.is_empty() || matched.len() > best.1 {
-            best = (excerpt.trim_end(), matched.len());
+        let score = excerpt_score(excerpt, terms, previous_terms);
+        if best_text.is_empty() || score > best_score {
+            best_text = excerpt.trim_end();
+            best_score = score;
         }
 
-        remainder = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+
+        // Carry the last few words into the next window so a result split
+        // across a byte boundary can still be selected as a single passage.
+        let overlap = excerpt.len().saturating_sub(EXCERPT_OVERLAP_BYTES);
+        let start = excerpt.ceil_char_boundary(overlap);
+        let next = excerpt[start..]
+            .find(char::is_whitespace)
+            .map_or(split_at, |offset| start + offset);
+        remainder = remainder[next..].trim_start();
     }
 
-    Some(best)
+    Some((best_text, best_score.0))
 }
 
-fn page_has_text(pages: &[String], page: usize) -> bool {
+// Break ties with the previous question only on the pages it actually cited.
+fn excerpt_score(
+    excerpt: &str,
+    terms: &HashSet<String>,
+    previous_terms: Option<&HashSet<String>>,
+) -> (usize, usize) {
+    let mut matched = HashSet::new();
+    let mut context = HashSet::new();
+
+    for word in words(excerpt) {
+        let word = word.to_lowercase();
+        if let Some(term) = terms.get(&word) {
+            matched.insert(term);
+        }
+        if let Some(term) = previous_terms.and_then(|terms| terms.get(&word)) {
+            context.insert(term);
+        }
+    }
+
+    (matched.len(), context.len())
+}
+
+pub(super) fn page_has_text(pages: &[String], page: usize) -> bool {
     page.checked_sub(1)
         .and_then(|index| pages.get(index))
         .is_some_and(|text| !text.trim().is_empty())
 }
 
-// Rank excerpts by membership while reporting missing pages in first-mention order.
-fn requested_pages(question: &str, pages: &[String]) -> (HashSet<usize>, Vec<usize>) {
-    let mut requested = HashSet::new();
-    let mut unavailable = Vec::new();
-    let mut previous = "";
+// Page numbers refer to physical PDF pages. Keep their order when the request
+// names more pages than we can send. Never expand a range beyond the PDF.
+#[derive(Default)]
+struct PageRequests {
+    available: Vec<usize>,
+    unavailable: Vec<usize>,
+}
 
-    for word in words(question) {
-        let follows_page_label = ["page", "p"]
-            .iter()
-            .any(|label| previous.eq_ignore_ascii_case(label));
-
-        if follows_page_label
-            && let Ok(number) = word.parse::<usize>()
-            && requested.insert(number)
-            && !page_has_text(pages, number)
-        {
-            unavailable.push(number);
+fn requested_pages(question: &str, pages: &[String]) -> PageRequests {
+    let mut requested = PageRequests::default();
+    let mut seen = HashSet::new();
+    let mut record = |number| {
+        if !seen.insert(number) {
+            return;
         }
 
-        previous = word;
+        if page_has_text(pages, number) {
+            requested.available.push(number);
+        } else {
+            requested.unavailable.push(number);
+        }
+    };
+
+    for (start, label) in question.unicode_word_indices() {
+        let plural = label.eq_ignore_ascii_case("pages") || label.eq_ignore_ascii_case("pp");
+        if !plural && !label.eq_ignore_ascii_case("page") && !label.eq_ignore_ascii_case("p") {
+            continue;
+        }
+
+        let rest = &question[start + label.len()..];
+        let mut next = rest.strip_prefix(['.', ':']).unwrap_or(rest);
+        while let Some((first, after)) = page_number(next) {
+            record(first);
+            next = after.trim_start();
+
+            if let Some(range) = next.strip_prefix(['-', '–', '—'])
+                && let Some((last, after)) = page_number(range)
+            {
+                let end = last.min(pages.len());
+                for page in (first..=end).skip(1) {
+                    record(page);
+                }
+                record(last);
+                next = after.trim_start();
+            }
+
+            if !plural {
+                break;
+            }
+
+            let after_comma = next.strip_prefix(',').map(str::trim_start);
+            let rest = after_comma.unwrap_or(next);
+            if let Some(after_and) = rest.strip_prefix("and ") {
+                next = after_and;
+            } else if let Some(after_comma) = after_comma {
+                next = after_comma;
+            } else {
+                break;
+            }
+        }
     }
 
-    (requested, unavailable)
+    requested
+}
+
+fn page_number(input: &str) -> Option<(usize, &str)> {
+    let input = input.trim_start();
+    let input = input.strip_prefix('#').unwrap_or(input).trim_start();
+    let length = input.bytes().take_while(u8::is_ascii_digit).count();
+    let (digits, rest) = input.split_at(length);
+
+    // A p-value, decimal or unit-bearing measurement is not a page reference.
+    if rest.starts_with(char::is_alphanumeric)
+        || rest
+            .strip_prefix('.')
+            .is_some_and(|suffix| suffix.starts_with(char::is_numeric))
+    {
+        return None;
+    }
+
+    Some((digits.parse().ok()?, rest))
 }
 
 fn keywords(question: &str) -> HashSet<String> {
@@ -497,6 +601,7 @@ fn keywords(question: &str) -> HashSet<String> {
                     | "from"
                     | "how"
                     | "page"
+                    | "pages"
                     | "paper"
                     | "that"
                     | "the"

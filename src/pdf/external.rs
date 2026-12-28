@@ -23,7 +23,7 @@ const VALIDATION_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_REDIRECTS: usize = 3;
 const HTTPS_PORT: u16 = 443;
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(8);
-const MAX_PDF_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_PDF_BYTES: usize = 32 * 1024 * 1024;
 const PDF_HEADER: &[u8] = b"%PDF-";
 
 pub(crate) fn external_url(source: &str) -> Option<Url> {

@@ -126,6 +126,7 @@ impl Fixture {
             });
 
             Ok(Job {
+                initial_revision: None,
                 key,
                 result,
                 cancelled,
@@ -188,15 +189,20 @@ impl Fixture {
     }
 }
 
-fn render_fixture(bounds: Size) -> Vec<Thumbnail> {
-    ThumbnailRenderer::default()
+fn render_fixture(bounds: Size) -> PreparedCover {
+    let thumbnails = ThumbnailRenderer::default()
         .render_sizes(
             Path::new(FIXTURE),
             None,
             [bounds, COMPACT_THUMBNAIL_BOUNDS, DETAILS_THUMBNAIL_BOUNDS],
             &AtomicBool::new(false),
         )
-        .unwrap()
+        .unwrap();
+
+    PreparedCover {
+        revision: CoverRevision::Missing,
+        thumbnails,
+    }
 }
 
 #[test]
@@ -393,6 +399,7 @@ fn shutdown_cancels_all_workers_and_waits_for_their_temporary_files_to_close() {
         });
 
         preview.jobs.push(Job {
+            initial_revision: None,
             key: Request::new(&paper(row), DETAILS_THUMBNAIL_BOUNDS).key,
             result,
             cancelled: Arc::clone(cancelled),
@@ -531,14 +538,11 @@ fn local_workers_render_both_sizes_for_the_exact_edition() {
     };
 
     assert!(matches!(load(&revision), Outcome::NeedsDownload));
-    let Outcome::Ready(thumbnails) = load(&original) else {
+    let Outcome::Ready(cover) = load(&original) else {
         panic!("the local fixture must produce a rendered cover");
     };
     let mut preview = Preview::default();
-    preview.cache(
-        Request::new(&original, COMPACT_THUMBNAIL_BOUNDS).key,
-        thumbnails,
-    );
+    preview.cache(Request::new(&original, COMPACT_THUMBNAIL_BOUNDS).key, cover);
     assert!(
         preview
             .cached_key(&Request::new(&original, DETAILS_THUMBNAIL_BOUNDS).key)
@@ -556,6 +560,148 @@ fn local_workers_render_both_sizes_for_the_exact_edition() {
             .cached_key(&Request::new(&original, smaller).key)
             .is_none()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_pipe_cannot_block_the_thumbnail_worker() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(root.path().to_owned());
+    let selected = paper(1);
+    let link = cache.cached_path(&selected.id).unwrap();
+    let worker_cache = cache.clone();
+
+    crate::pdf::check_linked_pipe(link, move || {
+        let result = load_thumbnail(
+            &worker_cache,
+            &ThumbnailRenderer::default(),
+            Request::new(&selected, COMPACT_THUMBNAIL_BOUNDS).key,
+            &selected.pdf_url,
+            Access::LocalOnly,
+            &AtomicBool::new(false),
+        );
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::InvalidData));
+    });
+
+    let neighbor = paper(2);
+    symlink(FIXTURE, cache.cached_path(&neighbor.id).unwrap()).unwrap();
+    let cover = load_thumbnail(
+        &cache,
+        &ThumbnailRenderer::default(),
+        Request::new(&neighbor, COMPACT_THUMBNAIL_BOUNDS).key,
+        &neighbor.pdf_url,
+        Access::LocalOnly,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert!(matches!(cover, Outcome::Ready(_)));
+}
+
+#[test]
+fn warmed_preview_rechecks_the_pdf_for_both_layouts() {
+    let directory = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(directory.path().to_owned());
+    let selected = paper(1);
+    let path = cache.cached_path(&selected.id).unwrap();
+    fs::copy(FIXTURE, &path).unwrap();
+    let original = fs::metadata(&path).unwrap();
+
+    let compact = Request::new(&selected, COMPACT_THUMBNAIL_BOUNDS).key;
+    let wide = Request::new(&selected, DETAILS_THUMBNAIL_BOUNDS).key;
+    let mut preview = Preview::with_cache(cache.clone());
+    let result = load_thumbnail(
+        &cache,
+        &ThumbnailRenderer::default(),
+        compact.clone(),
+        &selected.pdf_url,
+        Access::LocalOnly,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let Outcome::Ready(cover) = result else {
+        panic!("expected a local preview");
+    };
+    preview.cache(compact.clone(), cover);
+    assert!(preview.cached_key(&compact).is_some());
+    assert!(preview.cached_key(&wide).is_some());
+
+    let replacement = directory.path().join("updated.pdf");
+    let mut bytes = include_bytes!("../../../../tests/fixtures/graphics-pages.pdf").to_vec();
+    bytes.resize(original.len() as usize, b' ');
+    fs::write(&replacement, bytes).unwrap();
+    #[cfg(unix)]
+    fs::File::open(&replacement)
+        .unwrap()
+        .set_modified(original.modified().unwrap())
+        .unwrap();
+    fs::rename(replacement, &path).unwrap();
+
+    assert!(preview.cached_key(&compact).is_none());
+    assert!(preview.cached_key(&wide).is_none());
+}
+
+#[test]
+fn a_late_failure_does_not_block_a_repaired_pdf_while_selected() {
+    let directory = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(directory.path().to_owned());
+    let selected = paper(1);
+    let path = cache.cached_path(&selected.id).unwrap();
+    fs::write(&path, b"broken PDF").unwrap();
+
+    let mut preview = Preview::with_cache(cache.clone());
+    let now = Instant::now();
+    let key = preview.select(&selected, COMPACT_THUMBNAIL_BOUNDS, now);
+    let request = &preview.requests[0];
+    let mut job = Job::spawn(
+        cache,
+        ThumbnailRenderer::default(),
+        request,
+        Access::LocalOnly,
+    )
+    .unwrap();
+    job.wait();
+    preview.jobs.push(job);
+
+    fs::copy(FIXTURE, &path).unwrap();
+    assert!(preview.poll(now));
+    assert!(preview.failed.contains_key(&key));
+    assert!(preview.needs_job(&preview.requests[0]));
+
+    preview.end_frame();
+    preview.jobs[0].wait();
+    assert!(preview.poll(now));
+    assert!(preview.cached_key(&key).is_some());
+}
+
+#[test]
+fn republishing_the_same_pdf_reuses_one_cover_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let cache = PdfCache::new(directory.path().to_owned());
+    let selected = paper(1);
+    let path = cache.cached_path(&selected.id).unwrap();
+    let renderer = ThumbnailRenderer::default();
+
+    for _ in 0..3 {
+        let replacement = directory.path().join("replacement.pdf");
+        fs::copy(FIXTURE, &replacement).unwrap();
+        fs::rename(replacement, &path).unwrap();
+
+        let cover = load_thumbnail(
+            &cache,
+            &renderer,
+            Request::new(&selected, COMPACT_THUMBNAIL_BOUNDS).key,
+            &selected.pdf_url,
+            Access::LocalOnly,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(matches!(cover, Outcome::Ready(_)));
+    }
+
+    let covers = fs::read_dir(directory.path().join("thumbnails")).unwrap();
+    assert_eq!(covers.count(), 1);
 }
 
 #[test]

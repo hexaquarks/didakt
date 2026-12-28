@@ -3,6 +3,7 @@ mod excerpt;
 mod view;
 
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::BTreeSet,
     path::Path,
@@ -15,12 +16,13 @@ use ratatui::layout::Rect;
 use crate::{
     paper::{Paper, PaperId},
     paper_source::PaperSource,
-    projects::ProjectId,
+    projects::{Project, ProjectId},
     scrollbar::ListScroll,
 };
 
 use super::{
     Focus, Workspace,
+    choice_picker::{Choice, Picker as ChoicePicker},
     inbox::picker::Picker,
     input::move_list_selection,
     keybindings::ACTIONS_KEY,
@@ -30,11 +32,20 @@ use super::{
     notes::{NoteExport, Notes, Preview, SuspendedDraft},
     sidebar::Destination,
 };
-pub(super) use catalog::Catalog;
-use catalog::{Entry, Kind, ProjectFilter, Source};
+pub(super) use catalog::{Catalog, Kind};
+use catalog::{Entry, ProjectFilter, Source};
 
 pub(super) const TITLE: &str = "All notes";
 pub(super) const NOTE_KEY: char = 'n';
+const UNAVAILABLE_PROJECT: &str = "Unavailable project";
+
+fn project_filter_name(project: &Project) -> Cow<'_, str> {
+    if project.is_archived() {
+        format!("{} (archived)", project.name()).into()
+    } else {
+        project.name().into()
+    }
+}
 
 #[derive(Default)]
 pub(super) struct AllNotes {
@@ -59,8 +70,8 @@ pub(super) struct AllNotes {
     hits: RefCell<Vec<(Rect, usize)>>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Sort {
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub(super) enum Sort {
     #[default]
     Edited,
     Added,
@@ -256,12 +267,13 @@ impl AllNotes {
             .sort_by_key(|&index| (std::cmp::Reverse(self.sort.timestamp(&notes[index])), index));
     }
 
-    fn toggle_sort(&mut self) {
+    pub(super) fn apply_sort(&mut self, sort: Sort) {
+        if self.sort == sort {
+            return;
+        }
+
         let selected = self.results.get(self.selected).copied();
-        self.sort = match self.sort {
-            Sort::Edited => Sort::Added,
-            Sort::Added => Sort::Edited,
-        };
+        self.sort = sort;
         self.sort_results();
 
         if let Some(selected) = selected {
@@ -320,17 +332,51 @@ impl AllNotes {
         self.filter(None);
     }
 
-    fn cycle_project(&mut self) {
-        let projects = self.catalog.projects.records();
-        self.project = match self.project {
-            None => projects.first(),
-            Some(id) => projects
-                .iter()
-                .skip_while(|project| project.id() != id)
-                .nth(1),
+    fn can_choose_project(&self) -> bool {
+        // Even if a reload lost the catalog, the reader can still clear an active filter.
+        self.project.is_some() || !self.catalog.projects.records().is_empty()
+    }
+
+    fn project_picker(&self) -> Option<ChoicePicker> {
+        if !self.can_choose_project() {
+            return None;
         }
-        .map(|project| project.id());
+
+        let all = (Choice::Project(None), "All projects".to_owned());
+        let unavailable = self
+            .project
+            .filter(|&id| self.catalog.projects.get(id).is_none())
+            .map(|id| (Choice::Project(Some(id)), UNAVAILABLE_PROJECT.to_owned()));
+        let options = self.catalog.projects.records().iter().map(|project| {
+            let choice = Choice::Project(Some(project.id()));
+            (choice, project_filter_name(project).into_owned())
+        });
+
+        Some(ChoicePicker::new(
+            "Filter by project",
+            Choice::Project(self.project),
+            std::iter::once(all).chain(unavailable).chain(options),
+        ))
+    }
+
+    pub(super) fn apply_project(&mut self, project: Option<ProjectId>) {
+        if self.project == project
+            || project.is_some_and(|id| self.catalog.projects.get(id).is_none())
+        {
+            return;
+        }
+
+        self.project = project;
+        self.mode = Mode::List;
         self.filter(None);
+    }
+
+    pub(super) fn apply_kind(&mut self, kind: Kind) {
+        if self.kind != kind {
+            self.kind = kind;
+            self.mode = Mode::List;
+            self.filter(None);
+        }
     }
 
     fn search_key(&mut self, key: KeyEvent) {
@@ -538,6 +584,12 @@ impl Workspace {
 
     pub(super) fn follow_note_link(&mut self, link: SourceLink) {
         let notes = &self.all_notes;
+        // Keep the in-place editor open on return, just as the Sources picker does.
+        if notes.mode.editing_from_list() {
+            self.visit_note_source(link);
+            return;
+        }
+
         let editing = notes.editing();
         let paper = if editing {
             notes.editor.link_paper().cloned()
@@ -677,19 +729,34 @@ impl Workspace {
                 let picker = Picker::subjects(subjects, notes.subjects.as_ref());
                 notes.subject_picker = Some(Box::new(picker));
             }
-            KeyCode::Char('t') if notes.behind.is_none() => {
-                notes.mode = Mode::List;
-                notes.kind = notes.kind.next();
-                notes.filter(None);
+            KeyCode::Char('t') if notes.behind.is_none() && notes.pending.is_none() => {
+                let options = [Kind::All, Kind::Paper, Kind::Notebook]
+                    .map(|kind| (Choice::NoteType(kind), kind.label().to_owned()));
+                self.choice_picker = Some(ChoicePicker::new(
+                    "Note type",
+                    Choice::NoteType(notes.kind),
+                    options,
+                ));
             }
-            KeyCode::Char('f') if notes.behind.is_none() => {
-                notes.mode = Mode::List;
-                notes.cycle_project();
+            KeyCode::Char('f') if notes.behind.is_none() && notes.pending.is_none() => {
+                self.choice_picker = notes.project_picker();
             }
             KeyCode::Char('r') if notes.catalog.warning.is_some() || notes.behind.is_some() => {
                 self.reload_notes()
             }
-            KeyCode::Char('r') if notes.pending.is_none() => notes.toggle_sort(),
+            KeyCode::Char('r') if notes.pending.is_none() => {
+                self.choice_picker = Some(ChoicePicker::new(
+                    "Sort notes",
+                    Choice::NoteOrder(notes.sort),
+                    [
+                        (
+                            Choice::NoteOrder(Sort::Edited),
+                            "Recently edited".to_owned(),
+                        ),
+                        (Choice::NoteOrder(Sort::Added), "Recently added".to_owned()),
+                    ],
+                ));
+            }
             _ if notes.pending.is_some() => {}
             KeyCode::Enter | KeyCode::Right => {
                 let Some(entry) = self.all_notes.selected() else {

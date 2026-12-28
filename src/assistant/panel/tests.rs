@@ -598,7 +598,7 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     conversation.caret = conversation.draft.len();
 
     let inner = Rect::new(7, 4, 56, 11);
-    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+    let layout = ChatLayout::new(inner, 0, &conversation, true);
     let content = composer::input_block(layout.padding).inner(layout.input);
     let mut terminal = Terminal::new(TestBackend::new(inner.right(), inner.bottom())).unwrap();
     terminal
@@ -622,7 +622,7 @@ fn clicking_a_scrolled_row_keeps_that_row_under_the_pointer() {
     assert!(first_byte > "zero".len());
 
     conversation.caret = first_byte;
-    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+    let layout = ChatLayout::new(inner, 0, &conversation, true);
     assert_eq!(
         layout.draft.byte_at(layout.input, layout.padding, click),
         Some(first_byte)
@@ -661,7 +661,7 @@ fn tall_chat_keeps_the_input_padded_across_width_changes() {
     for width in [34, 37, 38, 41, 42, 68] {
         let area = Rect::new(5, 2, width, 40);
         let inner = theme::paper_side_content(area);
-        let layout = ChatLayout::new(inner, 0, &conversation, false, false);
+        let layout = ChatLayout::new(inner, 0, &conversation, false);
 
         assert_eq!(inner, area.inner(Margin::new(2, 1)), "width {width}");
         assert_eq!(layout.input.height, 3, "width {width}");
@@ -678,7 +678,7 @@ fn wrapped_draft_clicks_follow_the_text_after_resizing() {
 
     for width in [68, 34, 37, 38, 68] {
         let inner = theme::paper_side_content(Rect::new(0, 0, width, 40));
-        let layout = ChatLayout::new(inner, 0, &conversation, false, false);
+        let layout = ChatLayout::new(inner, 0, &conversation, false);
         let content = composer::input_block(layout.padding).inner(layout.input);
 
         let second_row = Position::new(content.x, content.y + 1);
@@ -701,7 +701,7 @@ fn draft_height_leaves_history_visible_at_compact_and_large_sizes() {
 
     for (area, expected_rows) in [(Rect::new(0, 0, 58, 17), 8), (Rect::new(71, 0, 90, 42), 33)] {
         let inner = theme::paper_side_content(area);
-        let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+        let layout = ChatLayout::new(inner, 0, &conversation, true);
         let content = composer::input_block(layout.padding).inner(layout.input);
         assert_eq!(content.height, expected_rows);
         assert!(layout.history.height >= MIN_HISTORY_ROWS);
@@ -724,7 +724,7 @@ fn short_panes_keep_the_last_history_row_and_usable_input() {
         [(4, false, 0, 2, 0), (5, true, 2, 1, 0), (6, true, 2, 1, 1)]
     {
         let inner = Rect::new(0, 0, 40, height);
-        let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+        let layout = ChatLayout::new(inner, 0, &conversation, true);
 
         assert_eq!(heading_fits(inner, 0, true), heading_visible);
         assert_eq!(layout.history.top(), history_top);
@@ -737,7 +737,7 @@ fn short_panes_keep_the_last_history_row_and_usable_input() {
     conversation.draft = "word ".repeat(10);
     conversation.caret = conversation.draft.len();
     let inner = Rect::new(0, 0, 40, 4);
-    let layout = ChatLayout::new(inner, 0, &conversation, false, true);
+    let layout = ChatLayout::new(inner, 0, &conversation, true);
 
     assert_eq!(layout.history.height, MIN_HISTORY_ROWS);
     assert_eq!(layout.input.y, layout.history.bottom() + 1);
@@ -745,7 +745,7 @@ fn short_panes_keep_the_last_history_row_and_usable_input() {
     assert!(layout.status.is_empty());
 
     let inner = Rect::new(0, 0, 40, 2);
-    let layout = ChatLayout::new(inner, 1, &conversation, true, true);
+    let layout = ChatLayout::new(inner, 1, &conversation, true);
 
     assert_eq!(layout.feedback.height, 1);
     assert_eq!(layout.input.height, MIN_COMPOSER_ROWS);
@@ -879,7 +879,7 @@ fn narrow_model_label_tracks_the_empty_input_in_tiny_and_tall_panes() {
         let mut terminal = Terminal::new(TestBackend::new(30, height)).unwrap();
         let area = Rect::new(0, 0, 30, height);
         let conversation = Conversation::default();
-        let layout = ChatLayout::new(area, 0, &conversation, false, false);
+        let layout = ChatLayout::new(area, 0, &conversation, false);
         let x = layout.padding + composer::PROMPT.cell_width();
 
         terminal
@@ -1076,4 +1076,282 @@ fn usage_yields_to_the_existing_model_and_level_before_either_is_shortened() {
             _ => assert!(row.contains("Int.") && !row.contains("12.4K"), "{row}"),
         }
     }
+}
+
+#[test]
+fn compact_fractions_preserve_the_scope_of_products_powers_and_differences() {
+    for (source, expected) in [
+        (r"$\frac{H}{4}$", "H/4"),
+        (r"$\frac{a+b}{2}$", "(a+b)/2"),
+        (r"$\frac{1}{2\pi}$", "1/(2π)"),
+        (r"$\frac{x_i}{\sigma^2}$", "xᵢ/σ²"),
+        (r"$\frac{1}{\sqrt{n}}$", "1/√(n)"),
+        (r"$\frac{a}{b}^2$", "(a/b)²"),
+        (r"$\frac{1}{\frac{a}{b}}$", "1/(a/b)"),
+        (r"$z/\frac{a}{b}$", "z/(a/b)"),
+        (r"$\frac{1}{2}x$", "(1/2)x"),
+        (r"$\frac{}{n}$", r"$\frac{}{n}$"),
+        (r"$\frac{n}{}$", r"$\frac{n}{}$"),
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 40);
+        assert_eq!(contents(&rows[0]), expected, "{source}");
+    }
+}
+
+#[test]
+fn currency_does_not_steal_the_next_inline_equation() {
+    for (source, expected) in [
+        (r"From $5–$10, then $x_2$.", "From $5–$10, then x₂."),
+        (r"Cost $5+$x_1$ per run.", "Cost $5+x₁ per run."),
+        (r"Cost $5+$2^n$ per run.", "Cost $5+2ⁿ per run."),
+        (r"From $5-$10-$20, then $x_1$.", "From $5-$10-$20, then x₁."),
+        (r"$5.00/$2.00 then $y_3$.", "$5.00/$2.00 then y₃."),
+        (
+            r"Pay $2.50 or $3, then $\alpha_2$.",
+            "Pay $2.50 or $3, then α₂.",
+        ),
+        (
+            r"\$5 per $x_i$ and $2^n$ samples.",
+            "$5 per xᵢ and 2ⁿ samples.",
+        ),
+        (r"Use `$x^2$` and \(\frac{x}{2}\).", "Use $x^2$ and x/2."),
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 60);
+        assert_eq!(contents(&rows[0]), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_nested_fraction_uses_compact_ratios_on_either_side_of_the_bar() {
+    let source = r"$$\frac{\frac{a}{b}}{\frac{c}{d}}$$";
+    let rows = answer_rows(Reply::Partial(source), 13);
+    let lines: Vec<_> = rows.iter().map(contents).collect();
+    assert_eq!(lines, ["     a/b", "     ───", "     c/d"]);
+
+    let original = markdown::Markdown::parse(source, 13);
+    assert_eq!(original.text, source);
+}
+
+#[test]
+fn price_ranges_are_literal_in_code_and_links() {
+    let source = r"Read [price $5–$9](https://example.com/$5-$10) and `$5–$10`.";
+    let rows = answer_rows(Reply::Partial(source), 82);
+    assert_eq!(
+        contents(&rows[0]),
+        "Read price $5–$9 (https://example.com/$5-$10) and $5–$10."
+    );
+
+    let source = "```text\n$5-$10 and $x_1$\n```";
+    let rows = answer_rows(Reply::Partial(source), 40);
+    assert_eq!(contents(&rows[1]), "$5-$10 and $x_1$");
+}
+
+#[test]
+fn partial_math_keeps_operators_until_a_real_delimiter_arrives() {
+    for source in [
+        r"Estimate $a*b*c + x_i",
+        r"Estimate \(a*b*c + x_i",
+        r"Estimate $$\frac{a*b*c}{x_i}",
+        r"Estimate \[\frac{a*b*c}{x_i}",
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 60);
+        assert_eq!(contents(&rows[0]), source);
+    }
+
+    let closed = answer_rows(Reply::Partial(r"Estimate $a*b*c + x_i$."), 60);
+    assert_eq!(contents(&closed[0]), "Estimate a*b*c + xᵢ.");
+
+    for source in [
+        r"$5 buys **two**",
+        r"After $x^2$ use **two**",
+        r"After \(x^2\) use **two**",
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 60);
+        let last = rows[0].spans.last().unwrap();
+        assert!(contents(&rows[0]).ends_with("two"));
+        assert!(last.style.add_modifier.contains(Modifier::BOLD));
+    }
+}
+
+#[test]
+fn chat_tables_line_up_rendered_cells_and_leave_citations_on_their_own_row() {
+    let table = concat!(
+        "| Site | First | Next |\n",
+        "| :--- | ---: | ---: |\n",
+        "| **Ridge** | 12 | 3 |\n",
+        "| 海 | $x_1$ | 14 |"
+    );
+    let turn = Turn {
+        question: "Compare the two sites.".to_owned(),
+        answer: format!("{table}\n[PDF p. 2]"),
+        cited_pages: vec![2],
+    };
+
+    let rows = answer_rows(Reply::Complete(&turn), 40);
+    let lines: Vec<_> = rows.iter().map(contents).collect();
+    assert_eq!(
+        lines,
+        [
+            "Site  | First | Next",
+            "Ridge |    12 |    3",
+            "海    |    x₁ |   14",
+            "[p. 2]",
+        ]
+    );
+    let streamed = answer_rows(Reply::Partial(table), 40);
+    assert_eq!(streamed, rows[..3]);
+    assert!(rows[1].spans[0].style.add_modifier.contains(Modifier::BOLD));
+
+    let narrow = answer_rows(Reply::Complete(&turn), 12);
+    assert!(narrow.iter().all(|row| row.width() <= 12));
+    let text = narrow.iter().map(contents).collect::<String>();
+    assert_source_preserved(
+        "Site | First | Next Ridge | 12 | 3 海 | x₁ | 14 [p. 2]",
+        &text,
+    );
+}
+
+#[test]
+fn citations_never_attach_to_the_denominator_of_a_display_equation() {
+    for display in [r"$$\frac{1}{n}$$", r"\[\frac{1}{n}\]"] {
+        let turn = Turn {
+            question: "Which formula?".to_owned(),
+            answer: format!("After 3 samples\n\n{display}\n[PDF p. 2]"),
+            cited_pages: vec![2],
+        };
+        let rows = answer_rows(Reply::Complete(&turn), 45);
+        assert_eq!(contents(rows.last().unwrap()), "[p. 2]");
+        assert_eq!(contents(&rows[rows.len() - 2]).trim(), "n");
+    }
+}
+
+#[test]
+fn price_and_math_fallbacks_preserve_punctuation_normally_used_for_markdown() {
+    for (source, expected) in [
+        (
+            r"\(\frac{1}{\missing{a*b*c}}\)",
+            r"\(\frac{1}{\missing{a*b*c}}\)",
+        ),
+        (r"$$\frac{}{x_i}$$", r"$$\frac{}{x_i}$$"),
+        (r"\[\alpha_i+\unknown{b}\]", r"\[\alpha_i+\unknown{b}\]"),
+        (r"`$a*b*c` and **normal** text", "$a*b*c and normal text"),
+        (r"Price \$5–\$10, $\Delta^2$.", "Price $5–$10, Δ²."),
+        (r"Use $5$ and $3^2$.", "Use 5 and 3²."),
+    ] {
+        let rows = answer_rows(Reply::Partial(source), 60);
+        assert_eq!(contents(&rows[0]), expected);
+    }
+}
+
+#[test]
+fn tables_preserve_empty_cells_explicit_alignment_escaped_pipes_and_links() {
+    let source = concat!(
+        "Label | Center | Value\n",
+        ":---- | :----: | ----:\n",
+        "x | y | 22\n",
+        "a\\|b | | 3\n",
+        "星 | $x_i$ | [Data](https://example.org)"
+    );
+    let rows = answer_rows(Reply::Partial(source), 58);
+    let lines: Vec<_> = rows.iter().map(contents).collect();
+
+    assert_eq!(rows.len(), 4);
+    assert!(lines[1].starts_with("x     |   y    |"));
+    assert!(lines[2].starts_with("a|b   |        |"));
+    assert!(lines[3].ends_with("Data (https://example.org)"));
+    assert!(rows.iter().all(|row| row.width() == rows[0].width()));
+}
+
+#[test]
+fn short_chat_preserves_reply_rows_before_adding_vertical_padding() {
+    let conversation = Conversation::default();
+    let short = ChatLayout::new(Rect::new(0, 0, 52, 12), 0, &conversation, true);
+    assert!(short.compact);
+    assert!(short.history.height >= HISTORY_ROWS_BEFORE_PADDING);
+    assert_eq!(short.input.height, 1);
+
+    let taller = ChatLayout::new(Rect::new(0, 0, 52, 16), 0, &conversation, true);
+    assert!(!taller.compact);
+    assert!(taller.history.height >= HISTORY_ROWS_BEFORE_PADDING);
+    assert_eq!(taller.input.height, 3);
+}
+
+#[test]
+fn successive_previews_never_become_completed_rows_or_citation_targets() {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let conversation = Conversation::default();
+    let turns = [Turn {
+        question: "Initial question".to_owned(),
+        answer: "One answer.\n[PDF p. 1]".to_owned(),
+        cited_pages: vec![1],
+    }];
+    let mut citations = citations::Citations::default();
+    let mut draw = |width, pending| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_transcript(
+                    frame,
+                    frame.area(),
+                    &conversation,
+                    &turns,
+                    pending,
+                    true,
+                    &mut citations,
+                );
+            })
+            .unwrap();
+        terminal.backend().to_string()
+    };
+
+    let first = draw(40, Some(("Pending one", Some("An unverified answer"))));
+    assert!(first.contains("An unverified answer"));
+
+    let second = draw(40, Some(("Pending two", Some("A different response"))));
+    assert!(second.contains("Pending two"));
+    assert_eq!(second.matches("[p. 1]").count(), 1);
+    assert!(!second.contains("Pending one") && !second.contains("unverified"));
+
+    for width in [40, 18, 60] {
+        let restored = draw(width, None);
+        assert!(restored.contains("One answer."));
+        assert_eq!(restored.matches("[p. 1]").count(), 1);
+        assert!(!restored.contains("Pending") && !restored.contains("different"));
+    }
+}
+
+#[test]
+fn a_price_before_an_emphasized_variable_stays_separate_from_unfinished_math() {
+    for (price, emphasized) in [
+        ("$5", "x_i"),
+        ("$5.25", "x_i"),
+        ("$1,200", "x_i"),
+        ("$5/kg", "two"),
+        ("$2.50/m^2", "area"),
+    ] {
+        let source = format!("Cost {price} for **{emphasized}**.");
+        let turn = Turn {
+            question: "What does it cost?".to_owned(),
+            answer: format!("{source}\n[PDF p. 1]"),
+            cited_pages: vec![1],
+        };
+
+        for reply in [Reply::Partial(&source), Reply::Complete(&turn)] {
+            let rows = answer_rows(reply, 40);
+            let text = contents(&rows[0]);
+            let expected = format!("Cost {price} for {emphasized}.");
+            assert!(text.starts_with(&expected), "{text}");
+
+            let word = rows[0]
+                .spans
+                .iter()
+                .find(|span| span.content == emphasized)
+                .unwrap();
+            assert!(word.style.add_modifier.contains(Modifier::BOLD));
+        }
+    }
+
+    let partial = answer_rows(Reply::Partial("Incomplete $2*a*b"), 40);
+    assert_eq!(contents(&partial[0]), "Incomplete $2*a*b");
 }

@@ -2,13 +2,13 @@ mod transfer;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 use time::OffsetDateTime;
-use unicode_segmentation::UnicodeSegmentation;
 
+use crate::markdown::word_count;
 use crate::paper::{Paper, PaperId};
 use crate::paper_files;
 
@@ -73,10 +73,17 @@ impl PaperNotes {
 
     /// Indicators must not trigger a transfer or load the full text of every note.
     pub fn ids(&self) -> io::Result<HashSet<PaperId>> {
-        Ok(self.summaries()?.into_keys().collect())
+        let mut ids = HashSet::new();
+        for (id, path) in self.note_paths()? {
+            if matches!(has_note_text(&path), Ok(true)) {
+                ids.insert(id);
+            }
+        }
+
+        Ok(ids)
     }
 
-    pub(crate) fn summaries(&self) -> io::Result<HashMap<PaperId, NoteSummary>> {
+    fn note_paths(&self) -> io::Result<HashMap<PaperId, PathBuf>> {
         let mut paths: HashMap<_, _> = editions(&self.directory)?.into_iter().collect();
         if let Some(source) = self.pending_source()? {
             // A blank library note also takes precedence over an older cached copy.
@@ -85,8 +92,12 @@ impl PaperNotes {
             }
         }
 
+        Ok(paths)
+    }
+
+    pub(crate) fn summaries(&self) -> io::Result<HashMap<PaperId, NoteSummary>> {
         let mut summaries = HashMap::new();
-        for (id, path) in paths {
+        for (id, path) in self.note_paths()? {
             if let Ok(Some(summary)) = note_summary(&path) {
                 summaries.insert(id, summary);
             }
@@ -236,31 +247,36 @@ fn editions(directory: &Path) -> io::Result<Vec<(PaperId, PathBuf)>> {
     Ok(files)
 }
 
-/// Count the entire note while retaining only the first nonblank line for project cards.
-fn note_summary(path: &Path) -> io::Result<Option<NoteSummary>> {
-    use std::io::BufRead;
-
-    let mut excerpt = None;
-    let mut words = 0;
+fn has_note_text(path: &Path) -> io::Result<bool> {
+    let mut present = false;
     for line in BufReader::new(fs::File::open(path)?).lines() {
-        let line = line?;
-        let text = line.trim();
-        if text.is_empty() {
-            continue;
-        }
-
-        words += text.unicode_words().count();
-        if excerpt.is_none() {
-            let mut chars = text.chars().filter(|ch| !ch.is_control());
-            let mut first: String = chars.by_ref().take(MAX_EXCERPT_CHARS).collect();
-            if chars.next().is_some() {
-                first.push('…');
-            }
-            excerpt = Some(first);
-        }
+        present |= !line?.trim().is_empty();
     }
 
-    Ok(excerpt.map(|excerpt| NoteSummary { excerpt, words }))
+    Ok(present)
+}
+
+fn note_summary(path: &Path) -> io::Result<Option<NoteSummary>> {
+    // Reference links can be defined later in the same note. Parse one document at a time.
+    let markdown = fs::read_to_string(path)?;
+    let Some(first) = markdown
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+    else {
+        return Ok(None);
+    };
+
+    let mut chars = first.chars().filter(|ch| !ch.is_control());
+    let mut excerpt: String = chars.by_ref().take(MAX_EXCERPT_CHARS).collect();
+    if chars.next().is_some() {
+        excerpt.push('…');
+    }
+
+    Ok(Some(NoteSummary {
+        excerpt,
+        words: word_count(&markdown),
+    }))
 }
 
 fn publish(staged: NamedTempFile, path: &Path) -> io::Result<()> {

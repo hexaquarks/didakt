@@ -438,7 +438,18 @@ fn queue_reserves_pdf_status_space_only_for_downloads_and_errors() {
     enter_queue(&mut workspace);
 
     for width in [120, 55] {
-        let queue = wait_at(&mut workspace, "Notes  2 words", width, 32);
+        // The visible PDFs are checked independently of the notes index.
+        let queue = wait_for_screen(
+            &mut workspace,
+            width,
+            32,
+            "notes and PDF statuses",
+            |screen| {
+                screen.contains("Notes  2 words")
+                    && screen.contains("PDF downloads on open")
+                    && screen.contains("Cached PDF unavailable")
+            },
+        );
         assert!(!queue.contains("PDF on disk"), "{queue}");
         assert!(queue.contains("━   0%"), "{queue}");
         assert!(!queue.contains("0%  |"), "{queue}");
@@ -457,6 +468,42 @@ fn queue_reserves_pdf_status_space_only_for_downloads_and_errors() {
             "{queue}"
         );
     }
+}
+
+#[test]
+fn queue_rechecks_files_when_scrolling_back_and_refreshing() {
+    let profile = Profile::new();
+    let first = profile.save_and_queue("2611.34930", "First paper", 1, false);
+    for page in 2..=9 {
+        let id = format!("2611.3493{page}");
+        profile.save_and_queue(&id, "Later paper", page, true);
+    }
+
+    let mut workspace = profile.workspace();
+    enter_queue(&mut workspace);
+    wait_at(&mut workspace, "Page 1  |  PDF downloads on open", 80, 18);
+
+    key(&mut workspace, KeyCode::End);
+    let last = wait_at(&mut workspace, "Page 9", 80, 18);
+    assert!(!last.contains("First paper"), "{last}");
+
+    let path = profile.pdf().join(format!("{}.pdf", first.id));
+    fs::write(&path, b"broken").unwrap();
+    key(&mut workspace, KeyCode::Home);
+    wait_at(&mut workspace, "Page 1  |  Cached PDF unavailable", 80, 18);
+
+    fs::remove_file(&path).unwrap();
+    key(&mut workspace, KeyCode::Char('r'));
+    wait_at(&mut workspace, "Page 1  |  PDF downloads on open", 55, 18);
+
+    let toggle_tree = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    assert!(workspace.handle_key(toggle_tree).is_continue());
+    let sidebar = wait_at(&mut workspace, "Saved papers", 55, 18);
+    assert!(!sidebar.contains("First paper"), "{sidebar}");
+
+    fs::write(&path, b"damaged while hidden").unwrap();
+    assert!(workspace.handle_key(toggle_tree).is_continue());
+    wait_at(&mut workspace, "Page 1  |  Cached PDF unavailable", 55, 18);
 }
 
 #[test]

@@ -57,7 +57,7 @@ impl PageGraphics {
         };
 
         let picker = self.overlay_bounds();
-        let discarded = OnceCell::new();
+        let viewer_cache = OnceCell::new();
         let mut previous = std::mem::take(&mut self.drag_pages);
         for slice in &displayed.slices {
             let (slice, area) = slice.beside_drawer(area, self.drawer_right);
@@ -107,7 +107,7 @@ impl PageGraphics {
                 &mut self.retired,
                 |image, row| {
                     let interrupted = self.occluded || picker.intersects(row);
-                    image.draw_slice(frame, row, 0, slice.left, interrupted, &discarded);
+                    image.draw_slice(frame, row, 0, slice.left, interrupted, &viewer_cache);
 
                     if interrupted
                         && let Some(upload) =
@@ -170,11 +170,11 @@ impl DragPage {
         &mut self,
         writer: &mut impl Write,
         now: Instant,
-        discarded: &OnceCell<Option<u64>>,
+        viewer_cache: &OnceCell<Option<terminal::GhosttyViewer>>,
     ) -> io::Result<bool> {
         let mut replayed = false;
         for row in self.rows.values_mut() {
-            replayed |= row.image.check_upload(writer, now, discarded)? == UploadCheck::Replayed;
+            replayed |= row.image.check_upload(writer, now, viewer_cache)? == UploadCheck::Replayed;
         }
         Ok(replayed)
     }

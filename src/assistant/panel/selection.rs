@@ -443,12 +443,17 @@ impl Assistant {
                     return SelectionAction::Pass;
                 }
 
-                if let Some(index) = state.visible.endpoint(point)
-                    && index != selection.anchor
+                // A reply can grow into the empty cells under a stationary pointer.
+                // Only a held drag may extend the highlighted range.
+                if selection.head != selection.anchor
+                    && state
+                        .visible
+                        .endpoint(point)
+                        .is_some_and(|index| index != selection.anchor)
                 {
-                    selection.head = index;
                     return state.finish(auto_copy);
                 }
+
                 state.active = None;
                 SelectionAction::Handled
             }
@@ -686,6 +691,29 @@ mod tests {
     }
 
     #[test]
+    fn selecting_wrapped_math_prices_and_links_keeps_visible_text_and_hard_breaks() {
+        let mut assistant = Assistant::default();
+        let source = concat!(
+            r"**Compare** $\frac{x_i}{\sigma^2}$ and $5–$10.",
+            "\n\n",
+            r"[Data](https://example.org/a_b) and `$x_1$`.",
+        );
+        let expected = concat!(
+            "What did they count?\nCompare xᵢ/σ² and $5–$10.\n\n",
+            "Data (https://example.org/a_b) and $x_1$.",
+        );
+
+        for width in [22, 44, 84] {
+            paint(&assistant, width, source);
+            let (start, end) = endpoints(&assistant);
+            assistant.press_chat_text(end);
+            assistant.drag_chat_text(DRAG, start, true);
+            let copied = assistant.drag_chat_text(RELEASE, start, true);
+            assert_eq!(copied, SelectionAction::Copy(expected.to_owned()));
+        }
+    }
+
+    #[test]
     fn manual_copy_keeps_the_mouse_range_without_reporting_an_automatic_write() {
         for key in [
             KeyEvent::from(KeyCode::Enter),
@@ -762,6 +790,51 @@ mod tests {
         assert_eq!(
             assistant.drag_chat_text(RELEASE, end, true),
             SelectionAction::Pass
+        );
+    }
+
+    #[test]
+    fn release_after_a_stream_append_copies_only_the_painted_drag() {
+        for automatic in [true, false] {
+            let mut assistant = Assistant::default();
+            paint(&assistant, 40, "λa");
+            let (_, last) = endpoints(&assistant);
+            let first = Position::new(last.x - 1, last.y);
+            let beyond = Position::new(last.x + 7, last.y);
+            assistant.press_chat_text(first);
+            assistant.drag_chat_text(DRAG, beyond, automatic);
+
+            let screen = paint(&assistant, 40, "λabc");
+            assert_eq!(screen.buffer()[last].bg, theme::FOCUS);
+            assert_ne!(screen.buffer()[(last.x + 1, last.y)].bg, theme::FOCUS);
+
+            let released = assistant.drag_chat_text(RELEASE, beyond, automatic);
+            let copied = if automatic {
+                released
+            } else {
+                assert_eq!(released, SelectionAction::Handled);
+                assistant
+                    .chat_selection_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL))
+            };
+            assert_eq!(copied, SelectionAction::Copy("λa".to_owned()));
+        }
+    }
+
+    #[test]
+    fn another_held_drag_can_include_new_streamed_text() {
+        let mut assistant = Assistant::default();
+        paint(&assistant, 40, "λa");
+        let (_, last) = endpoints(&assistant);
+        let first = Position::new(last.x - 1, last.y);
+        let beyond = Position::new(last.x + 7, last.y);
+        assistant.press_chat_text(first);
+        assistant.drag_chat_text(DRAG, beyond, true);
+
+        paint(&assistant, 40, "λabc");
+        assistant.drag_chat_text(DRAG, beyond, true);
+        assert_eq!(
+            assistant.drag_chat_text(RELEASE, beyond, true),
+            SelectionAction::Copy("λabc".to_owned())
         );
     }
 

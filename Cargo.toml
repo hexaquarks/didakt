@@ -63,6 +63,19 @@ dbg_macro = "deny"
 [profile.dev]
 debug = "line-tables-only"
 
+# Keep page resampling, upload compression and cell rendering fast in previews.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.ratatui-core]
+opt-level = 3
+
+[profile.dev.package.ratatui-image]
+opt-level = 3
+
 [profile.dist]
 inherits = "release"
 

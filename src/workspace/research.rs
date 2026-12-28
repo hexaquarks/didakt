@@ -47,6 +47,11 @@ pub struct ProjectUpdate {
     pub projects: Projects,
 }
 
+pub(super) struct ProjectWriteOutcome {
+    pub update: ProjectUpdate,
+    pub already_added: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedMemberships {
     pub projects: ProjectMemberships,
@@ -311,6 +316,7 @@ impl ResearchStore {
         let _lock = self.library.lock_writes()?;
 
         self.apply_project_locked(command, None, None, |_| {})
+            .map(|outcome| outcome.update)
     }
 
     pub(super) fn try_apply_project_with_source(
@@ -319,7 +325,7 @@ impl ResearchStore {
         source: Option<(Paper, ReadingPosition)>,
         expected: Option<ProjectGuard>,
         on_saved: impl FnOnce(SaveOutcome),
-    ) -> io::Result<ProjectUpdate> {
+    ) -> io::Result<ProjectWriteOutcome> {
         // A busy library leaves the form available for an explicit retry.
         let _lock = self.library.try_lock_writes()?;
 
@@ -332,7 +338,7 @@ impl ResearchStore {
         source: Option<(Paper, ReadingPosition)>,
         expected: Option<ProjectGuard>,
         on_saved: impl FnOnce(SaveOutcome),
-    ) -> io::Result<ProjectUpdate> {
+    ) -> io::Result<ProjectWriteOutcome> {
         let mut state = self.read_and_recover()?;
         if let Some(expected) = expected {
             expected.check(&command, &state.projects)?;
@@ -362,13 +368,19 @@ impl ResearchStore {
         }
         self.write_state(&state)?;
 
-        if let Some(project) = state.projects.get(id) {
-            change.record(self, id, project);
-        }
+        // The picker may have been open while another window changed the membership.
+        let project = state.projects.get(id).expect("updated project");
+        let already_added = change.action == Action::AddedToProject
+            && change.previous_count == project.papers().len();
+        change.record(self, id, project);
 
-        Ok(ProjectUpdate {
+        let update = ProjectUpdate {
             id,
             projects: state.projects,
+        };
+        Ok(ProjectWriteOutcome {
+            update,
+            already_added,
         })
     }
 

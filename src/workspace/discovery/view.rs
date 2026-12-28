@@ -526,7 +526,12 @@ fn draw_tree(
             hits.branches.push((disclosure.intersection(row), index));
         }
 
-        if first_line_visible && column + STAR_TARGET_COLUMNS <= row.width {
+        if first_line_visible
+            && column + STAR_TARGET_COLUMNS <= row.width
+            && tree
+                .available_route_for_filter(subject_row, filter)
+                .is_some()
+        {
             let star = Rect::new(row.x + column, row.y, STAR_TARGET_COLUMNS, 1);
             hits.stars.push((star, position));
         }
@@ -809,7 +814,6 @@ fn tree_item(
     let node = tree.node(index);
     let current = is_current_subject(discovery, row);
     let filter = visible_filter(discovery);
-    let favorite = tree.is_favorite_for_filter(row, filter);
     let indent = star_column(tree, index);
 
     let mut style = theme::title(active);
@@ -846,7 +850,11 @@ fn tree_item(
 
     let mut prefix = line_start(indent, true);
 
-    prefix.spans.push(subject_star(favorite));
+    if let Some(favorite) = tree.favorite_for_filter(row, filter) {
+        prefix.spans.push(subject_star(favorite));
+    } else {
+        prefix.push_span(" ");
+    }
     prefix.push_span(" ");
 
     let code = label.code.clone();
@@ -1248,8 +1256,8 @@ fn draw_results_header(
 ) -> ResultsHeader {
     let area = column.area;
 
-    let sort_enabled = discovery.next_sort().is_some();
-    let sort_key_available = sort_enabled && focused && discovery.subject_for_star().is_none();
+    let sort_enabled = discovery.can_sort();
+    let sort_key_available = sort_enabled && focused && discovery.focused_subject().is_none();
     let controls = FeedControls::new(discovery, sort_key_available, area.width);
     let controls_width = controls.width().max(MIN_FEED_COLUMNS);
     let top_toolbar = discovery.findings.is_none()
@@ -1579,7 +1587,8 @@ impl FeedControls {
         let share = available / labels.len();
         let mut button = |key: &str, label: &str, active: bool, reserved: usize| {
             let limit = available.saturating_sub(reserved);
-            let mut line = spacing.control(key, label, active, limit);
+            let selectable = key != SORT_KEY || discovery.can_sort();
+            let mut line = spacing.control(key, label, active, selectable, limit);
             available = available.saturating_sub(line.width());
 
             // Preserve label positions and click targets while an edit consumes shortcuts.
@@ -1632,6 +1641,7 @@ impl FeedControls {
 }
 
 enum ControlSpacing {
+    WithArrows,
     Normal,
     Compact,
     LabelsOnly,
@@ -1646,7 +1656,10 @@ impl ControlSpacing {
         let normal = label_width + labels.len() * padding + 2 * usize::from(FEED_CONTROL_GAP);
         let compact = label_width + labels.len() * "s ".len() + 2;
 
-        if usize::from(width) >= normal {
+        let arrows = labels.len() * Span::raw(" ▾").width();
+        if usize::from(width) >= normal + arrows {
+            Self::WithArrows
+        } else if usize::from(width) >= normal {
             Self::Normal
         } else if usize::from(width) >= compact {
             Self::Compact
@@ -1657,14 +1670,26 @@ impl ControlSpacing {
 
     fn gap(&self) -> u16 {
         match self {
-            Self::Normal => FEED_CONTROL_GAP,
+            Self::Normal | Self::WithArrows => FEED_CONTROL_GAP,
             Self::Compact | Self::LabelsOnly => 1,
         }
     }
 
-    fn control(&self, key: &str, label: &str, active: bool, limit: usize) -> Line<'static> {
+    fn control(
+        &self,
+        key: &str,
+        label: &str,
+        active: bool,
+        selectable: bool,
+        limit: usize,
+    ) -> Line<'static> {
         let style = theme::active_tab(active);
         match self {
+            Self::WithArrows => {
+                // A passive sort label keeps its space without implying it can open a menu.
+                let arrow = if selectable { " ▾" } else { "  " };
+                theme::keycap_action(key, &format!("{label}{arrow}"), style)
+            }
             Self::Normal => theme::keycap_action(key, label, style),
             Self::Compact => {
                 let key = Span::styled(key.to_owned(), theme::keycap(key).style);
@@ -2601,17 +2626,7 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
         }
 
         if discovery.pane == Pane::Categories {
-            if let Some(index) = discovery.subject_for_star() {
-                let star = if discovery.tree.is_favorite(index) {
-                    "Unstar"
-                } else {
-                    "Star"
-                };
-                footer.subject_controls(star);
-            } else {
-                footer.shortcut(StatusCommand::Key(KeyCode::Char('f')), "f", "Filter");
-                footer.shortcut(StatusCommand::Key(KeyCode::Char('v')), "v", "Lists");
-            }
+            subject_controls(&discovery.tree, footer);
         }
     }
 
@@ -2625,6 +2640,21 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
     if paper_selected && let Some(column) = preview_column {
         footer.preview_findings(column);
     }
+}
+
+fn subject_controls(tree: &SubjectTree, footer: &mut PaneFooter) {
+    if let Some(row) = tree.cursor {
+        if let Some(favorite) = tree.favorite_for_filter(row, &tree.filter) {
+            footer.subject_controls(if favorite { "Unstar" } else { "Star" });
+            return;
+        }
+
+        let expanded = tree.filter.is_empty() && tree.is_expanded(row.index);
+        footer.open_shortcut(if expanded { "Collapse" } else { "Expand" });
+    }
+
+    footer.shortcut(StatusCommand::Key(KeyCode::Char('f')), "f", "Filter");
+    footer.shortcut(StatusCommand::Key(KeyCode::Char('v')), "v", "Lists");
 }
 
 #[cfg(test)]

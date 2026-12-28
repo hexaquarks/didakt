@@ -1,6 +1,7 @@
 mod actions;
 mod activity;
 mod all_notes;
+mod choice_picker;
 mod cite;
 mod confirmation;
 mod discovery;
@@ -9,6 +10,7 @@ mod input;
 mod keybindings;
 mod library;
 mod library_worker;
+mod list;
 mod navigation;
 mod notebook;
 mod notebook_capture;
@@ -88,6 +90,7 @@ pub struct Workspace {
     export_dialog: Option<Box<projects::ExportDialog>>,
     paper_information: Option<paper_information::Dialog>,
     provider_picker: Option<provider_picker::Picker>,
+    choice_picker: Option<choice_picker::Picker>,
     settings: Option<SettingsDialog>,
     editor_settings: EditorSettings,
     editor_settings_path: Option<PathBuf>,
@@ -150,6 +153,7 @@ impl Default for Workspace {
             export_dialog: None,
             paper_information: None,
             provider_picker: None,
+            choice_picker: None,
             settings: None,
             editor_settings: EditorSettings::default(),
             editor_settings_path: None,
@@ -306,6 +310,10 @@ impl Workspace {
         self.graphics.borrow().visible_page_for(reader.position)
     }
 
+    pub fn tmux_scroll_pending(&self) -> bool {
+        self.graphics.borrow().tmux_scroll_pending()
+    }
+
     pub fn pdf_graphics_pending(&self) -> bool {
         self.reader.as_ref().is_some_and(|reader| {
             reader.pages.borrow().pending()
@@ -315,6 +323,7 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|search| search.pending())
         }) || self.graphics.borrow().is_pending()
+            || self.dashboard.queue.checking_pdf()
             || self.dashboard.thumbnails.borrow().is_pending()
             || self.discovery.preview.borrow().is_pending()
     }
@@ -330,7 +339,9 @@ impl Workspace {
     }
 
     pub fn recover_pdf_uploads(&mut self, writer: &mut impl Write) -> io::Result<bool> {
-        self.graphics.get_mut().recover_uploads(writer)
+        let pages = self.graphics.get_mut().recover_uploads(writer)?;
+        let strip = self.dashboard.thumbnails.get_mut().recover_upload(writer)?;
+        Ok(pages || strip)
     }
 
     /// Record the reading position after the terminal publishes the frame.
@@ -546,6 +557,7 @@ impl Workspace {
         self.poll_reading_progress(now);
 
         let dashboard_changed = self.poll_library();
+        let queue_pdf_changed = self.dashboard.queue.poll_pdf();
         if dashboard_changed {
             self.poll_projects();
         }
@@ -620,6 +632,7 @@ impl Workspace {
         self.poll_activity()
             || browse_started
             || dashboard_changed
+            || queue_pdf_changed
             || preview_changed
             || thumbnails_changed
             || cite_changed
@@ -954,6 +967,7 @@ impl Workspace {
         self.discovery.discard_mismatched_findings();
         match action {
             Some(discovery::Action::Providers) => self.open_provider_picker(),
+            Some(discovery::Action::Choose(picker)) => self.choice_picker = Some(*picker),
             Some(discovery::Action::Dismiss) => self.back_from_browse(),
             Some(discovery::Action::OpenPaper(paper)) => self.open_discovery_result(paper),
             Some(discovery::Action::RequestFindings(paper)) => self.request_findings(paper),
@@ -1008,7 +1022,14 @@ impl Workspace {
 
     fn handle_content_key(&mut self, key: KeyCode) {
         if let Some(reader) = &mut self.reader {
-            match reader.handle_key(key, self.graphics.get_mut()) {
+            let graphics = self.graphics.get_mut();
+            let previous = reader.position;
+            let action = reader.handle_key(key, graphics);
+            if matches!(key, KeyCode::Up | KeyCode::Down) && graphics.tmux_scroll_pending() {
+                graphics.animate_wheel(previous, reader.position);
+            }
+
+            match action {
                 Some(reader::Action::ToggleBookmark) => self.toggle_reader_bookmark(),
                 Some(reader::Action::RetryGraphics) => {
                     self.graphics.get_mut().retry();

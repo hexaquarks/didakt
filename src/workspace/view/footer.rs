@@ -663,7 +663,11 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
 
     let available = usize::from(content.height - min_body_rows);
     let content = footer_content(content);
-    let max_rows = if paper_list {
+    let queued_project = project_papers && workspace.queue_shortcut_target().is_some();
+    let max_rows = if queued_project {
+        // Wrapped project actions can use both rows before a warning or Notes and Cite.
+        available.min(PAPER_LIST_FOOTER_ROWS + 1)
+    } else if paper_list {
         available.min(PAPER_LIST_FOOTER_ROWS)
     } else {
         available.min(1)
@@ -1028,7 +1032,7 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
     if let Some(paper) = workspace.selected_project_paper() {
         let open_label = workspace.dashboard.open_label(&paper.id);
         if workspace.queue_shortcut_target().is_some() {
-            let controls = vec![
+            let controls = [
                 (add_papers, ADD_PAPERS_HINT, "Add papers"),
                 (export, EXPORT_HINT, "Export"),
                 (
@@ -1037,8 +1041,18 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
                     "Remove",
                 ),
                 (StatusCommand::Actions, ACTIONS_HINT, "Actions"),
+                (
+                    StatusCommand::OpenQueue,
+                    OPEN_QUEUE_HINT,
+                    Command::OpenQueue.label(),
+                ),
             ];
-            footer.paper_controls(&open_label, OPEN_PAPER, controls, true, true);
+            queued_project_controls(
+                footer,
+                &open_label,
+                controls,
+                workspace.project_ui.feedback().is_some(),
+            );
             return;
         }
 
@@ -1058,6 +1072,56 @@ fn project_paper_controls(workspace: &Workspace, footer: &mut PaneFooter) {
             .is_some_and(|project| !project.is_archived())
     {
         footer.shortcut(add_papers, ADD_PAPERS_HINT, "Browse saved papers");
+    }
+}
+
+fn queued_project_controls(
+    footer: &mut PaneFooter,
+    label: &str,
+    controls: [(StatusCommand, &str, &'static str); 5],
+    has_feedback: bool,
+) {
+    let open = theme::keycap_action("Enter", label, theme::primary_action());
+    let wrap = PaneFooter::paper_controls_width(&open, &controls) > footer.width;
+    let [add, export, remove, actions, queue] = controls;
+    if wrap && (footer.max_rows < 2 || has_feedback) {
+        // Leave room for the project confirmation, as Saved papers does.
+        footer.paper_controls(label, OPEN_PAPER, vec![actions], true, true);
+        return;
+    }
+
+    // Wrap whole shortcuts. A bare removal key beside Actions would suggest
+    // that pressing it opens the menu.
+    let project = [add, export];
+    let compact = PaneFooter::paper_controls_width(&open, &project) > footer.width;
+    if wrap {
+        footer.gap = 1;
+    }
+
+    if compact {
+        if !footer.compact_paper_controls(label, OPEN_PAPER, &project)
+            && !footer.compact_paper_controls("Open", OPEN_PAPER, &project)
+        {
+            footer.paper_controls(label, OPEN_PAPER, vec![actions], true, true);
+            return;
+        }
+    } else {
+        footer.push(open, OPEN_PAPER);
+        for (command, key, label) in project {
+            footer.shortcut(command, key, label);
+        }
+    }
+
+    if wrap {
+        footer.new_row();
+    }
+
+    for (command, key, label) in [remove, actions, queue] {
+        if compact {
+            footer.push(compact_shortcut(key, label, theme::muted()), Some(command));
+        } else {
+            footer.shortcut(command, key, label);
+        }
     }
 }
 

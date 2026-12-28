@@ -37,6 +37,13 @@ impl<K> Default for Cursor<K> {
 }
 
 impl<K: Clone + Eq> Cursor<K> {
+    pub(super) fn with_selection(selected: K) -> Self {
+        Self {
+            selected: Some(selected),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn selected<'a, T>(&self, rows: &'a [(K, T)]) -> Option<&'a K> {
         if let Some(selected) = &self.selected {
             return rows.iter().find(|(id, _)| id == selected).map(|(id, _)| id);

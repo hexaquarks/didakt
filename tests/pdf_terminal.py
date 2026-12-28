@@ -3,8 +3,10 @@
 For release checks, pass --release followed by the flags from pdf_pixel_smoke.py --help.
 """
 
+import argparse
 import base64
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -57,23 +60,74 @@ SEAM_ROW = 78
 FOCUS_PDF = b"\x18p"
 
 
-def build_fixture_runner(directory, discovery_feed=None, *, source_root=ROOT, target=None):
-    # Run the production event loop with an isolated library and PDF cache.
-    name = "didakt-pdf-terminal-fixture"
+def build_fixture_runner(directory, discovery_feed=None, *, source_root=ROOT, target=None, dev=False):
+    if target is None:
+        target = Path(os.environ.get("CARGO_TARGET_DIR", source_root / "target")).resolve()
 
+    name = "didakt-pdf-terminal-fixture" if discovery_feed is None else "didakt-pdf-discovery-fixture"
+    if not dev:
+        return compile_fixture(directory, name, discovery_feed, source_root, target, dev=False)
+
+    # Cargo can treat an older generated source tree as fresh after another tree
+    # built the same package. Give each dev runner one stable source directory.
+    name += "-dev"
+    package = target / name
+    if package.resolve() != source_root.resolve() / "target" / name:
+        raise ValueError("Development fixtures require this checkout's target directory")
+    if os.environ.get("CARGO_BUILD_TARGET"):
+        raise ValueError("Development fixtures require a native Cargo build")
+
+    package.mkdir(parents=True, exist_ok=True)
+
+    # A second caller can supply a different feed. Keep its writes out of this
+    # build and give the current caller a private executable before unlocking.
+    lock_path = package / "build.lock"
+    require_private_file(lock_path)
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for filename in ("main.rs", "Cargo.toml", "Cargo.lock", "discovery.xml"):
+            require_private_file(package / filename)
+        require_private_file(directory / name)
+
+        binary = compile_fixture(package, name, discovery_feed, source_root, target, dev=True)
+        return Path(shutil.copy2(binary, directory / name))
+
+
+def require_private_file(path):
+    # A file left in the persistent package must never redirect a write to
+    # the caller's sources, including through a hard link.
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError(f"Expected a private fixture file at {path}")
+
+
+def write_fixture_input(path, text, *, dev):
+    content = text.encode()
+    if dev and path.is_file() and path.read_bytes() == content:
+        return
+
+    path.write_bytes(content)
+
+
+def compile_fixture(directory, name, discovery_feed, source_root, target, *, dev):
+    # Run the production event loop with an isolated library and PDF cache.
     source = (source_root / "src/main.rs").read_text()
     local = "let mut workspace = Workspace::local()?;"
     isolated = """let profile = std::path::PathBuf::from(std::env::args_os().nth(1).unwrap());
     let mut workspace = Workspace::with_profile(profile.join("library"), profile.join("pdf"))?;"""
-    assert source.count(local) == 1
+    if source.count(local) != 1:
+        raise ValueError("Could not isolate the terminal fixture's workspace")
+
     source = source.replace(local, isolated)
     if discovery_feed is not None:
-        name = "didakt-pdf-discovery-fixture"
         source = with_offline_browse(source)
-        (directory / "discovery.xml").write_text(discovery_feed)
+        write_fixture_input(directory / "discovery.xml", discovery_feed, dev=dev)
 
-    (directory / "main.rs").write_text(source)
-    (directory / "Cargo.toml").write_text(f"""
+    manifest = f"""
 [package]
 name = "{name}"
 version = "0.0.0"
@@ -92,16 +146,47 @@ zeroize = "1"
 
 [patch.crates-io]
 crossterm = {{ path = {json.dumps(str(source_root / "vendor/crossterm"))} }}
-""")
+"""
+    if dev:
+        # This generated package is its own workspace. Match Didakt's dev
+        # profile so the fixture can share dependencies with focused tests.
+        manifest += """
+[profile.dev]
+debug = "line-tables-only"
+"""
+
+    write_fixture_input(directory / "main.rs", source, dev=dev)
+    write_fixture_input(directory / "Cargo.toml", manifest, dev=dev)
     shutil.copyfile(source_root / "Cargo.lock", directory / "Cargo.lock")
-    if target is None:
-        target = Path(os.environ.get("CARGO_TARGET_DIR", source_root / "target")).resolve()
-    subprocess.run(
-        ["cargo", "build", "--release", "--offline", "--manifest-path", str(directory / "Cargo.toml"),
-         "--target-dir", str(target)],
-        check=True,
-    )
+
+    command = ["cargo", "build", "--offline"]
+    if not dev:
+        command.append("--release")
+
+    command.extend(["--manifest-path", str(directory / "Cargo.toml"), "--target-dir", str(target)])
+    if dev:
+        return build_dev_runner(command, target, name)
+
+    subprocess.run(command, check=True)
     return target / "release" / name
+
+
+def build_dev_runner(command, target, name):
+    # Cargo configuration can redirect the build to a target triple while
+    # leaving an older executable at the usual native path.
+    result = subprocess.run(
+        [*command, "--message-format=json-render-diagnostics"],
+        check=True, stdout=subprocess.PIPE, text=True,
+    )
+    expected = target.resolve() / "debug" / name
+    for line in result.stdout.splitlines():
+        message = json.loads(line)
+        if message.get("reason") != "compiler-artifact":
+            continue
+        if message["target"]["name"] == name and message.get("executable") == str(expected):
+            return expected
+
+    raise ValueError(f"Cargo did not report the native fixture executable at {expected}")
 
 
 def with_offline_browse(source):
@@ -826,6 +911,40 @@ def test_queued_wheel_reports_do_not_gain_speed_while_draining(binary, profile):
     assert position["pdf_scroll_row"] == down_ticks - up_ticks, position
 
 
+def test_wheel_report_split_at_the_mac_pty_limit_keeps_reading(binary, profile):
+    record = create_profile(profile, source="continuous-pages.pdf")
+    with launch(binary, profile) as terminal:
+        terminal.image()
+
+        # Fill the raw PTY with complete reports plus the Escape prefix
+        # of the next wheel event. Resume the only reader before continuing.
+        down = b"\x1b[<65;50;9M"
+        up = b"\x1b[<64;50;9M"
+        burst = down * 46 + up * 46 + DOWN * 3
+        assert len(burst) == 1021
+
+        os.kill(terminal.pid, signal.SIGSTOP)
+        try:
+            os.waitpid(terminal.pid, os.WUNTRACED)
+            os.set_blocking(terminal.fd, False)
+            accepted = os.write(terminal.fd, burst + down)
+            assert accepted == len(burst) + 1
+        finally:
+            os.set_blocking(terminal.fd, True)
+            os.kill(terminal.pid, signal.SIGCONT)
+
+        terminal.send(down[1:])
+        moved = terminal.wait_frame(lambda frame: viewport_frame(frame) and starts_at_row(frame, 4))
+        assert b"Saved papers" not in moved
+
+        terminal.send(b"\x1b")
+        terminal.wait(b"Saved papers")
+        terminal.quit()
+
+    position = json.loads(record.read_text())["position"]
+    assert position["page"] == 1 and position["pdf_scroll_row"] == 4, position
+
+
 def test_wheel_burst_reverses_across_the_seam_before_the_next_key(binary, profile):
     start = FIRST_PAGE_ROWS - 2
     record = create_profile(profile, source="continuous-pages.pdf", scroll_row=start)
@@ -1222,7 +1341,7 @@ def test_tmux_passthrough(binary, profile):
 
 
 @contextmanager
-def ghostty_tmux_session(binary, profile, extra_path=None):
+def ghostty_tmux_session(binary, profile, extra_path=None, rows=20):
     base = ["tmux", "-L", f"didakt-ghostty-{os.getpid()}", "-f", "/dev/null"]
     environment = terminal_environment("xterm-ghostty")
     environment["TERM_PROGRAM"] = "ghostty"
@@ -1237,7 +1356,7 @@ def ghostty_tmux_session(binary, profile, extra_path=None):
 
     try:
         with run_in_pty([*base, "new-session", "-s", "graphics", command],
-                        environment, rows=20, columns=108) as (terminal, _):
+                        environment, rows=rows, columns=108) as (terminal, _):
             terminal.wait(b"READY")
             yield terminal, base, pid_file
     finally:
@@ -1287,6 +1406,7 @@ def tmux_discard_counter(profile):
     shim.mkdir()
     tmux = shlex.quote(shutil.which("tmux"))
     counter_path = shlex.quote(str(counter))
+    split_request = shlex.quote(str(profile / "split-before-reply"))
 
     # Keep the real tmux transport and make its discard report deterministic.
     wrapper = shim / "tmux"
@@ -1294,7 +1414,15 @@ def tmux_discard_counter(profile):
         "#!/bin/sh\n"
         "case \"$*\" in\n"
         "  *client_discarded*)\n"
-        f"    {tmux} \"$@\" | awk -v discarded=\"$(cat {counter_path})\" "
+        f"    snapshot=$({tmux} \"$@\") || exit 1\n"
+        f"    if [ \"$1\" = -S ] && [ -f {split_request} ] && rm {split_request}; then\n"
+        f"      printf '%s\\n' \"$snapshot\" > {split_request}.snapshot\n"
+        f"      {tmux} -S \"$2\" split-window -d -v -l 4 -t graphics 'printf NEIGHBOR; read hold' || exit 1\n"
+        "    fi\n"
+        f"    if [ -f {split_request}.snapshot ]; then\n"
+        f"      snapshot=$(cat {split_request}.snapshot)\n"
+        "    fi\n"
+        f"    printf '%s\\n' \"$snapshot\" | awk -v discarded=\"$(cat {counter_path})\" "
         "'NF == 4 { $4 = discarded } { print }'\n"
         "    ;;\n"
         f"  *) exec {tmux} \"$@\" ;;\n"
@@ -1334,8 +1462,122 @@ def test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded(binary, 
         assert_default_tmux_global_option(base)
 
 
+def local_kitty_file(data, action):
+    for command in KITTY_COMMAND.finditer(data):
+        header = dict(field.split(b"=", 1) for field in command[1].split(b",") if b"=" in field)
+        if header.get(b"t") != b"t" or header.get(b"a") != action:
+            continue
+
+        name = base64.b64decode(command[2], validate=True)
+        assert re.fullmatch(rb"/tmp/tty-graphics-protocol-[a-zA-Z0-9_-]+", name)
+        path = Path(os.fsdecode(name))
+        info = path.lstat()
+        assert stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+        assert stat.S_IMODE(info.st_mode) == 0o600
+        return header, path
+
+    return None
+
+
+def test_ghostty_tmux_replays_an_unread_local_page_inline(binary, profile):
+    check_unread_page(binary, profile, split=False)
+
+
+def test_ghostty_tmux_recovers_an_unread_page_after_a_long_dialog(binary, profile):
+    check_unread_page(binary, profile, split=False, cover_page=True)
+
+
+def test_ghostty_tmux_split_never_finishes_another_panes_upload(binary, profile):
+    check_unread_page(binary, profile, split=True)
+
+
+def test_ghostty_tmux_split_during_transfer_preflight_protects_the_neighbor(binary, profile):
+    check_unread_page(binary, profile, split=True, split_during_query=True)
+
+
+def check_unread_page(binary, profile, split, cover_page=False, split_during_query=False):
+    create_profile(profile, source="continuous-pages.pdf", scroll_row=SEAM_ROW - 4)
+    _, shim = tmux_discard_counter(profile)
+    # Keep the reader at 19 rows with or without a four-row neighbor.
+    rows = 25 if split else 20
+    with ghostty_tmux_session(binary, profile, extra_path=shim, rows=rows) as (terminal, base, _):
+        if split and not split_during_query:
+            subprocess.run(
+                [*base, "split-window", "-d", "-v", "-l", "4", "-t", "graphics",
+                 "printf NEIGHBOR; read hold"],
+                check=True, timeout=TIMEOUT,
+            )
+            terminal.wait(b"NEIGHBOR")
+
+        terminal.send(b"\r")
+        startup = terminal.wait(PROBE)
+        query, probe = local_kitty_file(startup, b"q")
+        assert query[b"s"] == query[b"v"] == b"1"
+        assert zlib.decompress(probe.read_bytes()) == bytes(3)
+        probe.unlink()
+
+        terminal.send(KITTY_REPLY)
+        terminal.wait(lambda data: b"Saved papers" in data and FRAME_END in data)
+        if split_during_query:
+            # Make the new pane live while the reader still sees the old
+            # viewer snapshot, up to the first file transfer.
+            (profile / "split-before-reply").touch()
+        terminal.send(FOCUS_PDF + b"\r")
+
+        # A client can accept the probe but miss the next file without tmux
+        # dropping any bytes. Leave the page on disk until the recovery check.
+        opened = terminal.wait(lambda data: local_kitty_file(data, b"T"))
+        if split_during_query:
+            (profile / "split-before-reply.snapshot").unlink()
+        staged, path = local_kitty_file(opened, b"T")
+        rgb = zlib.decompress(path.read_bytes())
+        assert staged[b"f"] == b"24"
+        assert int(staged[b"c"]) >= MIN_READER_COLUMNS
+
+        if cover_page:
+            terminal.send(RIGHT + b"\x18?")
+            terminal.wait(b"Keybindings")
+            # Keep the original page behind the backdrop past the three-second
+            # recovery deadline. Its transfer must resume on dismissal.
+            time.sleep(3.1)
+            assert path.exists()
+            terminal.send(b"\x1b")
+
+        def replay(data):
+            pages = graphics(data, frame_end=b"")
+            return next(((h, pixels) for h, pixels in pages if h[b"i"] == staged[b"i"]), None)
+
+        recovered = terminal.wait(replay)
+        if split_during_query:
+            assert b"NEIGHBOR" in opened + recovered
+        inline, rgba = replay(recovered)
+        resets = [cmd for cmd in KITTY_COMMAND.finditer(opened + recovered)
+                  if b"m=0" in cmd[1] and not cmd[2]]
+        assert not resets
+
+        assert not path.exists()
+        for field in (b"s", b"v", b"c", b"r"):
+            assert staged[field] == inline[field]
+        for channel in range(3):
+            assert rgb[channel::3] == rgba[channel::4]
+
+        if not cover_page:
+            terminal.send(DOWN * 4)
+            terminal.wait(kitty_row(0))
+        terminal.send(b"q")
+        terminal.wait(b"DIDAKT_EXIT=0")
+
+
 def test_ghostty_tmux_stages_the_next_page_before_the_first_scroll(binary, profile):
-    steps = 4
+    check_staged_seam(binary, profile, steps=4)
+
+
+def test_ghostty_tmux_stages_a_page_beyond_half_a_viewport(binary, profile):
+    # The 20-row tmux pane shows nine PDF rows. Start nine rows from the seam.
+    check_staged_seam(binary, profile, steps=13)
+
+
+def check_staged_seam(binary, profile, steps):
     start = SEAM_ROW - steps
     record = create_profile(profile, source="continuous-pages.pdf", scroll_row=start)
     _, shim = tmux_discard_counter(profile)
@@ -1404,9 +1646,9 @@ def test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles(bina
             return wire.read_bytes()[start_offset:]
 
         def incoming_uploads():
-            data = scroll_wire()
-            data = data.replace(b"\x1bPtmux;\x1b\x1b_G", b"\x1b_G")
-            data = data.replace(b"\x1b\x1b\\\x1b\\", b"\x1b\\")
+            # tmux doubles every escape inside a passthrough, including
+            # the boundaries between Kitty chunks sent in one envelope.
+            data = scroll_wire().replace(b"\x1b\x1b", b"\x1b")
             return reader_uploads(data)
 
         terminal.send(b"j" * scroll_steps)
@@ -1587,6 +1829,20 @@ def assert_tmux_passthrough(base, setting, inherited, pane="graphics:0.0"):
     assert effective_setting == setting
 
 
+def terminal_arguments(argv, tests):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--dev", action="store_true", help="Use an incremental build for local functional checks.")
+    parser.add_argument("tests", nargs="*", metavar="TEST")
+    args = parser.parse_args(argv)
+
+    available = {test.__name__ for test in tests}
+    unknown = set(args.tests) - available
+    if unknown:
+        parser.error(f"Unknown terminal tests: {', '.join(sorted(unknown))}")
+
+    return args
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--release"]:
         result = subprocess.run(
@@ -1602,7 +1858,12 @@ if __name__ == "__main__":
         ghostty_tmux_tests = (
             test_ghostty_tmux_forwards_the_direct_page_raster,
             test_ghostty_tmux_replays_the_same_raster_after_output_is_discarded,
+            test_ghostty_tmux_replays_an_unread_local_page_inline,
+            test_ghostty_tmux_recovers_an_unread_page_after_a_long_dialog,
+            test_ghostty_tmux_split_never_finishes_another_panes_upload,
+            test_ghostty_tmux_split_during_transfer_preflight_protects_the_neighbor,
             test_ghostty_tmux_stages_the_next_page_before_the_first_scroll,
+            test_ghostty_tmux_stages_a_page_beyond_half_a_viewport,
             test_ghostty_tmux_retains_the_previous_view_until_a_seam_upload_settles,
             test_ghostty_tmux_replays_a_retained_page_after_a_failed_turn,
             test_ghostty_tmux_interrupt_restores_pane_inheritance,
@@ -1613,6 +1874,10 @@ if __name__ == "__main__":
             test_tmux_background_preserves_sibling_options,
             *ghostty_tmux_tests,
         )
+        mac_tests = ()
+        if sys.platform == "darwin":
+            mac_tests = (test_wheel_report_split_at_the_mac_pty_limit_keeps_reading,)
+
         tests = (
             test_retry,
             test_retry_restores_visible_page_thumbnails,
@@ -1629,6 +1894,7 @@ if __name__ == "__main__":
             test_reader_wheel_chain_clamps_at_the_top_before_reversing,
             test_reader_swipe_draws_intermediate_rows_in_both_directions,
             test_queued_wheel_reports_do_not_gain_speed_while_draining,
+            *mac_tests,
             test_wheel_burst_reverses_across_the_seam_before_the_next_key,
             test_model_picker_dims_both_pages_at_the_seam,
             test_help_does_not_retire_or_reupload_displayed_pages,
@@ -1642,9 +1908,11 @@ if __name__ == "__main__":
             *tmux_tests,
         )
 
+        scenarios = (*tests, nested_smoke)
+        args = terminal_arguments(sys.argv[1:], scenarios)
         runner = None
-        for test in (*tests, nested_smoke):
-            if sys.argv[1:] and test.__name__ not in sys.argv[1:]:
+        for test in scenarios:
+            if args.tests and test.__name__ not in args.tests:
                 continue
 
             if test in tmux_tests and not shutil.which("tmux"):
@@ -1664,10 +1932,10 @@ if __name__ == "__main__":
                     print(f"{test.__name__} skipped. Herdr and tmux are required.")
                     continue
 
-                test(directory / "nested")
+                test(directory / "nested", dev=args.dev)
             else:
                 if runner is None:
-                    runner = build_fixture_runner(directory)
+                    runner = build_fixture_runner(directory, dev=args.dev)
                 test(runner, directory / test.__name__)
 
             print(f"{test.__name__} passed")
