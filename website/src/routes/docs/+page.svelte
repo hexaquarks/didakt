@@ -21,7 +21,7 @@
     <title>Docs — Didakt</title>
     <meta
         name="description"
-        content="Install Didakt on macOS or Linux. Find research papers, read PDFs, save notes and export a bibliography from the terminal."
+        content="Install Didakt on macOS, Linux or Windows x64. Find research papers, read PDFs, save notes and export a bibliography from the terminal."
     />
 </svelte:head>
 
@@ -51,7 +51,7 @@
         <p>Run <code>didakt</code> to open your library.</p>
         <aside role="note">
             <strong><Info size={17} /> Note</strong>
-            For sharp PDFs, use a terminal with image support, such as Ghostty or kitty.
+            Without graphics support, Didakt automatically falls back to searchable PDF text.
         </aside>
 
         <h3 id="source">Build with Cargo</h3>
@@ -68,10 +68,24 @@
             <code>x86_64</code> for Intel or AMD. Extract it and run <code>./didakt</code>.
         </p>
 
+        <p>
+            On Windows x64, look for <code>didakt-x86_64-pc-windows-msvc.zip</code> in the release assets.
+            Extract the entire ZIP and run <code>.\didakt.exe</code> from PowerShell in the extracted folder.
+            Keep <code>mutool.exe</code> beside <code>didakt.exe</code>.
+        </p>
+
+        <h3>Terminal graphics</h3>
+        <p>For PDF pages with figures, run Didakt directly in a supported terminal.</p>
+        <ul>
+            <li>Ghostty and kitty (≥ 0.28.0) use Kitty Unicode placeholders.</li>
+            <li>WezTerm and iTerm2 use the inline images protocol.</li>
+            <li>Windows Terminal (≥ 1.22.10352.0) uses Sixel.</li>
+        </ul>
+
         <h3>System requirements</h3>
         <p>
-            For PDFs, Didakt uses MuPDF’s <code>mutool</code>. Homebrew includes it. On Linux, Didakt uses
-            D-Bus and needs a Secret Service provider to save API keys.
+            For PDFs, Didakt uses MuPDF’s <code>mutool</code>. Homebrew and the Windows ZIP include it. On
+            Linux, Didakt uses D-Bus and needs a Secret Service provider to save API keys.
         </p>
     </section>
 
@@ -279,8 +293,9 @@
         <h2>Troubleshooting</h2>
         <h3>A PDF won’t open</h3>
         <p>
-            In the same shell you use for Didakt, check that <code>mutool</code> is on your <code>PATH</code>.
-            If the command prints no path, install MuPDF tools and start Didakt again.
+            On Windows, check that <code>mutool.exe</code> is beside <code>didakt.exe</code>. On macOS and
+            Linux, check that <code>mutool</code> is on your <code>PATH</code>. If the command prints no path,
+            install MuPDF tools and start Didakt again.
         </p>
         <Command command="command -v mutool" />
         <p>

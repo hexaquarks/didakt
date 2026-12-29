@@ -58,6 +58,8 @@ brew install hexaquarks/tap/didakt
 
 [Download Didakt for macOS or Linux from GitHub Releases](https://github.com/hexaquarks/didakt/releases/latest). Choose the archive for your processor, extract it and run `./didakt`.
 
+On Windows x64, extract the entire `didakt-x86_64-pc-windows-msvc.zip` archive when available and run `.\didakt.exe` from PowerShell in the extracted folder. Keep `mutool.exe` beside `didakt.exe`.
+
 **Cargo**
 
 Install the stable v0.4.0 release with Rust and Cargo.
@@ -73,7 +75,7 @@ cargo install --locked --path .
 ```
 
 > [!IMPORTANT]
-> PDF reading requires MuPDF’s `mutool` on your PATH (`mupdf-tools` in Homebrew).
+> The Windows x64 ZIP includes MuPDF’s `mutool.exe`. Other builds require `mutool` on your PATH (`mupdf-tools` in Homebrew).
 > Linux requires the D-Bus runtime (`libdbus-1`). Building with Cargo on Linux also requires `pkg-config` and the D-Bus development headers.
 > In v0.4.0, saving API keys on Linux requires a Secret Service provider on the session bus.
 
@@ -81,15 +83,14 @@ cargo install --locked --path .
 
 > [!NOTE]
 > The table describes terminals running Didakt directly. Graphics support can differ inside a terminal multiplexer.
-> Didakt works best with terminal graphics, but they’re optional. Without them, you can read and search the PDF’s text or choose **Open in PDF viewer** for figures and scans.
+> Without graphics support, Didakt automatically falls back to searchable PDF text. Choose **Open in PDF viewer** for figures and scans.
 > If a paper has no accessible PDF, you can still read its abstract when available.
 
-| Terminal | PDF graphics | What you see in Didakt |
+| Terminal | Protocol | Support |
 | --- | --- | --- |
-| <img src="docs/assets/terminals/ghostty.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://ghostty.org/">Ghostty</a> | ✅ Full | Original PDF with images and figures |
-| <img src="docs/assets/terminals/kitty.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://sw.kovidgoyal.net/kitty/">Kitty</a> | ✅ Full | Original PDF with images and figures |
-| <img src="docs/assets/terminals/wezterm.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://wezterm.org/">WezTerm</a> | ✅ Full | Original PDF with images and figures |
-| <img src="docs/assets/terminals/iterm2.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://iterm2.com/">iTerm2</a> | ✅ Full | Original PDF with images and figures |
-| <img src="docs/assets/terminals/alacritty.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://alacritty.org/">Alacritty</a> | ⚠️ Limited | Readable text without images |
-| <img src="docs/assets/terminals/gnome-terminal.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://help.gnome.org/gnome-terminal/">GNOME Terminal</a> | ⚠️ Limited | Readable text without images |
-| <img src="docs/assets/terminals/apple-terminal.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://support.apple.com/guide/terminal/welcome/mac">Apple Terminal</a> | ⚠️ Limited | Readable text without images |
+| <img src="docs/assets/terminals/ghostty.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://ghostty.org/">Ghostty</a> | [Kitty Unicode placeholders](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders) | ✅ Built-in |
+| <img src="docs/assets/terminals/kitty.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://sw.kovidgoyal.net/kitty/">Kitty</a> (≥ 0.28.0) | [Kitty Unicode placeholders](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders) | ✅ Built-in |
+| <img src="docs/assets/terminals/wezterm.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://wezterm.org/">WezTerm</a> | [Inline images protocol](https://iterm2.com/documentation-images.html) | ✅ Built-in |
+| <img src="docs/assets/terminals/iterm2.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://iterm2.com/">iTerm2</a> | [Inline images protocol](https://iterm2.com/documentation-images.html) | ✅ Built-in |
+| [Windows Terminal](https://github.com/microsoft/terminal) (≥ 1.22.10352.0) | [Sixel graphics format](https://vt100.net/docs/vt3xx-gp/chapter14.html) | ✅ Built-in |
+| Other terminals | Plain text | 🟡 Fallback |
