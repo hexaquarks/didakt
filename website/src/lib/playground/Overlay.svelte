@@ -70,28 +70,41 @@
     };
 
     const commands = [
-        ['prefix n', 'Browse'],
-        ['prefix r / p', 'Library tree / PDF'],
-        ['prefix 1 / 2 / 3', 'AI Chat / Notes / Citations'],
-        ['prefix [ / ]', 'Previous / next tab'],
-        ['prefix w', 'Close tab'],
+        ['Ctrl-x n', 'Browse'],
+        ['Ctrl-x r / Ctrl-x p', 'Library tree / PDF'],
+        ['Ctrl-x 1 / Ctrl-x 2 / Ctrl-x 3', 'AI Chat / Notes / Citations'],
+        ['Ctrl-x [ / Ctrl-x ]', 'Previous / next tab'],
+        ['Ctrl-x w', 'Close tab'],
         ['j / k', 'Scroll down / up'],
         ['h / l', 'Previous / next page'],
         ['+ / -', 'Zoom in / out'],
         ['w / 0', 'Fit width / page'],
         ['t / A', 'Sections / Annotations'],
-        ['p', 'Show or hide thumbnails'],
+        ['p', 'Show or hide the thumbnail grid'],
+        ['Enter', 'Focus the PDF toolbar'],
+        ['← / →', 'Move between toolbar controls'],
+        ['n / N', 'Next / previous Find match'],
+        ['[ / ]', 'Pan the PDF left / right'],
         ['b / f', 'Jump back / forward'],
         ['i', 'Paper details'],
         ['/', 'Find in the PDF or filter sections'],
         ['h / c / u', 'Highlight selection / choose color / remove'],
-        ['prefix e', 'Explain page in chat or export a note'],
-        ['prefix f', 'Focus a page link in chat'],
+        ['Ctrl-x e', 'Explain page in chat or export a note'],
+        ['Ctrl-x f', 'Focus a page link in chat'],
         ['s', 'Save or remove paper'],
         ['a', 'Actions'],
         ['y', 'Cite paper'],
         ['Esc', 'Back']
     ];
+
+    let shortcutQuery = $state('');
+    const matches = $derived.by(() => {
+        const terms = shortcutQuery.toLowerCase().trim().replaceAll('prefix', 'ctrl-x').split(/\s+/);
+        return commands.filter(([key, action]) => {
+            const text = (key + ' ' + action).toLowerCase();
+            return terms.every((term) => text.includes(term));
+        });
+    });
 
     onMount(() => {
         dialog.showModal();
@@ -615,10 +628,18 @@
             </button>
         </div>
     {:else if kind === 'shortcuts'}
-        <dl>
-            {#each commands as [key, action]}
+        <input
+            type="search"
+            aria-label="Search commands or shortcuts"
+            placeholder="Search commands or shortcuts"
+            bind:value={shortcutQuery}
+        />
+        <dl class="commands">
+            {#each matches as [key, action]}
                 <dt><kbd>{key}</kbd></dt>
                 <dd>{action}</dd>
+            {:else}
+                <div role="status">No matching shortcuts</div>
             {/each}
         </dl>
         <a href="/shortcuts/" onclick={close}>All terminal shortcuts <ArrowUpRight size={14} /></a>
@@ -992,6 +1013,16 @@
         grid-template-columns: minmax(35%, auto) 1fr;
         gap: 10px 12px;
         margin-bottom: 18px;
+    }
+
+    .commands {
+        margin-top: 16px;
+        grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+        overflow-wrap: anywhere;
+    }
+
+    .commands kbd {
+        white-space: normal;
     }
 
     @media (pointer: coarse) {

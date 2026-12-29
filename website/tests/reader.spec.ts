@@ -402,3 +402,19 @@ test('page links and a Markdown download reflect the latest note', async ({ page
     await expect(page.locator('.count')).toHaveText('5/9');
     await expect(rendered(page, 5)).toBeInViewport();
 });
+
+test('playground keys filter by action or sequence and recover from no matches', async ({ page }) => {
+    await start(page);
+    await prefix(page, '?');
+    const search = page.getByRole('searchbox', { name: 'Search commands or shortcuts' });
+    await expect(search).toBeFocused();
+    await search.fill('toolbar');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('Focus the PDF toolbar')).toBeVisible();
+    await search.fill('missing command');
+    await expect(dialog.getByText('No matching shortcuts')).toBeVisible();
+    await search.fill('ctrl-x browse');
+    await expect(dialog.getByText('Ctrl-x n')).toBeVisible();
+    await button(dialog, 'Close dialog').click();
+    await expect(search).toBeHidden();
+});
