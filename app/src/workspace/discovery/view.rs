@@ -516,7 +516,7 @@ fn draw_tree(
             let background = if current || discovery.subject.is_none() {
                 theme::SELECTION
             } else {
-                theme::HOVER_ROW
+                theme::SECONDARY_SELECTION
             };
             frame
                 .buffer_mut()

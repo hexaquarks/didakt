@@ -30,7 +30,7 @@ struct Item {
 impl Item {
     fn button(key: KeyCode, caption: &str, label: &str, enabled: bool) -> Self {
         let color = if enabled { theme::FOCUS } else { theme::MUTED };
-        let mut line = Line::from(theme::keycap(caption).fg(color).bg(theme::HOVER_ROW).bold());
+        let mut line = Line::from(theme::keycap(caption).fg(color).bg(theme::INSET).bold());
         if !label.is_empty() {
             line.push_span(Span::raw(label.to_owned()).fg(theme::TEXT));
         }
@@ -155,7 +155,7 @@ impl Reader {
 
         frame
             .buffer_mut()
-            .set_style(area, Style::new().bg(theme::HOVER_ROW));
+            .set_style(area, Style::new().bg(theme::INSET));
         let drawer_open = self.pages.borrow().drawer.open;
         let label = if area.width >= 46 { "Sections" } else { "" };
         // Show the drawer state independently of keyboard focus.

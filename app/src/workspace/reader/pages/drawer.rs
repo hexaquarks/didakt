@@ -301,7 +301,7 @@ impl Drawer {
     }
 
     fn draw_filter(&mut self, frame: &mut Frame, row: Rect, focused: bool) {
-        let background = Style::new().bg(theme::HOVER_ROW);
+        let background = Style::new().bg(theme::INSET);
         frame.buffer_mut().set_style(row, background);
         frame.render_widget(Line::styled(" / ", Style::new().fg(theme::ACCENT)), row);
         let field = Rect::new(row.x + 3, row.y, row.width.saturating_sub(6), 1);

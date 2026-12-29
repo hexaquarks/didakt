@@ -151,7 +151,7 @@ impl Workspace {
         frame.render_widget(Clear, area);
         frame.render_widget(
             Block::bordered()
-                .style(theme::text().bg(theme::HOVER_ROW))
+                .style(theme::text().bg(theme::INSET))
                 .border_style(theme::text().fg(theme::DIVIDER)),
             area,
         );
