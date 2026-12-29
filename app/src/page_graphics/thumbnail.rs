@@ -87,6 +87,24 @@ impl Default for ThumbnailRenderer {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum IconDimming {
+    Darken,
+    Fade,
+}
+
+impl IconDimming {
+    fn apply(self, pixel: &mut image::Rgba<u8>) {
+        use crate::theme::BACKDROP_CHANNEL_DIVISOR;
+
+        match self {
+            Self::Darken => pixel.apply_without_alpha(|channel| channel / BACKDROP_CHANNEL_DIVISOR),
+            // The host background stays unchanged. Darkening would increase contrast on light terminals.
+            Self::Fade => pixel[3] /= BACKDROP_CHANNEL_DIVISOR,
+        }
+    }
+}
+
 impl ThumbnailRenderer {
     pub(super) fn new(backend: &GraphicsBackend) -> Self {
         // Kitty's placeholders and half blocks stay inside the dialog's cells.
@@ -102,7 +120,7 @@ impl ThumbnailRenderer {
     // The icon needs transparency over both normal and selected rows. PDF fitting
     // pads partial cells with white, so prepare the square artwork directly.
     pub(crate) fn missing_pdf_icon(&self, rows: u16, available_columns: u16) -> Option<Thumbnail> {
-        self.square_icon(rows, available_columns, |edge| {
+        self.square_icon(rows, available_columns, IconDimming::Darken, |edge| {
             let icon = image::load_from_memory(include_bytes!("file-off.png")).ok()?;
             Some(icon.resize(edge, edge, image::imageops::FilterType::Triangle))
         })
@@ -112,6 +130,7 @@ impl ThumbnailRenderer {
         &self,
         rows: u16,
         available_columns: u16,
+        dimming: IconDimming,
         render: impl FnOnce(u32) -> Option<DynamicImage>,
     ) -> Option<Thumbnail> {
         let GraphicsBackend::Kitty(terminal) = &self.0 else {
@@ -143,7 +162,7 @@ impl ThumbnailRenderer {
 
         let mut dimmed = image.to_rgba8();
         for pixel in dimmed.pixels_mut() {
-            pixel.apply_without_alpha(|channel| channel / crate::theme::BACKDROP_CHANNEL_DIVISOR);
+            dimming.apply(pixel);
         }
 
         Some(Thumbnail {
@@ -512,6 +531,13 @@ mod tests {
             assert_eq!(clipped[(x, bounds.y)], expected);
         }
         assert_eq!(render(false), ordinary);
+    }
+
+    #[test]
+    fn fading_an_icon_reduces_opacity_without_darkening_its_ink() {
+        let mut pixel = image::Rgba([110, 148, 204, 200]);
+        IconDimming::Fade.apply(&mut pixel);
+        assert_eq!(pixel, image::Rgba([110, 148, 204, 100]));
     }
 
     #[test]

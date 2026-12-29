@@ -148,7 +148,7 @@ impl FormLayout {
             let label = pane.label();
             let mut control = theme::shortcuts(&[("Tab", label)]);
             if control.width() as u16 + HEADER_GAP + title_width > heading.width {
-                control = Line::styled(label, theme::title(false).bg(theme::SELECTION));
+                control = Line::styled(label, theme::title(false).bg(theme::RAISED_BUTTON));
             }
 
             hits.pane_toggle = draw_header_control(frame, &mut heading, control);

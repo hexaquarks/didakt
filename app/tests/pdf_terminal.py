@@ -1173,10 +1173,17 @@ def assert_dimmed_page(original, backdrop):
 
 
 def test_model_picker_dims_both_pages_at_the_seam(binary, profile):
+    def page_pixels(frame):
+        # The empty chat raven can upload its own dimmed image alongside the pages.
+        return [
+            pixels for header, pixels in graphics(frame)
+            if int(header[b"c"]) >= MIN_READER_COLUMNS
+        ]
+
     # This wide layout leaves the bottom of page one and the top of page two beside Chat.
     create_profile(profile, source="continuous-pages.pdf", scroll_row=40)
     with launch(binary, profile, rows=40, columns=160) as terminal:
-        original = list(graphics(terminal.reader_frame()))
+        original = page_pixels(terminal.reader_frame())
         assert len(original) == 2
 
         terminal.send(FOCUS_CHAT + b"/model\r")
@@ -1185,13 +1192,13 @@ def test_model_picker_dims_both_pages_at_the_seam(binary, profile):
         assert b"Choose a model" in picker
         assert KITTY_PLACEHOLDER in picker
 
-        dimmed = list(graphics(picker))
-        for (_, page), (_, backdrop) in zip(original, dimmed, strict=True):
+        dimmed = page_pixels(picker)
+        for page, backdrop in zip(original, dimmed, strict=True):
             assert_dimmed_page(page, backdrop)
 
         terminal.send(b"\x1b")
         restored = terminal.wait_frame(viewport_frame)
-        assert graphic(restored) is None
+        assert not page_pixels(restored)
 
         terminal.send(FOCUS_PDF)
         terminal.quit()

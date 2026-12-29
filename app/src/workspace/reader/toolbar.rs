@@ -297,7 +297,7 @@ impl Reader {
     fn draw_viewer_button(&self, frame: &mut Frame, area: Rect, previous_focus: Option<KeyCode>) {
         let label = Span::raw(VIEWER_LABEL)
             .fg(theme::FOCUS)
-            .bg(theme::SELECTION);
+            .bg(theme::RAISED_BUTTON);
         let line = Line::from(label);
         let width = line.width() as u16;
         if width > area.width {

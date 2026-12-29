@@ -61,7 +61,7 @@ pub(crate) use selection::PassageAction;
 pub(crate) use terminal::tmux_tests;
 use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough};
 pub(crate) use terminal::{KITTY_PLACEHOLDER, UploadCheck, sync_frame};
-pub(crate) use thumbnail::{PdfRevision, Thumbnail, ThumbnailRenderer};
+pub(crate) use thumbnail::{IconDimming, PdfRevision, Thumbnail, ThumbnailRenderer};
 use worker::RasterJob;
 
 // Retain a few recent prepared pages in addition to the pinned viewport and neighbors.

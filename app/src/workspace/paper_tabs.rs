@@ -730,7 +730,10 @@ impl Workspace {
         }
 
         if !strip.new_tab.is_empty() {
-            let style = Style::new().fg(theme::ACCENT).bg(theme::SELECTION).bold();
+            let style = Style::new()
+                .fg(theme::ACCENT)
+                .bg(theme::RAISED_BUTTON)
+                .bold();
             let label = if order.is_empty() { OPEN_PAPER } else { " + " };
             frame.render_widget(Paragraph::new(label).style(style), strip.new_tab);
             if drag.is_none() && !self.overlay_open() {

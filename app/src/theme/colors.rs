@@ -95,6 +95,7 @@ impl Theme {
         let surface = match cell.bg {
             SECONDARY_SELECTION if self.background == Color::Reset => FOCUS_TINT,
             INSET | SECONDARY_SELECTION => HOVER_ROW,
+            RAISED_BUTTON => SELECTION,
             other => other,
         };
         cell.bg = if surface == Color::Reset {
@@ -651,6 +652,8 @@ mod tests {
             (TEXT, HOVER_ROW),
             (HOVER_TEXT, HOVER_BUTTON),
             (HOVER_ACCENT, CANVAS),
+            (HOVER_ACCENT, RAISED_BUTTON),
+            (HOVER_TEXT, RAISED_BUTTON),
             (TEXT, HOVER_KEYCAP),
             (HOVER_ON_PRIMARY, HOVER_PRIMARY),
         ] {
@@ -676,6 +679,25 @@ mod tests {
                     (emphasis - Modifier::BOLD) | Modifier::REVERSED
                 );
             }
+        }
+    }
+
+    #[test]
+    fn hovering_a_selected_row_keeps_its_keyboard_highlight() {
+        for surface in [SELECTION, PICKER_SELECTION, FOCUS_TINT, SECONDARY_SELECTION] {
+            let mut frame = Buffer::empty(Rect::new(0, 0, 2, 1));
+            frame[(0, 0)].set_symbol("A").set_fg(TEXT).set_bg(surface);
+            frame[(1, 0)]
+                .set_symbol("A")
+                .set_fg(HOVER_TEXT)
+                .set_bg(surface);
+
+            let mut colored = frame.clone();
+            ThemeName::Terminal.palette().paint(&mut colored, false);
+            assert_eq!(colored[(0, 0)], colored[(1, 0)]);
+
+            apply_monochrome(&mut frame);
+            assert_eq!(frame[(0, 0)], frame[(1, 0)]);
         }
     }
 

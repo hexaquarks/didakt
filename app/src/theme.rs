@@ -32,6 +32,7 @@ pub const HOVER_ROW: Color = DIDAKT.hover;
 // need to distinguish the idle toolbar and keyboard cursor from mouse hover.
 pub(crate) const INSET: Color = Color::Indexed(15);
 pub(crate) const SECONDARY_SELECTION: Color = Color::Indexed(16);
+pub(crate) const RAISED_BUTTON: Color = Color::Indexed(17);
 pub const SELECTION: Color = DIDAKT.selection;
 pub const DIVIDER: Color = DIDAKT.divider;
 pub const TEXT: Color = DIDAKT.foreground;
