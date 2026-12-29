@@ -53,12 +53,16 @@ pub(super) fn chat_prose<'a>(
         return original;
     }
 
-    if !prose.ends_with(char::is_alphabetic) || prose.contains(['[', ']', '`', '~', '$', '>', '"'])
-    {
+    // Matching pages alone cannot distinguish “keeps channels [2, 4, 6]”
+    // from a citation. Limit the fallback to the observed output-format clause.
+    if !describes_output_format(prose) || prose.contains(['[', ']', '`', '~', '$', '>', '"']) {
         return original;
     }
 
-    if ambiguous_page_list(question, prose) {
+    if question.contains('[')
+        || mentions_numbers_or_sources(question)
+        || mentions_numbers_or_sources(prose)
+    {
         return original;
     }
 
@@ -74,49 +78,36 @@ pub(super) fn chat_prose<'a>(
     Cow::Owned(format!("{prose}."))
 }
 
-fn ambiguous_page_list(question: &str, prose: &str) -> bool {
-    // A literal result or bibliography can coincide with the supporting pages.
-    let last_word = prose.split_whitespace().next_back().unwrap_or_default();
-    let introduces_value = matches!(
-        last_word,
-        "is" | "are" | "was" | "were" | "returns" | "outputs" | "equals" | "predicts" | "gives"
-    );
-    if introduces_value || question.contains('[') {
-        return true;
+fn describes_output_format(prose: &str) -> bool {
+    let Some((action, format)) = prose.rsplit_once(" as ") else {
+        return false;
+    };
+
+    if !matches!(format, "code" | "text") {
+        return false;
     }
 
-    let page_terms = ["page", "pages", "pp", "pagination"];
-    let reference_terms = [
-        "ref",
-        "refs",
-        "reference",
-        "references",
-        "cite",
-        "cited",
-        "citation",
-        "citations",
-    ];
-    let data_terms = [
-        "array", "vector", "list", "values", "indices", "sequence", "numbers",
-    ];
-    let related_work = [
-        "prior",
-        "previous",
-        "studies",
-        "papers",
-        "see",
-        "bibliography",
-        "al",
-    ];
+    action.split_whitespace().any(|word| {
+        matches!(
+            word,
+            "write" | "writes" | "written" | "render" | "renders" | "rendered"
+        )
+    })
+}
 
-    [question, prose].into_iter().any(|text| {
-        let lowercase = text.to_ascii_lowercase();
-        lowercase.split(|c: char| !c.is_alphabetic()).any(|word| {
-            page_terms.contains(&word)
-                || reference_terms.contains(&word)
-                || data_terms.contains(&word)
-                || related_work.contains(&word)
-        })
+fn mentions_numbers_or_sources(text: &str) -> bool {
+    let lowercase = text.to_ascii_lowercase();
+    lowercase.split(|c: char| !c.is_alphabetic()).any(|word| {
+        let source = matches!(
+            word,
+            "page" | "pages" | "pp" | "sources" | "references" | "citations"
+        );
+        let data = matches!(
+            word,
+            "array" | "vector" | "list" | "numbers" | "values" | "indices"
+        );
+        let bibliography = matches!(word, "bibliography" | "studies" | "refs" | "prior" | "al");
+        source || data || bibliography
     })
 }
 

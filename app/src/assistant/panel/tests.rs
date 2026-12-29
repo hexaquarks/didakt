@@ -467,6 +467,9 @@ fn ambiguous_numbers_remain_part_of_the_passage() {
     let question = "What did they find?";
     for passage in [
         "The result is [2, 4, 6].",
+        "They write the array as code [2, 4, 6].",
+        "They write the output as JSON [2, 4, 6].",
+        "Smith et al. write the output as code [2, 4, 6].",
         "The model predicts [2, 4, 6].",
         "Smith et al. report similar findings [2, 4, 6].",
         "The vector is [2, 4, 6].",
@@ -482,6 +485,16 @@ fn ambiguous_numbers_remain_part_of_the_passage() {
     ] {
         assert_eq!(citations::chat_prose(passage, &pages, question), passage);
     }
+
+    let other_format = "The renderer writes its report as text [2, 4, 6].";
+    assert_eq!(
+        citations::chat_prose(other_format, &pages, question),
+        "The renderer writes its report as text."
+    );
+
+    let question = "Which channels does the algorithm retain?";
+    let channels = "The algorithm keeps channels [2, 4, 6].";
+    assert_eq!(citations::chat_prose(channels, &pages, question), channels);
 
     let answer = "They write edited tracks as code [2, 4, 6].";
     let question = "Which pages describe the edits?";
