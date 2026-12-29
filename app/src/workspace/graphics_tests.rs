@@ -322,6 +322,25 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
 }
 
 #[test]
+fn clipped_saved_cards_distinguish_unknown_access_from_missing_pdfs() {
+    let mut paper = test_paper(PaperId::record("W43").unwrap());
+    paper.pdf_url.clear();
+    for (failed, expected) in [(true, "PDF unknown"), (false, "No PDF")] {
+        paper.pdf_check_failed = failed;
+        let preview = super::library::PaperPreview {
+            paper: &paper,
+            linked: false,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(11, 1)).unwrap();
+        terminal
+            .draw(|frame| preview.draw_record_label(frame, frame.area(), 0))
+            .unwrap();
+        let card = terminal.backend().to_string();
+        assert!(card.contains(expected), "{card}");
+    }
+}
+
+#[test]
 fn saved_unverified_pdf_has_one_notice_and_opens_details() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");

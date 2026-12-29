@@ -124,6 +124,35 @@ fn windows_and_unix_mutool_failures_distinguish_missing_and_denied() {
 }
 
 #[test]
+fn pinned_pdf_failures_keep_the_source_and_offer_the_right_recovery() {
+    use crate::paper_source::PaperSource;
+    use crate::workspace::reader::{Reader, Recovery};
+    use std::io::ErrorKind;
+    use std::num::NonZeroUsize;
+
+    let (_profile, mut workspace, id) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let source = PaperSource::new(test_paper(id), NonZeroUsize::new(2).unwrap());
+    workspace.reader = Some(Reader::for_source(source));
+
+    for (kind, notice, action) in [
+        (ErrorKind::WouldBlock, "Retry later.", Recovery::Retry),
+        (
+            ErrorKind::InvalidData,
+            "PDF could not be verified.",
+            Recovery::Abstract,
+        ),
+    ] {
+        let reader = workspace.reader.as_mut().unwrap();
+        reader.finish_open(Err(kind.into()), ReadingPosition::default());
+        assert!(reader.recovery() == Some(action));
+        let screen = render(&workspace);
+        assert!(screen.contains("page 2:"), "{screen}");
+        assert!(screen.contains(notice), "{screen}");
+    }
+}
+
+#[test]
 fn a_withdrawn_edition_and_a_cache_only_miss_have_different_recovery() {
     use crate::workspace::reader::Recovery;
 

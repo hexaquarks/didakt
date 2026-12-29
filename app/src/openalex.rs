@@ -811,16 +811,39 @@ mod tests {
             .enable_time()
             .build()
             .unwrap();
-        let mut published = Vec::new();
-        let result = runtime
-            .block_on(worker.discover(query, &|_| {}, |rank, paper| {
-                published.push((rank, paper.id, paper.pdf_url));
+        let (updates, incoming) = watch::channel(None);
+        let (outgoing, completions) = mpsc::channel();
+        updates
+            .send(Some(Request {
+                generation: 7,
+                query: Some(query),
             }))
             .unwrap();
 
-        let id = crate::paper::PaperId::record("W42").unwrap();
-        assert_eq!(published, vec![(1, id, String::new())]);
-        assert!(matches!(result, FeedResults::Verified { next: None }));
+        runtime.block_on(async {
+            // The cached page should publish its row and final offset before waiting for more input.
+            let mut running = std::pin::pin!(worker.run(incoming, outgoing));
+            assert!(futures_util::poll!(&mut running).is_pending());
+            drop(updates);
+            running.await;
+        });
+
+        let row = completions.try_recv().unwrap();
+        assert_eq!(row.generation, 7);
+        let FeedResults::Readable { rank, paper } = row.result.unwrap() else {
+            panic!("expected a metadata row");
+        };
+        assert_eq!(rank, 1);
+        assert_eq!(paper.id, crate::paper::PaperId::record("W42").unwrap());
+        assert!(paper.pdf_url.is_empty());
+
+        let end = completions.try_recv().unwrap();
+        assert_eq!(end.generation, 7);
+        assert!(matches!(
+            end.result,
+            Ok(FeedResults::Verified { next: None })
+        ));
+        assert!(completions.try_recv().is_err());
     }
 
     #[test]

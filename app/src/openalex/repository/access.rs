@@ -142,6 +142,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_repository_outages_trigger_preview_retries() {
+        let gate = Gate::default();
+        let outage = gate.download_error(DiscoveryError::Unavailable("offline".into()));
+        let rejected = gate.download_error(DiscoveryError::Failed("invalid edition".into()));
+
+        assert!(crate::pdf::temporary_failure(&outage));
+        assert!(!crate::pdf::temporary_failure(&rejected));
+    }
+
+    #[test]
     fn the_longest_provider_pause_applies_to_all_its_requests_and_expires() {
         let access = Access::default();
         let repo = Repository::Hal;

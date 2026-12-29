@@ -1048,6 +1048,30 @@ mod tests {
             }
             let (_, pdf) = shared.resolve_article("PMC3").await.unwrap().unwrap();
             assert_eq!(pdf.path(), "/PMC3.1/PMC3.1.pdf");
+
+            // A pause after metadata arrives must stop the PDF transfer, even in broad search.
+            shared.europe.responses.borrow_mut().extend([
+                (listing(3), article(3)),
+                (rights(3), serde_json::to_vec(&valid).unwrap()),
+            ]);
+            let work = Article::parse(
+                json!({
+                    "pmcid": "PMC3",
+                    "title": "Archive article",
+                    "firstPublicationDate": "2026-01-01",
+                    "isOpenAccess": "Y",
+                    "hasPDF": "Y"
+                }),
+                None,
+            );
+            let pause = shared.cache.europe.pause(None);
+            let retries = std::cell::Cell::new(0);
+            let retry = || retries.set(retries.get() + 1);
+            let result = shared
+                .verify(&work, work.copies(), true, Some(&retry))
+                .await;
+            assert_eq!(result.unwrap_err(), pause);
+            assert_eq!(retries.get(), 0);
         });
     }
 
