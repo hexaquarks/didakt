@@ -476,6 +476,92 @@ mod tests {
     }
 
     #[test]
+    fn preview_keyboard_selection_preserves_columns_and_reverses_across_rows() {
+        let mut preview = Preview::default();
+        preview.replace_source("Alpha\nBravo\nCharlie".into());
+        let mut terminal = Terminal::new(TestBackend::new(24, 2)).unwrap();
+        terminal
+            .draw(|frame| preview.draw(frame, frame.area(), true))
+            .unwrap();
+
+        let shift = |code| KeyEvent::new(code, KeyModifiers::SHIFT);
+        let insert = KeyEvent::new(KeyCode::Insert, KeyModifiers::CONTROL);
+        for (key, expected) in [
+            (KeyCode::Right, "A"),
+            (KeyCode::Right, "Al"),
+            (KeyCode::Down, "Alpha\nBr"),
+            (KeyCode::Down, "Alpha\nBravo\nCh"),
+            (KeyCode::Up, "Alpha\nBr"),
+            (KeyCode::Home, "Alpha\nB"),
+            (KeyCode::End, "Alpha\nBravo"),
+            (KeyCode::Left, "Alpha\nBrav"),
+        ] {
+            assert!(preview.selection_key(shift(key)));
+            assert_eq!(
+                preview.copy_key(insert, Standard).as_deref(),
+                Some(expected)
+            );
+        }
+
+        assert!(!preview.selection_key(shift(KeyCode::Tab)));
+        assert!(preview.selection_key(KeyCode::Esc.into()));
+        assert_eq!(preview.copy_key(insert, Standard), None);
+    }
+
+    #[test]
+    fn preview_drag_outside_the_body_keeps_the_last_hit_until_cancelled() {
+        let mut preview = Preview::default();
+        preview.replace_source("# Heading\n\nBody".into());
+        let mut terminal = Terminal::new(TestBackend::new(24, 5)).unwrap();
+        let mut draw = |preview: &mut Preview| {
+            terminal
+                .draw(|frame| preview.draw(frame, frame.area(), true))
+                .unwrap();
+        };
+        draw(&mut preview);
+
+        let left = MouseButton::Left;
+        let down = mouse(MouseEventKind::Down(left), 1, 0);
+        let inside = mouse(MouseEventKind::Drag(left), 4, 0);
+        let outside = mouse(MouseEventKind::Drag(left), 24, 0);
+        let mut body = Body::Preview(&mut preview);
+        assert!(!body.mouse(inside, Standard));
+        assert!(!body.mouse(mouse(MouseEventKind::Moved, 1, 0), Standard));
+        assert!(body.mouse(down, Standard));
+        assert!(body.mouse(inside, Standard));
+        assert!(body.mouse(outside, Standard));
+        assert_eq!(body.selected_text().as_deref(), Some("Head"));
+
+        draw(&mut preview);
+        preview.clear_selection();
+        assert!(!preview.select_mouse(inside));
+        assert_eq!(preview.selected_text(), None);
+    }
+
+    #[test]
+    fn dragging_during_counted_insert_does_not_repeat_typed_text() {
+        let mut editor = MarkdownEditor::new("alpha");
+        for key in ['3', 'i', 'y'] {
+            editor.handle_key(KeyCode::Char(key).into(), Vim);
+        }
+        let mut terminal = Terminal::new(TestBackend::new(24, 4)).unwrap();
+        terminal
+            .draw(|frame| editor.draw(frame, frame.area(), true, Vim, false))
+            .unwrap();
+
+        drag(Body::Editor(&mut editor), Vim, (3, 0), (16, 0));
+        assert_eq!(editor.vim.label(), "VISUAL");
+        assert_eq!(
+            editor.copy_key(KeyCode::Char('y').into()).as_deref(),
+            Some("alpha")
+        );
+        assert_eq!(editor.source(), "yalpha");
+
+        editor.handle_key(KeyCode::Char('u').into(), Vim);
+        assert_eq!(editor.source(), "alpha");
+    }
+
+    #[test]
     fn preview_heading_selection_excludes_padding_and_stands_out_in_monochrome() {
         let mut preview = Preview::default();
         preview.replace_source("# Heading".into());
