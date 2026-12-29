@@ -360,7 +360,9 @@ def launch(
         environment["PATH"] = f"{shim}{os.pathsep}{environment['PATH']}"
 
     with run_in_pty([binary, profile], environment, rows, columns) as (terminal, process):
-        terminal.wait(PROBE)
+        probe = terminal.wait(PROBE)
+        if environment.get("KONSOLE_VERSION"):
+            assert b"\x1b[c" in probe.partition(PROBE)[0], "Missing Konsole device attributes query"
         terminal.send(reply)
 
         # On relaunch the reader must appear without any navigation input.
