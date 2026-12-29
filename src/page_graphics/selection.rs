@@ -680,6 +680,13 @@ impl PageGraphics {
         self.selected_passage()
     }
 
+    pub(crate) fn can_quote_from(&self, document: &PdfDocument, position: ReadingPosition) -> bool {
+        // Keyboard selection can move the reader ahead of the painted page.
+        // Manual navigation stops following it and dismisses the picker.
+        self.path.as_deref() == Some(document.path())
+            && (self.selection.follow_keyboard || self.presented_request(position))
+    }
+
     pub(crate) fn selected_passage(&self) -> Option<String> {
         let selection = &self.selection;
         if selection.request.is_some() || selection.drag.is_some() {

@@ -460,14 +460,6 @@ impl PageGraphics {
         })
     }
 
-    pub(crate) fn presents_document(
-        &self,
-        document: &PdfDocument,
-        position: ReadingPosition,
-    ) -> bool {
-        self.path.as_deref() == Some(document.path()) && self.presented_request(position)
-    }
-
     pub(crate) fn presented_request(&self, requested: ReadingPosition) -> bool {
         self.presented
             && self.displayed.as_ref().is_some_and(|view| {

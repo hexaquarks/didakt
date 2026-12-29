@@ -1440,7 +1440,7 @@ impl Workspace {
                 let Some((paper, document, position)) = self.active_document() else {
                     return;
                 };
-                if !self.graphics.borrow().presents_document(document, position)
+                if !self.graphics.borrow().can_quote_from(document, position)
                     || last > document.page_count()
                 {
                     return;

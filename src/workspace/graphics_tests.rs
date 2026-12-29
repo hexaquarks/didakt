@@ -3062,6 +3062,33 @@ fn quote_by_keyboard(workspace: &mut Workspace) {
 }
 
 #[test]
+fn quote_with_source_accepts_keyboard_selection_before_its_scroll_is_painted() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    wait_for_frame(&mut workspace, |frame| frame.contains("Selected"));
+
+    // A keyboard reveal can update the requested row before its raster arrives.
+    let reader = workspace.reader.as_mut().unwrap();
+    let mut pending = reader.position;
+    pending.pdf_scroll_row += 1;
+    reader.manual_move(pending);
+    assert!(!workspace.graphics.borrow().presented_request(pending));
+
+    press(&mut workspace, KeyCode::Char('T'));
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Enter);
+
+    assert!(workspace.notes.visible);
+    workspace.notes.flush().unwrap();
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let note = store.read(&id).unwrap().unwrap();
+    assert!(note.contains("(didakt://arxiv/2501.01234/v1?p=1)"));
+}
+
+#[test]
 fn quote_with_source_reveals_hidden_notes_and_follows_the_cached_edition() {
     let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
     let (profile, mut workspace, first) = open_reader_fixture(pdf);
