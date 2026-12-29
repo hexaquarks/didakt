@@ -472,8 +472,6 @@
         align-items: center;
         gap: 2ch;
         text-transform: uppercase;
-    }
-    .day.today {
         margin-bottom: 1lh;
     }
     .day.today:first-child {
@@ -506,7 +504,7 @@
     }
     @container (width > 650px) {
         .shelf:not(.editing) .entries:has(> .day:first-child) + .note-preview {
-            padding-top: 1lh;
+            padding-top: 2lh;
         }
         .shelf:not(.editing) .entries:has(> .day.today:first-child) + .note-preview {
             padding-top: 3lh;

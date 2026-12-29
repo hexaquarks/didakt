@@ -24,6 +24,7 @@ use crate::{
 use super::{AllNotes, Entry, Kind, Mode, Picker, Sort, Source, TITLE, catalog::local};
 
 const FULL_FILTER_COLUMNS: u16 = 82;
+const DATE_HEADING_ROWS: u16 = 2;
 const ENTRY_ROWS: u16 = 4;
 const MIN_LIST_ROWS: u16 = 3;
 const DATE_GAP: usize = 2;
@@ -624,12 +625,11 @@ impl AllNotes {
 
             // Reuse the previous note's gap when it already separates Today from the list above.
             let before = u16::from(label == "TODAY" && (index == 0 || gap == 0));
-            let after = u16::from(matches!(label, "TODAY" | "OLDER"));
-            Some((label, before, after))
+            Some((label, before))
         };
 
         let heading_rows =
-            |index| heading(index).map_or(0, |(_, before, after)| before + 1 + after);
+            |index| heading(index).map_or(0, |(_, before)| before + DATE_HEADING_ROWS);
         let row_height = MIN_LIST_ROWS.min(area.height);
         let heights = (0..self.results.len())
             .map(|index| usize::from(heading_rows(index) + row_height + gap));
@@ -642,14 +642,14 @@ impl AllNotes {
         let query = self.query.to_lowercase();
         let mut y = body.y;
         for index in window.clone() {
-            if let Some((label, before, after)) = heading(index) {
+            if let Some((label, before)) = heading(index) {
                 y += before;
                 let header = Rect::new(left, y, body.right() - left, 1);
                 let mut line = Line::styled(format!("{label}  "), theme::muted());
                 let rule = "─".repeat(usize::from(header.width).saturating_sub(line.width()));
                 line.push_span(Span::styled(rule, theme::DIVIDER));
                 frame.render_widget(line, header);
-                y += 1 + after;
+                y += DATE_HEADING_ROWS;
             }
 
             let bounds = Rect::new(left, y, body.right() - left, row_height);
