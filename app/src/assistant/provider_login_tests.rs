@@ -12,7 +12,7 @@ use ratatui::{
     backend::TestBackend,
     layout::{Position, Rect},
 };
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::{ExposeSecret, SecretSlice};
 use serde_json::{Value, json};
 
 use crate::assistant::prompt::{AssistantPrompt, PromptKind};
@@ -28,6 +28,10 @@ use super::Assistant;
 
 #[path = "provider_login_deepseek_tests.rs"]
 mod deepseek;
+
+#[cfg(unix)]
+#[path = "provider_persistence_tests.rs"]
+mod persistence;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 const GEMINI_KEY: &str = "gemini-fixture-key";
@@ -421,7 +425,7 @@ fn openai_new_key_login_sends_grounded_questions_and_can_be_reused_after_restart
     press(&mut reopened, KeyCode::Enter, None);
     wait_screen(&mut reopened, "Connected to OpenAI API");
     let replacement = store.get(Provider::OpenAi).unwrap().unwrap();
-    assert_eq!(replacement.expose_secret(), "replacement-fixture-key");
+    assert_eq!(replacement.expose_secret(), b"replacement-fixture-key");
     assert_ne!(Profile::load(&path).unwrap().credential_revision, revision);
     press(&mut reopened, KeyCode::Esc, None);
     submit(&mut reopened, "/logout", None);
@@ -541,9 +545,7 @@ fn anthropic_environment_profile_prefers_the_saved_key_for_every_page_and_answer
     let profile = tempfile::tempdir().unwrap();
     let path = stream_profile(profile.path(), Provider::Anthropic, ANTHROPIC_MODEL);
     let store = Arc::new(MemoryStore::default());
-    store
-        .set(Provider::Anthropic, &"saved-claude-key".into())
-        .unwrap();
+    store.set(Provider::Anthropic, b"saved-claude-key").unwrap();
 
     let (endpoint, requests) = http_fixture(vec![
         json_response(
@@ -829,9 +831,7 @@ fn a_rejected_saved_key_never_retries_with_the_environment() {
     let directory = tempfile::tempdir().unwrap();
     let path = stream_profile(directory.path(), Provider::OpenAi, OPENAI_MODEL);
     let store = Arc::new(MemoryStore::default());
-    store
-        .set(Provider::OpenAi, &"rejected-saved-key".into())
-        .unwrap();
+    store.set(Provider::OpenAi, b"rejected-saved-key").unwrap();
 
     let (endpoint, requests, remaining) = observed_http_fixture(vec![json_response(
         401,
@@ -872,7 +872,7 @@ fn missing_and_locked_credentials_block_discovery_until_recovery() {
     assert!(render_dialog(&assistant).contains("/login"));
     press(&mut assistant, KeyCode::Esc, None);
 
-    store.set(Provider::OpenAi, &"invalid key".into()).unwrap();
+    store.set(Provider::OpenAi, b"invalid key").unwrap();
     let mut invalid = local(&path, &endpoint, &store);
     submit(&mut invalid, "/model", None);
     wait_screen(&mut invalid, "invalid or rejected");
@@ -899,7 +899,7 @@ fn cancelling_after_discovery_keeps_the_previous_key_and_profile() {
     let path = stream_profile(directory.path(), Provider::OpenAi, OPENAI_MODEL);
     let previous = Profile::load(&path).unwrap();
     let store = Arc::new(MemoryStore::default());
-    store.set(Provider::OpenAi, &"original-key".into()).unwrap();
+    store.set(Provider::OpenAi, b"original-key").unwrap();
 
     let catalog = json!({"data": [{"id": OPENAI_MODEL}]});
     let (endpoint, requests) = http_fixture(vec![json_response(200, catalog)]);
@@ -919,7 +919,7 @@ fn cancelling_after_discovery_keeps_the_previous_key_and_profile() {
     );
     assert_eq!(Profile::load(&path).unwrap(), previous);
     let saved = store.get(Provider::OpenAi).unwrap().unwrap();
-    assert_eq!(saved.expose_secret(), "original-key");
+    assert_eq!(saved.expose_secret(), b"original-key");
 }
 
 #[test]
@@ -1094,7 +1094,7 @@ fn an_interrupted_saved_key_update_requires_reconnect_before_sending_a_question(
 
     std::fs::File::create(&marker).unwrap();
     store
-        .set(Provider::OpenAi, &"replacement-fixture-key".into())
+        .set(Provider::OpenAi, b"replacement-fixture-key")
         .unwrap();
     submit_paper_question(&mut assistant);
     wait_for(
@@ -1726,11 +1726,11 @@ fn sse_response(initial: String, terminal: String) -> FixtureResponse {
 struct LockedStore;
 
 impl SecretStore for LockedStore {
-    fn get(&self, _: Provider) -> Result<Option<SecretString>, AssistantError> {
+    fn get(&self, _: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
         Err(AssistantError::CredentialStore)
     }
 
-    fn set(&self, _: Provider, _: &SecretString) -> Result<(), AssistantError> {
+    fn set(&self, _: Provider, _: &[u8]) -> Result<(), AssistantError> {
         panic!("A locked store must not be overwritten");
     }
 
@@ -1740,10 +1740,10 @@ impl SecretStore for LockedStore {
 }
 
 #[derive(Default)]
-struct MemoryStore(Mutex<Vec<(Provider, SecretString)>>);
+struct MemoryStore(Mutex<Vec<(Provider, SecretSlice<u8>)>>);
 
 impl SecretStore for MemoryStore {
-    fn get(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError> {
+    fn get(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
         Ok(self
             .0
             .lock()
@@ -1753,10 +1753,10 @@ impl SecretStore for MemoryStore {
             .map(|(_, key)| key.clone()))
     }
 
-    fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError> {
+    fn set(&self, provider: Provider, key: &[u8]) -> Result<(), AssistantError> {
         let mut keys = self.0.lock().unwrap();
         keys.retain(|(owner, _)| *owner != provider);
-        keys.push((provider, key.clone()));
+        keys.push((provider, key.to_vec().into()));
 
         Ok(())
     }
@@ -1926,7 +1926,7 @@ fn api_usage_counts_each_token_once_for_saved_and_environment_keys() {
 
             let store = Arc::new(MemoryStore::default());
             if source == KeySource::Saved {
-                store.set(provider, &SecretString::from(key)).unwrap();
+                store.set(provider, key.as_bytes()).unwrap();
             }
 
             let (initial, terminal) = response_events(provider, 1, false);

@@ -44,6 +44,7 @@ struct Results {
 enum State {
     #[default]
     Initial,
+    Deferred,
     Pending(u64),
     Loaded,
     Unsupported(String),
@@ -104,6 +105,7 @@ impl Results {
 
     fn tail_action(&self) -> Option<&'static str> {
         match self.state {
+            State::Deferred => Some("Load citations"),
             State::Failed(_) => Some("Retry"),
             State::Loaded if self.next.is_some() => Some("Load more"),
             _ => None,
@@ -122,6 +124,22 @@ impl Results {
 }
 
 impl Panel {
+    pub(super) fn incoming(&self) -> bool {
+        self.incoming
+    }
+
+    pub(super) fn restored(sources: Sources, incoming: bool) -> Self {
+        let mut panel = Self {
+            visible: true,
+            sources: Some(sources),
+            incoming,
+            ..Self::default()
+        };
+        // Selecting Citations normally submits a provider request on the next poll.
+        panel.current_mut().state = State::Deferred;
+        panel
+    }
+
     fn current(&self) -> &Results {
         if self.incoming {
             &self.cited_by

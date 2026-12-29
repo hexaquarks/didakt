@@ -71,7 +71,7 @@ fn saved_key_login_and_follow_up_use_only_the_selected_deepseek_model() {
             .unwrap()
             .unwrap()
             .expose_secret(),
-        KEY
+        KEY.as_bytes()
     );
 
     let login = requests.recv_timeout(DEADLINE).unwrap();

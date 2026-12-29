@@ -119,6 +119,7 @@ pub struct Workspace {
     discovery: discovery::Discovery,
     client: Option<Rc<crate::discovery::Client>>,
     inbox: inbox::session::Inbox,
+    session: Option<paper_tabs::Session>,
     tabs: paper_tabs::Tabs,
     reader: Option<reader::Reader>,
     terminal_focused: bool,
@@ -189,6 +190,7 @@ impl Default for Workspace {
             discovery: discovery::Discovery::default(),
             client: None,
             inbox: inbox::session::Inbox::default(),
+            session: None,
             tabs: paper_tabs::Tabs::default(),
             reader: None,
             terminal_focused: true,
@@ -268,6 +270,7 @@ impl Workspace {
         dashboard.request_projects();
 
         let mut workspace = Self {
+            session: paper_tabs::Session::load(&library_dir).ok(),
             library_directory: Some(library_dir),
             activity,
             all_notes,
@@ -563,16 +566,21 @@ impl Workspace {
 
     /// Let released highlights and pending library writes finish before closing.
     fn flush_notes_for_exit(&mut self) -> bool {
+        if let Some(session) = &mut self.session {
+            // Flushing a detached editor returns to its list. Remember only the edition.
+            session.note = if self.all_notes.editing() {
+                self.all_notes.editor.draft_id()
+            } else {
+                None
+            };
+        }
         if !self.flush_note_edits() {
             return false;
         }
 
         let notes = self.dashboard.notes_waiting_for_membership();
         let wait_for_highlight = self.graphics.get_mut().highlight_pending();
-        if wait_for_highlight
-            || !notes.is_empty()
-            || self.dashboard.has_positions_waiting_for_membership()
-        {
+        if wait_for_highlight || !notes.is_empty() || self.reader_writes_pending() {
             self.pending_quit = Some(PendingQuit {
                 notes,
                 wait_for_highlight,
@@ -620,9 +628,12 @@ impl Workspace {
         let queue_pdf_changed = self.dashboard.queue.poll_pdf();
         if dashboard_changed {
             self.poll_projects();
+            self.remember_tab_memberships();
+            self.restore_session();
         }
         self.finish_pending_quit();
-        let browse_started = self.dashboard.take_initial_empty()
+        let browse_started = !self.session_pending()
+            && self.dashboard.take_initial_empty()
             && self.zotero.is_none()
             && self.reader.is_none()
             && self.browse.is_none()
@@ -743,7 +754,7 @@ impl Workspace {
             .notes
             .iter()
             .any(|id| self.dashboard.note_membership_pending(id));
-        if note_pending || self.dashboard.has_positions_waiting_for_membership() {
+        if note_pending || self.reader_writes_pending() {
             return;
         }
 
@@ -877,13 +888,29 @@ impl Workspace {
         };
 
         if let Some(outcome) = outcome {
-            let resume = self.dashboard.position(&reader.paper.id);
+            let restoring = reader.restoring;
+            let resume = if restoring {
+                reader.position
+            } else {
+                self.dashboard.position(&reader.paper.id)
+            };
             let pages = outcome.as_ref().ok().map(PdfDocument::page_count);
             self.notebook.record_page_count(&reader.paper.id, pages);
 
             reader.finish_open(outcome, resume);
+            if reader.original_page
+                && let Some(document) = reader.document()
+            {
+                self.graphics.get_mut().resume_original(document);
+            }
+
             let focus_notes = reader.focus_notes_on_open;
-            self.record_reader_open();
+            if restoring && reader.can_retry() && self.focus.get() == Focus::Assistant {
+                self.focus_pane(Focus::Content);
+            }
+            if !restoring {
+                self.record_reader_open();
+            }
             self.attach_notes();
 
             // In compact mode, following a citation should leave the PDF visible.
@@ -1191,7 +1218,7 @@ fn ready_document(reader: &reader::Reader) -> Option<(&Paper, &PdfDocument, Read
     Some((&reader.paper, reader.document()?, reader.position))
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Focus {
     #[default]
     Navigation,

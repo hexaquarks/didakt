@@ -1514,6 +1514,17 @@ fn date_counts_follow_the_active_subject_through_filter_changes() {
     );
 }
 
+fn finish_offline(workspace: &mut Workspace, request: &ArrivalRequest) {
+    assert!(workspace.finish_arrivals(ArrivalCompletion {
+        generation: request.generation,
+        result: Err(DiscoveryError::Unavailable("Offline fixture".into())),
+    }));
+
+    wait(workspace, |app| {
+        render(app, 141, 35).contains("Offline fixture")
+    });
+}
+
 #[test]
 fn adjacent_days_page_independently_across_failure_and_restart() {
     let profile = tempfile::tempdir().unwrap();
@@ -1574,13 +1585,7 @@ fn adjacent_days_page_independently_across_failure_and_restart() {
         });
     }
 
-    workspace.finish_arrivals(ArrivalCompletion {
-        generation: page.generation,
-        result: Err(DiscoveryError::Unavailable("Offline fixture".into())),
-    });
-    wait(&mut workspace, |app| {
-        render(app, 141, 35).contains("Offline")
-    });
+    finish_offline(&mut workspace, &page);
     let failed = render(&workspace, 141, 35);
     assert_eq!(day_spinners(&failed), [None, None], "{failed}");
     drop(workspace);
@@ -1589,6 +1594,15 @@ fn adjacent_days_page_independently_across_failure_and_restart() {
     wait(&mut reopened, |app| {
         render(app, 141, 35).contains("Yesterday")
     });
+
+    // Cached rows can appear before startup retries the failed subject.
+    let refresh = next(&mut reopened);
+    assert_eq!(
+        (refresh.from, refresh.through, refresh.start),
+        (request.from, today, 0)
+    );
+    finish_offline(&mut reopened, &refresh);
+
     key(&mut reopened, KeyCode::End);
     key(&mut reopened, KeyCode::Enter);
     let retry = next(&mut reopened);

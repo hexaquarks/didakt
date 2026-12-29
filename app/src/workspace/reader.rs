@@ -83,6 +83,8 @@ pub(super) struct Reader {
     pub paper: Paper,
     pub position: ReadingPosition,
     pub last_presented_request: ReadingPosition,
+    pub(super) restoring: bool,
+    pub(super) original_page: bool,
     pub(super) focus_notes_on_open: bool,
     pub(super) opened_at: Option<time::OffsetDateTime>,
     state: LoadState,
@@ -130,6 +132,8 @@ impl Reader {
             position: ReadingPosition::default(),
             last_presented_request: ReadingPosition::default(),
             opened_at: None,
+            restoring: false,
+            original_page: false,
             focus_notes_on_open: false,
         }
     }
@@ -195,6 +199,7 @@ impl Reader {
                 };
                 // A shorter replacement needs a position write once the clamped page is visible.
                 self.last_presented_request = resume;
+                self.restoring = false;
 
                 LoadState::Ready(document)
             }

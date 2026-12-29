@@ -85,6 +85,7 @@ pub(super) struct Dashboard {
     saved: SavedPapers,
     pub(super) queue: QueueView,
     project_replies: Vec<ProjectReply>,
+    pub(super) new_bookmarks: Vec<PaperId>,
     browser: Browser,
     restore_bookmark: Option<Bookmark>,
     search: Option<Box<Search<SearchOrigin>>>,
@@ -691,6 +692,10 @@ impl Dashboard {
         std::mem::take(&mut self.project_replies)
     }
 
+    pub(super) fn initialized(&self) -> bool {
+        self.initialized
+    }
+
     pub(super) fn is_loading(&self) -> bool {
         self.loading
     }
@@ -913,8 +918,11 @@ impl Dashboard {
         self.saved.insert(record);
         self.refresh_browser();
 
-        if outcome.created && self.queue.is_finished(&id) {
-            self.queue_job(QueueJob::Refresh);
+        if outcome.created {
+            self.new_bookmarks.push(id.clone());
+            if self.queue.is_finished(&id) {
+                self.queue_job(QueueJob::Refresh);
+            }
         }
 
         // Only visits during this save can start new coverage. Failed writes belong to the old bookmark.
@@ -983,6 +991,10 @@ impl Dashboard {
             .filter(|(_, save)| save.kind == SaveKind::Note)
             .map(|(id, _)| id.clone())
             .collect()
+    }
+
+    pub(super) fn saving(&self, id: &PaperId) -> bool {
+        self.pending.contains_key(id)
     }
 
     pub(super) fn has_positions_waiting_for_membership(&self) -> bool {
@@ -1405,7 +1417,7 @@ impl Dashboard {
     }
 
     pub(super) fn save_status(&self, id: &PaperId) -> Option<&'static str> {
-        if self.pending.contains_key(id) {
+        if self.saving(id) {
             Some("Saving…")
         } else if self.removing.contains(id) {
             Some(REMOVING_STATUS)

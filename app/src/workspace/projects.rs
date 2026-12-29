@@ -75,6 +75,10 @@ pub(super) enum ProjectAction {
 }
 
 impl ProjectUi {
+    pub(super) fn initialized(&self) -> bool {
+        self.loaded || self.load_error.is_some()
+    }
+
     pub(super) fn projects(&self) -> &Projects {
         &self.projects
     }
