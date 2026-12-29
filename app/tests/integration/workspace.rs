@@ -21,7 +21,7 @@ fn launch_displays_the_library_and_dashboard_without_chat() {
 
     let screen = render(&workspace, WIDE_COLUMNS, WIDE_ROWS);
 
-    assert!(screen.contains("didakt"));
+    assert!(screen.contains("DIDAKT"));
     assert!(screen.contains("LIBRARY"));
     assert!(screen.contains("Browse"));
     assert!(screen.contains("Saved papers"));

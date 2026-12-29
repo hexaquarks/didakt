@@ -349,7 +349,7 @@ fn both_started_papers_have_matching_cards_and_note_links() {
     let queue = wait_for_screen(
         &mut workspace,
         120,
-        33,
+        34,
         "unavailable covers and notes",
         |screen| screen.matches(" Notes").count() == 2 && screen.matches("No preview").count() == 2,
     );
@@ -439,12 +439,12 @@ fn queue_reserves_pdf_status_space_only_for_downloads_and_errors() {
     let mut workspace = profile.workspace();
     enter_queue(&mut workspace);
 
-    for width in [120, 55] {
+    for (width, height) in [(120, 33), (55, 32)] {
         // The visible PDFs are checked independently of the notes index.
         let queue = wait_for_screen(
             &mut workspace,
             width,
-            32,
+            height,
             "notes and PDF statuses",
             |screen| {
                 screen.contains("Notes  2 words")

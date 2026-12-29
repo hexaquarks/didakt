@@ -198,11 +198,11 @@ fn paper_identity_keeps_project_removal_feedback_out_of_the_remaining_reader() {
     wait_for_document(&mut workspace, &first.id);
     prefix(&mut workspace, 'p');
 
-    for (width, height) in [(141, 35), (58, 18)] {
+    for (width, height, title_row) in [(141, 35, 3), (58, 18, 2)] {
         let reader = screen_at(&workspace, width, height);
 
         // The text fallback for the bookmark can wrap the title onto a second line.
-        let mut header = reader.lines().skip(2); // Skip the tab row and reader border.
+        let mut header = reader.lines().skip(title_row);
         let title = header.next().unwrap();
         let continuation = header.next().unwrap();
         let wrapped = title.contains("Cached reading") && continuation.contains("paper");
@@ -1208,7 +1208,7 @@ fn close_nested_citation(close_parent: bool) {
     prefix(&mut workspace, 'n');
     let area = Rect::new(0, 0, 160, 32);
     let browse = screen_at(&workspace, area.width, area.height);
-    let row = browse.lines().next().unwrap();
+    let row = browse.lines().nth(1).unwrap();
     let target = if close_parent {
         "Study edition 1"
     } else {
@@ -1218,7 +1218,7 @@ fn close_nested_citation(close_parent: bool) {
     let menu = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Right),
         column: row[..x].chars().count() as u16,
-        row: 0,
+        row: 1,
         modifiers: KeyModifiers::NONE,
     };
     assert!(workspace.handle_mouse(menu, area));
