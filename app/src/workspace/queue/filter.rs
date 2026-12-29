@@ -34,6 +34,10 @@ impl QueueView {
         self.search.is_some()
     }
 
+    pub(super) fn can_search(&self) -> bool {
+        !self.query.is_empty() || !self.paper_ids.is_empty()
+    }
+
     pub(super) fn start_search(&mut self) {
         let previous = Origin {
             query: self.query.clone(),
@@ -95,7 +99,7 @@ impl QueueView {
         let gap = 2;
         let mut right = area.right();
 
-        if !self.searching() && (active || !self.paper_ids.is_empty()) {
+        if !self.searching() && (self.can_search() || self.can_browse()) {
             let controls = [
                 (FilterControl::Clear, "Ctrl+C", "Clear"),
                 (FilterControl::Search, "/", "Search"),
@@ -112,8 +116,12 @@ impl QueueView {
                 }
 
                 let bounds = Rect::new(right - width, area.y, width, 1);
-                frame.render_widget(line, bounds);
-                geometry.controls.push((bounds, control));
+                if self.can_search() {
+                    frame.render_widget(line, bounds);
+                    geometry.controls.push((bounds, control));
+                } else {
+                    frame.render_widget(theme::disabled_control(line), bounds);
+                }
                 right = bounds.x.saturating_sub(gap);
             }
         }

@@ -41,6 +41,8 @@
         let target = panel;
         if (w.pane === 'tree') {
             target = panel.querySelector<HTMLElement>('[aria-current]') ?? panel;
+        } else if (w.pane === 'main' && w.titleDraft) {
+            target = panel.querySelector<HTMLElement>('[data-paper-search]') ?? panel;
         } else if (w.pane === 'side') {
             target = panel.querySelector<HTMLElement>('textarea, input') ?? panel;
         }

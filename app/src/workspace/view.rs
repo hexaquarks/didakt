@@ -296,6 +296,14 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         );
     }
 
+    workspace
+        .invitations
+        .borrow_mut()
+        .clear(workspace.destination);
+    workspace
+        .artwork
+        .borrow_mut()
+        .begin_frame(workspace.overlay_open());
     workspace.dashboard.begin_frame(workspace.overlay_open());
     let inbox = workspace.inbox.count();
     let loading = if inbox == super::inbox::badge::Count::Loading && !layout.tree.is_empty() {
@@ -407,9 +415,9 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
         help.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.choice_picker {
         dialog.hover_actions(frame, &hover);
-    } else if let Some(dialog) = &workspace.provider_picker {
-        dialog.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.settings {
+        dialog.hover_actions(frame, &hover);
+    } else if let Some(dialog) = &workspace.provider_picker {
         dialog.hover_actions(frame, &hover);
     }
 }
@@ -551,7 +559,10 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             &workspace.inbox.state,
             &workspace.inbox.status(),
             super::inbox::view::Controls {
-                provider: workspace.editor_settings.inbox_provider,
+                artwork: &workspace.artwork,
+                provider: workspace
+                    .editor_settings
+                    .filter_label(workspace.editor_settings.inbox_provider),
                 icon: workspace.sidebar.inbox_icon(),
                 focused,
                 actions_available,
@@ -583,6 +594,7 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
                 loading: &workspace.pdf_loading,
             },
             layout.footer.saved_warning,
+            workspace,
         );
         if allow_hover {
             workspace.dashboard.hover_actions(frame, &hover);

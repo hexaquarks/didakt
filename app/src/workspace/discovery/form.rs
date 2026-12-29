@@ -135,7 +135,9 @@ impl FormLayout {
                 + toggle.map_or(0, |pane| pane.label().len() as u16 + HEADER_GAP);
             let available = heading.width.saturating_sub(reserved);
             let button = crate::workspace::provider_picker::button(
-                workspace.editor_settings.browse_provider,
+                workspace
+                    .editor_settings
+                    .filter_label(workspace.editor_settings.browse_provider),
                 available,
             );
 

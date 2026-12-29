@@ -280,6 +280,16 @@ pub(crate) fn subject_picker(key: &str, subject: &str) -> Line<'static> {
     keycap_action(key, &format!("{subject} ▾"), active_tab(true))
 }
 
+pub(crate) fn disabled_control(mut line: Line<'static>) -> Line<'static> {
+    for span in &mut line.spans {
+        if span.style.bg == Some(FOCUS_TINT) {
+            span.style = span.style.bg(KEYCAP).remove_modifier(Modifier::BOLD);
+        }
+        span.style = span.style.add_modifier(Modifier::DIM);
+    }
+    line
+}
+
 pub fn shortcuts(bindings: &[(&str, &str)]) -> Line<'static> {
     let mut spans = Vec::new();
 

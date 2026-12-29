@@ -8,7 +8,11 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use super::{Workspace, terminal_icons, view};
+use super::{
+    Workspace, provider_catalog,
+    settings::{SettingsDialog, providers::ORDER},
+    terminal_icons, view,
+};
 use crate::{
     discovery::{Provider, Sources},
     scrollbar::{ListRows, ListScroll},
@@ -16,48 +20,54 @@ use crate::{
 };
 
 const OPTION_COUNT: usize = Provider::ALL.len() + 1;
-const HEIGHT: u16 = OPTION_COUNT as u16 + 5;
+const HEIGHT: u16 = 23;
+const SECTION_HEIGHT: u16 = OPTION_COUNT as u16 + 4;
 
-fn options() -> [Sources; OPTION_COUNT] {
+fn options(enabled: Sources) -> [Sources; OPTION_COUNT] {
+    let mut providers = ORDER;
+    providers.sort_by_key(|&provider| !enabled.allows(provider));
     let mut choices = [Sources::ALL; OPTION_COUNT];
-    for (choice, provider) in choices[1..].iter_mut().zip(Provider::ALL) {
+    for (choice, provider) in choices[1..].iter_mut().zip(providers) {
         *choice = Sources::only(provider);
     }
     choices
 }
 
-fn label(choice: Sources) -> &'static str {
+fn label(choice: Sources, compact: bool) -> String {
     if choice == Sources::ALL {
-        return "All providers";
+        return if compact { "All" } else { "All enabled" }.into();
     }
-
-    Provider::ALL
+    let names: Vec<_> = ORDER
         .into_iter()
-        .find(|&provider| Sources::only(provider) == choice)
-        .map_or("Unavailable", Provider::name)
+        .filter(|&p| choice.allows(p))
+        .map(Provider::name)
+        .collect();
+    match names.as_slice() {
+        [] => "Unavailable".into(),
+        [name] => (*name).into(),
+        [a, b] if !compact => format!("{a}, {b}"),
+        _ if compact => format!("{} sources", names.len()),
+        _ => format!("{} providers", names.len()),
+    }
 }
 
 pub(super) fn button(choice: Sources, available: u16) -> Line<'static> {
-    let full = theme::subject_picker("u", label(choice));
+    let full = theme::subject_picker("u", &label(choice, false));
     if full.width() <= usize::from(available) {
         return full;
     }
-
     compact_button(choice)
 }
 
 pub(super) fn compact_button(choice: Sources) -> Line<'static> {
-    let compact = if choice == Sources::ALL {
-        "All"
-    } else {
-        label(choice)
-    };
-    theme::shortcuts(&[("u", compact)])
+    theme::shortcuts(&[("u", &label(choice, true))])
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Control {
     Choice(Sources),
+    Settings,
+    Custom,
     Apply,
     Cancel,
 }
@@ -65,6 +75,10 @@ enum Control {
 pub(super) struct Picker {
     choice: Sources,
     focus: Sources,
+    browse: bool,
+    all: Cell<Rect>,
+    custom: Cell<Rect>,
+    settings: Cell<Rect>,
     actions: Cell<[Rect; 3]>,
     scroll: RefCell<ListScroll>,
     enabled: Sources,
@@ -88,26 +102,35 @@ impl Dialog {
             .any(|row| row.width > 4 && row.height > 0)
     }
 
-    fn new(screen: Rect, focus: Sources, scroll: &ListScroll) -> Self {
-        let area = screen.centered(
-            Constraint::Length(view::CHECKLIST_WIDTH),
-            Constraint::Length(HEIGHT),
-        );
+    fn new(screen: Rect, focus: Sources, enabled: Sources, scroll: &ListScroll) -> Self {
+        let area = screen.centered(Constraint::Length(78), Constraint::Length(HEIGHT));
         let content = view::dialog_content(area);
         // Keep actions visible with four rows and scroll the focused choice into view.
         let footer = u16::from(content.height >= 5);
         let [list, rule, footer] = view::shortcut_rows(content, footer, OPTION_COUNT as u16);
-        let selected = options()
+        let choices = options(enabled);
+        let selected = choices
             .iter()
             .position(|&option| option == focus)
             .unwrap_or_default();
-        let rows = ListRows::single_lines(OPTION_COUNT, list.height);
+        let mut heights = [1; OPTION_COUNT];
+        if list.height >= SECTION_HEIGHT {
+            heights[0] = 3;
+            if let Some(last) = choices
+                .iter()
+                .rposition(|choice| choice.intersect(enabled) != Sources::UNAVAILABLE)
+            {
+                heights[last] = if last < OPTION_COUNT - 1 { 3 } else { 1 };
+            }
+        }
+        let rows = ListRows::new(heights, list.height);
         let body = rows.body(list);
         let start = scroll.visible(&rows, Some(selected)).start;
         let options = std::array::from_fn(|index| {
             let Some(row) = index.checked_sub(start) else {
                 return Rect::default();
             };
+            let row: usize = heights[start..start + row].iter().sum();
             if row >= usize::from(list.height) {
                 return Rect::default();
             }
@@ -127,8 +150,90 @@ impl Dialog {
 }
 
 impl Picker {
+    pub(super) fn refresh(&mut self, enabled: Sources) {
+        self.enabled = enabled;
+        if !self.available(self.focus) {
+            self.focus = Sources::ALL;
+        }
+        self.scroll.get_mut().reveal_selection();
+    }
+
+    fn draw_modes(&self, frame: &mut Frame, area: Rect, active: Sources) {
+        let all = self.choice == Sources::ALL;
+        let (on, off) = if terminal_icons::ghostty_icons_available() {
+            ("●", "○")
+        } else {
+            ("(*)", "( )")
+        };
+        let mode = |selected, text| {
+            let mark = if selected { on } else { off };
+            let style = if selected {
+                theme::page_title(true)
+            } else {
+                theme::muted()
+            };
+            Span::styled(format!("{mark} {text}"), style)
+        };
+        let mut label = Line::from(mode(all, "All enabled"));
+        self.all
+            .set(Rect::new(area.x, area.y, 2 + label.width() as u16, 1));
+        if area.width >= 30 {
+            label.push_span("   ");
+            let custom = mode(!all, "Custom");
+            self.custom.set(Rect::new(
+                area.x + 2 + label.width() as u16,
+                area.y,
+                custom.width() as u16,
+                1,
+            ));
+            label.push_span(custom);
+        }
+        let total = ORDER.iter().filter(|&&p| self.enabled.allows(p)).count();
+        let count = ORDER.iter().filter(|&&p| active.allows(p)).count();
+        let summary = if count == 0 {
+            "Unavailable".into()
+        } else {
+            format!("{count} of {total} selected")
+        };
+        let gap = usize::from(area.width).saturating_sub(2 + label.width() + summary.len());
+        if gap > 0 {
+            label.push_span(" ".repeat(gap));
+            label.push_span(summary);
+        }
+        frame.render_widget(
+            theme::choice_line(label, self.focus == Sources::ALL, true),
+            area,
+        );
+    }
+
+    fn toggle(&mut self, choice: Sources) {
+        self.focus = choice;
+        self.save_failed = false;
+        if choice == Sources::ALL {
+            self.choice = Sources::ALL;
+            return;
+        }
+        let provider = ORDER.into_iter().find(|&p| choice.allows(p)).unwrap();
+        let current = if self.choice == Sources::ALL {
+            self.enabled
+        } else {
+            self.choice
+        };
+        let Some(updated) = current.toggle(provider) else {
+            return;
+        };
+        let active = updated.intersect(self.enabled);
+        if active != Sources::UNAVAILABLE {
+            self.choice = if active == self.enabled {
+                Sources::ALL
+            } else {
+                updated
+            };
+        }
+    }
+
     fn dialog(&self, screen: Rect) -> Dialog {
-        Dialog::new(screen, self.focus, &self.scroll.borrow())
+        Dialog::new(screen, self.focus, self.enabled, &self.scroll.borrow())
     }
 
     fn target(&self, point: Position, screen: Rect) -> Option<Control> {
@@ -140,6 +245,15 @@ impl Picker {
         if !dialog.labels_visible() {
             return None;
         }
+        if self.settings.get().contains(point) {
+            return Some(Control::Settings);
+        }
+        if self.all.get().contains(point) {
+            return Some(Control::Choice(Sources::ALL));
+        }
+        if self.custom.get().contains(point) {
+            return Some(Control::Custom);
+        }
         if apply.contains(point) {
             return Some(Control::Apply);
         }
@@ -150,7 +264,8 @@ impl Picker {
         dialog
             .options
             .into_iter()
-            .zip(options())
+            .zip(options(self.enabled))
+            .skip(1)
             .find_map(|(row, choice)| row.contains(point).then_some(Control::Choice(choice)))
     }
 
@@ -160,7 +275,7 @@ impl Picker {
 
     fn navigate(&mut self, forward: bool) {
         self.scroll.get_mut().reveal_selection();
-        let mut choices = options();
+        let mut choices = options(self.enabled);
         if !forward {
             choices.reverse();
         }
@@ -186,7 +301,7 @@ impl Picker {
         if start != previous {
             scroll.reveal_selection();
             let window = scroll.visible(&dialog.rows, None);
-            let choices = &options()[window];
+            let choices = &options(self.enabled)[window];
             let enabled = |choice: &Sources| self.available(*choice);
             let next = if start > previous {
                 choices.iter().copied().rfind(enabled)
@@ -207,6 +322,13 @@ impl Picker {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Control::Cancel),
+                KeyCode::Char('s') if visible => return Some(Control::Settings),
+                KeyCode::Right if self.focus == Sources::ALL && visible => {
+                    return Some(Control::Custom);
+                }
+                KeyCode::Left if self.focus == Sources::ALL && visible => {
+                    return Some(Control::Choice(Sources::ALL));
+                }
                 KeyCode::Home | KeyCode::End => {
                     self.focus = Sources::ALL;
                     self.scroll.get_mut().reveal_selection();
@@ -242,43 +364,102 @@ impl Picker {
         if !dialog.labels_visible() {
             return;
         }
-        for (area, choice) in dialog.options.into_iter().zip(options()) {
+        hover.paint_all(frame, [self.all.get(), self.custom.get()]);
+        for (area, choice) in dialog
+            .options
+            .into_iter()
+            .zip(options(self.enabled))
+            .skip(1)
+        {
             if self.available(choice) {
                 hover.paint(frame, area);
             }
         }
 
         hover.paint_all(frame, self.actions.get());
+        hover.paint(frame, self.settings.get());
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
         let dialog = self.dialog(frame.area());
         let title = if self.save_failed {
             " Could not save settings "
+        } else if self.browse {
+            " Browse providers "
         } else {
-            " Providers "
+            " What's new providers "
         };
         theme::draw_dialog(frame, dialog.area, title);
 
-        for (area, choice) in dialog.options.into_iter().zip(options()) {
+        self.all.set(Rect::ZERO);
+        self.custom.set(Rect::ZERO);
+        self.settings.set(Rect::ZERO);
+        let active = self.choice.intersect(self.enabled);
+        let mut first_disabled = true;
+        for (area, choice) in dialog.options.into_iter().zip(options(self.enabled)) {
             if area.is_empty() {
                 continue;
             }
-            let label = Line::from(vec![
-                terminal_icons::checkbox(choice == self.choice),
-                Span::raw(label(choice)),
-            ]);
-            let mut line = theme::choice_line(label, self.focus == choice, true);
-            if !self.available(choice) {
-                line = line.style(theme::muted());
+            if choice == Sources::ALL {
+                self.draw_modes(frame, area, active);
+                if dialog.list.height >= SECTION_HEIGHT {
+                    view::draw_footer_rule(
+                        frame,
+                        Rect {
+                            y: area.y + 1,
+                            ..area
+                        },
+                    );
+                    provider_catalog::columns(
+                        frame,
+                        Rect {
+                            y: area.y + 2,
+                            ..area
+                        },
+                        None,
+                        false,
+                    );
+                }
+                continue;
             }
-            frame.render_widget(Paragraph::new(line).style(theme::dialog()), area);
-            if !self.available(choice) && area.width >= 22 {
-                frame.render_widget(
-                    Line::styled("Disabled", theme::muted()).right_aligned(),
-                    area,
-                );
+
+            let provider = ORDER.into_iter().find(|&p| choice.allows(p)).unwrap();
+            let disabled = !self.available(choice);
+            if disabled && first_disabled && dialog.list.height >= SECTION_HEIGHT {
+                let heading = Rect {
+                    y: area.y - 1,
+                    ..area
+                };
+                view::draw_footer_rule(frame, heading);
+                let label = Line::styled(" Off in Settings ", theme::title(true));
+                let title = Rect::new(area.x + 3, heading.y, area.width.saturating_sub(3), 1);
+                frame.render_widget(label, title);
+                first_disabled = false;
             }
+            let focused = self.focus == choice;
+            let mut line = if disabled {
+                Line::from(vec![
+                    Span::raw("  "),
+                    terminal_icons::checkbox(false),
+                    Span::raw(provider.name()),
+                ])
+                .style(theme::muted())
+            } else {
+                let checked = active.allows(provider);
+                let label = Line::from(vec![
+                    terminal_icons::checkbox(checked),
+                    Span::raw(provider.name()),
+                ]);
+                theme::choice_line(label, focused, true)
+            };
+            if focused {
+                frame
+                    .buffer_mut()
+                    .set_style(area, theme::selected_control(theme::TEXT));
+                line = line.style(theme::selected_control(theme::TEXT));
+            }
+            frame.render_widget(Paragraph::new(line), area);
+            provider_catalog::columns(frame, area, Some(provider), disabled);
         }
 
         if !dialog.labels_visible() {
@@ -291,9 +472,24 @@ impl Picker {
             .borrow_mut()
             .draw(frame, dialog.list, dialog.rows, dialog.start, true);
         view::draw_footer_rule(frame, dialog.rule);
+        let mut footer = dialog.footer;
+        for label in ["Provider settings", "Settings"] {
+            let settings = Line::from(vec![
+                theme::keycap("s"),
+                Span::styled(format!(" {label}"), theme::ACCENT),
+            ]);
+            let width = settings.width() as u16;
+            if footer.width >= width + 37 && !footer.is_empty() {
+                let target = Rect::new(footer.right() - width, footer.y, width, 1);
+                frame.render_widget(settings, target);
+                self.settings.set(target);
+                footer.width -= width + 1;
+                break;
+            }
+        }
         self.actions.set(view::draw_checklist_actions(
             frame,
-            dialog.footer,
+            footer,
             self.available(self.focus),
         ));
     }
@@ -308,14 +504,20 @@ impl Workspace {
             settings.inbox_provider
         };
 
-        let focus = if choice.intersect(settings.sources) == Sources::UNAVAILABLE {
-            Sources::ALL
-        } else {
+        let focus = if options(settings.sources).contains(&choice)
+            && choice.intersect(settings.sources) != Sources::UNAVAILABLE
+        {
             choice
+        } else {
+            Sources::ALL
         };
         self.provider_picker = Some(Picker {
             choice,
             focus,
+            browse: self.browse.is_some(),
+            settings: Cell::default(),
+            all: Cell::default(),
+            custom: Cell::default(),
             actions: Cell::default(),
             scroll: RefCell::default(),
             enabled: settings.sources,
@@ -330,18 +532,26 @@ impl Workspace {
 
         match picker.handle(event, self.screen.get()) {
             Some(Control::Choice(choice)) if picker.available(choice) => {
-                picker.focus = choice;
-                picker.choice = if picker.choice == choice {
-                    Sources::ALL
-                } else {
-                    choice
-                };
-                picker.save_failed = false;
+                picker.toggle(choice);
+            }
+            Some(Control::Custom) => {
+                if picker.choice == Sources::ALL
+                    && let Some(provider) = ORDER.into_iter().find(|&p| picker.enabled.allows(p))
+                {
+                    picker.focus = Sources::only(provider);
+                    if picker.focus != picker.enabled {
+                        picker.choice = picker.focus;
+                    }
+                    picker.scroll.get_mut().reveal_selection();
+                }
+            }
+            Some(Control::Settings) => {
+                self.settings = Some(SettingsDialog::providers(self.editor_settings));
             }
             Some(Control::Cancel) => self.provider_picker = None,
             Some(Control::Apply) => {
                 let mut settings = self.editor_settings;
-                if self.browse.is_some() {
+                if picker.browse {
                     settings.browse_provider = picker.choice;
                 } else {
                     settings.inbox_provider = picker.choice;
@@ -357,6 +567,34 @@ impl Workspace {
         }
         true
     }
+}
+
+#[test]
+fn off_section_divider_sits_directly_above_the_first_disabled_provider() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    let backend = ratatui::backend::TestBackend::new(144, 43);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+    picker.refresh(Sources::ARXIV_OPEN_ALEX);
+    terminal.draw(|frame| picker.draw(frame)).unwrap();
+    let screen = terminal.backend().to_string();
+    let mut lines = screen.lines();
+    let heading = lines.find(|line| line.contains("Off in Settings")).unwrap();
+    assert!(heading.contains("─── Off in Settings ─"));
+    let checkbox = terminal_icons::checkbox(false);
+    let disabled = format!("{}Europe PMC", checkbox.content);
+    assert!(lines.next().unwrap().contains(&disabled));
+
+    let row = picker.dialog(Rect::new(0, 0, 144, 43)).options[3];
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[(row.x + 2, row.y)].fg, theme::MUTED);
+    assert_eq!(buffer[(row.x + 4, row.y)].fg, theme::MUTED);
+
+    picker.refresh(Sources::ALL);
+    terminal.draw(|frame| picker.draw(frame)).unwrap();
+    assert!(!terminal.backend().to_string().contains("Off in Settings"));
 }
 
 #[test]
@@ -376,7 +614,8 @@ fn dialog_ignores_unlabelled_provider_clicks_and_keys() {
     workspace.open_provider_picker();
     let picker = workspace.provider_picker.as_mut().unwrap();
     let click = |screen| {
-        let row = Dialog::new(screen, Sources::ALL, &ListScroll::default()).options[1];
+        let row =
+            Dialog::new(screen, Sources::ALL, Sources::ALL, &ListScroll::default()).options[1];
         Event::Mouse(crossterm::event::MouseEvent {
             column: row.x,
             row: row.y,
@@ -396,7 +635,7 @@ fn dialog_ignores_unlabelled_provider_clicks_and_keys() {
     let wide = Rect::new(0, 0, 120, 32);
     assert!(matches!(
         picker.handle(click(wide), wide),
-        Some(Control::Choice(Sources::ARXIV))
+        Some(Control::Choice(Sources::OPEN_ALEX))
     ));
 }
 
@@ -432,7 +671,7 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         let picker = workspace.provider_picker.as_ref().unwrap();
         let visible = picker.dialog(screen).options;
         let last = visible.iter().rposition(|rect| !rect.is_empty()).unwrap();
-        assert_eq!(picker.focus, options()[last]);
+        assert_eq!(picker.focus, options(Sources::ALL)[last]);
         assert_eq!(picker.choice, Sources::ALL);
 
         draw(&workspace, Rect::new(0, 0, 80, 18));
@@ -443,7 +682,7 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         workspace.handle_provider_picker(Event::Key(KeyCode::Enter.into()));
         assert_eq!(
             workspace.editor_settings.inbox_provider,
-            Sources::only(Provider::Doaj)
+            Sources::ALL.toggle(Provider::Doaj).unwrap()
         );
 
         workspace.open_provider_picker();
@@ -451,7 +690,7 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         workspace.handle_provider_picker(mouse(scrolled.options[1], MouseEventKind::ScrollUp));
         let picker = workspace.provider_picker.as_ref().unwrap();
         assert_eq!(picker.focus, Sources::ALL);
-        assert_eq!(picker.choice, Sources::only(Provider::Doaj));
+        assert_eq!(picker.choice, Sources::ALL.toggle(Provider::Doaj).unwrap());
 
         let top = draw(&workspace, screen);
         let mut track = top.list;
@@ -475,7 +714,68 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         workspace.handle_provider_picker(Event::Key(KeyCode::Enter.into()));
         assert_eq!(
             workspace.editor_settings.inbox_provider,
-            options()[OPTION_COUNT - 1]
+            Sources::ALL
+                .toggle(Provider::Doaj)
+                .unwrap()
+                .toggle(ORDER[9])
+                .unwrap()
         );
     }
+}
+
+#[test]
+fn provider_subsets_keep_disabled_preferences_and_follow_all_after_rechecking() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    picker.refresh(Sources::ARXIV_OPEN_ALEX);
+    picker.toggle(Sources::OPEN_ALEX);
+    assert_eq!(picker.choice, Sources::ARXIV);
+
+    picker.toggle(Sources::ARXIV);
+    assert_eq!(picker.choice, Sources::ARXIV);
+    picker.refresh(Sources::OPEN_ALEX);
+    assert_eq!(
+        picker.choice.intersect(picker.enabled),
+        Sources::UNAVAILABLE
+    );
+    picker.refresh(Sources::ARXIV_OPEN_ALEX);
+    assert_eq!(picker.choice, Sources::ARXIV);
+
+    picker.toggle(Sources::OPEN_ALEX);
+    assert_eq!(picker.choice, Sources::ALL);
+    picker.refresh(Sources::ALL);
+    assert!(picker.choice.allows(Provider::Doaj));
+}
+
+#[test]
+fn provider_settings_return_to_the_draft_and_persist_an_explicit_pair() {
+    let root = tempfile::tempdir().unwrap();
+    let open =
+        || Workspace::with_profile(root.path().join("library"), root.path().join("pdf")).unwrap();
+    let mut workspace = open();
+    workspace.screen.set(Rect::new(0, 0, 144, 43));
+    workspace.open_provider_picker();
+    for provider in &ORDER[2..] {
+        workspace
+            .provider_picker
+            .as_mut()
+            .unwrap()
+            .toggle(Sources::only(*provider));
+    }
+    let _ = workspace.handle_key(KeyCode::Char('s').into());
+    assert!(workspace.settings.is_some());
+    let _ = workspace.handle_key(KeyCode::Esc.into());
+    assert!(workspace.settings.is_none());
+    assert_eq!(
+        workspace.provider_picker.as_ref().unwrap().choice,
+        Sources::ARXIV_OPEN_ALEX
+    );
+    let _ = workspace.handle_key(KeyCode::Enter.into());
+    drop(workspace);
+
+    let restored = open().editor_settings;
+    assert_eq!(restored.inbox_provider, Sources::ARXIV_OPEN_ALEX);
+    assert_eq!(restored.browse_provider, Sources::ALL);
+    assert_eq!(restored.sources, Sources::ALL);
 }

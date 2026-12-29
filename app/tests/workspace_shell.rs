@@ -376,7 +376,11 @@ fn assert_mode_header(screen: &Buffer, active: &str) -> (u16, u16) {
 }
 
 fn click_label(workspace: &mut Workspace, screen: &Buffer, label: &str) {
-    let (column, row) = label_location(screen, label);
+    click_label_from(workspace, screen, label, 0);
+}
+
+fn click_label_from(workspace: &mut Workspace, screen: &Buffer, label: &str, first_row: usize) {
+    let (column, row) = label_location_from(screen, label, first_row);
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column,
@@ -428,10 +432,15 @@ fn dashboard_sidebar_resize_shows_its_saved_width_at_the_limit() {
 }
 
 fn label_location(screen: &Buffer, label: &str) -> (u16, u16) {
+    label_location_from(screen, label, 0)
+}
+
+fn label_location_from(screen: &Buffer, label: &str, first_row: usize) -> (u16, u16) {
     let screenshot = text(screen);
     screenshot
         .lines()
         .enumerate()
+        .skip(first_row)
         .find_map(|(row, line)| {
             let byte = line.find(label)?;
             Some((line[..byte].chars().count() as u16, row as u16))
@@ -1587,7 +1596,8 @@ fn keybindings_mouse_controls_search_apply_clear_and_close() {
         assert!(text(&filtered).contains("Resize pane"));
         assert!(!workspace.handle_paste("ignored".into()));
 
-        click_label(&mut workspace, &filtered, "Search");
+        // The Saved toolbar behind the dialog also has a Search control.
+        click_label_from(&mut workspace, &filtered, "Search", usize::from(height / 2));
         let editing = draw(&workspace, width, height);
         click_label(&mut workspace, &editing, "Clear");
         let cleared = draw(&workspace, width, height);
@@ -2458,7 +2468,7 @@ fn compact_browse_aligns_the_heading_and_subjects_with_the_footer() {
         let browse = draw(&workspace, width, 19);
         let (enter, _) = label_location(&browse, "Enter");
         let (subjects, _) = label_location(&browse, "▸ ");
-        let (title, row) = label_location(&browse, "Browse");
+        let (title, row) = label_location_from(&browse, "Browse", 1);
 
         // The heading can drop its icon. Find its first visible cell inside the frame.
         let heading = (1..=title)
@@ -2714,7 +2724,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert_eq!(providers[(meter, bar)].bg, theme::READING_FILL);
         assert_eq!(providers[(balance - 3, bar)].bg, theme::READING_TRACK);
         let details = text(&providers);
-        assert!(details.contains("Papers across all fields"), "{details}");
+        assert!(details.contains("All disciplines"), "{details}");
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
@@ -2730,7 +2740,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         }
         let paused = draw(&workspace, width, height);
         assert_eq!(label_location(&paused, "☐ arXiv").0, second);
-        assert!(text(&paused).contains("Science and math preprints"));
+        assert!(text(&paused).contains("Physics, math & computing"));
         assert!(text(&paused).contains("3 seconds"));
         assert!(text(&paused).contains("Disabled"));
         press(&mut workspace, KeyCode::Up);

@@ -18,6 +18,7 @@ use super::{
 use crate::{
     assistant::{Assistant, ExplanationLevel},
     discovery::{Feed, PublicationWindow},
+    paper::PaperId,
     projects::ProjectId,
     theme,
 };
@@ -29,9 +30,12 @@ const MAX_VISIBLE_OPTIONS: usize = 15;
 const DIALOG_ROWS: u16 = 5;
 const MARKER_WIDTH: u16 = 2;
 const POINTER_WIDTH: u16 = 2;
+const PAPER_PICKER_WIDTH: u16 = 96;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub(super) enum Choice {
+    OpenPaper(PaperId),
+    RecentPaper(uuid::Uuid),
     ExplanationLevel(Option<ExplanationLevel>),
     NoteType(Kind),
     Project(Option<ProjectId>),
@@ -44,7 +48,7 @@ pub(super) enum Choice {
 
 pub(super) struct Picker {
     title: &'static str,
-    current: Choice,
+    current: Option<Choice>,
     options: Vec<(Choice, String)>,
     cursor: Cursor<Choice>,
     controls: Cell<Controls>,
@@ -72,11 +76,29 @@ impl Picker {
     ) -> Self {
         Self {
             title,
-            current,
+            current: Some(current.clone()),
             options: options.into_iter().collect(),
             cursor: Cursor::with_selection(current),
             controls: Cell::default(),
         }
+    }
+
+    pub(super) fn papers(
+        title: &'static str,
+        options: impl Iterator<Item = (Choice, String)>,
+    ) -> Option<Self> {
+        let options: Vec<_> = options.collect();
+        if options.is_empty() {
+            return None;
+        }
+
+        Some(Self {
+            title,
+            current: None,
+            options,
+            cursor: Cursor::default(),
+            controls: Cell::default(),
+        })
     }
 
     pub(super) fn explanation_level(assistant: &Assistant) -> Self {
@@ -104,7 +126,7 @@ impl Picker {
     fn selected(&self) -> Option<Action> {
         self.cursor
             .selected(&self.options)
-            .copied()
+            .cloned()
             .map(Action::Select)
     }
 
@@ -121,7 +143,7 @@ impl Picker {
                         return self.selected();
                     }
                     (KeyCode::Char(direction @ ('n' | 'p')), KeyModifiers::CONTROL)
-                        if matches!(self.current, Choice::ExplanationLevel(_)) =>
+                        if matches!(self.current, Some(Choice::ExplanationLevel(_))) =>
                     {
                         let arrow = if direction == 'n' {
                             KeyCode::Down
@@ -165,11 +187,17 @@ impl Picker {
 
     pub(super) fn draw(&self, frame: &mut Frame) {
         let count = self.options.len().min(MAX_VISIBLE_OPTIONS) as u16;
-        let height = (count + DIALOG_ROWS).max(MIN_DIALOG_HEIGHT);
-        let area = frame.area().centered(
-            Constraint::Length(view::CHECKLIST_WIDTH),
-            Constraint::Length(height),
-        );
+        let (width, marker_width) = match self.current {
+            Some(_) => (view::CHECKLIST_WIDTH, MARKER_WIDTH),
+            None => (PAPER_PICKER_WIDTH, 0),
+        };
+        let roomy = frame.area().height >= count * 2 + DIALOG_ROWS;
+        let gap = u16::from(self.current.is_none() && roomy);
+        let height = (count * (1 + gap) + DIALOG_ROWS).max(MIN_DIALOG_HEIGHT);
+
+        let area = frame
+            .area()
+            .centered(Constraint::Length(width), Constraint::Length(height));
         theme::draw_dialog(frame, area, self.title);
 
         let content = view::dialog_content(area);
@@ -178,15 +206,15 @@ impl Picker {
             frame,
             list,
             &self.options,
-            RowLayout { height: 1, gap: 0 },
+            RowLayout { height: 1, gap },
             true,
             |frame, row, (choice, name), focused| {
-                let marker = if self.current == *choice {
-                    "● "
-                } else {
-                    "○ "
+                let marker = match &self.current {
+                    Some(current) if current == choice => "● ",
+                    Some(_) => "○ ",
+                    None => "",
                 };
-                let available = row.width.saturating_sub(POINTER_WIDTH + MARKER_WIDTH);
+                let available = row.width.saturating_sub(POINTER_WIDTH + marker_width);
                 let label = match choice {
                     Choice::ExplanationLevel(Some(level))
                         if name.len() > usize::from(available) =>
@@ -204,7 +232,7 @@ impl Picker {
         );
 
         view::draw_footer_rule(frame, rule);
-        let labels_visible = self.cursor.labels_fit(list, MARKER_WIDTH);
+        let labels_visible = self.cursor.labels_fit(list, marker_width);
         let cancel = ("Esc", "Cancel");
         let [select, cancel] = if labels_visible {
             view::draw_dialog_actions(frame, footer, [("Enter", "Select"), cancel], true)
@@ -243,6 +271,8 @@ impl Workspace {
         self.choice_picker = None;
         if let Action::Select(choice) = action {
             match choice {
+                Choice::OpenPaper(id) => self.choose_open_paper(id),
+                Choice::RecentPaper(id) => self.find_recent_paper(id),
                 Choice::ExplanationLevel(level) => self.assistant.select_level(level),
                 Choice::NoteType(kind) => self.all_notes.apply_kind(kind),
                 Choice::Project(project) => self.all_notes.apply_project(project),

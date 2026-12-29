@@ -5,6 +5,7 @@ mod choice_picker;
 mod cite;
 mod confirmation;
 mod discovery;
+mod empty;
 pub mod inbox;
 mod input;
 mod keybindings;
@@ -26,6 +27,7 @@ mod pdf_loading;
 mod pdf_loads;
 mod pdf_viewer;
 mod projects;
+mod provider_catalog;
 mod provider_picker;
 mod queue;
 mod queue_worker;
@@ -122,6 +124,8 @@ pub struct Workspace {
     pdf_loading: pdf_loading::PdfLoading,
     library_directory: Option<PathBuf>,
     graphics: RefCell<PageGraphics>,
+    artwork: RefCell<empty::Artwork>,
+    invitations: RefCell<empty::Invitations>,
     assistant: Assistant,
     all_notes: all_notes::AllNotes,
     notes: Notes,
@@ -187,6 +191,8 @@ impl Default for Workspace {
             pdf_loading: pdf_loading::PdfLoading::default(),
             library_directory: None,
             graphics: RefCell::default(),
+            artwork: RefCell::default(),
+            invitations: RefCell::default(),
             assistant: Assistant::default(),
             all_notes: all_notes::AllNotes::default(),
             notes: Notes::default(),
@@ -292,6 +298,7 @@ impl Workspace {
             .thumbnails
             .get_mut()
             .set_renderer(graphics.thumbnail_renderer());
+        self.artwork.get_mut().renderer = graphics.thumbnail_renderer();
         self.assistant
             .crow
             .set_renderer(graphics.thumbnail_renderer());
@@ -343,6 +350,7 @@ impl Workspace {
     }
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.artwork.get_mut().flush(writer)?;
         self.assistant.crow.flush(writer)?;
         self.graphics.get_mut().flush(writer)?;
         self.discovery.preview.get_mut().flush_retired(writer)?;
@@ -410,8 +418,10 @@ impl Workspace {
         let thumbnails = self.dashboard.thumbnails.get_mut().shutdown(writer);
 
         let crow = self.assistant.crow.shutdown(writer);
+        self.artwork.get_mut().begin_frame(false);
+        let artwork = self.artwork.get_mut().flush(writer);
 
-        reader.and(preview).and(thumbnails).and(crow)
+        reader.and(preview).and(thumbnails).and(crow).and(artwork)
     }
 
     fn show_record(&mut self, paper: &Paper) -> bool {
@@ -1021,6 +1031,7 @@ impl Workspace {
     fn apply_discovery_action(&mut self, action: Option<discovery::Action>) {
         self.discovery.discard_mismatched_findings();
         match action {
+            Some(discovery::Action::RecentPapers) => self.pick_recent_paper(),
             Some(discovery::Action::Providers) => self.open_provider_picker(),
             Some(discovery::Action::Choose(picker)) => self.choice_picker = Some(*picker),
             Some(discovery::Action::Dismiss) => self.back_from_browse(),

@@ -431,7 +431,7 @@ impl Dashboard {
         self.search.is_some()
     }
 
-    fn empty(&self) -> bool {
+    pub(super) fn empty(&self) -> bool {
         self.saved_count() == 0
             && (!self.loading || self.initialized)
             && self.load_error.is_none()
