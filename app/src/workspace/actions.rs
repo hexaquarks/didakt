@@ -615,9 +615,13 @@ impl Workspace {
             (Command::CompleteCommand, Source::ReaderChat)
                 if self.assistant.command_suggestions_open() =>
             {
+                self.assistant.clear_chat_selection();
+                self.assistant.clear_citation_focus();
                 self.handle_assistant_key(KeyCode::Tab.into());
             }
             (Command::ChangeLevel, Source::ReaderChat) if !self.assistant.is_pending() => {
+                self.assistant.clear_chat_selection();
+                self.assistant.clear_citation_focus();
                 self.choice_picker = Some(super::choice_picker::Picker::explanation_level(
                     &self.assistant,
                 ));

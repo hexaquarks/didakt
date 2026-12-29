@@ -2770,6 +2770,7 @@ fn completing_a_chat_command_by_mouse_leaves_it_unsent() {
 
     prefix(&mut workspace, 'z');
     let chat = draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, 'v');
     click_label(&mut workspace, &chat, "Ctrl-x a");
     let actions = draw(&workspace, COLUMNS, ROWS);
     click_label(&mut workspace, &actions, "Complete command");
@@ -2785,6 +2786,33 @@ fn completing_a_chat_command_by_mouse_leaves_it_unsent() {
 
     press(&mut workspace, KeyCode::Enter);
     assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Explanation level for this chat"));
+}
+
+#[test]
+fn narrow_chat_keeps_command_actions_clickable_beside_the_pdf() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    draw(&workspace, 144, 43);
+    for _ in 0..8 {
+        prefix(&mut workspace, 'L');
+    }
+
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("/lev".into()));
+    let chat = draw(&workspace, 144, 43);
+    let (start, row) = label_location(&chat, "Enter Select");
+    let column = (start..chat.area.right())
+        .find(|&x| chat[(x, row)].symbol() == "A")
+        .expect("Actions in the Chat footer");
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(click, chat.area));
+    let actions = text(&draw(&workspace, 144, 43));
+    assert!(actions.contains("Complete command"), "{actions}");
 }
 
 #[test]

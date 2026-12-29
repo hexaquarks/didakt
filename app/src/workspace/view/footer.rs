@@ -1522,8 +1522,13 @@ fn suggestion_controls(footer: &mut PaneFooter, standalone: bool) {
         footer.shortcut(dismiss, "Esc", "Dismiss");
     } else {
         footer.gap = 1;
-        let escape = compact_shortcut("Esc", "Dismiss", theme::muted());
         let enter = compact_shortcut("Enter", "Select", theme::muted());
+        let mut escape = compact_shortcut("Esc", "Dismiss", theme::muted());
+        let controls_width = enter.width() + escape.width() + footer.gap;
+        if controls_width + footer.gap + "Actions".len() > footer.width {
+            escape = compact_shortcut("Esc", "Hide", theme::muted());
+        }
+
         if enter.width() + escape.width() + footer.gap <= footer.width {
             footer.push(enter, Some(select));
             footer.push(escape, Some(dismiss));
