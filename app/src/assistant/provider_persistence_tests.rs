@@ -228,7 +228,9 @@ fn locked_flash_retry_and_service_return_never_silently_write_plaintext() {
     wait_screen(&mut app, "› Cancel");
     press(&mut app, KeyCode::Down, None);
     assert!(!render(&app, 20, 5).contains("Save plaintext key"));
-    press(&mut app, KeyCode::Enter, None);
+    // Keep the clipped frame active. The press helper redraws at full size before Enter.
+    assert!(app.handle_provider_dialog(Event::Key(KeyEvent::from(KeyCode::Enter))));
+    assert!(!sandbox.keys().exists());
     assert!(render_dialog(&app).contains("› Save plaintext key"));
 
     let store = Arc::new(MemoryStore::default());
