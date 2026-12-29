@@ -715,8 +715,8 @@ fn with_marker<'a>(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AnswerView {
-    Chat,
+enum AnswerView<'a> {
+    Chat(&'a str),
     Findings,
 }
 
@@ -731,7 +731,7 @@ fn layout_reply(
             &turn.answer,
             &turn.cited_pages,
             width,
-            AnswerView::Chat,
+            AnswerView::Chat(&turn.question),
             links,
             wraps,
         ),
@@ -748,7 +748,7 @@ fn completed_answer_rows(
     source: &str,
     cited_pages: &[usize],
     width: usize,
-    view: AnswerView,
+    view: AnswerView<'_>,
     links: &mut Vec<Link>,
     wraps: &mut SoftWraps,
 ) -> Vec<Line<'static>> {
@@ -764,14 +764,18 @@ fn completed_answer_rows(
         let content = line.trim_end_matches('\n');
         if let Some(pages) = citations::validated_pages(content, cited_pages) {
             let passage = source[passage_start..line_start].trim_end_matches('\n');
-            let placement = citations::placement(passage);
+            let passage = match view {
+                AnswerView::Chat(question) => citations::chat_prose(passage, &pages, question),
+                AnswerView::Findings => Cow::Borrowed(passage),
+            };
+            let placement = citations::placement(&passage);
             if let Some(previous) = pending.take()
                 && (previous != pages || !placement.continues_section)
             {
                 citations::append_links(&mut rows, links, &previous, width, false);
             }
 
-            append_completed_markdown(&mut rows, passage, width, view, wraps);
+            append_completed_markdown(&mut rows, &passage, width, view, wraps);
             if view == AnswerView::Findings {
                 let style = Style::new().fg(theme::REFERENCE_TEXT);
                 rows.extend(styled_plain_rows(content, width, style));
@@ -799,7 +803,7 @@ fn append_answer_tail(
     rows: &mut Vec<Line<'static>>,
     tail: &str,
     width: usize,
-    view: AnswerView,
+    view: AnswerView<'_>,
     wraps: &mut SoftWraps,
 ) {
     let body = tail
@@ -817,7 +821,7 @@ fn append_answer_tail(
 
     let style = theme::muted().add_modifier(Modifier::BOLD);
     rows.extend(styled_plain_rows(EVIDENCE_LIMIT_HEADING, width, style));
-    if view == AnswerView::Chat {
+    if matches!(view, AnswerView::Chat(_)) {
         rows.push(Line::default());
     }
 
@@ -836,15 +840,15 @@ fn append_completed_markdown(
     rows: &mut Vec<Line<'static>>,
     source: &str,
     width: usize,
-    view: AnswerView,
+    view: AnswerView<'_>,
     wraps: &mut SoftWraps,
 ) {
     let markdown = match view {
-        AnswerView::Chat => markdown::Markdown::parse_chat(source, width),
+        AnswerView::Chat(_) => markdown::Markdown::parse_chat(source, width),
         AnswerView::Findings => markdown::Markdown::parse(source, width),
     };
     let markdown = match view {
-        AnswerView::Chat => protect_chat_text(source, markdown),
+        AnswerView::Chat(_) => protect_chat_text(source, markdown),
         AnswerView::Findings => protect_citation_text(source, markdown),
     };
     if markdown.text.is_empty() {
@@ -856,7 +860,7 @@ fn append_completed_markdown(
     }
 
     match view {
-        AnswerView::Chat => markdown.append_chat_rows(width, rows, wraps),
+        AnswerView::Chat(_) => markdown.append_chat_rows(width, rows, wraps),
         AnswerView::Findings => rows.extend(markdown.rows(width)),
     }
 }

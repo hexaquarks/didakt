@@ -434,6 +434,61 @@ fn math_waits_for_the_full_length_of_each_delimiter() {
 }
 
 #[test]
+fn only_the_matching_passage_loses_its_redundant_page_list() {
+    let turn = Turn {
+        question: "How are the tracks edited?".into(),
+        answer: concat!(
+            "They write edited tracks as code [2, 4, 6].\n",
+            "[PDF p. 2] [PDF p. 4] [PDF p. 6]\n\n",
+            "They write the output as code [2, 4, 6].\n[PDF p. 2]\n\n",
+            "Evidence limit\nMissing context [2, 4, 6]."
+        )
+        .into(),
+        cited_pages: vec![2, 4, 6],
+    };
+
+    for width in [16, 80] {
+        let rows = answer_rows(Reply::Complete(&turn), width);
+        let rendered = rows.iter().map(contents).collect::<String>();
+        assert_source_preserved(
+            concat!(
+                "They write edited tracks as code. [p. 2] [p. 4] [p. 6] ",
+                "They write the output as code [2, 4, 6]. [p. 2] ",
+                "Evidence limit Missing context [2, 4, 6]."
+            ),
+            &rendered,
+        );
+    }
+}
+
+#[test]
+fn ambiguous_numbers_remain_part_of_the_passage() {
+    let pages = citations::validated_pages("[PDF p. 2] [PDF p. 4] [PDF p. 6]", &[2, 4, 6]).unwrap();
+    let question = "What did they find?";
+    for passage in [
+        "The result is [2, 4, 6].",
+        "The model predicts [2, 4, 6].",
+        "Smith et al. report similar findings [2, 4, 6].",
+        "The vector is [2, 4, 6].",
+        "See prior work [2, 4, 6].",
+        "They write edited tracks as code [2, 6, 4].",
+        "They write edited tracks as code [2, 4].",
+        "They write edited tracks as code [2, 4, 7].",
+        "They write edited tracks as code [2, 4, 6](https://example.org).",
+        "They write edited tracks as code `[2, 4, 6]`.",
+        "~~~text\nThey write edited tracks as code [2, 4, 6].",
+        "    They write edited tracks as code [2, 4, 6].",
+        "[2, 4, 6].",
+    ] {
+        assert_eq!(citations::chat_prose(passage, &pages, question), passage);
+    }
+
+    let answer = "They write edited tracks as code [2, 4, 6].";
+    let question = "Which pages describe the edits?";
+    assert_eq!(citations::chat_prose(answer, &pages, question), answer);
+}
+
+#[test]
 fn citation_stays_outside_an_unclosed_fence() {
     let source = "## Details\n\n```text\n**literal**\n[PDF p. 2] [PDF p. 3]\n\nEvidence limit\nOnly two excerpts.";
     let turn = Turn {

@@ -133,6 +133,8 @@ fn explanations_and_questions_share_narrow_pane_guidance() {
     for action in [Action::Explain, Action::Question("What was measured?")] {
         let (instructions, _) = pages_for(&pages, 1, ExplanationLevel::Intermediate, action);
 
+        assert!(instructions.contains("only in each passage's pages array"));
+        assert!(instructions.contains("bare lists like [2, 4, 6]"));
         assert!(instructions.contains("one short sentence"));
         assert!(instructions.contains("simple question, stop there"));
         assert!(instructions.contains("one or two short sentences"));

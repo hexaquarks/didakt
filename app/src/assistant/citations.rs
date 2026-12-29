@@ -1,5 +1,6 @@
 //! Chat links come only from validated passage endings, never from rendered Markdown.
 
+use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -31,6 +32,92 @@ pub(super) fn validated_pages(line: &str, cited_pages: &[usize]) -> Option<Vec<N
     }
 
     Some(pages)
+}
+
+// Bare numbers have no provenance. Only collapse a complete, ordered page list
+// at the end of plain prose. Keep short lists and possible literal answers.
+pub(super) fn chat_prose<'a>(
+    passage: &'a str,
+    pages: &[NonZeroUsize],
+    question: &str,
+) -> Cow<'a, str> {
+    let original = Cow::Borrowed(passage);
+    let Some((prose, numbers)) = passage.strip_suffix("].").and_then(|s| s.rsplit_once(" ["))
+    else {
+        return original;
+    };
+
+    const MIN_PAGE_LIST: usize = 3;
+    let expected = pages.iter().map(ToString::to_string);
+    if pages.len() < MIN_PAGE_LIST || numbers.split(", ").ne(expected) {
+        return original;
+    }
+
+    if !prose.ends_with(char::is_alphabetic) || prose.contains(['[', ']', '`', '~', '$', '>', '"'])
+    {
+        return original;
+    }
+
+    if ambiguous_page_list(question, prose) {
+        return original;
+    }
+
+    // In particular, indented code can look exactly like an ordinary sentence.
+    for event in Parser::new_ext(passage, Options::ENABLE_TABLES) {
+        match event {
+            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => {}
+            Event::Text(_) | Event::SoftBreak => {}
+            _ => return original,
+        }
+    }
+
+    Cow::Owned(format!("{prose}."))
+}
+
+fn ambiguous_page_list(question: &str, prose: &str) -> bool {
+    // A literal result or bibliography can coincide with the supporting pages.
+    let last_word = prose.split_whitespace().next_back().unwrap_or_default();
+    let introduces_value = matches!(
+        last_word,
+        "is" | "are" | "was" | "were" | "returns" | "outputs" | "equals" | "predicts" | "gives"
+    );
+    if introduces_value || question.contains('[') {
+        return true;
+    }
+
+    let page_terms = ["page", "pages", "pp", "pagination"];
+    let reference_terms = [
+        "ref",
+        "refs",
+        "reference",
+        "references",
+        "cite",
+        "cited",
+        "citation",
+        "citations",
+    ];
+    let data_terms = [
+        "array", "vector", "list", "values", "indices", "sequence", "numbers",
+    ];
+    let related_work = [
+        "prior",
+        "previous",
+        "studies",
+        "papers",
+        "see",
+        "bibliography",
+        "al",
+    ];
+
+    [question, prose].into_iter().any(|text| {
+        let lowercase = text.to_ascii_lowercase();
+        lowercase.split(|c: char| !c.is_alphabetic()).any(|word| {
+            page_terms.contains(&word)
+                || reference_terms.contains(&word)
+                || data_terms.contains(&word)
+                || related_work.contains(&word)
+        })
+    })
 }
 
 pub(super) struct Placement {
