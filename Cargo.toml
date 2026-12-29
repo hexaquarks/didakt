@@ -84,7 +84,7 @@ dbus = "0.9"
 dbus-secret-service = { version = "4", features = ["crypto-rust"] }
 
 [target.'cfg(unix)'.dev-dependencies]
-nix = { version = "0.31", features = ["resource"] }
+nix = { version = "0.31", features = ["resource", "term"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"

@@ -1562,6 +1562,74 @@ mod tests {
 
     use super::{batch_tmux_upload, encode_monochrome, fit_reader_pixels, wrap_passthrough};
 
+    #[cfg(unix)]
+    #[test]
+    fn direct_terminal_uses_reported_graphics_over_program_hints() {
+        use std::{env, fs::File, io::Write, process::Command, thread};
+
+        use nix::sys::termios::{SetArg, cfmakeraw, tcgetattr, tcsetattr};
+
+        use super::{GraphicsBackend, ProtocolType, QueryStdioOptions, query_terminal};
+
+        const EXPECTED: &str = "DIDAKT_TEST_DIRECT_BACKEND";
+        if let Ok(expected) = env::var(EXPECTED) {
+            let (backend, _) = query_terminal(QueryStdioOptions::default()).unwrap();
+            match backend {
+                GraphicsBackend::Fixed(picker) => {
+                    assert_eq!(expected, "sixel");
+                    assert_eq!(picker.protocol_type(), ProtocolType::Sixel);
+                }
+                GraphicsBackend::Halfblocks { cell, .. } => {
+                    assert_eq!(expected, "text");
+                    assert_eq!((cell.width, cell.height), (8, 17));
+                }
+                _ => panic!("unexpected direct graphics backend"),
+            }
+            return;
+        }
+
+        // Isolate terminal environment variables and stdin from parallel tests.
+        for (program, attributes, expected) in [
+            ("konsole", "?62;1;4", "sixel"),
+            ("vscode", "?1;2", "text"),
+            ("vscode", "?62;4;9;22", "sixel"),
+        ] {
+            let pty = nix::pty::openpty(None, None).unwrap();
+            let mut mode = tcgetattr(&pty.slave).unwrap();
+            cfmakeraw(&mut mode);
+            tcsetattr(&pty.slave, SetArg::TCSANOW, &mode).unwrap();
+
+            let mut master = File::from(pty.master);
+            write!(master, "\x1b[{attributes}c\x1b[6;17;8t\x1b[0n").unwrap();
+
+            let mut child = Command::new(env::current_exe().unwrap());
+            child
+                .args(["--exact", thread::current().name().unwrap()])
+                .stdin(pty.slave)
+                .env(EXPECTED, expected)
+                .env("TERM", "xterm-256color")
+                .env("TERM_PROGRAM", program)
+                .env_remove("TMUX")
+                .env_remove("TMUX_PANE")
+                .env_remove("WEZTERM_EXECUTABLE")
+                .env_remove("KONSOLE_VERSION");
+            if program == "konsole" {
+                child.env("KONSOLE_VERSION", "251203");
+            }
+
+            let output = child.output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{program}: {stdout}"
+            );
+            assert!(
+                stdout.contains("\x1b[c"),
+                "{program} did not request device attributes"
+            );
+        }
+    }
+
     #[test]
     fn unprobed_renderer_keeps_color_until_terminal_detection() {
         use super::{DEFAULT_CELL_SIZE, GraphicsBackend};
