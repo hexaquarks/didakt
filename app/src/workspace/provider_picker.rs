@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 
-use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Position, Rect},
@@ -20,6 +20,7 @@ use crate::{
 };
 
 const OPTION_COUNT: usize = Provider::ALL.len() + 1;
+const CUSTOM_MIN_WIDTH: u16 = 30;
 const HEIGHT: u16 = 23;
 const SECTION_HEIGHT: u16 = OPTION_COUNT as u16 + 4;
 
@@ -63,18 +64,21 @@ pub(super) fn compact_button(choice: Sources) -> Line<'static> {
     theme::shortcuts(&[("u", &label(choice, true))])
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Control {
     Choice(Sources),
     Settings,
     Custom,
+    Toggle,
     Apply,
     Cancel,
 }
 
 pub(super) struct Picker {
     choice: Sources,
-    focus: Sources,
+    // Keep the list anchored to the last choice while the footer has focus.
+    cursor: Cell<Control>,
+    footer_focus: Cell<Option<Control>>,
     browse: bool,
     all: Cell<Rect>,
     custom: Cell<Rect>,
@@ -152,8 +156,8 @@ impl Dialog {
 impl Picker {
     pub(super) fn refresh(&mut self, enabled: Sources) {
         self.enabled = enabled;
-        if !self.available(self.focus) {
-            self.focus = Sources::ALL;
+        if !self.available(self.cursor_row()) {
+            self.focus_choice(Sources::ALL);
         }
         self.scroll.get_mut().reveal_selection();
     }
@@ -165,21 +169,29 @@ impl Picker {
         } else {
             ("(*)", "( )")
         };
-        let mode = |selected, text| {
+        let mode = |selected, text, control| {
             let mark = if selected { on } else { off };
-            let style = if selected {
+            let style = if self.focus() == control {
+                theme::selected_control(theme::TEXT)
+            } else if selected {
                 theme::page_title(true)
             } else {
                 theme::muted()
             };
             Span::styled(format!("{mark} {text}"), style)
         };
-        let mut label = Line::from(mode(all, "All enabled"));
+        let all_control = Control::Choice(Sources::ALL);
+        let mut label = Line::from(mode(all, "All enabled", all_control));
         self.all
             .set(Rect::new(area.x, area.y, 2 + label.width() as u16, 1));
-        if area.width >= 30 {
-            label.push_span("   ");
-            let custom = mode(!all, "Custom");
+        if area.width >= CUSTOM_MIN_WIDTH {
+            let gap = if self.focus() == Control::Custom {
+                format!(" {} ", theme::LIST_POINTER)
+            } else {
+                "   ".into()
+            };
+            label.push_span(gap);
+            let custom = mode(!all, "Custom", Control::Custom);
             self.custom.set(Rect::new(
                 area.x + 2 + label.width() as u16,
                 area.y,
@@ -201,13 +213,13 @@ impl Picker {
             label.push_span(summary);
         }
         frame.render_widget(
-            theme::choice_line(label, self.focus == Sources::ALL, true),
+            theme::choice_line(label, self.focus() == all_control, true),
             area,
         );
     }
 
     fn toggle(&mut self, choice: Sources) {
-        self.focus = choice;
+        self.focus_choice(choice);
         self.save_failed = false;
         if choice == Sources::ALL {
             self.choice = Sources::ALL;
@@ -233,7 +245,12 @@ impl Picker {
     }
 
     fn dialog(&self, screen: Rect) -> Dialog {
-        Dialog::new(screen, self.focus, self.enabled, &self.scroll.borrow())
+        Dialog::new(
+            screen,
+            self.cursor_row(),
+            self.enabled,
+            &self.scroll.borrow(),
+        )
     }
 
     fn target(&self, point: Position, screen: Rect) -> Option<Control> {
@@ -258,7 +275,7 @@ impl Picker {
             return Some(Control::Apply);
         }
         if toggle.contains(point) {
-            return Some(Control::Choice(self.focus));
+            return Some(self.cursor.get());
         }
 
         dialog
@@ -273,20 +290,91 @@ impl Picker {
         choice.intersect(self.enabled) != Sources::UNAVAILABLE
     }
 
-    fn navigate(&mut self, forward: bool) {
+    fn focus_choice(&mut self, choice: Sources) {
+        self.footer_focus.set(None);
+        self.cursor.set(Control::Choice(choice));
         self.scroll.get_mut().reveal_selection();
-        let mut choices = options(self.enabled);
-        if !forward {
-            choices.reverse();
+    }
+
+    fn focus(&self) -> Control {
+        self.footer_focus.get().unwrap_or(self.cursor.get())
+    }
+
+    fn cursor_row(&self) -> Sources {
+        match self.cursor.get() {
+            Control::Choice(choice) => choice,
+            _ => Sources::ALL,
         }
+    }
 
-        let mut remaining = choices.into_iter();
-        remaining.find(|&choice| choice == self.focus);
+    fn footer_controls(&self) -> impl Iterator<Item = (Control, Rect)> {
+        let [apply, cancel, toggle] = self.actions.get();
+        [
+            (Control::Apply, apply),
+            (Control::Cancel, cancel),
+            (Control::Toggle, toggle),
+            (Control::Settings, self.settings.get()),
+        ]
+        .into_iter()
+        .filter(|(_, area)| !area.is_empty())
+    }
 
-        self.focus = remaining
-            .chain(choices)
-            .find(|&choice| self.available(choice))
-            .unwrap_or(Sources::ALL);
+    fn change_section(&mut self, forward: bool) {
+        let first_provider = options(self.enabled)[1];
+        let footer = self.footer_controls().next().map(|(control, _)| control);
+        let modes = Control::Choice(Sources::ALL);
+        let providers = Control::Choice(first_provider);
+
+        let next = match (self.focus(), forward) {
+            (Control::Choice(Sources::ALL) | Control::Custom, true) => providers,
+            (Control::Choice(Sources::ALL) | Control::Custom, false) => footer.unwrap_or(providers),
+            (Control::Choice(_), true) => footer.unwrap_or(modes),
+            (Control::Choice(_), false) => modes,
+            (_, true) => modes,
+            (_, false) => providers,
+        };
+        match next {
+            Control::Choice(choice) => self.focus_choice(choice),
+            action => self.footer_focus.set(Some(action)),
+        }
+    }
+
+    fn navigate(&mut self, forward: bool, dialog: &Dialog) {
+        match self.focus() {
+            Control::Choice(Sources::ALL) | Control::Custom => {
+                if forward && dialog.options[0].width >= CUSTOM_MIN_WIDTH {
+                    self.cursor.set(Control::Custom);
+                } else if !forward {
+                    self.focus_choice(Sources::ALL);
+                }
+            }
+            Control::Choice(current) => {
+                let mut providers = ORDER;
+                if !forward {
+                    providers.reverse();
+                }
+
+                let mut choices = providers.into_iter().map(Sources::only);
+                choices.find(|&choice| choice == current);
+                if let Some(next) = choices.find(|&choice| self.available(choice)) {
+                    self.focus_choice(next);
+                }
+            }
+            current => {
+                let controls: Vec<_> = self.footer_controls().map(|(control, _)| control).collect();
+                let Some(index) = controls.iter().position(|&control| control == current) else {
+                    return;
+                };
+                let next = if forward {
+                    index + 1
+                } else {
+                    index.saturating_sub(1)
+                };
+                if let Some(&action) = controls.get(next) {
+                    self.footer_focus.set(Some(action));
+                }
+            }
+        }
     }
 
     fn scroll_list(&mut self, mouse: crossterm::event::MouseEvent, dialog: &Dialog) -> bool {
@@ -310,7 +398,7 @@ impl Picker {
             };
             // A viewport containing only disabled rows must not toggle an offscreen choice.
             if let Some(choice) = next.or_else(|| choices.first().copied()) {
-                self.focus = choice;
+                self.focus_choice(choice);
             }
         }
         true
@@ -323,26 +411,30 @@ impl Picker {
             Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
                 KeyCode::Esc => return Some(Control::Cancel),
                 KeyCode::Char('s') if visible => return Some(Control::Settings),
-                KeyCode::Right if self.focus == Sources::ALL && visible => {
-                    return Some(Control::Custom);
-                }
-                KeyCode::Left if self.focus == Sources::ALL && visible => {
-                    return Some(Control::Choice(Sources::ALL));
-                }
-                KeyCode::Home | KeyCode::End => {
-                    self.focus = Sources::ALL;
-                    self.scroll.get_mut().reveal_selection();
-                    if key.code == KeyCode::End {
-                        self.navigate(false);
+                KeyCode::Tab => self.change_section(!key.modifiers.contains(KeyModifiers::SHIFT)),
+                KeyCode::BackTab => self.change_section(false),
+                KeyCode::Home => self.focus_choice(Sources::ALL),
+                KeyCode::End => {
+                    if let Some(last) = ORDER.into_iter().rfind(|&p| self.enabled.allows(p)) {
+                        self.focus_choice(Sources::only(last));
                     }
                 }
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => self.navigate(false),
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => self.navigate(true),
-                KeyCode::Enter if visible && key.kind == KeyEventKind::Press => {
-                    return Some(Control::Apply);
+                KeyCode::Up | KeyCode::Left | KeyCode::Char('k' | 'h') => {
+                    self.navigate(false, &dialog)
                 }
-                KeyCode::Char(' ') if visible && key.kind == KeyEventKind::Press => {
-                    return Some(Control::Choice(self.focus));
+                KeyCode::Down | KeyCode::Right | KeyCode::Char('j' | 'l') => {
+                    self.navigate(true, &dialog);
+                }
+                KeyCode::Enter | KeyCode::Char(' ')
+                    if visible && key.kind == KeyEventKind::Press =>
+                {
+                    return Some(match self.focus() {
+                        Control::Choice(_) | Control::Custom if key.code == KeyCode::Enter => {
+                            Control::Apply
+                        }
+                        Control::Choice(_) | Control::Custom | Control::Toggle => self.cursor.get(),
+                        action => action,
+                    });
                 }
                 _ => {}
             },
@@ -391,9 +483,13 @@ impl Picker {
         };
         theme::draw_dialog(frame, dialog.area, title);
 
+        if self.cursor.get() == Control::Custom && dialog.options[0].width < CUSTOM_MIN_WIDTH {
+            self.cursor.set(Control::Choice(Sources::ALL));
+        }
         self.all.set(Rect::ZERO);
         self.custom.set(Rect::ZERO);
         self.settings.set(Rect::ZERO);
+        self.draw_footer(frame, &dialog);
         let active = self.choice.intersect(self.enabled);
         let mut first_disabled = true;
         for (area, choice) in dialog.options.into_iter().zip(options(self.enabled)) {
@@ -436,7 +532,7 @@ impl Picker {
                 frame.render_widget(label, title);
                 first_disabled = false;
             }
-            let focused = self.focus == choice;
+            let focused = self.focus() == Control::Choice(choice);
             let mut line = if disabled {
                 Line::from(vec![
                     Span::raw("  "),
@@ -462,15 +558,21 @@ impl Picker {
             provider_catalog::columns(frame, area, Some(provider), disabled);
         }
 
+        if dialog.labels_visible() {
+            self.scroll
+                .borrow_mut()
+                .draw(frame, dialog.list, dialog.rows, dialog.start, true);
+        }
+    }
+
+    fn draw_footer(&self, frame: &mut Frame, dialog: &Dialog) {
         if !dialog.labels_visible() {
             self.scroll.borrow_mut().clear_geometry();
             self.actions.set([Rect::default(); 3]);
+            self.footer_focus.set(None);
             return;
         }
 
-        self.scroll
-            .borrow_mut()
-            .draw(frame, dialog.list, dialog.rows, dialog.start, true);
         view::draw_footer_rule(frame, dialog.rule);
         let mut footer = dialog.footer;
         for label in ["Provider settings", "Settings"] {
@@ -490,8 +592,21 @@ impl Picker {
         self.actions.set(view::draw_checklist_actions(
             frame,
             footer,
-            self.available(self.focus),
+            self.available(self.cursor_row()),
         ));
+
+        if let Some(focused) = self.footer_focus.get() {
+            if let Some((_, area)) = self
+                .footer_controls()
+                .find(|(action, _)| *action == focused)
+            {
+                frame
+                    .buffer_mut()
+                    .set_style(area, theme::selected_control(theme::TEXT).underlined());
+            } else {
+                self.footer_focus.set(None);
+            }
+        }
     }
 }
 
@@ -513,7 +628,8 @@ impl Workspace {
         };
         self.provider_picker = Some(Picker {
             choice,
-            focus,
+            cursor: Cell::new(Control::Choice(focus)),
+            footer_focus: Cell::default(),
             browse: self.browse.is_some(),
             settings: Cell::default(),
             all: Cell::default(),
@@ -538,11 +654,11 @@ impl Workspace {
                 if picker.choice == Sources::ALL
                     && let Some(provider) = ORDER.into_iter().find(|&p| picker.enabled.allows(p))
                 {
-                    picker.focus = Sources::only(provider);
-                    if picker.focus != picker.enabled {
-                        picker.choice = picker.focus;
+                    let first = Sources::only(provider);
+                    picker.focus_choice(first);
+                    if first != picker.enabled {
+                        picker.choice = first;
                     }
-                    picker.scroll.get_mut().reveal_selection();
                 }
             }
             Some(Control::Settings) => {
@@ -567,6 +683,143 @@ impl Workspace {
         }
         true
     }
+}
+
+#[test]
+fn mode_navigation_stops_at_each_edge_without_changing_the_draft() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    let screen = Rect::new(0, 0, 144, 43);
+
+    for (next, previous) in [
+        (KeyCode::Down, KeyCode::Up),
+        (KeyCode::Right, KeyCode::Left),
+        (KeyCode::Char('j'), KeyCode::Char('k')),
+        (KeyCode::Char('l'), KeyCode::Char('h')),
+    ] {
+        for _ in 0..2 {
+            assert_eq!(picker.handle(Event::Key(next.into()), screen), None);
+            assert_eq!(picker.focus(), Control::Custom);
+        }
+        for _ in 0..2 {
+            assert_eq!(picker.handle(Event::Key(previous.into()), screen), None);
+            assert_eq!(picker.focus(), Control::Choice(Sources::ALL));
+        }
+        assert_eq!(picker.choice, Sources::ALL);
+    }
+}
+
+#[test]
+fn tab_cycles_visible_sections_and_arrows_skip_disabled_providers() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    let screen = Rect::new(0, 0, 144, 43);
+    let backend = ratatui::backend::TestBackend::new(screen.width, screen.height);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+    for enabled in [Sources::ARXIV_OPEN_ALEX, Sources::ARXIV] {
+        picker.refresh(enabled);
+        terminal.draw(|frame| picker.draw(frame)).unwrap();
+        let first = Control::Choice(options(enabled)[1]);
+        let all = Control::Choice(Sources::ALL);
+
+        for (key, expected) in [
+            (KeyCode::Tab, first),
+            (KeyCode::Up, first),
+            (KeyCode::Down, Control::Choice(Sources::ARXIV)),
+            (KeyCode::Down, Control::Choice(Sources::ARXIV)),
+            (KeyCode::Tab, Control::Apply),
+            (KeyCode::Left, Control::Apply),
+            (KeyCode::Right, Control::Cancel),
+            (KeyCode::Char('j'), Control::Toggle),
+            (KeyCode::Down, Control::Settings),
+            (KeyCode::Right, Control::Settings),
+            (KeyCode::Tab, all),
+            (KeyCode::BackTab, Control::Apply),
+            (KeyCode::BackTab, first),
+            (KeyCode::BackTab, all),
+        ] {
+            assert_eq!(picker.handle(Event::Key(key.into()), screen), None);
+            assert_eq!(picker.focus(), expected, "{key:?}");
+            assert_eq!(picker.choice, Sources::ALL);
+        }
+    }
+}
+
+#[test]
+fn footer_activates_the_focused_action_and_preserves_the_draft_through_settings() {
+    let mut workspace = Workspace::default();
+    let screen = Rect::new(0, 0, 144, 43);
+    workspace.screen.set(screen);
+    workspace.open_provider_picker();
+    let backend = ratatui::backend::TestBackend::new(screen.width, screen.height);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    let picker = workspace.provider_picker.as_ref().unwrap();
+    terminal.draw(|frame| picker.draw(frame)).unwrap();
+
+    for key in [
+        KeyCode::Tab,
+        KeyCode::Char(' '),
+        KeyCode::Tab,
+        KeyCode::Right,
+        KeyCode::Right,
+        KeyCode::Right,
+        KeyCode::Enter,
+    ] {
+        let _ = workspace.handle_key(key.into());
+    }
+    assert!(workspace.settings.is_some());
+    let _ = workspace.handle_key(KeyCode::Esc.into());
+
+    let picker = workspace.provider_picker.as_ref().unwrap();
+    assert_eq!(picker.focus(), Control::Settings);
+    assert_eq!(
+        picker.choice,
+        Sources::ALL.toggle(Provider::OpenAlex).unwrap()
+    );
+
+    for key in [KeyCode::Left, KeyCode::Left, KeyCode::Enter] {
+        let _ = workspace.handle_key(key.into());
+    }
+    assert!(workspace.provider_picker.is_none());
+    assert_eq!(workspace.editor_settings.inbox_provider, Sources::ALL);
+}
+
+#[test]
+fn compact_picker_skips_hidden_actions_and_recovers_focus_after_resize() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    let draw = |picker: &Picker, width, height| {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|frame| picker.draw(frame)).unwrap();
+        Rect::new(0, 0, width, height)
+    };
+
+    let short = draw(picker, 36, 7);
+    picker.handle(Event::Key(KeyCode::BackTab.into()), short);
+    assert_eq!(picker.focus(), Control::Apply);
+    for _ in 0..3 {
+        picker.handle(Event::Key(KeyCode::Right.into()), short);
+    }
+    assert_eq!(picker.focus(), Control::Toggle);
+    assert_eq!(
+        picker.handle(Event::Key(KeyCode::Enter.into()), short),
+        Some(Control::Choice(Sources::ALL))
+    );
+
+    let tiny = draw(picker, 26, 5);
+    assert_eq!(picker.focus(), Control::Choice(Sources::ALL));
+    picker.handle(Event::Key(KeyCode::Down.into()), tiny);
+    assert_eq!(picker.focus(), Control::Choice(Sources::ALL));
+
+    picker.handle(Event::Key(KeyCode::BackTab.into()), tiny);
+    assert_eq!(picker.focus(), Control::Choice(Sources::OPEN_ALEX));
+    picker.handle(Event::Key(KeyCode::Tab.into()), tiny);
+    assert_eq!(picker.focus(), Control::Choice(Sources::ALL));
 }
 
 #[test]
@@ -671,7 +924,7 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         let picker = workspace.provider_picker.as_ref().unwrap();
         let visible = picker.dialog(screen).options;
         let last = visible.iter().rposition(|rect| !rect.is_empty()).unwrap();
-        assert_eq!(picker.focus, options(Sources::ALL)[last]);
+        assert_eq!(picker.cursor_row(), options(Sources::ALL)[last]);
         assert_eq!(picker.choice, Sources::ALL);
 
         draw(&workspace, Rect::new(0, 0, 80, 18));
@@ -689,7 +942,7 @@ fn short_picker_scrolls_to_doaj_and_back_without_changing_the_draft() {
         draw(&workspace, screen);
         workspace.handle_provider_picker(mouse(scrolled.options[1], MouseEventKind::ScrollUp));
         let picker = workspace.provider_picker.as_ref().unwrap();
-        assert_eq!(picker.focus, Sources::ALL);
+        assert_eq!(picker.cursor_row(), Sources::ALL);
         assert_eq!(picker.choice, Sources::ALL.toggle(Provider::Doaj).unwrap());
 
         let top = draw(&workspace, screen);

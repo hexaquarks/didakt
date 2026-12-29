@@ -58,6 +58,36 @@ test('filter drafts, keyboard traversal and favorites keep a separate selection'
     await expect(button(page, 'Expand Computer Science')).toBeAttached();
 });
 
+test('provider picker keeps movement within sections and preserves the draft', async ({ page }) => {
+    await page.keyboard.press('u');
+    const dialog = page.getByRole('dialog');
+    const all = button(dialog, 'All enabled');
+    const custom = button(dialog, 'Custom');
+
+    await page.keyboard.press('j');
+    await page.keyboard.press('ArrowDown');
+    await expect(custom).toBeFocused();
+    await expect(all).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('h');
+    await expect(all).toBeFocused();
+
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('k');
+    await expect(button(dialog, 'OpenAlex')).toBeFocused();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Tab');
+    await expect(button(dialog, 'Enter Apply')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(all).toBeFocused();
+    await expect(custom).toHaveAttribute('aria-pressed', 'true');
+
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('l');
+    await expect(button(dialog, 'Esc Cancel')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(button(page, /u All enabled/)).toBeVisible();
+});
+
 test('provider picker applies on Enter, cancels on Escape and limits the real catalog', async ({ page }) => {
     await page.keyboard.press('u');
     const dialog = page.getByRole('dialog');
@@ -66,6 +96,8 @@ test('provider picker applies on Enter, cancels on Escape and limits the real ca
     await expect(button(page, /u All enabled/)).toBeVisible();
     await page.keyboard.press('u');
     await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Tab');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Space');
     await page.keyboard.press('ArrowUp');

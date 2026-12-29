@@ -259,6 +259,51 @@
         }
     }
 
+    function navigateProviders(event: KeyboardEvent) {
+        const buttons = (selector: string) =>
+            Array.from(dialog.querySelectorAll<HTMLButtonElement>(selector));
+        const modes = buttons('.modes button');
+        const rows = buttons('.providers > button');
+        const footer = buttons('.dialog-footer button');
+        const sections = [modes, rows, footer];
+        const section = sections.findIndex((group) =>
+            group.some((button) => button === document.activeElement)
+        );
+
+        if (
+            event.key === 'Enter' &&
+            (sections[section] === modes || sections[section] === rows || event.target === dialog)
+        ) {
+            event.preventDefault();
+            applyProvider();
+            return;
+        }
+
+        if (event.key === 'Home' || event.key === 'End') {
+            event.preventDefault();
+            const target = event.key === 'Home' ? modes[0] : rows.at(-1);
+            target?.focus();
+            return;
+        }
+
+        if (event.key === 'Tab') {
+            event.preventDefault();
+            const step = event.shiftKey ? -1 : 1;
+            const next = (section + step + sections.length) % sections.length;
+            sections[next][0].focus();
+            return;
+        }
+
+        const previous = ['ArrowLeft', 'ArrowUp', 'h', 'k'].includes(event.key);
+        const next = ['ArrowRight', 'ArrowDown', 'l', 'j'].includes(event.key);
+        if (section >= 0 && (previous || next)) {
+            event.preventDefault();
+            const group = sections[section];
+            const index = group.findIndex((button) => button === document.activeElement);
+            group[index + (previous ? -1 : 1)]?.focus();
+        }
+    }
+
     function navigate(event: KeyboardEvent) {
         if (kind === 'about' && ['ArrowLeft', 'ArrowRight', 'Tab'].includes(event.key)) {
             event.preventDefault();
@@ -280,29 +325,7 @@
         }
 
         if (kind === 'providers') {
-            const options = Array.from(dialog.querySelectorAll<HTMLButtonElement>('.providers button'));
-            const current = options.findIndex((button) => document.activeElement === button);
-            if (event.key === 'Enter' && (current !== -1 || event.target === dialog)) {
-                event.preventDefault();
-                applyProvider();
-            } else if (current < 2 && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
-                event.preventDefault();
-                const custom = event.key === 'ArrowRight';
-                toggleProvider(custom ? 'Custom' : 'All enabled');
-                options[custom ? 2 : 0]?.focus();
-            } else if (event.key === 'Home' || event.key === 'End') {
-                event.preventDefault();
-                options[event.key === 'Home' ? 0 : options.length - 1]?.focus();
-            } else if (['Tab', 'ArrowDown', 'ArrowUp', 'j', 'k'].includes(event.key)) {
-                event.preventDefault();
-                const reverse = event.shiftKey || event.key === 'ArrowUp' || event.key === 'k';
-                const step = reverse ? -1 : 1;
-                let next = (current + step + options.length) % options.length;
-                if (next === 1 && event.key !== 'Tab') {
-                    next += step;
-                }
-                options[next]?.focus();
-            }
+            navigateProviders(event);
             return;
         }
         if ((kind === 'project-name' || renaming) && event.key === 'Tab') {

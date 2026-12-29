@@ -7653,8 +7653,12 @@ fn imported_stars_start_on_the_first_actual_subscription_in_sidebar_order() {
 
 fn keep_only_provider(workspace: &mut Workspace, position: usize) {
     press(workspace, KeyCode::Home);
+    press(workspace, KeyCode::Tab);
     for index in 1..=10 {
-        press(workspace, KeyCode::Down);
+        if index > 1 {
+            press(workspace, KeyCode::Down);
+        }
+
         if index != position {
             press(workspace, KeyCode::Char(' '));
         }
@@ -7690,7 +7694,8 @@ fn provider_picker_shows_keyboard_focus_separately_from_the_saved_choice() {
         press(&mut workspace, KeyCode::Char('u'));
 
         for (key, label) in [
-            (KeyCode::Char('j'), "OpenAlex"),
+            (KeyCode::Char('j'), "Custom"),
+            (KeyCode::Tab, "OpenAlex"),
             (KeyCode::End, "USGS"),
             (KeyCode::Char('k'), "eLife"),
             (KeyCode::Home, "All enabled"),
@@ -8683,7 +8688,7 @@ fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_r
         for _ in 0..2 {
             press(&mut workspace, KeyCode::Char('u'));
             press(&mut workspace, KeyCode::Home);
-            press(&mut workspace, KeyCode::Down);
+            press(&mut workspace, KeyCode::Tab);
             press(&mut workspace, KeyCode::Char(' '));
             press(&mut workspace, KeyCode::Enter);
         }

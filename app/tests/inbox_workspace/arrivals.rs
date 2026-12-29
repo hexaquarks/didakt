@@ -2010,6 +2010,7 @@ fn choose_provider(workspace: &mut Workspace, name: &str, width: u16, height: u1
     key(workspace, KeyCode::Home);
     key(workspace, KeyCode::Char(' '));
     key(workspace, KeyCode::Right);
+    key(workspace, KeyCode::Char(' '));
     if name != "OpenAlex" {
         click_label(workspace, width, height, &format!("☐ {name}"));
         click_label(workspace, width, height, "☑ OpenAlex");
