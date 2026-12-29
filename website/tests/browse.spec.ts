@@ -1,4 +1,4 @@
-import { test, expect, button, start } from './fixtures';
+import { selectOnlyProvider, test, expect, button, start } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
     await start(page);
@@ -63,9 +63,12 @@ test('provider picker applies on Enter, cancels on Escape and limits the real ca
     const dialog = page.getByRole('dialog');
     await button(dialog, 'arXiv').click();
     await page.keyboard.press('Escape');
-    await expect(button(page, /u All providers/)).toBeVisible();
+    await expect(button(page, /u All enabled/)).toBeVisible();
     await page.keyboard.press('u');
+    await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Space');
     await page.keyboard.press('Enter');
     await expect(button(page, /u arXiv/)).toBeVisible();
@@ -113,14 +116,14 @@ test('a filtered subject tap commits the filter and scopes results', async ({ pa
 
 test('provider visibility and toggling agree with the native tree', async ({ page }) => {
     await page.keyboard.press('u');
-    await button(page.getByRole('dialog'), 'arXiv').click();
+    await selectOnlyProvider(page.getByRole('dialog'), 'arXiv');
     await page.keyboard.press('Enter');
     await expect(button(page, /u arXiv/)).toBeVisible();
     await expect(button(page, 'Expand Dentistry')).toHaveCount(0);
     await page.keyboard.press('u');
     await page.keyboard.press('Space');
     await page.keyboard.press('Enter');
-    await expect(button(page, /u All providers/)).toBeVisible();
+    await expect(button(page, /u All enabled/)).toBeVisible();
     await expect(button(page, 'Expand Dentistry')).toBeAttached();
 });
 
@@ -195,7 +198,7 @@ test('recent papers prefill an editable search and submitted terms stay in the s
 
 test('DOAJ includes sample papers for a mapped subject', async ({ page }) => {
     await page.keyboard.press('u');
-    await button(page.getByRole('dialog'), 'DOAJ').click();
+    await selectOnlyProvider(page.getByRole('dialog'), 'DOAJ');
     await page.keyboard.press('Enter');
     await expect(button(page, /u DOAJ/)).toBeVisible();
 
@@ -213,7 +216,7 @@ test('switching to DOAJ clears citation sorting and offers relevance only for se
     await expect(button(page, 's Most cited')).toBeVisible();
 
     await page.keyboard.press('u');
-    await button(page.getByRole('dialog'), 'DOAJ').click();
+    await selectOnlyProvider(page.getByRole('dialog'), 'DOAJ');
     await page.keyboard.press('Enter');
     await expect(button(page, 's Newest')).toBeDisabled();
 
@@ -231,8 +234,8 @@ test('switching to DOAJ clears citation sorting and offers relevance only for se
 test('World Bank limits the subject tree to development', async ({ page }) => {
     await page.keyboard.press('u');
     const dialog = page.getByRole('dialog');
-    await expect(dialog.locator('.providers button')).toHaveCount(11);
-    await button(dialog, 'World Bank').click();
+    await expect(dialog.locator('.providers button')).toHaveCount(12);
+    await selectOnlyProvider(dialog, 'World Bank');
     await button(dialog, 'Enter Apply').click();
     await expect(button(page, 'Expand Agriculture & Biology')).toHaveCount(0);
     const filter = page.getByRole('textbox', { name: 'Filter subjects' });
@@ -249,10 +252,35 @@ test('USGS keeps newest order and only returns mapped sample papers', async ({ p
     await search.fill('crow');
     await search.press('Enter');
     await page.keyboard.press('u');
-    await button(dialog, 'USGS').click();
+    await selectOnlyProvider(dialog, 'USGS');
     await button(dialog, 'Enter Apply').click();
     await expect(button(page, 's Newest')).toBeDisabled();
     const results = page.locator('.open-paper');
     await expect(results.filter({ hasText: 'food caching in urban crows' })).toHaveCount(5);
     await expect(results.filter({ hasText: 'Jelbert' })).toHaveCount(0);
+});
+
+test('checking the final provider restores all enabled', async ({ page }) => {
+    await page.keyboard.press('u');
+    const dialog = page.getByRole('dialog');
+    await button(dialog, 'arXiv').click();
+    await expect(button(dialog, 'Custom')).toHaveAttribute('aria-pressed', 'true');
+    const count = dialog.getByText('9 of 10 selected');
+    await expect(count).toBeVisible();
+    await expect(count).toHaveCSS('white-space', 'nowrap');
+    await button(dialog, 'arXiv').click();
+    await expect(button(dialog, 'All enabled')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('applying unchanged providers keeps the selected paper in view', async ({ page }) => {
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    const paper = page.locator('.open-paper:visible').nth(16);
+    await paper.click();
+    await expect(paper).toHaveAttribute('aria-pressed', 'true');
+
+    await button(page, /u All enabled/).click();
+    await button(page.getByRole('dialog'), 'Enter Apply').click();
+    await expect(paper).toHaveAttribute('aria-pressed', 'true');
+    await expect(paper).toBeInViewport();
 });

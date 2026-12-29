@@ -267,7 +267,7 @@ fn settings_and_actions_dim_saved_covers_once_and_restores_the_original_image() 
 }
 
 fn saved_cover_cells(workspace: &Workspace) -> Vec<Cell> {
-    let mut terminal = Terminal::new(TestBackend::new(170, 30)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(200, 30)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
     terminal

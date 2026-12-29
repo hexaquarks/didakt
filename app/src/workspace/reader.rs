@@ -23,7 +23,7 @@ use crate::paper_source::PaperSource;
 use crate::pdf::PdfDocument;
 use crate::theme;
 
-use super::library::{Dashboard, SAVED_STATUS};
+use super::library::{Dashboard, REMOVING_STATUS, SAVED_STATUS};
 use super::pdf_loading::{PdfLoading, Surface};
 use super::view::draw_empty_state;
 
@@ -398,8 +398,13 @@ impl Reader {
 
         // The action includes one trailing space. Keep the title clear of the keycap too.
         let right_padding = theme::PANEL_PADDING.saturating_sub(1);
-        let action_width = (width + right_padding).min(area.width.saturating_sub(1));
-        let gutter = (action_width + theme::PANEL_PADDING).min(area.width.saturating_sub(1));
+        let available_width = area.width.saturating_sub(1);
+        let action_width = (width + right_padding).min(available_width);
+
+        // Reserve room for the widest bookmark state so a write cannot reflow the title.
+        let removing_width =
+            theme::keycap_action("s", REMOVING_STATUS, theme::muted()).width() as u16;
+        let gutter = (removing_width + right_padding + theme::PANEL_PADDING).min(available_width);
 
         let body_rows = if presentation.stacked_above_chat {
             self.minimum_compact_body_height(dashboard)

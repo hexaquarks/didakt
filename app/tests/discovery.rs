@@ -6061,12 +6061,12 @@ fn browse_pickers_restore_the_unsubmitted_search_and_do_not_trigger_shortcuts() 
         press(&mut workspace, KeyCode::Char('/'));
         assert!(workspace.handle_paste("coastal".into()));
         let draft = render(&workspace, width, height);
-        assert!(screen_text(&draft).contains("u All providers"), "{draft}");
+        assert!(screen_text(&draft).contains("u All enabled"), "{draft}");
 
         for (label, title) in [
             ("Any date", "Publication date"),
             ("Trending", "Hot this week"),
-            ("All providers", "Europe PMC"),
+            ("All enabled", "Europe PMC"),
         ] {
             assert!(mouse_at(&mut workspace, &mut terminal, label, LEFT_CLICK));
             let picker = render(&workspace, width, height);
@@ -6104,13 +6104,8 @@ fn browse_keycaps_stay_in_place_while_editing_and_shortcut_letters_enter_text() 
         workspace.take_discovery_update().unwrap();
 
         let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
-        let labels = ["Best match", "Any date", "Trending", "All providers"];
-        let shortcuts = [
-            "s Best match",
-            "d Any date",
-            "t Trending",
-            "u All providers",
-        ];
+        let labels = ["Best match", "Any date", "Trending", "All enabled"];
+        let shortcuts = ["s Best match", "d Any date", "t Trending", "u All enabled"];
         let positions = labels.map(|label| find_label_after_draw(&workspace, &mut terminal, label));
 
         for &(key, expected) in inputs {
@@ -7646,6 +7641,16 @@ fn imported_stars_start_on_the_first_actual_subscription_in_sidebar_order() {
     }
 }
 
+fn keep_only_provider(workspace: &mut Workspace, position: usize) {
+    press(workspace, KeyCode::Home);
+    for index in 1..=10 {
+        press(workspace, KeyCode::Down);
+        if index != position {
+            press(workspace, KeyCode::Char(' '));
+        }
+    }
+}
+
 #[test]
 fn provider_button_opens_at_the_displayed_browse_label() {
     for (width, height) in [(144, 43), (58, 18)] {
@@ -7655,7 +7660,7 @@ fn provider_button_opens_at_the_displayed_browse_label() {
         assert!(mouse_at(
             &mut workspace,
             &mut terminal,
-            "All providers",
+            "All enabled",
             LEFT_CLICK
         ));
         let screen = render(&workspace, width, height);
@@ -7675,10 +7680,10 @@ fn provider_picker_shows_keyboard_focus_separately_from_the_saved_choice() {
         press(&mut workspace, KeyCode::Char('u'));
 
         for (key, label) in [
-            (KeyCode::Char('j'), "arXiv"),
+            (KeyCode::Char('j'), "OpenAlex"),
             (KeyCode::End, "USGS"),
             (KeyCode::Char('k'), "eLife"),
-            (KeyCode::Home, "All providers"),
+            (KeyCode::Home, "All enabled"),
         ] {
             press(&mut workspace, key);
             let screen = render(&workspace, width, height);
@@ -7735,10 +7740,7 @@ fn returning_to_all_providers_keeps_the_displayed_favorite_and_opens_its_route()
         let providers = render(&workspace, width, height);
         assert!(providers.contains(provider), "{providers}");
 
-        for _ in 0..steps {
-            press(&mut workspace, KeyCode::Down);
-        }
-        press(&mut workspace, KeyCode::Char(' '));
+        keep_only_provider(&mut workspace, steps);
         press(&mut workspace, KeyCode::Enter);
         let selected = render(&workspace, width, height);
         assert!(selected.contains(provider), "{selected}");
@@ -7752,7 +7754,7 @@ fn returning_to_all_providers_keeps_the_displayed_favorite_and_opens_its_route()
         press(&mut workspace, KeyCode::Enter);
 
         let favorites = render(&workspace, width, height);
-        assert!(favorites.contains("All providers"), "{favorites}");
+        assert!(favorites.contains("All enabled"), "{favorites}");
         let label = if code == "cs" {
             "Computer Science"
         } else {
@@ -7791,10 +7793,7 @@ fn repository_filters_open_the_same_native_subject_after_restart() {
         press(&mut workspace, KeyCode::Char('u'));
         press(&mut workspace, KeyCode::Home);
         assert!(render(&workspace, 144, 43).contains("DOAJ"));
-        for _ in 0..5 + index {
-            press(&mut workspace, KeyCode::Down);
-        }
-        press(&mut workspace, KeyCode::Char(' '));
+        keep_only_provider(&mut workspace, 5 + index);
         press(&mut workspace, KeyCode::Enter);
 
         filter_subjects(&mut workspace, key);
@@ -8589,8 +8588,7 @@ fn filtered_provider_branches_expand_to_available_subjects_without_offering_a_st
         let providers = render(&workspace, width, height);
         assert!(providers.contains("arXiv"), "{providers}");
 
-        press(&mut workspace, KeyCode::Down);
-        press(&mut workspace, KeyCode::Char(' '));
+        keep_only_provider(&mut workspace, 2);
         press(&mut workspace, KeyCode::Enter);
         workspace.take_discovery_update();
 
@@ -8652,8 +8650,7 @@ fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_r
         let providers = render(&workspace, width, height);
         assert!(providers.contains("arXiv"), "{providers}");
 
-        press(&mut workspace, KeyCode::Down);
-        press(&mut workspace, KeyCode::Char(' '));
+        keep_only_provider(&mut workspace, 2);
         assert!(render(&workspace, width, height).contains("arXiv"));
         press(&mut workspace, KeyCode::Enter);
         let native = workspace.take_discovery_update().unwrap();
@@ -8671,9 +8668,10 @@ fn contextual_provider_changes_reroute_search_and_restore_only_matching_cached_r
         press(&mut workspace, KeyCode::Esc);
         assert_eq!(workspace.selected_paper(), Some(&selected));
 
-        for direction in [KeyCode::Down, KeyCode::Up] {
+        for _ in 0..2 {
             press(&mut workspace, KeyCode::Char('u'));
-            press(&mut workspace, direction);
+            press(&mut workspace, KeyCode::Home);
+            press(&mut workspace, KeyCode::Down);
             press(&mut workspace, KeyCode::Char(' '));
             press(&mut workspace, KeyCode::Enter);
         }
@@ -8693,10 +8691,7 @@ fn browse_sort_requires_a_provider_for_the_selected_subject() {
 
     press(&mut workspace, KeyCode::Char('u'));
     let _ = render(&workspace, 141, 35);
-    for _ in 0..3 {
-        press(&mut workspace, KeyCode::Down);
-    }
-    press(&mut workspace, KeyCode::Char(' '));
+    keep_only_provider(&mut workspace, 3);
     press(&mut workspace, KeyCode::Enter);
     let unavailable = render(&workspace, 141, 35);
     assert!(unavailable.contains("Europe PMC"), "{unavailable}");

@@ -2,7 +2,7 @@
     import { ArrowUpRight, Folder, X } from '@lucide/svelte';
     import { onMount, untrack } from 'svelte';
     import CopyButton from '../components/CopyButton.svelte';
-    import { providers, subjects, type Provider } from './catalog';
+    import { coverage, providers, subjects, type Provider } from './catalog';
     import { citationFor, styles, type Style } from './citations';
     import { doi, matchesPaper, paperById } from './papers';
     import { useWorkspace, type Dialog } from './workspace.svelte';
@@ -10,12 +10,24 @@
     let { kind, onreset }: { kind: Dialog; onreset: () => void } = $props();
     const w = useWorkspace();
     let dialog: HTMLDialogElement;
-    let provider = $state<Provider>('All providers');
-    let providerCursor = $state<Provider>('All providers');
+    type Option = Provider | 'All enabled' | 'Custom';
+    let provider = $state<Provider[]>([]);
+    let providerCursor = $state<Option>('All enabled');
+    const all = $derived(provider.length === providers.length);
 
-    function toggleProvider(name: Provider) {
+    function toggleProvider(name: Option) {
         providerCursor = name;
-        provider = provider === name ? 'All providers' : name;
+        if (name === 'All enabled') {
+            provider = [...providers];
+        } else if (name === 'Custom') {
+            if (all) {
+                provider = [providers[0]];
+            }
+        } else if (!provider.includes(name)) {
+            provider = providers.filter((item) => item === name || provider.includes(item));
+        } else if (provider.length > 1) {
+            provider = provider.filter((item) => item !== name);
+        }
     }
 
     const renaming = untrack(() => kind === 'rename-project');
@@ -103,10 +115,8 @@
             const first = dialog.querySelector<HTMLInputElement>('.addition input:enabled');
             (first ?? dialog.querySelector('input'))?.focus();
         } else if (kind === 'providers') {
-            provider = w.provider;
-            dialog
-                .querySelectorAll<HTMLButtonElement>('.providers button')
-                [providers.indexOf(provider)]?.focus();
+            provider = [...w.provider];
+            dialog.querySelector<HTMLButtonElement>('.providers button')?.focus();
         } else if (kind !== 'paper') {
             const first = dialog.querySelector<HTMLElement>(
                 'input, .choices button, .options button:enabled'
@@ -200,7 +210,16 @@
     }
 
     function applyProvider() {
-        w.provider = provider;
+        const changed =
+            provider.length !== w.provider.length || provider.some((name) => !w.provider.includes(name));
+        if (changed) {
+            if (w.collection === 'What’s new') {
+                w.inboxProviders = provider;
+            } else {
+                w.browseProviders = provider;
+            }
+        }
+
         close();
         w.focus('main');
     }
@@ -223,10 +242,23 @@
             if (event.key === 'Enter' && (current !== -1 || event.target === dialog)) {
                 event.preventDefault();
                 applyProvider();
+            } else if (current < 2 && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+                event.preventDefault();
+                const custom = event.key === 'ArrowRight';
+                toggleProvider(custom ? 'Custom' : 'All enabled');
+                options[custom ? 2 : 0]?.focus();
+            } else if (event.key === 'Home' || event.key === 'End') {
+                event.preventDefault();
+                options[event.key === 'Home' ? 0 : options.length - 1]?.focus();
             } else if (['Tab', 'ArrowDown', 'ArrowUp', 'j', 'k'].includes(event.key)) {
                 event.preventDefault();
                 const reverse = event.shiftKey || event.key === 'ArrowUp' || event.key === 'k';
-                options[(current + (reverse ? -1 : 1) + options.length) % options.length]?.focus();
+                const step = reverse ? -1 : 1;
+                let next = (current + step + options.length) % options.length;
+                if (next === 1 && event.key !== 'Tab') {
+                    next += step;
+                }
+                options[next]?.focus();
             }
             return;
         }
@@ -330,16 +362,35 @@
         </div>
     {:else if kind === 'providers'}
         <div class="options providers">
+            <div class="modes">
+                {#each ['All enabled', 'Custom'] as mode}
+                    <button
+                        aria-pressed={mode === 'Custom' ? !all : all}
+                        onfocus={() => (providerCursor = mode as Option)}
+                        onclick={() => toggleProvider(mode as Option)}
+                    >
+                        <span aria-hidden="true">{(mode === 'Custom' ? !all : all) ? '●' : '○'}</span>{mode}
+                    </button>
+                {/each}
+                <small>{provider.length} of {providers.length} selected</small>
+            </div>
             {#each providers as name}
+                {const [field, level, records] = $derived(coverage[name])}
                 <button
-                    aria-pressed={name === provider}
+                    aria-label={name}
+                    aria-pressed={provider.includes(name)}
                     onfocus={() => (providerCursor = name)}
                     onclick={(event) => {
                         toggleProvider(name);
                         event.currentTarget.focus();
                     }}
                 >
-                    <span aria-hidden="true">{name === provider ? '☑' : '☐'}</span>{name}
+                    <span aria-hidden="true">{provider.includes(name) ? '☑' : '☐'}</span>{name}
+                    <small>{field}</small>
+                    <span class={['scale', { low: level < 3, high: level > 3 }]} aria-hidden="true">
+                        {'■'.repeat(level)}{'□'.repeat(5 - level)}
+                    </span>
+                    <span class="records">{records}</span>
                 </button>
             {/each}
         </div>
@@ -788,6 +839,56 @@
         min-height: 24px;
         margin: 0;
         padding: 0 0.5ch;
+    }
+    .modes {
+        display: flex;
+        align-items: center;
+        gap: 1ch;
+        border-bottom: 1px solid var(--border);
+    }
+    .modes button {
+        width: auto;
+        white-space: nowrap;
+    }
+    .modes small {
+        margin-left: auto;
+        white-space: nowrap;
+    }
+    .providers > button {
+        display: grid;
+        grid-template-columns: 2ch 11ch 1fr 7ch 6ch;
+        text-align: left;
+    }
+    .providers small {
+        color: var(--muted);
+        font-size: inherit;
+    }
+    .providers .scale {
+        color: #efbd74;
+        letter-spacing: 0.25ch;
+    }
+    .providers .low {
+        color: #f3959c;
+    }
+    .providers .high {
+        color: #95d7ac;
+    }
+    .providers .records {
+        text-align: right;
+        color: inherit;
+    }
+    @media (max-width: 660px) {
+        .providers > button {
+            grid-template-columns: 2ch 1fr 7ch 6ch;
+        }
+        .providers > button small {
+            grid-column: 2/-1;
+            grid-row: 2;
+            font-size: 0.9em;
+        }
+        .modes {
+            flex-wrap: wrap;
+        }
     }
     .providers + .dialog-footer {
         justify-content: space-between;

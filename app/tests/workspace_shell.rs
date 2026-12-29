@@ -1832,6 +1832,90 @@ fn narrow_reader_preserves_zoom_and_the_bookmark_target_before_padding() {
 }
 
 #[test]
+fn reader_title_and_toolbar_stay_put_through_bookmark_writes() {
+    let long_title = "WorldShop: Training-Free Scene Editing for Interactive World Models";
+
+    for (title, widths) in [
+        (long_title, [120, 144]),
+        ("WorldShop: Scene Editing for World Models", [144, 160]),
+        ("WorldShop: Scene Editing", [120, COMPACT_COLUMNS]),
+    ] {
+        let profile = tempfile::tempdir().unwrap();
+        let mut workspace = offline_workspace_with_title(profile.path(), title);
+        let frame = draw(&workspace, COLUMNS, ROWS);
+        let (save, saved) = if text(&frame).contains('') {
+            ("s  ", "s  ")
+        } else {
+            ("s  Save ", "s  Saved")
+        };
+
+        let geometry = |frame: &Buffer, status: &str| {
+            let heading = label_location(frame, status).1;
+            let page = label_location(frame, "1/2");
+            let screen = text(frame);
+            let title_rows = || screen.lines().enumerate().skip(usize::from(heading));
+
+            title
+                .split_whitespace()
+                .map(|word| {
+                    title_rows()
+                        .take_while(|(row, _)| *row < usize::from(page.1))
+                        .find_map(|(row, line)| {
+                            let byte = line.find(word)?;
+                            Some((line[..byte].chars().count() as u16, row as u16))
+                        })
+                        .unwrap_or_else(|| panic!("Missing title word {word:?}\n{screen}"))
+                })
+                .chain([page, label_location(frame, "100%")])
+                .collect::<Vec<_>>()
+        };
+
+        for width in widths {
+            let before = draw(&workspace, width, ROWS);
+            press(&mut workspace, KeyCode::Char('s'));
+            let saving = draw(&workspace, width, ROWS);
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, width, ROWS)).contains(saved)
+            });
+            let saved_frame = draw(&workspace, width, ROWS);
+
+            let (column, row) = label_location(&saved_frame, saved);
+            let click = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert!(workspace.handle_mouse(click, saved_frame.area));
+            let confirm = text(&draw(&workspace, width, ROWS));
+            assert!(confirm.contains("Remove from Library?"), "{confirm}");
+            press(&mut workspace, KeyCode::Right);
+            press(&mut workspace, KeyCode::Enter);
+
+            let removing = draw(&workspace, width, ROWS);
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, width, ROWS)).contains(save)
+            });
+            let removed = draw(&workspace, width, ROWS);
+
+            let original = geometry(&before, save);
+            for (frame, status) in [
+                (saving, "s  Saving…"),
+                (saved_frame, saved),
+                (removing, "s  Removing…"),
+                (removed, save),
+            ] {
+                assert_eq!(
+                    geometry(&frame, status),
+                    original,
+                    "{width} columns, {status}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn reader_footers_stay_aligned_as_focus_moves() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace = offline_workspace(profile.path());
@@ -2640,7 +2724,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert_eq!(providers[(meter, bar)].bg, theme::READING_FILL);
         assert_eq!(providers[(balance - 3, bar)].bg, theme::READING_TRACK);
         let details = text(&providers);
-        assert!(details.contains("Papers across all fields"), "{details}");
+        assert!(details.contains("All disciplines"), "{details}");
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
@@ -2656,7 +2740,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         }
         let paused = draw(&workspace, width, height);
         assert_eq!(label_location(&paused, "☐ arXiv").0, second);
-        assert!(text(&paused).contains("Science and math preprints"));
+        assert!(text(&paused).contains("Physics, math & computing"));
         assert!(text(&paused).contains("3 seconds"));
         assert!(text(&paused).contains("Disabled"));
         press(&mut workspace, KeyCode::Up);
