@@ -95,6 +95,30 @@ fn stepper(area: Rect, label: &str) -> Vec<(Rect, String, bool)> {
 }
 
 impl SettingsDialog {
+    // Directional keys stop at the ends. Enter still cycles the current choice.
+    pub(super) fn step_choice(&mut self, preference: Preference, right: bool) {
+        let draft = &mut self.draft;
+        match preference {
+            Preference::InputMode => {
+                draft.input_mode = if right {
+                    EditorInputMode::Vim
+                } else {
+                    EditorInputMode::Standard
+                };
+            }
+            Preference::AutoCopy => draft.auto_copy = !right,
+            Preference::PdfFit => draft.pdf_fit = if right { PdfFit::Page } else { PdfFit::Width },
+            Preference::ChatLevel => {
+                let levels = super::ExplanationLevel::ALL;
+                let edge = if right { levels.last() } else { levels.first() };
+                if edge != Some(&draft.chat_level) {
+                    draft.chat_level = draft.chat_level.step(right);
+                }
+            }
+            Preference::Theme => {}
+        }
+    }
+
     pub(super) fn change(&mut self, preference: Preference, forward: bool) {
         self.general_scroll.get_mut().reveal_selection();
         let draft = &mut self.draft;

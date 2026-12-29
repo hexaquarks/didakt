@@ -1321,7 +1321,7 @@ fn editor_settings_apply_to_one_profile_and_survive_reopening() {
     assert_ne!(settings[status].fg, before[status].fg);
     assert!(text(&settings).contains("● Standard"));
 
-    press(&mut workspace, KeyCode::Right);
+    press(&mut workspace, KeyCode::Enter);
     let focused = draw(&workspace, COLUMNS, ROWS);
     assert!(text(&focused).contains("● Standard"));
     assert!(text(&focused).contains("❯ Input mode"));
@@ -1430,6 +1430,55 @@ fn settings_sidebar_stops_at_each_end_and_tab_cycles_regions() {
         check(&workspace, "Keybindings");
         press(&mut workspace, KeyCode::Char('k'));
         check(&workspace, "Paper provider");
+    }
+}
+
+#[test]
+fn settings_directional_keys_stay_in_their_region_and_stop_at_the_edges() {
+    for (width, height) in [(144, 43), (58, 18)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+
+        for (key, label) in [
+            (KeyCode::Left, "General"),
+            (KeyCode::Right, "Paper provider"),
+            (KeyCode::Char('l'), "Keybindings"),
+            (KeyCode::Right, "Keybindings"),
+            (KeyCode::Tab, "/ Search"),
+            (KeyCode::Char('h'), "/ Search"),
+            (KeyCode::BackTab, "Keybindings"),
+            (KeyCode::Char('h'), "Paper provider"),
+            (KeyCode::Tab, "☑ OpenAlex"),
+            (KeyCode::Left, "☑ OpenAlex"),
+            (KeyCode::BackTab, "Paper provider"),
+            (KeyCode::Left, "General"),
+        ] {
+            press(&mut workspace, key);
+            let screen = text(&draw(&workspace, width, height));
+            let (_, focused) = screen.split_once('❯').expect("visible focus");
+            assert!(focused.trim_start().starts_with(label), "{key:?}\n{screen}");
+        }
+
+        press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Right);
+        press(&mut workspace, KeyCode::Char('l'));
+        assert!(text(&draw(&workspace, width, height)).contains("● Vim"));
+
+        press(&mut workspace, KeyCode::Tab);
+        for (key, button) in [
+            (KeyCode::Up, "Cancel"),
+            (KeyCode::Down, "Apply"),
+            (KeyCode::Char('j'), "Apply"),
+            (KeyCode::Char('k'), "Cancel"),
+            (KeyCode::Char('j'), "Apply"),
+            (KeyCode::Up, "Cancel"),
+        ] {
+            press(&mut workspace, key);
+            let screen = text(&draw(&workspace, width, height));
+            assert!(screen.contains(&format!("❯ {button}")), "{key:?}\n{screen}");
+            assert!(screen.contains("● Vim"));
+            assert_eq!(workspace.editor_input_mode(), EditorInputMode::Standard);
+        }
     }
 }
 
@@ -1694,7 +1743,7 @@ fn short_settings_keep_editor_choices_separate_and_source_details_reachable() {
         let staged = draw(&workspace, width, height);
         assert!(text(&staged).contains("● Vim"));
         click_label(&mut workspace, &staged, "Paper provider");
-        press(&mut workspace, KeyCode::Right);
+        press(&mut workspace, KeyCode::Enter);
 
         let mut screen = text(&draw(&workspace, width, height));
         for _ in 0..8 {
@@ -2830,7 +2879,7 @@ fn paper_sources_distinguish_unknown_and_zero_and_require_one_provider() {
         let mut workspace = Workspace::default();
         prefix(&mut workspace, 's');
         press(&mut workspace, KeyCode::Down);
-        press(&mut workspace, KeyCode::Right);
+        press(&mut workspace, KeyCode::Enter);
 
         let unknown = text(&draw(&workspace, width, height));
         assert!(unknown.contains("Daily credits"), "{unknown}");

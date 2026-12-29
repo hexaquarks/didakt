@@ -459,14 +459,7 @@ impl SettingsDialog {
                     return true;
                 }
             }
-            Event::Key(key) if self.focus == Control::Bindings => {
-                if !self.bindings.searching()
-                    && matches!(key.code, KeyCode::Left | KeyCode::Char('h'))
-                {
-                    self.select(Control::Sidebar);
-                    return true;
-                }
-            }
+            Event::Key(_) if self.focus == Control::Bindings => {}
             Event::Mouse(mouse) if area.contains(Position::new(mouse.column, mouse.row)) => {
                 if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
                     self.select(Control::Bindings);
@@ -554,16 +547,13 @@ impl SettingsDialog {
                 Cancel | Apply => self.content_focus(),
                 _ => Sidebar,
             },
-            KeyCode::Down | KeyCode::Char('j') => return self.move_vertical(true),
-            KeyCode::Up | KeyCode::Char('k') => return self.move_vertical(false),
+            KeyCode::Down | KeyCode::Char('j') => return self.move_within_section(true),
+            KeyCode::Up | KeyCode::Char('k') => return self.move_within_section(false),
             KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l') => {
                 let right = matches!(key, KeyCode::Right | KeyCode::Char('l'));
                 match self.focus {
-                    Sidebar if right => self.content_focus(),
-                    Row(row) if row != Preference::Theme => return self.change(row, right),
-                    Source(_) | ReadableOnly if !right => Sidebar,
-                    Cancel if right => Apply,
-                    Apply if !right => Cancel,
+                    Sidebar | Cancel | Apply => return self.move_within_section(right),
+                    Row(row) => return self.step_choice(row, right),
                     _ => return,
                 }
             }
@@ -576,7 +566,7 @@ impl SettingsDialog {
         self.select(target);
     }
 
-    fn move_vertical(&mut self, forward: bool) {
+    fn move_within_section(&mut self, forward: bool) {
         use Control::*;
 
         let target = match self.focus {
@@ -603,6 +593,8 @@ impl SettingsDialog {
                 }
             }
             ReadableOnly if !forward => Source(*providers::ORDER.last().unwrap()),
+            Cancel if forward => Apply,
+            Apply if !forward => Cancel,
             _ => return,
         };
         self.select(target);
