@@ -83,7 +83,7 @@ pub(super) struct Reader {
     pub paper: Paper,
     pub position: ReadingPosition,
     pub last_presented_request: ReadingPosition,
-    pub(super) activity_visit: Option<uuid::Uuid>,
+    pub(super) activity_visit: Option<super::activity::VisitCursor>,
     pub(super) restoring: bool,
     pub(super) original_page: bool,
     pub(super) focus_notes_on_open: bool,

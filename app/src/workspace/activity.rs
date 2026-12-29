@@ -78,6 +78,12 @@ struct Visit {
     position: ReadingPosition,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct VisitCursor {
+    pub(super) id: Uuid,
+    pub(super) position: ReadingPosition,
+}
+
 impl Event {
     pub(super) fn new(action: Action, target: Target, label: &str) -> Self {
         // An export path can exceed the title limit, with the filename at the end.
@@ -411,7 +417,10 @@ impl Workspace {
                 if self.prepare_paper_change() {
                     let mut reader = super::reader::Reader::new(visit.paper.with_exact_pdf_url());
                     reader.position = visit.position;
-                    reader.activity_visit = Some(visit_id);
+                    reader.activity_visit = Some(VisitCursor {
+                        id: visit_id,
+                        position: visit.position,
+                    });
                     self.start_reader_instance(reader, ReaderOrigin::Activity);
                 }
             }

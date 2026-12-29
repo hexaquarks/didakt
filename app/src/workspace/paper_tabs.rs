@@ -241,10 +241,12 @@ impl Workspace {
             .get_mut()
             .displayed_resume_position()
             .unwrap_or(reader.position);
-        if let Some(visit) = reader.activity_visit
-            && reader.document().is_some()
+
+        if reader.document().is_some()
+            && let Some(visit) = &mut reader.activity_visit
         {
-            self.activity.recorder.checkpoint(visit, resume);
+            self.activity.recorder.checkpoint(*visit, resume);
+            visit.position = resume;
         }
 
         let tab = Parked {

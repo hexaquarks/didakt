@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::{Action, Event, ReadingPosition, Target, Visit};
+use super::{Action, Event, ReadingPosition, Target, Visit, VisitCursor};
 use crate::library::Library;
 use crate::workspace::notebook_capture::Target as NotebookTarget;
 use crate::workspace::{notebook_store, research::ResearchStore, workspace_state};
@@ -24,7 +24,7 @@ pub(in crate::workspace) struct Recorder(Option<Sender<Request>>);
 
 enum Request {
     Stop,
-    Checkpoint(Uuid, ReadingPosition),
+    Checkpoint(VisitCursor, ReadingPosition),
     Resolve(Event, Option<PathBuf>, Sender<Option<Resolution>>),
     Refresh,
     Record(Event),
@@ -37,7 +37,11 @@ impl Recorder {
         }
     }
 
-    pub(in crate::workspace) fn checkpoint(&self, visit: Uuid, position: ReadingPosition) {
+    pub(in crate::workspace) fn checkpoint(&self, visit: VisitCursor, position: ReadingPosition) {
+        if visit.position == position {
+            return;
+        }
+
         if let Some(sender) = &self.0 {
             let _ = sender.send(Request::Checkpoint(visit, position));
         }
@@ -94,7 +98,7 @@ fn run_worker(
     results: Sender<io::Result<Vec<Event>>>,
 ) {
     let mut pending = Vec::new();
-    let mut positions = HashMap::new();
+    let mut positions = HashMap::<Uuid, Movement>::new();
     while let Ok(first) = requests.recv() {
         // A stalled peer should cost one lock wait per batch, even during shutdown.
         let mut refresh = false;
@@ -108,8 +112,13 @@ fn run_worker(
                     return;
                 }
                 Request::Resolve(event, path, reply) => lookups.push((event, path, reply)),
-                Request::Checkpoint(id, position) => {
-                    positions.insert(id, position);
+                Request::Checkpoint(visit, position) => {
+                    // Coalesce movement during lock contention without losing the original anchor.
+                    let movement = positions.entry(visit.id).or_insert(Movement {
+                        from: visit.position,
+                        to: position,
+                    });
+                    movement.to = position;
                 }
                 Request::Refresh => refresh = true,
                 Request::Record(event) => {
@@ -192,12 +201,17 @@ fn lock_history(library: &Library) -> io::Result<File> {
     }
 }
 
+struct Movement {
+    from: ReadingPosition,
+    to: ReadingPosition,
+}
+
 // Keep unsaved actions until the whole batch is committed. A refresh after
 // contention must retry the write instead of hiding the failure with a read.
 fn sync_batch(
     library: &Library,
     pending: &mut Vec<Event>,
-    positions: &mut HashMap<Uuid, ReadingPosition>,
+    positions: &mut HashMap<Uuid, Movement>,
 ) -> io::Result<Vec<Event>> {
     if pending.is_empty() && positions.is_empty() {
         return load(library).map(group_events);
@@ -211,10 +225,11 @@ fn sync_batch(
 
     // Update only the original visit. Never recreate a pruned entry or overwrite a later visit.
     for event in &mut events {
-        if let Some(position) = positions.get(&event.id)
+        if let Some(movement) = positions.get(&event.id)
             && let Some(visit) = &mut event.visit
+            && visit.position == movement.from
         {
-            visit.position = *position;
+            visit.position = movement.to;
         }
     }
 
@@ -389,7 +404,11 @@ mod tests {
             page: 3,
             ..ReadingPosition::default()
         };
-        let mut positions = HashMap::from([(original.id, position)]);
+        let movement = Movement {
+            from: ReadingPosition::default(),
+            to: position,
+        };
+        let mut positions = HashMap::from([(original.id, movement)]);
         sync_batch(&library, &mut Vec::new(), &mut positions).unwrap();
 
         assert!(resolve(&library, original).is_none());

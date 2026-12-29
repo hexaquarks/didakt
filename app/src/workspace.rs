@@ -876,7 +876,10 @@ impl Workspace {
                 && !matches!(reader.paper.id, PaperId::Zotero { .. })
             {
                 let event = activity::Event::browse_visit(&reader.paper);
-                reader.activity_visit = Some(event.id);
+                reader.activity_visit = Some(activity::VisitCursor {
+                    id: event.id,
+                    position: ReadingPosition::default(),
+                });
                 event
             } else {
                 reader.activity_visit = None;
