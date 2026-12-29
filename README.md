@@ -36,16 +36,16 @@ The screenshot shows sample papers, a scripted chat, and sample weekly quota dat
 
 | Provider | Papers covered |
 | --- | --- |
-| <a href="https://openalex.org/"><img src="docs/assets/providers/openalex.png" width="16" height="16" align="absmiddle" alt=""> OpenAlex</a> | Research papers across all disciplines |
-| <a href="https://arxiv.org/"><img src="docs/assets/providers/arxiv.png" width="16" height="16" align="absmiddle" alt=""> arXiv</a> | Preprints in physics, math, computer science and other quantitative fields |
-| <a href="https://doaj.org/"><img src="docs/assets/providers/doaj.png" width="16" height="16" align="absmiddle" alt=""> DOAJ</a> | Open access journal articles across all disciplines |
-| <a href="https://hal.science/"><img src="docs/assets/providers/hal.png" width="16" height="16" align="absmiddle" alt=""> HAL</a> | Journal articles across the sciences and humanities |
-| <a href="https://www.osti.gov/"><img src="docs/assets/providers/osti.png" width="16" height="16" align="absmiddle" alt=""> OSTI</a> | Papers and technical reports on energy research |
-| <a href="https://pubs.usgs.gov/"><img src="docs/assets/providers/usgs.png" width="16" height="16" align="absmiddle" alt=""> USGS</a> | Scientific reports on geology, water and ecosystems |
-| <a href="https://europepmc.org/"><img src="docs/assets/providers/europe-pmc.png" width="16" height="16" align="absmiddle" alt=""> Europe PMC</a> | Articles and preprints in medicine and life sciences |
-| <a href="https://elifesciences.org/"><img src="docs/assets/providers/elife.png" width="16" height="16" align="absmiddle" alt=""> eLife</a> | Research articles in biology and medicine |
-| <a href="https://www.psyarxiv.org/"><img src="docs/assets/providers/psyarxiv.png" width="16" height="16" align="absmiddle" alt=""> PsyArXiv</a> | Preprints in psychology and behavioral science |
-| <a href="https://www.worldbank.org/en/research/brief/world-bank-policy-research-working-papers"><img src="docs/assets/providers/world-bank.png" width="16" height="16" align="absmiddle" alt=""> World Bank</a> | Policy Research Working Papers on economics and development |
+| <img src="docs/assets/providers/openalex.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://openalex.org/">OpenAlex</a> | Research papers across all disciplines |
+| <img src="docs/assets/providers/arxiv.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://arxiv.org/">arXiv</a> | Preprints in physics, math, computer science and other quantitative fields |
+| <img src="docs/assets/providers/doaj.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://doaj.org/">DOAJ</a> | Open access journal articles across all disciplines |
+| <img src="docs/assets/providers/hal.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://hal.science/">HAL</a> | Journal articles across the sciences and humanities |
+| <img src="docs/assets/providers/osti.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://www.osti.gov/">OSTI</a> | Papers and technical reports on energy research |
+| <img src="docs/assets/providers/usgs.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://pubs.usgs.gov/">USGS</a> | Scientific reports on geology, water and ecosystems |
+| <img src="docs/assets/providers/europe-pmc.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://europepmc.org/">Europe PMC</a> | Articles and preprints in medicine and life sciences |
+| <img src="docs/assets/providers/elife.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://elifesciences.org/">eLife</a> | Research articles in biology and medicine |
+| <img src="docs/assets/providers/psyarxiv.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://www.psyarxiv.org/">PsyArXiv</a> | Preprints in psychology and behavioral science |
+| <img src="docs/assets/providers/world-bank.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://www.worldbank.org/en/research/brief/world-bank-policy-research-working-papers">World Bank</a> | Policy Research Working Papers on economics and development |
 
 ## Install
 
@@ -83,10 +83,10 @@ cargo install --locked --path .
 
 | Terminal | PDF graphics | What you see in Didakt |
 | --- | --- | --- |
-| <a href="https://ghostty.org/"><img src="docs/assets/terminals/ghostty.png" width="16" height="16" align="absmiddle" alt=""> Ghostty</a> | ✅ Full | Original PDF with images and figures |
-| <a href="https://sw.kovidgoyal.net/kitty/"><img src="docs/assets/terminals/kitty.png" width="16" height="16" align="absmiddle" alt=""> Kitty</a> | ✅ Full | Original PDF with images and figures |
-| <a href="https://wezterm.org/"><img src="docs/assets/terminals/wezterm.png" width="16" height="16" align="absmiddle" alt=""> WezTerm</a> | ✅ Full | Original PDF with images and figures |
-| <a href="https://iterm2.com/"><img src="docs/assets/terminals/iterm2.png" width="16" height="16" align="absmiddle" alt=""> iTerm2</a> | ✅ Full | Original PDF with images and figures |
-| <a href="https://alacritty.org/"><img src="docs/assets/terminals/alacritty.png" width="16" height="16" align="absmiddle" alt=""> Alacritty</a> | ⚠️ Limited | Readable text without images |
-| <a href="https://help.gnome.org/gnome-terminal/"><img src="docs/assets/terminals/gnome-terminal.png" width="16" height="16" align="absmiddle" alt=""> GNOME Terminal</a> | ⚠️ Limited | Readable text without images |
-| <a href="https://support.apple.com/guide/terminal/welcome/mac"><img src="docs/assets/terminals/apple-terminal.png" width="16" height="16" align="absmiddle" alt=""> Apple Terminal</a> | ⚠️ Limited | Readable text without images |
+| <img src="docs/assets/terminals/ghostty.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://ghostty.org/">Ghostty</a> | ✅ Full | Original PDF with images and figures |
+| <img src="docs/assets/terminals/kitty.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://sw.kovidgoyal.net/kitty/">Kitty</a> | ✅ Full | Original PDF with images and figures |
+| <img src="docs/assets/terminals/wezterm.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://wezterm.org/">WezTerm</a> | ✅ Full | Original PDF with images and figures |
+| <img src="docs/assets/terminals/iterm2.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://iterm2.com/">iTerm2</a> | ✅ Full | Original PDF with images and figures |
+| <img src="docs/assets/terminals/alacritty.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://alacritty.org/">Alacritty</a> | ⚠️ Limited | Readable text without images |
+| <img src="docs/assets/terminals/gnome-terminal.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://help.gnome.org/gnome-terminal/">GNOME Terminal</a> | ⚠️ Limited | Readable text without images |
+| <img src="docs/assets/terminals/apple-terminal.png" width="16" height="16" align="absmiddle" alt="">&nbsp;<a href="https://support.apple.com/guide/terminal/welcome/mac">Apple Terminal</a> | ⚠️ Limited | Readable text without images |
