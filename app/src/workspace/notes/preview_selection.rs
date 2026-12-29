@@ -139,6 +139,14 @@ impl Preview {
             return None;
         }
 
+        let selected = self.selected_text()?;
+        if yank {
+            self.clear_selection();
+        }
+        Some(selected)
+    }
+
+    pub(super) fn selected_text(&self) -> Option<String> {
         let layout = self.layout();
         let bytes = self.selection.bytes(&layout.text)?;
         let mut selected = String::new();
@@ -150,9 +158,6 @@ impl Preview {
             }
         }
         selected.push_str(&layout.text[start..bytes.end]);
-        if yank {
-            self.clear_selection();
-        }
         Some(selected)
     }
 

@@ -1209,15 +1209,7 @@ impl Workspace {
             return true;
         }
 
-        let mode = self.editor_input_mode();
-        if matches!(
-            mouse.kind,
-            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
-        ) && self.screen.get() == screen
-            && self
-                .focused_note_body()
-                .is_some_and(|mut body| body.mouse(mouse, mode))
-        {
+        if self.screen.get() == screen && self.handle_note_drag(mouse) {
             return true;
         }
 
@@ -1742,6 +1734,28 @@ impl Workspace {
         } else {
             None
         }
+    }
+
+    fn handle_note_drag(&mut self, mouse: MouseEvent) -> bool {
+        let released = mouse.kind == MouseEventKind::Up(MouseButton::Left);
+        if !released && mouse.kind != MouseEventKind::Drag(MouseButton::Left) {
+            return false;
+        }
+
+        let mode = self.editor_input_mode();
+        let auto_copy = released && self.editor_settings.auto_copy;
+        let Some(mut body) = self.focused_note_body() else {
+            return false;
+        };
+        if !body.mouse(mouse, mode) {
+            return false;
+        }
+
+        // Keep Visual active so an explicit yank still updates the Vim register.
+        if auto_copy && let Some(text) = body.selected_text().filter(|text| !text.is_empty()) {
+            self.graphics.get_mut().copy_note_text(text);
+        }
+        true
     }
 
     fn handle_note_selection(&mut self, key: KeyEvent) -> bool {

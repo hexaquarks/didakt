@@ -5812,4 +5812,36 @@ fn all_notes_visual_yank_copies_without_saving_and_keeps_the_register_on_failure
     type_text(&mut workspace, "0wvey");
     wait_for_text(&mut workspace, "Copied");
     assert_eq!(fs::read_to_string(bin.join("copied")).unwrap(), "beta");
+
+    let rendered = screen(&workspace);
+    let (row, line) = rendered
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains(original))
+        .unwrap();
+    let (prefix, _) = line.split_once(original).unwrap();
+    let start = ratatui::text::Line::raw(prefix).width() as u16;
+    let left = MouseButton::Left;
+    for (kind, column) in [
+        (MouseEventKind::Down(left), start),
+        (MouseEventKind::Drag(left), start + 4),
+        (MouseEventKind::Up(left), start + 4),
+    ] {
+        workspace.handle_mouse(
+            MouseEvent {
+                kind,
+                row: row as u16,
+                column,
+                modifiers: KeyModifiers::NONE,
+            },
+            Rect::new(0, 0, 120, 28),
+        );
+    }
+
+    let copied = bin.join("copied");
+    wait_for(&mut workspace, |_| {
+        fs::read_to_string(&copied).is_ok_and(|text| text == "alpha")
+    });
+    assert!(screen(&workspace).contains("VIM VISUAL"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
 }

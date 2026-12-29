@@ -170,6 +170,13 @@ pub(in crate::workspace) enum Body<'a> {
 }
 
 impl Body<'_> {
+    pub(in crate::workspace) fn selected_text(&self) -> Option<String> {
+        match self {
+            Self::Editor(editor) => editor.selected_text(),
+            Self::Preview(preview) => preview.selected_text(),
+        }
+    }
+
     pub(in crate::workspace) fn copy_key(
         &mut self,
         key: KeyEvent,
