@@ -22,11 +22,11 @@ use ratatui::{
 
 use super::{
     raster,
-    terminal::{GraphicsBackend, PreparedPage, UploadCheck},
+    terminal::{GraphicsBackend, PreparedPage, UploadCheck, coordinate_limit},
     worker::PageSource,
 };
 
-const THUMBNAIL_EDGE_PIXELS: u32 = 480;
+const PDF_THUMBNAIL_EDGE_PIXELS: u32 = 480;
 
 #[derive(Clone)]
 pub(crate) struct ThumbnailRenderer(GraphicsBackend);
@@ -150,21 +150,30 @@ impl ThumbnailRenderer {
 
         let terminal = terminal.inline_thumbnail();
         let cell = terminal.cell;
-        let height = u32::from(rows) * u32::from(cell.height);
-        let width = (f64::from(height) * aspect).round() as u32;
-        let cell_width = u32::from(cell.width);
-        let columns = u16::try_from(width.div_ceil(cell_width)).ok()?;
-        if columns > available_columns {
+        let native_height = u32::from(rows) * u32::from(cell.height);
+        let width = (f64::from(native_height) * aspect).round() as u32;
+        let cell_width = NonZeroU32::new(u32::from(cell.width))?;
+        let columns = u16::try_from(width.div_ceil(cell_width.get())).ok()?;
+        if columns == 0 || columns > available_columns {
             return None;
         }
 
         // Pad partial cells and keep the margins equal without stretching the icon.
         let columns = columns + (available_columns - columns) % 2;
-        let size = Size::new(columns, rows);
-        let canvas_width = u32::from(columns) * cell_width;
-        if canvas_width.max(height) > THUMBNAIL_EDGE_PIXELS {
+        if columns.max(rows) > coordinate_limit() {
             return None;
         }
+
+        // Size the placement at native density. Only the uploaded pixels need a bound.
+        let size = Size::new(columns, rows);
+        let (canvas_width, height) = self.0.inline_bounds(size);
+
+        // Rounding a scaled height up can make a wide wordmark exceed its canvas.
+        let height = if width > canvas_width {
+            height.min((f64::from(canvas_width) / aspect) as u32)
+        } else {
+            height
+        };
 
         let icon = render(height)?;
         let mut image = DynamicImage::new_rgba8(canvas_width, height);
@@ -336,7 +345,7 @@ fn page_raster(
         pdf_path: path.to_owned(),
         page,
     };
-    let bounds = (THUMBNAIL_EDGE_PIXELS, THUMBNAIL_EDGE_PIXELS);
+    let bounds = (PDF_THUMBNAIL_EDGE_PIXELS, PDF_THUMBNAIL_EDGE_PIXELS);
     let raster = raster::render(&source, cancelled, bounds)?;
     raster::check_cancelled(cancelled)?;
 
@@ -347,7 +356,7 @@ fn read_cached_image(path: &Path) -> Option<DynamicImage> {
     let file = crate::pdf::open_pdf_file(path).ok()?;
 
     // Allow one pixel for rounding when scaling the page.
-    let max_edge = THUMBNAIL_EDGE_PIXELS + raster::RASTER_ROUNDING_PIXELS;
+    let max_edge = PDF_THUMBNAIL_EDGE_PIXELS + raster::RASTER_ROUNDING_PIXELS;
     let mut limits = Limits::default();
     limits.max_image_width = Some(max_edge);
     limits.max_image_height = Some(max_edge);
@@ -506,6 +515,27 @@ pub(super) fn take_upload(first: &mut Cell) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn square_artwork_uses_native_pixels_across_the_pdf_limit_and_bounds_extreme_uploads() {
+        use crate::page_graphics::PageGraphics;
+
+        for edge in [479, 480, 481, 1600] {
+            let renderer = PageGraphics::for_test_with_cell(edge, edge).thumbnail_renderer();
+            let icon = renderer.square_icon(1, 1, IconDimming::Fade, |pixels| {
+                assert_eq!(pixels, u32::from(edge));
+                Some(DynamicImage::new_rgba8(pixels, pixels))
+            });
+            assert!(icon.is_some());
+        }
+
+        let renderer = PageGraphics::for_test_with_cell(1600, 1600).thumbnail_renderer();
+        let icon = renderer.square_icon(8, 8, IconDimming::Darken, |pixels| {
+            assert_eq!(pixels, 1600);
+            Some(DynamicImage::new_rgba8(pixels, pixels))
+        });
+        assert_eq!(icon.unwrap().size, Size::new(8, 8));
+    }
 
     #[test]
     fn drawer_clipping_does_not_change_ordinary_thumbnail_rows() {

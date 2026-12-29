@@ -50,7 +50,7 @@ const CAPABILITY_QUERY_TIMEOUT_MS: i32 = 500;
 pub(super) const NO_PROTOCOL_REPLIES: u8 = 2;
 const HALF_BLOCKS_PER_CELL: u16 = 2;
 const HALFBLOCK_SOURCE_EDGE_PIXELS: u32 = 1600;
-const MAX_THUMBNAIL_UPLOAD_EDGE_PIXELS: u32 = 1600;
+const MAX_INLINE_UPLOAD_EDGE_PIXELS: u32 = 1600;
 // The Triangle filter stores a floating-point RGBA intermediate. Limit that
 // scratch space to 16 MiB for small adjustments to a cached reader page.
 const MAX_RESIZE_SCRATCH_PIXELS: u64 = 1024 * 1024;
@@ -150,13 +150,17 @@ impl GraphicsBackend {
         bitmap_bounds(cells, self.cell(), MAX_READER_EDGE_PIXELS)
     }
 
+    pub(super) fn inline_bounds(&self, cells: Size) -> (u32, u32) {
+        bitmap_bounds(cells, self.cell(), MAX_INLINE_UPLOAD_EDGE_PIXELS)
+    }
+
     pub(super) fn prepare_thumbnail(
         &self,
         raster: &DynamicImage,
         cells: Size,
         reader_page: bool,
     ) -> io::Result<(PreparedPage, Option<PreparedPage>)> {
-        let bounds = bitmap_bounds(cells, self.cell(), MAX_THUMBNAIL_UPLOAD_EDGE_PIXELS);
+        let bounds = self.inline_bounds(cells);
         if let Self::Kitty(terminal) = self {
             // Dim the fitted bitmap, including any padding in the last cell.
             let image = fit_bitmap(raster, cells, terminal.cell, bounds, None);

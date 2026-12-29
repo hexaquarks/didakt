@@ -267,8 +267,13 @@ impl PageGraphics {
 
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
+        Self::for_test_with_cell(10, 20)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_cell(width: u16, height: u16) -> Self {
         Self::with_backend(GraphicsBackend::Kitty(terminal::KittyTerminal {
-            cell: ratatui_image::FontSize::new(10, 20),
+            cell: ratatui_image::FontSize::new(width, height),
             tmux: false,
             compress: false,
             recovery_client: None,
