@@ -90,6 +90,30 @@ fn sidebar_logo_dims_restores_and_releases_both_images_when_hidden() {
 }
 
 #[test]
+fn quitting_with_about_open_releases_both_logos_once() {
+    let mut workspace = Workspace::default();
+    workspace.sidebar.brand.renderer = PageGraphics::for_test().thumbnail_renderer();
+    workspace.about_logo.renderer = PageGraphics::for_test().thumbnail_renderer();
+    workspace.about = Some(Default::default());
+
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 43)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(!workspace.sidebar.brand.bounds.get().is_empty());
+    assert!(!workspace.about_logo.bounds.get().is_empty());
+    workspace.flush_pdf_graphics(&mut Vec::new()).unwrap();
+
+    let mut cleanup = Vec::new();
+    workspace.stop_pdf_graphics(&mut cleanup).unwrap();
+    assert!(workspace.sidebar.brand.bounds.get().is_empty());
+    assert!(workspace.about_logo.bounds.get().is_empty());
+    assert_eq!(String::from_utf8_lossy(&cleanup).matches("a=d").count(), 2);
+
+    cleanup.clear();
+    workspace.stop_pdf_graphics(&mut cleanup).unwrap();
+    assert!(cleanup.is_empty());
+}
+
+#[test]
 fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace =

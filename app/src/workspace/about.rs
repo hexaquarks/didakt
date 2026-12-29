@@ -253,6 +253,29 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
+    fn update_results_keep_the_installed_version_visible_without_opening_links() {
+        for (status, message) in [
+            (Status::Current, "Up to date"),
+            (Status::Available("v1.2.3".into()), "v1.2.3 available"),
+        ] {
+            let dialog = Dialog {
+                status,
+                ..Dialog::default()
+            };
+            let mut terminal = Terminal::new(TestBackend::new(52, 18)).unwrap();
+            terminal
+                .draw(|frame| dialog.draw(frame, &Brand::default()))
+                .unwrap();
+
+            let screen = terminal.backend().to_string();
+            assert!(screen.contains(VERSION), "{screen}");
+            assert!(screen.contains(message), "{screen}");
+            assert!(screen.contains("A terminal workspace for research papers."));
+            assert!(dialog.opened.is_none());
+        }
+    }
+
+    #[test]
     fn only_explicit_activation_opens_each_destination() {
         let mut dialog = Dialog::default();
         let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
