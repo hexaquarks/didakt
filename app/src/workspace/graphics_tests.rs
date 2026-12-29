@@ -33,6 +33,53 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn empty_pane_artwork_reuses_images_and_releases_them_on_switch_and_exit() {
+    use super::empty::Icon;
+
+    const KITTY_DELETE: &str = "a=d";
+    let mut workspace = Workspace::default();
+    workspace.artwork.get_mut().renderer = PageGraphics::for_test().thumbnail_renderer();
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+
+    for icon in [
+        Icon::Browse,
+        Icon::Saved,
+        Icon::Queue,
+        Icon::Notes,
+        Icon::Inbox,
+        Icon::Projects,
+    ] {
+        let mut draw = |dimmed| {
+            terminal
+                .draw(|frame| {
+                    let artwork = workspace.artwork.get_mut();
+                    artwork.begin_frame(dimmed);
+                    artwork.place(frame, frame.area(), icon, 32, 5);
+                })
+                .unwrap();
+            assert!(terminal.backend().to_string().contains(IMAGE_CELL));
+
+            let mut commands = Vec::new();
+            workspace.flush_pdf_graphics(&mut commands).unwrap();
+            String::from_utf8(commands).unwrap()
+        };
+
+        // Each switch retires both the normal and dimmed image from the previous pane.
+        let retired = draw(false).matches(KITTY_DELETE).count();
+        assert_eq!(retired, if icon == Icon::Browse { 0 } else { 2 });
+        assert!(draw(false).is_empty());
+        assert!(!draw(true).is_empty());
+        assert!(draw(true).is_empty());
+        assert!(draw(false).is_empty());
+    }
+
+    let mut commands = Vec::new();
+    workspace.stop_pdf_graphics(&mut commands).unwrap();
+    let cleanup = String::from_utf8(commands).unwrap();
+    assert_eq!(cleanup.matches(KITTY_DELETE).count(), 2);
+}
+
+#[test]
 fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace =

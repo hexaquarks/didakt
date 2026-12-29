@@ -178,6 +178,12 @@ fn returning_reader_can_search_a_recent_title_without_saving_or_auto_submitting(
     });
     assert!(!render_at(&workspace, 144, 43).contains("Memory in crows"));
 
+    let find = dashboard_label(&workspace, area, "Find a recent paper");
+    click(&mut workspace, area, find);
+    assert!(render_at(&workspace, 144, 43).contains("Recent papers"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.take_discovery_update().is_none());
+
     press(&mut workspace, KeyCode::Char('r'));
     let recent = dashboard_label(&workspace, area, "Memory in crows");
     click(&mut workspace, area, recent);
