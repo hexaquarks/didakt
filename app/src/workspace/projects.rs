@@ -38,6 +38,7 @@ pub(super) struct ProjectUi {
     feedback: Option<String>,
     dialog: Option<Dialog>,
     new_project_control: Cell<Rect>,
+    new_project_invitation: Cell<Rect>,
     screen: Cell<Rect>,
 }
 
@@ -203,7 +204,7 @@ impl ProjectUi {
 
         match key.code {
             KeyCode::Char('n') if self.loaded => self.show_dialog(Dialog::create()),
-            KeyCode::Char('f') => self.show_archived = !self.show_archived,
+            KeyCode::Char('f') if !self.first_project() => self.show_archived = !self.show_archived,
             KeyCode::Char('r') if self.load_error.is_some() => return Some(ProjectAction::Refresh),
             KeyCode::Enter if !self.show_archived => {
                 let rows = self.manager_rows();

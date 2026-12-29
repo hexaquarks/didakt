@@ -107,6 +107,30 @@ fn export_history_records_only_completed_writes_and_keeps_replacements_distinct(
 }
 
 #[test]
+fn recent_papers_hide_removed_visits_and_only_offer_the_latest_open() {
+    let paper = paper();
+    let visit = Event::paper(Action::Opened, &paper);
+    let removed = Event::paper(Action::Removed, &paper);
+    let mut activity = Activity {
+        events: vec![removed, visit],
+        ..Activity::default()
+    };
+    assert!(activity.recent_papers().next().is_none());
+
+    let reopened = Event::paper(Action::Opened, &paper);
+    let newest = Event::paper(Action::Opened, &paper);
+    activity.events.insert(0, reopened);
+    activity.events.insert(0, newest.clone());
+    assert_eq!(
+        activity.recent_papers().collect::<Vec<_>>(),
+        [(newest.id, paper.title.as_str())]
+    );
+
+    activity.error = Some("Activity unavailable");
+    assert!(activity.recent_papers().next().is_none());
+}
+
+#[test]
 fn only_adjacent_edits_and_reopens_of_the_same_edition_merge() {
     let mut paper = paper();
     let mut event = Event::paper(Action::Opened, &paper);

@@ -22,6 +22,54 @@ const DEADLINE: Duration = Duration::from_secs(8);
 const PDF: &[u8] = include_bytes!("../fixtures/raster-retention.pdf");
 
 #[test]
+fn empty_queue_can_find_a_first_paper_and_return_without_saving() {
+    let profile = Profile::new();
+    let mut workspace = profile.workspace();
+    let start = wait(&mut workspace, "Choose a subject or search papers");
+    click(&mut workspace, &start, "Reading queue", WIDTH, HEIGHT);
+
+    let message = "No papers in the queue";
+    let action = "Enter  Browse papers";
+    for (width, height) in [(144, 43), (58, 18)] {
+        let queue = wait_at(&mut workspace, message, width, height);
+        let mut rows = queue.lines().skip_while(|row| !row.contains(message));
+        assert!(rows.nth(2).unwrap().contains(action), "{queue}");
+        assert_eq!(queue.matches(action).count(), 1);
+
+        for (binding, label) in [('/', "Search"), ('f', "Finish"), ('x', "Remove")] {
+            click(&mut workspace, &queue, label, width, height);
+            key(&mut workspace, KeyCode::Char(binding));
+            assert!(!workspace.handle_paste("ignored".into()));
+            assert_eq!(wait_at(&mut workspace, message, width, height), queue);
+        }
+
+        click(&mut workspace, &queue, action, width, height);
+        wait_at(
+            &mut workspace,
+            "Choose a subject or search papers",
+            width,
+            height,
+        );
+        key(&mut workspace, KeyCode::Esc);
+    }
+
+    // With no room for the illustration, the action still belongs below the message.
+    let short = wait_at(&mut workspace, message, WIDTH, 13);
+    let mut rows = short.lines().skip_while(|row| !row.contains(message));
+    assert!(rows.nth(2).unwrap().contains(action), "{short}");
+    click(&mut workspace, &short, action, WIDTH, 13);
+    wait(&mut workspace, "Choose a subject or search papers");
+    key(&mut workspace, KeyCode::Esc);
+
+    wait(&mut workspace, message);
+    key(&mut workspace, KeyCode::Enter);
+    wait(&mut workspace, "Choose a subject or search papers");
+    assert!(workspace.take_discovery_update().is_none());
+    key(&mut workspace, KeyCode::Esc);
+    wait(&mut workspace, "No papers in the queue");
+}
+
+#[test]
 fn queue_filter_keeps_actions_on_visible_editions_and_clear_restores_order() {
     let profile = Profile::new();
     let first = profile.save_and_queue("2611.23001", "Hidden first", 1, false);
@@ -349,7 +397,7 @@ fn both_started_papers_have_matching_cards_and_note_links() {
     let queue = wait_for_screen(
         &mut workspace,
         120,
-        33,
+        34,
         "unavailable covers and notes",
         |screen| screen.matches(" Notes").count() == 2 && screen.matches("No preview").count() == 2,
     );
@@ -439,12 +487,12 @@ fn queue_reserves_pdf_status_space_only_for_downloads_and_errors() {
     let mut workspace = profile.workspace();
     enter_queue(&mut workspace);
 
-    for width in [120, 55] {
+    for (width, height) in [(120, 33), (55, 32)] {
         // The visible PDFs are checked independently of the notes index.
         let queue = wait_for_screen(
             &mut workspace,
             width,
-            32,
+            height,
             "notes and PDF statuses",
             |screen| {
                 screen.contains("Notes  2 words")

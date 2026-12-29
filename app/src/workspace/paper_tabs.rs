@@ -96,6 +96,14 @@ impl ReaderOrigin {
 }
 
 impl Tabs {
+    pub(super) fn open_readers(&self) -> impl Iterator<Item = &Reader> {
+        self.order.iter().filter_map(|tab| {
+            let reader = &self.parked.get(&tab.id)?.reader;
+            reader.document()?;
+            Some(reader)
+        })
+    }
+
     pub(super) fn borrow_suspended_note(
         &self,
         id: &PaperId,
@@ -555,7 +563,7 @@ enum MenuPlacement {
 const MIN_TAB_WIDTH: u16 = 12;
 const MAX_TAB_WIDTH: u16 = 24;
 const NEW_TAB_WIDTH: u16 = 3;
-const OPEN_PAPER: &str = " + Find papers ";
+const OPEN_PAPER: &str = " + Browse papers ";
 const NEW_TAB_GAP: u16 = 1;
 const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
@@ -824,7 +832,8 @@ impl Workspace {
             return false;
         }
 
-        if mouse.row != screen.y || self.overlay_open() {
+        // Keep reader wheel events off the full layout path.
+        if mouse.row != super::view::workspace_area(screen).y || self.overlay_open() {
             return false;
         }
         let active = self.active_tab().unwrap_or_default();
@@ -979,17 +988,13 @@ impl Workspace {
         true
     }
 
-    pub(super) fn draw_tab_menu(&self, frame: &mut Frame) {
+    pub(super) fn draw_tab_menu(&self, frame: &mut Frame, tabs: Rect) {
         if let Some(menu) = self.tabs.menu.as_ref().filter(|menu| !menu.invalidated()) {
             let mut graphics = self.graphics.borrow_mut();
             let active = Some(menu.selected);
             let screen = frame.area();
-            let below_tabs = Rect::new(
-                screen.x,
-                screen.y.saturating_add(1),
-                screen.width,
-                screen.height.saturating_sub(1),
-            );
+            let below_tabs =
+                super::view::below_header(screen, tabs.bottom().saturating_sub(screen.y));
             let mut bounds = graphics.picker_bounds(below_tabs, menu.anchor, menu.label(), active);
             if bounds.is_empty() {
                 bounds = graphics.picker_bounds(screen, menu.anchor, menu.label(), active);

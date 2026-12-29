@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { type Page } from '@playwright/test';
-import { test, expect, button, openTree, prefix, rendered, start } from './fixtures';
+import { selectOnlyProvider, test, expect, button, openTree, prefix, rendered, start } from './fixtures';
 
 async function browse(page: Page) {
     await start(page);
@@ -125,6 +125,50 @@ test('save, queue, finish and undo, then remove with confirmation', async ({ pag
     await expect(logan).toHaveCount(0);
     await button(await openTree(page), /Reading queue/).click();
     await expect(papers).toHaveCount(2);
+});
+
+test('a queue with no saved papers offers discovery beside the empty message', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /Saved papers/).click();
+
+    const papers = page.locator('.open-paper');
+    const count = await papers.count();
+    for (let remaining = count; remaining > 0; remaining--) {
+        await button(page, 'x Remove').click();
+        await button(page.getByRole('dialog'), 'Remove').click();
+        await expect(papers).toHaveCount(remaining - 1);
+    }
+
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await expect(search).toBeDisabled();
+    await expect(page.locator('.filter kbd')).toHaveText('/');
+    await expect(page.locator('.paper-list')).toHaveCSS('border-top-style', 'solid');
+    await expect(button(page, 'x Remove')).toBeDisabled();
+    await expect(button(page, 'a Actions')).toBeDisabled();
+
+    await button(await openTree(page), /Reading queue/).click();
+    await expect(search).toBeDisabled();
+    await expect(page.locator('.filter kbd')).toHaveText('/');
+    await expect(page.locator('.paper-list')).toHaveCSS('border-top-style', 'solid');
+    await expect(button(page, 'f Finish')).toBeDisabled();
+    await expect(button(page, 'y Cite')).toBeDisabled();
+    await expect(page.locator('.empty .invitation img')).toBeVisible();
+    await button(page, 's Choose a paper to queue…').click();
+    const tabs = page.getByRole('dialog').locator('.options button');
+    await expect(tabs).toHaveCount(3);
+    await tabs.nth(1).click();
+    await expect(button(page, 's Bookmark & queue')).toBeVisible();
+    await expect(papers).toHaveCount(0);
+    await button(page, 't Choose another paper…').click();
+    await page.keyboard.press('Escape');
+    await button(page.locator('.empty'), 'Enter Browse papers').click();
+
+    const papersTab = button(page, 'Papers');
+    if (await papersTab.isVisible()) {
+        await papersTab.click();
+    }
+
+    await expect(page.getByText('Suggested searches')).toBeVisible();
 });
 
 test('create a project, reject duplicates, add papers and export the whole bibliography', async ({
@@ -418,6 +462,64 @@ test('open a project notebook, rename, archive and restore the project', async (
     await expect(page.locator('.open-paper')).toHaveCount(2);
 });
 
+test('empty All notes offers a paper or a project and shows new notes', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), 'All notes').click();
+    const main = page.locator('.main-pane');
+    const entries = main.locator('.entries button');
+    const edit = button(main, 'Enter Edit');
+
+    for (let remaining = await entries.count(); remaining > 0; remaining--) {
+        await edit.click();
+        const editor = main.getByRole('textbox', { name: /Paper notes|Project notebook/ });
+        await editor.fill('');
+        await editor.press('Escape');
+        await expect(entries).toHaveCount(remaining - 1);
+    }
+
+    await expect(main).toContainText('No notes yet');
+    await expect(main.locator('.invitation img')).toBeVisible();
+    await expect(edit).toBeDisabled();
+    await expect(button(main, '/ Search')).toBeDisabled();
+    await expect(main.getByRole('combobox', { name: 'Note type' })).toBeDisabled();
+    await button(main, 'n Choose a paper for a note…').click();
+    const options = page.getByRole('dialog').locator('.options button');
+    await expect(options).toHaveCount(3);
+    await options.nth(1).click();
+    await expect(button(main, 'n Write a note')).toBeVisible();
+    await page.keyboard.press('t');
+    await expect(options).toHaveCount(3);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('n');
+    const note = page.getByRole('textbox', { name: 'Paper notes' });
+    await expect(note).toBeFocused();
+    await note.fill('Check the second experiment.');
+    await button(await openTree(page), 'All notes').click();
+    await expect(entries).toHaveCount(1);
+    await expect(entries).toContainText('Check the second experiment.');
+    await edit.click();
+    await note.fill('');
+    await note.press('Escape');
+
+    await prefix(page, '2');
+    await prefix(page, 'p');
+    for (const title of ['Water displacement', 'Ravens and keas']) {
+        await button(page, 'Close ' + title).click();
+    }
+    await button(await openTree(page), 'All notes').click();
+    await button(main, 'n Write a note').click();
+    await expect(note).toBeFocused();
+    await prefix(page, 'p');
+    await button(page, 'Close String pulling').click();
+    await button(await openTree(page), 'All notes').click();
+    await button(main, 'n New project').click();
+    await expect(page.getByRole('textbox', { name: 'Project name' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await button(await openTree(page), 'All notes').click();
+    await button(main, 'b Browse papers').click();
+    await expect(main.locator('[data-subject="bio"]')).toBeVisible();
+});
+
 test('All notes search stays in the collection and Enter edits the matching note', async ({ page }) => {
     await start(page);
     await button(await openTree(page), 'All notes').click();
@@ -433,6 +535,8 @@ test('All notes search stays in the collection and Enter edits the matching note
 
     await button(notes, '/ Looking below the perch').click();
     await search.fill('No such seeded note');
+    await expect(notes).toContainText('No matching notes');
+    await expect(notes.locator('.invitation')).toHaveCount(0);
     await expect(stringPulling).toHaveCount(0);
     await search.press('Escape');
     await expect(button(notes, '/ Looking below the perch')).toBeVisible();
@@ -519,8 +623,8 @@ test('What’s new keeps the daily total after reading and opens Browse by key o
 test('the sidebar hides the daily count when a provider has no updates', async ({ page }) => {
     await start(page);
     await button(await openTree(page), /What’s new/).click();
-    await button(page, /u All providers/).click();
-    await button(page.getByRole('dialog'), 'arXiv').click();
+    await button(page, /u All enabled/).click();
+    await selectOnlyProvider(page.getByRole('dialog'), 'arXiv');
     await button(page, 'Enter Apply').click();
     await expect(page.getByText('No updates for this provider.')).toBeVisible();
 
@@ -528,7 +632,7 @@ test('the sidebar hides the daily count when a provider has no updates', async (
     await expect(inbox).toHaveText('What’s new');
     await inbox.click();
     await button(page, /u arXiv/).click();
-    await button(page.getByRole('dialog'), 'All providers').click();
+    await button(page.getByRole('dialog'), 'All enabled').click();
     await button(page, 'Enter Apply').click();
     await expect(button(await openTree(page), /What’s new/)).toContainText('5 papers today');
 });

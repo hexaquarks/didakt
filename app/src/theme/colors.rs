@@ -17,6 +17,10 @@ impl Theme {
     // A terminal configured for dark backgrounds can keep its white cursor
     // even when the app switches to a light palette.
     pub(crate) fn needs_dark_caret(&self) -> bool {
+        self.is_light()
+    }
+
+    pub(crate) fn is_light(&self) -> bool {
         self.background != Color::Reset && luminance(self.elevated) > luminance(self.foreground)
     }
 
@@ -70,7 +74,13 @@ impl Theme {
 
             // Half blocks contain document pixels. Kitty stores an image ID in the foreground.
             if kitty {
-                cell.bg = self.background;
+                cell.bg = if cell.bg == HOVER_ROW {
+                    self.hover
+                } else if cell.bg == ELEVATED {
+                    self.elevated
+                } else {
+                    self.background
+                };
             } else if !document {
                 self.paint_control(cell);
             }

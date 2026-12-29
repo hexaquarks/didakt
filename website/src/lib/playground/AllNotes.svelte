@@ -3,6 +3,8 @@
     import { onDestroy, tick } from 'svelte';
     import { useWorkspace } from './workspace.svelte';
 
+    import notesArt from '../../../../app/assets/empty/notes.png';
+
     const w = useWorkspace();
     const now = Date.now();
     let query = $state('');
@@ -10,7 +12,7 @@
     let input = $state<HTMLInputElement>();
     let applied = '';
     let editor = $state<HTMLTextAreaElement>();
-    let list: HTMLDivElement;
+    let list = $state<HTMLDivElement>();
     let selected = $state('');
     let kind = $state('All types');
     let project = $state('');
@@ -48,6 +50,9 @@
     );
     type Note = (typeof notes)[number];
 
+    const empty = $derived(notes.length === 0);
+    const multipleTabs = $derived(w.tabIds.length > 1);
+    const paper = $derived(w.invitationPaper);
     const subjects = $derived([...new Set(notes.flatMap((note) => note.codes))]);
     const visible = $derived(
         notes
@@ -87,7 +92,7 @@
     function choose(note?: Note) {
         selected = note?.id ?? '';
         w.focus('main');
-        tick().then(() => list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }));
+        tick().then(() => list?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }));
     }
 
     function edit(note: Note) {
@@ -117,7 +122,37 @@
     export function hasActiveFilter() {
         return editing || searching || !!query;
     }
+
+    function invitationKey(key: string) {
+        if (key === 'b') {
+            w.showCollection('Browse');
+            return true;
+        }
+
+        if (multipleTabs && key === (paper ? 't' : 'n')) {
+            w.dialog = 'open-papers';
+            return true;
+        }
+
+        if (key !== 'n') {
+            return false;
+        }
+
+        if (paper) {
+            w.openPaper(paper.id);
+            w.showSide('Notes');
+        } else {
+            w.showCollection('Manage projects');
+            w.dialog = 'project-name';
+        }
+        return true;
+    }
+
     export function key(key: string) {
+        if (empty && key !== 'Escape') {
+            return invitationKey(key);
+        }
+
         const index = visible.indexOf(current);
         switch (key) {
             case 'ArrowDown':
@@ -204,12 +239,13 @@
                 }}
             />
         {:else}
-            <button onclick={() => key('/')}><kbd>/</kbd> {query || 'Search'}</button>
+            <button disabled={empty} onclick={() => key('/')}><kbd>/</kbd> {query || 'Search'}</button>
         {/if}
     </div>
     <div class="shelf-filters">
         <label>
             <kbd>t</kbd><select
+                disabled={empty}
                 aria-label="Note type"
                 class="choice"
                 bind:value={kind}
@@ -218,7 +254,12 @@
                 <option>All types</option><option>Paper notes</option><option>Notebooks</option>
             </select>
         </label>
-        <select aria-label="Filter notes by project" bind:value={project} onchange={() => choose()}>
+        <select
+            disabled={empty}
+            aria-label="Filter notes by project"
+            bind:value={project}
+            onchange={() => choose()}
+        >
             <option value="">All projects</option>
             {#each w.projects as entry, i}{#if !entry.archived}<option value={String(i)}>
                         {entry.name}
@@ -226,6 +267,7 @@
         </select>
         <label>
             <kbd>s</kbd><select
+                disabled={empty}
                 aria-label="Filter notes by subject"
                 class="choice"
                 bind:value={subject}
@@ -234,64 +276,99 @@
                 <option value="">All subjects</option>{#each subjects as code}<option>{code}</option>{/each}
             </select>
         </label>
-        <button onclick={() => key('r')}><kbd>r</kbd> Recently edited {newest ? '↓' : '↑'}</button>
+        <button disabled={empty} onclick={() => key('r')}>
+            <kbd>r</kbd> Recently edited {newest ? '↓' : '↑'}
+        </button>
     </div>
-    <div class="split">
-        <div class="entries" bind:this={list}>
-            {#each visible as note, index (note.id)}
-                {const label = $derived(day(note.time))}
-                {#if !index || day(visible[index - 1].time) !== label}
-                    <div class={['day muted', { today: label === 'Today' }]}>{label}</div>
+    {#if empty}
+        <div class="invitation">
+            <img src={notesArt} alt="" />
+            <div>
+                <strong>No notes yet</strong>
+                {#if paper}
+                    <p class="muted">{paper.title}</p>
+                    <button class="first-paper" onclick={() => key('n')}>
+                        <kbd>n</kbd> <strong>Write a note</strong>
+                    </button>
+                {:else if multipleTabs}
+                    <p class="muted">{w.tabIds.length} papers open</p>
+                    <button class="first-paper" onclick={() => key('n')}>
+                        <kbd>n</kbd> <strong>Choose a paper for a note…</strong>
+                    </button>
                 {/if}
-                <button
-                    aria-current={current === note ? 'true' : undefined}
-                    onclick={() => choose(note)}
-                    ondblclick={() => edit(note)}
-                    onkeydown={(e) => {
-                        if (e.key === 'Enter') {
-                            e.preventDefault();
-                            edit(note);
-                        }
-                    }}
-                >
-                    <FileText size={14} />
-                    <b>{note.title}</b><time class="muted">{age(note.time)}</time>
-                    <span class="muted">{note.text.replace(/^#+\s*/, '').split('\n')[0]}</span>
-                    <span>
-                        {note.book < 0 ? 'Paper' : 'Notebook'} &nbsp;<span class="muted">
-                            {words(note.text)} words
-                        </span>
-                    </span>
+                <button class={{ 'first-paper': !w.tabIds.length }} onclick={() => key('b')}>
+                    <kbd>b</kbd> <strong>Browse papers</strong>
                 </button>
-            {:else}<p>No matching notes</p>{/each}
-        </div>
-        <div class="note-preview">
-            {#if current}
-                {#if editing}
-                    <textarea
-                        aria-label={current.book < 0 ? 'Paper notes' : 'Project notebook'}
-                        bind:this={editor}
-                        bind:value={draft}
-                        onblur={save}
-                        onkeydown={(e) => {
-                            if (e.key === 'Escape') {
-                                e.preventDefault();
-                                key('Escape');
-                            }
-                        }}></textarea>
-                {:else}
-                    {#each current.text.split('\n') as line}
-                        <div>
-                            {#if /^#+\s/.test(line)}<mark>{line.replace(/^#+\s+/, '')}</mark>{:else}{line ||
-                                    '\u00a0'}{/if}
-                        </div>
-                    {/each}
+                {#if !w.tabIds.length}
+                    <button onclick={() => key('n')}><kbd>n</kbd> New project</button>
+                {:else if multipleTabs && paper}
+                    <button onclick={() => key('t')}><kbd>t</kbd> Choose another paper…</button>
                 {/if}
-            {/if}
+            </div>
         </div>
-    </div>
+    {:else}
+        <div class="split">
+            <div class="entries" bind:this={list}>
+                {#each visible as note, index (note.id)}
+                    {const label = $derived(day(note.time))}
+                    {#if !index || day(visible[index - 1].time) !== label}
+                        <div class={['day muted', { today: label === 'Today' }]}>{label}</div>
+                    {/if}
+                    <button
+                        aria-current={current === note ? 'true' : undefined}
+                        onclick={() => choose(note)}
+                        ondblclick={() => edit(note)}
+                        onkeydown={(e) => {
+                            if (e.key === 'Enter') {
+                                e.preventDefault();
+                                edit(note);
+                            }
+                        }}
+                    >
+                        <FileText size={14} />
+                        <b>{note.title}</b><time class="muted">{age(note.time)}</time>
+                        <span class="muted">{note.text.replace(/^#+\s*/, '').split('\n')[0]}</span>
+                        <span>
+                            {note.book < 0 ? 'Paper' : 'Notebook'} &nbsp;<span class="muted">
+                                {words(note.text)} words
+                            </span>
+                        </span>
+                    </button>
+                {:else}<p>No matching notes</p>{/each}
+            </div>
+            <div class="note-preview">
+                {#if current}
+                    {#if editing}
+                        <textarea
+                            aria-label={current.book < 0 ? 'Paper notes' : 'Project notebook'}
+                            bind:this={editor}
+                            bind:value={draft}
+                            onblur={save}
+                            onkeydown={(e) => {
+                                if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    key('Escape');
+                                }
+                            }}></textarea>
+                    {:else}
+                        {#each current.text.split('\n') as line}
+                            <div>
+                                {#if /^#+\s/.test(line)}<mark>
+                                        {line.replace(/^#+\s+/, '')}
+                                    </mark>{:else}{line || '\u00a0'}{/if}
+                            </div>
+                        {/each}
+                    {/if}
+                {/if}
+            </div>
+        </div>
+    {/if}
     <div class="pane-footer">
-        {#if current}
+        {#if empty}
+            <button disabled><kbd>Enter</kbd> Edit</button>
+            <button disabled><kbd>p</kbd> Paper</button>
+            <button disabled><kbd>o</kbd> Notebook</button>
+        {:else if current}
             {#if editing}<button onpointerdown={(e) => e.preventDefault()} onclick={() => key('Escape')}>
                     <kbd>Esc</kbd> Back
                 </button>
@@ -307,6 +384,16 @@
 </div>
 
 <style>
+    .invitation {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        overflow-wrap: anywhere;
+    }
+    .shelf-filters label:has(select:disabled),
+    .shelf-filters > select:disabled {
+        opacity: 0.45;
+    }
     .shelf.editing .heading,
     .shelf.editing .shelf-filters,
     .editing .entries {

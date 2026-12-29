@@ -40,6 +40,7 @@ impl Dashboard {
         area: Rect,
         presentation: CardPresentation<'_>,
         warning_in_footer: bool,
+        workspace: &crate::workspace::Workspace,
     ) {
         let focused = presentation.focused;
         self.controls.borrow_mut().clear();
@@ -51,6 +52,11 @@ impl Dashboard {
 
         if !has_results {
             self.browser.clear_hits();
+
+            if self.empty() && !self.editing_filter() && body.width >= 28 && body.height >= 7 {
+                workspace.draw_invitation(frame, body);
+                return;
+            }
 
             if self.can_filter()
                 && let Some(warning) = warning.as_deref()
@@ -170,7 +176,7 @@ impl Dashboard {
             title_row.width
         };
         let mut heading = Destination::Saved.heading(title, heading_width);
-        if self.search.is_none() && self.can_filter() {
+        if self.search.is_none() && (self.can_filter() || self.empty()) {
             let count = self.saved_count();
             let noun = if count == 1 { "paper" } else { "papers" };
             let total = format!("  {count} {noun}");
@@ -182,7 +188,11 @@ impl Dashboard {
         }
         frame.render_widget(heading, title_row);
 
-        paper_list_body(area, header_rows)
+        let body = paper_list_body(area, header_rows);
+        if self.empty() && !self.editing_filter() {
+            crate::workspace::empty::draw_header_rule(frame, header, header_rows, body);
+        }
+        body
     }
 
     fn heading_can_wrap(&self, area: Rect) -> bool {
@@ -201,9 +211,16 @@ impl Dashboard {
                 (KeyCode::Enter, "Enter", "Apply"),
                 (KeyCode::Esc, "Esc", "Cancel"),
             ],
-            None if self.can_filter() => {
+            None if self.can_filter() || self.empty() => {
                 let search = (KeyCode::Char('/'), "/", "Search");
                 let subject = (KeyCode::Char('f'), "f", "");
+                if self.empty() {
+                    let full = [IMPORT, search, (subject.0, subject.1, ALL)];
+                    if controls_width(&full, CONTROL_GAP) > usize::from(width) {
+                        return vec![IMPORT];
+                    }
+                }
+
                 let clear = (
                     KeyCode::Char(CLEAR_SAVED_FILTERS_KEY),
                     CLEAR_SAVED_FILTERS_HINT,
@@ -363,7 +380,10 @@ impl Dashboard {
         } else if self.loading && !self.initialized {
             ("Loading saved papers…", None)
         } else if self.empty() {
-            ("No saved papers", Some((KeyCode::Enter, "Enter", "Browse")))
+            (
+                "No saved papers",
+                Some((KeyCode::Enter, "Enter", "Browse papers")),
+            )
         } else {
             let clear = self.search.is_none().then_some((
                 KeyCode::Char(CLEAR_SAVED_FILTERS_KEY),
@@ -381,7 +401,8 @@ impl Dashboard {
 
         let width = control_line(control).width();
         if content.height > 1 {
-            let action_row = row(below_header(content, 1));
+            let gap = u16::from(self.empty() && content.height >= 3);
+            let action_row = row(below_header(content, 1 + gap));
             self.draw_controls(frame, action_row, &[control]);
             draw_empty_state(frame, row(content), message);
         } else if width + message.len() + CONTROL_GAP <= usize::from(content.width) {
@@ -470,8 +491,12 @@ impl Dashboard {
 
             let width = line.width() as u16;
             let bounds = Rect::new(x, area.y, width, 1);
-            frame.render_widget(line, bounds);
-            hits.push((bounds, KeyEvent::from(key)));
+            if self.empty() && matches!(key, KeyCode::Char('/' | 'f')) {
+                frame.render_widget(theme::disabled_control(line), bounds);
+            } else {
+                frame.render_widget(line, bounds);
+                hits.push((bounds, KeyEvent::from(key)));
+            }
             x = bounds.right() + control_gap_after(key, gap) as u16;
         }
     }

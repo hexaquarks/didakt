@@ -1974,7 +1974,7 @@ fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
         }
         key(&mut workspace, KeyCode::Enter);
         if by_mouse {
-            click_label(&mut workspace, 120, 32, "Star");
+            click_label(&mut workspace, 120, 32, "s  Star");
         } else {
             key(&mut workspace, KeyCode::Char('s'));
         }
@@ -1991,8 +1991,15 @@ fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
 }
 
 fn choose_provider(workspace: &mut Workspace, name: &str, width: u16, height: u16) {
+    render(workspace, width, height);
     key(workspace, KeyCode::Char('u'));
-    click_label(workspace, width, height, name);
+    key(workspace, KeyCode::Home);
+    key(workspace, KeyCode::Char(' '));
+    key(workspace, KeyCode::Right);
+    if name != "OpenAlex" {
+        click_label(workspace, width, height, &format!("☐ {name}"));
+        click_label(workspace, width, height, "☑ OpenAlex");
+    }
     click_label(workspace, width, height, "Apply");
 }
 
@@ -2005,13 +2012,15 @@ fn contextual_providers_cancel_in_flight_work_and_remain_independent_after_resta
     let native = next_request(&mut workspace);
     let arrival = next(&mut workspace);
 
-    click_label(&mut workspace, 120, 28, "All providers");
+    click_label(&mut workspace, 120, 28, "All enabled");
+    click_label(&mut workspace, 120, 28, "Custom");
     click_label(&mut workspace, 120, 28, "☐ arXiv");
+    click_label(&mut workspace, 120, 28, "☑ OpenAlex");
     click_label(&mut workspace, 120, 28, "Apply");
     assert!(workspace.take_arrival_cancellation());
     assert!(workspace.take_arrival_request().is_none());
 
-    choose_provider(&mut workspace, "☐ OpenAlex", 58, 18);
+    choose_provider(&mut workspace, "OpenAlex", 58, 18);
     assert!(workspace.take_inbox_cancellation().is_some());
     assert!(!workspace.finish_inbox_coverage(CoverageCompletion {
         request: native,
@@ -2024,8 +2033,8 @@ fn contextual_providers_cancel_in_flight_work_and_remain_independent_after_resta
     next(&mut workspace);
 
     press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
-    assert!(render(&workspace, 58, 18).contains("All providers"));
-    choose_provider(&mut workspace, "☐ arXiv", 58, 18);
+    assert!(render(&workspace, 58, 18).contains("All enabled"));
+    choose_provider(&mut workspace, "arXiv", 58, 18);
     drop(workspace);
 
     let mut reopened = launch(root);
@@ -2051,8 +2060,8 @@ fn contextual_providers_cancel_in_flight_work_and_remain_independent_after_resta
     }
 
     let disabled = render(&reopened, 58, 18);
-    assert!(disabled.contains("☑ OpenAlex"));
-    assert!(disabled.contains("Disabled"));
+    assert!(!disabled.contains("☑ OpenAlex"));
+    assert!(disabled.contains("Unavailable"));
     key(&mut reopened, KeyCode::Esc);
 
     toggle_source(&mut reopened, "☐ OpenAlex");
@@ -2090,7 +2099,7 @@ fn contextual_provider_change_clears_read_feedback_only_after_apply() {
         render(app, 120, 28).contains("Field survey")
     });
 
-    choose_provider(&mut workspace, "☐ OpenAlex", 120, 28);
+    choose_provider(&mut workspace, "OpenAlex", 120, 28);
     key(&mut workspace, KeyCode::Char('f'));
     key(&mut workspace, KeyCode::Char('m'));
     wait(&mut workspace, |app| {
@@ -2103,7 +2112,7 @@ fn contextual_provider_change_clears_read_feedback_only_after_apply() {
     key(&mut workspace, KeyCode::Esc);
     assert!(render(&workspace, 120, 28).contains("Marked read"));
 
-    choose_provider(&mut workspace, "☐ arXiv", 120, 28);
+    choose_provider(&mut workspace, "arXiv", 120, 28);
     let switched = render(&workspace, 120, 28);
     assert!(!switched.contains("Marked read"), "{switched}");
     assert!(switched.contains("No unread papers"), "{switched}");
@@ -2118,14 +2127,14 @@ fn contextual_provider_save_failure_keeps_the_draft_and_allows_retry() {
         .join("library/workspace/editor-settings.json");
     fs::create_dir_all(&path).unwrap();
 
-    choose_provider(&mut workspace, "☐ arXiv", 96, 24);
-    let error = render(&workspace, 96, 24);
+    choose_provider(&mut workspace, "arXiv", 144, 43);
+    let error = render(&workspace, 144, 43);
     assert!(error.contains("Could not save settings"));
     assert!(error.contains("☑ arXiv"));
-    assert!(error.contains("All providers ▾"));
+    assert!(error.contains("All enabled ▾"));
 
     fs::remove_dir(&path).unwrap();
-    click_label(&mut workspace, 96, 24, "Apply");
-    assert!(render(&workspace, 96, 24).contains("arXiv ▾"));
+    click_label(&mut workspace, 144, 43, "Apply");
+    assert!(render(&workspace, 144, 43).contains("arXiv ▾"));
     assert!(path.is_file());
 }

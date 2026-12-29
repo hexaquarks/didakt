@@ -6,14 +6,14 @@ use ratatui::{
 };
 
 use super::{Control, SettingsDialog, SettingsLayout};
-use crate::workspace::terminal_icons;
+use crate::workspace::{provider_catalog, terminal_icons};
 use crate::{
-    discovery::{OpenAlexQuota, Provider, Repository},
+    discovery::{OpenAlexQuota, Provider},
     scrollbar::ListRows,
     theme,
 };
 
-pub(super) const ORDER: [Provider; Provider::ALL.len()] = {
+pub(in crate::workspace) const ORDER: [Provider; Provider::ALL.len()] = {
     let mut providers = Provider::ALL;
     // Settings puts the one provider with a credit meter first.
     providers.swap(0, 1);
@@ -66,6 +66,10 @@ impl SettingsDialog {
         let content = super::with_marker_space(layout.content, layout.dialog);
         let mut area = provider_area(content);
         let inline = area.width >= INLINE_WIDTH && area.height >= ORDER.len() as u16 + 2;
+        if inline && area.width >= 54 && area.height >= 15 {
+            area.y += 2;
+            area.height -= 2;
+        }
         let compact_meter = area.height == ORDER.len() as u16 + 2;
 
         // Reserve the selected source's details. At the shortest sizes keep a
@@ -136,6 +140,18 @@ impl SettingsDialog {
         };
         frame.render_widget(Paragraph::new(label).style(style), row);
         let list = self.provider_rows(layout);
+        if list.inline && list.area.y >= layout.content.y + 2 {
+            provider_catalog::columns(
+                frame,
+                catalog_area(Rect {
+                    y: list.area.y - 2,
+                    height: 1,
+                    ..list.area
+                }),
+                None,
+                false,
+            );
+        }
         for (provider, row) in ORDER.into_iter().zip(list.options) {
             if !row.is_empty() {
                 self.draw_provider(frame, row, provider, list.inline);
@@ -208,13 +224,19 @@ impl SettingsDialog {
             terminal_icons::checkbox(enabled),
             Span::raw(provider.name()),
         ]);
-        if inline {
+        if inline && area.width < 54 {
             let padding = usize::from(DESCRIPTION_START).saturating_sub(label.width());
             label.push_span(Span::raw(" ".repeat(padding)));
-            label.push_span(Span::styled(coverage(provider), theme::muted()));
+            label.push_span(Span::styled(
+                provider_catalog::entry(provider).field,
+                theme::muted(),
+            ));
         }
         frame.render_widget(Paragraph::new(label).style(style), area);
 
+        if inline && area.width >= 54 {
+            provider_catalog::columns(frame, catalog_area(area), Some(provider), !enabled);
+        }
         if area.width >= MIN_STATUS_WIDTH {
             let state = if enabled {
                 Span::styled("Enabled", theme::title(false).fg(theme::GREEN))
@@ -226,29 +248,26 @@ impl SettingsDialog {
     }
 }
 
+fn catalog_area(area: Rect) -> Rect {
+    Rect::new(
+        area.x.saturating_sub(2),
+        area.y,
+        area.width.saturating_sub(9),
+        1,
+    )
+}
+
 fn provider_details(
     provider: Provider,
     quota: Option<OpenAlexQuota>,
     width: u16,
 ) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::styled(coverage(provider), theme::muted())];
+    let mut lines = vec![Line::styled(
+        provider_catalog::entry(provider).field,
+        theme::muted(),
+    )];
     lines.extend(metrics(provider, quota, width));
     lines
-}
-
-fn coverage(provider: Provider) -> &'static str {
-    match provider {
-        Provider::OpenAlex => "Papers across all fields",
-        Provider::Doaj => "Open access journals",
-        Provider::EuropePmc => "Biomedical research",
-        Provider::Arxiv => "Science and math preprints",
-        Provider::Repository(Repository::Hal) => "Research across disciplines",
-        Provider::Repository(Repository::PsyArxiv) => "Psychology preprints",
-        Provider::Repository(Repository::Osti) => "Energy research and reports",
-        Provider::Repository(Repository::Usgs) => "Earth and water reports",
-        Provider::Repository(Repository::Elife) => "Life science articles",
-        Provider::Repository(Repository::WorldBank) => "Development working papers",
-    }
 }
 
 fn metrics(provider: Provider, quota: Option<OpenAlexQuota>, width: u16) -> Vec<Line<'static>> {
