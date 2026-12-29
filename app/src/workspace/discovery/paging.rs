@@ -50,7 +50,12 @@ pub(super) enum Fetch {
 }
 
 impl Discovery {
+    pub(super) fn loading_more_papers(&self) -> bool {
+        matches!(self.pending, Some(Fetch::Next)) && !self.rows_ready
+    }
+
     pub(super) fn request(&mut self, fetch: Option<(Fetch, Query)>) {
+        self.rows_ready = false;
         self.checking_pdfs.clear();
         self.generation += 1;
         let (pending, query) = fetch.unzip();

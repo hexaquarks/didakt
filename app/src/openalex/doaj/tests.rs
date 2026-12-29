@@ -252,7 +252,7 @@ fn slow_first_copy_does_not_hold_fast_rows_and_cancellation_releases_work() {
     let (send, received) = tokio::sync::oneshot::channel();
     let mut sender = Some(send);
     runtime().block_on(async {
-        let pending = worker.discover(query, &|_, _| {}, |rank, _| {
+        let pending = worker.discover(query, &|_| {}, |rank, _| {
             sender.take().unwrap().send(rank).unwrap()
         });
         let result = futures_util::future::select(Box::pin(pending), received).await;
@@ -284,7 +284,7 @@ fn paging_after_a_promoted_success_consumes_the_rejected_prefix() {
     worker.pages.put(url(&query).unwrap(), page);
 
     let result = runtime()
-        .block_on(worker.discover(query, &|_, _| {}, |rank, _| assert_eq!(rank, 1)))
+        .block_on(worker.discover(query, &|_| {}, |rank, _| assert_eq!(rank, 1)))
         .unwrap();
     assert!(
         matches!(result, FeedResults::Verified { next: Some(2) }),
@@ -335,17 +335,15 @@ fn broken_and_overlapping_pages_keep_raw_offsets_and_only_publish_readable_editi
     let mut start = 0;
     loop {
         let result = runtime
-            .block_on(
-                worker.discover(query.page(start), &|_, _| {}, |rank, paper| {
-                    assert!(rank >= start);
-                    assert!(paper.id.has_pdf());
-                    assert_eq!(paper.categories, ["arts.LL"]);
-                    assert_eq!(paper.publication.as_ref().unwrap().year, Some(2021));
-                    assert!(paper.published_at.is_none());
-                    assert!(shared.cache.verified_preview(&paper.id).unwrap().is_some());
-                    seen.insert(paper.id);
-                }),
-            )
+            .block_on(worker.discover(query.page(start), &|_| {}, |rank, paper| {
+                assert!(rank >= start);
+                assert!(paper.id.has_pdf());
+                assert_eq!(paper.categories, ["arts.LL"]);
+                assert_eq!(paper.publication.as_ref().unwrap().year, Some(2021));
+                assert!(paper.published_at.is_none());
+                assert!(shared.cache.verified_preview(&paper.id).unwrap().is_some());
+                seen.insert(paper.id);
+            }))
             .unwrap();
         let next = match result {
             FeedResults::Skipped { next } | FeedResults::Verified { next } => next,

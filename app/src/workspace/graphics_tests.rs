@@ -161,6 +161,51 @@ fn empty_pane_artwork_reuses_images_and_releases_them_on_switch_and_exit() {
 }
 
 #[test]
+fn browse_list_stops_loading_while_the_selected_thumbnail_retries() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace =
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf"))
+            .unwrap();
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("birds".into()));
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    workspace.discovery.include_without_pdf = true;
+
+    let mut paper = test_paper(PaperId::record("W42").unwrap());
+    paper.pdf_check_failed = true;
+    paper.pdf_url.clear();
+    let reply = |event| Completion {
+        generation: request.generation,
+        result: Ok(event),
+    };
+    assert!(workspace.finish_discovery(reply(FeedResults::CheckingPdf {
+        rank: 0,
+        paper: Box::new(paper.clone()),
+    })));
+    let loading = render(&workspace);
+    assert!(loading.contains("Loading papers"), "{loading}");
+    assert!(loading.contains("(1/1)…"), "{loading}");
+
+    assert!(workspace.finish_discovery(reply(FeedResults::RowsReady)));
+    let listing = render(&workspace);
+    assert!(!listing.contains("Loading papers"), "{listing}");
+    assert!(!listing.contains("(1/1)…"), "{listing}");
+    assert!(!listing.contains("PDF access"), "{listing}");
+    assert!(workspace.take_discovery_update().is_none());
+
+    assert!(workspace.finish_discovery(reply(FeedResults::Readable {
+        rank: 0,
+        paper: Box::new(paper),
+    })));
+    let settled = render(&workspace);
+    assert!(settled.contains("PDF access"), "{settled}");
+    assert!(!settled.contains("Loading papers"), "{settled}");
+    assert!(workspace.finish_discovery(reply(FeedResults::Verified { next: None })));
+}
+
+#[test]
 fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace =

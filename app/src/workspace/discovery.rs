@@ -71,6 +71,7 @@ pub(super) struct Discovery {
     update: Option<Request>,
     pending: Option<Fetch>,
     checking_pdfs: HashSet<PaperId>,
+    rows_ready: bool,
     cache: cache::Cache,
     results: Results,
     paging: paging::Paging,
@@ -1384,6 +1385,14 @@ impl Discovery {
             return false;
         }
 
+        if matches!(completion.result, Ok(FeedResults::RowsReady)) {
+            if !matches!(self.pending, Some(Fetch::Next)) {
+                return false;
+            }
+            self.rows_ready = true;
+            return true;
+        }
+
         if !matches!(
             completion.result,
             Ok(FeedResults::CheckingPdf { .. } | FeedResults::Readable { .. })
@@ -1424,6 +1433,7 @@ impl Discovery {
         }
 
         self.results = match completion.result {
+            Ok(FeedResults::RowsReady) => return false,
             Ok(FeedResults::Verified { next: None }) => Results::Loaded {
                 papers: Arc::default(),
                 announcements: false,

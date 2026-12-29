@@ -112,7 +112,7 @@ fn hal_paging_counts_raw_ranks_and_reuses_a_verified_copy() {
     loop {
         let page = request.clone().page(offset);
         let outcome = runtime
-            .block_on(worker.discover(page, &|_, _| {}, |rank, paper| {
+            .block_on(worker.discover(page, &|_| {}, |rank, paper| {
                 ranks.push(rank);
                 assert!(paper.id.has_pdf());
                 assert_eq!(paper.title, "An English title");
@@ -162,7 +162,7 @@ fn hal_metadata_opt_in_is_separate_and_failed_copies_can_recover() {
 
         let mut rows = Vec::new();
         runtime
-            .block_on(worker.discover(request.clone(), &|_, _| {}, |rank, paper| {
+            .block_on(worker.discover(request.clone(), &|_| {}, |rank, paper| {
                 assert!(!paper.id.has_pdf());
                 assert!(paper.pdf_url.is_empty());
                 rows.push((rank, paper.pdf_check_failed));
@@ -180,7 +180,7 @@ fn hal_metadata_opt_in_is_separate_and_failed_copies_can_recover() {
     stage(&shared, hal_file(2), FIXTURE);
     let mut recovered = Vec::new();
     runtime
-        .block_on(worker.discover(request, &|_, _| {}, |rank, paper| {
+        .block_on(worker.discover(request, &|_| {}, |rank, paper| {
             assert!(paper.id.has_pdf());
             assert!(!paper.pdf_check_failed);
             recovered.push(rank);

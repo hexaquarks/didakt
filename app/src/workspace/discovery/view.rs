@@ -1158,7 +1158,7 @@ fn draw_results(
         && !papers.is_empty()
     {
         let mut count = paper_position(discovery.result_cursor + 1, papers.len());
-        if discovery.paging.verified && matches!(discovery.pending, Some(super::Fetch::Next)) {
+        if discovery.paging.verified && discovery.loading_more_papers() {
             count.push_span(Span::styled("…", theme::muted()));
         }
         if count.width() <= usize::from(position_area.width) {
@@ -1941,8 +1941,7 @@ fn draw_papers(
 
     // The loader and its blank line scroll with the last paper, outside its hit area.
     const LOADING_ROWS: u16 = 2;
-    let loading_more =
-        matches!(discovery.pending, Some(super::Fetch::Next)) && list.height > LOADING_ROWS;
+    let loading_more = discovery.loading_more_papers() && list.height > LOADING_ROWS;
 
     // Removing the space on timeout would pull earlier papers back into view.
     // Keep it only while the same tail is still visible in the same viewport.

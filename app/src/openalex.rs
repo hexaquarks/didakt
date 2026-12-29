@@ -15,7 +15,10 @@ pub use quota::OpenAlexQuota;
 pub(crate) use quota::retry_after;
 use quota::{FILTER_COST, Quota, SEARCH_COST};
 
-use std::{cell::RefCell, io, num::NonZeroUsize, rc::Rc, sync::mpsc, thread, time::Duration};
+use std::{
+    cell::RefCell, collections::HashSet, io, num::NonZeroUsize, rc::Rc, sync::mpsc, thread,
+    time::Duration,
+};
 
 use futures_util::{
     future::{Either, select},
@@ -177,7 +180,15 @@ struct Shared {
     page_responses: RefCell<std::collections::VecDeque<(Url, Page)>>,
     #[cfg(test)]
     pdf_responses: RefCell<std::collections::HashMap<Url, tempfile::NamedTempFile>>,
+    #[cfg(test)]
+    interrupted_copy: RefCell<Option<Url>>,
     editions: RefCell<LruCache<String, Edition>>,
+}
+
+#[derive(Clone, Copy)]
+struct BrowseProgress<'a> {
+    start: usize,
+    send: &'a dyn Fn(FeedResults),
 }
 
 struct Worker {
@@ -224,22 +235,16 @@ impl Worker {
 
                 // Dropping the future also closes a slow response and its partial file.
                 let changed = std::pin::pin!(incoming.changed());
-                let checking = |rank, paper| {
+                let send = |result| {
                     let _ = outgoing.send(Completion {
                         generation: request.generation,
-                        result: Ok(FeedResults::CheckingPdf {
-                            rank,
-                            paper: Box::new(paper),
-                        }),
+                        result: Ok(result),
                     });
                 };
-                let pending = std::pin::pin!(self.discover(query, &checking, |rank, paper| {
-                    let _ = outgoing.send(Completion {
-                        generation: request.generation,
-                        result: Ok(FeedResults::Readable {
-                            rank,
-                            paper: Box::new(paper),
-                        }),
+                let pending = std::pin::pin!(self.discover(query, &send, |rank, paper| {
+                    send(FeedResults::Readable {
+                        rank,
+                        paper: Box::new(paper),
                     });
                 }));
                 match select(changed, pending).await {
@@ -263,7 +268,7 @@ impl Worker {
     async fn discover(
         &mut self,
         query: Query,
-        checking: &dyn Fn(usize, Paper),
+        progress: &dyn Fn(FeedResults),
         mut publish: impl FnMut(usize, Paper),
     ) -> Result<FeedResults, DiscoveryError> {
         let url = works::url(&query)
@@ -294,7 +299,10 @@ impl Worker {
                 target,
                 query.include_without_pdf,
                 None,
-                Some(&|index, paper| checking(query.start + index, paper)),
+                Some(BrowseProgress {
+                    start: query.start,
+                    send: progress,
+                }),
                 |index, paper| {
                     found = true;
                     publish(query.start + index, paper);
@@ -333,6 +341,8 @@ impl Shared {
             page_responses: RefCell::default(),
             #[cfg(test)]
             pdf_responses: RefCell::default(),
+            #[cfg(test)]
+            interrupted_copy: RefCell::default(),
             editions: RefCell::new(LruCache::new(MAX_EDITIONS)),
         }
     }
@@ -343,7 +353,7 @@ impl Shared {
         target: usize,
         include_without_pdf: bool,
         slots: Option<&tokio::sync::Semaphore>,
-        checking: Option<&dyn Fn(usize, Paper)>,
+        progress: Option<BrowseProgress<'_>>,
         mut publish: impl FnMut(usize, Paper),
     ) -> Result<usize, DiscoveryError> {
         let mut remaining = target + MAX_EXTRA_ATTEMPTS;
@@ -352,6 +362,8 @@ impl Shared {
         let mut candidates = batch.into_iter().peekable();
         let mut offset = 0;
         let mut found = 0;
+        let retrying = RefCell::new(HashSet::new());
+        let mut rows_ready = false;
         let mut active = FuturesUnordered::new();
         // A slow publication day must leave room for other days in the
         // shared inbox queue. Browse has no competing day groups.
@@ -362,6 +374,7 @@ impl Shared {
         };
 
         loop {
+            let mut budget_exhausted = false;
             // Leave slots for all pending successes. Never download the whole
             // metadata page merely because the provider returned it.
             while active.len() < parallel && found + active.len() < target {
@@ -384,6 +397,7 @@ impl Shared {
                     copies.len()
                 };
                 if attempts > remaining {
+                    budget_exhausted = true;
                     break;
                 }
 
@@ -400,6 +414,7 @@ impl Shared {
                 }
 
                 remaining -= attempts;
+                let retrying = &retrying;
                 active.push(async move {
                     // Concurrent day samples share the same inbox transfer limit.
                     let _permit = match slots {
@@ -407,21 +422,45 @@ impl Shared {
                         None => None,
                     };
                     let notify = || {
-                        if let Some(send) = checking
+                        if let Some(progress) = progress
                             && let Some(paper) = work.failed_check(include_without_pdf)
                         {
-                            send(index, paper);
+                            retrying.borrow_mut().insert(index);
+                            (progress.send)(FeedResults::CheckingPdf {
+                                rank: progress.start + index,
+                                paper: Box::new(paper),
+                            });
                         }
                     };
-                    let retry = checking.map(|_| &notify as &dyn Fn());
+                    let retry = progress.map(|_| &notify as &dyn Fn());
                     let result = self.verify(work, copies, include_without_pdf, retry).await;
                     (index, result)
                 });
             }
 
-            let Some((index, outcome)) = active.next().await else {
+            // A retry announces its row while the transfer future is still pending.
+            // Keep the list busy if any other candidate can still add a row.
+            let batch_full =
+                found + active.len() == target || candidates.peek().is_none() || budget_exhausted;
+            let next = std::future::poll_fn(|cx| {
+                let result = active.poll_next_unpin(cx);
+                if result.is_pending()
+                    && batch_full
+                    && !rows_ready
+                    && retrying.borrow().len() == active.len()
+                    && let Some(progress) = progress
+                {
+                    (progress.send)(FeedResults::RowsReady);
+                    rows_ready = true;
+                }
+                result
+            })
+            .await;
+            let Some((index, outcome)) = next else {
                 break;
             };
+
+            retrying.borrow_mut().remove(&index);
 
             // A working first copy releases its alternate's reservation now,
             // even if another publisher is still responding.
@@ -514,6 +553,16 @@ impl Shared {
     }
 
     async fn stage_copy(&self, url: &Url, doaj: bool) -> io::Result<tempfile::NamedTempFile> {
+        #[cfg(test)]
+        if self
+            .interrupted_copy
+            .borrow_mut()
+            .take_if(|source| source == url)
+            .is_some()
+        {
+            return Err(io::ErrorKind::ConnectionReset.into());
+        }
+
         #[cfg(test)]
         if let Some(file) = self.pdf_responses.borrow_mut().remove(url) {
             return Ok(file);
@@ -764,7 +813,7 @@ mod tests {
             .unwrap();
         let mut published = Vec::new();
         let result = runtime
-            .block_on(worker.discover(query, &|_, _| {}, |rank, paper| {
+            .block_on(worker.discover(query, &|_| {}, |rank, paper| {
                 published.push((rank, paper.id, paper.pdf_url));
             }))
             .unwrap();
@@ -810,7 +859,7 @@ mod tests {
             .unwrap();
         let mut published = Vec::new();
         let result = runtime
-            .block_on(worker.discover(query.clone(), &|_, _| {}, |rank, paper| {
+            .block_on(worker.discover(query.clone(), &|_| {}, |rank, paper| {
                 published.push((rank, paper.id))
             }))
             .unwrap();
@@ -818,11 +867,80 @@ mod tests {
         assert!(matches!(result, FeedResults::Verified { next: None }));
 
         let error = runtime
-            .block_on(worker.discover(query.page(PAGE_SIZE), &|_, _| {}, |_, _| {
+            .block_on(worker.discover(query.page(PAGE_SIZE), &|_| {}, |_, _| {
                 panic!("unexpected paper")
             }))
             .unwrap_err();
         assert_eq!(error, DiscoveryError::Failed(RATE_LIMIT.into()));
+    }
+
+    #[test]
+    fn browse_finishes_listing_after_the_last_new_row_before_a_retry_returns() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let shared = Rc::new(Shared::new(cache, reqwest::Client::new(), Quota::default()));
+        let works = ["W41", "W42"].map(|key| {
+            json!({
+                "id": format!("https://openalex.org/{key}"),
+                "title": key,
+                "language": "en",
+                "has_content": {"pdf": true},
+                "locations": [{"is_oa": true, "pdf_url": format!("https://example.org/{key}.pdf")}]
+            })
+        });
+        let page: Page = serde_json::from_value(json!({
+            "meta": {"count": 2},
+            "results": works,
+        }))
+        .unwrap();
+        let first = page.results[0].copies().remove(0);
+        shared.interrupted_copy.replace(Some(first));
+        for work in &page.results {
+            let url = work.copies().remove(0);
+            let mut file = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
+            file.write_all(include_bytes!("../tests/fixtures/pixel-smoke.pdf"))
+                .unwrap();
+            shared.pdf_responses.borrow_mut().insert(url, file);
+        }
+
+        let mut query = Query::new(Route::OpenAlex(None), "birds").unwrap();
+        query.include_without_pdf = true;
+        let mut worker = Worker::new(shared.clone());
+        worker.pages.put(works::url(&query).unwrap(), page);
+        let events = RefCell::new(Vec::new());
+        let progress = |event| {
+            let label = match event {
+                FeedResults::CheckingPdf { rank: 0, .. } => "checking",
+                FeedResults::RowsReady => "listed",
+                _ => panic!("unexpected progress event"),
+            };
+            events.borrow_mut().push(label);
+        };
+
+        // Delay the second row independently of the first paper's retry.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let edition = shared.edition("W42");
+            let hold = edition.lock().await;
+            let mut pending = std::pin::pin!(worker.discover(query, &progress, |rank, paper| {
+                assert!(paper.id.has_pdf());
+                events
+                    .borrow_mut()
+                    .push(if rank == 0 { "recovered" } else { "second" });
+            }));
+            assert!(futures_util::poll!(&mut pending).is_pending());
+            assert_eq!(*events.borrow(), ["checking"]);
+            drop(hold);
+            pending.await.unwrap();
+        });
+
+        assert_eq!(
+            *events.borrow(),
+            ["checking", "second", "listed", "recovered"]
+        );
     }
 
     #[test]
@@ -866,7 +984,7 @@ mod tests {
         let edition = shared.edition("W26");
         let mut hold = Some(edition.blocking_lock());
         let mut published = Vec::new();
-        let discovery = worker.discover(query, &|_, _| {}, |rank, paper| {
+        let discovery = worker.discover(query, &|_| {}, |rank, paper| {
             published.push((rank, paper.id.work_id().to_owned()));
             hold.take();
         });
@@ -919,7 +1037,7 @@ mod tests {
             .build()
             .unwrap();
         let result = runtime
-            .block_on(worker.discover(query, &|_, _| {}, |_, _| panic!("unreachable copy")))
+            .block_on(worker.discover(query, &|_| {}, |_, _| panic!("unreachable copy")))
             .unwrap();
         assert!(matches!(
             result,
