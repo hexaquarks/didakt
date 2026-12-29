@@ -2201,13 +2201,11 @@ fn disable_auto_copy(workspace: &mut Workspace) {
     let _ = workspace.handle_key(prefix);
     press(workspace, KeyCode::Char('s'));
 
-    // General -> Input mode -> Auto-copy, then back through General to Apply.
     press(workspace, KeyCode::Tab);
+    press(workspace, KeyCode::Down);
+    press(workspace, KeyCode::Right);
     press(workspace, KeyCode::Tab);
     press(workspace, KeyCode::Right);
-    for _ in 0..3 {
-        press(workspace, KeyCode::BackTab);
-    }
     press(workspace, KeyCode::Enter);
     assert!(!workspace.editor_settings.auto_copy);
 }

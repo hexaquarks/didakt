@@ -139,11 +139,16 @@ impl Workspace {
             return handled;
         }
 
+        if let Some(settings) = &mut self.settings {
+            let handled = settings.paste(&text);
+            text.zeroize();
+            return handled;
+        }
+
         if self.cite.is_some()
             || self.paper_information.is_some()
             || self.provider_picker.is_some()
             || self.choice_picker.is_some()
-            || self.settings.is_some()
         {
             text.zeroize();
             return false;
@@ -345,18 +350,16 @@ impl Workspace {
         }
 
         if let Some(help) = self.shortcuts.as_mut() {
-            if self.settings.is_none() {
-                match self.prefix.handle(key) {
-                    PrefixInput::Action(KeyCode::Char('/')) => {
-                        self.shortcuts = None;
-                        self.open_workspace_actions();
-                        return ControlFlow::Continue(());
-                    }
-                    PrefixInput::Pending | PrefixInput::Action(_) => {
-                        return ControlFlow::Continue(());
-                    }
-                    PrefixInput::Pass => {}
+            match self.prefix.handle(key) {
+                PrefixInput::Action(KeyCode::Char('/')) => {
+                    self.shortcuts = None;
+                    self.open_workspace_actions();
+                    return ControlFlow::Continue(());
                 }
+                PrefixInput::Pending | PrefixInput::Action(_) => {
+                    return ControlFlow::Continue(());
+                }
+                PrefixInput::Pass => {}
             }
 
             if help.handle(Event::Key(key), self.screen.get()) {
@@ -868,7 +871,7 @@ impl Workspace {
 
     pub(super) fn open_shortcut_help(&mut self) {
         self.graphics.get_mut().set_occluded(true);
-        self.shortcuts = Some(ShortcutHelp::new(self.settings.is_some()));
+        self.shortcuts = Some(ShortcutHelp::new());
     }
 
     pub fn cancel_pending_input(&mut self) {

@@ -286,10 +286,8 @@ fn advance_default(workspace: &mut Workspace) {
         press(workspace, KeyCode::Down);
     }
     press(workspace, KeyCode::Right);
-    // Move through Theme and Cancel to Apply.
-    for _ in 0..3 {
-        press(workspace, KeyCode::Tab);
-    }
+    press(workspace, KeyCode::Tab);
+    press(workspace, KeyCode::Right);
     press(workspace, KeyCode::Enter);
 }
 

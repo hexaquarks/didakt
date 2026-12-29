@@ -160,7 +160,7 @@ class Screen:
     def enable_vim(self):
         self.keys("C-x", "s")
         self.expect("Input mode")
-        self.keys("Right", "Tab", "Tab", "Enter")
+        self.keys("Tab", "Right", "Tab", "Right", "Enter")
         self.expect("VIM NORMAL")
 
     def click(self, label):

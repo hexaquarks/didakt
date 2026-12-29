@@ -303,12 +303,12 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     (
         "Settings",
         "Tab / Shift+Tab",
-        "Move between sections and controls",
+        "Switch between sidebar, content and footer",
     ),
     (
         "Settings",
         "↑/↓, ←/→",
-        "Move between rows or change a setting",
+        "Move between rows, choices or buttons",
     ),
     ("Dialogs", "Enter / Esc", "Activate selection / cancel"),
     ("Confirmations", "←/→ or Tab", "Choose cancel or confirm"),
@@ -432,7 +432,6 @@ fn keycaps(keys: &str) -> Line<'static> {
 }
 
 pub(super) struct ShortcutHelp {
-    from_settings: bool,
     query: Search<()>,
     searching: bool,
     scroll: usize,
@@ -441,9 +440,8 @@ pub(super) struct ShortcutHelp {
 }
 
 impl ShortcutHelp {
-    pub(super) fn new(from_settings: bool) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            from_settings,
             query: Search::new(String::new(), ()),
             searching: false,
             scroll: 0,
@@ -544,11 +542,7 @@ impl ShortcutHelp {
         lines
     }
 
-    fn shortcut_modal_area(&self, screen: Rect) -> Rect {
-        if self.from_settings {
-            return super::settings::dialog_area(screen);
-        }
-
+    fn shortcut_modal_area(screen: Rect) -> Rect {
         let available = screen.inner(Margin::new(MODAL_MARGIN, MODAL_MARGIN));
         let width = available.width.min(HELP_WIDTH);
         let height = available.height.min(HELP_HEIGHT);
@@ -594,13 +588,38 @@ impl ShortcutHelp {
 
     /// Return whether the event dismissed the help overlay.
     pub(super) fn handle(&mut self, event: Event, screen: Rect) -> bool {
-        let modal = self.shortcut_modal_area(screen);
+        let modal = Self::shortcut_modal_area(screen);
         let [_, search, content, _, _] = Self::shortcut_layout(modal);
-        let page = usize::from(content.height.max(1));
-        let (_, lines) = self.shortcut_body(content);
-        let limit = lines.len().saturating_sub(usize::from(content.height));
-        self.scroll = self.scroll.min(limit);
+        self.handle_list(event, modal, search, content)
+    }
 
+    fn settings_layout(&self, area: Rect) -> [Rect; 2] {
+        let search_height = u16::from(area.height > 1 || self.searching);
+        Layout::vertical([Constraint::Length(search_height), Constraint::Min(0)])
+            .spacing(u16::from(area.height >= SPACIOUS_HEIGHT))
+            .areas(area)
+    }
+
+    pub(super) fn handle_settings(&mut self, event: Event, area: Rect) -> bool {
+        if !self.searching && matches!(&event, Event::Key(key) if key.code == KeyCode::Enter) {
+            self.searching = true;
+            return false;
+        }
+
+        let [search, content] = self.settings_layout(area);
+        self.handle_list(event, area, search, content)
+    }
+
+    pub(super) fn searching(&self) -> bool {
+        self.searching
+    }
+
+    pub(super) fn hover_settings(&self, frame: &mut Frame, hover: &theme::Hover, area: Rect) {
+        let [search, _] = self.settings_layout(area);
+        hover.paint(frame, search);
+    }
+
+    fn handle_list(&mut self, event: Event, area: Rect, search: Rect, content: Rect) -> bool {
         if let Event::Key(_) = event {
             self.scrollbar.get_mut().cancel_drag();
         } else if let Event::Mouse(mouse) = event
@@ -625,7 +644,7 @@ impl ShortcutHelp {
                 self.searching = true;
                 return false;
             } else {
-                return !modal.contains(point);
+                return !area.contains(point);
             }
         } else {
             event
@@ -651,6 +670,11 @@ impl ShortcutHelp {
             return false;
         }
 
+        let page = usize::from(content.height.max(1));
+        let (_, lines) = self.shortcut_body(content);
+        let limit = lines.len().saturating_sub(usize::from(content.height));
+        self.scroll = self.scroll.min(limit);
+
         match event {
             Event::Key(key) => match key.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('?') => return true,
@@ -674,11 +698,7 @@ impl ShortcutHelp {
     }
 
     pub(super) fn workspace_button(&self, screen: Rect) -> Rect {
-        if self.from_settings {
-            return Rect::default();
-        }
-
-        let [prefix, ..] = Self::shortcut_layout(self.shortcut_modal_area(screen));
+        let [prefix, ..] = Self::shortcut_layout(Self::shortcut_modal_area(screen));
         let width = prefix
             .width
             .min("Prefix: ".len() as u16 + Prefix::LABEL.len() as u16);
@@ -689,25 +709,43 @@ impl ShortcutHelp {
         hover.paint_all(frame, self.buttons.get());
         hover.paint(frame, self.workspace_button(frame.area()));
         if !self.searching {
-            let area = self.shortcut_modal_area(frame.area());
+            let area = Self::shortcut_modal_area(frame.area());
             let [_, search, _, _, _] = Self::shortcut_layout(area);
             hover.paint(frame, search);
         }
     }
 
     pub(super) fn draw(&self, frame: &mut Frame) {
-        let area = self.shortcut_modal_area(frame.area());
+        let area = Self::shortcut_modal_area(frame.area());
         let [prefix, search, content, rule, footer] = Self::shortcut_layout(area);
         theme::draw_dialog(frame, area, "Keybindings");
         frame.render_widget(
             Paragraph::new(format!("Prefix: {}", Prefix::LABEL)).style(theme::muted()),
             prefix,
         );
+        self.draw_list(frame, search, content, true);
+        draw_footer_rule(frame, rule);
+        let buttons = if self.searching {
+            draw_dialog_actions(frame, footer, [("Enter", "Apply"), ("Esc", "Clear")], true)
+        } else {
+            let bindings = [("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")];
+            let [search, _, close] = draw_dialog_actions(frame, footer, bindings, false);
+            [search, close]
+        };
+        self.buttons.set(buttons);
+    }
+
+    pub(super) fn draw_settings(&self, frame: &mut Frame, area: Rect, focused: bool) {
+        let [search, content] = self.settings_layout(area);
+        self.draw_list(frame, search, content, focused);
+    }
+
+    fn draw_list(&self, frame: &mut Frame, search: Rect, content: Rect, focused: bool) {
         let [prompt, field] =
             Layout::horizontal([Constraint::Length(3), Constraint::Fill(1)]).areas(search);
         frame.render_widget(theme::keycap("/").bold(), prompt);
         if self.searching || !self.query.query().is_empty() {
-            self.query.draw(frame, field, self.searching);
+            self.query.draw(frame, field, focused && self.searching);
         } else {
             frame.render_widget(
                 Span::styled("Search commands or shortcuts", theme::muted()),
@@ -723,22 +761,13 @@ impl ShortcutHelp {
         frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), body);
         self.scrollbar
             .borrow_mut()
-            .draw(frame, content, rows, scroll, true);
-        draw_footer_rule(frame, rule);
-        let buttons = if self.searching {
-            draw_dialog_actions(frame, footer, [("Enter", "Apply"), ("Esc", "Clear")], true)
-        } else {
-            let bindings = [("/", "Search"), ("↑/↓", "Scroll"), ("Esc", "Close")];
-            let [search, _, close] = draw_dialog_actions(frame, footer, bindings, false);
-            [search, close]
-        };
-        self.buttons.set(buttons);
+            .draw(frame, content, rows, scroll, focused);
     }
 }
 
 #[test]
 fn dialog_search_modes() {
-    let mut help = ShortcutHelp::new(false);
+    let mut help = ShortcutHelp::new();
     super::dialog_tests::assert_compact_footer(20, 10, "/  Search", |frame| help.draw(frame));
     help.searching = true;
     super::dialog_tests::assert_compact_footer(26, 12, "Enter  Apply", |frame| help.draw(frame));

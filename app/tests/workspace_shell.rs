@@ -1011,8 +1011,9 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
 
 fn open_theme_picker(workspace: &mut Workspace) {
     prefix(workspace, 's');
-    for _ in 0..5 {
-        press(workspace, KeyCode::Tab);
+    press(workspace, KeyCode::Tab);
+    for _ in 0..4 {
+        press(workspace, KeyCode::Down);
     }
     press(workspace, KeyCode::Enter);
 }
@@ -1161,7 +1162,7 @@ fn theme_apply_retries_without_replacing_unrelated_profile_fields() {
     press(&mut workspace, KeyCode::Char('k'));
     press(&mut workspace, KeyCode::Enter);
     press(&mut workspace, KeyCode::Tab);
-    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Right);
 
     for invalid in [
         "{",
@@ -1224,7 +1225,7 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     assert_eq!(text(&draw(&workspace, 80, 24)), initial);
     press(&mut workspace, KeyCode::Enter);
     for value in ["‹ Off ›", "‹ Fit page ›", "‹ Advanced ›"] {
-        press(&mut workspace, KeyCode::Tab);
+        press(&mut workspace, KeyCode::Down);
         press(&mut workspace, KeyCode::Right);
         let compact = text(&draw(&workspace, 28, 6));
         assert!(
@@ -1237,12 +1238,12 @@ fn general_settings_scroll_resize_cancel_and_reopen_per_library() {
     assert!(tiny.contains("Resize terminal"), "{tiny}");
     press(&mut workspace, KeyCode::Right);
     assert!(text(&draw(&workspace, 60, 18)).contains("‹ Advanced ›"));
-    press(&mut workspace, KeyCode::Tab);
-    press(&mut workspace, KeyCode::BackTab);
-    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Up);
+    press(&mut workspace, KeyCode::Down);
     assert!(text(&draw(&workspace, 60, 18)).contains("❯ Theme"));
     press(&mut workspace, KeyCode::Tab);
-    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::Right);
     press(&mut workspace, KeyCode::Enter);
     drop(workspace);
 
@@ -1380,6 +1381,163 @@ fn settings_group_titles_do_not_take_focus_and_arrows_step_both_ways() {
 }
 
 #[test]
+fn settings_sidebar_stops_at_each_end_and_tab_cycles_regions() {
+    for (width, height) in [(144, 43), (58, 18)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+
+        let check = |workspace: &Workspace, label: &str| {
+            let screen = text(&draw(workspace, width, height));
+            assert_eq!(screen.matches('❯').count(), 1, "{screen}");
+            let (_, focused) = screen.split_once('❯').unwrap();
+            assert!(focused.trim_start().starts_with(label), "{screen}");
+            assert!(!screen.contains("Keybindings…"));
+        };
+
+        for key in [KeyCode::Up, KeyCode::Char('k')] {
+            press(&mut workspace, key);
+            check(&workspace, "General");
+        }
+
+        for (section, content) in [
+            ("General", "Input mode"),
+            ("Paper provider", "☑ OpenAlex"),
+            ("Keybindings", "/"),
+        ] {
+            check(&workspace, section);
+            press(&mut workspace, KeyCode::Tab);
+            check(&workspace, content);
+            press(&mut workspace, KeyCode::Tab);
+            check(&workspace, "Cancel");
+            press(&mut workspace, KeyCode::Char('l'));
+            check(&workspace, "Apply");
+            press(&mut workspace, KeyCode::Char('h'));
+            check(&workspace, "Cancel");
+            press(&mut workspace, KeyCode::Tab);
+            check(&workspace, section);
+
+            press(&mut workspace, KeyCode::BackTab);
+            check(&workspace, "Apply");
+            press(&mut workspace, KeyCode::BackTab);
+            check(&workspace, content);
+            press(&mut workspace, KeyCode::BackTab);
+            check(&workspace, section);
+            press(&mut workspace, KeyCode::Char('j'));
+        }
+
+        check(&workspace, "Keybindings");
+        press(&mut workspace, KeyCode::Down);
+        check(&workspace, "Keybindings");
+        press(&mut workspace, KeyCode::Char('k'));
+        check(&workspace, "Paper provider");
+    }
+}
+
+#[test]
+fn settings_keybindings_scroll_and_keep_search_local_across_tab() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 's');
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Down);
+    let initial = draw(&workspace, 144, 43);
+    assert!(text(&initial).contains("Open Settings"));
+
+    press(&mut workspace, KeyCode::Tab);
+    press(&mut workspace, KeyCode::PageDown);
+    let scrolled = text(&draw(&workspace, 144, 43));
+    assert!(!scrolled.contains("Open Settings"));
+    assert!(scrolled.contains("Paper provider"));
+
+    press(&mut workspace, KeyCode::Char('/'));
+    for character in "hjkl".chars() {
+        press(&mut workspace, KeyCode::Char(character));
+    }
+
+    let filtered = text(&draw(&workspace, 144, 43));
+    assert!(filtered.contains("/ hjkl"), "{filtered}");
+    assert!(filtered.contains("No matching shortcuts"));
+
+    press(&mut workspace, KeyCode::Tab);
+    assert!(!workspace.handle_paste("ignored".into()));
+    press(&mut workspace, KeyCode::BackTab);
+    assert!(workspace.handle_paste("x".into()));
+    assert!(text(&draw(&workspace, 144, 43)).contains("/ hjklx"));
+
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(text(&draw(&workspace, 144, 43)).contains("❯ Keybindings"));
+}
+
+#[test]
+fn settings_keybindings_mouse_search_keeps_the_draft_until_cancel() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 's');
+    let general = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &general, "Vim");
+    click_label(&mut workspace, &general, "Keybindings");
+
+    let bindings = draw(&workspace, 144, 43);
+    let (column, row) = label_location(&bindings, "Search commands");
+    let hover = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(hover, bindings.area));
+    let hovered = draw(&workspace, 144, 43);
+    assert!(text(&hovered).contains("❯ Keybindings"));
+    assert!(
+        !hovered[(column, row)]
+            .modifier
+            .contains(Modifier::UNDERLINED)
+    );
+
+    click_label(&mut workspace, &hovered, "Search commands");
+    assert!(workspace.handle_paste("settings".into()));
+    let filtered = draw(&workspace, 144, 43);
+    assert!(text(&filtered).contains("Open Settings"));
+    click_label(&mut workspace, &filtered, "General");
+
+    let staged = draw(&workspace, 144, 43);
+    assert!(text(&staged).contains("● Vim"));
+    click_label(&mut workspace, &staged, "Keybindings");
+    press(&mut workspace, KeyCode::Char('/'));
+    let resumed = draw(&workspace, 144, 43);
+    assert!(text(&resumed).contains("/ settings "));
+    click_label(&mut workspace, &resumed, "Cancel");
+
+    assert_eq!(workspace.editor_input_mode(), EditorInputMode::Standard);
+    assert!(!text(&draw(&workspace, 144, 43)).contains("Paper provider"));
+}
+
+#[test]
+fn settings_marks_only_the_focused_general_row() {
+    let desktop = [
+        "Input mode",
+        "Auto-copy text",
+        "Open PDFs at",
+        "Chat level",
+        "Theme",
+    ];
+    let compact = ["Mode", "Auto-copy", "PDF", "Level", "Theme"];
+
+    for (width, height, labels) in [(144, 43, desktop), (28, 6, compact)] {
+        let mut workspace = Workspace::default();
+        prefix(&mut workspace, 's');
+
+        press(&mut workspace, KeyCode::Tab);
+        for label in labels {
+            let screen = text(&draw(&workspace, width, height));
+
+            assert!(screen.contains(&format!("❯ {label}")), "{screen}");
+            assert_eq!(screen.matches('❯').count(), 1, "{screen}");
+            press(&mut workspace, KeyCode::Down);
+        }
+    }
+}
+
+#[test]
 fn settings_match_dialog_actions_and_space_the_focused_row() {
     for (width, height) in [(80, 24), (28, 6)] {
         let mut workspace = Workspace::default();
@@ -1395,10 +1553,10 @@ fn settings_match_dialog_actions_and_space_the_focused_row() {
 
         press(&mut workspace, KeyCode::BackTab);
         assert!(text(&draw(&workspace, width, height)).contains("❯ Apply"));
-        press(&mut workspace, KeyCode::BackTab);
+        press(&mut workspace, KeyCode::Left);
         assert!(text(&draw(&workspace, width, height)).contains("❯ Cancel"));
 
-        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Tab);
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Down);
         let editing = draw(&workspace, width, height);
@@ -1433,7 +1591,8 @@ fn settings_keep_the_same_frame_across_all_sections() {
         press(&mut workspace, KeyCode::Enter);
         let bindings = draw(&workspace, width, height);
         assert_eq!(corners(&bindings), corners(&editor));
-        assert!(!text(&bindings).contains("Paper provider"));
+        assert!(text(&bindings).contains("Paper provider"));
+        assert!(text(&bindings).contains("Apply"));
 
         press(&mut workspace, KeyCode::Esc);
         press(&mut workspace, KeyCode::Up);
@@ -1473,6 +1632,32 @@ fn narrow_settings_keep_section_labels_and_borders_intact() {
             press(&mut workspace, KeyCode::Down);
         }
     }
+}
+
+#[test]
+fn settings_provider_scroll_keeps_the_visible_provider_actionable() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 's');
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Tab);
+
+    let initial = draw(&workspace, 32, 9);
+    let (column, row) = label_location(&initial, "OpenAlex");
+    let wheel = MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(wheel, initial.area));
+
+    let scrolled = text(&draw(&workspace, 32, 9));
+    assert!(!scrolled.contains("OpenAlex"), "{scrolled}");
+    assert!(scrolled.contains("❯☑ arXiv"), "{scrolled}");
+
+    press(&mut workspace, KeyCode::Enter);
+    let toggled = text(&draw(&workspace, 32, 9));
+    assert!(toggled.contains("❯☐ arXiv"), "{toggled}");
 }
 
 #[test]
@@ -1551,6 +1736,10 @@ fn compact_settings_support_mouse_apply_and_searchable_keybindings() {
 
     press(&mut workspace, KeyCode::Esc);
     press(&mut workspace, KeyCode::Esc);
+    let bindings = draw(&workspace, COMPACT_COLUMNS, 12);
+    assert!(text(&bindings).contains("❯ Keybindings"));
+    click_label(&mut workspace, &bindings, "General");
+
     let settings = draw(&workspace, COMPACT_COLUMNS, 12);
     assert!(text(&settings).contains("● Vim"));
     assert_eq!(workspace.editor_input_mode(), EditorInputMode::Standard);
@@ -2737,12 +2926,12 @@ fn tab_navigation_keeps_provider_changes_in_the_dialog_until_apply() {
         assert_eq!(search_error(), initial_error);
 
         for _ in PAPER_PROVIDERS {
-            press(&mut workspace, KeyCode::Tab);
+            press(&mut workspace, KeyCode::Down);
         }
         assert!(text(&draw(&workspace, COMPACT_COLUMNS, 18)).contains("readable PDF"));
         press(&mut workspace, KeyCode::Tab);
         if apply {
-            press(&mut workspace, KeyCode::Tab);
+            press(&mut workspace, KeyCode::Right);
         }
         press(&mut workspace, KeyCode::Enter);
         assert!(!text(&draw(&workspace, COMPACT_COLUMNS, 18)).contains("Paper provider"));

@@ -49,13 +49,13 @@ impl Preference {
             Self::AutoCopy => Control::Row(Self::PdfFit),
             Self::PdfFit => Control::Row(Self::ChatLevel),
             Self::ChatLevel => Control::Row(Self::Theme),
-            Self::Theme => Control::Cancel,
+            Self::Theme => Control::Row(Self::Theme),
         }
     }
 
     pub(super) fn previous(self) -> Control {
         match self {
-            Self::InputMode => Control::General,
+            Self::InputMode => Control::Row(Self::InputMode),
             Self::AutoCopy => Control::Row(Self::InputMode),
             Self::PdfFit => Control::Row(Self::AutoCopy),
             Self::ChatLevel => Control::Row(Self::PdfFit),
@@ -199,7 +199,7 @@ impl SettingsDialog {
         let body = rows.body(content);
         let selected = match self.focus {
             Control::Row(row) => Some(row as usize),
-            Control::General => Some(0),
+            Control::Sidebar => Some(0),
             _ => None,
         };
         let visible = self.general_scroll.borrow().visible(&rows, selected);
