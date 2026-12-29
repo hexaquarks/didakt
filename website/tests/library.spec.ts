@@ -429,12 +429,31 @@ test('project picker protects existing members and filters the full library', as
     await expect(page.locator('.open-paper')).toHaveCount(2);
 });
 
-test('collapse the project list independently of the current view and nested projects', async ({ page }) => {
+test('collapse the project list independently of the current view and nested projects', async ({
+    page,
+    isMobile
+}) => {
     await start(page);
     const tree = await openTree(page);
     const manager = button(tree, /Manage projects/);
     const project = button(tree, /Corvid cognition/);
     const following = button(tree, /Following/);
+
+    const disclosure = button(tree, 'Collapse project list');
+    if (isMobile) {
+        // Mobile WebKit skips buttons in its default Tab order.
+        await disclosure.focus();
+    } else {
+        await manager.press('Tab');
+    }
+
+    await expect(disclosure).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(project).toBeFocused();
+
+    const projectRow = await project.boundingBox();
+    const arrow = await button(tree, 'Expand project').first().boundingBox();
+    expect(arrow?.y).toBe(projectRow?.y);
 
     await project.press('ArrowRight');
     await expect(button(tree, 'Notebook')).toBeVisible();

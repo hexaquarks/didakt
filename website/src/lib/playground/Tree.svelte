@@ -26,7 +26,9 @@
 
     export function key(key: string) {
         const items = Array.from(tree.querySelectorAll<HTMLButtonElement>('button:not(.disclosure)'));
-        const index = items.findIndex((button) => button === document.activeElement);
+        const focused = document.activeElement;
+        const selection = focused?.matches('.disclosure') ? focused.previousElementSibling : focused;
+        const index = items.findIndex((button) => button === selection);
 
         switch (key) {
             case 'h':
@@ -34,12 +36,12 @@
             case 'l':
             case 'ArrowRight': {
                 const expand = key === 'l' || key === 'ArrowRight';
-                const row = document.activeElement?.closest<HTMLElement>('.project');
+                const row = selection?.closest<HTMLElement>('.project');
 
                 if (row) {
                     w.projects[Number(row.dataset.index)].expanded = expand;
                     row.querySelector('button')?.focus();
-                } else if (document.activeElement?.closest('.manager') && w.activeProjects.length) {
+                } else if (selection === manager && w.activeProjects.length) {
                     projectsExpanded = expand;
                     manager.focus();
                 } else if (
@@ -258,7 +260,8 @@
     .project > button:first-child {
         padding-right: 2em;
     }
-    .disclosure {
+    .manager .disclosure,
+    .project .disclosure {
         position: absolute;
         right: 0;
         top: 0;
