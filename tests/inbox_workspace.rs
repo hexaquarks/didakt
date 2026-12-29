@@ -2220,7 +2220,11 @@ fn a_held_response_cannot_commit_after_another_workspace_unfollows() {
     let request = next_request(&mut workspace);
 
     let favorites = library.join("workspace/discover-favorites.json");
-    fs::write(favorites, "[]").unwrap();
+    // Publish the other workspace's change atomically, as the favorites writer does.
+    let staged = favorites.with_extension("tmp");
+    fs::write(&staged, "[]").unwrap();
+    fs::rename(staged, favorites).unwrap();
+
     let mut new = sample_paper();
     new.id = PaperId::new("2501.99999", 1.try_into().unwrap());
     assert!(workspace.finish_inbox_coverage(CoverageCompletion {
