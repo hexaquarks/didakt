@@ -1042,6 +1042,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_mutool_reports_the_required_pdf_tool() {
+        let error = mutool_error(io::ErrorKind::NotFound.into());
+
+        if cfg!(windows) {
+            assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+            assert!(error.to_string().contains("mutool.exe"));
+        } else {
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+            assert!(error.to_string().contains("mutool run"));
+        }
+    }
+
+    #[test]
+    fn mutool_permission_errors_preserve_the_cause() {
+        let denied = io::Error::new(io::ErrorKind::PermissionDenied, "execution denied");
+        let error = mutool_error(denied);
+
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(error.to_string().contains("execution denied"));
+    }
+
+    #[test]
     fn cancelling_a_cover_stops_between_hash_chunks() {
         let pdf = include_bytes!("../tests/fixtures/pixel-smoke.pdf");
         let mut source = BufReader::with_capacity(pdf.len() / 2, pdf.as_slice());

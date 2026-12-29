@@ -20,3 +20,17 @@ mod saved_reader;
 mod taxonomy;
 mod theme;
 mod workspace;
+
+#[test]
+fn version_runs_without_a_terminal() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_didakt"))
+        .arg("--version")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        concat!("didakt ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
+}

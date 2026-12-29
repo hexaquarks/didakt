@@ -691,6 +691,26 @@ fn sixel_graphics() -> PageGraphics {
 }
 
 #[test]
+fn sixel_oversized_cover_falls_back_to_text_cells() {
+    if rerun_outside_tmux("sixel_oversized_cover_falls_back_to_text_cells") {
+        return;
+    }
+
+    let graphics = sixel_graphics();
+    let raster = image::DynamicImage::new_rgb8(12, 16);
+    let cells = Size::new(1, 200);
+    let (cover, _) = graphics
+        .backend
+        .prepare_thumbnail(&raster, cells, false)
+        .unwrap();
+
+    let super::PreparedPage::Halfblocks(buffer) = cover else {
+        panic!("oversized cover must avoid a Sixel upload");
+    };
+    assert_eq!(buffer.area.as_size(), cells);
+}
+
+#[test]
 fn sixel_crow_uses_the_sprite_and_returns_after_an_overlay() {
     use crate::{assistant::Assistant, theme::ThemeName};
 
