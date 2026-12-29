@@ -152,6 +152,9 @@ impl From<&str> for DiscoveryError {
 
 #[derive(Debug)]
 pub enum FeedResults {
+    // Every row in this batch is visible. PDF retries can still update those rows.
+    RowsReady,
+    CheckingPdf { rank: usize, paper: Box<Paper> },
     // A verified copy can be shown while other candidates are still in flight.
     Readable { rank: usize, paper: Box<Paper> },
     Skipped { next: Option<usize> },

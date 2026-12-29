@@ -13,6 +13,8 @@ use crate::paper::{Paper, PaperId};
 use crate::paper_files;
 
 const MAX_EXCERPT_CHARS: usize = 160;
+const DRAFT_PREFIX: &str = "draft-";
+const RECOVERY_PREFIX: &str = ".didakt-notes-";
 const SUFFIX: &str = ".notes.md";
 
 pub(crate) struct NoteSummary {
@@ -150,6 +152,90 @@ impl PaperNotes {
         Ok((notes, warnings))
     }
 
+    pub(crate) fn keep_draft(&self, id: &PaperId, text: &str) -> io::Result<PathBuf> {
+        use std::io::Write;
+
+        let stem = paper_files::file_stem(id)?;
+        let write_copy = |directory: &Path| -> io::Result<PathBuf> {
+            // Only complete, synced copies should appear in another window's catalog.
+            let mut staged = tempfile::Builder::new()
+                .prefix(DRAFT_PREFIX)
+                .tempfile_in(directory)?;
+            staged.write_all(text.as_bytes())?;
+            staged.as_file().sync_all()?;
+
+            let unique = staged
+                .path()
+                .file_name()
+                .expect("temporary file has a name")
+                .to_string_lossy();
+            let path = directory.join(format!("{RECOVERY_PREFIX}{stem}.{unique}.md"));
+            staged
+                .persist_noclobber(&path)
+                .map_err(|error| error.error)?;
+            Ok(path)
+        };
+
+        write_copy(&self.directory)
+            .or_else(|_| {
+                // The workspace is protected from exports even when notes is unavailable.
+                let workspace = self.library.join("workspace");
+                fs::create_dir_all(&workspace)?;
+                write_copy(&workspace)
+            })
+            .or_else(|_| write_copy(&std::env::temp_dir()))
+    }
+
+    pub(crate) fn draft_in_library(&self, path: &Path) -> bool {
+        path.parent().is_some_and(|parent| {
+            parent == self.directory || parent == self.library.join("workspace")
+        })
+    }
+
+    pub(crate) fn recovered_drafts(&self, warnings: &mut Vec<String>) -> Vec<(PathBuf, PaperNote)> {
+        let mut drafts = Vec::new();
+        for directory in [&self.directory, &self.library.join("workspace")] {
+            let Ok(entries) = fs::read_dir(directory) else {
+                continue;
+            };
+
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(id) = name.to_str().and_then(recovered_edition) else {
+                    continue;
+                };
+                if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                    continue;
+                }
+
+                let path = entry.path();
+                let (markdown, modified_at) = match read_entry(&path) {
+                    Ok(contents) => contents,
+                    Err(error) => {
+                        warnings.push(format!("Could not read draft for {id}. {error}"));
+                        continue;
+                    }
+                };
+
+                let paper = self
+                    .metadata(&id)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| unidentified_paper(id));
+                drafts.push((
+                    path,
+                    PaperNote {
+                        paper,
+                        modified_at,
+                        markdown,
+                    },
+                ));
+            }
+        }
+
+        drafts
+    }
+
     pub(crate) fn metadata(&self, id: &PaperId) -> io::Result<Option<Paper>> {
         let path = self.path(id)?.with_extension("json");
         if !path.try_exists()? {
@@ -212,6 +298,16 @@ pub(crate) fn read_markdown(path: &Path) -> io::Result<Option<String>> {
 
 fn filename(id: &PaperId) -> io::Result<String> {
     Ok(format!("{}{SUFFIX}", paper_files::file_stem(id)?))
+}
+
+fn recovered_edition(name: &str) -> Option<PaperId> {
+    let draft = name.strip_prefix(RECOVERY_PREFIX)?.strip_suffix(".md")?;
+    let (stem, unique) = draft.rsplit_once('.')?;
+    if !unique.starts_with(DRAFT_PREFIX) {
+        return None;
+    }
+
+    edition(&format!("{stem}{SUFFIX}"))
 }
 
 fn edition(name: &str) -> Option<PaperId> {

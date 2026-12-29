@@ -1029,8 +1029,12 @@ fn opening_leaves_the_paper_unread_until_an_explicit_mark() {
     press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
     wait(&mut workspace, |workspace| {
-        render(workspace, 80, 24).contains("Retry")
+        render(workspace, 80, 24).contains("PDF unavailable.")
     });
+    let unavailable = render(&workspace, 80, 24);
+    assert!(unavailable.contains("Esc  Back"), "{unavailable}");
+    assert!(unavailable.contains("i  Abstract"), "{unavailable}");
+    assert!(!unavailable.contains("Retry"), "{unavailable}");
 
     let store = InboxStore::new(&library);
     assert!(!store.load().unwrap().events()["2501.01234"].is_read());

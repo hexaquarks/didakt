@@ -359,7 +359,13 @@ impl crate::pdf::PdfCache {
             }
 
             return self.stage_article(url).await.map_err(|error| {
-                std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.into_message())
+                // The archive gate rejects either a disabled source or a temporary pause.
+                let kind = if self.europe.enabled.load(Ordering::Acquire) {
+                    std::io::ErrorKind::WouldBlock
+                } else {
+                    std::io::ErrorKind::PermissionDenied
+                };
+                std::io::Error::new(kind, error.into_message())
             })?;
         }
 
@@ -631,6 +637,7 @@ impl Shared {
         key: &str,
         verified: &mut Option<(PaperId, Url)>,
         include_without_pdf: bool,
+        retry: Option<&dyn Fn()>,
     ) -> Result<Option<Paper>, DiscoveryError> {
         let Some((object, url)) = self.resolve_article(key).await? else {
             return Ok(if include_without_pdf {
@@ -652,9 +659,17 @@ impl Shared {
             return Ok(Some(work.paper(id.clone(), url)));
         }
 
-        let transfer = self.cache.stage_article(url.as_str()).await?;
-        let Ok(file) = transfer else {
-            return Ok(work.failed_check(include_without_pdf));
+        // Keep archive pauses separate from transient transfer errors.
+        let transfer = crate::pdf::retry_preview(retry, async || {
+            match self.cache.stage_article(url.as_str()).await {
+                Ok(download) => download.map(Ok),
+                Err(pause) => Ok(Err(pause)),
+            }
+        })
+        .await;
+        let file = match transfer {
+            Ok(result) => result?,
+            Err(_) => return Ok(work.failed_check(include_without_pdf)),
         };
         let Ok(id) = self
             .cache
@@ -971,19 +986,19 @@ mod tests {
         let worker = cache.clone();
         let cancelled = AtomicBool::new(false);
 
-        let check_blocked = || {
+        let check_blocked = |expected| {
             let preview = worker.download_preview_pdf(&id, &url, &cancelled);
             let reader = worker.open(&id, &url);
             for error in [preview.err().unwrap(), reader.err().unwrap()] {
-                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+                assert_eq!(error.kind(), expected);
             }
         };
 
         cache.europe.set_enabled(false);
-        check_blocked();
+        check_blocked(std::io::ErrorKind::PermissionDenied);
         cache.europe.set_enabled(true);
         cache.europe.pause(None);
-        check_blocked();
+        check_blocked(std::io::ErrorKind::WouldBlock);
     }
 
     #[test]
@@ -1033,6 +1048,30 @@ mod tests {
             }
             let (_, pdf) = shared.resolve_article("PMC3").await.unwrap().unwrap();
             assert_eq!(pdf.path(), "/PMC3.1/PMC3.1.pdf");
+
+            // A pause after metadata arrives must stop the PDF transfer, even in broad search.
+            shared.europe.responses.borrow_mut().extend([
+                (listing(3), article(3)),
+                (rights(3), serde_json::to_vec(&valid).unwrap()),
+            ]);
+            let work = Article::parse(
+                json!({
+                    "pmcid": "PMC3",
+                    "title": "Archive article",
+                    "firstPublicationDate": "2026-01-01",
+                    "isOpenAccess": "Y",
+                    "hasPDF": "Y"
+                }),
+                None,
+            );
+            let pause = shared.cache.europe.pause(None);
+            let retries = std::cell::Cell::new(0);
+            let retry = || retries.set(retries.get() + 1);
+            let result = shared
+                .verify(&work, work.copies(), true, Some(&retry))
+                .await;
+            assert_eq!(result.unwrap_err(), pause);
+            assert_eq!(retries.get(), 0);
         });
     }
 

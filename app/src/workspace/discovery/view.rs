@@ -217,10 +217,21 @@ pub(in crate::workspace) fn draw(
     {
         hits.preview_bounds = bounds;
         let mut preview = discovery.preview.borrow_mut();
+        let target = PaperPreview::new(paper, workspace.dashboard.saved());
+        if discovery.checking_pdf(paper) && !target.linked {
+            loading.draw(
+                frame,
+                bounds.inner(THUMBNAIL_MARGIN),
+                Surface::Discover,
+                &paper.id,
+                None,
+            );
+            return;
+        }
         draw_preview_thumbnail(
             frame,
             bounds,
-            PaperPreview::new(paper, workspace.dashboard.saved()),
+            target,
             &mut preview,
             loading,
             Surface::Discover,
@@ -251,8 +262,7 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
     }
 
     let paper = target.paper;
-    let notice = target.notice(image.width);
-    let status = if notice.is_some() {
+    let status = if target.notice().is_some() {
         Status::Unavailable
     } else {
         preview.draw(frame, image, paper, dimmed)
@@ -266,11 +276,7 @@ pub(in crate::workspace) fn draw_preview_thumbnail(
             "Loading preview…"
         }
         Status::Unavailable if !paper.id.has_pdf() => {
-            let middle = Rect::new(image.x, image.y + image.height / 2, image.width, 1);
-            frame.render_widget(
-                Line::styled(notice.unwrap_or("No PDF"), theme::muted()).centered(),
-                middle,
-            );
+            target.draw_record_label(frame, image, image.y + image.height / 2);
             return;
         }
         Status::Unavailable if bounds.width <= COMPACT_THUMBNAIL_WIDTH => "No preview",
@@ -1152,7 +1158,7 @@ fn draw_results(
         && !papers.is_empty()
     {
         let mut count = paper_position(discovery.result_cursor + 1, papers.len());
-        if discovery.paging.verified && matches!(discovery.pending, Some(super::Fetch::Next)) {
+        if discovery.paging.verified && discovery.loading_more_papers() {
             count.push_span(Span::styled("…", theme::muted()));
         }
         if count.width() <= usize::from(position_area.width) {
@@ -1935,8 +1941,7 @@ fn draw_papers(
 
     // The loader and its blank line scroll with the last paper, outside its hit area.
     const LOADING_ROWS: u16 = 2;
-    let loading_more =
-        matches!(discovery.pending, Some(super::Fetch::Next)) && list.height > LOADING_ROWS;
+    let loading_more = discovery.loading_more_papers() && list.height > LOADING_ROWS;
 
     // Removing the space on timeout would pull earlier papers back into view.
     // Keep it only while the same tail is still visible in the same viewport.
@@ -1974,10 +1979,14 @@ fn draw_papers(
             let paper = &papers[index];
             let (area, gap) = item_area(area, index);
             let selected = index == discovery.result_cursor;
-            let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
+            let pdf_notice = if show_pdf_notice && notice_width > 0 && !paper.id.has_pdf() {
                 let preview = PaperPreview::new(paper, saved);
-                let notice = preview.notice(notice_width as u16).unwrap_or("No PDF");
-                (notice.len() <= notice_width).then_some(notice)
+                if discovery.checking_pdf(paper) && !preview.linked {
+                    Some(workspace.pdf_loading.text_glyph(Surface::Discover, area))
+                } else {
+                    let notice = preview.record_label(notice_width as u16);
+                    (notice.len() <= notice_width).then_some(notice)
+                }
             } else {
                 None
             };
@@ -2455,7 +2464,7 @@ fn paper_item(
     let title = render_prose(&paper.title);
     let mut lines = title::lines(&title, width, title_rows, terms, title_style);
     if let Some(notice) = pdf_notice {
-        let notice_columns = PDF_NOTICE_GAP.len() + notice.len();
+        let notice_columns = PDF_NOTICE_GAP.len() + Line::raw(notice).width();
         let title_width = width - notice_columns;
 
         // Keep the normal wrap if the final title line already has space for the notice.

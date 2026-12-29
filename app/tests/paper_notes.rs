@@ -2935,6 +2935,189 @@ fn conflict_keeps_the_draft_and_prevents_switching_papers() {
 }
 
 #[test]
+fn recovered_draft_from_another_window_previews_and_exports_without_replacing_either_edition() {
+    let profile = Profile::new();
+    let first = profile.notes_path(1);
+    let second = profile.notes_path(2);
+    fs::write(&first, "Original").unwrap();
+    fs::write(&second, "Other edition").unwrap();
+
+    let mut local = profile.workspace();
+    let mut other = profile.workspace();
+    for window in [&mut local, &mut other] {
+        open(window, profile.paper(1));
+        toggle_notes(window);
+    }
+
+    other.handle_paste("External ".into());
+    other.finish_notes().unwrap();
+    assert_eq!(fs::read_to_string(&first).unwrap(), "External Original");
+
+    local.handle_paste("Local ".into());
+    wait_for_text(&mut local, "Keep a copy");
+    assert!(!screen(&local).contains("Retry"));
+    prefix(&mut local, 'y');
+    assert!(screen(&local).contains("Draft kept in All notes"));
+    drop(local);
+    drop(other);
+
+    let mut reopened = profile.workspace();
+    open_all_notes(&mut reopened);
+    wait_for_text(&mut reopened, "Recovered draft");
+    press(&mut reopened, KeyCode::Char('/'));
+    type_text(&mut reopened, "Local");
+    press(&mut reopened, KeyCode::Enter);
+    press(&mut reopened, KeyCode::Enter);
+
+    let preview = screen_at(&reopened, 58, 18);
+    assert!(preview.contains("Local Original"), "{preview}");
+    assert!(preview.contains("Export copy"), "{preview}");
+
+    press(&mut reopened, KeyCode::Char('e'));
+    let export = profile.0.path().join("local.md");
+    enter_export_path(&mut reopened, &export);
+    assert_eq!(fs::read_to_string(export).unwrap(), "Local Original");
+    assert_eq!(fs::read_to_string(first).unwrap(), "External Original");
+    assert_eq!(fs::read_to_string(second).unwrap(), "Other edition");
+}
+
+#[test]
+fn all_notes_keeps_a_copy_when_the_notes_directory_is_blocked() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "Original").unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "Original");
+    press(&mut workspace, KeyCode::Enter);
+
+    let notes = profile.library_dir().join("notes");
+    let backup = profile.library_dir().join("backup");
+    fs::rename(&notes, &backup).unwrap();
+    fs::write(&notes, "Unrelated file").unwrap();
+
+    workspace.handle_paste("Local ".into());
+    wait_for_text(&mut workspace, "Could not save notes");
+    prefix(&mut workspace, 'a');
+    assert!(screen(&workspace).contains("Keep a copy"));
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "Draft kept in All notes");
+    drop(workspace);
+
+    let mut reopened = profile.workspace();
+    open_all_notes(&mut reopened);
+    wait_for_text(&mut reopened, "Recovered draft");
+    assert!(screen(&reopened).contains("Local Original"));
+    assert_eq!(fs::read_to_string(notes).unwrap(), "Unrelated file");
+
+    let original = backup.join(path.file_name().unwrap());
+    assert_eq!(fs::read_to_string(original).unwrap(), "Original");
+}
+
+#[test]
+fn all_notes_ignores_lookalike_files_and_directories_during_recovery() {
+    let profile = Profile::new();
+    let notes = profile.library_dir().join("notes");
+    let unrelated = notes.join(".didakt-notes-astro-ph_0601001v1.backup.md");
+    let directory = notes.join(".didakt-notes-astro-ph_0601001v1.draft-folder.md");
+    fs::write(&unrelated, "Private backup").unwrap();
+    fs::create_dir(&directory).unwrap();
+    fs::write(profile.notes_path(1), "Ordinary note").unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "Ordinary note");
+    let list = screen(&workspace);
+    assert!(!list.contains("Recovered draft"), "{list}");
+    assert!(!list.contains("Could not read draft"), "{list}");
+    assert_eq!(fs::read_to_string(unrelated).unwrap(), "Private backup");
+    assert!(directory.is_dir());
+}
+
+#[test]
+fn all_notes_warns_about_a_damaged_draft_without_hiding_valid_copies() {
+    let profile = Profile::new();
+    let notes = profile.library_dir().join("notes");
+    let damaged = notes.join(".didakt-notes-astro-ph_0601001v1.draft-bad.md");
+    fs::write(&damaged, [0xff]).unwrap();
+    fs::write(
+        notes.join(".didakt-notes-astro-ph_0601001v1.draft-good.md"),
+        "Recovered observation",
+    )
+    .unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "Could not read draft");
+    let list = screen(&workspace);
+    assert!(list.contains("Recovered observation"), "{list}");
+    assert_eq!(fs::read(damaged).unwrap(), [0xff]);
+}
+
+#[test]
+fn retry_after_keeping_a_copy_preserves_a_new_external_edit() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "Original").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+
+    let lock = fs::File::create(path.with_file_name(".notes.lock")).unwrap();
+    lock.try_lock().unwrap();
+    workspace.handle_paste("Local ".into());
+    wait_for_text(&mut workspace, "notes are locked");
+    prefix(&mut workspace, 'a');
+    assert!(screen(&workspace).contains("Keep a copy"));
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "Draft kept in All notes");
+    assert!(screen(&workspace).contains("Retry"));
+
+    fs::write(&path, "External").unwrap();
+    lock.unlock().unwrap();
+    prefix(&mut workspace, 'b');
+    let recovered = screen(&workspace);
+    assert!(recovered.contains("Draft kept in All notes"), "{recovered}");
+    assert!(!recovered.contains("Retry"), "{recovered}");
+    assert_eq!(fs::read_to_string(path).unwrap(), "External");
+
+    let mut reopened = profile.workspace();
+    open_all_notes(&mut reopened);
+    wait_for_text(&mut reopened, "Recovered draft");
+    assert!(screen(&reopened).contains("Local Original"));
+}
+
+#[test]
+fn note_pending_and_retry_acknowledge_only_the_successful_write() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+
+    let lock = fs::File::create(path.with_file_name(".notes.lock")).unwrap();
+    lock.try_lock().unwrap();
+    workspace.handle_paste("First observation".into());
+    assert!(screen(&workspace).contains("Note pending"));
+    assert!(!path.exists());
+
+    wait_for_text(&mut workspace, "notes are locked");
+    let failed = screen_at(&workspace, 58, 18);
+    assert!(failed.contains("Retry"), "{failed}");
+    assert!(failed.contains("First observation"), "{failed}");
+    assert!(!failed.contains("Note saved"));
+    assert!(!path.exists());
+
+    // Concurrent PDF workers can inherit the descriptor before exec.
+    lock.unlock().unwrap();
+    prefix(&mut workspace, 'b');
+    let saved = screen(&workspace);
+    assert!(saved.contains("Note saved"), "{saved}");
+    assert_eq!(fs::read_to_string(path).unwrap(), "First observation");
+}
+
+#[test]
 fn very_short_notes_keep_the_active_draft_visible() {
     let profile = Profile::new();
     let mut workspace = profile.workspace();

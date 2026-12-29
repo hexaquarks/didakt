@@ -353,7 +353,7 @@ def test_busy_lock_keeps_the_draft_and_allows_retry(runner, directory):
             screen.expect("notes are locked", "Draft # Figure notes")
             screen.expect_note(ORIGINAL)
             screen.keys("C-x", "y")
-            screen.expect("Draft kept in notes")
+            screen.expect("Draft kept in All notes")
             recovery, = screen.note.parent.glob(".didakt-notes-*.md")
             assert recovery.read_text() == "Draft " + ORIGINAL
 
@@ -373,7 +373,7 @@ def test_sigterm_flushes_the_draft_and_restores_the_terminal(runner, directory):
         screen.expect_note(MARKDOWN)
 
 
-def test_recovery_uses_temp_if_notes_directory_fails(runner, directory):
+def test_recovery_stays_in_library_if_notes_directory_fails(runner, directory):
     with Screen(runner, directory) as screen:
         screen.note.write_text(ORIGINAL)
         screen.open_paper()
@@ -387,10 +387,28 @@ def test_recovery_uses_temp_if_notes_directory_fails(runner, directory):
         screen.expect("Could not save notes")
 
         screen.keys("C-x", "y")
-        screen.expect("Draft kept at")
-        recovery, = screen.recovery_dir.glob(".didakt-notes-*.md")
+        screen.expect("Draft kept in All notes")
+        recovery, = (notes.parent / "workspace").glob(".didakt-notes-*.md")
         assert recovery.read_text() == "Draft " + ORIGINAL
         assert (retained_notes / screen.note.name).read_text() == ORIGINAL
+        screen.exit_didakt()
+
+    with screen:
+        screen.expect("Saved papers")
+        screen.click("All notes")
+        screen.expect("Recovered draft", "Export copy")
+        screen.keys("e")
+        screen.expect("Export note as Markdown")
+
+        destination = directory / "recovered.md"
+        screen.keys("C-a")
+        screen.paste(str(destination))
+        screen.keys("Enter")
+        screen.expect("Markdown saved")
+        assert destination.read_text() == "Draft " + ORIGINAL
+        assert recovery.read_text() == destination.read_text()
+        assert (retained_notes / screen.note.name).read_text() == ORIGINAL
+        screen.keys("Escape")
         screen.exit_didakt()
 
 
@@ -405,7 +423,7 @@ if __name__ == "__main__":
             test_mode_header_clicks_keep_drafts_in_short_layout,
             test_busy_lock_keeps_the_draft_and_allows_retry,
             test_sigterm_flushes_the_draft_and_restores_the_terminal,
-            test_recovery_uses_temp_if_notes_directory_fails,
+            test_recovery_stays_in_library_if_notes_directory_fails,
         ]
         for test in scenarios:
             test(runner, directory / test.__name__)

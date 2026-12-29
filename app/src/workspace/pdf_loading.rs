@@ -149,6 +149,34 @@ mod tests {
     const CENTER: (u16, u16) = (4, 2);
 
     #[test]
+    fn preview_spinner_is_centered_in_offset_slots_with_even_and_odd_dimensions() {
+        let loading = PdfLoading::default();
+        let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+        let paper = PaperId::record("W42").unwrap();
+        let now = Instant::now();
+
+        for (surface, area) in [
+            (Surface::Discover, Rect::new(112, 11, 28, 16)),
+            (Surface::Discover, Rect::new(110, 9, 29, 15)),
+            (Surface::Library, Rect::new(30, 16, 12, 1)),
+        ] {
+            for time in [now, now + REVEAL_DELAY] {
+                loading.begin_frame(time);
+                terminal
+                    .draw(|frame| {
+                        loading.draw(frame, area, surface, &paper, None);
+                    })
+                    .unwrap();
+                loading.end_frame();
+            }
+
+            let x = area.x + (area.width - 1) / 2;
+            let y = area.y + (area.height - 1) / 2;
+            assert_eq!(terminal.backend().buffer()[(x, y)].symbol(), FRAMES[0]);
+        }
+    }
+
+    #[test]
     fn a_fast_thumbnail_never_paints_a_spinner() {
         let loading = PdfLoading::default();
         let mut terminal = Terminal::new(TestBackend::new(9, 5)).unwrap();

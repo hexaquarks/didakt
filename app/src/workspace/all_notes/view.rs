@@ -13,6 +13,7 @@ use crate::{
     theme,
     workspace::{
         Focus, Workspace,
+        keybindings::EXPORT_KEY,
         library::{paper_list_body, paper_list_heading, row},
         sidebar::Destination,
         terminal_icons::ghostty_icons_available,
@@ -51,6 +52,12 @@ impl Workspace {
                     "Esc",
                     notes.editor.vim_escape_label().unwrap_or("Back"),
                 );
+                if let Some((key, hint, label)) = notes.editor.save_action() {
+                    footer.shortcut(StatusCommand::Prefix(key), hint, label);
+                }
+                if let Some(status) = notes.editor.save_status() {
+                    footer.push(Line::styled(status, theme::muted()), None);
+                }
                 if notes.editor.link_paper().is_some() {
                     footer.push(
                         theme::shortcuts(&[("Ctrl-x i", "Insert source")]),
@@ -77,11 +84,15 @@ impl Workspace {
                 add(KeyCode::Enter, "Enter", "Preview");
             }
 
+            if matches!(entry.source, Source::Draft(..)) {
+                add(KeyCode::Char(EXPORT_KEY), "e", "Export copy");
+            }
             if let Some(key) = edit_key {
                 let hint = if key == KeyCode::Enter { "Enter" } else { "e" };
                 add(key, hint, "Edit");
 
                 match entry.source {
+                    Source::Draft(..) => {}
                     Source::Paper(_) => add(KeyCode::Char('p'), "p", "Paper"),
                     Source::Notebook(_) => add(KeyCode::Char('o'), "o", "Notebook"),
                 }
@@ -777,7 +788,7 @@ impl Entry {
         let inset = row::CONTENT_INSET.min(area.width.saturating_sub(1));
         let width = usize::from((area.width - inset).saturating_sub(theme::PANEL_PADDING));
         let (icon, portable, color) = match self.source {
-            Source::Paper(_) => ("", "▤", theme::LAVENDER),
+            Source::Paper(_) | Source::Draft(..) => ("", "▤", theme::LAVENDER),
             Source::Notebook(_) => ("", "◫", theme::TEAL),
         };
         let glyph = if ghostty_icons_available() {
@@ -804,7 +815,7 @@ impl Entry {
             };
             let text = match self.source {
                 Source::Notebook(_) => project_label(&self.title, title_width),
-                Source::Paper(_) => truncate(&self.title, title_width),
+                Source::Paper(_) | Source::Draft(..) => truncate(&self.title, title_width),
             };
             frame.render_widget(Line::styled(text, selection.title()), title);
             if show_date {
@@ -826,6 +837,7 @@ impl Entry {
 
     fn metadata_line(&self, width: usize, color: ratatui::style::Color) -> Line<'static> {
         let (label, short, tiny) = match self.source {
+            Source::Draft(..) => ("Recovered draft", "Draft", "Draft"),
             Source::Paper(_) => ("Paper", "Paper", "Paper"),
             Source::Notebook(_) => ("Project notebook", "Notebook", "Proj"),
         };

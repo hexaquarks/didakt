@@ -78,7 +78,7 @@ fn missing_or_invalid_replacement_does_not_resurrect_a_queued_document() {
 
         workspace.open(paper.clone());
         wait_for_open(&mut workspace);
-        assert!(workspace.reader.as_ref().unwrap().can_retry());
+        assert!(workspace.reader.as_ref().unwrap().failed());
 
         workspace.return_from_paper();
         fs::write(path, PDF).unwrap();
@@ -86,6 +86,95 @@ fn missing_or_invalid_replacement_does_not_resurrect_a_queued_document() {
         wait_for_open(&mut workspace);
         assert_eq!(workspace.active_document().unwrap().1.page_count(), 2);
     }
+}
+
+#[test]
+fn windows_and_unix_mutool_failures_distinguish_missing_and_denied() {
+    use crate::workspace::reader::{Reader, Recovery};
+    use std::io::ErrorKind;
+
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let id = PaperId::zotero(&"a".repeat(64), Some(&"b".repeat(64))).unwrap();
+    workspace.reader = Some(Reader::new(test_paper(id)));
+
+    let missing = if cfg!(windows) {
+        "Reinstall Didakt."
+    } else {
+        "MuPDF installation"
+    };
+    for (kind, message) in [
+        (ErrorKind::NotFound, missing),
+        (ErrorKind::PermissionDenied, "execution permissions"),
+    ] {
+        let reader = workspace.reader.as_mut().unwrap();
+        reader.finish_open(
+            Err(crate::pdf::mutool_error(kind.into())),
+            ReadingPosition::default(),
+        );
+        assert!(reader.recovery() == Some(Recovery::Retry));
+        let screen = render(&workspace);
+        assert!(screen.contains(message), "{screen}");
+        assert!(!screen.contains("PATH"), "{screen}");
+    }
+
+    let reader = workspace.reader.as_mut().unwrap();
+    reader.finish_open(Err(ErrorKind::NotFound.into()), ReadingPosition::default());
+    assert!(reader.recovery() == Some(Recovery::Abstract));
+}
+
+#[test]
+fn pinned_pdf_failures_keep_the_source_and_offer_the_right_recovery() {
+    use crate::paper_source::PaperSource;
+    use crate::workspace::reader::{Reader, Recovery};
+    use std::io::ErrorKind;
+    use std::num::NonZeroUsize;
+
+    let (_profile, mut workspace, id) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    let source = PaperSource::new(test_paper(id), NonZeroUsize::new(2).unwrap());
+    workspace.reader = Some(Reader::for_source(source));
+
+    for (kind, notice, action) in [
+        (ErrorKind::WouldBlock, "Retry later.", Recovery::Retry),
+        (
+            ErrorKind::InvalidData,
+            "PDF could not be verified.",
+            Recovery::Abstract,
+        ),
+    ] {
+        let reader = workspace.reader.as_mut().unwrap();
+        reader.finish_open(Err(kind.into()), ReadingPosition::default());
+        assert!(reader.recovery() == Some(action));
+        let screen = render(&workspace);
+        assert!(screen.contains("page 2:"), "{screen}");
+        assert!(screen.contains(notice), "{screen}");
+    }
+}
+
+#[test]
+fn a_withdrawn_edition_and_a_cache_only_miss_have_different_recovery() {
+    use crate::workspace::reader::Recovery;
+
+    let id = PaperId::repository("PSY-4gtzd", Some(NonZeroU32::MIN), &"a".repeat(64)).unwrap();
+    let mut paper = test_paper(id);
+    paper.pdf_url = "https://www.psyarxiv.org/preprint/4gtzd/v1.pdf".into();
+    let mut reader = crate::workspace::reader::Reader::new(paper);
+
+    reader.restoring = true;
+    reader.position.page = 2;
+    let cache_miss = std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        crate::workspace::pdf_loads::CacheMiss,
+    );
+    reader.finish_open(Err(cache_miss), ReadingPosition::default());
+    assert!(reader.recovery() == Some(Recovery::Retry));
+
+    reader.begin_retry();
+    let withdrawn = std::io::ErrorKind::NotFound.into();
+    reader.finish_open(Err(withdrawn), ReadingPosition::default());
+    assert!(reader.recovery() == Some(Recovery::Abstract));
+    assert_eq!(reader.position.page, 2);
 }
 
 #[test]

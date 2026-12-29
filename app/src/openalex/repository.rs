@@ -334,7 +334,7 @@ impl PdfCache {
             let details = psyarxiv::version_url(native, version);
             let response = fetch_metadata(self, &super::index_client()?, repo, details)
                 .await
-                .map_err(|error| io::Error::other(error.into_message()))?;
+                .map_err(|error| self.repositories.gate(repo).download_error(error))?;
             if !response.is_some_and(|body| psyarxiv::available(&body.bytes, native, version, &url))
             {
                 return Err(io::Error::new(
@@ -421,6 +421,7 @@ impl Shared {
         &self,
         deposit: &Deposit,
         url: &Url,
+        retry: Option<&dyn Fn()>,
     ) -> Result<Option<PaperId>, DiscoveryError> {
         let work = deposit.paper.id.work_id();
         let (repo, native) = Repository::identify(work).ok_or(INVALID)?;
@@ -438,13 +439,20 @@ impl Shared {
             }
         }
 
-        #[cfg(test)]
-        let staged = self.pdf_responses.borrow_mut().remove(url).ok_or(INVALID);
-        #[cfg(not(test))]
-        let staged = self
-            .cache
-            .stage_repository(work, deposit.version, url.as_str())
-            .await;
+        let staged = crate::pdf::retry_preview(retry, async || {
+            #[cfg(test)]
+            return self
+                .pdf_responses
+                .borrow_mut()
+                .remove(url)
+                .ok_or_else(|| std::io::Error::other(INVALID));
+
+            #[cfg(not(test))]
+            self.cache
+                .stage_repository(work, deposit.version, url.as_str())
+                .await
+        })
+        .await;
 
         gate.available(repo)?;
         let Ok(file) = staged else {

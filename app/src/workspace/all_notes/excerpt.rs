@@ -136,7 +136,7 @@ fn append_visible(visible: &mut String, event: Event<'_>) {
 impl Entry {
     pub(super) fn excerpt(&self, query: &str, width: usize) -> Line<'static> {
         let paper = match &self.source {
-            Source::Paper(paper) => Some(paper.as_ref()),
+            Source::Paper(paper) | Source::Draft(paper, _) => Some(paper.as_ref()),
             Source::Notebook(_) => None,
         };
         let text = match &self.references {

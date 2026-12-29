@@ -101,7 +101,7 @@ impl Command {
             Self::Quit => "Quit",
             Self::FitPage => "Fit whole PDF page",
             Self::FitWidth => "Fit PDF width",
-            Self::RecoverDraft => "Keep a recovery copy",
+            Self::RecoverDraft => "Keep a copy",
             Self::ExplainPage => "Explain current PDF page",
             Self::ChatCommands => "Chat commands",
             Self::CompleteCommand => "Complete command",
@@ -789,7 +789,7 @@ impl Workspace {
 
         if matches!(source, Source::ReaderNotes) && self.notes.can_link_page(&paper.id) {
             if self.notes.can_recover() {
-                commands.push(Command::RecoverDraft);
+                commands.insert(0, Command::RecoverDraft);
             }
             self.add_page_link_actions(&mut commands);
             commands.extend([Command::InsertSource, Command::Sources, Command::ExportNote]);
@@ -838,7 +838,7 @@ impl Workspace {
             .collect();
         if self.all_notes.editing() {
             if self.all_notes.editor.can_recover() {
-                commands.push(Command::RecoverDraft);
+                commands.insert(0, Command::RecoverDraft);
             }
             commands.extend([Command::InsertSource, Command::Sources, Command::ExportNote]);
         }

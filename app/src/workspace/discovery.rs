@@ -12,7 +12,7 @@ pub(super) mod view;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     path::Path,
     sync::Arc,
     time::Instant,
@@ -70,6 +70,8 @@ pub(super) struct Discovery {
     generation: u64,
     update: Option<Request>,
     pending: Option<Fetch>,
+    checking_pdfs: HashSet<PaperId>,
+    rows_ready: bool,
     cache: cache::Cache,
     results: Results,
     paging: paging::Paging,
@@ -1374,9 +1376,28 @@ impl Discovery {
         Some(request)
     }
 
+    fn checking_pdf(&self, paper: &Paper) -> bool {
+        self.checking_pdfs.contains(&paper.id)
+    }
+
     pub(super) fn finish(&mut self, completion: Completion) -> bool {
         if completion.generation != self.generation {
             return false;
+        }
+
+        if matches!(completion.result, Ok(FeedResults::RowsReady)) {
+            if !matches!(self.pending, Some(Fetch::Next)) {
+                return false;
+            }
+            self.rows_ready = true;
+            return true;
+        }
+
+        if !matches!(
+            completion.result,
+            Ok(FeedResults::CheckingPdf { .. } | FeedResults::Readable { .. })
+        ) {
+            self.checking_pdfs.clear();
         }
 
         match self.pending.take() {
@@ -1412,6 +1433,7 @@ impl Discovery {
         }
 
         self.results = match completion.result {
+            Ok(FeedResults::RowsReady) => return false,
             Ok(FeedResults::Verified { next: None }) => Results::Loaded {
                 papers: Arc::default(),
                 announcements: false,
@@ -1420,6 +1442,7 @@ impl Discovery {
                 self.finish_verification(next);
                 return true;
             }
+            Ok(FeedResults::CheckingPdf { rank, paper }) => return self.add_checking(rank, *paper),
             Ok(FeedResults::Readable { rank, paper }) => return self.add_readable(rank, *paper),
             Ok(FeedResults::Papers(papers)) => {
                 self.load_first_page(papers, false);

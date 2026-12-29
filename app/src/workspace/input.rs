@@ -25,7 +25,7 @@ use super::{
     notebook_sources::SourceLink,
     paper_side,
     queue::FilterControl,
-    reader::ToolbarInput,
+    reader::{Recovery, ToolbarInput},
     research::SavedMemberships,
     settings::SettingsDialog,
     shortcut_help::ShortcutHelp,
@@ -581,6 +581,13 @@ impl Workspace {
             (code, KeyModifiers::NONE) if self.inbox_has_focus() => self.handle_inbox_key(code),
             (KeyCode::Char('+'), KeyModifiers::SHIFT) if self.focus.get() == Focus::Content => {
                 self.handle_content_key(KeyCode::Char('+'))
+            }
+            (KeyCode::Char('i'), KeyModifiers::NONE)
+                if self.focus.get() == Focus::Content
+                    && self.reader.as_ref().and_then(|reader| reader.recovery())
+                        == Some(Recovery::Abstract) =>
+            {
+                self.activate_reader_control(key.code);
             }
             (code, KeyModifiers::NONE) if self.focus.get() == Focus::Content => {
                 self.handle_content_key(code)
@@ -2091,6 +2098,13 @@ impl Workspace {
         match key {
             KeyCode::Char('i') => {
                 self.paper_information = self.reader.as_ref().map(|reader| {
+                    if reader.failed() {
+                        return super::paper_information::Dialog::with_availability(
+                            &reader.paper,
+                            "PDF unavailable",
+                        );
+                    }
+
                     let preview =
                         super::library::PaperPreview::new(&reader.paper, self.dashboard.saved());
                     super::paper_information::Dialog::new(preview)

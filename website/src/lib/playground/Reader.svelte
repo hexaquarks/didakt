@@ -39,7 +39,8 @@
     const pageRatio = 790.866 / 612.283;
 
     let pdf = $state.raw<PDFDocumentProxy>();
-    let loadFailed = $state(false);
+    let failure = $state<'unavailable' | 'retry'>();
+    const loadFailed = $derived(failure !== undefined);
     let requests = $state(0);
     let reader: HTMLElement;
     let actions: PassageActions;
@@ -117,9 +118,9 @@
             }
         }
 
-        fetchDocument().catch(() => {
+        fetchDocument().catch((error: unknown) => {
             if (!disposed) {
-                fail();
+                fail(error);
             }
         });
 
@@ -155,8 +156,14 @@
         };
     });
 
-    function fail() {
-        loadFailed = true;
+    function fail(error?: unknown) {
+        const status = error instanceof Error && 'status' in error ? error.status : undefined;
+        const unavailable =
+            status === 404 ||
+            status === 410 ||
+            (error instanceof Error && error.name === 'InvalidPDFException');
+
+        failure = unavailable ? 'unavailable' : 'retry';
         reading.drawer = undefined;
         activeHit = -1;
         find = false;
@@ -164,7 +171,7 @@
 
     function retry() {
         pdf = undefined;
-        loadFailed = false;
+        failure = undefined;
         pages = [];
         requests += 1;
         w.focus('main');
@@ -391,8 +398,13 @@
             return true;
         }
 
-        if (loadFailed && key === 'r') {
+        if (failure === 'retry' && key === 'r') {
             retry();
+            return true;
+        }
+
+        if (failure === 'unavailable' && key === 'i' && paper.summary) {
+            w.actionFor(paper.id, 'paper');
             return true;
         }
 
@@ -643,9 +655,19 @@
 
     {#if loadFailed}
         <div class="failure">
-            <p role="alert">Couldn’t display the PDF.</p>
-            <button class="t-action" onclick={retry}>Retry</button>
-            {#if !paper.sample}<a href={pdfUrl} target="_blank" rel="noreferrer">Open original PDF</a>{/if}
+            {#if failure === 'unavailable'}
+                <p role="alert">PDF unavailable.</p>
+                {#if paper.summary}
+                    <button class="t-action" onclick={() => w.actionFor(paper.id, 'paper')}>Abstract</button>
+                {/if}
+                <button onclick={() => w.returnToCollection()}>Back</button>
+            {:else}
+                <p role="alert">Couldn’t display the PDF.</p>
+                <button class="t-action" onclick={retry}>Retry</button>
+                {#if !paper.sample}<a href={pdfUrl} target="_blank" rel="noreferrer">
+                        Open original PDF
+                    </a>{/if}
+            {/if}
         </div>
     {:else}
         <div class={['viewport', { collapsed: !w.thumbnails }]}>

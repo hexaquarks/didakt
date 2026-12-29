@@ -213,6 +213,7 @@ impl AllNotes {
 
         let entry = self.selected()?;
         let source = match &entry.source {
+            Source::Draft(_, path) => path.clone(),
             Source::Paper(paper) => crate::paper_notes::PaperNotes::new(library)
                 .path(&paper.id)
                 .ok()?,
@@ -257,6 +258,17 @@ impl AllNotes {
             .get(self.selected)
             .and_then(|index| old.notes.get(*index));
         self.filter(previous.map(|entry| &entry.source));
+
+        // A restored editor can load before its catalog. A newer recovery copy
+        // belongs to the same paper but is never the document being edited.
+        if self.editing()
+            && let Some(id) = self.editor.draft_id()
+            && let Some(index) = self.results.iter().position(|&index| {
+                matches!(&self.catalog.notes[index].source, Source::Paper(paper) if paper.id == id)
+            })
+        {
+            self.select(index);
+        }
         true
     }
 
@@ -329,6 +341,7 @@ impl AllNotes {
         let mut preview = Preview::default();
         if let Some(entry) = self.selected() {
             preview = match &entry.source {
+                Source::Draft(..) => Preview::default(),
                 Source::Paper(paper) => Preview::for_paper(paper),
                 Source::Notebook(_) => Preview::with_links(|destination| {
                     SourceLink::parse_destination(destination).is_some()
@@ -608,6 +621,9 @@ impl Workspace {
     }
 
     fn note_edit_key(&self, entry: &Entry) -> Option<KeyCode> {
+        if matches!(entry.source, Source::Draft(..)) {
+            return None;
+        }
         if let Source::Notebook(id) = entry.source {
             self.notebook_target(id)?;
         }
@@ -620,8 +636,9 @@ impl Workspace {
         }
     }
 
-    fn edit_selected_note(&mut self) {
+    fn open_selected_note(&mut self) {
         match self.all_notes.selected().map(|entry| &entry.source) {
+            Some(Source::Draft(..)) => self.export_note(),
             Some(Source::Notebook(_)) => self.open_notebook_note(true),
             Some(Source::Paper(paper)) => self.edit_paper_note(paper.as_ref().clone()),
             None => {}
@@ -828,12 +845,12 @@ impl Workspace {
                 };
 
                 if self.note_edit_key(entry) == Some(key.code) {
-                    self.edit_selected_note();
+                    self.open_selected_note();
                 } else {
                     self.all_notes.mode = Mode::Preview;
                 }
             }
-            KeyCode::Char('e') => self.edit_selected_note(),
+            KeyCode::Char('e') => self.open_selected_note(),
             KeyCode::Char('o') => self.open_notebook_note(false),
             KeyCode::Char(ACTIONS_KEY) => self.note_page_actions(),
             KeyCode::Char('p') => self.open_note_paper(),

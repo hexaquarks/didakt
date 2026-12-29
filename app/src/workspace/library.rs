@@ -12,7 +12,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
-use ratatui::layout::{Position, Rect};
+use ratatui::{
+    Frame,
+    layout::{Position, Rect},
+    widgets::{Paragraph, Wrap},
+};
 
 use crate::conversation_storage::{CompletedTurn, ConversationStorage};
 use crate::library::{
@@ -21,6 +25,7 @@ use crate::library::{
 use crate::paper::{Paper, PaperId};
 use crate::paper_notes::NoteSummary;
 use crate::pdf::PdfCache;
+use crate::theme;
 
 pub(super) use browser::Origin;
 use browser::{Bookmark, Browser, Filters};
@@ -41,7 +46,7 @@ use super::{
 
 pub(super) struct PaperPreview<'a> {
     pub paper: &'a Paper,
-    linked: bool,
+    pub(super) linked: bool,
 }
 
 impl<'a> PaperPreview<'a> {
@@ -54,19 +59,47 @@ impl<'a> PaperPreview<'a> {
         }
     }
 
-    pub(super) fn notice(&self, width: u16) -> Option<&'static str> {
+    pub(super) fn notice(&self) -> Option<&'static str> {
         if self.linked {
-            Some("PDF saved")
-        } else if !self.paper.id.has_pdf() && self.paper.pdf_check_failed {
-            let message = "PDF check failed";
-            if usize::from(width) < message.len() {
-                Some("Check failed")
-            } else {
-                Some(message)
-            }
-        } else {
-            None
+            return Some("PDF saved");
         }
+
+        // A failed check doesn't establish whether a download exists or why it failed.
+        if !self.paper.id.has_pdf() && self.paper.pdf_check_failed {
+            return Some("PDF access unknown");
+        }
+
+        None
+    }
+
+    pub(super) fn record_label(&self, width: u16) -> &'static str {
+        let label = self.notice().unwrap_or("No PDF found");
+        if self.linked || label.len() <= usize::from(width) {
+            return label;
+        }
+
+        if self.paper.pdf_check_failed {
+            "PDF unknown"
+        } else {
+            "No PDF"
+        }
+    }
+
+    pub(super) fn draw_record_label(&self, frame: &mut Frame, area: Rect, center: u16) {
+        // Narrow thumbnails can wrap the full notice unless the card is partially scrolled offscreen.
+        let height = (area.bottom() - center).min(2);
+        let label = if height == 2 && area.width >= 10 {
+            self.notice().unwrap_or("No PDF found")
+        } else {
+            self.record_label(area.width)
+        };
+
+        let bounds = Rect::new(area.x, center, area.width, height);
+        let text = Paragraph::new(label)
+            .style(theme::muted())
+            .centered()
+            .wrap(Wrap { trim: true });
+        frame.render_widget(text, bounds);
     }
 }
 

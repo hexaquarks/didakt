@@ -50,7 +50,13 @@ pub(super) enum Fetch {
 }
 
 impl Discovery {
+    pub(super) fn loading_more_papers(&self) -> bool {
+        matches!(self.pending, Some(Fetch::Next)) && !self.rows_ready
+    }
+
     pub(super) fn request(&mut self, fetch: Option<(Fetch, Query)>) {
+        self.rows_ready = false;
+        self.checking_pdfs.clear();
         self.generation += 1;
         let (pending, query) = fetch.unzip();
         self.pending = pending;
@@ -116,6 +122,16 @@ impl Discovery {
         self.paging.next.is_some()
     }
 
+    pub(super) fn add_checking(&mut self, rank: usize, paper: Paper) -> bool {
+        let id = paper.id.clone();
+        if !self.add_readable(rank, paper) {
+            return false;
+        }
+
+        self.checking_pdfs.insert(id);
+        true
+    }
+
     pub(super) fn add_readable(&mut self, rank: usize, paper: Paper) -> bool {
         if !self.include_without_pdf && !paper.id.has_pdf() {
             return false;
@@ -123,13 +139,29 @@ impl Discovery {
 
         // More verified papers can arrive before the final raw page offset.
         self.pending = Some(Fetch::Next);
-        let mut papers = match &self.results {
+
+        let mut papers = match &mut self.results {
             Results::Loaded { papers, .. } => {
-                if papers
+                let existing = papers
                     .iter()
-                    .any(|old| old.id.work_id() == paper.id.work_id())
-                {
-                    return false;
+                    .position(|old| old.id.work_id() == paper.id.work_id());
+                if let Some(index) = existing {
+                    // A restored query keeps its provisional row but has no active retry.
+                    // Only the same provider result can complete that row.
+                    let old = &papers[index];
+                    let same_rank = self
+                        .paging
+                        .verified_order
+                        .get(index)
+                        .is_some_and(|&(_, previous)| previous == rank);
+                    if !same_rank || old.id.has_pdf() || !old.pdf_check_failed {
+                        return false;
+                    }
+
+                    self.checking_pdfs.remove(&old.id);
+                    std::sync::Arc::make_mut(papers)[index] = paper;
+                    self.paging.added_in_batch = true;
+                    return true;
                 }
 
                 papers.to_vec()
@@ -269,6 +301,9 @@ impl Discovery {
     pub(super) fn finish_page(&mut self, result: Result<FeedResults, String>) -> bool {
         if self.paging.verified {
             match result {
+                Ok(FeedResults::CheckingPdf { rank, paper }) => {
+                    return self.add_checking(rank, *paper);
+                }
                 Ok(FeedResults::Readable { rank, paper }) => {
                     return self.add_readable(rank, *paper);
                 }
@@ -488,6 +523,119 @@ mod tests {
         assert!(!browse.can_retry());
         assert!(!browse.has_more());
         assert!(browse.take_update().is_none());
+    }
+
+    #[test]
+    fn retry_finishes_in_place_and_a_late_reply_cannot_change_a_new_query() {
+        let mut browse = Discovery {
+            include_without_pdf: true,
+            ..Discovery::default()
+        };
+        let query = Query::new(Route::OpenAlex(None), "birds").unwrap();
+        browse.request(Some((Fetch::Initial, query)));
+        let generation = browse.take_update().unwrap().generation;
+
+        let mut paper = parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml"))
+            .unwrap()
+            .remove(0);
+        paper.id = PaperId::record("W123").unwrap();
+        paper.pdf_check_failed = true;
+        paper.pdf_url.clear();
+        let checking = |paper| Completion {
+            generation,
+            result: Ok(FeedResults::CheckingPdf {
+                rank: 0,
+                paper: Box::new(paper),
+            }),
+        };
+        assert!(browse.finish(checking(paper.clone())));
+        assert!(browse.checking_pdf(&paper));
+
+        let mut readable = paper.clone();
+        readable.id = PaperId::openalex("W123", &blake3::hash(b"copy").to_hex()).unwrap();
+        readable.pdf_check_failed = false;
+        let result = || Completion {
+            generation,
+            result: Ok(FeedResults::Readable {
+                rank: 0,
+                paper: Box::new(readable.clone()),
+            }),
+        };
+        assert!(browse.finish(result()));
+        assert_eq!(browse.selected_paper(), Some(&readable));
+        assert_eq!(browse.paging.verified_order.len(), 1);
+        assert!(!browse.checking_pdf(&paper));
+
+        assert!(browse.finish(Completion {
+            generation,
+            result: Ok(FeedResults::Verified { next: None }),
+        }));
+        assert!(browse.pending.is_none());
+        assert!(!browse.has_more());
+
+        browse.request(None);
+        assert!(!browse.finish(checking(paper)));
+        assert!(!browse.finish(result()));
+    }
+
+    #[test]
+    fn returning_to_an_interrupted_query_promotes_the_recovered_pdf_in_place() {
+        for retry_again in [false, true] {
+            check_resumed_pdf(retry_again);
+        }
+    }
+
+    fn check_resumed_pdf(retry_again: bool) {
+        let mut query = Query::new(Route::OpenAlex(None), "birds").unwrap();
+        query.include_without_pdf = true;
+        let mut browse = Discovery {
+            active_query: Some(query.clone()),
+            include_without_pdf: true,
+            ..Discovery::default()
+        };
+        browse.request(Some((Fetch::Initial, query.clone())));
+        let initial = browse.take_update().unwrap();
+        let mut paper = parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml"))
+            .unwrap()
+            .remove(0);
+        paper.id = PaperId::record("W42").unwrap();
+        paper.pdf_check_failed = true;
+        paper.pdf_url.clear();
+        let checking = |generation| Completion {
+            generation,
+            result: Ok(FeedResults::CheckingPdf {
+                rank: 0,
+                paper: Box::new(paper.clone()),
+            }),
+        };
+        assert!(browse.finish(checking(initial.generation)));
+
+        browse.remember_query();
+        browse.request(None);
+        browse.take_update();
+        browse.results = Results::Idle;
+        assert!(browse.restore_query(&query));
+        browse.prefetch();
+        let resumed = browse.take_update().unwrap();
+        assert!(!browse.finish(checking(initial.generation)));
+        if retry_again {
+            assert!(browse.finish(checking(resumed.generation)));
+            assert!(browse.checking_pdf(&paper));
+        }
+
+        let mut recovered = paper.clone();
+        recovered.id = PaperId::openalex("W42", &blake3::hash(b"restored").to_hex()).unwrap();
+        recovered.pdf_check_failed = false;
+        assert!(browse.finish(Completion {
+            generation: resumed.generation,
+            result: Ok(FeedResults::Readable {
+                rank: 0,
+                paper: Box::new(recovered.clone())
+            }),
+        }));
+        assert_eq!(browse.selected_paper(), Some(&recovered));
+        assert_eq!(browse.paging.verified_order.len(), 1);
+        assert!(!browse.checking_pdf(&paper));
     }
 
     #[test]

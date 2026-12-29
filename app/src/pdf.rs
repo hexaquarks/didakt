@@ -25,8 +25,33 @@ pub(crate) mod search;
 pub(crate) use external::{
     ArchiveRestriction, MAX_PDF_BYTES, check_edition, external_url, publisher_url,
 };
-pub(crate) use preview::PreviewPdf;
+pub(crate) use preview::{PreviewPdf, retry_after_failure, retry_preview, temporary_failure};
 pub(crate) use revision::CachedPdfRevision;
+
+#[derive(Debug)]
+pub(crate) enum RepairStatus {
+    Available,
+    Protected,
+    Rejected,
+}
+
+#[derive(Debug)]
+pub(crate) struct DamagedCopy {
+    pub(crate) repair: RepairStatus,
+    cause: io::Error,
+}
+
+impl std::fmt::Display for DamagedCopy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.cause.fmt(formatter)
+    }
+}
+
+impl std::error::Error for DamagedCopy {}
+
+pub(crate) fn has_download_url(source: &str) -> bool {
+    Url::parse(source).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+}
 
 const PDF_USER_AGENT: &str = concat!("Didakt/", env!("CARGO_PKG_VERSION"));
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
@@ -87,7 +112,19 @@ impl PdfCache {
         };
 
         download_started();
-        let (staged, dimensions) = self.stage_download(id, url)?;
+        let (staged, dimensions) = self.stage_download(id, url).map_err(|error| {
+            if repair_target.is_some() && error.kind() == io::ErrorKind::InvalidData {
+                return io::Error::new(
+                    error.kind(),
+                    DamagedCopy {
+                        repair: RepairStatus::Rejected,
+                        cause: error,
+                    },
+                );
+            }
+            error
+        })?;
+
         if let Some(target) = repair_target {
             return replace_corrupt_pdf(id, path, target, staged, dimensions);
         }
@@ -125,7 +162,7 @@ impl PdfCache {
         if matches!(id, PaperId::Zotero { .. }) {
             return match read_cached_pdf(path, id) {
                 Ok(CachedPdf::Ready(document)) => Ok(OpenPlan::Cached(document)),
-                Err(error) if error.kind() == io::ErrorKind::Unsupported => Err(error),
+                Err(error) if MutoolFailure::cause(&error).is_some() => Err(error),
                 _ => Err(io::Error::other(
                     "Cannot open local PDF. Check the saved copy or import the file again.",
                 )),
@@ -147,7 +184,17 @@ impl PdfCache {
                 CachedPdf::Corrupt { target, .. } if repair && target.can_replace(&path)? => {
                     Some(target)
                 }
-                CachedPdf::Corrupt { error, .. } => return Err(error),
+                CachedPdf::Corrupt { target, error } => {
+                    let damage = DamagedCopy {
+                        repair: if !repair && target.can_replace(&path).unwrap_or(false) {
+                            RepairStatus::Available
+                        } else {
+                            RepairStatus::Protected
+                        },
+                        cause: error,
+                    };
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, damage));
+                }
             }
         } else {
             if let Some(staged) = self.previews.take(id)
@@ -499,19 +546,39 @@ fn read_open_geometry(file: fs::File, path: &Path) -> io::Result<PageGeometry> {
     }
 
     let output = command.output().map_err(mutool_error)?;
-
     parse_page_dimensions(output)
 }
 
-fn mutool_error(error: io::Error) -> io::Error {
-    if cfg!(windows) && error.kind() == io::ErrorKind::NotFound {
-        return io::Error::new(
-            io::ErrorKind::Unsupported,
-            "PDF reading requires MuPDF. Add mutool.exe to PATH and restart Didakt.",
-        );
-    }
+#[derive(Debug)]
+pub(crate) struct MutoolFailure(io::Error);
 
-    io::Error::other(format!("Could not run MuPDF (mutool run): {error}"))
+impl MutoolFailure {
+    pub(crate) const MISSING_BUNDLED_READER: &str = "PDF reader missing. Reinstall Didakt.";
+
+    pub(crate) fn cause(error: &io::Error) -> Option<io::ErrorKind> {
+        let failure = error.get_ref()?.downcast_ref::<Self>()?;
+        Some(failure.0.kind())
+    }
+}
+
+impl std::fmt::Display for MutoolFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if cfg!(windows) && self.0.kind() == io::ErrorKind::NotFound {
+            return formatter.write_str(Self::MISSING_BUNDLED_READER);
+        }
+        write!(formatter, "Could not run MuPDF (mutool run): {}", self.0)
+    }
+}
+
+impl std::error::Error for MutoolFailure {}
+
+pub(crate) fn mutool_error(error: io::Error) -> io::Error {
+    let kind = if cfg!(windows) && error.kind() == io::ErrorKind::NotFound {
+        io::ErrorKind::Unsupported
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, MutoolFailure(error))
 }
 
 fn parse_page_dimensions(output: std::process::Output) -> io::Result<PageGeometry> {
@@ -930,8 +997,8 @@ fn digest_file(file: &fs::File) -> io::Result<String> {
 }
 
 fn versioned_url(id: &PaperId, source: &str) -> io::Result<Url> {
-    let url = Url::parse(source)
-        .map_err(|error| io::Error::other(format!("Download failed: invalid PDF URL: {error}")))?;
+    let url =
+        Url::parse(source).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
 
     Ok(id.pin_arxiv_pdf_url(url))
 }
@@ -972,7 +1039,25 @@ fn download(id: &PaperId, url: Url, staged: &mut NamedTempFile) -> io::Result<()
 }
 
 fn download_error(error: reqwest::Error) -> io::Error {
-    io::Error::other(format!("Download failed: {error}"))
+    let kind = if error.is_builder()
+        || error.is_redirect()
+        || error.status().is_some_and(permanent_status)
+    {
+        io::ErrorKind::InvalidInput
+    } else {
+        io::ErrorKind::ConnectionAborted
+    };
+    io::Error::new(kind, error.without_url())
+}
+
+fn permanent_status(status: reqwest::StatusCode) -> bool {
+    use reqwest::StatusCode;
+
+    status.is_client_error()
+        && !matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        )
 }
 
 fn extract_text(pdf: &Path, page_count: usize) -> io::Result<Vec<String>> {
@@ -1047,7 +1132,7 @@ mod tests {
 
         if cfg!(windows) {
             assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-            assert!(error.to_string().contains("mutool.exe"));
+            assert_eq!(error.to_string(), "PDF reader missing. Reinstall Didakt.");
         } else {
             assert_eq!(error.kind(), io::ErrorKind::Other);
             assert!(error.to_string().contains("mutool run"));

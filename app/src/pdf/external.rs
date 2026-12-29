@@ -16,10 +16,7 @@ use tempfile::NamedTempFile;
 use super::{
     PDF_USER_AGENT, PdfCache, PreviewPdf, page_bounds_script, parse_page_dimensions, pdf_digest,
 };
-use crate::{
-    discovery::{DiscoveryError, Repository},
-    paper::PaperId,
-};
+use crate::{discovery::Repository, paper::PaperId};
 
 const PMC_CLOUD: &str = "pmc-oa-opendata.s3.amazonaws.com";
 const MAX_DISCOVERY_PAGES: usize = 1_000;
@@ -133,7 +130,11 @@ fn public_address(ip: Ipv4Addr) -> bool {
 }
 
 fn unavailable() -> io::Error {
-    io::Error::other("No accessible external PDF")
+    io::Error::new(io::ErrorKind::InvalidInput, "No accessible external PDF")
+}
+
+fn publisher_paused() -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, unavailable())
 }
 
 async fn request(url: Url) -> io::Result<reqwest::Response> {
@@ -155,7 +156,7 @@ async fn request(url: Url) -> io::Result<reqwest::Response> {
         .build()
         .map_err(|_| unavailable())?;
 
-    client.get(url).send().await.map_err(|_| unavailable())
+    client.get(url).send().await.map_err(super::download_error)
 }
 
 #[derive(Debug)]
@@ -168,10 +169,6 @@ impl std::fmt::Display for ArchiveRestriction {
 }
 
 impl std::error::Error for ArchiveRestriction {}
-
-fn denied(error: DiscoveryError) -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, error.into_message())
-}
 
 #[derive(Debug, Default)]
 pub(super) struct Publishers {
@@ -216,7 +213,7 @@ impl Publishers {
         let host = self.host(url.domain().ok_or_else(unavailable)?.trim_end_matches('.'))?;
         let mut state = host.lock_owned().await;
         if state.retry > Some(tokio::time::Instant::now()) {
-            return Err(unavailable());
+            return Err(publisher_paused());
         }
         if let Some(next) = state.next {
             tokio::time::sleep_until(next).await;
@@ -243,16 +240,17 @@ fn check_response(
         let delay = crate::openalex::retry_after(headers);
         if matches!(status.as_u16(), 401 | 403 | 429 | 451 | 503) || delay.is_some() {
             host.restrict(delay);
+            if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                return Err(publisher_paused());
+            }
             return Err(unavailable());
         }
     }
 
     if let Some(repo) = repository {
-        cache
-            .repositories
-            .gate(repo)
-            .available(repo)
-            .map_err(denied)?;
+        let gate = cache.repositories.gate(repo);
+        gate.available(repo)
+            .map_err(|error| gate.download_error(error))?;
     }
     Ok(())
 }
@@ -268,14 +266,14 @@ async fn fetch(
     for _ in 0..=MAX_REDIRECTS {
         let repository = url.domain().and_then(Repository::file_host);
         let _permit = match repository {
-            Some(repo) => Some(
-                cache
-                    .repositories
-                    .gate(repo)
+            Some(repo) => {
+                let gate = cache.repositories.gate(repo);
+                let permit = gate
                     .reserve(repo)
                     .await
-                    .map_err(denied)?,
-            ),
+                    .map_err(|error| gate.download_error(error))?;
+                Some(permit)
+            }
             None => None,
         };
         let mut publisher = match publishers {
@@ -319,6 +317,10 @@ async fn fetch(
             continue;
         }
 
+        if let Err(error) = response.error_for_status_ref() {
+            return Err(super::download_error(error));
+        }
+
         if !response.status().is_success()
             || response
                 .content_length()
@@ -328,7 +330,7 @@ async fn fetch(
         }
 
         let mut received = 0;
-        while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        while let Some(chunk) = response.chunk().await.map_err(super::download_error)? {
             if chunk.len() > MAX_PDF_BYTES - received {
                 return Err(unavailable());
             }
@@ -601,7 +603,17 @@ mod tests {
         cache.repositories.gate(Repository::Hal).pause(None);
         let file = "https://hal.science/hal-03721216v1/document";
         let denied = runtime.block_on(cache.stage_external(file)).unwrap_err();
-        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(denied.kind(), io::ErrorKind::WouldBlock);
+        cache
+            .repositories
+            .configure(crate::discovery::Sources::UNAVAILABLE);
+        let disabled = runtime.block_on(cache.stage_external(file)).unwrap_err();
+        assert_eq!(disabled.kind(), io::ErrorKind::PermissionDenied);
+        cache
+            .repositories
+            .configure(crate::discovery::Sources::only(
+                crate::discovery::Provider::Repository(Repository::PsyArxiv),
+            ));
 
         let version = std::num::NonZeroU32::new(1);
         let id = PaperId::repository("PSY-4gtzd", version, &"a".repeat(64)).unwrap();
@@ -848,7 +860,7 @@ mod tests {
         let repair = cache.stage_edition(&hal, url);
         assert_eq!(
             runtime.block_on(repair).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
+            io::ErrorKind::WouldBlock
         );
 
         let wrong = cache.stage_repository("HAL-hal-12345678", NonZeroU32::new(1), url);
@@ -887,10 +899,7 @@ mod tests {
         };
         check(Some(&mut host)).unwrap();
         cache.repositories.gate(Repository::Hal).pause(None);
-        assert_eq!(
-            check(None).unwrap_err().kind(),
-            io::ErrorKind::PermissionDenied
-        );
+        assert_eq!(check(None).unwrap_err().kind(), io::ErrorKind::WouldBlock);
         assert!(host.retry.is_none());
     }
 }

@@ -174,6 +174,35 @@ fn checkpoint_atomically_replaces_the_file_for_new_readers() {
     assert_eq!(storage.load(&id).unwrap(), turns);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_read_only_transcript_preserves_history_until_retry() {
+    let profile = tempdir().unwrap();
+    let storage = ConversationStorage::new(profile.path());
+    let id = paper_id(FIXTURE_ID, 2);
+    let turns = fixture_turns();
+    storage.checkpoint(&id, &turns[..1]).unwrap();
+
+    let path = transcript_path(profile.path());
+    let directory = path.parent().unwrap();
+    let initial_files = fs::read_dir(directory).unwrap().count();
+
+    let permissions = fs::metadata(&path).unwrap().permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&path, read_only).unwrap();
+
+    let result = storage.checkpoint(&id, &turns);
+    fs::set_permissions(&path, permissions).unwrap();
+
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(storage.load(&id).unwrap(), &turns[..1]);
+    assert_eq!(fs::read_dir(directory).unwrap().count(), initial_files);
+
+    storage.checkpoint(&id, &turns).unwrap();
+    assert_eq!(storage.load(&id).unwrap(), turns);
+}
+
 #[test]
 fn independent_writers_cannot_replace_each_others_completed_turns() {
     let profile = tempdir().unwrap();

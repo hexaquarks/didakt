@@ -161,6 +161,51 @@ fn empty_pane_artwork_reuses_images_and_releases_them_on_switch_and_exit() {
 }
 
 #[test]
+fn browse_list_stops_loading_while_the_selected_thumbnail_retries() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace =
+        Workspace::with_profile(profile.path().join("library"), profile.path().join("pdf"))
+            .unwrap();
+    let _ = workspace.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("birds".into()));
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    workspace.discovery.include_without_pdf = true;
+
+    let mut paper = test_paper(PaperId::record("W42").unwrap());
+    paper.pdf_check_failed = true;
+    paper.pdf_url.clear();
+    let reply = |event| Completion {
+        generation: request.generation,
+        result: Ok(event),
+    };
+    assert!(workspace.finish_discovery(reply(FeedResults::CheckingPdf {
+        rank: 0,
+        paper: Box::new(paper.clone()),
+    })));
+    let loading = render(&workspace);
+    assert!(loading.contains("Loading papers"), "{loading}");
+    assert!(loading.contains("(1/1)…"), "{loading}");
+
+    assert!(workspace.finish_discovery(reply(FeedResults::RowsReady)));
+    let listing = render(&workspace);
+    assert!(!listing.contains("Loading papers"), "{listing}");
+    assert!(!listing.contains("(1/1)…"), "{listing}");
+    assert!(!listing.contains("PDF access"), "{listing}");
+    assert!(workspace.take_discovery_update().is_none());
+
+    assert!(workspace.finish_discovery(reply(FeedResults::Readable {
+        rank: 0,
+        paper: Box::new(paper),
+    })));
+    let settled = render(&workspace);
+    assert!(settled.contains("PDF access"), "{settled}");
+    assert!(!settled.contains("Loading papers"), "{settled}");
+    assert!(workspace.finish_discovery(reply(FeedResults::Verified { next: None })));
+}
+
+#[test]
 fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace =
@@ -221,7 +266,7 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
         let missing = draw(&workspace);
         assert_eq!(
             selected_title(&missing),
-            "Unavailable edition  No PDF",
+            "Unavailable edition  No PDF found",
             "{missing}"
         );
         assert_eq!(missing.matches("No PDF").count(), 1, "{missing}");
@@ -232,7 +277,7 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
         assert!(
             matches!(
                 selected_title(&unknown).as_str(),
-                "Unverified edition  Check failed" | "Unverified edition  PDF check failed"
+                "Unverified edition  PDF unknown" | "Unverified edition  PDF access unknown"
             ),
             "{unknown}"
         );
@@ -260,7 +305,74 @@ fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
 
     let wide = render(&workspace);
     assert_eq!(wide.matches("No PDF").count(), 1, "{wide}");
-    assert!(!wide.contains("PDF check failed"), "{wide}");
+    assert!(!wide.contains("PDF access unknown"), "{wide}");
+
+    press(&mut workspace, KeyCode::Down);
+    let unknown = render(&workspace);
+    assert!(unknown.contains("PDF access"), "{unknown}");
+    assert!(unknown.contains("unknown"), "{unknown}");
+
+    press(&mut workspace, KeyCode::Enter);
+    let details = render(&workspace);
+    assert!(details.contains("Source"), "{details}");
+    assert!(details.contains("PDF access unknown"), "{details}");
+
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace).contains("Unverified edition"));
+}
+
+#[test]
+fn clipped_saved_cards_distinguish_unknown_access_from_missing_pdfs() {
+    let mut paper = test_paper(PaperId::record("W43").unwrap());
+    paper.pdf_url.clear();
+    for (failed, expected) in [(true, "PDF unknown"), (false, "No PDF")] {
+        paper.pdf_check_failed = failed;
+        let preview = super::library::PaperPreview {
+            paper: &paper,
+            linked: false,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(11, 1)).unwrap();
+        terminal
+            .draw(|frame| preview.draw_record_label(frame, frame.area(), 0))
+            .unwrap();
+        let card = terminal.backend().to_string();
+        assert!(card.contains(expected), "{card}");
+    }
+}
+
+#[test]
+fn saved_unverified_pdf_has_one_notice_and_opens_details() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let mut paper = test_paper(PaperId::record("W43").unwrap());
+    paper.pdf_url.clear();
+    paper.pdf_check_failed = true;
+    paper.summary = "Summary without a verified download".into();
+    Library::new(library.clone()).ensure_saved(paper).unwrap();
+
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+    press(&mut workspace, KeyCode::Tab);
+    let saved = wait_for_frame(&mut workspace, |frame| frame.contains("PDF access"));
+    assert_eq!(saved.matches("unknown").count(), 1, "{saved}");
+
+    press(&mut workspace, KeyCode::Enter);
+    let details = render(&workspace);
+    assert!(details.contains("PDF access unknown"), "{details}");
+    assert!(
+        details.contains("Summary without a verified download"),
+        "{details}"
+    );
+    assert!(!workspace.pdf_graphics_pending());
+
+    press(&mut workspace, KeyCode::Esc);
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 12)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let compact = terminal.backend().to_string();
+    assert_eq!(
+        compact.matches("PDF access unknown").count(),
+        1,
+        "{compact}"
+    );
 }
 
 #[test]

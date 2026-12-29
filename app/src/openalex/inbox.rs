@@ -740,6 +740,7 @@ impl Scan<'_> {
                 target,
                 self.request.include_without_pdf,
                 Some(&self.slots),
+                None,
                 |_, paper| {
                     // Repeat successes in the final transaction so a failed interim
                     // write cannot advance the cursor past a missing paper.

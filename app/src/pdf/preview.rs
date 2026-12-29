@@ -18,6 +18,8 @@ use tempfile::{NamedTempFile, TempPath};
 use super::{PDF_USER_AGENT, PdfCache, download_error, pdf_redirects, versioned_url};
 use crate::paper::PaperId;
 
+const RETRY_WINDOW: Duration = Duration::from_secs(5);
+const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(8);
 const DOWNLOAD_LIMIT_BYTES: u64 = 32 * 1024 * 1024;
 const CANCEL_INTERVAL: Duration = Duration::from_millis(25);
@@ -90,6 +92,64 @@ impl Drop for PdfTransfer<'_> {
 pub(crate) enum PreviewPdf {
     Cached(PathBuf),
     Staged(Arc<TempPath>),
+}
+
+pub(crate) fn temporary_failure(error: &io::Error) -> bool {
+    if let Some(status) = error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<reqwest::Error>())
+        .and_then(reqwest::Error::status)
+    {
+        return status == reqwest::StatusCode::REQUEST_TIMEOUT || status.is_server_error();
+    }
+
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::NetworkUnreachable
+            | io::ErrorKind::HostUnreachable
+    )
+}
+
+pub(crate) async fn retry_preview<T>(
+    on_retry: Option<&dyn Fn()>,
+    mut fetch: impl AsyncFnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let first = fetch().await;
+    retry_after_failure(first, on_retry, fetch).await
+}
+
+pub(crate) async fn retry_after_failure<T>(
+    first: io::Result<T>,
+    on_retry: Option<&dyn Fn()>,
+    mut fetch: impl AsyncFnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let mut error = match first {
+        Ok(value) => return Ok(value),
+        Err(error) => error,
+    };
+    let Some(started) = on_retry.filter(|_| temporary_failure(&error)) else {
+        return Err(error);
+    };
+
+    started();
+    let deadline = tokio::time::Instant::now() + RETRY_WINDOW;
+    loop {
+        let next = tokio::time::Instant::now() + RETRY_INTERVAL;
+        tokio::time::sleep_until(next.min(deadline)).await;
+        if tokio::time::Instant::now() >= deadline {
+            return Err(error);
+        }
+
+        match tokio::time::timeout_at(deadline, fetch()).await {
+            Ok(Err(next)) if temporary_failure(&next) => error = next,
+            Ok(result) => return result,
+            Err(_) => return Err(error),
+        }
+    }
 }
 
 impl PdfCache {
@@ -166,8 +226,10 @@ impl PdfCache {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            let transfer =
-                runtime.block_on(fetch_cancellable(self.stage_edition(paper, url), cancelled));
+            let transfer = runtime.block_on(fetch_cancellable(
+                retry_preview(Some(&|| {}), async || self.stage_edition(paper, url).await),
+                cancelled,
+            ));
             runtime.shutdown_background();
 
             let staged = transfer?;
@@ -185,15 +247,18 @@ impl PdfCache {
         }
 
         fs::create_dir_all(&self.directory)?;
-        let mut staged = NamedTempFile::new_in(&self.directory)?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
 
-        let transfer =
-            runtime.block_on(fetch_cancellable(fetch(paper, url, &mut staged), cancelled));
+        let download = retry_preview(Some(&|| {}), async || {
+            let mut staged = NamedTempFile::new_in(&self.directory)?;
+            fetch(paper, url.clone(), &mut staged).await?;
+            Ok(staged)
+        });
+        let transfer = runtime.block_on(fetch_cancellable(download, cancelled));
         runtime.shutdown_background();
-        transfer?;
+        let staged = transfer?;
 
         Ok(PreviewPdf::Staged(Arc::new(staged.into_temp_path())))
     }
@@ -241,12 +306,11 @@ async fn fetch(paper: &PaperId, url: Url, staged: &mut NamedTempFile) -> io::Res
         .redirect(pdf_redirects(paper, &url))
         .build()
         .map_err(download_error)?;
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .and_then(|response| response.error_for_status())
-        .map_err(download_error)?;
+    let mut response = client.get(url).send().await.map_err(download_error)?;
+    if !response.status().is_success() && response.headers().contains_key("retry-after") {
+        return Err(io::Error::from(io::ErrorKind::WouldBlock));
+    }
+    response = response.error_for_status().map_err(download_error)?;
 
     if response
         .content_length()
@@ -277,6 +341,92 @@ mod tests {
     use std::num::NonZeroU32;
 
     use super::*;
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn preview_retries_stop_after_five_seconds_even_if_a_transfer_hangs() {
+        let mut attempts = 0;
+        let started = std::time::Instant::now();
+        let result: io::Result<()> = runtime().block_on(retry_preview(Some(&|| {}), async || {
+            attempts += 1;
+            if attempts == 3 {
+                std::future::pending::<()>().await;
+            }
+            Err(io::ErrorKind::ConnectionReset.into())
+        }));
+
+        assert_eq!(attempts, 3);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ConnectionReset);
+        assert!(started.elapsed() >= RETRY_WINDOW);
+    }
+
+    #[test]
+    fn preview_retries_skip_permanent_failures_and_provider_pauses() {
+        for kind in [
+            io::ErrorKind::InvalidInput,
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::WouldBlock,
+        ] {
+            let result: io::Result<()> = runtime().block_on(retry_preview(
+                Some(&|| panic!("unexpected retry")),
+                async || Err(kind.into()),
+            ));
+            assert_eq!(result.unwrap_err().kind(), kind);
+        }
+    }
+
+    #[test]
+    fn cancelling_a_preview_during_backoff_stops_the_next_request() {
+        let cancelled = AtomicBool::new(false);
+        let mut attempts = 0;
+        let stop = || cancelled.store(true, Ordering::Relaxed);
+        let download = retry_preview(Some(&stop), async || {
+            attempts += 1;
+            Err(io::ErrorKind::ConnectionAborted.into())
+        });
+
+        let result: io::Result<()> = runtime().block_on(fetch_cancellable(download, &cancelled));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn recovered_preview_discards_partial_bytes_from_the_first_attempt() {
+        use std::io::Read;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/pdf/2501.01234v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for body in ["bad", "complete"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 1024];
+                assert!(stream.read(&mut request).unwrap() > 0);
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let cache = PdfCache::new(directory.path().to_owned());
+        let paper = PaperId::new("2501.01234", NonZeroU32::MIN);
+        let preview = cache
+            .download_preview_pdf(&paper, &url, &AtomicBool::new(false))
+            .unwrap();
+        server.join().unwrap();
+
+        assert_eq!(fs::read(preview.path()).unwrap(), b"complete");
+        assert!(!cache.cached_path(&paper).unwrap().exists());
+    }
 
     #[test]
     fn preview_eviction_unlinks_only_the_oldest_staged_pdf() {

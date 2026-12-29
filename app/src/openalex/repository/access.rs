@@ -73,6 +73,22 @@ impl Gate {
         self.paused.lock().unwrap().is_some_and(|until| until > now)
     }
 
+    pub(crate) fn download_error(&self, error: DiscoveryError) -> std::io::Error {
+        use std::io::ErrorKind;
+
+        let kind = if !self.enabled.load(Ordering::Acquire) {
+            ErrorKind::PermissionDenied
+        } else if self.paused_at(Instant::now()) {
+            ErrorKind::WouldBlock
+        } else if matches!(error, DiscoveryError::Unavailable(_)) {
+            ErrorKind::ConnectionAborted
+        } else {
+            ErrorKind::InvalidInput
+        };
+
+        std::io::Error::new(kind, error.into_message())
+    }
+
     pub(crate) fn available(&self, repo: Repository) -> Result<(), DiscoveryError> {
         let name = repo.name();
         if !self.enabled.load(Ordering::Acquire) {
@@ -124,6 +140,16 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_repository_outages_trigger_preview_retries() {
+        let gate = Gate::default();
+        let outage = gate.download_error(DiscoveryError::Unavailable("offline".into()));
+        let rejected = gate.download_error(DiscoveryError::Failed("invalid edition".into()));
+
+        assert!(crate::pdf::temporary_failure(&outage));
+        assert!(!crate::pdf::temporary_failure(&rejected));
+    }
 
     #[test]
     fn the_longest_provider_pause_applies_to_all_its_requests_and_expires() {

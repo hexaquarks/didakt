@@ -345,7 +345,7 @@ impl Workspace {
         let reuse = self.tabs.parked.get(id).is_some_and(|tab| {
             reader.tracks_reading_position()
                 && tab.reader.tracks_reading_position()
-                && !tab.reader.can_retry()
+                && !tab.reader.failed()
                 && !matches!(origin, ReaderOrigin::AllNotes | ReaderOrigin::Note(_))
                 && tab.saved_position == self.dashboard.position(id)
                 && !tab.reader.document().is_some_and(PdfDocument::was_replaced)

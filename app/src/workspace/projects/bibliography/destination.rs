@@ -138,7 +138,14 @@ fn resolve_root(root: &Path) -> io::Result<PathBuf> {
                 resolved.extend(missing.into_iter().rev());
                 return Ok(resolved);
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // A file blocking notes/conflicts also makes that child unavailable.
+            // Reserve it beneath the resolved parent without blocking unrelated exports.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
                 missing.push(ancestor.file_name().ok_or(error)?);
                 ancestor = ancestor.parent().expect("a named path has a parent");
             }
@@ -170,6 +177,32 @@ mod tests {
         assert!(save(&storage, &library.join("Notes"), "text", None).is_err());
         fs::create_dir(library.join("notes")).unwrap();
         save(&storage, &library.join("Notes.bib"), "text", None).unwrap();
+    }
+
+    #[test]
+    fn blocked_notes_folder_allows_export_but_protects_workspace_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("library");
+        let workspace = library.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(library.join("notes"), "obstruction").unwrap();
+
+        let recovery = workspace.join("draft.md");
+        fs::write(&recovery, "Local draft").unwrap();
+        let storage = Storage {
+            library: Some(library.clone()),
+            pdf_cache: None,
+        };
+
+        let export = root.path().join("export.md");
+        save(&storage, &export, "Local draft", None).unwrap();
+        assert_eq!(fs::read_to_string(export).unwrap(), "Local draft");
+        assert!(save(&storage, &recovery, "Other note", None).is_err());
+
+        fs::remove_file(library.join("notes")).unwrap();
+        fs::create_dir(library.join("notes")).unwrap();
+        assert!(save(&storage, &recovery, "Other note", None).is_err());
+        assert_eq!(fs::read_to_string(recovery).unwrap(), "Local draft");
     }
 
     #[test]

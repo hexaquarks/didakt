@@ -136,7 +136,7 @@ fn session_recovers_after_damage_and_does_not_download_missing_pdf() {
     fs::remove_file(root.join("pdf").join(format!("{}.pdf", paper.id))).unwrap();
     let mut app = launch(root);
     wait_for(&mut app, |app| {
-        app.reader.as_ref().is_some_and(Reader::can_retry)
+        app.reader.as_ref().is_some_and(Reader::failed)
     });
     assert_eq!(app.dashboard.saved_count(), 0);
     assert!(app.reader.as_ref().unwrap().restoring);
