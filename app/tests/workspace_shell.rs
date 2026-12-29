@@ -3080,7 +3080,6 @@ fn parity_workspace_menu_matches_direct_pane_and_tab_shortcuts() {
         ("Zoom or restore pane", 'z'),
         ("Zoom or restore pane", 'z'),
         ("Cycle pane", 'c'),
-        ("Open Browse in a new tab", 'n'),
     ] {
         let screen = draw(&mouse, 144, 43);
         click_label(&mut mouse, &screen, "Prefix");
@@ -3088,8 +3087,20 @@ fn parity_workspace_menu_matches_direct_pane_and_tab_shortcuts() {
         click_label(&mut mouse, &menu, command);
 
         prefix(&mut keyboard, shortcut);
-        assert_eq!(draw(&mouse, 144, 43), draw(&keyboard, 144, 43), "{command}");
+        assert_eq!(
+            draw_with_ready_pdf(&mut mouse, 144, 43),
+            draw_with_ready_pdf(&mut keyboard, 144, 43),
+            "{command}"
+        );
     }
+
+    prefix(&mut mouse, '/');
+    let menu = draw(&mouse, 144, 43);
+    click_label(&mut mouse, &menu, "Open Browse in a new tab");
+    prefix(&mut keyboard, 'n');
+    let browse = draw(&mouse, 144, 43);
+    assert!(text(&browse).contains("Subjects"));
+    assert_eq!(browse, draw(&keyboard, 144, 43));
 }
 
 #[test]
