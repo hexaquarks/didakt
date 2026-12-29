@@ -440,8 +440,39 @@ mod tests {
     }
 
     #[test]
+    fn shutdown_releases_the_visible_crow_once_and_stops_redraws() {
+        let mut crow = Crow::default();
+        crow.set_renderer(crate::page_graphics::PageGraphics::for_test().thumbnail_renderer());
+        let mut terminal = Terminal::new(TestBackend::new(48, 16)).unwrap();
+
+        crow.begin_frame(ThemeName::Texo, false);
+        terminal
+            .draw(|frame| crow.draw(frame, frame.area()))
+            .unwrap();
+        crow.flush(&mut Vec::new()).unwrap();
+
+        let later = Instant::now() + Duration::from_secs(5);
+        assert!(crow.needs_redraw(later));
+
+        let mut cleanup = Vec::new();
+        crow.shutdown(&mut cleanup).unwrap();
+        assert!(!cleanup.is_empty());
+        assert!(!crow.needs_redraw(later));
+
+        cleanup.clear();
+        crow.shutdown(&mut cleanup).unwrap();
+        assert!(cleanup.is_empty());
+    }
+
+    #[test]
     fn fallback_keeps_the_eye_and_side_margins_or_leaves_the_history_blank() {
-        for (width, height, art_width) in [(48, 16, 16), (32, 13, 12), (23, 16, 0), (48, 5, 0)] {
+        for (width, height, art_width) in [
+            (48, 16, 16),
+            (32, 13, 12),
+            (23, 16, 0),
+            (48, 6, 0),
+            (48, 5, 0),
+        ] {
             let crow = Crow::default();
             crow.begin_frame(ThemeName::Terminal, false);
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
