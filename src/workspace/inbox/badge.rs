@@ -47,10 +47,10 @@ impl Badge {
             .iter()
             .any(|key| state.sources.tracks(key));
         let covered = !importing
-            && state.follows.values().all(|follow| {
-                follow.include_without_pdf == state.include_without_pdf
-                    && follow.checkpoint.is_some_and(|at| at.date() == today)
-            });
+            && state
+                .follows
+                .values()
+                .all(|follow| follow.covers_day(today, state.include_without_pdf));
         self.confirmed = (count > 0 || covered).then_some(count);
 
         if reset || state.follows.is_empty() {

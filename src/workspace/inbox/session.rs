@@ -176,6 +176,11 @@ enum Reply {
 }
 
 impl Follow {
+    pub(super) fn covers_day(&self, day: time::Date, include_without_pdf: bool) -> bool {
+        self.include_without_pdf == include_without_pdf
+            && self.checkpoint.is_some_and(|at| at.date() == day)
+    }
+
     // Untouched follows go first, then failed attempts, then successful checks.
     fn check_order(&self) -> (bool, Option<OffsetDateTime>) {
         let successful = self.checkpoint.is_some() && self.failed_at.is_none();
@@ -604,17 +609,6 @@ impl Inbox {
 
     // Changing visibility preserves follow identities. Only storage replies can replace them.
     fn reconcile(&mut self, state: InboxState, previous: Option<BTreeMap<String, Follow>>) {
-        self.running.retain(|_, request| {
-            let current = state.is_current(request)
-                && request.include_without_pdf == state.include_without_pdf;
-            if !current {
-                self.canceled.push_back(request.clone());
-            }
-            current
-        });
-        self.outgoing
-            .retain(|request| self.running.contains_key(request.subject()));
-
         // A replacement follow starts fresh even if it uses the same subject code.
         let same_follow = |subject: &str| {
             state.follows.get(subject).is_some_and(|current| {
@@ -624,6 +618,33 @@ impl Inbox {
                 })
             })
         };
+
+        // A different workspace can advance the same follow with a narrower PDF filter.
+        // Cancel obsolete requests, but keep their place in today's discovery queue.
+        let now = OffsetDateTime::now_utc();
+        let checkpoint_changed = |key: &str| {
+            same_follow(key)
+                && previous
+                    .as_ref()
+                    .is_some_and(|old| old[key].checkpoint != state.follows[key].checkpoint)
+        };
+        let covered =
+            |key: &str| state.follows[key].covers_day(now.date(), state.include_without_pdf);
+        let mut retry = Vec::new();
+        self.running.retain(|_, request| {
+            let current = state.is_current(request)
+                && request.include_without_pdf == state.include_without_pdf;
+            if !current {
+                let key = request.subject();
+                if checkpoint_changed(key) && !covered(key) {
+                    retry.push(key.to_owned());
+                }
+                self.canceled.push_back(request.clone());
+            }
+            current
+        });
+        self.outgoing
+            .retain(|request| self.running.contains_key(request.subject()));
 
         self.imported.retain(|subject| same_follow(subject));
         self.batch.retain(|subject, _| same_follow(subject));
@@ -663,12 +684,14 @@ impl Inbox {
             self.explicit_provider,
         );
 
-        self.view.deferred.retain(|key| {
-            same_follow(key)
-                && previous
-                    .as_ref()
-                    .is_none_or(|old| old[key].checkpoint == state.follows[key].checkpoint)
-        });
+        self.view
+            .deferred
+            .retain(|key| same_follow(key) && !(checkpoint_changed(key) && covered(key)));
+        for job in self.arrivals.running() {
+            if checkpoint_changed(&job.subject) && !covered(&job.subject) {
+                self.view.deferred.insert(job.subject.clone());
+            }
+        }
         self.arrivals.retain_current(&state);
         self.view.checking = self
             .arrivals
@@ -684,6 +707,9 @@ impl Inbox {
         }
 
         self.state = state;
+        for key in retry {
+            self.queue_subject(&key, now);
+        }
         self.view.update(&self.state);
     }
 
@@ -1490,6 +1516,56 @@ mod tests {
                 .subject,
             "field:14"
         );
+    }
+
+    #[test]
+    fn competing_checks_only_replace_work_for_the_same_day_and_pdf_filter() {
+        let now = OffsetDateTime::now_utc();
+        for (checkpoint, inclusive, covered) in [
+            (now, false, false),
+            (now - Duration::DAY, true, false),
+            (now, true, true),
+        ] {
+            let mut state = InboxState::default();
+            for key in ["cs.AI", "field:11", "field:12", "field:13", "field:14"] {
+                state.follow(key, now - Duration::DAY);
+            }
+
+            let mut inbox = Inbox::default();
+            inbox.filter_pdfs(true);
+            inbox.start_with_state(state);
+            let old = inbox.arrivals.take(&inbox.state).unwrap();
+            assert!(inbox.view.deferred.contains("field:14"));
+
+            let saved = serde_json::to_vec(&inbox.state).unwrap();
+            let mut other: InboxState = serde_json::from_slice(&saved).unwrap();
+            for key in ["cs.AI", "field:11", "field:14"] {
+                let follow = other.follows.get_mut(key).unwrap();
+                follow.checkpoint = Some(checkpoint);
+                follow.include_without_pdf = inclusive;
+            }
+
+            inbox.apply_reply(Reply::Edited {
+                edit: Edit::Filter(None),
+                data: Ok((other, ())),
+            });
+            assert!(inbox.arrivals.finish(old.generation, false).is_none());
+            assert_eq!(inbox.running.contains_key("cs.AI"), !covered);
+
+            let mut subjects = Vec::new();
+            while let Some(request) = inbox.arrivals.take(&inbox.state) {
+                assert!(request.include_without_pdf);
+                let job = inbox.arrivals.finish(request.generation, false).unwrap();
+                subjects.push(job.subject);
+                inbox.fill_pending();
+            }
+            subjects.sort();
+            if covered {
+                assert_eq!(subjects, ["field:12", "field:13"]);
+            } else {
+                assert_eq!(subjects, ["field:11", "field:12", "field:13", "field:14"]);
+            }
+        }
     }
 
     #[test]
