@@ -263,7 +263,7 @@ impl Results {
 
     fn message(&self, incoming: bool) -> Option<String> {
         match &self.state {
-            State::Initial | State::Pending(_) => None,
+            State::Initial | State::Deferred | State::Pending(_) => None,
             State::Unsupported(reason) | State::Failed(reason) => Some(reason.clone()),
             State::Loaded if self.rows.is_empty() && !self.incomplete() => Some(if incoming {
                 "No citing papers found".into()
@@ -380,24 +380,24 @@ impl Results {
         selected: bool,
         focused: bool,
     ) -> bool {
-        let retry = matches!(self.state, State::Failed(_));
-        let key = if retry { "↵" } else { "+" };
+        let use_enter = matches!(self.state, State::Failed(_) | State::Deferred);
+        let key = if use_enter { "↵" } else { "+" };
         let label = match self.next_batch() {
-            Some(count) if !retry => format!("{action} (+{count})"),
+            Some(count) if !use_enter => format!("{action} (+{count})"),
             _ => action.to_owned(),
         };
 
         let active = selected && focused;
         let mut line = if active {
             theme::keycap_action(key, &label, theme::primary_action())
-        } else if retry && !selected {
+        } else if use_enter && !selected {
             Line::styled(format!("    {action}"), theme::muted())
         } else {
             theme::shortcuts(&[(key, &label)])
         };
         let width = usize::from(row.width.saturating_sub(2));
         if line.width() > width {
-            let short = if !retry && width < action.len() {
+            let short = if !use_enter && width < action.len() {
                 "More"
             } else {
                 action

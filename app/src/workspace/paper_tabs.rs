@@ -1,3 +1,7 @@
+mod session;
+
+pub(super) use session::Session;
+
 use std::{cell::Cell, collections::HashMap};
 
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -43,6 +47,7 @@ struct TabPress {
 }
 
 struct Tab {
+    save_id: Option<uuid::Uuid>,
     id: PaperId,
     title: String,
     pinned: bool,
@@ -53,6 +58,7 @@ pub(super) struct Parked {
     reader: Reader,
     viewport: Option<PdfViewport>,
     saved_position: ReadingPosition,
+    resume: ReadingPosition,
     pub(super) notes: Notes,
     // The citing tab can close while this reader is parked.
     draft_owner: Option<SuspendedDraft>,
@@ -218,7 +224,13 @@ impl Workspace {
         let notes = self.notes.suspend();
         self.notes.visible = notes.visible;
 
+        let resume = self
+            .graphics
+            .get_mut()
+            .displayed_resume_position()
+            .unwrap_or(reader.position);
         let tab = Parked {
+            resume,
             reader,
             viewport: self.graphics.get_mut().take_viewport(),
             saved_position: self.dashboard.position(&id),
@@ -254,7 +266,12 @@ impl Workspace {
         if tab.reader.is_loading()
             && let Some(loads) = &mut self.pdf_loads
         {
-            loads.request(&tab.reader.paper, LoadMode::Open);
+            let mode = if tab.reader.restoring {
+                LoadMode::Restore
+            } else {
+                LoadMode::Open
+            };
+            loads.request(&tab.reader.paper, mode);
         }
 
         if let Some(viewport) = tab.viewport {
@@ -287,6 +304,11 @@ impl Workspace {
         let id = &reader.paper.id;
         if !self.tabs.order.iter().any(|tab| &tab.id == id) {
             self.tabs.order.push(Tab {
+                save_id: self
+                    .dashboard
+                    .saved()
+                    .record(id)
+                    .map(|record| record.save_id),
                 id: id.clone(),
                 pinned: false,
                 title: crate::math::render_prose(&reader.paper.title).into_owned(),

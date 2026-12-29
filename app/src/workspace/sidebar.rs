@@ -289,6 +289,18 @@ impl Sidebar {
         self.hits.get_mut().clear();
     }
 
+    pub(super) fn select_destination(&mut self, destination: Destination) {
+        match destination {
+            Destination::ProjectNotebook(id) | Destination::ProjectPapers(id) => {
+                self.expanded_projects.insert(id);
+            }
+            Destination::Followed(_) => self.following_open = true,
+            _ => {}
+        }
+        self.selected = Entry::Leaf(destination);
+        self.scroll.get_mut().reveal_selection();
+    }
+
     pub(super) fn saved_selected(&self) -> bool {
         self.selected == Entry::Leaf(Destination::Saved)
     }

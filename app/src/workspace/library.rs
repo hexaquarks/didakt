@@ -690,6 +690,10 @@ impl Dashboard {
         std::mem::take(&mut self.project_replies)
     }
 
+    pub(super) fn initialized(&self) -> bool {
+        self.initialized
+    }
+
     pub(super) fn is_loading(&self) -> bool {
         self.loading
     }

@@ -219,18 +219,29 @@ impl Notes {
         });
     }
 
+    pub(super) fn for_tab(&self) -> Self {
+        Self {
+            activity: self.activity.clone(),
+            store: self.store.clone(),
+            ..Self::default()
+        }
+    }
+
     // Park the draft with its reader while keeping the profile available to the next one.
     pub(super) fn suspend(&mut self) -> Self {
         Self {
-            activity: self.activity.clone(),
             visible: std::mem::take(&mut self.visible),
-            store: self.store.clone(),
             draft: self.draft.take(),
+            ..self.for_tab()
         }
     }
 
     pub(super) fn swap_draft(&mut self, other: &mut Self) {
         std::mem::swap(&mut self.draft, &mut other.draft);
+    }
+
+    pub(super) fn draft_id(&self) -> Option<PaperId> {
+        self.draft.as_ref().map(|draft| draft.paper.id.clone())
     }
 
     pub(super) fn detach(&mut self) {

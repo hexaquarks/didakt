@@ -21,6 +21,7 @@ pub(super) struct PdfLoads {
 pub(super) enum LoadMode {
     Open,
     Retry,
+    Restore,
 }
 
 #[derive(Clone)]
@@ -104,6 +105,12 @@ impl PdfLoads {
             if selected == Some(&job.request.id) {
                 match outcome {
                     Ok(Some(document)) => selected_result = Some(Ok(document)),
+                    Ok(None) if matches!(job.request.mode, LoadMode::Restore) => {
+                        selected_result = Some(Err(io::Error::new(
+                            io::ErrorKind::NotFound,
+                            "PDF is not cached.",
+                        )));
+                    }
                     Ok(None) => {
                         let mut request = job.request.clone();
                         request.cache_checked = true;
@@ -148,7 +155,12 @@ impl PdfLoads {
             .iter()
             .any(|job| job.scope == LoadScope::CacheOnly);
 
-        let scope = if download_jobs < MAX_DOWNLOAD_JOBS {
+        let scope = if matches!(request.mode, LoadMode::Restore) {
+            if cache_job_running {
+                return;
+            }
+            LoadScope::CacheOnly
+        } else if download_jobs < MAX_DOWNLOAD_JOBS {
             LoadScope::DownloadAllowed
         } else if !request.cache_checked && !cache_job_running {
             // Reserve one local worker when downloads have filled the other slots.

@@ -303,6 +303,25 @@ impl Discovery {
         self.show_category_list(CategoryList::All);
     }
 
+    pub(super) fn restore_browse_scope(&mut self, code: Option<&'static str>, papers: bool) {
+        self.select_scope(code);
+        if let Some(code) = code {
+            self.open_recent_subject(code);
+            // Keep local results, but do not replay a search on startup.
+            self.pending = None;
+            self.update = None;
+            if matches!(self.results, Results::Loading) {
+                self.active_query = None;
+                self.results = Results::Idle;
+            }
+        }
+        self.pane = if papers {
+            Pane::Papers
+        } else {
+            Pane::Categories
+        };
+    }
+
     pub(super) fn focus_papers(&mut self) {
         self.pane = Pane::Papers;
     }

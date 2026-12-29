@@ -21,7 +21,7 @@ const MODES: [PaperSideMode; 3] = [
 ];
 pub(super) const SEGMENTS_WIDTH: u16 = " AI Chat  |  Notes  |  Citations ".len() as u16;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum PaperSideMode {
     Chat,
     Notes,
@@ -72,15 +72,21 @@ pub(super) fn draw_heading(frame: &mut Frame, area: Rect, active: PaperSideMode)
     frame.render_widget(heading, area);
 }
 
+impl PaperSideMode {
+    pub(super) fn from_visibility(notes: bool, citations: bool) -> Self {
+        if notes {
+            Self::Notes
+        } else if citations {
+            Self::Citations
+        } else {
+            Self::Chat
+        }
+    }
+}
+
 impl super::Workspace {
     pub(super) fn paper_side_mode(&self) -> PaperSideMode {
-        if self.notes.visible {
-            PaperSideMode::Notes
-        } else if self.citations.visible {
-            PaperSideMode::Citations
-        } else {
-            PaperSideMode::Chat
-        }
+        PaperSideMode::from_visibility(self.notes.visible, self.citations.visible)
     }
 
     pub(super) fn showing_citations(&self) -> bool {
