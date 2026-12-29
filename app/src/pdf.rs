@@ -327,16 +327,11 @@ impl PdfDocument {
     }
 
     fn matches_open_pdf(&self) -> io::Result<bool> {
-        if CachedPdfRevision::read(&self.path)? != self.revision {
-            return Ok(false);
-        }
-
+        let matches = CachedPdfRevision::read(&self.path)? == self.revision;
         #[cfg(windows)]
-        if pdf_digest(&self.path)? != self.original_digest {
-            return Ok(false);
-        }
+        let matches = matches && pdf_digest(&self.path)? == self.original_digest;
 
-        Ok(true)
+        Ok(matches)
     }
 
     pub(crate) fn was_replaced(&self) -> bool {
