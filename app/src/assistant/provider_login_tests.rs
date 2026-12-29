@@ -1802,8 +1802,10 @@ fn observed_http_fixture(
     responses: Vec<FixtureResponse>,
 ) -> (String, mpsc::Receiver<Request>, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
     let remaining = listener.try_clone().unwrap();
+    // On Windows the cloned listener may otherwise block when checking for extra requests.
+    listener.set_nonblocking(true).unwrap();
+    remaining.set_nonblocking(true).unwrap();
 
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let (sender, receiver) = mpsc::channel();

@@ -704,7 +704,17 @@ fn open_staged_preview(
 ) -> io::Result<Option<PdfDocument>> {
     let file = match open_pdf_file(preview.path()) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // Windows reports a missing path even if a file replaced the staging directory.
+            #[cfg(windows)]
+            if let Some(parent) = preview.path().parent()
+                && fs::metadata(parent).is_ok_and(|entry| !entry.is_dir())
+            {
+                return Err(io::ErrorKind::NotADirectory.into());
+            }
+
+            return Ok(None);
+        }
         Err(error) => return Err(error),
     };
     let revision = CachedPdfRevision::from_file(&file)?;
