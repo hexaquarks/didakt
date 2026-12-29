@@ -277,6 +277,15 @@ impl ProviderSettings {
     }
 }
 
+struct ProfileWriteLock(File);
+
+impl Drop for ProfileWriteLock {
+    fn drop(&mut self) {
+        // A child starting during a save can retain the descriptor until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 pub(super) fn save_connection(
     path: Option<&Path>,
     previous: Result<Profile, AssistantError>,
@@ -285,7 +294,7 @@ pub(super) fn save_connection(
     command: Command,
     backends: &ProviderBackends,
 ) -> Result<Option<AssistantError>, AssistantError> {
-    let _lock = lock_unchanged_profile(path, &previous)?;
+    let _lock = lock_unchanged_profile(path, &previous)?.map(ProfileWriteLock);
     if command != Command::Logout {
         check_logout(path)?;
     }
@@ -817,6 +826,24 @@ fn lock_profile(path: &Path) -> Result<File, AssistantError> {
         Err(TryLockError::WouldBlock) => Err(AssistantError::ProviderPreferencesBusy),
         Err(TryLockError::Error(_)) => Err(AssistantError::ProviderPreferences),
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn profile_write_lock_releases_with_an_inherited_descriptor_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("provider.json");
+    let lock = ProfileWriteLock(lock_profile(&path).unwrap());
+    let inherited = lock.0.try_clone().unwrap();
+
+    assert!(matches!(
+        lock_profile(&path),
+        Err(AssistantError::ProviderPreferencesBusy)
+    ));
+
+    drop(lock);
+    let _next = lock_profile(&path).unwrap();
+    drop(inherited);
 }
 
 #[test]
