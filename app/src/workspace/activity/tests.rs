@@ -830,3 +830,54 @@ fn an_untouched_peer_does_not_reset_a_newer_activity_position() {
     let app = open();
     assert_eq!(app.active_document().unwrap().2.page, 2);
 }
+
+#[test]
+fn quitting_while_an_activity_tab_loads_keeps_its_known_position() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let pdf = root.path().join("pdf");
+    let mut app = launch_profile(&library, &pdf);
+    let paper = paper();
+    cache_edition(&pdf, &paper);
+    let mut event = Event::browse_visit(&paper);
+    event.visit.as_mut().unwrap().position.page = 2;
+    app.activity.recorder.record(event);
+    app.show_activity();
+    wait(&mut app, |app| !app.activity.events.is_empty());
+    press(&mut app, KeyCode::Enter);
+
+    // Process the lookup without consuming the PDF loader's reply.
+    let start = Instant::now();
+    while app.activity.pending.is_some() {
+        app.poll_activity();
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(app.reader.as_ref().unwrap().is_loading());
+
+    let mut other = paper.clone();
+    other.id = PaperId::new(
+        paper.id.work_id(),
+        paper.id.version().unwrap().checked_add(1).unwrap(),
+    );
+    cache_edition(&pdf, &other);
+    app.open(other);
+    app.save_session().unwrap();
+    drop(app);
+
+    let mut app = launch_profile(&library, &pdf);
+    app.tab_command('[');
+    wait(&mut app, |app| app.active_document().is_some());
+    assert_eq!(app.active_document().unwrap().0.id, paper.id);
+    assert_eq!(app.active_document().unwrap().2.page, 2);
+
+    app.reader.as_mut().unwrap().position.page = 1;
+    app.tab_command('w');
+    drop(app);
+    let events = store::load(&Library::new(library)).unwrap();
+    let row = events
+        .iter()
+        .find(|row| row.target == Target::Paper(paper.id.clone()))
+        .unwrap();
+    assert_eq!(row.visit.as_ref().unwrap().position.page, 1);
+}

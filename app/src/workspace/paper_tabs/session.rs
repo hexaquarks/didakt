@@ -115,8 +115,9 @@ impl Workspace {
                 .filter(|reader| reader.paper.id == tab.id)?,
         };
 
-        let position = if !reader.restoring && reader.document().is_none() {
-            // The saved page may not have been applied yet when quitting during an open.
+        // Activity and restored tabs already carry their position while the PDF loads.
+        let awaiting_bookmark = !reader.restoring && reader.activity_visit.is_none();
+        let position = if awaiting_bookmark && reader.document().is_none() {
             self.dashboard.position(&tab.id)
         } else if let Some(parked) = parked {
             parked.resume
