@@ -428,10 +428,15 @@ fn dashboard_sidebar_resize_shows_its_saved_width_at_the_limit() {
 }
 
 fn label_location(screen: &Buffer, label: &str) -> (u16, u16) {
+    label_location_from(screen, label, 0)
+}
+
+fn label_location_from(screen: &Buffer, label: &str, first_row: usize) -> (u16, u16) {
     let screenshot = text(screen);
     screenshot
         .lines()
         .enumerate()
+        .skip(first_row)
         .find_map(|(row, line)| {
             let byte = line.find(label)?;
             Some((line[..byte].chars().count() as u16, row as u16))
@@ -2373,7 +2378,7 @@ fn compact_browse_aligns_the_heading_and_subjects_with_the_footer() {
         let browse = draw(&workspace, width, 19);
         let (enter, _) = label_location(&browse, "Enter");
         let (subjects, _) = label_location(&browse, "▸ ");
-        let (title, row) = label_location(&browse, "Browse");
+        let (title, row) = label_location_from(&browse, "Browse", 1);
 
         // The heading can drop its icon. Find its first visible cell inside the frame.
         let heading = (1..=title)

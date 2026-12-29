@@ -1504,7 +1504,11 @@ fn a_failed_initial_load_stays_on_saved_papers_until_retry_succeeds() {
     });
     assert!(failed.contains("Saved papers"), "{failed}");
     assert!(!failed.contains("No saved papers"), "{failed}");
-    assert!(!failed.contains("Browse"), "{failed}");
+    assert!(failed.contains("+ Browse papers"), "{failed}");
+    assert!(
+        !failed.lines().skip(1).any(|row| row.contains("Browse")),
+        "{failed}"
+    );
     assert!(workspace.take_discovery_update().is_none());
 
     press(&mut workspace, KeyCode::Enter);
@@ -3697,7 +3701,7 @@ fn paper_tabs_match_the_tab_fill_at_the_inactive_edge_in_every_theme() {
             );
         };
 
-        check_edge(&workspace, "+ Find papers");
+        check_edge(&workspace, "+ Browse papers");
         workspace.open(profile.paper("Atlas", 1));
         press(&mut workspace, KeyCode::Esc);
         assert!(workspace.active_document().is_none());

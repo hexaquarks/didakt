@@ -3998,7 +3998,9 @@ fn send_mouse(
 fn find_label(buffer: &Buffer, label: &str) -> Position {
     let length = label.chars().count() as u16;
 
-    for row in buffer.area.rows() {
+    // The “+ Browse papers” tab is separate from the Browse heading and sidebar destination.
+    let skip_tabs = usize::from(label == "Browse");
+    for row in buffer.area.rows().skip(skip_tabs) {
         for x in row.left()..=row.right().saturating_sub(length) {
             let matches = (x..x + length)
                 .flat_map(|column| buffer[(column, row.y)].symbol().chars())
