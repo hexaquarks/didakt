@@ -20,7 +20,10 @@
                 signal,
                 referrerPolicy: 'no-referrer'
             });
-            if (!response.ok) throw new Error('Release unavailable');
+            if (!response.ok) {
+                throw new Error('Release unavailable');
+            }
+
             const { tag_name } = await response.json();
             if (typeof tag_name !== 'string' || !/^v?\d+\.\d+\.\d+$/.test(tag_name)) {
                 throw new Error('Invalid release');
