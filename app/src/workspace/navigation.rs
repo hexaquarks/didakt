@@ -194,6 +194,18 @@ impl Workspace {
         self.show_browse(Destination::Followed(code), BrowseEntry::Shortcut);
     }
 
+    pub(super) fn restore_browse_view(&mut self, code: Option<&'static str>, papers: bool) {
+        let destination = code.map_or(Destination::Browse, Destination::Followed);
+        self.browse = Some(BrowseVisit {
+            destination,
+            behind: self.pane_origin(),
+            closed_reader: None,
+            entry: BrowseEntry::Destination,
+        });
+        self.destination = destination;
+        self.discovery.restore_browse_scope(code, papers);
+    }
+
     pub(super) fn start_in_browse(&mut self) {
         self.show_browse(Destination::Browse, BrowseEntry::Startup);
         self.discovery.focus_papers();

@@ -1,3 +1,4 @@
+mod start;
 mod title;
 
 use std::{
@@ -24,7 +25,8 @@ use crate::{
     scrollbar::{ListRows, ListScroll},
     theme,
     workspace::{
-        Workspace,
+        Workspace, cite,
+        keybindings::{ABSTRACT_HINT, ACTIONS_HINT},
         library::{
             PaperPreview,
             row::{metadata_line, publication_line},
@@ -123,6 +125,8 @@ const CLEAR_BUTTON_WIDTH: u16 = 3;
 // Keep a wide character visible alongside the caret or ellipsis.
 const MIN_VISIBLE_TEXT: usize = 3;
 const FILTER_PROMPT: &str = "Filter";
+const MIN_SUBJECT_FILTER_WIDTH: u16 = 20;
+const MIN_SEARCH_LABEL_WIDTH: u16 = 34;
 const PROMPT_GAP: &str = "  ";
 const MAX_BROWSE_SCOPE_ROWS: u16 = 2;
 const POPULAR_SOURCE: &str = "Hugging Face monthly picks by votes";
@@ -380,7 +384,12 @@ fn draw_tree(
     frame.render_widget(subjects_heading(heading.width), heading);
     hits.categories.field = field;
     let inner = draw_input_box(frame, field, editing && focused);
-    draw_input(frame, inner, FILTER_PROMPT, filter, editing && focused);
+    let prompt = if !editing && filter.is_empty() && inner.width >= MIN_SUBJECT_FILTER_WIDTH {
+        "Filter subjects"
+    } else {
+        FILTER_PROMPT
+    };
+    draw_input(frame, inner, prompt, filter, editing && focused);
 
     if let Some(error) = error {
         let [message, remaining] =
@@ -516,7 +525,7 @@ fn draw_tree(
             let background = if current || discovery.subject.is_none() {
                 theme::SELECTION
             } else {
-                theme::HOVER_ROW
+                theme::SECONDARY_SELECTION
             };
             frame
                 .buffer_mut()
@@ -1152,7 +1161,7 @@ fn draw_results(
     }
 
     let field_top = scope_top + heading_rows + scope_gap;
-    let field_width = if reserve_preview {
+    let field_width = if reserve_preview && !discovery.idle_search() {
         detail_scope_width
     } else {
         body.width
@@ -1165,7 +1174,6 @@ fn draw_results(
     } else {
         Some(name.as_ref())
     };
-    draw_paper_search(frame, discovery, focused, scope, hits);
 
     let heading_row = (details_fit && has_scope_heading).then_some(scope_top);
     let preview = if details_fit {
@@ -1184,6 +1192,10 @@ fn draw_results(
         field_top,
         list_top: body.y,
     });
+
+    let show_suggestions = discovery.idle_search() && start::fits(body, discovery);
+    let on_suggestion = show_suggestions && discovery.suggestion.is_some();
+    draw_paper_search(frame, discovery, focused, scope, hits, on_suggestion);
 
     if has_papers {
         let focused = focused && discovery.paper_has_focus();
@@ -1215,6 +1227,9 @@ fn draw_results(
                 draw_empty_state(frame, body, "Subject unavailable with enabled sources");
             } else if !matches!(discovery.input, Some(Input::Search(_))) {
                 draw_empty_state(frame, body, "Choose a subject or search papers");
+                if show_suggestions {
+                    start::draw(frame, body, workspace, focused, hits);
+                }
             }
         }
         Results::Loading => draw_loading_papers(frame, body, &workspace.pdf_loading, false),
@@ -1351,6 +1366,7 @@ fn draw_paper_search(
     focused: bool,
     scope: Option<&str>,
     hits: &mut HitAreas,
+    on_suggestion: bool,
 ) {
     let (editing, value) = match &discovery.input {
         Some(Input::Search(draft)) => (true, draft),
@@ -1359,7 +1375,9 @@ fn draw_paper_search(
 
     let active = editing && focused;
     let field = hits.papers.field;
-    let mut inner = draw_input_box(frame, field, active);
+    let selected =
+        focused && discovery.paper_has_focus() && discovery.idle_search() && !on_suggestion;
+    let mut inner = draw_input_box(frame, field, active || selected);
     if !value.is_empty() && inner.width > CLEAR_BUTTON_WIDTH {
         // Include the right padding in the click target, leaving the border untouched.
         let right = if inner.right() < field.right() {
@@ -1381,6 +1399,24 @@ fn draw_paper_search(
     if usize::from(inner.width) < minimum && inner.x > field.x + 1 {
         inner.x -= 1;
         inner.width += 1;
+    }
+
+    if discovery.idle_search()
+        && !editing
+        && scope.is_none()
+        && inner.width >= MIN_SEARCH_LABEL_WIDTH
+    {
+        let mut label = Line::from(vec![
+            search_icon(selected),
+            Span::styled("Search papers", theme::page_title(selected)),
+            Span::styled(" by topic or title", theme::muted()),
+        ]);
+        if selected {
+            label = label.style(theme::title(true).bg(theme::SELECTION));
+        }
+
+        frame.render_widget(label, inner);
+        return;
     }
 
     let prompt = search_prompt(scope, inner.width);
@@ -1473,10 +1509,14 @@ fn draw_input_box(frame: &mut Frame, area: Rect, editing: bool) -> Rect {
     }
 }
 
-fn draw_input(frame: &mut Frame, area: Rect, prompt: &str, value: &str, editing: bool) {
-    let icon = Destination::Browse
+fn search_icon(focused: bool) -> Span<'static> {
+    Destination::Browse
         .heading_prefix()
-        .patch_style(theme::pane_title(editing));
+        .patch_style(theme::pane_title(focused))
+}
+
+fn draw_input(frame: &mut Frame, area: Rect, prompt: &str, value: &str, editing: bool) {
+    let icon = search_icon(editing);
     let label_width = Span::raw(prompt).width();
     let reserved = if value.is_empty() {
         1
@@ -2639,6 +2679,15 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
 
     if dismiss.is_none() && workspace.browse_can_go_back() {
         footer.shortcut(escape, "Esc", "Back");
+    }
+
+    if discovery.paper_has_focus() && discovery.idle_search() {
+        footer.disabled_shortcuts(&[
+            (ABSTRACT_HINT, "Abstract"),
+            (ACTIONS_HINT, "Actions"),
+            (cite::HINT, "Cite"),
+            ("i", "Findings"),
+        ]);
     }
 
     if paper_selected {

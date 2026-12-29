@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use crossterm::event::MouseEvent;
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Position, Rect},
     style::{Style, Stylize},
     text::{Line, Span},
     widgets::{Block, Clear, Padding, Paragraph},
@@ -57,6 +57,7 @@ impl SlashCommand {
 #[derive(Default)]
 pub(super) struct Suggestions {
     selected: usize,
+    rows: RefCell<Vec<(Rect, SlashCommand)>>,
     dismissed: bool,
     scroll: RefCell<ListScroll>,
 }
@@ -109,6 +110,25 @@ impl Suggestions {
         self.scroll.get_mut().cancel_drag();
     }
 
+    pub(super) fn select_at(&mut self, point: Position, draft: &str) -> bool {
+        let Some(&(_, command)) = self
+            .rows
+            .get_mut()
+            .iter()
+            .find(|(row, _)| row.contains(point))
+        else {
+            return false;
+        };
+
+        let choices = Self::matching(draft);
+        let Some(index) = choices.iter().position(|choice| *choice == command) else {
+            return false;
+        };
+
+        self.selected = index;
+        true
+    }
+
     pub(super) fn mouse(&mut self, mouse: MouseEvent, draft: &str) -> bool {
         if !self.open(draft) {
             self.cancel_drag();
@@ -131,6 +151,8 @@ impl Suggestions {
     pub(super) fn draw(&self, frame: &mut Frame, chat: Rect, draft: &str, inset: u16) {
         let mut scroll = self.scroll.borrow_mut();
         scroll.clear_geometry();
+        let mut rows = self.rows.borrow_mut();
+        rows.clear();
         if chat.is_empty() {
             return;
         }
@@ -161,6 +183,11 @@ impl Suggestions {
         let choices = choices.iter().enumerate().skip(window.start);
 
         for ((index, choice), row) in choices.zip(area.rows()) {
+            let hit = row.intersection(heights.body(area));
+            if usize::from(hit.width) >= usize::from(inset) + 2 + choice.name().len() {
+                rows.push((hit, *choice));
+            }
+
             let active = index == selected;
             let marker = if active { "› " } else { "  " };
             let name = format!("{:<name_width$}", choice.name());
@@ -191,6 +218,23 @@ impl Suggestions {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend, buffer::CellWidth};
+
+    #[test]
+    fn a_stale_suggestion_cannot_run_the_command_now_at_that_index() {
+        let mut suggestions = Suggestions::default();
+        let mut terminal = Terminal::new(TestBackend::new(44, 4)).unwrap();
+        terminal
+            .draw(|frame| suggestions.draw(frame, frame.area(), "/", 0))
+            .unwrap();
+
+        let first = Position::new(3, 0);
+        assert!(!suggestions.select_at(first, "/logout"));
+        assert!(suggestions.select_at(Position::new(3, 1), "/logout"));
+        assert!(matches!(
+            suggestions.selected("/logout"),
+            Some(SlashCommand::Provider(Command::Logout))
+        ));
+    }
 
     #[test]
     fn moving_selection_keeps_both_columns_and_fills_only_the_menu_width() {

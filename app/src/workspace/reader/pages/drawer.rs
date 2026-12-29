@@ -301,7 +301,7 @@ impl Drawer {
     }
 
     fn draw_filter(&mut self, frame: &mut Frame, row: Rect, focused: bool) {
-        let background = Style::new().bg(theme::HOVER_ROW);
+        let background = Style::new().bg(theme::INSET);
         frame.buffer_mut().set_style(row, background);
         frame.render_widget(Line::styled(" / ", Style::new().fg(theme::ACCENT)), row);
         let field = Rect::new(row.x + 3, row.y, row.width.saturating_sub(6), 1);
@@ -556,6 +556,20 @@ impl Workspace {
             }
             return true;
         }
+        if drawer.open
+            && drawer.showing_annotations
+            && mouse.kind == MouseEventKind::Down(MouseButton::Right)
+            && mouse.modifiers.is_empty()
+        {
+            if let Some(id) = drawer.annotations.click(point) {
+                pages.focused = true;
+                reader.toolbar_focus.set(None);
+                self.focus_pane(Focus::Content);
+                self.confirm_highlight_removal(id);
+            }
+            return true;
+        }
+
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) || !drawer.open {
             return true;
         }

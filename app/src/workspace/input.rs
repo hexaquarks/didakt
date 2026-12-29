@@ -81,6 +81,7 @@ impl Workspace {
         self.zotero.is_some()
             || self.export_dialog.is_some()
             || self.source_dialog.is_some()
+            || self.about.is_some()
             || self.shortcuts.is_some()
             || self.cite.is_some()
             || self.paper_information.is_some()
@@ -113,7 +114,8 @@ impl Workspace {
     }
 
     pub fn handle_paste(&mut self, mut text: String) -> bool {
-        if self.confirmation.is_some() {
+        self.session_input();
+        if self.about.is_some() || self.confirmation.is_some() {
             text.zeroize();
             return false;
         }
@@ -131,6 +133,7 @@ impl Workspace {
         self.dismiss_tab_menu();
 
         if let Some(help) = &mut self.shortcuts {
+            self.prefix.cancel();
             let handled = help.paste(&text);
             text.zeroize();
             return handled;
@@ -245,6 +248,14 @@ impl Workspace {
         if key.kind == KeyEventKind::Release {
             return ControlFlow::Continue(());
         }
+        self.session_input();
+
+        if let Some(dialog) = &mut self.about {
+            if dialog.key(key) {
+                self.about = None;
+            }
+            return ControlFlow::Continue(());
+        }
 
         if let Some(dialog) = &mut self.zotero {
             if dialog.key(key, &self.dashboard) {
@@ -326,18 +337,36 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
         if self.handle_actions(Event::Key(key), self.screen.get()) {
-            return ControlFlow::Continue(());
+            return if self.quit_confirmed {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            };
         }
 
         if let Some(help) = self.shortcuts.as_mut() {
+            if self.settings.is_none() {
+                match self.prefix.handle(key) {
+                    PrefixInput::Action(KeyCode::Char('/')) => {
+                        self.shortcuts = None;
+                        self.open_workspace_actions();
+                        return ControlFlow::Continue(());
+                    }
+                    PrefixInput::Pending | PrefixInput::Action(_) => {
+                        return ControlFlow::Continue(());
+                    }
+                    PrefixInput::Pass => {}
+                }
+            }
+
             if help.handle(Event::Key(key), self.screen.get()) {
                 self.shortcuts = None;
             }
             return ControlFlow::Continue(());
         }
         if self.handle_choice_picker(Event::Key(key), self.screen.get())
-            || self.handle_provider_picker(Event::Key(key))
             || self.handle_settings(Event::Key(key), self.screen.get())
+            || self.handle_provider_picker(Event::Key(key))
         {
             return ControlFlow::Continue(());
         }
@@ -399,6 +428,13 @@ impl Workspace {
                 }
                 ToolbarInput::Pass => {
                     if reader.search_key(key, self.graphics.get_mut()) {
+                        return ControlFlow::Continue(());
+                    }
+                    if key.code == KeyCode::Char('i') && key.modifiers.is_empty() {
+                        self.activate_reader_control(key.code);
+                        return ControlFlow::Continue(());
+                    }
+                    if key.code == KeyCode::Esc && reader.viewer.dismiss_visible() {
                         return ControlFlow::Continue(());
                     }
                 }
@@ -466,6 +502,14 @@ impl Workspace {
     }
 
     fn handle_pane_key(&mut self, key: KeyEvent) {
+        if self.focus.get() == Focus::Content
+            && key.modifiers.is_empty()
+            && key.kind == KeyEventKind::Press
+            && self.invitation_key(key.code)
+        {
+            return;
+        }
+
         let tab = matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
         if self.notes_focused()
             && !tab
@@ -657,6 +701,7 @@ impl Workspace {
             'h' | 'j' | 'k' | 'l' => self.select_directional_pane(command, screen),
             'H' | 'J' | 'K' | 'L' => self.resize_directional_pane(command, screen),
             '=' => self.reset_pane_sizes(),
+            '/' => self.open_workspace_actions(),
             '[' | ']' | '{' | '}' | 'P' | 'w' => self.tab_command(command),
             'W' => self.open_active_tab_menu(screen),
             'c' => self.cycle_pane(false),
@@ -671,6 +716,7 @@ impl Workspace {
             'r' => self.show_tree(),
             // The wide workspace has one row of work panes, so both commands use the same zoom.
             'z' | 'u' => self.toggle_workspace_expansion(),
+            'A' => self.open_about(),
             SETTINGS_KEY => self.open_settings(),
             KEYBINDINGS_KEY => self.open_shortcut_help(),
             OPEN_NOTEBOOK_KEY
@@ -718,7 +764,7 @@ impl Workspace {
             && self.queue_shortcut_target().is_none()
     }
 
-    fn side_command(&mut self, command: char) {
+    pub(super) fn side_command(&mut self, command: char) {
         if command == ACTIONS_KEY {
             self.open_actions();
             return;
@@ -803,6 +849,15 @@ impl Workspace {
                 }
             }
         }
+    }
+
+    fn open_about(&mut self) {
+        self.cancel_pending_input();
+        self.graphics.get_mut().set_occluded(true);
+        if self.library_directory.is_some() {
+            self.release_check.start();
+        }
+        self.about = Some(super::about::Dialog::default());
     }
 
     fn open_settings(&mut self) {
@@ -906,8 +961,37 @@ impl Workspace {
 
     /// Route mouse events through the topmost dialog before the workspace. Returns whether to redraw.
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
+        if mouse.kind != MouseEventKind::Moved {
+            self.session_input();
+        }
+
         // A resize can arrive before the next frame recalculates modal hit targets.
         if self.screen.get() != screen && self.overlay_open() {
+            return true;
+        }
+
+        if let Some(dialog) = &mut self.about {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
+            if dialog.mouse(mouse) {
+                self.about = None;
+            }
+            return true;
+        }
+
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.screen.get() == screen
+            && !self.overlay_open()
+            && !self.tabs.menu_open()
+            && self
+                .sidebar
+                .brand
+                .bounds
+                .get()
+                .contains(Position::new(mouse.column, mouse.row))
+        {
+            self.open_about();
             return true;
         }
 
@@ -1080,14 +1164,21 @@ impl Workspace {
             return true;
         }
         if let Some(help) = self.shortcuts.as_mut() {
-            if help.handle(Event::Mouse(mouse), screen) {
+            let point = Position::new(mouse.column, mouse.row);
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && screen == self.screen.get()
+                && help.workspace_button(screen).contains(point)
+            {
+                self.shortcuts = None;
+                self.open_workspace_actions();
+            } else if help.handle(Event::Mouse(mouse), screen) {
                 self.shortcuts = None;
             }
             return true;
         }
         if self.handle_choice_picker(Event::Mouse(mouse), screen)
-            || self.handle_provider_picker(Event::Mouse(mouse))
             || self.handle_settings(Event::Mouse(mouse), screen)
+            || self.handle_provider_picker(Event::Mouse(mouse))
         {
             return true;
         }
@@ -1128,6 +1219,13 @@ impl Workspace {
         let clicked = self.screen.get() == screen
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && screen.contains(point);
+
+        if clicked && let Some(key) = self.invitations.get_mut().at(point) {
+            self.focus_pane(Focus::Content);
+            if self.invitation_key(key) {
+                return true;
+            }
+        }
 
         // Hit-test the displayed footer before dismissing its Apply and Back controls.
         let command = if clicked {
@@ -1344,6 +1442,10 @@ impl Workspace {
                 return true;
             }
             if self.focus.get() == Focus::Assistant {
+                if self.assistant.select_clicked_command(mouse) {
+                    self.handle_assistant_key(KeyCode::Enter.into());
+                    return true;
+                }
                 return self.assistant.handle_command_mouse(mouse);
             }
         }
@@ -1822,6 +1924,22 @@ impl Workspace {
                 self.focus_pane(Focus::Content);
                 self.cite_selected();
             }
+            view::StatusCommand::FocusToolbar => {
+                if let Some(reader) = &mut self.reader {
+                    reader.toolbar_input(KeyCode::Enter.into());
+                }
+            }
+            view::StatusCommand::SubmitFind => {
+                if self.editing_pdf_search() {
+                    self.activate_reader_control(KeyCode::Enter);
+                }
+            }
+            view::StatusCommand::SubmitChat => {
+                self.finish_chat_press();
+                self.assistant.clear_chat_selection();
+                self.assistant.clear_citation_focus();
+                self.handle_assistant_key(KeyCode::Enter.into());
+            }
             view::StatusCommand::OpenQueue => {
                 self.open_selected_queue_entry();
             }
@@ -1917,7 +2035,7 @@ impl Workspace {
                     reader.search_key(key.into(), self.graphics.get_mut());
                 }
             }
-            KeyCode::Esc | KeyCode::Char('/') => {
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('/') => {
                 if self.handle_selection_key(key.into()) {
                     return;
                 }
@@ -2124,6 +2242,15 @@ impl Workspace {
             Some(DialogAction::Submit) => {
                 let confirmed = self.confirmation.take().expect("confirmation is open");
                 match confirmed.into_action() {
+                    ConfirmedAction::RemoveHighlight(paper, highlight) => {
+                        if self
+                            .active_document()
+                            .is_some_and(|(active, _, _)| active.id == paper)
+                            && !self.graphics.get_mut().highlight_pending()
+                        {
+                            self.graphics.get_mut().remove_highlight(highlight);
+                        }
+                    }
                     ConfirmedAction::ClearHighlights(id, count) => {
                         let same_paper = self
                             .active_document()

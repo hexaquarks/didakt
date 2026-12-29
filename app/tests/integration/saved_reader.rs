@@ -59,6 +59,216 @@ fn reader_keys_turn_pages_scroll_and_return_to_the_dashboard() {
 }
 
 #[test]
+fn empty_saved_keeps_inactive_paper_controls_and_a_live_browse_action() {
+    let mut workspace = Workspace::default();
+    let area = Rect::new(0, 0, 144, 43);
+    press(&mut workspace, KeyCode::Tab);
+    let initial = render_at(&workspace, area.width, area.height);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+
+    for (key, label) in [
+        ('/', "Search"),
+        ('f', "All subjects ▾"),
+        ('x', "Remove"),
+        ('a', "Actions"),
+        ('y', "Cite"),
+    ] {
+        let point = dashboard_label(&workspace, area, label);
+        mouse(&mut workspace, area, point, MouseEventKind::Moved);
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let style = terminal.backend().buffer()[point].modifier;
+        assert!(style.contains(ratatui::style::Modifier::DIM), "{label}");
+        assert!(
+            !style.contains(ratatui::style::Modifier::UNDERLINED),
+            "{label}"
+        );
+
+        click(&mut workspace, area, point);
+        press(&mut workspace, KeyCode::Char(key));
+        assert_eq!(render_at(&workspace, area.width, area.height), initial);
+    }
+
+    assert!(initial.contains("i  Import"), "{initial}");
+    press(&mut workspace, KeyCode::Enter);
+    assert!(render_at(&workspace, area.width, area.height).contains("Suggested searches"));
+}
+
+#[test]
+fn empty_collection_toolbars_keep_their_dividers_and_themed_shortcuts() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let area = Rect::new(0, 0, 144, 43);
+    let sidebar = Rect::new(0, 0, 24, area.height);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    wait_until_screen_at(&mut workspace, area.width, area.height, |text| {
+        text.contains("Suggested searches")
+    });
+
+    for (destination, control, message) in [
+        ("Saved papers", "All subjects", "Open a paper and press"),
+        ("Reading queue", "Search", "No papers in the queue"),
+        ("All notes", "Recently edited", "No notes yet"),
+        ("Manage projects", "New project", "No active projects"),
+    ] {
+        let target = label_in(&workspace, area, sidebar, destination);
+        click(&mut workspace, area, target);
+        wait_until_screen_at(&mut workspace, area.width, area.height, |text| {
+            text.contains(message)
+        });
+
+        let key = dashboard_label(&workspace, area, control);
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let divider = &buffer[Position::new(key.x, key.y + 1)];
+        assert_eq!(divider.symbol(), "─", "{destination}");
+        assert_eq!(divider.fg, theme::DIVIDER, "{destination}");
+
+        if destination == "Saved papers" {
+            let hint = dashboard_label(&workspace, area, "s  to save it.");
+            assert_eq!(buffer[hint].bg, theme::KEYCAP);
+            assert_eq!(buffer[hint].fg, theme::TEXT);
+        }
+    }
+}
+
+#[test]
+fn an_open_paper_can_be_bookmarked_from_empty_saved_and_added_to_the_queue() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let area = Rect::new(0, 0, 144, 43);
+    workspace.open(profile.paper("Crows and tools", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let saved = label_in(&workspace, area, Rect::new(0, 0, 24, 43), "Saved papers");
+    click(&mut workspace, area, saved);
+    let empty = wait_until_screen_at(&mut workspace, area.width, area.height, |text| {
+        text.contains("Bookmark paper")
+    });
+    assert!(empty.contains("Crows and tools"), "{empty}");
+    let bookmark = dashboard_label(&workspace, area, "Bookmark paper");
+    click(&mut workspace, area, bookmark);
+    wait_for_screen(&mut workspace, "1 paper");
+
+    let filter = dashboard_label(&workspace, area, "All subjects");
+    click(&mut workspace, area, filter);
+    assert!(render_at(&workspace, area.width, area.height).contains("Filter saved papers"));
+    press(&mut workspace, KeyCode::Esc);
+
+    let queue = dashboard_label(&workspace, area, "Reading queue");
+    click(&mut workspace, area, queue);
+    wait_for_screen(&mut workspace, "Add to queue");
+    press(&mut workspace, KeyCode::Char('s'));
+    wait_for_screen(&mut workspace, "Continue reading");
+    assert!(render(&workspace).contains("Crows and tools"));
+}
+
+#[test]
+fn returning_reader_can_search_a_recent_title_without_saving_or_auto_submitting() {
+    let profile = TestProfile::new();
+    {
+        let mut first = profile.workspace();
+        first.open(profile.paper("Memory in crows", 1));
+        wait_for_page(&mut first, PAGE_ONE);
+    }
+
+    let mut workspace = profile.workspace();
+    let area = Rect::new(0, 0, 144, 43);
+    wait_until_screen_at(&mut workspace, area.width, area.height, |screen| {
+        screen.contains("Find a recent paper")
+    });
+    assert!(!render_at(&workspace, 144, 43).contains("Memory in crows"));
+
+    let find = dashboard_label(&workspace, area, "Find a recent paper");
+    click(&mut workspace, area, find);
+    assert!(render_at(&workspace, 144, 43).contains("Recent papers"));
+    press(&mut workspace, KeyCode::Esc);
+    assert!(workspace.take_discovery_update().is_none());
+
+    press(&mut workspace, KeyCode::Char('r'));
+    let recent = dashboard_label(&workspace, area, "Memory in crows");
+    click(&mut workspace, area, recent);
+    let draft = render_at(&workspace, 144, 43);
+    assert!(draft.contains("Memory in crows"), "{draft}");
+    assert!(workspace.take_discovery_update().is_none());
+    press(&mut workspace, KeyCode::Esc);
+
+    for destination in ["Reading queue", "Saved papers"] {
+        let target = label_in(&workspace, area, Rect::new(0, 0, 24, 43), destination);
+        click(&mut workspace, area, target);
+        wait_until_screen_at(&mut workspace, area.width, area.height, |screen| {
+            screen.contains("Find a recent paper")
+        });
+        let action = dashboard_label(&workspace, area, "Find a recent paper");
+        click(&mut workspace, area, action);
+        assert!(render_at(&workspace, 144, 43).contains("Recent papers"));
+        press(&mut workspace, KeyCode::Esc);
+        assert!(workspace.take_discovery_update().is_none());
+    }
+
+    render_at(&workspace, 144, 43);
+    press(&mut workspace, KeyCode::Char('r'));
+    assert!(render_at(&workspace, 144, 43).contains("Recent papers"));
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.take_discovery_update().is_none());
+    assert!(workspace.handle_paste(" today".into()));
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    assert_eq!(
+        request.query.unwrap().terms(),
+        ["Memory", "in", "crows", "today"]
+    );
+}
+
+#[test]
+fn several_open_papers_require_a_choice_before_bookmarking_or_queueing() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let area = Rect::new(0, 0, 144, 43);
+    for (version, title) in [(1, "First paper"), (2, "Second paper")] {
+        workspace.open(profile.paper(title, version));
+        wait_for_page(&mut workspace, PAGE_ONE);
+    }
+
+    let sidebar = Rect::new(0, 0, 24, 43);
+    let saved = label_in(&workspace, area, sidebar, "Saved papers");
+    click(&mut workspace, area, saved);
+    wait_until_screen_at(&mut workspace, area.width, area.height, |screen| {
+        screen.contains("Choose a paper to bookmark")
+    });
+    let choose = dashboard_label(&workspace, area, "Choose a paper to bookmark");
+    click(&mut workspace, area, choose);
+    assert!(render_at(&workspace, 144, 43).contains("Open papers"));
+    press(&mut workspace, KeyCode::Char('j'));
+    press(&mut workspace, KeyCode::Enter);
+    let selection = render_at(&workspace, 144, 43);
+    assert!(selection.contains("Bookmark paper"), "{selection}");
+    assert!(selection.contains("No saved papers"));
+
+    press(&mut workspace, KeyCode::Char('t'));
+    let first = dashboard_label(&workspace, area, "First paper");
+    click(&mut workspace, area, first);
+    let bookmark = dashboard_label(&workspace, area, "Bookmark paper");
+    click(&mut workspace, area, bookmark);
+    wait_for_screen(&mut workspace, "1 paper");
+    let saved = Library::new(profile.library_dir()).load().unwrap();
+    assert!(saved.position(&TestProfile::paper_id(1)).is_some());
+
+    let queue = label_in(&workspace, area, sidebar, "Reading queue");
+    click(&mut workspace, area, queue);
+    wait_until_screen_at(&mut workspace, area.width, area.height, |screen| {
+        screen.contains("Choose a paper to queue")
+    });
+    let choose = dashboard_label(&workspace, area, "Choose a paper to queue");
+    click(&mut workspace, area, choose);
+    let second = dashboard_label(&workspace, area, "Second paper");
+    click(&mut workspace, area, second);
+    let add = dashboard_label(&workspace, area, "Bookmark & queue");
+    click(&mut workspace, area, add);
+    wait_for_screen(&mut workspace, "Continue reading");
+    assert!(render(&workspace).contains("Second paper"));
+}
+
+#[test]
 fn vim_reader_keys_turn_pages_and_scroll_at_document_bounds() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
@@ -987,7 +1197,9 @@ fn saved_open_waits_for_the_return_refresh_before_using_a_cached_edition() {
     assert!(!blocked.contains("Enter  Open"), "{blocked}");
 
     let surviving = wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("Binary stars") && !screen.lines().skip(1).any(|row| row.contains("Atlas"))
+        // The open Atlas tab survives removal from the saved list.
+        let mut list = screen.lines().skip(2);
+        screen.contains("Binary stars") && !list.any(|row| row.contains("Atlas"))
     });
     assert!(surviving.contains("Enter  Open"), "{surviving}");
     assert_selected(&workspace, wide, "Binary stars");
@@ -1456,7 +1668,7 @@ fn an_empty_library_starts_browse_without_fetching_or_leaving_on_escape() {
             screen.contains("Subjects") && screen.contains("Choose a subject or search papers")
         });
         assert!(idle.contains("Browse"), "{idle}");
-        assert!(idle.contains("+ Find papers"), "{idle}");
+        assert!(idle.contains("+ Browse papers"), "{idle}");
         assert!(workspace.take_discovery_update().is_none());
 
         press(&mut workspace, KeyCode::Esc);
@@ -1478,7 +1690,11 @@ fn a_failed_initial_load_stays_on_saved_papers_until_retry_succeeds() {
     });
     assert!(failed.contains("Saved papers"), "{failed}");
     assert!(!failed.contains("No saved papers"), "{failed}");
-    assert!(!failed.contains("Browse"), "{failed}");
+    assert!(failed.contains("+ Browse papers"), "{failed}");
+    assert!(
+        !failed.lines().skip(1).any(|row| row.contains("Browse")),
+        "{failed}"
+    );
     assert!(workspace.take_discovery_update().is_none());
 
     press(&mut workspace, KeyCode::Enter);
@@ -2540,7 +2756,7 @@ fn sidebar_group_headings_and_gaps_do_not_activate_destinations() {
         press(&mut workspace, KeyCode::Tab);
 
         let screen = Rect::new(0, 0, width, height);
-        let sidebar = Rect::new(0, 0, 24, height - 1);
+        let sidebar = Rect::new(0, 1, 24, height - 2);
         let library = label_in(&workspace, screen, sidebar, "LIBRARY");
         let saved = label_in(&workspace, screen, sidebar, "Saved papers");
         let discover = label_in(&workspace, screen, sidebar, "DISCOVER");
@@ -2964,7 +3180,13 @@ fn dashboard_label(workspace: &Workspace, screen: Rect, label: &str) -> Position
         screen
     };
 
-    let list = Rect::new(content.x, 1, content.width, content.height - 1);
+    // Keep paper titles in the tab strip out of dashboard hit testing.
+    let top = if screen.width >= 100 && screen.height >= 32 {
+        2
+    } else {
+        1
+    };
+    let list = Rect::new(content.x, top, content.width, content.height - top);
     label_in(workspace, screen, list, label)
 }
 
@@ -3633,14 +3855,14 @@ fn paper_tabs_keep_browse_query_through_repeated_plus_switches_and_close_all() {
     click(&mut workspace, screen, close);
     assert!(workspace.active_document().is_none());
     assert!(render(&workspace).contains("nebula"));
-    label_in(&workspace, screen, row, "+ Find papers");
+    label_in(&workspace, screen, row, "+ Browse papers");
 }
 
 #[test]
 fn paper_tabs_match_the_tab_fill_at_the_inactive_edge_in_every_theme() {
     let screen = Rect::new(0, 0, 144, 43);
-    let strip = Rect::new(0, 0, screen.width, 1);
-    let border = Rect::new(0, 1, screen.width, 1);
+    let strip = Rect::new(0, 1, screen.width, 1);
+    let border = Rect::new(0, 2, screen.width, 1);
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
 
     for name in theme::ThemeName::ALL {
@@ -3671,7 +3893,7 @@ fn paper_tabs_match_the_tab_fill_at_the_inactive_edge_in_every_theme() {
             );
         };
 
-        check_edge(&workspace, "+ Find papers");
+        check_edge(&workspace, "+ Browse papers");
         workspace.open(profile.paper("Atlas", 1));
         press(&mut workspace, KeyCode::Esc);
         assert!(workspace.active_document().is_none());
@@ -3684,9 +3906,9 @@ fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
     let screen = Rect::new(0, 0, 144, 43);
-    let strip = Rect::new(0, 0, screen.width, 1);
-    let border = Rect::new(0, 1, screen.width, 1);
-    let empty = label_in(&workspace, screen, strip, "+ Find papers");
+    let strip = Rect::new(0, 1, screen.width, 1);
+    let border = Rect::new(0, 2, screen.width, 1);
+    let empty = label_in(&workspace, screen, strip, "+ Browse papers");
     let empty_corner = label_in(&workspace, screen, border, "┌");
     assert_eq!(empty.x, empty_corner.x + 1);
 
@@ -3716,7 +3938,7 @@ fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
 }
 
 #[test]
-fn paper_tabs_close_outside_the_reader_and_find_papers_with_the_tree_hidden() {
+fn paper_tabs_close_outside_the_reader_and_browse_papers_with_the_tree_hidden() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas", "Binary stars"]);
     let screen = Rect::new(0, 0, 120, 28);
@@ -3747,9 +3969,9 @@ fn paper_tabs_close_outside_the_reader_and_find_papers_with_the_tree_hidden() {
         assert!(!saved.lines().next().unwrap().contains("Binary stars"));
     }
 
-    let find = label_in(&workspace, screen, row, "Find papers");
-    click(&mut workspace, screen, find);
-    release_tab(&mut workspace, screen, find);
+    let browse = label_in(&workspace, screen, row, "Browse papers");
+    click(&mut workspace, screen, browse);
+    release_tab(&mut workspace, screen, browse);
     assert!(render(&workspace).contains("Subjects"));
     tab_shortcut(&mut workspace, 'n');
     press(&mut workspace, KeyCode::Esc);
@@ -3775,7 +3997,7 @@ fn closing_the_same_tab_reopened_from_browse_returns_through_browse_to_saved() {
     tab_shortcut(&mut workspace, 'w');
     let browse = render(&workspace);
     assert!(browse.contains("Subjects"), "{browse}");
-    assert!(browse.contains("+ Find papers"), "{browse}");
+    assert!(browse.contains("+ Browse papers"), "{browse}");
 
     press(&mut workspace, KeyCode::Esc);
     let saved = render(&workspace);
@@ -3803,7 +4025,7 @@ fn closing_the_reader_under_browse_returns_to_the_interrupted_queue() {
     mouse(&mut workspace, screen, tab, MouseEventKind::Moved);
     let close = label_in(&workspace, screen, row, "×");
     click(&mut workspace, screen, close);
-    label_in(&workspace, screen, row, "+ Find papers");
+    label_in(&workspace, screen, row, "+ Browse papers");
     assert!(render(&workspace).contains("Subjects"));
 
     press(&mut workspace, KeyCode::Esc);
@@ -3929,7 +4151,7 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     }
 
     let screen = Rect::new(0, 0, 144, 32);
-    let row = Rect::new(0, 0, screen.width, 1);
+    let row = Rect::new(0, 1, screen.width, 1);
     let first = label_in(&workspace, screen, row, "First");
     assert!(first.x > 24);
 
@@ -4095,7 +4317,7 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     let position = workspace.active_document().unwrap().2;
 
     let screen = Rect::new(0, 0, 144, 32);
-    let row = Rect::new(0, 0, screen.width, 1);
+    let row = Rect::new(0, 1, screen.width, 1);
     let right_click = MouseEventKind::Down(MouseButton::Right);
     let second = label_in(&workspace, screen, row, "2  Same");
     mouse(&mut workspace, screen, second, right_click);
@@ -4110,7 +4332,7 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     let first = label_in(&workspace, screen, row, "1  Same");
     mouse(&mut workspace, screen, first, MouseEventKind::Moved);
     let view = render_at(&workspace, screen.width, screen.height);
-    let strip = view.lines().next().unwrap();
+    let strip = view.lines().nth(usize::from(row.y)).unwrap();
     assert!(strip.contains('📌'), "{strip}");
     assert!(!strip.contains('×'));
 
@@ -4357,7 +4579,7 @@ fn paper_tabs_keep_drag_and_keyboard_moves_within_each_pin_group() {
     tab_shortcut(&mut workspace, '}');
 
     let screen = Rect::new(0, 0, 144, 32);
-    let row = Rect::new(0, 0, screen.width, 1);
+    let row = Rect::new(0, 1, screen.width, 1);
     let tab = |workspace: &Workspace, title| label_in(workspace, screen, row, title);
     let delta = tab(&workspace, "Delta");
     let cedar = tab(&workspace, "Cedar");
@@ -4419,7 +4641,7 @@ fn paper_tabs_drag_both_ways_without_switching_or_losing_position() {
     let position = workspace.active_document().unwrap().2;
 
     let screen = Rect::new(0, 0, 144, 32);
-    let row = Rect::new(0, 0, screen.width, 1);
+    let row = Rect::new(0, 1, screen.width, 1);
     let tab = |workspace: &Workspace, label| label_in(workspace, screen, row, label);
     let first = tab(&workspace, "First");
     let end = Position::new(screen.right() - 1, row.y);

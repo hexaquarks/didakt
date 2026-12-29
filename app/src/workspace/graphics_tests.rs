@@ -33,6 +33,134 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn sidebar_logo_dims_restores_and_releases_both_images_when_hidden() {
+    let mut workspace = Workspace::default();
+    workspace.sidebar.brand.renderer = PageGraphics::for_test().thumbnail_renderer();
+    workspace.about_logo.renderer = PageGraphics::for_test().thumbnail_renderer();
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 43)).unwrap();
+    let mut draw_logo = |workspace: &Workspace| {
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let bounds = workspace.sidebar.brand.bounds.get();
+        assert_eq!(bounds.height, 2);
+        assert_eq!(bounds.y, 1);
+        assert_eq!(
+            workspace
+                .workspace_layout(Rect::new(0, 0, WIDTH, 43))
+                .tabs
+                .y,
+            bounds.y
+        );
+        let buffer = terminal.backend().buffer();
+        assert!(
+            bounds
+                .positions()
+                .all(|point| buffer[point].symbol().contains(IMAGE_CELL))
+        );
+        let gap = Rect::new(bounds.x, bounds.bottom(), bounds.width, 1);
+        assert!(gap.positions().all(|point| buffer[point].symbol() == " "));
+        let heading = buffer[(bounds.x + 1, gap.bottom())].symbol();
+        assert_eq!(heading, "L");
+
+        buffer[bounds.as_position()].fg
+    };
+
+    let original = draw_logo(&workspace);
+    workspace.flush_pdf_graphics(&mut Vec::new()).unwrap();
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('A'));
+    assert_ne!(draw_logo(&workspace), original);
+    assert_eq!(workspace.about_logo.bounds.get().height, 3);
+    workspace.flush_pdf_graphics(&mut Vec::new()).unwrap();
+
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw_logo(&workspace), original);
+    assert!(workspace.about_logo.bounds.get().is_empty());
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('t'));
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(workspace.sidebar.brand.bounds.get().is_empty());
+
+    let mut cleanup = Vec::new();
+    workspace.flush_pdf_graphics(&mut cleanup).unwrap();
+    assert!(!cleanup.is_empty());
+    cleanup.clear();
+    workspace.flush_pdf_graphics(&mut cleanup).unwrap();
+    assert!(cleanup.is_empty());
+}
+
+#[test]
+fn quitting_with_about_open_releases_both_logos_once() {
+    let mut workspace = Workspace::default();
+    workspace.sidebar.brand.renderer = PageGraphics::for_test().thumbnail_renderer();
+    workspace.about_logo.renderer = PageGraphics::for_test().thumbnail_renderer();
+    workspace.about = Some(Default::default());
+
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 43)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(!workspace.sidebar.brand.bounds.get().is_empty());
+    assert!(!workspace.about_logo.bounds.get().is_empty());
+    workspace.flush_pdf_graphics(&mut Vec::new()).unwrap();
+
+    let mut cleanup = Vec::new();
+    workspace.stop_pdf_graphics(&mut cleanup).unwrap();
+    assert!(workspace.sidebar.brand.bounds.get().is_empty());
+    assert!(workspace.about_logo.bounds.get().is_empty());
+    assert_eq!(String::from_utf8_lossy(&cleanup).matches("a=d").count(), 2);
+
+    cleanup.clear();
+    workspace.stop_pdf_graphics(&mut cleanup).unwrap();
+    assert!(cleanup.is_empty());
+}
+
+#[test]
+fn empty_pane_artwork_reuses_images_and_releases_them_on_switch_and_exit() {
+    use super::empty::Icon;
+
+    const KITTY_DELETE: &str = "a=d";
+    let mut workspace = Workspace::default();
+    workspace.artwork.get_mut().renderer = PageGraphics::for_test().thumbnail_renderer();
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+
+    for icon in [
+        Icon::Browse,
+        Icon::Saved,
+        Icon::Queue,
+        Icon::Notes,
+        Icon::Inbox,
+        Icon::Projects,
+    ] {
+        let mut draw = |dimmed| {
+            terminal
+                .draw(|frame| {
+                    let artwork = workspace.artwork.get_mut();
+                    artwork.begin_frame(dimmed);
+                    artwork.place(frame, frame.area(), icon, 32, 5);
+                })
+                .unwrap();
+            assert!(terminal.backend().to_string().contains(IMAGE_CELL));
+
+            let mut commands = Vec::new();
+            workspace.flush_pdf_graphics(&mut commands).unwrap();
+            String::from_utf8(commands).unwrap()
+        };
+
+        // Each switch retires both the normal and dimmed image from the previous pane.
+        let retired = draw(false).matches(KITTY_DELETE).count();
+        assert_eq!(retired, if icon == Icon::Browse { 0 } else { 2 });
+        assert!(draw(false).is_empty());
+        assert!(!draw(true).is_empty());
+        assert!(draw(true).is_empty());
+        assert!(draw(false).is_empty());
+    }
+
+    let mut commands = Vec::new();
+    workspace.stop_pdf_graphics(&mut commands).unwrap();
+    let cleanup = String::from_utf8(commands).unwrap();
+    assert_eq!(cleanup.matches(KITTY_DELETE).count(), 2);
+}
+
+#[test]
 fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace =
@@ -267,7 +395,7 @@ fn settings_and_actions_dim_saved_covers_once_and_restores_the_original_image() 
 }
 
 fn saved_cover_cells(workspace: &Workspace) -> Vec<Cell> {
-    let mut terminal = Terminal::new(TestBackend::new(170, 30)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(200, 30)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
 
     terminal
@@ -3948,4 +4076,58 @@ fn external_viewer_delayed_failure_stays_with_its_paper() {
     wait_for_frame(&mut workspace, |screen| {
         screen.contains("Could not open PDF")
     });
+}
+
+#[test]
+fn reader_info_key_respects_find_and_matches_toolbar() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('i'));
+    let details = render(&workspace);
+    assert!(details.contains("Paper information"));
+    press(&mut workspace, KeyCode::Esc);
+
+    wait_for_pdf(&mut workspace);
+    click_toolbar(&mut workspace, KeyCode::Char('i'));
+    assert_eq!(render(&workspace), details);
+    press(&mut workspace, KeyCode::Esc);
+
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('i'));
+    assert!(render(&workspace).contains("/ i"));
+    assert!(workspace.paper_information.is_none());
+
+    let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+    let submit = layout.paper.positions().find(|point| {
+        matches!(
+            super::view::status_command(&mut layout, &workspace, *point),
+            Some(super::view::StatusCommand::SubmitFind)
+        )
+    });
+    click_pdf(&mut workspace, submit.expect("Find button"));
+    let reader = workspace.reader.as_ref().unwrap();
+    assert!(reader.search_field.is_none());
+    assert!(reader.search.borrow().is_some());
+}
+
+#[test]
+fn escape_dismisses_viewer_notice_before_leaving_reader() {
+    let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(
+        terminal
+            .backend()
+            .to_string()
+            .contains("PDF graphics unavailable")
+    );
+
+    press(&mut workspace, KeyCode::Esc);
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(!screen.contains("PDF graphics unavailable"));
+    assert!(screen.contains("Open in PDF viewer"));
 }

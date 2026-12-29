@@ -135,7 +135,9 @@ impl FormLayout {
                 + toggle.map_or(0, |pane| pane.label().len() as u16 + HEADER_GAP);
             let available = heading.width.saturating_sub(reserved);
             let button = crate::workspace::provider_picker::button(
-                workspace.editor_settings.browse_provider,
+                workspace
+                    .editor_settings
+                    .filter_label(workspace.editor_settings.browse_provider),
                 available,
             );
 
@@ -148,7 +150,7 @@ impl FormLayout {
             let label = pane.label();
             let mut control = theme::shortcuts(&[("Tab", label)]);
             if control.width() as u16 + HEADER_GAP + title_width > heading.width {
-                control = Line::styled(label, theme::title(false).bg(theme::SELECTION));
+                control = Line::styled(label, theme::title(false).bg(theme::RAISED_BUTTON));
             }
 
             hits.pane_toggle = draw_header_control(frame, &mut heading, control);

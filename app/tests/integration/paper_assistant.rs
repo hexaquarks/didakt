@@ -473,6 +473,12 @@ fn returning_from_browse_restores_the_existing_assistant_draft() {
     explain(&mut workspace);
     press(&mut workspace, KeyCode::Tab);
     press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.handle_paste("temporary search".into()));
+    assert!(render(&workspace, 55).contains("temporary search"));
+
+    press(&mut workspace, KeyCode::Esc);
+    assert!(render(&workspace, 55).contains("Choose a subject or search papers"));
+
     press(&mut workspace, KeyCode::Esc);
 
     let assistant = render(&workspace, 55);

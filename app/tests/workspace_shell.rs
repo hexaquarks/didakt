@@ -36,6 +36,72 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn sidebar_about_preserves_the_active_pane_and_handles_a_hidden_tree() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 'p');
+    let before = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &before, "DIDAKT");
+
+    let about = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(about.contains(concat!("Didakt v", env!("CARGO_PKG_VERSION"))));
+    for link in ["GitHub", "Releases", "Website", "Docs"] {
+        assert!(about.contains(link));
+    }
+    assert!(about.contains("› Close"));
+    assert!(!workspace.handle_paste("unrelated text".into()));
+
+    press(&mut workspace, KeyCode::Tab);
+    let focused = text(&draw(&workspace, COMPACT_COLUMNS, 18));
+    assert!(focused.contains("› GitHub"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), before);
+
+    prefix(&mut workspace, 't');
+    let hidden = draw(&workspace, COLUMNS, ROWS);
+    assert!(!text(&hidden).contains("DIDAKT"));
+    prefix(&mut workspace, 'A');
+    let dialog = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &dialog, "Close");
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), hidden);
+}
+
+#[test]
+fn hovering_about_links_and_clicking_outside_preserves_the_saved_view() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &before, "DIDAKT");
+    let dialog = draw(&workspace, 144, 43);
+    let (column, row) = label_location(&dialog, "Releases");
+    let hover = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(hover, dialog.area));
+
+    let hovered = draw(&workspace, 144, 43);
+    let link = &hovered[(column, row)];
+    assert_ne!(link.bg, dialog[(column, row)].bg);
+    assert!(!link.modifier.contains(Modifier::UNDERLINED));
+    assert!(text(&hovered).contains("› Close"));
+
+    click_label(&mut workspace, &hovered, "DIDAKT");
+    assert_eq!(draw(&workspace, 144, 43), before);
+}
+
+#[test]
+fn compact_about_is_keyboard_accessible_without_the_brand_row() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, COMPACT_COLUMNS, 18);
+    prefix(&mut workspace, 'A');
+    let dialog = draw(&workspace, COMPACT_COLUMNS, 18);
+    assert!(text(&dialog).contains("GitHub"));
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(draw(&workspace, COMPACT_COLUMNS, 18), before);
+}
+
+#[test]
 fn saved_heading_reuses_the_sidebar_glyph_at_wide_and_compact_widths() {
     let mut workspace = Workspace::default();
     for width in [COLUMNS, COMPACT_COLUMNS] {
@@ -376,7 +442,11 @@ fn assert_mode_header(screen: &Buffer, active: &str) -> (u16, u16) {
 }
 
 fn click_label(workspace: &mut Workspace, screen: &Buffer, label: &str) {
-    let (column, row) = label_location(screen, label);
+    click_label_from(workspace, screen, label, 0);
+}
+
+fn click_label_from(workspace: &mut Workspace, screen: &Buffer, label: &str, first_row: usize) {
+    let (column, row) = label_location_from(screen, label, first_row);
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column,
@@ -428,10 +498,15 @@ fn dashboard_sidebar_resize_shows_its_saved_width_at_the_limit() {
 }
 
 fn label_location(screen: &Buffer, label: &str) -> (u16, u16) {
+    label_location_from(screen, label, 0)
+}
+
+fn label_location_from(screen: &Buffer, label: &str, first_row: usize) -> (u16, u16) {
     let screenshot = text(screen);
     screenshot
         .lines()
         .enumerate()
+        .skip(first_row)
         .find_map(|(row, line)| {
             let byte = line.find(label)?;
             Some((line[..byte].chars().count() as u16, row as u16))
@@ -911,7 +986,7 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
     press(&mut workspace, KeyCode::Char('?'));
     let help = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(help.contains("Keybindings"));
-    assert!(help.contains("didakt"));
+    assert!(help.contains("DIDAKT"));
 
     press(&mut workspace, KeyCode::Char('/'));
     for letter in "resize".chars() {
@@ -1574,7 +1649,10 @@ fn keybindings_search_erases_one_grapheme_and_restores_matches() {
 #[test]
 fn keybindings_mouse_controls_search_apply_clear_and_close() {
     for (width, height, name) in [(144, 43, "Keybindings"), (58, 18, "Help")] {
+        // Keep the animated inbox badge outside the frame being compared.
         let mut workspace = Workspace::default();
+        draw(&workspace, width, height);
+        prefix(&mut workspace, 't');
         let initial = draw(&workspace, width, height);
         click_label(&mut workspace, &initial, name);
         let help = draw(&workspace, width, height);
@@ -1587,7 +1665,8 @@ fn keybindings_mouse_controls_search_apply_clear_and_close() {
         assert!(text(&filtered).contains("Resize pane"));
         assert!(!workspace.handle_paste("ignored".into()));
 
-        click_label(&mut workspace, &filtered, "Search");
+        // The Saved toolbar behind the dialog also has a Search control.
+        click_label_from(&mut workspace, &filtered, "Search", usize::from(height / 2));
         let editing = draw(&workspace, width, height);
         click_label(&mut workspace, &editing, "Clear");
         let cleared = draw(&workspace, width, height);
@@ -1693,7 +1772,7 @@ fn keybindings_show_chat_level_and_transcript_controls() {
         ("Ctrl-x m", "Switch between AI Chat and Notes"),
         ("/level", "Choose explanation level"),
         ("←/→", "Change level with empty draft"),
-        ("Ctrl-x d / i", "Change level while typing"),
+        ("Ctrl-x d / Ctrl-x i", "Change level while typing"),
         ("↑/↓", "Scroll transcript"),
         ("Enter", "Send question"),
         ("Ctrl-x a", "Actions for the reading pane"),
@@ -2458,7 +2537,7 @@ fn compact_browse_aligns_the_heading_and_subjects_with_the_footer() {
         let browse = draw(&workspace, width, 19);
         let (enter, _) = label_location(&browse, "Enter");
         let (subjects, _) = label_location(&browse, "▸ ");
-        let (title, row) = label_location(&browse, "Browse");
+        let (title, row) = label_location_from(&browse, "Browse", 1);
 
         // The heading can drop its icon. Find its first visible cell inside the frame.
         let heading = (1..=title)
@@ -2714,7 +2793,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert_eq!(providers[(meter, bar)].bg, theme::READING_FILL);
         assert_eq!(providers[(balance - 3, bar)].bg, theme::READING_TRACK);
         let details = text(&providers);
-        assert!(details.contains("Papers across all fields"), "{details}");
+        assert!(details.contains("All disciplines"), "{details}");
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
@@ -2730,7 +2809,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         }
         let paused = draw(&workspace, width, height);
         assert_eq!(label_location(&paused, "☐ arXiv").0, second);
-        assert!(text(&paused).contains("Science and math preprints"));
+        assert!(text(&paused).contains("Physics, math & computing"));
         assert!(text(&paused).contains("3 seconds"));
         assert!(text(&paused).contains("Disabled"));
         press(&mut workspace, KeyCode::Up);
@@ -2765,5 +2844,327 @@ fn theme_preview_fits_inside_settings_and_covers_adjacent_values() {
 
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Down);
+    }
+}
+
+#[test]
+fn workspace_menu_from_prefix_matches_keyboard_and_respects_cancel() {
+    let mut workspace = Workspace::default();
+    let initial = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &initial, "Prefix");
+    let menu = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&menu).contains("Reset pane sizes"));
+    assert!(!text(&menu).contains("Zoom or restore pane"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), initial);
+
+    prefix(&mut workspace, '/');
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), menu);
+    click_label(&mut workspace, &menu, "Quit");
+    assert!(workspace.quit_confirmed());
+}
+
+#[test]
+fn keybindings_search_supports_word_order_editing_and_recovery() {
+    let mut workspace = Workspace::default();
+    draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, '?');
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("grid pd".into()));
+    press(&mut workspace, KeyCode::Char('f'));
+    let results = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(results.contains("PDF Pages grid"), "{results}");
+
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Char('z'));
+    let empty = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(empty.contains("No matching shortcuts"));
+    press(&mut workspace, KeyCode::Backspace);
+    assert_eq!(text(&draw(&workspace, COLUMNS, ROWS)), results);
+
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Ctrl+x resize".into()));
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Resize pane"));
+}
+
+#[test]
+fn chat_level_picker_preserves_the_draft_on_cancel_and_selection() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("Unsent question".into()));
+
+    for choice in ["Cancel", "Expert"] {
+        let chat = draw(&workspace, COLUMNS, ROWS);
+        click_label(&mut workspace, &chat, "Ctrl-x a");
+
+        let actions = draw(&workspace, COLUMNS, ROWS);
+        click_label(&mut workspace, &actions, "Change explanation level");
+
+        let picker = draw(&workspace, COLUMNS, ROWS);
+        click_label(&mut workspace, &picker, choice);
+
+        let restored = text(&draw(&workspace, COLUMNS, ROWS));
+        assert!(restored.contains("Unsent question"), "{restored}");
+        assert!(!restored.contains("Explanation level for this chat"));
+        assert!(!workspace.assistant_reply_pending());
+    }
+
+    prefix(&mut workspace, 'd');
+    let stepped = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(stepped.contains("Explanation level: Advanced"), "{stepped}");
+    assert!(stepped.contains("Unsent question"));
+}
+
+#[test]
+fn completing_a_chat_command_by_mouse_leaves_it_unsent() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("/lev".into()));
+
+    let split = text(&draw(&workspace, COLUMNS, ROWS));
+    let (_, after_dismiss) = split.split_once("Dismiss").unwrap();
+    assert!(after_dismiss.lines().next().unwrap().contains("Actions"));
+
+    prefix(&mut workspace, 'z');
+    let chat = draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, 'v');
+    click_label(&mut workspace, &chat, "Ctrl-x a");
+    let actions = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &actions, "Complete command");
+
+    let completed = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(
+        completed
+            .lines()
+            .any(|line| line.contains("› /level") && !line.contains("Choose explanation level")),
+        "{completed}"
+    );
+    assert!(!completed.contains("Explanation level for this chat"));
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Explanation level for this chat"));
+}
+
+#[test]
+fn narrow_chat_keeps_command_actions_clickable_beside_the_pdf() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    draw(&workspace, 144, 43);
+    for _ in 0..8 {
+        prefix(&mut workspace, 'L');
+    }
+
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("/lev".into()));
+    let chat = draw(&workspace, 144, 43);
+    let (start, row) = label_location(&chat, "Enter Select");
+    let column = (start..chat.area.right())
+        .find(|&x| chat[(x, row)].symbol() == "A")
+        .expect("Actions in the Chat footer");
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(click, chat.area));
+    let actions = text(&draw(&workspace, 144, 43));
+    assert!(actions.contains("Complete command"), "{actions}");
+}
+
+#[test]
+fn global_keybindings_opens_workspace_actions_without_leaking_other_shortcuts() {
+    let mut workspace = Workspace::default();
+    draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, '?');
+    prefix(&mut workspace, 'q');
+    assert!(!workspace.quit_confirmed());
+
+    prefix(&mut workspace, '/');
+    let actions = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(actions.contains("Reset pane sizes"), "{actions}");
+
+    press(&mut workspace, KeyCode::Esc);
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("Search commands or shortcuts"));
+}
+
+#[test]
+fn chat_commands_can_be_chosen_entirely_by_mouse() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    let chat = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &chat, "Ctrl-x a");
+    let actions = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &actions, "Chat commands");
+    for (width, height) in [(144, 43), (58, 18)] {
+        let menu = text(&draw(&workspace, width, height));
+        let controls = menu.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(controls.contains("Enter Select"), "{menu}");
+        assert!(controls.contains("Esc Dismiss"), "{menu}");
+        let (_, after_dismiss) = controls.split_once("Esc Dismiss").unwrap();
+        assert!(after_dismiss.contains("Actions"), "{menu}");
+        if width == COMPACT_COLUMNS {
+            assert!(after_dismiss.contains("PDF"), "{menu}");
+        }
+    }
+
+    let commands = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &commands, "/level");
+    let levels = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&levels).contains("Explanation level for this chat"));
+    click_label(&mut workspace, &levels, "Cancel");
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("/level"));
+}
+
+#[test]
+fn compact_workspace_actions_leave_the_tree_and_help_reachable() {
+    let mut workspace = Workspace::default();
+    let initial = draw(&workspace, 58, 18);
+    click_label(&mut workspace, &initial, "Help");
+    let help = draw(&workspace, 58, 18);
+    click_label(&mut workspace, &help, "Prefix: Ctrl-x");
+
+    let actions = draw(&workspace, 58, 18);
+    assert!(text(&actions).contains("Reset pane sizes"));
+    click_label(&mut workspace, &actions, "Cancel");
+    let restored = draw(&workspace, 58, 18);
+    assert!(text(&restored).contains("Hide tree"));
+    assert!(text(&restored).contains("Help"));
+}
+
+#[test]
+fn chat_footer_never_submits_a_hidden_suggestion_or_blank_draft() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    press(&mut workspace, KeyCode::Char(' '));
+    assert!(!text(&draw(&workspace, 144, 43)).contains("Send"));
+    press(&mut workspace, KeyCode::Backspace);
+
+    for ch in "/lev".chars() {
+        press(&mut workspace, KeyCode::Char(ch));
+    }
+    assert!(text(&draw(&workspace, 144, 43)).contains("/level"));
+    prefix(&mut workspace, 'p');
+    let pdf = draw(&workspace, 144, 43);
+    assert!(!text(&pdf).contains("/level"));
+    assert!(!text(&pdf).contains("Select"));
+
+    click_label(&mut workspace, &pdf, "Ctrl-x 1");
+    let menu = draw(&workspace, 144, 43);
+    assert!(text(&menu).contains("/level"));
+    assert!(!text(&menu).contains("Explanation level for this chat"));
+    click_label(&mut workspace, &menu, "/level");
+    assert!(text(&draw(&workspace, 144, 43)).contains("Explanation level for this chat"));
+}
+
+#[test]
+fn parity_workspace_menu_matches_direct_pane_and_tab_shortcuts() {
+    let keyboard_profile = tempfile::tempdir().unwrap();
+    let mouse_profile = tempfile::tempdir().unwrap();
+    let mut keyboard = offline_workspace(keyboard_profile.path());
+    let mut mouse = offline_workspace(mouse_profile.path());
+
+    for workspace in [&mut keyboard, &mut mouse] {
+        prefix(workspace, 'p');
+        draw(workspace, 144, 43);
+        prefix(workspace, 'L');
+    }
+
+    for (command, shortcut) in [
+        ("Reset pane sizes", '='),
+        ("Zoom or restore pane", 'z'),
+        ("Zoom or restore pane", 'z'),
+        ("Cycle pane", 'c'),
+    ] {
+        let screen = draw(&mouse, 144, 43);
+        click_label(&mut mouse, &screen, "Prefix");
+        let menu = draw(&mouse, 144, 43);
+        click_label(&mut mouse, &menu, command);
+
+        prefix(&mut keyboard, shortcut);
+        assert_eq!(
+            draw_with_ready_pdf(&mut mouse, 144, 43),
+            draw_with_ready_pdf(&mut keyboard, 144, 43),
+            "{command}"
+        );
+    }
+
+    prefix(&mut mouse, '/');
+    let menu = draw(&mouse, 144, 43);
+    click_label(&mut mouse, &menu, "Open Browse in a new tab");
+    prefix(&mut keyboard, 'n');
+    let browse = draw(&mouse, 144, 43);
+    assert!(text(&browse).contains("Subjects"));
+    assert_eq!(browse, draw(&keyboard, 144, 43));
+}
+
+#[test]
+fn parity_quit_from_keyboard_menu_exits_the_event_loop() {
+    let mut workspace = Workspace::default();
+    draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, '/');
+    // Skip Browse, Cycle pane and Reset pane sizes to select Quit.
+    for _ in 0..3 {
+        press(&mut workspace, KeyCode::Down);
+    }
+
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(workspace.handle_key(enter), ControlFlow::Break(()));
+    assert!(workspace.quit_confirmed());
+}
+
+#[test]
+fn parity_chat_footer_selects_a_command_and_clear_draft_discards_text() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("Unsent question".into()));
+    prefix(&mut workspace, 'a');
+    let actions = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &actions, "Clear draft");
+    assert!(!text(&draw(&workspace, 144, 43)).contains("Unsent question"));
+
+    for ch in "/lev".chars() {
+        press(&mut workspace, KeyCode::Char(ch));
+    }
+    let suggestions = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &suggestions, "Select");
+    let levels = text(&draw(&workspace, 144, 43));
+    assert!(
+        levels.contains("Explanation level for this chat"),
+        "{levels}"
+    );
+    assert!(!workspace.assistant_reply_pending());
+}
+
+#[test]
+fn parity_pdf_footer_focuses_the_toolbar_and_fit_actions_match_keys() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, 'p');
+    let reader = draw_with_ready_pdf(&mut workspace, 144, 43);
+    click_label(&mut workspace, &reader, "Toolbar");
+    let toolbar = draw(&workspace, 144, 43);
+    assert!(!text(&toolbar).contains("Toolbar"));
+    press(&mut workspace, KeyCode::Esc);
+
+    for (command, key, other) in [
+        ("Fit whole PDF page", '0', 'w'),
+        ("Fit PDF width", 'w', '0'),
+    ] {
+        press(&mut workspace, KeyCode::Char(key));
+        let expected = draw_with_ready_pdf(&mut workspace, 144, 43);
+        press(&mut workspace, KeyCode::Char(other));
+        assert_ne!(draw_with_ready_pdf(&mut workspace, 144, 43), expected);
+
+        press(&mut workspace, KeyCode::Char('a'));
+        let actions = draw(&workspace, 144, 43);
+        click_label(&mut workspace, &actions, command);
+        assert_eq!(draw_with_ready_pdf(&mut workspace, 144, 43), expected);
     }
 }

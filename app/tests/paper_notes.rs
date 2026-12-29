@@ -198,11 +198,11 @@ fn paper_identity_keeps_project_removal_feedback_out_of_the_remaining_reader() {
     wait_for_document(&mut workspace, &first.id);
     prefix(&mut workspace, 'p');
 
-    for (width, height) in [(141, 35), (58, 18)] {
+    for (width, height, title_row) in [(141, 35, 3), (58, 18, 2)] {
         let reader = screen_at(&workspace, width, height);
 
         // The text fallback for the bookmark can wrap the title onto a second line.
-        let mut header = reader.lines().skip(2); // Skip the tab row and reader border.
+        let mut header = reader.lines().skip(title_row);
         let title = header.next().unwrap();
         let continuation = header.next().unwrap();
         let wrapped = title.contains("Cached reading") && continuation.contains("paper");
@@ -1208,7 +1208,7 @@ fn close_nested_citation(close_parent: bool) {
     prefix(&mut workspace, 'n');
     let area = Rect::new(0, 0, 160, 32);
     let browse = screen_at(&workspace, area.width, area.height);
-    let row = browse.lines().next().unwrap();
+    let row = browse.lines().nth(1).unwrap();
     let target = if close_parent {
         "Study edition 1"
     } else {
@@ -1218,7 +1218,7 @@ fn close_nested_citation(close_parent: bool) {
     let menu = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Right),
         column: row[..x].chars().count() as u16,
-        row: 0,
+        row: 1,
         modifiers: KeyModifiers::NONE,
     };
     assert!(workspace.handle_mouse(menu, area));
@@ -3307,7 +3307,46 @@ fn all_notes_enter_without_a_selection_keeps_the_empty_list() {
 
     press(&mut workspace, KeyCode::Enter);
     assert!(!workspace.handle_paste("ignored".into()));
-    assert!(screen(&workspace).contains("No notes yet"));
+    let empty = screen(&workspace);
+    assert!(empty.contains("No notes yet"));
+    assert!(empty.contains("Browse papers"));
+    assert!(empty.contains("Enter  Edit"));
+
+    for key in ['/', 't', 's', 'r', 'f', 'p', 'o'] {
+        press(&mut workspace, KeyCode::Char(key));
+        assert_eq!(screen(&workspace), empty, "empty notes key {key}");
+    }
+
+    press(&mut workspace, KeyCode::Char('b'));
+    wait_for_text(&mut workspace, "Suggested searches");
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "No notes yet");
+    press(&mut workspace, KeyCode::Char('n'));
+    wait_for_text(&mut workspace, "Project name");
+}
+
+#[test]
+fn all_notes_enter_without_selection_leaves_writing_on_the_open_paper_explicit() {
+    let profile = Profile::new();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    open_all_notes(&mut workspace);
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(!workspace.handle_paste("ignored".into()));
+    let empty = screen(&workspace);
+    assert!(empty.contains("Write a note"), "{empty}");
+    assert!(empty.contains("Cached reading paper"), "{empty}");
+    assert!(!empty.contains("New project"), "{empty}");
+
+    press(&mut workspace, KeyCode::Char('n'));
+    assert!(workspace.handle_paste("A first observation".into()));
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "A first observation");
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(1)).unwrap(),
+        "A first observation"
+    );
 }
 
 #[test]
@@ -5316,7 +5355,7 @@ fn closing_a_reader_from_browse_returns_to_the_all_notes_caret() {
     assert!(screen_at(&workspace, area.width, area.height).contains("Close all"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
-    assert!(screen(&workspace).contains("Find papers"));
+    assert!(screen(&workspace).contains("Browse papers"));
 
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.handle_paste("field ".into()));

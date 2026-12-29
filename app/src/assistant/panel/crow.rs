@@ -10,7 +10,7 @@ use ratatui::{
     style::{Color, Modifier, Style},
 };
 
-use crate::page_graphics::{Thumbnail, ThumbnailRenderer};
+use crate::page_graphics::{IconDimming, Thumbnail, ThumbnailRenderer};
 use crate::theme::{self, ThemeName};
 
 // Keep the silhouette and the open beak on text-only terminals.
@@ -84,7 +84,12 @@ impl Artwork {
         let picture = match self.frames.entry(pose) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let icon = self.renderer.square_icon(rows, columns, |edge| {
+                let dimming = if self.theme == ThemeName::Terminal {
+                    IconDimming::Fade
+                } else {
+                    IconDimming::Darken
+                };
+                let icon = self.renderer.square_icon(rows, columns, dimming, |edge| {
                     let sprite = pose.image(self.theme, edge)?;
                     if !self.renderer.uses_sixel() {
                         return Some(sprite);
@@ -92,7 +97,7 @@ impl Artwork {
 
                     // Sixel only has binary transparency. Blend the faint dots before encoding.
                     let Color::Rgb(r, g, b) = self.theme.palette().background else {
-                        return None;
+                        return Some(sprite);
                     };
                     let mut canvas =
                         image::RgbaImage::from_pixel(edge, edge, image::Rgba([r, g, b, 255]));
@@ -172,13 +177,26 @@ const SPRITE: [&[u8; 50]; 50] = [
 impl Pose {
     fn image(self, theme: ThemeName, edge: u32) -> Option<image::DynamicImage> {
         let palette = theme.palette();
-        let Color::Rgb(red, green, blue) = palette.foreground else {
+
+        // Bitmap pixels cannot inherit ANSI colors. Use midtones that stay visible
+        // on both light and dark hosts without probing the terminal background.
+        let (body, shadow, eye) = if theme == ThemeName::Terminal {
+            (
+                Color::Rgb(110, 148, 204),
+                Color::Rgb(96, 108, 178),
+                Color::Rgb(0, 170, 140),
+            )
+        } else {
+            (palette.foreground, palette.primary, palette.tertiary)
+        };
+
+        let Color::Rgb(red, green, blue) = body else {
             return None;
         };
-        let Color::Rgb(shadow_r, shadow_g, shadow_b) = palette.primary else {
+        let Color::Rgb(shadow_r, shadow_g, shadow_b) = shadow else {
             return None;
         };
-        let Color::Rgb(eye_r, eye_g, eye_b) = palette.tertiary else {
+        let Color::Rgb(eye_r, eye_g, eye_b) = eye else {
             return None;
         };
 
@@ -226,11 +244,17 @@ impl Pose {
                     let mix = |light: u8, dark: u8| {
                         (light as f32 * (1.0 - depth) + dark as f32 * depth) as u8
                     };
+                    let opacity = if theme == ThemeName::Terminal {
+                        240.0
+                    } else {
+                        200.0 - 100.0 * depth
+                    };
+
                     image::Rgba([
                         mix(red, shadow_r),
                         mix(green, shadow_g),
                         mix(blue, shadow_b),
-                        ((200.0 - 100.0 * depth) * coverage) as u8,
+                        (opacity * coverage) as u8,
                     ])
                 }
                 _ => image::Rgba([0; 4]),
@@ -411,6 +435,18 @@ mod tests {
                     assert!((50..94).contains(&x));
                     assert!((65..79).contains(&y));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_uses_the_same_animated_silhouette_as_rgb_themes() {
+        for pose in [Pose::Still, Pose::Blink, Pose::Glance] {
+            let terminal = pose.image(ThemeName::Terminal, 120).unwrap().into_rgba8();
+            let original = pose.image(ThemeName::Texo, 120).unwrap().into_rgba8();
+
+            for (pixel, reference) in terminal.pixels().zip(original.pixels()) {
+                assert_eq!(pixel[3] > 0, reference[3] > 0);
             }
         }
     }

@@ -16,6 +16,9 @@ export const shortcuts: ShortcutSection[] = [
                 bindings: [
                     ['prefix ?', 'Show keybindings'],
                     ['prefix s', 'Open settings'],
+                    ['prefix /', 'Workspace actions'],
+                    ['/', 'Search in Keybindings'],
+                    ['prefix A', 'About Didakt'],
                     ['prefix q / Ctrl+Q', 'Quit. In the tree or PDF, q and Ctrl+C also work.'],
                     ['prefix n / Ctrl+D', 'Open Browse for a new paper tab']
                 ]
@@ -38,7 +41,9 @@ export const shortcuts: ShortcutSection[] = [
                     ['prefix p', 'Focus PDF preview'],
                     ['Ctrl+J', 'Focus chat or notes'],
                     ['prefix m', 'Switch between AI Chat and Notes'],
-                    ['prefix 1/2/3', 'AI Chat, Notes or Citations']
+                    ['prefix 1', 'Focus AI Chat'],
+                    ['prefix 2', 'Focus Notes'],
+                    ['prefix 3', 'Focus Citations']
                 ]
             }
         ]
@@ -54,6 +59,11 @@ export const shortcuts: ShortcutSection[] = [
                     ['←/→ or h/l', 'Navigate subject branches'],
                     ['/', 'Search papers'],
                     ['g', 'Search all subjects'],
+                    ['f', 'Filter subjects'],
+                    ['v', 'Switch subject lists'],
+                    ['u', 'Choose providers'],
+                    ['t', 'Choose trending papers'],
+                    ['x', 'Clear paper search'],
                     ['s', 'Star a subject or sort the paper list'],
                     ['d', 'Change the publication date filter'],
                     ['b', 'Open the abstract'],
@@ -66,6 +76,9 @@ export const shortcuts: ShortcutSection[] = [
                 bindings: [
                     ['a', 'Actions for the selected paper'],
                     ['f', 'Filter all or unread papers'],
+                    ['u', 'Choose providers'],
+                    ['s / g', 'Filter subjects or jump to a date'],
+                    ['p', 'Open compact preview'],
                     ['m', 'Mark read or unread'],
                     ['r', 'Refresh starred subjects'],
                     ['c / Esc', 'Cycle or close coverage details'],
@@ -106,6 +119,8 @@ export const shortcuts: ShortcutSection[] = [
                 name: 'Reading queue',
                 bindings: [
                     ['Enter', 'Open selected edition'],
+                    ['/', 'Search the queue'],
+                    ['Ctrl+C', 'Clear queue search'],
                     ['f', 'Finish selected paper'],
                     ['x', 'Remove selected paper from queue'],
                     ['u', 'Undo finish or removal'],
@@ -125,7 +140,16 @@ export const shortcuts: ShortcutSection[] = [
                     ['↑/↓ or j/k', 'Scroll page'],
                     ['+ or = / -', 'Zoom in or out'],
                     ['t / A', 'Open sections or annotations'],
-                    ['p', 'Show or hide page thumbnails'],
+                    ['p', 'Show or hide the page thumbnail grid'],
+                    ['Tab', 'Focus the page grid or open drawer'],
+                    ['Tab / Shift+Tab', 'Next or previous toolbar control'],
+                    ['n / N', 'Next or previous Find match'],
+                    ['Shift+arrows', 'Select PDF text'],
+                    ['T', 'Open selected text actions'],
+                    ['T, →, Enter', 'Remove the selected highlight in Annotations'],
+                    ['Esc', 'Dismiss the PDF viewer notice'],
+                    ['t', 'Add selected text to notes'],
+                    ['m', 'Switch between text and PDF when available'],
                     ['b / f', 'Jump back or forward'],
                     ['/', 'Find text in the PDF'],
                     ['i', 'Show paper details'],
@@ -277,11 +301,16 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'Conversation',
                 bindings: [
+                    ['/login / /logout', 'Connect or disconnect a provider'],
+                    ['/model', 'Choose a model'],
                     ['/level', 'Choose explanation level'],
                     ['←/→', 'Change level with empty draft'],
                     ['prefix d / prefix i', 'Change level while typing'],
                     ['↑/↓', 'Scroll transcript'],
                     ['Enter', 'Send question'],
+                    ['Ctrl+J', 'Insert a line break'],
+                    ['Esc', 'Cancel response or return to latest message'],
+                    ['Ctrl+C', 'Clear draft when idle'],
                     ['prefix a', 'Actions for the reading pane'],
                     ['prefix e', 'Explain current PDF page'],
                     ['prefix f', 'Focus citations'],
@@ -293,7 +322,8 @@ export const shortcuts: ShortcutSection[] = [
                 name: 'Pickers and slash suggestions',
                 bindings: [
                     ['↓ or Ctrl+N', 'Select next item'],
-                    ['↑ or Ctrl+P', 'Select previous item']
+                    ['↑ or Ctrl+P', 'Select previous item'],
+                    ['Tab / Enter', 'Complete or run a slash command']
                 ]
             }
         ]

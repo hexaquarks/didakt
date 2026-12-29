@@ -1,3 +1,5 @@
+pub(super) mod brand;
+
 use std::{cell::RefCell, collections::HashSet};
 
 use crossterm::event::{KeyCode, MouseEvent};
@@ -33,7 +35,8 @@ const TREE_BRANCH_COLUMNS: usize = 3;
 const DISCLOSURE_COLUMNS: usize = 2;
 const GROUP_HEADING_ROWS: u16 = 2;
 const GROUP_GAP: u16 = 1;
-const BRAND_ROWS: u16 = 2;
+const BRAND_GAP: u16 = 1;
+const LOGO_ROWS: u16 = 2;
 const TITLE_ROWS: u16 = 1;
 const STANDARD_ENTRY_ROWS: u16 = 2;
 const ROOTS: [Entry; 5] = [
@@ -227,6 +230,7 @@ impl Default for SidebarIcons {
 
 #[derive(Default)]
 pub(super) struct Sidebar {
+    pub(super) brand: brand::Brand,
     icons: SidebarIcons,
     selected: Entry,
     following_open: bool,
@@ -287,6 +291,18 @@ impl Sidebar {
         self.selected = entries[self.selection_index(&entries)];
         *self.scroll.get_mut() = ListScroll::at(origin.top);
         self.hits.get_mut().clear();
+    }
+
+    pub(super) fn select_destination(&mut self, destination: Destination) {
+        match destination {
+            Destination::ProjectNotebook(id) | Destination::ProjectPapers(id) => {
+                self.expanded_projects.insert(id);
+            }
+            Destination::Followed(_) => self.following_open = true,
+            _ => {}
+        }
+        self.selected = Entry::Leaf(destination);
+        self.scroll.get_mut().reveal_selection();
     }
 
     pub(super) fn saved_selected(&self) -> bool {
@@ -433,6 +449,7 @@ impl Sidebar {
         let mut scroll = self.scroll.borrow_mut();
         let mut hits = self.hits.borrow_mut();
         hits.clear();
+        self.brand.bounds.set(Rect::ZERO);
 
         if area.is_empty() {
             scroll.clear_geometry();
@@ -453,12 +470,12 @@ impl Sidebar {
             + manage_rows
             + following_rows
             + Entry::Leaf(Destination::Activity).height();
-        // Keep the first project reachable before spending two rows on branding.
+        // Keep the first project reachable before allocating space for the brand.
         let project_rows = self
             .active_projects
             .first()
             .map_or(0, |_| STANDARD_ENTRY_ROWS);
-        let content = draw_brand(frame, area, grouped_height + project_rows);
+        let content = draw_brand(&self.brand, frame, area, grouped_height + project_rows);
         let entries = self.entries(favorites);
         let selected = self.selection_index(&entries);
 
@@ -962,7 +979,12 @@ fn section_heading(entry: Entry, visible: bool) -> Option<(&'static str, u16)> {
     }
 }
 
-fn draw_brand(frame: &mut Frame, mut area: Rect, grouped_height: u16) -> Rect {
+fn draw_brand(
+    brand: &brand::Brand,
+    frame: &mut Frame,
+    mut area: Rect,
+    grouped_height: u16,
+) -> Rect {
     if area.width > 1 {
         area.x += 1;
         area.width -= 1;
@@ -970,13 +992,13 @@ fn draw_brand(frame: &mut Frame, mut area: Rect, grouped_height: u16) -> Rect {
     if area.width > 1 {
         area.width -= 1;
     }
-    if area.height >= BRAND_ROWS + grouped_height {
-        let brand_style = theme::title(true).fg(theme::ACCENT);
-        frame.render_widget(Line::styled(" didakt", brand_style), area);
-        return below_header(area, BRAND_ROWS);
+    let available = area.height.saturating_sub(grouped_height);
+    if available < TITLE_ROWS + BRAND_GAP {
+        return area;
     }
 
-    area
+    let rows = brand.draw(frame, area, available - BRAND_GAP);
+    below_header(area, rows + BRAND_GAP)
 }
 
 fn draw_selection_rail(frame: &mut Frame, bounds: Rect, column: u16, focused: bool) {
@@ -1029,7 +1051,7 @@ mod tests {
     fn brand_uses_bold_accent_text() {
         let buffer = draw(&Sidebar::default(), 24, 28, &[]);
 
-        for (offset, letter) in "didakt".chars().enumerate() {
+        for (offset, letter) in "DIDAKT".chars().enumerate() {
             let cell = &buffer[(2 + offset as u16, 0)];
             assert_eq!(cell.symbol(), letter.to_string());
             assert_eq!(cell.fg, theme::ACCENT);

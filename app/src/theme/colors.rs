@@ -17,6 +17,10 @@ impl Theme {
     // A terminal configured for dark backgrounds can keep its white cursor
     // even when the app switches to a light palette.
     pub(crate) fn needs_dark_caret(&self) -> bool {
+        self.is_light()
+    }
+
+    pub(crate) fn is_light(&self) -> bool {
         self.background != Color::Reset && luminance(self.elevated) > luminance(self.foreground)
     }
 
@@ -70,7 +74,13 @@ impl Theme {
 
             // Half blocks contain document pixels. Kitty stores an image ID in the foreground.
             if kitty {
-                cell.bg = self.background;
+                cell.bg = if cell.bg == HOVER_ROW {
+                    self.hover
+                } else if cell.bg == ELEVATED {
+                    self.elevated
+                } else {
+                    self.background
+                };
             } else if !document {
                 self.paint_control(cell);
             }
@@ -90,11 +100,19 @@ impl Theme {
     }
 
     fn paint_control(&self, cell: &mut Cell) {
-        if self.background == Color::Reset {
-            emphasize_terminal_hover(cell);
-        }
+        let hovered = self.background == Color::Reset && is_terminal_hover(cell);
 
-        let (ink, surface) = (cell.fg, cell.bg);
+        // The tab strip also uses its button fill as ink on the left half-cell.
+        let ink = match cell.fg {
+            RAISED_BUTTON => SELECTION,
+            other => other,
+        };
+        let surface = match cell.bg {
+            SECONDARY_SELECTION if self.background == Color::Reset => FOCUS_TINT,
+            INSET | SECONDARY_SELECTION => HOVER_ROW,
+            RAISED_BUTTON => SELECTION,
+            other => other,
+        };
         cell.bg = if surface == Color::Reset {
             self.background
         } else {
@@ -114,6 +132,12 @@ impl Theme {
         // The reader's ink swatches describe document annotations, even on light surfaces.
         if surface != TEXT_SELECTION && cell.symbol() == "■" && matches!(ink, Color::Rgb(..)) {
             cell.fg = ink;
+            return;
+        }
+
+        if hovered {
+            cell.fg = Color::Black;
+            cell.bg = self.hover_keycap;
             return;
         }
 
@@ -242,8 +266,6 @@ fn paint_terminal_control(cell: &mut Cell, surface: Color, filled: bool) {
         cell.modifier.insert(Modifier::REVERSED | Modifier::BOLD);
     } else if matches!(surface, SELECTION | PICKER_SELECTION | KEYCAP | MENU) {
         cell.fg = Color::White;
-    } else if surface == HOVER_KEYCAP {
-        cell.fg = Color::Black;
     }
 }
 
@@ -254,7 +276,7 @@ fn is_hover_label(ink: Color) -> bool {
     )
 }
 
-pub(super) fn emphasize_terminal_hover(cell: &mut Cell) {
+pub(super) fn is_terminal_hover(cell: &Cell) -> bool {
     let hover_surface = matches!(
         cell.bg,
         HOVER_ROW
@@ -266,10 +288,13 @@ pub(super) fn emphasize_terminal_hover(cell: &mut Cell) {
             | HOVER_ERROR
     );
 
-    // Titles may already be bold, and reverse video marks keyboard focus.
-    if (hover_surface || is_hover_label(cell.fg)) && cell.symbol() != " " {
-        cell.modifier.insert(Modifier::BOLD | Modifier::ITALIC);
-    }
+    // A hovered label can share its cell with the keyboard selection.
+    let selected = matches!(
+        cell.bg,
+        FOCUS_TINT | SELECTION | PICKER_SELECTION | SECONDARY_SELECTION | TEXT_SELECTION
+    );
+
+    hover_surface || (is_hover_label(cell.fg) && !selected)
 }
 
 fn blend(from: Color, to: Color, fraction: f64) -> Color {
@@ -617,6 +642,81 @@ mod tests {
     }
 
     #[test]
+    fn idle_toolbar_and_keyboard_cursor_do_not_look_hovered() {
+        let mut frame = Buffer::empty(Rect::new(0, 0, 3, 1));
+        let surfaces = [INSET, HOVER_KEYCAP, SECONDARY_SELECTION];
+        for (cell, surface) in frame.content.iter_mut().zip(surfaces) {
+            cell.set_symbol("A").set_fg(TEXT).set_bg(surface);
+        }
+
+        let mut colored = frame.clone();
+        ThemeName::Terminal.palette().paint(&mut colored, false);
+        assert_eq!(colored[(0, 0)].bg, Color::Reset);
+        assert_eq!(colored[(1, 0)].bg, Color::Gray);
+        assert!(colored[(2, 0)].modifier.contains(Modifier::REVERSED));
+
+        apply_monochrome(&mut frame);
+        assert!(frame[(0, 0)].modifier.is_empty());
+        assert_eq!(frame[(1, 0)].modifier, Modifier::REVERSED);
+        assert_eq!(frame[(2, 0)].modifier, Modifier::REVERSED | Modifier::BOLD);
+    }
+
+    #[test]
+    fn terminal_hover_preserves_emphasis_without_adding_italics_or_underlines() {
+        for (ink, surface) in [
+            (TEXT, HOVER_ROW),
+            (HOVER_TEXT, HOVER_BUTTON),
+            (HOVER_ACCENT, CANVAS),
+            (HOVER_ACCENT, RAISED_BUTTON),
+            (HOVER_TEXT, RAISED_BUTTON),
+            (TEXT, HOVER_KEYCAP),
+            (HOVER_ON_PRIMARY, HOVER_PRIMARY),
+        ] {
+            for emphasis in [
+                Modifier::empty(),
+                Modifier::BOLD,
+                Modifier::ITALIC | Modifier::UNDERLINED,
+            ] {
+                let mut frame = Buffer::empty(Rect::new(0, 0, 1, 1));
+                let cell = &mut frame[(0, 0)];
+                cell.set_symbol("A").set_fg(ink).set_bg(surface);
+                cell.modifier = emphasis;
+
+                let mut colored = cell.clone();
+                ThemeName::Terminal.palette().paint_control(&mut colored);
+                assert_eq!((colored.fg, colored.bg), (Color::Black, Color::Gray));
+                assert_eq!(colored.modifier, emphasis);
+
+                apply_monochrome(&mut frame);
+                let hovered = &frame[(0, 0)];
+                assert_eq!(
+                    hovered.modifier,
+                    (emphasis - Modifier::BOLD) | Modifier::REVERSED
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hovering_a_selected_row_keeps_its_keyboard_highlight() {
+        for surface in [SELECTION, PICKER_SELECTION, FOCUS_TINT, SECONDARY_SELECTION] {
+            let mut frame = Buffer::empty(Rect::new(0, 0, 2, 1));
+            frame[(0, 0)].set_symbol("A").set_fg(TEXT).set_bg(surface);
+            frame[(1, 0)]
+                .set_symbol("A")
+                .set_fg(HOVER_TEXT)
+                .set_bg(surface);
+
+            let mut colored = frame.clone();
+            ThemeName::Terminal.palette().paint(&mut colored, false);
+            assert_eq!(colored[(0, 0)], colored[(1, 0)]);
+
+            apply_monochrome(&mut frame);
+            assert_eq!(frame[(0, 0)], frame[(1, 0)]);
+        }
+    }
+
+    #[test]
     fn terminal_uses_host_defaults_and_distinguishes_hover_from_selection() {
         let terminal = ThemeName::Terminal.palette();
         let mut normal = Cell::new("A");
@@ -626,13 +726,15 @@ mod tests {
         let mut hovered = normal.clone();
         hovered.set_bg(HOVER_ROW);
 
-        for cell in [&mut normal, &mut selected, &mut hovered] {
+        for cell in [&mut normal, &mut selected] {
             terminal.paint_control(cell);
             assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
         }
         assert!(normal.modifier.is_empty());
         assert!(selected.modifier.contains(Modifier::REVERSED));
-        assert!(hovered.modifier.contains(Modifier::BOLD | Modifier::ITALIC));
-        assert!(!hovered.modifier.contains(Modifier::REVERSED));
+
+        terminal.paint_control(&mut hovered);
+        assert_eq!((hovered.fg, hovered.bg), (Color::Black, Color::Gray));
+        assert!(hovered.modifier.is_empty());
     }
 }

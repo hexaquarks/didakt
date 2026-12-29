@@ -21,13 +21,21 @@ fn launch_displays_the_library_and_dashboard_without_chat() {
 
     let screen = render(&workspace, WIDE_COLUMNS, WIDE_ROWS);
 
-    assert!(screen.contains("didakt"));
+    assert!(screen.contains("DIDAKT"));
     assert!(screen.contains("LIBRARY"));
     assert!(screen.contains("Browse"));
     assert!(screen.contains("Saved papers"));
-    assert!(screen.contains("No saved papers"));
     assert!(!screen.contains("AI Chat"));
     assert!(!screen.contains("No results"));
+    assert!(!screen.contains("Import from Zotero"));
+
+    let mut rows = screen
+        .lines()
+        .skip_while(|row| !row.contains("No saved papers"));
+    assert!(
+        rows.nth(2).unwrap().contains("Enter  Browse papers"),
+        "{screen}"
+    );
 }
 
 #[test]
@@ -237,7 +245,8 @@ fn hovering_either_span_of_a_global_action_preserves_the_label_background() {
         assert_eq!(buffer[label].symbol(), baseline[label].symbol());
     }
 
-    let blank = Position::new(WIDE_COLUMNS / 2, status);
+    let blank = Position::new(WIDE_COLUMNS / 3, status);
+    assert_eq!(baseline[blank].symbol(), " ");
     assert!(workspace.handle_mouse(mouse_at(blank, MouseEventKind::Moved), screen));
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     assert_eq!(terminal.backend().buffer(), &baseline);

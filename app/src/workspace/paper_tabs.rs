@@ -1,3 +1,7 @@
+mod session;
+
+pub(super) use session::Session;
+
 use std::{cell::Cell, collections::HashMap};
 
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
@@ -43,6 +47,7 @@ struct TabPress {
 }
 
 struct Tab {
+    save_id: Option<uuid::Uuid>,
     id: PaperId,
     title: String,
     pinned: bool,
@@ -53,6 +58,7 @@ pub(super) struct Parked {
     reader: Reader,
     viewport: Option<PdfViewport>,
     saved_position: ReadingPosition,
+    resume: ReadingPosition,
     pub(super) notes: Notes,
     // The citing tab can close while this reader is parked.
     draft_owner: Option<SuspendedDraft>,
@@ -96,6 +102,14 @@ impl ReaderOrigin {
 }
 
 impl Tabs {
+    pub(super) fn open_readers(&self) -> impl Iterator<Item = &Reader> {
+        self.order.iter().filter_map(|tab| {
+            let reader = &self.parked.get(&tab.id)?.reader;
+            reader.document()?;
+            Some(reader)
+        })
+    }
+
     pub(super) fn borrow_suspended_note(
         &self,
         id: &PaperId,
@@ -218,7 +232,17 @@ impl Workspace {
         let notes = self.notes.suspend();
         self.notes.visible = notes.visible;
 
+        if reader.document().is_some() {
+            reader.original_page = self.graphics.get_mut().prefers_original();
+        }
+
+        let resume = self
+            .graphics
+            .get_mut()
+            .displayed_resume_position()
+            .unwrap_or(reader.position);
         let tab = Parked {
+            resume,
             reader,
             viewport: self.graphics.get_mut().take_viewport(),
             saved_position: self.dashboard.position(&id),
@@ -254,11 +278,21 @@ impl Workspace {
         if tab.reader.is_loading()
             && let Some(loads) = &mut self.pdf_loads
         {
-            loads.request(&tab.reader.paper, LoadMode::Open);
+            let mode = if tab.reader.restoring {
+                LoadMode::Restore
+            } else {
+                LoadMode::Open
+            };
+            loads.request(&tab.reader.paper, mode);
         }
 
         if let Some(viewport) = tab.viewport {
             self.graphics.get_mut().restore_viewport(viewport);
+        } else if tab.reader.original_page
+            && let Some(document) = tab.reader.document()
+        {
+            // An expanded side pane can hide the document before its first layout.
+            self.graphics.get_mut().resume_original(document);
         }
 
         self.graphics
@@ -287,6 +321,11 @@ impl Workspace {
         let id = &reader.paper.id;
         if !self.tabs.order.iter().any(|tab| &tab.id == id) {
             self.tabs.order.push(Tab {
+                save_id: self
+                    .dashboard
+                    .saved()
+                    .record(id)
+                    .map(|record| record.save_id),
                 id: id.clone(),
                 pinned: false,
                 title: crate::math::render_prose(&reader.paper.title).into_owned(),
@@ -555,7 +594,7 @@ enum MenuPlacement {
 const MIN_TAB_WIDTH: u16 = 12;
 const MAX_TAB_WIDTH: u16 = 24;
 const NEW_TAB_WIDTH: u16 = 3;
-const OPEN_PAPER: &str = " + Find papers ";
+const OPEN_PAPER: &str = " + Browse papers ";
 const NEW_TAB_GAP: u16 = 1;
 const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
@@ -730,7 +769,10 @@ impl Workspace {
         }
 
         if !strip.new_tab.is_empty() {
-            let style = Style::new().fg(theme::ACCENT).bg(theme::SELECTION).bold();
+            let style = Style::new()
+                .fg(theme::ACCENT)
+                .bg(theme::RAISED_BUTTON)
+                .bold();
             let label = if order.is_empty() { OPEN_PAPER } else { " + " };
             frame.render_widget(Paragraph::new(label).style(style), strip.new_tab);
             if drag.is_none() && !self.overlay_open() {
@@ -824,7 +866,8 @@ impl Workspace {
             return false;
         }
 
-        if mouse.row != screen.y || self.overlay_open() {
+        // Keep reader wheel events off the full layout path.
+        if mouse.row != super::view::workspace_area(screen).y || self.overlay_open() {
             return false;
         }
         let active = self.active_tab().unwrap_or_default();
@@ -979,17 +1022,13 @@ impl Workspace {
         true
     }
 
-    pub(super) fn draw_tab_menu(&self, frame: &mut Frame) {
+    pub(super) fn draw_tab_menu(&self, frame: &mut Frame, tabs: Rect) {
         if let Some(menu) = self.tabs.menu.as_ref().filter(|menu| !menu.invalidated()) {
             let mut graphics = self.graphics.borrow_mut();
             let active = Some(menu.selected);
             let screen = frame.area();
-            let below_tabs = Rect::new(
-                screen.x,
-                screen.y.saturating_add(1),
-                screen.width,
-                screen.height.saturating_sub(1),
-            );
+            let below_tabs =
+                super::view::below_header(screen, tabs.bottom().saturating_sub(screen.y));
             let mut bounds = graphics.picker_bounds(below_tabs, menu.anchor, menu.label(), active);
             if bounds.is_empty() {
                 bounds = graphics.picker_bounds(screen, menu.anchor, menu.label(), active);

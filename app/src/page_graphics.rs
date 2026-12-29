@@ -61,7 +61,7 @@ pub(crate) use selection::PassageAction;
 pub(crate) use terminal::tmux_tests;
 use terminal::{GraphicsBackend, PreparedPage, TmuxPassthrough};
 pub(crate) use terminal::{KITTY_PLACEHOLDER, UploadCheck, sync_frame};
-pub(crate) use thumbnail::{PdfRevision, Thumbnail, ThumbnailRenderer};
+pub(crate) use thumbnail::{IconDimming, PdfRevision, Thumbnail, ThumbnailRenderer};
 use worker::RasterJob;
 
 // Retain a few recent prepared pages in addition to the pinned viewport and neighbors.
@@ -267,8 +267,13 @@ impl PageGraphics {
 
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
+        Self::for_test_with_cell(10, 20)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_cell(width: u16, height: u16) -> Self {
         Self::with_backend(GraphicsBackend::Kitty(terminal::KittyTerminal {
-            cell: ratatui_image::FontSize::new(10, 20),
+            cell: ratatui_image::FontSize::new(width, height),
             tmux: false,
             compress: false,
             recovery_client: None,
@@ -725,7 +730,7 @@ impl PageGraphics {
             layout,
             anchor,
             focused_mark: self.annotations.focused.take(),
-            original: self.plain.as_ref().is_some_and(|reader| reader.original),
+            original: self.prefers_original(),
         })
     }
 

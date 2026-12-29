@@ -106,6 +106,7 @@ pub(in crate::workspace) struct Preview {
     jobs: Vec<Job>,
     failed: HashMap<Key, Option<CoverRevision>>,
     recent_failures: LruCache<PaperId, Instant>,
+    pub(in crate::workspace) local_only: bool,
     needs_download: HashSet<PaperId>,
     next_download: Option<Instant>,
     cached: LruCache<Key, PreparedCover>,
@@ -123,6 +124,7 @@ impl Default for Preview {
             requests: Vec::new(),
             position: None,
             moving_down: true,
+            local_only: false,
             jobs: Vec::new(),
             failed: HashMap::new(),
             recent_failures: LruCache::new(RECENT_FAILURES),
@@ -378,6 +380,10 @@ impl Preview {
             let access = if !self.needs_download.contains(&request.key.paper) {
                 Access::LocalOnly
             } else {
+                if self.local_only {
+                    continue;
+                }
+
                 let selection = self
                     .selected
                     .as_ref()

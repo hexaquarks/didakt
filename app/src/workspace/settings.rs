@@ -1,5 +1,5 @@
 mod general;
-mod providers;
+pub(super) mod providers;
 mod theme_picker;
 
 use std::{
@@ -28,8 +28,8 @@ use general::Preference;
 use theme::ThemeName;
 use theme_picker::ThemePicker;
 
-const DIALOG_WIDTH: u16 = 76;
-const DIALOG_HEIGHT: u16 = 20;
+const DIALOG_WIDTH: u16 = 106;
+const DIALOG_HEIGHT: u16 = 23;
 const SIDEBAR_WIDTH: u16 = 17;
 const STACKED_WIDTH: u16 = 61;
 const PADDED_HEIGHT: u16 = 12;
@@ -84,9 +84,17 @@ pub(super) struct EditorSettings {
     pub(super) include_without_pdf: bool,
     pub(super) input_mode: EditorInputMode,
     pub(super) sources: Sources,
-    #[serde(default, deserialize_with = "screen_choice")]
+    #[serde(
+        default,
+        deserialize_with = "screen_choice",
+        serialize_with = "save_choice"
+    )]
     pub(super) browse_provider: Sources,
-    #[serde(default, deserialize_with = "screen_choice")]
+    #[serde(
+        default,
+        deserialize_with = "screen_choice",
+        serialize_with = "save_choice"
+    )]
     pub(super) inbox_provider: Sources,
     pub(super) auto_copy: bool,
     pdf_fit: PdfFit,
@@ -117,15 +125,31 @@ fn theme_choice<'de, D: serde::Deserializer<'de>>(input: D) -> Result<ThemeName,
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
-// "both" meant All in the picker, but records two explicit switches in Settings.
+// Keep the historical "both" screen value distinct from an explicit pair.
+fn save_choice<S: serde::Serializer>(choice: &Sources, output: S) -> Result<S::Ok, S::Error> {
+    if *choice == Sources::ARXIV_OPEN_ALEX {
+        return output.serialize_str("arxiv_open_alex");
+    }
+    choice.serialize(output)
+}
+
 fn screen_choice<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Sources, D::Error> {
-    Ok(match Sources::deserialize(input)? {
-        Sources::ARXIV_OPEN_ALEX => Sources::ALL,
-        choice => choice,
-    })
+    let name = String::deserialize(input)?;
+    match name.as_str() {
+        "both" => Ok(Sources::ALL),
+        "arxiv_open_alex" => Ok(Sources::ARXIV_OPEN_ALEX),
+        _ => Sources::try_from(name).map_err(serde::de::Error::custom),
+    }
 }
 
 impl EditorSettings {
+    pub(super) fn filter_label(self, choice: Sources) -> Sources {
+        if choice == Sources::ALL {
+            return Sources::ALL;
+        }
+        choice.intersect(self.sources)
+    }
+
     pub(super) fn browse_sources(self) -> Sources {
         self.browse_provider.intersect(self.sources)
     }
@@ -337,6 +361,13 @@ fn stacked_menu(body: Rect, dialog: Rect) -> ([Rect; 3], Rect) {
 }
 
 impl SettingsDialog {
+    pub(super) fn providers(draft: EditorSettings) -> Self {
+        let mut dialog = Self::new(draft);
+        dialog.select(Control::Sources);
+        dialog.select(Control::Source(dialog.detail));
+        dialog
+    }
+
     pub(super) fn new(draft: EditorSettings) -> Self {
         Self {
             draft,
@@ -890,6 +921,9 @@ impl Workspace {
             Some(SettingsAction::Apply(settings)) => {
                 if self.apply_settings(settings).is_ok() {
                     self.settings = None;
+                    if let Some(picker) = &mut self.provider_picker {
+                        picker.refresh(settings.sources);
+                    }
                 } else if let Some(dialog) = &mut self.settings {
                     dialog.error = Some("Could not save settings");
                 }

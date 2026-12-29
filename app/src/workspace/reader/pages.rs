@@ -16,11 +16,11 @@ use sections::Sections;
 
 use super::{Reader, history::Jump};
 use crate::{
-    page_graphics::PdfRevision,
+    page_graphics::{HighlightId, PdfRevision},
     pdf::outline::Destination,
     scrollbar::{ListRows, ListScroll, is_wheel},
     theme,
-    workspace::{Focus, Workspace},
+    workspace::{Focus, Workspace, confirmation::Confirmation},
 };
 
 const STRIP_WIDTH: u16 = 15;
@@ -365,7 +365,20 @@ impl Workspace {
         reader.pages.get_mut().focused = self.pane_sizes.pages_visible;
     }
 
-    fn jump_annotation(&mut self, id: &crate::page_graphics::HighlightId) {
+    fn confirm_highlight_removal(&mut self, id: HighlightId) {
+        let Some(reader) = &self.reader else {
+            return;
+        };
+        let graphics = self.graphics.get_mut();
+        if graphics.highlight_pending() {
+            return;
+        }
+
+        graphics.set_occluded(true);
+        self.confirmation = Some(Confirmation::remove_highlight(reader.paper.id.clone(), id));
+    }
+
+    fn jump_annotation(&mut self, id: &HighlightId) {
         let reader = self.reader.as_mut().expect("open reader");
         let graphics = self.graphics.get_mut();
         let Some(position) = graphics.reveal_highlight(id) else {
@@ -414,6 +427,17 @@ impl Workspace {
             self.toggle_drawer(true);
             return true;
         }
+        if pages.sections_focused()
+            && pages.drawer.showing_annotations
+            && key.code == KeyCode::Char('T')
+            && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+        {
+            if let Some(id) = pages.drawer.annotations.selected_id() {
+                self.confirm_highlight_removal(id);
+            }
+            return true;
+        }
+
         if !key.modifiers.is_empty() {
             return false;
         }

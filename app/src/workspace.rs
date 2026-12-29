@@ -1,3 +1,4 @@
+mod about;
 mod actions;
 mod activity;
 mod all_notes;
@@ -5,6 +6,7 @@ mod choice_picker;
 mod cite;
 mod confirmation;
 mod discovery;
+mod empty;
 pub mod inbox;
 mod input;
 mod keybindings;
@@ -26,6 +28,7 @@ mod pdf_loading;
 mod pdf_loads;
 mod pdf_viewer;
 mod projects;
+mod provider_catalog;
 mod provider_picker;
 mod queue;
 mod queue_worker;
@@ -78,6 +81,7 @@ use workspace_state::PaneSizes;
 
 pub struct Workspace {
     sidebar: Sidebar,
+    about_logo: sidebar::brand::Brand,
     wide_tree_visible: bool,
     screen: Cell<Rect>,
     reader_pane: Cell<Rect>,
@@ -97,6 +101,8 @@ pub struct Workspace {
     settings: Option<SettingsDialog>,
     editor_settings: EditorSettings,
     editor_settings_path: Option<PathBuf>,
+    about: Option<about::Dialog>,
+    release_check: about::release::Check,
     shortcuts: Option<ShortcutHelp>,
     actions: Option<actions::Menu>,
     confirmation: Option<Confirmation>,
@@ -113,6 +119,7 @@ pub struct Workspace {
     discovery: discovery::Discovery,
     client: Option<Rc<crate::discovery::Client>>,
     inbox: inbox::session::Inbox,
+    session: Option<paper_tabs::Session>,
     tabs: paper_tabs::Tabs,
     reader: Option<reader::Reader>,
     terminal_focused: bool,
@@ -122,6 +129,8 @@ pub struct Workspace {
     pdf_loading: pdf_loading::PdfLoading,
     library_directory: Option<PathBuf>,
     graphics: RefCell<PageGraphics>,
+    artwork: RefCell<empty::Artwork>,
+    invitations: RefCell<empty::Invitations>,
     assistant: Assistant,
     all_notes: all_notes::AllNotes,
     notes: Notes,
@@ -143,6 +152,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             sidebar: Sidebar::default(),
+            about_logo: sidebar::brand::Brand::default(),
             wide_tree_visible: true,
             screen: Cell::default(),
             reader_pane: Cell::default(),
@@ -162,6 +172,8 @@ impl Default for Workspace {
             settings: None,
             editor_settings: EditorSettings::default(),
             editor_settings_path: None,
+            about: None,
+            release_check: Default::default(),
             shortcuts: None,
             actions: None,
             confirmation: None,
@@ -178,6 +190,7 @@ impl Default for Workspace {
             discovery: discovery::Discovery::default(),
             client: None,
             inbox: inbox::session::Inbox::default(),
+            session: None,
             tabs: paper_tabs::Tabs::default(),
             reader: None,
             terminal_focused: true,
@@ -187,6 +200,8 @@ impl Default for Workspace {
             pdf_loading: pdf_loading::PdfLoading::default(),
             library_directory: None,
             graphics: RefCell::default(),
+            artwork: RefCell::default(),
+            invitations: RefCell::default(),
             assistant: Assistant::default(),
             all_notes: all_notes::AllNotes::default(),
             notes: Notes::default(),
@@ -255,6 +270,7 @@ impl Workspace {
         dashboard.request_projects();
 
         let mut workspace = Self {
+            session: paper_tabs::Session::load(&library_dir).ok(),
             library_directory: Some(library_dir),
             activity,
             all_notes,
@@ -292,9 +308,12 @@ impl Workspace {
             .thumbnails
             .get_mut()
             .set_renderer(graphics.thumbnail_renderer());
+        self.artwork.get_mut().renderer = graphics.thumbnail_renderer();
         self.assistant
             .crow
             .set_renderer(graphics.thumbnail_renderer());
+        self.sidebar.brand.renderer = graphics.thumbnail_renderer();
+        self.about_logo.renderer = graphics.thumbnail_renderer();
         *self.graphics.get_mut() = graphics;
         self.apply_reading_defaults();
     }
@@ -343,6 +362,9 @@ impl Workspace {
     }
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.sidebar.brand.flush(writer)?;
+        self.about_logo.flush(writer)?;
+        self.artwork.get_mut().flush(writer)?;
         self.assistant.crow.flush(writer)?;
         self.graphics.get_mut().flush(writer)?;
         self.discovery.preview.get_mut().flush_retired(writer)?;
@@ -410,8 +432,21 @@ impl Workspace {
         let thumbnails = self.dashboard.thumbnails.get_mut().shutdown(writer);
 
         let crow = self.assistant.crow.shutdown(writer);
+        self.artwork.get_mut().begin_frame(false);
+        let artwork = self.artwork.get_mut().flush(writer);
 
-        reader.and(preview).and(thumbnails).and(crow)
+        self.sidebar.brand.bounds.set(Rect::ZERO);
+        let brand = self.sidebar.brand.flush(writer);
+        self.about_logo.bounds.set(Rect::ZERO);
+        let about = self.about_logo.flush(writer);
+
+        reader
+            .and(preview)
+            .and(thumbnails)
+            .and(crow)
+            .and(artwork)
+            .and(brand)
+            .and(about)
     }
 
     fn show_record(&mut self, paper: &Paper) -> bool {
@@ -513,6 +548,7 @@ impl Workspace {
         }
 
         self.dismiss_browse();
+        self.about = None;
         self.shortcuts = None;
         self.notes.visible = true;
         self.focus_pane(Focus::Assistant);
@@ -530,16 +566,21 @@ impl Workspace {
 
     /// Let released highlights and pending library writes finish before closing.
     fn flush_notes_for_exit(&mut self) -> bool {
+        if let Some(session) = &mut self.session {
+            // Flushing a detached editor returns to its list. Remember only the edition.
+            session.note = if self.all_notes.editing() {
+                self.all_notes.editor.draft_id()
+            } else {
+                None
+            };
+        }
         if !self.flush_note_edits() {
             return false;
         }
 
         let notes = self.dashboard.notes_waiting_for_membership();
         let wait_for_highlight = self.graphics.get_mut().highlight_pending();
-        if wait_for_highlight
-            || !notes.is_empty()
-            || self.dashboard.has_positions_waiting_for_membership()
-        {
+        if wait_for_highlight || !notes.is_empty() || self.reader_writes_pending() {
             self.pending_quit = Some(PendingQuit {
                 notes,
                 wait_for_highlight,
@@ -567,6 +608,10 @@ impl Workspace {
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
+        let about_changed = self
+            .about
+            .as_mut()
+            .is_some_and(|dialog| dialog.poll(&mut self.release_check));
         let information_changed = self.cite.is_none()
             && self
                 .paper_information
@@ -583,9 +628,12 @@ impl Workspace {
         let queue_pdf_changed = self.dashboard.queue.poll_pdf();
         if dashboard_changed {
             self.poll_projects();
+            self.remember_tab_memberships();
+            self.restore_session();
         }
         self.finish_pending_quit();
-        let browse_started = self.dashboard.take_initial_empty()
+        let browse_started = !self.session_pending()
+            && self.dashboard.take_initial_empty()
             && self.zotero.is_none()
             && self.reader.is_none()
             && self.browse.is_none()
@@ -667,6 +715,7 @@ impl Workspace {
             || sections_changed
             || index_changed
             || search_changed
+            || about_changed
             || information_changed
             || viewer_changed
             || reader_changed
@@ -705,7 +754,7 @@ impl Workspace {
             .notes
             .iter()
             .any(|id| self.dashboard.note_membership_pending(id));
-        if note_pending || self.dashboard.has_positions_waiting_for_membership() {
+        if note_pending || self.reader_writes_pending() {
             return;
         }
 
@@ -839,13 +888,29 @@ impl Workspace {
         };
 
         if let Some(outcome) = outcome {
-            let resume = self.dashboard.position(&reader.paper.id);
+            let restoring = reader.restoring;
+            let resume = if restoring {
+                reader.position
+            } else {
+                self.dashboard.position(&reader.paper.id)
+            };
             let pages = outcome.as_ref().ok().map(PdfDocument::page_count);
             self.notebook.record_page_count(&reader.paper.id, pages);
 
             reader.finish_open(outcome, resume);
+            if reader.original_page
+                && let Some(document) = reader.document()
+            {
+                self.graphics.get_mut().resume_original(document);
+            }
+
             let focus_notes = reader.focus_notes_on_open;
-            self.record_reader_open();
+            if restoring && reader.can_retry() && self.focus.get() == Focus::Assistant {
+                self.focus_pane(Focus::Content);
+            }
+            if !restoring {
+                self.record_reader_open();
+            }
             self.attach_notes();
 
             // In compact mode, following a citation should leave the PDF visible.
@@ -932,6 +997,8 @@ impl Workspace {
             .as_ref()
             .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
         self.graphics.borrow_mut().set_theme(theme);
+        self.sidebar.brand.begin_frame(theme, self.overlay_open());
+        self.about_logo.begin_frame(theme, false);
         self.assistant.crow.begin_frame(theme, self.overlay_open());
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();
@@ -1021,6 +1088,7 @@ impl Workspace {
     fn apply_discovery_action(&mut self, action: Option<discovery::Action>) {
         self.discovery.discard_mismatched_findings();
         match action {
+            Some(discovery::Action::RecentPapers) => self.pick_recent_paper(),
             Some(discovery::Action::Providers) => self.open_provider_picker(),
             Some(discovery::Action::Choose(picker)) => self.choice_picker = Some(*picker),
             Some(discovery::Action::Dismiss) => self.back_from_browse(),
@@ -1150,7 +1218,7 @@ fn ready_document(reader: &reader::Reader) -> Option<(&Paper, &PdfDocument, Read
     Some((&reader.paper, reader.document()?, reader.position))
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Focus {
     #[default]
     Navigation,

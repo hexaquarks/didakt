@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
@@ -57,6 +57,7 @@ impl Provider {
 pub(super) enum KeySource {
     Saved,
     Environment,
+    PrivateFile,
     Copilot(String),
 }
 
@@ -155,6 +156,12 @@ impl Profile {
     }
 
     fn valid(&self) -> bool {
+        if self.key_source == KeySource::PrivateFile
+            && (self.provider.key_variable().is_none() || self.credential_revision.is_none())
+        {
+            return false;
+        }
+
         if self.provider == Provider::Copilot || matches!(self.key_source, KeySource::Copilot(_)) {
             return self.copilot_account().is_ok();
         }
@@ -177,8 +184,13 @@ impl Profile {
 }
 
 pub(super) trait SecretStore: Send + Sync {
-    fn get(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError>;
-    fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError>;
+    fn get(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError>;
+
+    fn get_for_login(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
+        self.get(provider)
+    }
+
+    fn set(&self, provider: Provider, key: &[u8]) -> Result<(), AssistantError>;
     fn delete(&self, provider: Provider) -> Result<(), AssistantError>;
 }
 
@@ -200,43 +212,80 @@ impl Keychain {
         Self { namespace }
     }
 
-    fn entry(&self, provider: Provider) -> Result<keyring::Entry, AssistantError> {
+    pub(super) fn account(&self, provider: Provider) -> Result<String, AssistantError> {
         let variable = provider
             .key_variable()
             .ok_or(AssistantError::ProviderCredentials)?;
-        let account = format!("{variable}:{}", self.namespace);
+        Ok(format!("{variable}:{}", self.namespace))
+    }
+
+    fn entry(&self, provider: Provider) -> Result<keyring::Entry, AssistantError> {
+        let account = self.account(provider)?;
 
         keyring::Entry::new(KEYCHAIN_SERVICE, &account).map_err(|_| AssistantError::CredentialStore)
     }
 }
 
-impl SecretStore for Keychain {
-    fn get(&self, provider: Provider) -> Result<Option<SecretString>, AssistantError> {
-        without_keychain_dialogs(|| match self.entry(provider)?.get_password() {
+#[derive(Clone, Copy)]
+enum Access {
+    Background,
+    Interactive,
+}
+
+impl Keychain {
+    fn read(
+        &self,
+        provider: Provider,
+        access: Access,
+    ) -> Result<Option<SecretSlice<u8>>, AssistantError> {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = access;
+            linux::read(&self.account(provider)?)
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        with_keychain_access(access, || match self.entry(provider)?.get_secret() {
             Ok(key) => Ok(Some(key.into())),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(AssistantError::CredentialStore),
         })
     }
+}
 
-    fn set(&self, provider: Provider, key: &SecretString) -> Result<(), AssistantError> {
-        validate_key(key)?;
-        without_keychain_dialogs(|| {
+#[cfg(target_os = "linux")]
+#[path = "linux_credentials.rs"]
+mod linux;
+
+impl SecretStore for Keychain {
+    fn get(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
+        self.read(provider, Access::Background)
+    }
+
+    fn get_for_login(&self, provider: Provider) -> Result<Option<SecretSlice<u8>>, AssistantError> {
+        self.read(provider, Access::Interactive)
+    }
+
+    fn set(&self, provider: Provider, key: &[u8]) -> Result<(), AssistantError> {
+        with_keychain_access(Access::Interactive, || {
             self.entry(provider)?
-                .set_password(key.expose_secret())
+                .set_secret(key)
                 .map_err(|_| AssistantError::CredentialStore)
         })
     }
 
     fn delete(&self, provider: Provider) -> Result<(), AssistantError> {
-        without_keychain_dialogs(|| match self.entry(provider)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(AssistantError::CredentialStore),
+        with_keychain_access(Access::Interactive, || {
+            match self.entry(provider)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(_) => Err(AssistantError::CredentialStore),
+            }
         })
     }
 }
 
-fn without_keychain_dialogs<T>(
+fn with_keychain_access<T>(
+    access_mode: Access,
     operation: impl FnOnce() -> Result<T, AssistantError>,
 ) -> Result<T, AssistantError> {
     #[cfg(target_os = "macos")]
@@ -248,7 +297,7 @@ fn without_keychain_dialogs<T>(
         let access = ACCESS.lock().map_err(|_| AssistantError::CredentialStore)?;
         let allowed =
             SecKeychain::user_interaction_allowed().map_err(|_| AssistantError::CredentialStore)?;
-        let interaction = if allowed {
+        let interaction = if allowed && matches!(access_mode, Access::Background) {
             Some(
                 SecKeychain::disable_user_interaction()
                     .map_err(|_| AssistantError::CredentialStore)?,
@@ -259,6 +308,9 @@ fn without_keychain_dialogs<T>(
 
         (access, interaction)
     };
+
+    #[cfg(not(target_os = "macos"))]
+    let _ = access_mode;
 
     operation()
 }
@@ -286,7 +338,11 @@ pub(super) fn resolve_key(
 
     // Only a missing entry permits fallback. A locked store or invalid key must stay visible.
     let key = match store.get(provider)? {
-        Some(saved) => saved,
+        Some(saved) => {
+            let text = std::str::from_utf8(saved.expose_secret())
+                .map_err(|_| AssistantError::ProviderCredentials)?;
+            SecretString::from(text)
+        }
         None => read_environment(variable)
             .map(SecretString::from)
             .ok_or(AssistantError::MissingApiKey)?,

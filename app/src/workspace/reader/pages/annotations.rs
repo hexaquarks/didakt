@@ -113,6 +113,10 @@ impl Annotations {
         self.job = None;
     }
 
+    pub(super) fn selected_id(&self) -> Option<HighlightId> {
+        self.marks.get(self.selected).map(|mark| mark.id.clone())
+    }
+
     pub(super) fn key(&mut self, code: KeyCode) -> Option<HighlightId> {
         let last = self.marks.len().checked_sub(1)?;
         self.scroll.reveal_selection();
@@ -121,7 +125,7 @@ impl Annotations {
             KeyCode::Down | KeyCode::Char('j') => self.selected = (self.selected + 1).min(last),
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.selected = last,
-            KeyCode::Enter => return Some(self.marks[self.selected].id.clone()),
+            KeyCode::Enter => return self.selected_id(),
             _ => {}
         }
         None

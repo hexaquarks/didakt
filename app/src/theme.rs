@@ -28,6 +28,11 @@ pub const SIDEBAR: Color = BACKGROUND;
 pub const ELEVATED: Color = DIDAKT.elevated;
 pub const DIALOG_BACKGROUND: Color = ELEVATED;
 pub const HOVER_ROW: Color = DIDAKT.hover;
+// RGB themes share one tint for these surfaces. Terminal and monochrome
+// need to distinguish the idle toolbar and keyboard cursor from mouse hover.
+pub(crate) const INSET: Color = Color::Indexed(15);
+pub(crate) const SECONDARY_SELECTION: Color = Color::Indexed(16);
+pub(crate) const RAISED_BUTTON: Color = Color::Indexed(17);
 pub const SELECTION: Color = DIDAKT.selection;
 pub const DIVIDER: Color = DIDAKT.divider;
 pub const TEXT: Color = DIDAKT.foreground;
@@ -60,10 +65,15 @@ pub(crate) const LIST_POINTER: &str = "❯";
 
 pub fn apply_monochrome(buffer: &mut Buffer) {
     for cell in &mut buffer.content {
-        colors::emphasize_terminal_hover(cell);
-
-        // Preserve the caret and focused controls before discarding their colors.
-        if matches!(cell.bg, TEXT_SELECTION | LAVENDER) {
+        // Reverse just the glyphs at normal weight. Focus retains its bold, padded fill.
+        if colors::is_terminal_hover(cell) {
+            if cell.symbol() != " " {
+                cell.modifier.remove(Modifier::BOLD);
+                cell.modifier.insert(Modifier::REVERSED);
+            }
+        } else if cell.bg == SECONDARY_SELECTION {
+            cell.modifier.insert(Modifier::REVERSED | Modifier::BOLD);
+        } else if matches!(cell.bg, TEXT_SELECTION | LAVENDER) {
             cell.modifier
                 .insert(Modifier::REVERSED | Modifier::UNDERLINED);
         } else if matches!(cell.bg, FOCUS | FOCUS_TINT | PRIMARY_ACTION | ERROR | TEXT) {
@@ -268,6 +278,16 @@ pub(crate) fn keycap_action(key: &str, label: &str, style: Style) -> Line<'stati
 
 pub(crate) fn subject_picker(key: &str, subject: &str) -> Line<'static> {
     keycap_action(key, &format!("{subject} ▾"), active_tab(true))
+}
+
+pub(crate) fn disabled_control(mut line: Line<'static>) -> Line<'static> {
+    for span in &mut line.spans {
+        if span.style.bg == Some(FOCUS_TINT) {
+            span.style = span.style.bg(KEYCAP).remove_modifier(Modifier::BOLD);
+        }
+        span.style = span.style.add_modifier(Modifier::DIM);
+    }
+    line
 }
 
 pub fn shortcuts(bindings: &[(&str, &str)]) -> Line<'static> {

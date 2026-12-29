@@ -85,6 +85,14 @@ impl PdfViewer {
         self.bounds.set(Rect::default());
     }
 
+    pub(super) fn dismiss_visible(&self) -> bool {
+        if self.bounds.get().is_empty() {
+            return false;
+        }
+        self.dismiss();
+        true
+    }
+
     pub(super) fn dismiss_at(&self, point: Position) -> bool {
         if !self.bounds.get().contains(point) {
             return false;
@@ -151,7 +159,7 @@ impl Workspace {
         frame.render_widget(Clear, area);
         frame.render_widget(
             Block::bordered()
-                .style(theme::text().bg(theme::HOVER_ROW))
+                .style(theme::text().bg(theme::INSET))
                 .border_style(theme::text().fg(theme::DIVIDER)),
             area,
         );

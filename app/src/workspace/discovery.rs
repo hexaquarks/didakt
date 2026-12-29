@@ -42,6 +42,12 @@ use super::{
     keybindings::ABSTRACT_KEY,
 };
 
+const SUGGESTED_SEARCHES: [(&str, &str); 3] = [
+    ("Crows and tool use", "crows tool use"),
+    ("Spatial memory", "spatial memory"),
+    ("Star clusters", "star clusters"),
+];
+
 const DEFAULT_BROWSE_SUBJECT: &str = "cs.AI";
 
 #[derive(Default)]
@@ -68,6 +74,8 @@ pub(super) struct Discovery {
     results: Results,
     paging: paging::Paging,
     result_cursor: usize,
+    suggestion: Option<usize>,
+    recent_searches: VecDeque<String>,
     abstract_scroll: Cell<Option<u16>>,
     findings: Option<Findings>,
     hits: RefCell<mouse::HitAreas>,
@@ -75,6 +83,7 @@ pub(super) struct Discovery {
 }
 
 pub(super) enum Action {
+    RecentPapers,
     Providers,
     Choose(Box<Picker>),
     Dismiss,
@@ -195,6 +204,7 @@ impl Discovery {
     }
 
     fn restore_scope(&mut self, origin: Origin) {
+        self.suggestion = None;
         // A PDF visit can finish an outstanding page while Browse is hidden.
         let keep_pages = self.scope == origin.scope
             && self.active_query == origin.query
@@ -301,6 +311,25 @@ impl Discovery {
 
     pub(super) fn show_inbox_subjects(&mut self) {
         self.show_category_list(CategoryList::All);
+    }
+
+    pub(super) fn restore_browse_scope(&mut self, code: Option<&'static str>, papers: bool) {
+        self.select_scope(code);
+        if let Some(code) = code {
+            self.open_recent_subject(code);
+            // Keep local results, but do not replay a search on startup.
+            self.pending = None;
+            self.update = None;
+            if matches!(self.results, Results::Loading) {
+                self.active_query = None;
+                self.results = Results::Idle;
+            }
+        }
+        self.pane = if papers {
+            Pane::Papers
+        } else {
+            Pane::Categories
+        };
     }
 
     pub(super) fn focus_papers(&mut self) {
@@ -515,6 +544,12 @@ impl Discovery {
 
                 self.trending = None;
                 self.text = text.trim().to_owned();
+                if Query::has_keywords(&self.text) {
+                    self.recent_searches
+                        .retain(|query| !query.eq_ignore_ascii_case(&self.text));
+                    self.recent_searches.push_front(self.text.clone());
+                    self.recent_searches.truncate(SUGGESTED_SEARCHES.len());
+                }
                 self.pane = Pane::Papers;
                 self.queue_query(false);
             }
@@ -565,6 +600,10 @@ impl Discovery {
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Action> {
         self.cancel_drag();
+        if key.code == KeyCode::Enter && key.kind != KeyEventKind::Press {
+            return None;
+        }
+
         if self.handle_abstract_key(key) || self.handle_input(key) {
             return None;
         }
@@ -573,8 +612,16 @@ impl Discovery {
             (KeyCode::Tab, KeyModifiers::NONE | KeyModifiers::SHIFT) | (KeyCode::BackTab, _) => {
                 self.focus_pane(self.pane.other());
             }
-            (KeyCode::Enter, _) if key.kind != KeyEventKind::Press => {}
             (KeyCode::Enter, KeyModifiers::NONE) if self.paper_has_focus() => {
+                if self.idle_search() {
+                    if let Some(index) = self.visible_suggestion() {
+                        self.search_suggestion(index);
+                    } else {
+                        self.begin_input(Pane::Papers);
+                    }
+                    return None;
+                }
+
                 return self.selected_paper().cloned().map(Action::OpenPaper);
             }
             (KeyCode::Char('v'), _) if key.kind == KeyEventKind::Repeat => {}
@@ -605,7 +652,14 @@ impl Discovery {
                 target,
                 Some(Target::Date | Target::Trending | Target::Providers)
             );
-        if clearing_draft || picker || matches!(target, Some(Target::Field(_))) {
+        // A suggestion from the previous frame must not blur a newly opened draft.
+        if clearing_draft
+            || picker
+            || matches!(
+                target,
+                Some(Target::Field(_) | Target::Suggestion(_) | Target::RecentPapers)
+            )
+        {
             return false;
         }
 
@@ -685,6 +739,15 @@ impl Discovery {
                 None
             }
             Target::Providers => Some(Action::Providers),
+            Target::RecentPapers => {
+                (self.input.is_none() && self.idle_search()).then_some(Action::RecentPapers)
+            }
+            Target::Suggestion(index) => {
+                if self.input.is_none() && self.idle_search() {
+                    self.search_suggestion(index);
+                }
+                None
+            }
             Target::Field(pane) => {
                 self.begin_input(pane);
                 None
@@ -946,6 +1009,7 @@ impl Discovery {
         }
 
         self.cancel_input();
+        self.suggestion = None;
         self.clear_findings();
         self.input = Some(match pane {
             Pane::Categories => Input::Filter {
@@ -1011,6 +1075,11 @@ impl Discovery {
                 self.trending = None;
                 self.text.clear();
                 self.queue_query(false);
+            }
+            KeyCode::Char('r')
+                if self.idle_search() && !self.hits.borrow().recent_papers.is_empty() =>
+            {
+                return Some(Action::RecentPapers);
             }
             KeyCode::Char('r') if self.can_retry() => {
                 self.pane = Pane::Papers;
@@ -1096,7 +1165,76 @@ impl Discovery {
         }
     }
 
+    pub(super) fn can_search_title(&self) -> bool {
+        let has_draft = if self.scope.is_none() {
+            self.input.is_some()
+        } else {
+            self.hidden_scopes
+                .iter()
+                .any(|origin| origin.scope.is_none() && origin.input.is_some())
+        };
+        !has_draft
+            && self
+                .tree
+                .sources
+                .resolve(self.tree.sources.global())
+                .is_some()
+    }
+
+    pub(super) fn prefill_title(&mut self, title: String) {
+        self.pane = Pane::Papers;
+        self.subject = None;
+        self.tree.native_route = None;
+        self.publication_window = PublicationWindow::default();
+        self.trending = None;
+        self.feed = Feed::Recent;
+        self.text.clear();
+        self.queue_query(false);
+        self.input = Some(Input::Search(title));
+    }
+
+    fn idle_search(&self) -> bool {
+        matches!(self.results, Results::Idle)
+            && self.subject.is_none()
+            && self.text.is_empty()
+            && self.eligible_route().is_some()
+    }
+
+    fn visible_suggestion(&self) -> Option<usize> {
+        self.suggestion
+            .filter(|&index| index < self.hits.borrow().suggestions.len())
+    }
+
+    fn search_suggestion(&mut self, index: usize) {
+        let Some(query) = self
+            .hits
+            .get_mut()
+            .suggestions
+            .get(index)
+            .map(|(_, text)| text.clone())
+        else {
+            return;
+        };
+        self.input = Some(Input::Search(query));
+        self.apply_input();
+    }
+
     fn handle_results_key(&mut self, key: KeyCode) -> Option<Action> {
+        if self.idle_search() {
+            let count = self.hits.get_mut().suggestions.len();
+            let current = self.visible_suggestion();
+            self.suggestion = match key {
+                KeyCode::Down | KeyCode::Char('j') if count > 0 => {
+                    Some(current.map_or(0, |index| (index + 1).min(count - 1)))
+                }
+                KeyCode::Up | KeyCode::Char('k') => current.and_then(|index| index.checked_sub(1)),
+                KeyCode::Home => None,
+                KeyCode::End => count.checked_sub(1),
+                _ => current,
+            };
+            return None;
+        }
+
         let Results::Loaded { papers, .. } = &self.results else {
             return None;
         };
@@ -1157,6 +1295,9 @@ impl Discovery {
     }
 
     fn queue_query(&mut self, retry: bool) {
+        self.suggestion = None;
+        self.hits.get_mut().suggestions.clear();
+        self.hits.get_mut().recent_papers = Rect::default();
         let route = self.eligible_route();
         if !matches!(route, Some(Route::Arxiv(Some(_)))) {
             self.trending = None;

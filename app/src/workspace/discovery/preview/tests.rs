@@ -446,6 +446,21 @@ fn widening_inbox_behind_a_preview_dialog_does_not_delay_its_download() {
 }
 
 #[test]
+fn restored_lists_check_local_previews_without_downloading_neighbors() {
+    let mut fixture = Fixture::new(true);
+    fixture.preview.local_only = true;
+    fixture.select(4, DEFAULT_LIST, Some(LOOKAHEAD));
+    fixture.advance(REMOTE_PRELOAD_DELAY + REMOTE_DEMAND_DELAY, Duration::ZERO);
+
+    assert!(!fixture.attempts.is_empty());
+    assert_eq!(fixture.downloads().count(), 0);
+
+    fixture.preview.local_only = false;
+    fixture.advance(REMOTE_PRELOAD_DELAY, Duration::ZERO);
+    assert!(fixture.downloads().next().is_some());
+}
+
+#[test]
 fn a_fast_remote_skim_starts_no_downloads_until_selection_settles() {
     let mut fixture = Fixture::new(true);
     for row in (0..12).chain((3..=10).rev()) {

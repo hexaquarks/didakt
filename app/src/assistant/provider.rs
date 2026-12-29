@@ -123,12 +123,23 @@ pub enum AssistantError {
     Unavailable,
     ProviderDisconnected,
     ProviderPreferences,
+    LibrarySync,
     ProviderPreferencesBusy,
     ProviderPreferencesChanged,
+    LinkedPreferences,
     InterruptedKeyUpdate,
+    InterruptedLogout,
+    LogoutTargetChanged,
+    InvalidLogoutRecord,
+    InvalidPrivateKey,
     MissingApiKey,
     ProviderCredentials,
     CredentialStore,
+    NoSecretService,
+    ServiceRestored,
+    UnsafeKeyHome,
+    KeyInProject,
+    PrivateKeyFile,
     NoProviderModels,
     ProviderModel,
     ProviderQuota,
@@ -169,19 +180,54 @@ impl fmt::Display for AssistantError {
             Self::ProviderDisconnected => formatter.write_str("Choose a provider with /login."),
             Self::ProviderPreferences => formatter
                 .write_str("Could not load or save provider preferences. Use /login to reconnect."),
+            Self::LibrarySync => formatter.write_str(
+                "Could not sync the library path. Check directory permissions and retry.",
+            ),
             Self::ProviderPreferencesBusy => {
                 formatter.write_str("Provider preferences are busy in another window. Try again.")
             }
             Self::ProviderPreferencesChanged => formatter.write_str(
                 "Provider preferences changed in another window. Use /login to reconnect.",
             ),
+            Self::LinkedPreferences => formatter
+                .write_str("This library's assistant folder is a symlink. Use a separate folder."),
+            Self::InvalidLogoutRecord => formatter.write_str(
+                "Cannot read this library’s assistant/provider-key-logout. Check access or restore a backup, then retry /logout. If lost, revoke the key with your provider.",
+            ),
+            Self::LogoutTargetChanged => formatter.write_str(
+                "Restore the original library path and provider settings, then retry /logout.",
+            ),
+            Self::InterruptedLogout => {
+                formatter.write_str("Logout was interrupted. Retry /logout to finish.")
+            }
+            Self::InvalidPrivateKey => formatter.write_str(
+                "Invalid saved API key. Replace it with /login or remove it with /logout.",
+            ),
             Self::InterruptedKeyUpdate => formatter
                 .write_str("A saved API key update was interrupted. Use /login to reconnect."),
             Self::MissingApiKey => formatter.write_str("No API key found. Use /login to sign in."),
             Self::ProviderCredentials => formatter
                 .write_str("The API key was invalid or rejected. Check the key and try again."),
+            #[cfg(target_os = "linux")]
             Self::CredentialStore => formatter
-                .write_str("Could not access the OS credential store. Check access and retry."),
+                .write_str("Check the session bus and unlock the OS credential store, then retry."),
+            #[cfg(not(target_os = "linux"))]
+            Self::CredentialStore => {
+                formatter.write_str("Unlock the OS credential store and allow access, then retry.")
+            }
+            Self::ServiceRestored => {
+                formatter.write_str("Secret Service is available again. Retry to save there.")
+            }
+            Self::NoSecretService => {
+                formatter.write_str("Secret Service is missing. Start it or reconnect with /login.")
+            }
+            Self::UnsafeKeyHome => formatter.write_str(
+                "Check home directory ownership and remove group and public write access.",
+            ),
+            Self::KeyInProject => formatter
+                .write_str("Keep ~/.didakt-keys outside projects and libraries, then retry."),
+            Self::PrivateKeyFile => formatter
+                .write_str("Check ownership and permissions in ~/.didakt-keys, then retry."),
             Self::NoProviderModels => {
                 formatter.write_str("No supported models are available for this account.")
             }

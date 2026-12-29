@@ -139,7 +139,7 @@ impl Activity {
                 let background = if focused {
                     theme::SELECTION
                 } else {
-                    theme::HOVER_ROW
+                    theme::SECONDARY_SELECTION
                 };
                 frame.render_widget(Block::default().style(theme::text().bg(background)), row);
             }

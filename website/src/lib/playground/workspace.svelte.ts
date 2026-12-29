@@ -1,7 +1,7 @@
 import { initialHistory, activityEntry, seededNotes, cognition, memory, methods, savedIds } from './library';
 import { dateAgo } from './samples';
 import { createContext } from 'svelte';
-import { includesSubject, type Provider } from './catalog';
+import { includesSubject, providers, type Provider } from './catalog';
 import type { Annotation, Ink } from './highlights';
 import { answerFor, questions, type Answer } from './answers';
 import {
@@ -27,8 +27,11 @@ export type Collection =
     | 'Manage projects'
     | 'Activity';
 export type Dialog =
+    | 'recent-papers'
+    | 'open-papers'
     | 'actions'
     | 'projects'
+    | 'about'
     | 'shortcuts'
     | 'reset'
     | 'paper'
@@ -123,7 +126,15 @@ export class Workspace {
     dialog = $state<Dialog>();
     status = $state('');
     subject = $state<Subject>();
-    provider = $state<Provider>('All providers');
+    browseProviders = $state<Provider[]>([...providers]);
+    inboxProviders = $state<Provider[]>([...providers]);
+    provider = $derived(this.collection === 'What’s new' ? this.inboxProviders : this.browseProviders);
+    providerLabel = $derived.by(() => {
+        if (this.provider.length === providers.length) {
+            return 'All enabled';
+        }
+        return this.provider.length <= 2 ? this.provider.join(', ') : `${this.provider.length} providers`;
+    });
     expandedSubjects = $state<string[]>([]);
     subjectCursor = $state('');
     subjectScroll = $state(0);
@@ -135,6 +146,33 @@ export class Workspace {
     feedSort = $state<'Newest' | 'Best match' | 'Most cited'>('Newest');
     sort = $state<'Original' | 'Title' | 'Author' | 'Newest'>('Original');
     search = $state('');
+    recentSearches = $state<string[]>([]);
+    titleDraft = $state<string>();
+    chosenTab = $state<string>();
+    invitationPaper = $derived.by(() => {
+        const id = this.tabIds.length > 1 ? this.chosenTab : this.tabIds[0];
+        if (id && this.tabIds.includes(id)) {
+            return paperById(id);
+        }
+    });
+    recentPapers = $derived.by(() => {
+        const seen = new Set<string>();
+        const ids: string[] = [];
+        for (const event of this.history) {
+            const id = event.paperId;
+            if (!id || seen.has(id)) {
+                continue;
+            }
+            if (event.action === 'Removed from saved papers') {
+                seen.add(id);
+            }
+            if (event.action === 'Opened') {
+                seen.add(id);
+                ids.push(id);
+            }
+        }
+        return ids.slice(0, 12);
+    });
     activeId = $state(openingPaper.id);
     tabIds = $state(['0009345', '0006368', openingPaper.id]);
     selectedId = $state(openingPaper.id);
@@ -195,7 +233,7 @@ export class Workspace {
                 const arrival = dateAgo(Math.floor(index / 3));
                 return { paper, date: paper.published > arrival ? paper.published : arrival };
             })
-            .filter(({ paper }) => fromProvider(paper, this.provider))
+            .filter(({ paper }) => fromProvider(paper, this.inboxProviders))
             .sort((a, b) => b.date.localeCompare(a.date))
     );
     latestCount = $derived(this.arrivals.filter(({ date }) => date === this.arrivals[0]?.date).length);
@@ -237,6 +275,8 @@ export class Workspace {
         // A new visit also resets the subject picker when Browse is already open.
         this.undoQueue = undefined;
         this.collectionVisit += 1;
+        this.chosenTab = undefined;
+        this.titleDraft = undefined;
         this.collection = collection;
         if (collection === 'Activity') this.activityCursor = 0;
         if (collection === 'What’s new') this.selectedId = this.feed[0]?.id ?? this.activeId;

@@ -706,28 +706,30 @@ fn sixel_crow_uses_the_sprite_and_returns_after_an_overlay() {
         .set_renderer(sixel_graphics().thumbnail_renderer());
     let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
 
-    for width in [30, 64] {
-        for dimmed in [false, true, false] {
-            assistant.crow.begin_frame(ThemeName::Texo, dimmed);
-            let drawn = terminal
-                .draw(|frame| {
-                    let area = Rect::new(0, 0, width, 28);
-                    assistant.draw_themed(frame, area, Some(1), false, ThemeName::Texo);
-                })
-                .unwrap();
+    for theme in [ThemeName::Texo, ThemeName::Terminal] {
+        for width in [30, 64] {
+            for dimmed in [false, true, false] {
+                assistant.crow.begin_frame(theme, dimmed);
+                let drawn = terminal
+                    .draw(|frame| {
+                        let area = Rect::new(0, 0, width, 28);
+                        assistant.draw_themed(frame, area, Some(1), false, theme);
+                    })
+                    .unwrap();
 
-            let images = drawn
-                .buffer
-                .content()
-                .iter()
-                .filter(|cell| cell.symbol().contains("\x1bP"))
-                .count();
-            assert_eq!(
-                images,
-                usize::from(!dimmed),
-                "width {width}, dimmed {dimmed}"
-            );
-            assistant.crow.flush(&mut Vec::new()).unwrap();
+                let images = drawn
+                    .buffer
+                    .content()
+                    .iter()
+                    .filter(|cell| cell.symbol().contains("\x1bP"))
+                    .count();
+                assert_eq!(
+                    images,
+                    usize::from(!dimmed),
+                    "{theme:?} width {width}, dimmed {dimmed}"
+                );
+                assistant.crow.flush(&mut Vec::new()).unwrap();
+            }
         }
     }
 }

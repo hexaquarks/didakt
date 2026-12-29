@@ -121,7 +121,7 @@ pub(super) struct Selection {
     pub(super) picker: Rect,
     pub(super) active_row: Option<usize>,
     pub(super) picker_label: &'static str,
-    removal: Option<Point>,
+    removal: Option<super::HighlightId>,
     pending_note: bool,
     pages: BTreeMap<usize, Page>,
     job: Option<Extraction>,
@@ -595,17 +595,19 @@ impl PageGraphics {
                 .highlights(painted)
                 .iter()
                 .any(|line| line.intersects(target.cell));
-        let saved = hit.key.annotations == self.annotations.revision(target.page)
-            && self
-                .annotations
+        let removal = if hit.key.annotations == self.annotations.revision(target.page) {
+            self.annotations
                 .passage_at(target.page, target.cell)
-                .is_some();
+                .map(|passage| super::HighlightId(passage.clone().into()))
+        } else {
+            None
+        };
 
-        if !selected && !saved {
+        if !selected && removal.is_none() {
             return false;
         }
 
-        self.show_passage_menu(point, selected, saved.then_some(target), chat_available)
+        self.show_passage_menu(point, selected, removal, chat_available)
     }
 
     pub(crate) fn open_selection_menu(&mut self, chat_available: bool) -> bool {
@@ -622,7 +624,7 @@ impl PageGraphics {
         &mut self,
         point: Position,
         selected: bool,
-        removal: Option<Point>,
+        removal: Option<super::HighlightId>,
         chat_available: bool,
     ) -> bool {
         // Freeze the menu at opening time. In a short pane preserve the original
@@ -1057,13 +1059,15 @@ impl PageGraphics {
             return;
         };
 
-        // A cell can touch only the edge of a line. Remove the hit passage
-        // exactly instead of treating the cell as a text selection.
-        let Some(passage) = self.annotations.passage_at(target.page, target.cell) else {
-            return;
-        };
+        self.remove_highlight(target);
+    }
 
-        let result = self.annotations.update(passage.clone(), None);
+    pub(crate) fn remove_highlight(&mut self, target: super::HighlightId) {
+        // A stale menu must never remove a different, overlapping passage.
+        if !self.annotations.contains(&target.0) {
+            return;
+        }
+        let result = self.annotations.update((*target.0).clone(), None);
         self.finish_highlight_edit(result);
     }
 

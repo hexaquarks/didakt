@@ -410,6 +410,27 @@ impl Assistant {
         self.suggestions.draw(frame, menu, &self.idle_command, 1);
     }
 
+    pub(crate) fn has_draft(&self) -> bool {
+        !self.command_draft().is_empty()
+    }
+
+    pub(crate) fn can_submit_draft(&self) -> bool {
+        !self.is_pending() && !self.command_draft().trim().is_empty()
+    }
+
+    pub(crate) fn select_clicked_command(&mut self, mouse: MouseEvent) -> bool {
+        use crossterm::event::{MouseButton, MouseEventKind};
+
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left) || !self.command_suggestions_open()
+        {
+            return false;
+        }
+
+        let point = Position::new(mouse.column, mouse.row);
+        let draft = self.command_draft().to_owned();
+        self.suggestions.select_at(point, &draft)
+    }
+
     pub(crate) fn handle_command_mouse(&mut self, mouse: MouseEvent) -> bool {
         if !self.command_suggestions_open() {
             return false;

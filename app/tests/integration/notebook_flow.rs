@@ -83,12 +83,12 @@ fn browse_after_restoring_a_cited_tab_returns_to_the_latest_reader() {
 fn close_source_under_browse(workspace: &mut Workspace, action: &str) {
     prefix(workspace, 'n');
     let browse = wait_for_text(workspace, "Subjects");
-    let first = browse.lines().next().unwrap();
-    let start = first.find("Measuring").unwrap();
+    let tabs = browse.lines().nth(1).unwrap();
+    let start = tabs.find("Measuring").unwrap();
     let menu = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Right),
-        column: Line::raw(&first[..start]).width() as u16,
-        row: 0,
+        column: Line::raw(&tabs[..start]).width() as u16,
+        row: 1,
         modifiers: KeyModifiers::NONE,
     };
     assert!(workspace.handle_mouse(menu, WIDE));

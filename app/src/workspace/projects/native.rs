@@ -305,7 +305,8 @@ impl Workspace {
     pub(in crate::workspace) fn draw_project_screen(&self, frame: &mut Frame, area: Rect) {
         let focused = self.focus.get() == Focus::Content;
         if self.destination == Destination::ManageProjects {
-            self.project_ui.draw_manager(frame, area, focused);
+            self.project_ui
+                .draw_manager(frame, area, focused, &self.artwork);
             return;
         }
 

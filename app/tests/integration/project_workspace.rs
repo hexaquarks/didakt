@@ -233,7 +233,7 @@ fn compact_tree_keeps_focus_after_show_tree_release_from_project_papers() {
     app.press(KeyCode::Home);
     app.press(KeyCode::Down);
     app.press(KeyCode::Enter);
-    app.wait("No papers in the reading queue");
+    app.wait("No papers in the queue");
 
     app.click("Show tree", 0);
     let tree = app.screen();
@@ -245,7 +245,7 @@ fn compact_tree_keeps_focus_after_show_tree_release_from_project_papers() {
     app.workspace
         .handle_mouse(release, app.terminal.get_frame().area());
     app.click("Reading queue", 0);
-    app.wait("No papers in the reading queue");
+    app.wait("No papers in the queue");
 }
 
 #[test]
@@ -677,6 +677,12 @@ fn create_add_unlink_archive_and_restore_keep_saved_paper_and_other_project() {
     app.wait("Saved papers");
     app.click("Manage projects", 0);
     app.wait("No active projects");
+    let empty = app.screen();
+    assert_eq!(empty.matches("New project").count(), 2, "{empty}");
+    assert!(empty.contains("Open project"), "{empty}");
+    app.press(KeyCode::Char('f'));
+    assert_eq!(app.screen(), empty);
+
     app.press(KeyCode::Char('n'));
     app.wait("Project name");
     assert!(app.workspace.handle_paste("Cancelled project".into()));

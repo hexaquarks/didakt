@@ -20,13 +20,13 @@ use ratatui::{
 
 use super::{
     raster,
-    terminal::{GraphicsBackend, PreparedPage, UploadCheck},
+    terminal::{GraphicsBackend, PreparedPage, UploadCheck, coordinate_limit},
     worker::PageSource,
 };
 
 use crate::pdf::CachedPdfRevision;
 
-const THUMBNAIL_EDGE_PIXELS: u32 = 480;
+const PDF_THUMBNAIL_EDGE_PIXELS: u32 = 480;
 
 #[derive(Clone)]
 pub(crate) struct ThumbnailRenderer(GraphicsBackend);
@@ -76,6 +76,24 @@ impl Default for ThumbnailRenderer {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum IconDimming {
+    Darken,
+    Fade,
+}
+
+impl IconDimming {
+    fn apply(self, pixel: &mut image::Rgba<u8>) {
+        use crate::theme::BACKDROP_CHANNEL_DIVISOR;
+
+        match self {
+            Self::Darken => pixel.apply_without_alpha(|channel| channel / BACKDROP_CHANNEL_DIVISOR),
+            // The host background stays unchanged. Darkening would increase contrast on light terminals.
+            Self::Fade => pixel[3] /= BACKDROP_CHANNEL_DIVISOR,
+        }
+    }
+}
+
 impl ThumbnailRenderer {
     pub(super) fn new(backend: &GraphicsBackend) -> Self {
         match backend {
@@ -97,7 +115,7 @@ impl ThumbnailRenderer {
     // The icon needs transparency over both normal and selected rows. PDF fitting
     // pads partial cells with white, so prepare the square artwork directly.
     pub(crate) fn missing_pdf_icon(&self, rows: u16, available_columns: u16) -> Option<Thumbnail> {
-        self.square_icon(rows, available_columns, |edge| {
+        self.square_icon(rows, available_columns, IconDimming::Darken, |edge| {
             let icon = image::load_from_memory(include_bytes!("file-off.png")).ok()?;
             Some(icon.resize(edge, edge, image::imageops::FilterType::Triangle))
         })
@@ -107,6 +125,18 @@ impl ThumbnailRenderer {
         &self,
         rows: u16,
         available_columns: u16,
+        dimming: IconDimming,
+        render: impl FnOnce(u32) -> Option<DynamicImage>,
+    ) -> Option<Thumbnail> {
+        self.inline_icon(rows, available_columns, 1.0, dimming, render)
+    }
+
+    pub(crate) fn inline_icon(
+        &self,
+        rows: u16,
+        available_columns: u16,
+        aspect: f64,
+        dimming: IconDimming,
         render: impl FnOnce(u32) -> Option<DynamicImage>,
     ) -> Option<Thumbnail> {
         if matches!(self.0, GraphicsBackend::Halfblocks { .. }) {
@@ -114,25 +144,34 @@ impl ThumbnailRenderer {
         }
 
         let cell = self.0.cell();
-        let edge = u32::from(rows) * u32::from(cell.height);
-        let cell_width = u32::from(cell.width);
-        let columns = u16::try_from(edge.div_ceil(cell_width)).ok()?;
-        if columns > available_columns {
+        let native_height = u32::from(rows) * u32::from(cell.height);
+        let width = (f64::from(native_height) * aspect).round() as u32;
+        let cell_width = NonZeroU32::new(u32::from(cell.width))?;
+        let columns = u16::try_from(width.div_ceil(cell_width.get())).ok()?;
+        if columns == 0 || columns > available_columns {
             return None;
         }
 
-        // Equal cell margins need an even number of spare columns. Pad the
-        // bitmap transparently so an extra column never stretches the artwork.
-        let width = columns + (available_columns - columns) % 2;
-        let size = Size::new(width, rows);
-        let canvas_width = u32::from(width) * cell_width;
-        if canvas_width.max(edge) > THUMBNAIL_EDGE_PIXELS {
+        // Pad partial cells and keep the margins equal without stretching the icon.
+        let columns = columns + (available_columns - columns) % 2;
+        if columns.max(rows) > coordinate_limit() {
             return None;
         }
 
-        let icon = render(edge)?;
-        let mut image = DynamicImage::new_rgba8(canvas_width, edge);
-        let left = (canvas_width - edge) / 2;
+        // Size the placement at native density. Only the uploaded pixels need a bound.
+        let size = Size::new(columns, rows);
+        let (canvas_width, height) = self.0.inline_bounds(size);
+
+        // Rounding a scaled height up can make a wide wordmark exceed its canvas.
+        let height = if width > canvas_width {
+            height.min((f64::from(canvas_width) / aspect) as u32)
+        } else {
+            height
+        };
+
+        let icon = render(height)?;
+        let mut image = DynamicImage::new_rgba8(canvas_width, height);
+        let left = canvas_width.checked_sub(icon.width())? / 2;
         image::imageops::replace(&mut image, &icon, i64::from(left), 0);
 
         let rows_per_column = f64::from(cell.width) / f64::from(cell.height);
@@ -151,7 +190,7 @@ impl ThumbnailRenderer {
         let terminal = terminal.inline_thumbnail();
         let mut dimmed = image.to_rgba8();
         for pixel in dimmed.pixels_mut() {
-            pixel.apply_without_alpha(|channel| channel / crate::theme::BACKDROP_CHANNEL_DIVISOR);
+            dimming.apply(pixel);
         }
 
         Some(Thumbnail {
@@ -314,7 +353,7 @@ fn page_raster(
         pdf_path: path.to_owned(),
         page,
     };
-    let bounds = (THUMBNAIL_EDGE_PIXELS, THUMBNAIL_EDGE_PIXELS);
+    let bounds = (PDF_THUMBNAIL_EDGE_PIXELS, PDF_THUMBNAIL_EDGE_PIXELS);
     let raster = raster::render(&source, cancelled, bounds)?;
     raster::check_cancelled(cancelled)?;
 
@@ -325,7 +364,7 @@ fn read_cached_image(path: &Path) -> Option<DynamicImage> {
     let file = crate::pdf::open_pdf_file(path).ok()?;
 
     // Allow one pixel for rounding when scaling the page.
-    let max_edge = THUMBNAIL_EDGE_PIXELS + raster::RASTER_ROUNDING_PIXELS;
+    let max_edge = PDF_THUMBNAIL_EDGE_PIXELS + raster::RASTER_ROUNDING_PIXELS;
     let mut limits = Limits::default();
     limits.max_image_width = Some(max_edge);
     limits.max_image_height = Some(max_edge);
@@ -392,6 +431,10 @@ impl Thumbnail {
 
     pub(crate) fn matches_bounds(&self, bounds: Size) -> bool {
         fitted_size(bounds, self.rows_per_column) == self.size
+    }
+
+    pub(crate) fn width(&self) -> u16 {
+        self.size.width
     }
 
     pub(crate) fn height(&self) -> u16 {
@@ -489,6 +532,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn square_artwork_uses_native_pixels_across_the_pdf_limit_and_bounds_extreme_uploads() {
+        use crate::page_graphics::PageGraphics;
+
+        for edge in [479, 480, 481, 1600] {
+            let renderer = PageGraphics::for_test_with_cell(edge, edge).thumbnail_renderer();
+            let icon = renderer.square_icon(1, 1, IconDimming::Fade, |pixels| {
+                assert_eq!(pixels, u32::from(edge));
+                Some(DynamicImage::new_rgba8(pixels, pixels))
+            });
+            assert!(icon.is_some());
+        }
+
+        let renderer = PageGraphics::for_test_with_cell(1600, 1600).thumbnail_renderer();
+        let icon = renderer.square_icon(8, 8, IconDimming::Darken, |pixels| {
+            assert_eq!(pixels, 1600);
+            Some(DynamicImage::new_rgba8(pixels, pixels))
+        });
+        assert_eq!(icon.unwrap().size, Size::new(8, 8));
+    }
+
+    #[test]
     fn drawer_clipping_does_not_change_ordinary_thumbnail_rows() {
         use ratatui::{Terminal, backend::TestBackend, buffer::Cell};
 
@@ -527,6 +591,13 @@ mod tests {
             assert_eq!(clipped[(x, bounds.y)], expected);
         }
         assert_eq!(render(false), ordinary);
+    }
+
+    #[test]
+    fn fading_an_icon_reduces_opacity_without_darkening_its_ink() {
+        let mut pixel = image::Rgba([110, 148, 204, 200]);
+        IconDimming::Fade.apply(&mut pixel);
+        assert_eq!(pixel, image::Rgba([110, 148, 204, 100]));
     }
 
     #[test]
