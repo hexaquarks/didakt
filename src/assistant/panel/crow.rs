@@ -160,15 +160,16 @@ const SPRITE: [&[u8; 50]; 50] = [
 impl Pose {
     fn image(self, theme: ThemeName, edge: u32) -> Option<image::DynamicImage> {
         let palette = theme.palette();
-        let (Color::Rgb(red, green, blue), Color::Rgb(eye_r, eye_g, eye_b)) =
-            (palette.foreground, palette.tertiary)
-        else {
+        let Color::Rgb(red, green, blue) = palette.foreground else {
+            return None;
+        };
+        let Color::Rgb(shadow_r, shadow_g, shadow_b) = palette.primary else {
+            return None;
+        };
+        let Color::Rgb(eye_r, eye_g, eye_b) = palette.tertiary else {
             return None;
         };
 
-        // Let the pane show through the silhouette while keeping the small eye readable.
-        let ink = image::Rgba([red, green, blue, 135]);
-        let eye = image::Rgba([eye_r, eye_g, eye_b, 190]);
         let mut rows = SPRITE;
         match self {
             Self::Still => {}
@@ -187,20 +188,44 @@ impl Pose {
             }
         }
 
-        let mut sprite = image::RgbaImage::new(50, 50);
-        for (y, row) in rows.iter().enumerate() {
-            for (x, pixel) in row.iter().enumerate() {
-                let color = match pixel {
-                    b'#' => ink,
-                    b'o' => eye,
-                    _ => continue,
-                };
-                sprite.put_pixel(x as u32, y as u32, color);
-            }
-        }
+        // Align the dots to physical pixels so their spacing stays even at every pane size.
+        let pitch = (edge as f32 / 40.0).round().max(2.0);
+        let center = (pitch / 2.0).floor();
+        let scale = 50.0 / edge as f32;
+        let eye_x = if self == Self::Glance { 23.5 } else { 22.5 };
+        let sprite = image::RgbaImage::from_fn(edge, edge, |x, y| {
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            let column = (px * scale) as usize;
+            let row = (py * scale) as usize;
+            match rows[row][column] {
+                b'o' => {
+                    let distance = (px - eye_x / scale).hypot(py - 28.5 / scale);
+                    let coverage = (1.5 / scale + 0.5 - distance).clamp(0.0, 1.0);
+                    image::Rgba([eye_r, eye_g, eye_b, (168.0 * coverage) as u8])
+                }
+                b'#' => {
+                    let dx = x as f32 % pitch - center;
+                    let dy = y as f32 % pitch - center;
+                    let coverage = (pitch * 0.3 + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
 
-        let icon = image::DynamicImage::from(sprite);
-        Some(icon.resize_exact(edge, edge, image::imageops::FilterType::Nearest))
+                    // Shade the lower right of each quotation mark in the theme's accent.
+                    let depth = (row + column % 25) as f32 / 70.0;
+                    let mix = |light: u8, dark: u8| {
+                        (light as f32 * (1.0 - depth) + dark as f32 * depth) as u8
+                    };
+                    image::Rgba([
+                        mix(red, shadow_r),
+                        mix(green, shadow_g),
+                        mix(blue, shadow_b),
+                        ((200.0 - 100.0 * depth) * coverage) as u8,
+                    ])
+                }
+                _ => image::Rgba([0; 4]),
+            }
+        });
+
+        Some(sprite.into())
     }
 }
 
@@ -352,27 +377,27 @@ mod tests {
     }
 
     #[test]
-    fn pixel_art_keeps_sharp_edges_and_limits_motion_to_the_face() {
-        let render = |pose: Pose| pose.image(ThemeName::Texo, 100).unwrap().into_rgba8();
+    fn shaded_dots_keep_the_eye_and_limit_motion_to_the_face() {
+        let render = |pose: Pose| pose.image(ThemeName::Texo, 120).unwrap().into_rgba8();
         let still = render(Pose::Still);
         let blink = render(Pose::Blink);
         let glance = render(Pose::Glance);
 
-        let body = still.get_pixel(12, 54);
-        let eye = still.get_pixel(42, 54);
+        let body = still.get_pixel(16, 67);
+        let eye = still.get_pixel(53, 66);
         assert!(body[3] > 0 && body[3] < eye[3]);
         assert!(eye[3] < 255);
-        assert_eq!(blink.get_pixel(42, 54)[3], 0);
-        assert_eq!(blink.get_pixel(64, 60), still.get_pixel(64, 60));
-        assert_ne!(glance.get_pixel(64, 60), still.get_pixel(64, 60));
+        assert_eq!(still.get_pixel(15, 66)[3], 0);
+        assert_ne!(body[0], still.get_pixel(106, 88)[0]);
+        assert_eq!(blink.get_pixel(53, 66)[3], 0);
+        assert_eq!(blink.get_pixel(79, 73), still.get_pixel(79, 73));
+        assert_ne!(glance.get_pixel(79, 73), still.get_pixel(79, 73));
 
         for frame in [&blink, &glance] {
             for (x, y, pixel) in frame.enumerate_pixels() {
-                // At 100px each sprite pixel should be a solid 2x2 square.
-                assert_eq!(pixel, frame.get_pixel(x - x % 2, y - y % 2));
                 if pixel != still.get_pixel(x, y) {
-                    assert!((21..39).contains(&(x / 2)));
-                    assert!((27..33).contains(&(y / 2)));
+                    assert!((50..94).contains(&x));
+                    assert!((65..79).contains(&y));
                 }
             }
         }
