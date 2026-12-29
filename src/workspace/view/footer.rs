@@ -24,6 +24,12 @@ use crate::workspace::{
     text::{trailing_excerpt, wrapped_excerpt},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaperList {
+    Browse,
+    Library,
+}
+
 const OPEN_PAPER: Option<StatusCommand> = Some(StatusCommand::Key(KeyCode::Enter));
 const CONTROL_GAP: usize = 2;
 const FINDINGS_CONTROL: (StatusCommand, &str, &str) =
@@ -407,9 +413,8 @@ impl PaneFooter {
             controls.push((StatusCommand::Actions, ACTIONS_HINT, "Actions"));
         }
 
-        // Browse only opens a paper on a keyboard Enter press.
         let label = if has_pdf { "Open" } else { "Details" };
-        self.paper_controls(label, None, controls, queued, escape_available);
+        self.paper_controls(label, PaperList::Browse, controls, queued, escape_available);
     }
 
     pub(in crate::workspace) fn preview_findings(&mut self, column: u16) {
@@ -439,7 +444,7 @@ impl PaneFooter {
     fn compact_paper_controls(
         &mut self,
         label: &str,
-        open_command: Option<StatusCommand>,
+        list: PaperList,
         controls: &[(StatusCommand, &str, &str)],
     ) -> bool {
         // Allow one space between commands and one between each key and label.
@@ -453,14 +458,14 @@ impl PaneFooter {
         }
         if !self.fits_width(primary.width() + reserved) {
             // Keep the full Enter key on tiny queues with room for only the menu and keys.
-            if open_command.is_some() && self.width < COMPACT_FOOTER_COLUMNS {
+            if list == PaperList::Library && self.width < COMPACT_FOOTER_COLUMNS {
                 return false;
             }
             primary = compact_shortcut("↵", label, theme::primary_action());
         }
         let gap = if self.fits_width(primary.width() + reserved) {
             " "
-        } else if open_command.is_none()
+        } else if list == PaperList::Browse
             && self.fits_width(primary.width() + reserved - controls.len())
         {
             // Framed Browse results can fit the keycaps directly beside their labels.
@@ -470,7 +475,7 @@ impl PaneFooter {
         };
 
         self.gap = 1;
-        self.push(primary, open_command);
+        self.push(primary, OPEN_PAPER);
         for &(command, key, label) in controls {
             let line = shortcut_with_gap(key, label, theme::muted(), gap);
             self.push(line, Some(command));
@@ -481,7 +486,7 @@ impl PaneFooter {
     fn paper_controls(
         &mut self,
         label: &str,
-        open_command: Option<StatusCommand>,
+        list: PaperList,
         mut controls: Vec<(StatusCommand, &str, &'static str)>,
         queued: bool,
         escape_available: bool,
@@ -502,7 +507,7 @@ impl PaneFooter {
             if tight_width > self.width
                 && !queued
                 && escape_available
-                && self.compact_paper_controls(label, open_command, &controls)
+                && self.compact_paper_controls(label, list, &controls)
             {
                 return;
             }
@@ -543,7 +548,7 @@ impl PaneFooter {
         } else {
             Line::from(open_label)
         };
-        self.push(primary, open_command);
+        self.push(primary, OPEN_PAPER);
 
         for (command, key, label) in controls {
             reserved -= minimum(command, key, label, show_labels) + self.gap;
@@ -911,7 +916,7 @@ fn saved_controls(workspace: &Workspace, footer: &mut PaneFooter, content: Rect)
 fn queued_saved_controls(footer: &mut PaneFooter, label: &str, show_remove: bool) {
     let actions = (StatusCommand::Actions, ACTIONS_HINT, "Actions");
     if !show_remove {
-        footer.paper_controls(label, OPEN_PAPER, vec![actions], true, true);
+        footer.paper_controls(label, PaperList::Library, vec![actions], true, true);
         return;
     }
 
@@ -932,7 +937,7 @@ fn queued_saved_controls(footer: &mut PaneFooter, label: &str, show_remove: bool
     let second = remove_link.width() + gap + actions_link.width();
     let pairs_fit = footer.max_rows > 1 && first.max(second) <= footer.width;
     if !pairs_fit || first + gap + second <= footer.width {
-        footer.paper_controls(label, OPEN_PAPER, vec![remove, actions], true, true);
+        footer.paper_controls(label, PaperList::Library, vec![remove, actions], true, true);
         return;
     }
 
@@ -1007,14 +1012,14 @@ fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter, available: usi
         return;
     }
 
-    if footer.compact_paper_controls(&open_label, OPEN_PAPER, &controls) {
+    if footer.compact_paper_controls(&open_label, PaperList::Library, &controls) {
         return;
     }
 
     // Keep recovery visible without dropping labels from the ordinary queue commands.
     if available >= 2
         && footer.width >= COMPACT_FOOTER_COLUMNS
-        && footer.compact_paper_controls(&open_label, OPEN_PAPER, &recovery)
+        && footer.compact_paper_controls(&open_label, PaperList::Library, &recovery)
     {
         footer.max_rows = 2;
         footer.new_row();
@@ -1113,7 +1118,7 @@ fn queued_project_controls(
     let [add, export, remove, actions, queue] = controls;
     if wrap && (footer.max_rows < 2 || has_feedback) {
         // Leave room for the project confirmation, as Saved papers does.
-        footer.paper_controls(label, OPEN_PAPER, vec![actions], true, true);
+        footer.paper_controls(label, PaperList::Library, vec![actions], true, true);
         return;
     }
 
@@ -1126,10 +1131,10 @@ fn queued_project_controls(
     }
 
     if compact {
-        if !footer.compact_paper_controls(label, OPEN_PAPER, &project)
-            && !footer.compact_paper_controls("Open", OPEN_PAPER, &project)
+        if !footer.compact_paper_controls(label, PaperList::Library, &project)
+            && !footer.compact_paper_controls("Open", PaperList::Library, &project)
         {
-            footer.paper_controls(label, OPEN_PAPER, vec![actions], true, true);
+            footer.paper_controls(label, PaperList::Library, vec![actions], true, true);
             return;
         }
     } else {

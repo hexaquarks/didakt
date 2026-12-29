@@ -637,6 +637,8 @@ fn idle_browse_searches_from_enter_or_an_explicit_question() {
     assert!(workspace.take_discovery_update().is_none());
 
     press(&mut workspace, KeyCode::Enter);
+    let repeat = KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
+    assert_eq!(workspace.handle_key(repeat), ControlFlow::Continue(()));
     assert!(workspace.handle_paste("unsubmitted".into()));
     let editing = render(&workspace, 144, 43);
     assert!(editing.contains("unsubmitted"), "{editing}");
@@ -691,6 +693,37 @@ fn suggested_search_click_uses_the_visible_row_and_cannot_replace_a_newer_query(
     assert!(workspace.selected_paper().is_none());
     complete(&mut workspace, replacement, EMPTY);
     assert!(render(&workspace, 144, 43).contains("No papers found"));
+}
+
+#[test]
+fn idle_raven_uses_the_light_theme_for_full_and_half_blocks() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let settings = library.join("workspace");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(
+        settings.join("editor-settings.json"),
+        r#"{"theme":"one-light"}"#,
+    )
+    .unwrap();
+
+    let mut workspace = Workspace::with_profile(library, profile.path().join("pdf")).unwrap();
+    wait_for_discovery_text(&mut workspace, "Choose a subject or search papers");
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let palette = theme::ThemeName::OneLight.palette();
+    let solid = &buffer[find_label(buffer, "█")];
+    assert_eq!(solid.bg, palette.background);
+    assert_ne!(solid.fg, solid.bg);
+
+    // The theme also adjusts accent colors for contrast against the canvas.
+    for symbol in ["▄", "▀"] {
+        let block = &buffer[find_label(buffer, symbol)];
+        assert_eq!(block.bg, solid.bg);
+        assert_eq!(block.fg, solid.fg);
+    }
 }
 
 #[test]
@@ -3815,10 +3848,9 @@ fn wide_picker_click_on_a_wrapped_title_previews_before_opening() {
             LEFT_CLICK
         ));
     }
-    mouse_at(&mut workspace, &mut terminal, "Open", LEFT_CLICK);
     assert_eq!(render(&workspace, 128, 38), picker);
 
-    press(&mut workspace, KeyCode::Enter);
+    assert!(mouse_at(&mut workspace, &mut terminal, "Open", LEFT_CLICK));
     let reader = render(&workspace, 128, 38);
     assert!(reader.contains(original_title), "{reader}");
     assert!(!reader.contains("(2/2)"), "{reader}");
@@ -4052,6 +4084,25 @@ fn browse_groups_paper_actions_on_one_row_with_a_single_primary_button() {
                 assert_eq!(buffer[key].bg, theme::KEYCAP, "{screen}");
             }
         }
+    }
+}
+
+#[test]
+fn open_button_uses_the_selected_result_and_back_restores_it() {
+    for (width, height) in [(144, 43), (58, 18), (38, 15)] {
+        let mut workspace = Workspace::default();
+        let request = browse_galaxies(&mut workspace);
+        complete(&mut workspace, request, PAPERS);
+        press(&mut workspace, KeyCode::Down);
+        let selected = workspace.selected_paper().unwrap().id.clone();
+
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        assert!(mouse_at(&mut workspace, &mut terminal, "Open", LEFT_CLICK));
+        find_label_after_draw(&workspace, &mut terminal, "Retry");
+
+        press(&mut workspace, KeyCode::Esc);
+        find_label_after_draw(&workspace, &mut terminal, "Open");
+        assert_eq!(workspace.selected_paper().unwrap().id, selected);
     }
 }
 

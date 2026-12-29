@@ -573,6 +573,10 @@ impl Discovery {
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> Option<Action> {
         self.cancel_drag();
+        if key.code == KeyCode::Enter && key.kind != KeyEventKind::Press {
+            return None;
+        }
+
         if self.handle_abstract_key(key) || self.handle_input(key) {
             return None;
         }
@@ -581,7 +585,6 @@ impl Discovery {
             (KeyCode::Tab, KeyModifiers::NONE | KeyModifiers::SHIFT) | (KeyCode::BackTab, _) => {
                 self.focus_pane(self.pane.other());
             }
-            (KeyCode::Enter, _) if key.kind != KeyEventKind::Press => {}
             (KeyCode::Enter, KeyModifiers::NONE) if self.paper_has_focus() => {
                 if self.idle_search() {
                     if let Some(index) = self.visible_suggestion() {

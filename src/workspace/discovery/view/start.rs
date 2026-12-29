@@ -1,4 +1,4 @@
-use ratatui::{Frame, layout::Rect, text::Line, widgets::Paragraph};
+use ratatui::{Frame, layout::Rect, style::Color, text::Line, widgets::Paragraph};
 
 use crate::{
     theme,
@@ -49,7 +49,9 @@ pub(super) fn draw(
 
     if show_raven {
         let top = area.y + (area.height - RAVEN_HEIGHT) / 2;
-        let logo = Paragraph::new(RAVEN.join("\n")).style(theme::page_title(false));
+        // An RGB background would make the theme treat half blocks as PDF pixels.
+        let style = theme::page_title(false).bg(Color::Reset);
+        let logo = Paragraph::new(RAVEN.join("\n")).style(style);
         frame.render_widget(logo, Rect::new(left, top, RAVEN_WIDTH, RAVEN_HEIGHT));
     }
 
