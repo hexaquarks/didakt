@@ -292,6 +292,9 @@ impl Workspace {
             .thumbnails
             .get_mut()
             .set_renderer(graphics.thumbnail_renderer());
+        self.assistant
+            .crow
+            .set_renderer(graphics.thumbnail_renderer());
         *self.graphics.get_mut() = graphics;
         self.apply_reading_defaults();
     }
@@ -340,6 +343,7 @@ impl Workspace {
     }
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.assistant.crow.flush(writer)?;
         self.graphics.get_mut().flush(writer)?;
         self.discovery.preview.get_mut().flush_retired(writer)?;
         self.dashboard.thumbnails.get_mut().flush(writer)
@@ -405,7 +409,9 @@ impl Workspace {
         let preview = self.discovery.preview.get_mut().shutdown(writer);
         let thumbnails = self.dashboard.thumbnails.get_mut().shutdown(writer);
 
-        reader.and(preview).and(thumbnails)
+        let crow = self.assistant.crow.shutdown(writer);
+
+        reader.and(preview).and(thumbnails).and(crow)
     }
 
     fn show_record(&mut self, paper: &Paper) -> bool {
@@ -920,7 +926,7 @@ impl Workspace {
             .as_ref()
             .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
         self.graphics.borrow_mut().set_theme(theme);
-        self.assistant.crow.begin_frame();
+        self.assistant.crow.begin_frame(theme, self.overlay_open());
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();
         view::draw(frame, self);

@@ -2258,7 +2258,9 @@ fn empty_chat_crow_yields_to_suggestions_and_the_first_exchange() {
     let paper = evidence(&id, &pages, 1);
     let mut terminal = Terminal::new(TestBackend::new(50, 32)).unwrap();
     let mut draw = |assistant: &Assistant, page| {
-        assistant.crow.begin_frame();
+        assistant
+            .crow
+            .begin_frame(crate::theme::ThemeName::Texo, false);
         terminal
             .draw(|frame| {
                 assistant.draw(frame, frame.area(), page, true, Color::Blue, Color::Gray);

@@ -102,6 +102,17 @@ impl ThumbnailRenderer {
     // The icon needs transparency over both normal and selected rows. PDF fitting
     // pads partial cells with white, so prepare the square artwork directly.
     pub(crate) fn missing_pdf_icon(&self, rows: u16, available_columns: u16) -> Option<Thumbnail> {
+        self.square_icon(rows, available_columns, || {
+            image::load_from_memory(include_bytes!("file-off.png")).ok()
+        })
+    }
+
+    pub(crate) fn square_icon(
+        &self,
+        rows: u16,
+        available_columns: u16,
+        load: impl FnOnce() -> Option<DynamicImage>,
+    ) -> Option<Thumbnail> {
         let GraphicsBackend::Kitty(terminal) = &self.0 else {
             return None;
         };
@@ -124,7 +135,7 @@ impl ThumbnailRenderer {
             return None;
         }
 
-        let icon = image::load_from_memory(include_bytes!("file-off.png")).ok()?;
+        let icon = load()?;
         let icon = icon.resize(edge, edge, image::imageops::FilterType::Triangle);
         let mut image = DynamicImage::new_rgba8(canvas_width, edge);
         let left = (canvas_width - edge) / 2;

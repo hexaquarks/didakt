@@ -1,43 +1,33 @@
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, hash_map::Entry};
+use std::io::{self, Write};
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use ratatui::{Frame, layout::Rect, style::Color};
 
-use crate::theme;
+use crate::page_graphics::{Thumbnail, ThumbnailRenderer};
+use crate::theme::{self, ThemeName};
 
-// Sampled from the citation mark in assets/didakt-dark.svg. Keep a full column
-// between the quotes so the beak stays open even at the smaller size.
+// Keep the silhouette and the open beak on text-only terminals.
 const LARGE: &[&str] = &[
-    "     ▝▀▄▄▖           ▝▀▄▄▖",
-    "        ▀██▄▖           ▀██▄",
-    "         ▝▜██▙           ▝▜██▙",
-    "          ▝████▖          ▝████▖",
-    "           ▐████           ▐████",
-    "    ▗▄▄▟█▙▄▟████    ▗▄▄▟█▙▄▟████",
-    "  ▗█████████████  ▗▟████████████",
-    " ▟██████▛▀▀   ▀▀ ▗██████████████",
-    "▐█████▀       ●      ▀▀▜████████",
-    "▐███▛▘         ▗ ▄▄▄▄▟██████████",
-    "▐███▛        ▗▟█ ███████████████",
-    " ▜█▛        ▗███ ▜█████████████▘",
-    "  ▀         ████  ▀███████████▘",
-    "            ████    ▀▀█████▀▘",
+    "   ▀▄▖     ▀▄▖",
+    "     ██▖     ██▖",
+    "  ▄▟████  ▄▟████",
+    "▗███▀▀▀▘▗███████",
+    "██▀   ●    ▀████",
+    "▝▛    ▟█ ▟█████▛",
+    "      ██  ▀███▀",
 ];
 const SMALL: &[&str] = &[
-    "    ▝▀▄▖        ▝▀▄▖",
-    "      ▝▜█▄        ▝▜█▄",
-    "        ▜██▖        ▜██▖",
-    "        ▐███        ▐███",
-    "  ▗▟████████  ▗▟████████",
-    " ▟████▛▀▀▀▀▀ ▟██████████",
-    "▐███▀     ●     ▀▀▜█████",
-    "▜███▘     ▗▄ ▄▟█████████",
-    "▝█▛      ▗██ ██████████▌",
-    " ▝       ███ ▝▜███████▀",
-    "         ▀▀▀    ▀▀▀▀▘",
+    "  ▀▄▖   ▀▄▖",
+    " ▄▄▟██ ▄▄▟██",
+    "▟█▀▀▀▘▟█████",
+    "▜▘  ●   ▀███",
+    "    ▟█ ▀██▛",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Pose {
     Still,
     Blink,
@@ -58,10 +48,125 @@ const SEQUENCE: &[(Pose, u64)] = &[
 pub(crate) struct Crow {
     start: OnceCell<Instant>,
     next: Cell<Option<Instant>>,
+    artwork: RefCell<Artwork>,
+}
+
+#[derive(Default)]
+struct Artwork {
+    renderer: ThumbnailRenderer,
+    theme: ThemeName,
+    dimmed: bool,
+    rows: u16,
+    frames: HashMap<Pose, Thumbnail>,
+    retired: Vec<NonZeroU32>,
+    upload: Option<String>,
+}
+
+impl Artwork {
+    fn retire(&mut self) {
+        for (_, frame) in self.frames.drain() {
+            self.retired.extend(frame.uploaded_ids());
+        }
+    }
+
+    fn draw(&mut self, frame: &mut Frame, area: Rect, rows: u16, pose: Pose) -> bool {
+        if self.rows != rows {
+            self.retire();
+            self.rows = rows;
+        }
+
+        // Keep the same padding across cached poses, even after a one-column resize.
+        let columns = area.width - area.width % 2;
+        let picture = match self.frames.entry(pose) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let icon = self
+                    .renderer
+                    .square_icon(rows, columns, || pose.image(self.theme));
+                let Some(icon) = icon else {
+                    return false;
+                };
+                entry.insert(icon)
+            }
+        };
+
+        if !picture.fits(area.as_size()) {
+            return false;
+        }
+
+        self.upload = picture.draw_rows(frame, area, 0..area.height, self.dimmed);
+        true
+    }
+}
+
+impl Pose {
+    fn image(self, theme: ThemeName) -> Option<image::DynamicImage> {
+        let palette = theme.palette();
+        let (Color::Rgb(red, green, blue), Color::Rgb(eye_r, eye_g, eye_b)) =
+            (palette.foreground, palette.tertiary)
+        else {
+            return None;
+        };
+
+        // Three square frames of the README mark, with only the eye changing.
+        let strip = image::load_from_memory(include_bytes!("crow.png")).ok()?;
+        let edge = strip.height();
+        let column = match self {
+            Self::Still => 0,
+            Self::Blink => 1,
+            Self::Glance => 2,
+        };
+
+        // The body is white and the eye is teal. Preserve the antialiased alpha mask.
+        let mut icon = strip.crop_imm(column * edge, 0, edge, edge).to_rgba8();
+        for pixel in icon.pixels_mut() {
+            let [r, g, _, alpha] = pixel.0;
+            if r == g {
+                *pixel = image::Rgba([red, green, blue, alpha]);
+            } else {
+                *pixel = image::Rgba([eye_r, eye_g, eye_b, alpha]);
+            }
+        }
+
+        Some(icon.into())
+    }
 }
 
 impl Crow {
-    pub(crate) fn begin_frame(&self) {
+    pub(crate) fn set_renderer(&mut self, renderer: ThumbnailRenderer) {
+        self.artwork.get_mut().renderer = renderer;
+    }
+
+    pub(crate) fn flush(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        let artwork = self.artwork.get_mut();
+        if self.next.get().is_none() {
+            artwork.retire();
+        }
+
+        if let Some(upload) = artwork.upload.take() {
+            writer.write_all(upload.as_bytes())?;
+        }
+
+        for id in artwork.retired.drain(..) {
+            artwork.renderer.delete(writer, id)?;
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn shutdown(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.next.set(None);
+        self.flush(writer)
+    }
+
+    pub(crate) fn begin_frame(&self, theme: ThemeName, dimmed: bool) {
+        let mut artwork = self.artwork.borrow_mut();
+        if artwork.theme != theme {
+            artwork.retire();
+            artwork.theme = theme;
+        }
+        artwork.dimmed = dimmed;
+
         // Only a painted crow can request another frame.
         self.next.set(None);
     }
@@ -86,17 +191,39 @@ impl Crow {
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
-        // Keep a cell of breathing room on each edge. Never crop the mark.
-        let Some((width, rows)) = [(32, LARGE), (24, SMALL)]
-            .into_iter()
-            .find(|(width, rows)| area.width >= width + 2 && area.height >= rows.len() as u16 + 2)
-        else {
+        // Use about a quarter of the pane width, capped even when chat is zoomed.
+        const MIN_ROWS: u16 = 4;
+        const MAX_ROWS: u16 = 7;
+        const MIN_COLUMNS: u16 = 24;
+        const COLUMNS_PER_ROW: u16 = 8;
+        if area.width < MIN_COLUMNS {
             return;
+        }
+
+        let icon_rows = (area.width / COLUMNS_PER_ROW)
+            .clamp(MIN_ROWS, MAX_ROWS)
+            .min(area.height.saturating_sub(2));
+        if icon_rows < MIN_ROWS {
+            return;
+        }
+
+        let pose = self.pose(Instant::now());
+        if self.artwork.borrow_mut().draw(frame, area, icon_rows, pose) {
+            return;
+        }
+
+        let (width, rows) = if icon_rows >= 6 && area.height >= LARGE.len() as u16 + 2 {
+            (16, LARGE)
+        } else {
+            (12, SMALL)
         };
+        if area.height < rows.len() as u16 + 2 {
+            self.next.set(None);
+            return;
+        }
 
         let left = area.x + (area.width - width) / 2;
         let top = area.y + (area.height - rows.len() as u16) / 2;
-        let pose = self.pose(Instant::now());
         let buffer = frame.buffer_mut();
         for (row, line) in rows.iter().enumerate() {
             let y = top + row as u16;
@@ -145,13 +272,49 @@ mod tests {
         assert!(!crow.needs_redraw(at(14029)));
         assert!(crow.needs_redraw(at(14030)));
 
-        crow.begin_frame();
+        crow.begin_frame(ThemeName::Texo, false);
         assert!(!crow.needs_redraw(at(20000)));
     }
 
     #[test]
-    fn sizes_keep_the_eye_and_beak_inside_the_history_or_leave_it_blank() {
-        for (width, height, art_width) in [(34, 16, 32), (26, 13, 24), (25, 16, 0), (34, 12, 0)] {
+    fn native_crow_scales_with_the_pane_and_retires_hidden_images() {
+        let mut crow = Crow::default();
+        crow.set_renderer(crate::page_graphics::PageGraphics::for_test().thumbnail_renderer());
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+
+        for (width, height, expected_rows) in [(48, 24, 6), (28, 24, 4), (90, 24, 7), (90, 7, 5)] {
+            let area = Rect::new(3, 2, width, height);
+            crow.begin_frame(ThemeName::Texo, false);
+            terminal.draw(|frame| crow.draw(frame, area)).unwrap();
+
+            let buffer = terminal.backend().buffer();
+            let cells = area
+                .positions()
+                .filter(|&position| {
+                    buffer[position]
+                        .symbol()
+                        .contains(crate::page_graphics::KITTY_PLACEHOLDER)
+                })
+                .collect::<Vec<_>>();
+            let first = cells.first().unwrap();
+            assert_eq!(first.y, area.y + (height - expected_rows) / 2);
+            assert_eq!(first.x, area.x + width / 2 - expected_rows);
+            assert_eq!(cells.len(), usize::from(2 * expected_rows * expected_rows));
+
+            crow.flush(&mut Vec::new()).unwrap();
+            assert_eq!(crow.artwork.borrow().frames.len(), 1);
+        }
+
+        crow.begin_frame(ThemeName::Texo, false);
+        let mut cleanup = Vec::new();
+        crow.flush(&mut cleanup).unwrap();
+        assert!(!cleanup.is_empty());
+        assert!(crow.artwork.borrow().frames.is_empty());
+    }
+
+    #[test]
+    fn fallback_keeps_the_eye_and_side_margins_or_leaves_the_history_blank() {
+        for (width, height, art_width) in [(48, 16, 16), (32, 13, 12), (23, 16, 0), (48, 5, 0)] {
             let crow = Crow::default();
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal
@@ -173,7 +336,7 @@ mod tests {
             assert_eq!(eye.len(), 1);
             assert_eq!(eye[0].fg, theme::TEAL);
             for y in 0..height {
-                for x in [0, 1 + art_width / 2, width - 1] {
+                for x in [0, (width - art_width) / 2 - 1, width - 1] {
                     assert_eq!(buffer[(x, y)].symbol(), " ");
                 }
             }
