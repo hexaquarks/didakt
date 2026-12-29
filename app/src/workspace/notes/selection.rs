@@ -1,0 +1,414 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{
+    buffer::CellWidth,
+    layout::{Position, Rect},
+};
+use ratatui_textarea::{CursorMove, DataCursor, TextArea};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::{EditorInputMode, MarkdownEditor, Notes, Preview, vim};
+use crate::{
+    markdown::{RowLink, SourceLabel, SourceLine},
+    workspace::text::byte_at,
+};
+
+pub(super) fn glyph_width(glyph: &str) -> u16 {
+    if glyph.starts_with(char::is_control) {
+        return 0;
+    }
+    glyph.cell_width()
+}
+
+#[derive(Default)]
+pub(super) struct Hits {
+    area: Rect,
+    rows: Vec<Vec<DataCursor>>,
+}
+
+impl Hits {
+    pub(super) fn reset(&mut self, area: Rect) {
+        self.area = area;
+        self.rows.clear();
+    }
+
+    pub(super) fn raw(
+        &mut self,
+        raw: &TextArea<'_>,
+        line: usize,
+        height: u16,
+        links: &[RowLink],
+        labels: &[SourceLabel],
+        source: &str,
+    ) {
+        let top = usize::from(raw.scroll_offset().0);
+        let mut base = 0;
+        let mut previous = 0;
+        for row in top..top + usize::from(height) {
+            let DataCursor(index, column) = raw.screen_to_data(row, 0);
+            for text in &raw.lines()[previous..index] {
+                base += text.chars().count() + 1;
+            }
+            previous = index;
+
+            let text = &raw.lines()[index];
+            let end = raw.screen_to_data(row, usize::from(self.area.width) + 1).1;
+            let slice = &text[byte_at(text, column)..byte_at(text, end)];
+            let mut cells = Vec::new();
+            let mut position = base + column;
+            let tab = usize::from(raw.tab_length()).max(1);
+            for glyph in slice.graphemes(true) {
+                let width = if glyph == "\t" {
+                    tab - cells.len() % tab
+                } else {
+                    usize::from(glyph_width(glyph))
+                };
+                let offset = source_column(position, links, labels, source);
+                cells.extend(std::iter::repeat_n(DataCursor(line, offset), width));
+                position += glyph.chars().count();
+            }
+            self.rows.push(cells);
+        }
+    }
+
+    pub(super) fn rendered(
+        &mut self,
+        line: usize,
+        source: &str,
+        rendered: &SourceLine,
+        skip: usize,
+        height: u16,
+    ) {
+        // Match whole styled runs so title padding and hidden Markdown markers
+        // do not move the start of a drag into the next word.
+        let mut byte = 0;
+        let mut column = 0;
+        let mut labels = rendered.links.iter().peekable();
+        for (index, (row, links)) in rendered
+            .rows
+            .iter()
+            .take(skip + usize::from(height))
+            .enumerate()
+        {
+            let mut cells = Vec::new();
+            for span in &row.spans {
+                let text = span.content.as_ref();
+                if let Some(link) = links
+                    .iter()
+                    .find(|link| link.columns.contains(&cells.len()))
+                    && let Some(label) =
+                        labels.next_if(|label| label.destination == link.destination)
+                {
+                    cells.extend(std::iter::repeat_n(
+                        DataCursor(line, column),
+                        usize::from(text.cell_width()),
+                    ));
+                    byte = label.bytes.end;
+                    column = source[..byte].chars().count();
+                    continue;
+                }
+
+                let content = text.trim();
+                let offset = source[byte..]
+                    .find(text)
+                    .or_else(|| source[byte..].find(content));
+                if let Some(gap) = offset {
+                    column += source[byte..byte + gap].chars().count();
+                    byte += gap;
+                }
+
+                for glyph in text.graphemes(true) {
+                    let width = usize::from(glyph_width(glyph));
+                    cells.extend(std::iter::repeat_n(DataCursor(line, column), width));
+                    if source[byte..].starts_with(glyph) {
+                        column += glyph.chars().count();
+                        byte += glyph.len();
+                    }
+                }
+            }
+            if index >= skip {
+                self.rows.push(cells);
+            }
+        }
+    }
+
+    fn at(&self, point: Position, dragging: bool) -> Option<DataCursor> {
+        if !self.area.contains(point) {
+            return None;
+        }
+        let row = self.rows.get(usize::from(point.y - self.area.y))?;
+        let column = usize::from(point.x - self.area.x);
+        row.get(column)
+            .or_else(|| if dragging { row.last() } else { None })
+            .copied()
+    }
+}
+
+// The active line can replace full citation destinations with short labels.
+fn source_column(
+    position: usize,
+    links: &[RowLink],
+    labels: &[SourceLabel],
+    source: &str,
+) -> usize {
+    for (link, label) in links.iter().zip(labels).rev() {
+        if position >= link.columns.end {
+            return source[..label.bytes.end].chars().count() + position - link.columns.end;
+        }
+        if link.columns.contains(&position) {
+            return source[..label.bytes.start].chars().count();
+        }
+    }
+    position
+}
+
+pub(in crate::workspace) fn copy_key(key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Char('c' | 'C') => {
+            matches!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SUPER)
+                || key.modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+        }
+        KeyCode::Insert => key.modifiers == KeyModifiers::CONTROL,
+        _ => false,
+    }
+}
+
+impl Notes {
+    fn markdown_mut(&mut self) -> Option<&mut MarkdownEditor> {
+        Some(&mut self.draft.as_mut()?.editor.as_mut().ok()?.markdown)
+    }
+
+    pub(in crate::workspace) fn body(&mut self) -> Option<Body<'_>> {
+        self.markdown_mut().map(Body::Editor)
+    }
+
+    pub(in crate::workspace) fn clear_selection(&mut self) {
+        if let Some(editor) = self.markdown_mut() {
+            editor.clear_selection();
+        }
+    }
+}
+
+pub(in crate::workspace) enum Body<'a> {
+    Editor(&'a mut MarkdownEditor),
+    Preview(&'a mut Preview),
+}
+
+impl Body<'_> {
+    pub(in crate::workspace) fn copy_key(
+        &mut self,
+        key: KeyEvent,
+        mode: EditorInputMode,
+    ) -> Option<String> {
+        match self {
+            Self::Editor(editor) => editor.copy_key(key),
+            Self::Preview(preview) => preview.copy_key(key, mode),
+        }
+    }
+
+    pub(in crate::workspace) fn mouse(&mut self, mouse: MouseEvent, mode: EditorInputMode) -> bool {
+        match self {
+            Self::Editor(editor) => editor.select_mouse(mouse, mode),
+            Self::Preview(preview) => preview.select_mouse(mouse),
+        }
+    }
+
+    pub(in crate::workspace) fn clear_selection(&mut self) {
+        match self {
+            Self::Editor(editor) => editor.clear_selection(),
+            Self::Preview(preview) => preview.clear_selection(),
+        }
+    }
+}
+
+impl MarkdownEditor {
+    pub(in crate::workspace) fn clear_selection(&mut self) {
+        self.drag = None;
+        self.widget.get_mut().cancel_selection();
+        self.vim.clear_visual();
+    }
+
+    pub(in crate::workspace) fn select_mouse(
+        &mut self,
+        mouse: MouseEvent,
+        mode: EditorInputMode,
+    ) -> bool {
+        let point = Position::new(mouse.column, mouse.row);
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.clear_selection();
+                self.drag = self.hybrid.get_mut().hits.at(point, false);
+                self.drag.is_some()
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                let Some(anchor) = self.drag else {
+                    return false;
+                };
+                if let Some(head) = self.hybrid.get_mut().hits.at(point, true) {
+                    self.select_range(anchor, head, mode);
+                }
+                true
+            }
+            MouseEventKind::Up(MouseButton::Left) => self.drag.take().is_some(),
+            _ => false,
+        }
+    }
+
+    fn select_range(&mut self, anchor: DataCursor, head: DataCursor, mode: EditorInputMode) {
+        let widget = self.widget.get_mut();
+        if mode == EditorInputMode::Vim {
+            self.vim.drag(widget, anchor, head);
+            return;
+        }
+
+        let mut end = anchor.max(head);
+        let line = &widget.lines()[end.0];
+        if let Some(glyph) = line[byte_at(line, end.1)..].graphemes(true).next() {
+            end.1 += glyph.chars().count();
+        }
+        let start = anchor.min(head);
+        let (anchor, head) = if anchor <= head {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let jump = |DataCursor(row, col)| {
+            Some(CursorMove::Jump(
+                u16::try_from(row).ok()?,
+                u16::try_from(col).ok()?,
+            ))
+        };
+        if let (Some(from), Some(to)) = (jump(anchor), jump(head)) {
+            widget.cancel_selection();
+            widget.move_cursor(from);
+            widget.start_selection();
+            widget.move_cursor(to);
+        }
+    }
+
+    pub(in crate::workspace) fn copy_key(&mut self, key: KeyEvent) -> Option<String> {
+        if self.vim.visual_yank(key) {
+            let text = self.vim.selection_text(self.widget.get_mut())?;
+            self.handle_key(key, EditorInputMode::Vim);
+            return Some(text);
+        }
+        if copy_key(key) {
+            return self.selected_text();
+        }
+        None
+    }
+
+    pub(super) fn selected_text(&self) -> Option<String> {
+        let widget = self.widget.borrow();
+        if let Some(text) = self.vim.selection_text(&widget) {
+            return Some(text);
+        }
+        let (start, end) = widget.selection_range()?;
+        if start == end {
+            return None;
+        }
+        Some(vim::text_in(widget.lines(), &(start.into()..end.into())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        theme,
+        workspace::EditorInputMode::{Standard, Vim},
+    };
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    fn drag(mut body: Body<'_>, mode: EditorInputMode, start: (u16, u16), end: (u16, u16)) {
+        let left = MouseButton::Left;
+        assert!(body.mouse(mouse(MouseEventKind::Down(left), start.0, start.1), mode));
+        assert!(body.mouse(mouse(MouseEventKind::Drag(left), end.0, end.1), mode));
+        assert!(body.mouse(mouse(MouseEventKind::Up(left), end.0, end.1), mode));
+    }
+
+    fn copy() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
+    }
+
+    #[test]
+    fn reverse_drag_yanks_graphemes_and_pastes_from_the_visual_register() {
+        let mut editor = MarkdownEditor::new("a界e\u{301}👩‍🔬z");
+        let mut terminal = Terminal::new(TestBackend::new(24, 4)).unwrap();
+        terminal
+            .draw(|frame| editor.draw(frame, frame.area(), true, Vim, false))
+            .unwrap();
+        assert!(!editor.select_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 0, 0), Vim));
+
+        drag(Body::Editor(&mut editor), Vim, (7, 0), (3, 0));
+        terminal
+            .draw(|frame| editor.draw(frame, frame.area(), true, Vim, false))
+            .unwrap();
+        assert_eq!(
+            terminal.backend().buffer()[(5, 0)].bg,
+            theme::TEXT_SELECTION
+        );
+        assert_eq!(editor.vim.label(), "VISUAL");
+        let text = "界e\u{301}👩‍🔬";
+        assert_eq!(editor.copy_key(copy()).as_deref(), Some(text));
+        assert_eq!(
+            editor.copy_key(KeyCode::Char('y').into()).as_deref(),
+            Some(text)
+        );
+        assert_eq!(editor.vim.label(), "NORMAL");
+        assert_eq!(editor.source(), format!("a{text}z"));
+
+        assert!(editor.handle_key(KeyCode::Char('P').into(), Vim));
+        assert_eq!(editor.source(), format!("a{text}{text}z"));
+    }
+
+    #[test]
+    fn standard_drag_preserves_wraps_and_hard_breaks_until_replacement() {
+        let mut editor = MarkdownEditor::new("one two three\nfour **five**");
+        let mut terminal = Terminal::new(TestBackend::new(9, 6)).unwrap();
+        terminal
+            .draw(|frame| editor.draw(frame, frame.area(), true, Standard, false))
+            .unwrap();
+        drag(Body::Editor(&mut editor), Standard, (4, 0), (3, 2));
+        assert_eq!(editor.copy_key(copy()).as_deref(), Some("two three\nfour"));
+        let y = KeyCode::Char('y').into();
+        assert_eq!(editor.copy_key(y), None);
+        assert!(editor.handle_key(y, Standard));
+        assert_eq!(editor.source(), "one y **five**");
+    }
+
+    #[test]
+    fn preview_selection_uses_rendered_bytes_across_scroll_and_wraps() {
+        let mut preview = Preview::default();
+        preview.replace_source("**one** two three four five six seven".into());
+        let mut terminal = Terminal::new(TestBackend::new(10, 2)).unwrap();
+        terminal
+            .draw(|frame| preview.draw(frame, frame.area(), true))
+            .unwrap();
+        drag(Body::Preview(&mut preview), Standard, (0, 0), (4, 1));
+        assert_eq!(
+            preview.copy_key(copy(), Standard).as_deref(),
+            Some("one two three")
+        );
+        assert!(preview.selection_key(KeyCode::Esc.into()));
+        assert_eq!(preview.copy_key(copy(), Standard), None);
+
+        preview.handle_key(KeyCode::Down.into());
+        terminal
+            .draw(|frame| preview.draw(frame, frame.area(), true))
+            .unwrap();
+        assert!(preview.selection_key(KeyEvent::new(KeyCode::End, KeyModifiers::SHIFT)));
+        let yank = KeyCode::Char('y').into();
+        assert_eq!(preview.copy_key(yank, Standard), None);
+        assert_eq!(preview.copy_key(yank, Vim).as_deref(), Some("three"));
+        assert!(preview.copy_key(yank, Vim).is_none());
+    }
+}

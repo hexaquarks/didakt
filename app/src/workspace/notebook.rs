@@ -345,6 +345,18 @@ impl Notebook {
         }
     }
 
+    pub(super) fn body(&mut self) -> Option<super::notes::Body<'_>> {
+        let doc = self.document.as_mut()?;
+        if !doc.loaded || doc.sources.is_some() || self.capture.is_some() {
+            return None;
+        }
+        match &mut doc.edit {
+            Some(editor) if doc.typing => Some(super::notes::Body::Editor(editor)),
+            Some(_) => None,
+            None => Some(super::notes::Body::Preview(doc.preview.get_mut())),
+        }
+    }
+
     pub(super) fn keyboard(&mut self, key: KeyEvent) -> Navigation {
         if self.editor_blocked() && self.document.as_ref().is_some_and(|doc| doc.edit.is_some()) {
             return Navigation::Stay;
@@ -365,6 +377,10 @@ impl Notebook {
         let Some(doc) = &mut self.document else {
             return Navigation::Close;
         };
+
+        if doc.edit.is_none() && doc.preview.get_mut().selection_key(key) {
+            return Navigation::Stay;
+        }
 
         // Footer shortcuts must not intercept typing or Vim commands.
         if doc.edit.is_some()
@@ -407,6 +423,7 @@ impl Notebook {
                 (!doc.typing || !writing) && matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
 
             if navigate_with_tab {
+                editor.clear_selection();
                 doc.typing = !doc.typing;
                 doc.selected_control = 0;
             } else if !doc.typing && key.modifiers == KeyModifiers::NONE {
@@ -1095,6 +1112,8 @@ impl Notebook {
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
             ) {
                 editor.scroll(mouse, doc.input_mode);
+            } else if editor.select_mouse(mouse, doc.input_mode) {
+                doc.typing = true;
             }
         } else {
             let preview = doc.preview.get_mut();
@@ -1105,6 +1124,7 @@ impl Notebook {
             {
                 return Navigation::OpenSource(source);
             }
+            preview.select_mouse(mouse);
             preview.mouse(mouse);
         }
 
@@ -1199,6 +1219,7 @@ impl Document {
     }
 
     fn begin_edit(&mut self) {
+        self.preview.get_mut().clear_selection();
         self.edit = Some(MarkdownEditor::new(&self.text()));
         self.typing = true;
         self.recovered = false;

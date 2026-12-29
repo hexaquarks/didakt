@@ -45,6 +45,10 @@ impl Workspace {
             return;
         }
 
+        if let Some(mut body) = self.focused_note_body() {
+            body.clear_selection();
+        }
+
         if previous == Focus::Content
             && let Some(reader) = &mut self.reader
         {

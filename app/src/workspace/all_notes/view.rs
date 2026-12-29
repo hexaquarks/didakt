@@ -206,6 +206,7 @@ impl Workspace {
         }
 
         let point = Position::new(mouse.column, mouse.row);
+        let mode = self.editor_input_mode();
         let notes = &mut self.all_notes;
         if notes.preview.get_mut().scrollbar_mouse(mouse) {
             return true;
@@ -262,6 +263,12 @@ impl Workspace {
             }
         }
 
+        if preview_hit && notes.editing() {
+            if let Some(mut body) = notes.editor.body() {
+                body.mouse(mouse, mode);
+            }
+            return true;
+        }
         if notes.typing() {
             return true;
         }
@@ -282,10 +289,12 @@ impl Workspace {
             .iter()
             .find(|(area, _)| area.contains(point))
         {
+            notes.preview.get_mut().clear_selection();
             notes.mode = Mode::List;
             notes.select(index);
         } else if preview_hit && notes.selected().is_some() {
             notes.mode = Mode::Preview;
+            notes.preview.get_mut().select_mouse(mouse);
         }
 
         true

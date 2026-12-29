@@ -1,6 +1,9 @@
 mod gutter;
 mod hybrid;
+mod preview_selection;
+mod selection;
 mod vim;
+pub(super) use selection::{Body, copy_key};
 
 use std::cell::RefCell;
 use std::fs::{self, OpenOptions, TryLockError};
@@ -20,7 +23,7 @@ use ratatui::{
 use ratatui_textarea::{CursorMove, DataCursor, TextArea, WrapMode};
 use tempfile::{Builder, NamedTempFile};
 
-use crate::markdown::{Markdown, RowLink};
+use crate::markdown::{Markdown, PreviewRows};
 use crate::paper::{Paper, PaperId};
 use crate::paper_notes::{PaperNotes, read_markdown};
 use crate::scrollbar::{ListRows, ListScroll, Scroll};
@@ -105,8 +108,9 @@ pub(super) struct Notes {
 pub(super) struct Preview {
     source: String,
     width: u16,
-    rows: Vec<PreviewRow>,
-    rows_with_scrollbar: Option<Vec<PreviewRow>>,
+    rows: PreviewRows,
+    selection: preview_selection::Selection,
+    rows_with_scrollbar: Option<PreviewRows>,
     pub(super) offset: usize,
     scroll_limit: usize,
     height: u16,
@@ -115,8 +119,6 @@ pub(super) struct Preview {
     follow_link: Option<fn(&str) -> bool>,
     link_hits: Vec<(Rect, String)>,
 }
-
-type PreviewRow = (Line<'static>, Vec<RowLink>);
 
 struct Draft {
     activity: super::activity::Recorder,
@@ -157,6 +159,7 @@ pub(super) struct MarkdownEditor {
     widget: RefCell<TextArea<'static>>,
     hybrid: RefCell<Hybrid>,
     vim: vim::Vim,
+    drag: Option<DataCursor>,
 }
 
 pub(super) enum Paste {
@@ -229,6 +232,7 @@ impl Notes {
 
     // Park the draft with its reader while keeping the profile available to the next one.
     pub(super) fn suspend(&mut self) -> Self {
+        self.clear_selection();
         Self {
             visible: std::mem::take(&mut self.visible),
             draft: self.draft.take(),
@@ -280,7 +284,7 @@ impl Notes {
         }
     }
 
-    fn escape_vim(&mut self) -> bool {
+    fn escape_selection_or_vim(&mut self) -> bool {
         let Some(draft) = &mut self.draft else {
             return false;
         };
@@ -497,21 +501,7 @@ impl Notes {
         else {
             return String::new();
         };
-        let editor = &editor.markdown;
-        let widget = editor.widget.borrow();
-        if let Some(text) = editor.vim.selection_text(&widget) {
-            return text;
-        }
-
-        if widget.selection_range().is_none() {
-            return String::new();
-        }
-
-        // Take a snapshot so copying into a notebook does not move the Notes selection.
-        let mut selection = widget.clone();
-        selection.copy();
-
-        selection.yank_text()
+        editor.markdown.selected_text().unwrap_or_default()
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent, mode: EditorInputMode) -> bool {
@@ -525,7 +515,7 @@ impl Notes {
         }
 
         if (key.code, key.modifiers) == (KeyCode::Esc, KeyModifiers::NONE) {
-            return mode == EditorInputMode::Vim && self.escape_vim();
+            return self.escape_selection_or_vim();
         }
         let Some(draft) = &mut self.draft else {
             return true;
@@ -790,6 +780,7 @@ impl Preview {
 
     pub(super) fn replace_source(&mut self, source: String) {
         if self.source != source {
+            self.clear_selection();
             self.source = source;
             self.width = 0;
         }
@@ -806,6 +797,7 @@ impl Preview {
     }
 
     pub(super) fn hide(&mut self) {
+        self.clear_selection();
         self.scroll.clear_geometry();
         self.scroll.cancel_drag();
     }
@@ -839,7 +831,7 @@ impl Preview {
         }
 
         let height = usize::from(area.height);
-        let lines = if self.rows.len() > height && self.width > 1 {
+        let layout = if self.rows.lines.len() > height && self.width > 1 {
             self.rows_with_scrollbar.get_or_insert_with(|| {
                 preview_rows(
                     &self.source,
@@ -852,14 +844,22 @@ impl Preview {
             &self.rows
         };
 
+        let lines = &layout.lines;
         self.scroll_limit = lines.len().saturating_sub(height);
         self.offset = self.offset.min(self.scroll_limit);
         let rows = ListRows::single_lines(lines.len(), area.height);
         let body = rows.body(area);
+        // Fitted labels can change the rendered byte offsets after a resize.
+        if self.selection.body.width != body.width {
+            self.selection.reset();
+        }
+        self.selection.body = body;
         for (visible_row, (line, links)) in lines.iter().skip(self.offset).take(height).enumerate()
         {
             let row = Rect::new(body.x, body.y + visible_row as u16, body.width, 1);
             frame.render_widget(line, row);
+            self.selection
+                .paint(frame, row, layout, self.offset + visible_row);
             for link in links {
                 self.link_hits
                     .push((link.bounds(row), link.destination.clone()));
@@ -891,7 +891,7 @@ fn preview_rows(
     width: u16,
     follow_link: Option<fn(&str) -> bool>,
     paper: Option<&LinkedPaper>,
-) -> Vec<PreviewRow> {
+) -> PreviewRows {
     let width = usize::from(width);
     if let Some(paper) = paper {
         return Markdown::labeled_rows(source, width, |destination, markdown| {
@@ -900,14 +900,10 @@ fn preview_rows(
     }
 
     if let Some(follow_link) = follow_link {
-        return Markdown::parse_linked(source, width, follow_link).linked_rows(width);
+        return Markdown::parse_linked(source, width, follow_link).preview_rows(width, false);
     }
 
-    Markdown::parse(source, width)
-        .rows(width)
-        .into_iter()
-        .map(|line| (line, Vec::new()))
-        .collect()
+    Markdown::parse(source, width).preview_rows(width, false)
 }
 
 impl MarkdownEditor {
@@ -923,6 +919,7 @@ impl MarkdownEditor {
             widget: RefCell::new(widget),
             hybrid: RefCell::new(hybrid),
             vim: vim::Vim::default(),
+            drag: None,
         }
     }
 
@@ -931,6 +928,7 @@ impl MarkdownEditor {
             widget: RefCell::new(self.widget.borrow().clone()),
             hybrid: RefCell::default(),
             vim: vim::Vim::default(),
+            drag: None,
         }
     }
 
@@ -952,14 +950,21 @@ impl MarkdownEditor {
     }
 
     pub(super) fn reset_input_mode(&mut self) -> bool {
+        self.drag = None;
         self.vim.reset(self.widget.get_mut())
     }
 
     pub(super) fn escape(&mut self) -> Option<bool> {
+        self.drag = None;
+        if self.widget.get_mut().selection_range().is_some() {
+            self.widget.get_mut().cancel_selection();
+            return Some(false);
+        }
         self.vim.escape(self.widget.get_mut())
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.drag = None;
         self.hybrid.get_mut().invalidate();
     }
 
@@ -972,7 +977,7 @@ impl MarkdownEditor {
         from_all_notes: bool,
     ) {
         if body.is_empty() {
-            self.hybrid.borrow_mut().link_hits.clear();
+            self.hybrid.borrow_mut().invalidate();
             return;
         }
 
@@ -1041,6 +1046,7 @@ impl MarkdownEditor {
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent, mode: EditorInputMode) -> bool {
+        self.drag = None;
         let widget = self.widget.get_mut();
         let hybrid = self.hybrid.get_mut();
         if mode == EditorInputMode::Vim {

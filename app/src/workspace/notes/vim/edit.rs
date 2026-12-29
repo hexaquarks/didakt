@@ -144,7 +144,7 @@ impl InsertAt {
     }
 }
 
-pub(super) fn text_in(lines: &[String], range: &Range<DataCursor>) -> String {
+pub(in crate::workspace::notes) fn text_in(lines: &[String], range: &Range<DataCursor>) -> String {
     let DataCursor(start_row, start_col) = range.start;
     let DataCursor(end_row, end_col) = range.end;
     let first = &lines[start_row];

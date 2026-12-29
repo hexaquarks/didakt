@@ -315,7 +315,7 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
 
-        if self.handle_selection_shortcut(key) {
+        if self.handle_note_selection(key) || self.handle_selection_shortcut(key) {
             return ControlFlow::Continue(());
         }
         if (key.code, key.modifiers) == (KeyCode::Char('c'), KeyModifiers::CONTROL)
@@ -813,6 +813,7 @@ impl Workspace {
             self.assistant.clear_chat_selection();
             self.cancel_reader_citations();
             self.citations.visible = mode == paper_side::PaperSideMode::Citations;
+            self.notes.clear_selection();
             self.notes.visible = mode == paper_side::PaperSideMode::Notes;
             self.attach_notes();
         }
@@ -1204,6 +1205,18 @@ impl Workspace {
             && !self.reader_pane.get().is_empty()
             && self.pane_drag.is_none()
             && self.pages_mouse(mouse)
+        {
+            return true;
+        }
+
+        let mode = self.editor_input_mode();
+        if matches!(
+            mouse.kind,
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+        ) && self.screen.get() == screen
+            && self
+                .focused_note_body()
+                .is_some_and(|mut body| body.mouse(mouse, mode))
         {
             return true;
         }
@@ -1719,6 +1732,37 @@ impl Workspace {
         true
     }
 
+    pub(super) fn focused_note_body(&mut self) -> Option<super::notes::Body<'_>> {
+        if self.notes_focused() {
+            self.all_notes.body()
+        } else if self.notebook_screen() && self.focus.get() == Focus::Content {
+            self.notebook.body()
+        } else if self.notes.visible && self.paper_side_has_focus() {
+            self.notes.body()
+        } else {
+            None
+        }
+    }
+
+    fn handle_note_selection(&mut self, key: KeyEvent) -> bool {
+        if self.prefix.armed || self.overlay_open() || self.compact_tree_visible(self.screen.get())
+        {
+            return false;
+        }
+        let mode = self.editor_input_mode();
+        let Some(text) = self
+            .focused_note_body()
+            .and_then(|mut body| body.copy_key(key, mode))
+        else {
+            return false;
+        };
+
+        if !text.is_empty() {
+            self.graphics.get_mut().copy_note_text(text);
+        }
+        true
+    }
+
     fn handle_selection_shortcut(&mut self, key: KeyEvent) -> bool {
         let sections_focused = self
             .reader
@@ -1794,20 +1838,12 @@ impl Workspace {
         }
 
         // A remote terminal can use a different platform's copy shortcut.
-        let copy = match key.code {
-            KeyCode::Char('c' | 'C') => {
-                matches!(key.modifiers, KeyModifiers::CONTROL | KeyModifiers::SUPER)
-                    || key.modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
-            }
-            KeyCode::Insert => key.modifiers == KeyModifiers::CONTROL,
-            KeyCode::Enter => {
-                key.modifiers.is_empty()
-                    && self.reader.as_ref().is_some_and(|reader| {
-                        !reader.pages.borrow().focused && reader.toolbar_focus.get().is_none()
-                    })
-            }
-            _ => false,
-        };
+        let enter = key.code == KeyCode::Enter
+            && key.modifiers.is_empty()
+            && self.reader.as_ref().is_some_and(|reader| {
+                !reader.pages.borrow().focused && reader.toolbar_focus.get().is_none()
+            });
+        let copy = super::notes::copy_key(key) || enter;
 
         if copy && can_copy {
             graphics.copy_selection();
@@ -1874,6 +1910,15 @@ impl Workspace {
         if mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && let Some((focus, area)) = pane
         {
+            if focus == Focus::Assistant
+                && self.notes.visible
+                && self.notes.page_link_at(point).is_none()
+            {
+                let mode = self.editor_input_mode();
+                if let Some(mut body) = self.notes.body() {
+                    body.mouse(mouse, mode);
+                }
+            }
             self.handle_pane_click(focus, layout.content_pane(area), point, mouse.modifiers);
             return true;
         }

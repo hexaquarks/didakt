@@ -5752,3 +5752,64 @@ fn export_rejects_the_source_notebook_from_both_views_and_keeps_it_editable() {
         format!("New data {original}")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn all_notes_visual_yank_copies_without_saving_and_keeps_the_register_on_failure() {
+    use std::{env, os::unix::fs::PermissionsExt, process::Command};
+
+    // Only the isolated child sees the fake clipboard helpers.
+    let Some(bin) = env::var_os("DIDAKT_NOTES_COPY_BIN") else {
+        let bin = tempfile::tempdir().unwrap();
+        let result = Command::new(env::current_exe().unwrap())
+            .arg("all_notes_visual_yank_copies_without_saving_and_keeps_the_register_on_failure")
+            .env("DIDAKT_NOTES_COPY_BIN", bin.path())
+            .env("PATH", bin.path())
+            .env("WAYLAND_DISPLAY", "test")
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    };
+
+    let bin = Path::new(&bin);
+    assert_eq!(env::var_os("PATH").unwrap(), bin);
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    let original = "alpha beta";
+    fs::write(&path, original).unwrap();
+    let before = fs::metadata(&path).unwrap().modified().unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    press(&mut workspace, KeyCode::Enter);
+    change_notes_mode(&mut workspace, KeyCode::Right);
+    type_text(&mut workspace, "ve");
+    wait_for_text(&mut workspace, "VIM VISUAL");
+    type_text(&mut workspace, "y");
+    wait_for_text(&mut workspace, "Copy failed");
+    assert!(screen(&workspace).contains("VIM NORMAL"));
+
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
+
+    type_text(&mut workspace, "P");
+    assert!(screen(&workspace).contains("alphaalpha beta"));
+    type_text(&mut workspace, "u");
+
+    let helper = if cfg!(target_os = "macos") {
+        "pbcopy"
+    } else {
+        "wl-copy"
+    };
+    let program = bin.join(helper);
+    fs::write(
+        &program,
+        "#!/bin/sh\n/bin/cat > \"$DIDAKT_NOTES_COPY_BIN/copied\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    type_text(&mut workspace, "0wvey");
+    wait_for_text(&mut workspace, "Copied");
+    assert_eq!(fs::read_to_string(bin.join("copied")).unwrap(), "beta");
+}

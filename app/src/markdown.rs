@@ -54,6 +54,13 @@ struct RenderedLink {
     destination: String,
 }
 
+#[derive(Default)]
+pub(crate) struct PreviewRows {
+    pub text: String,
+    pub lines: Vec<(Line<'static>, Vec<RowLink>)>,
+    pub ranges: Vec<Range<usize>>,
+}
+
 pub(crate) struct SourceLine {
     pub(crate) rows: Vec<(Line<'static>, Vec<RowLink>)>,
     pub(crate) links: Vec<SourceLabel>,
@@ -330,19 +337,22 @@ impl Markdown {
         source_lines.rows(renderer.finish(), width, lines)
     }
 
-    pub(crate) fn linked_rows(&self, width: usize) -> Vec<(Line<'static>, Vec<RowLink>)> {
-        self.linked_rows_with_labels(width, false)
+    #[cfg(test)]
+    pub(crate) fn linked_rows(self, width: usize) -> Vec<(Line<'static>, Vec<RowLink>)> {
+        self.preview_rows(width, false).lines
     }
 
-    fn linked_rows_with_labels(
-        &self,
-        width: usize,
-        fit_labels: bool,
-    ) -> Vec<(Line<'static>, Vec<RowLink>)> {
-        wrapped_ranges(&self.text, width, &self.fitted_row_starts, fit_labels)
-            .into_iter()
-            .map(|row| self.linked_row(row, width))
-            .collect()
+    pub(crate) fn preview_rows(self, width: usize, fit_labels: bool) -> PreviewRows {
+        let ranges = wrapped_ranges(&self.text, width, &self.fitted_row_starts, fit_labels);
+        let lines = ranges
+            .iter()
+            .map(|row| self.linked_row(row.clone(), width))
+            .collect();
+        PreviewRows {
+            text: self.text,
+            lines,
+            ranges,
+        }
     }
 
     fn linked_row(&self, row: Range<usize>, width: usize) -> (Line<'static>, Vec<RowLink>) {
@@ -373,9 +383,10 @@ impl Markdown {
         source: &str,
         width: usize,
         label: impl Fn(&str, &str) -> Option<String>,
-    ) -> Vec<(Line<'static>, Vec<RowLink>)> {
+    ) -> PreviewRows {
         let markdown = Self::parse_with_options(source, width, Presentation::Document, None, label);
-        markdown.linked_rows_with_labels(width, !markdown.links.is_empty())
+        let fit_labels = !markdown.links.is_empty();
+        markdown.preview_rows(width, fit_labels)
     }
 
     fn parse_with_options(

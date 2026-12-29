@@ -131,6 +131,7 @@ pub(super) struct Selection {
     message: Option<&'static str>,
     copied_until: Option<Instant>,
     chat_copied_until: Option<Instant>,
+    note_feedback: Option<(&'static str, Instant)>,
     paper_feedback: Option<(&'static str, Instant)>,
     citation_result: Option<bool>,
     copy: Option<CopyJob>,
@@ -148,6 +149,7 @@ enum CopySource {
     Paper,
     Citation,
     Chat,
+    Note,
     Pdf,
 }
 
@@ -407,9 +409,10 @@ impl Selection {
             }
         }
 
-        if self.paper_feedback.is_some_and(|(_, until)| now >= until) {
-            self.paper_feedback = None;
-            changed = true;
+        for feedback in [&mut self.paper_feedback, &mut self.note_feedback] {
+            if feedback.take_if(|(_, until)| now >= *until).is_some() {
+                changed = true;
+            }
         }
 
         if let Some(job) = self.copy.take_if(|job| job.worker.is_finished()) {
@@ -515,9 +518,14 @@ impl Selection {
 
         let confirmation = copied.then(|| Instant::now() + COPY_FEEDBACK_DURATION);
         match source {
-            CopySource::Paper => {
+            CopySource::Paper | CopySource::Note => {
                 let message = if copied { "Copied" } else { "Copy failed" };
-                self.paper_feedback = Some((message, Instant::now() + COPY_FEEDBACK_DURATION));
+                let feedback = Some((message, Instant::now() + COPY_FEEDBACK_DURATION));
+                if source == CopySource::Note {
+                    self.note_feedback = feedback;
+                } else {
+                    self.paper_feedback = feedback;
+                }
             }
             CopySource::Citation => self.citation_result = Some(copied),
             CopySource::Chat => self.chat_copied_until = confirmation,
@@ -994,6 +1002,15 @@ impl PageGraphics {
             queued_copies: std::mem::take(&mut self.selection.queued_copies),
             ..Selection::default()
         };
+    }
+
+    pub(crate) fn copy_note_text(&mut self, text: String) {
+        self.selection.note_feedback = None;
+        self.selection.queue_copy(CopySource::Note, text);
+    }
+
+    pub(crate) fn note_feedback(&self) -> Option<&'static str> {
+        self.selection.note_feedback.map(|(message, _)| message)
     }
 
     pub(crate) fn copy_paper_text(&mut self, text: String) {
