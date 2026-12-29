@@ -59,6 +59,32 @@ fn reader_keys_turn_pages_scroll_and_return_to_the_dashboard() {
 }
 
 #[test]
+fn an_open_paper_can_be_bookmarked_from_empty_saved_and_added_to_the_queue() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let area = Rect::new(0, 0, 144, 43);
+    workspace.open(profile.paper("Crows and tools", 1));
+    wait_for_page(&mut workspace, PAGE_ONE);
+
+    let saved = label_in(&workspace, area, Rect::new(0, 0, 24, 43), "Saved papers");
+    click(&mut workspace, area, saved);
+    let empty = wait_until_screen_at(&mut workspace, area.width, area.height, |text| {
+        text.contains("Bookmark paper")
+    });
+    assert!(empty.contains("Crows and tools"), "{empty}");
+    let bookmark = dashboard_label(&workspace, area, "Bookmark paper");
+    click(&mut workspace, area, bookmark);
+    wait_for_screen(&mut workspace, "1 paper");
+
+    let queue = dashboard_label(&workspace, area, "Reading queue");
+    click(&mut workspace, area, queue);
+    wait_for_screen(&mut workspace, "Add to queue");
+    press(&mut workspace, KeyCode::Char('s'));
+    wait_for_screen(&mut workspace, "Continue reading");
+    assert!(render(&workspace).contains("Crows and tools"));
+}
+
+#[test]
 fn vim_reader_keys_turn_pages_and_scroll_at_document_bounds() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();

@@ -96,6 +96,15 @@ impl ReaderOrigin {
 }
 
 impl Tabs {
+    pub(super) fn only_open_reader(&self) -> Option<&Reader> {
+        let [tab] = self.order.as_slice() else {
+            return None;
+        };
+        let reader = &self.parked.get(&tab.id)?.reader;
+        reader.document()?;
+        Some(reader)
+    }
+
     pub(super) fn borrow_suspended_note(
         &self,
         id: &PaperId,

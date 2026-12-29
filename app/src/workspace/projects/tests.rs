@@ -534,7 +534,7 @@ fn manager_keeps_the_retry_control_and_wheel_moves_the_drawn_list() {
 
     let mut terminal = Terminal::new(TestBackend::new(55, 13)).unwrap();
     terminal
-        .draw(|frame| ui.draw_manager(frame, frame.area(), true))
+        .draw(|frame| ui.draw_manager(frame, frame.area(), true, &Default::default()))
         .unwrap();
     let screen = terminal.backend().to_string();
     let wheel = MouseEvent {

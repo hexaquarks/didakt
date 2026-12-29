@@ -565,6 +565,14 @@ impl QueueView {
         self.query.is_empty() && self.paper_ids.is_empty() && !self.loading && !self.has_retry()
     }
 
+    pub(super) fn show_invitation(&self, area: Rect) -> bool {
+        self.can_browse()
+            && !self.searching()
+            && !self.has_undo()
+            && area.width >= 28
+            && area.height >= HEADING_ROWS + 8
+    }
+
     pub(super) fn first_paper_action(&self, area: Rect) -> Option<Rect> {
         if !self.can_browse() || self.searching() || self.has_undo() {
             return None;
@@ -639,6 +647,10 @@ impl QueueView {
         if self.paper_ids.is_empty() {
             self.hide_pdfs();
             geometry.scroll.clear_geometry();
+            if self.show_invitation(area) {
+                workspace.draw_invitation(frame, list);
+                return;
+            }
             let message = if self.loading {
                 "Loading reading queue…"
             } else if matches!(self.retry, Some(QueueJob::Refresh)) {
@@ -646,7 +658,7 @@ impl QueueView {
             } else if !self.query.is_empty() {
                 "No matching queued papers"
             } else {
-                "No papers in the reading queue"
+                "No papers in the queue"
             };
             let style = if self.retry.is_some() {
                 theme::muted().fg(theme::ERROR)
@@ -688,7 +700,7 @@ impl Workspace {
         }
     }
 
-    fn queue_with_current_reader(&mut self, mut job: QueueJob) {
+    pub(super) fn queue_with_current_reader(&mut self, mut job: QueueJob) {
         if let QueueJob::SaveAndAdd {
             paper,
             opened_at,

@@ -17,6 +17,12 @@
     } from './papers';
     import { useWorkspace } from './workspace.svelte';
 
+    import browseArt from '../../../../app/assets/empty/browse.png';
+    import savedArt from '../../../../app/assets/empty/saved.png';
+    import notesArt from '../../../../app/assets/empty/notes.png';
+    import queueArt from '../../../../app/assets/empty/queue.png';
+    import projectsArt from '../../../../app/assets/empty/projects.png';
+
     const w = useWorkspace();
     let tree = $state<SubjectTree>()!;
     let subjectPane = $state(untrack(() => w.collection === 'Browse' && !w.subject && !w.search));
@@ -26,9 +32,9 @@
     let list = $state<HTMLDivElement>()!;
     let search = $state<HTMLInputElement>()!;
     const suggestions = [
-        { question: 'How do crows use tools?', query: 'crows tool use' },
-        { question: 'How do we remember places?', query: 'spatial memory' },
-        { question: 'How do star clusters form?', query: 'star clusters' }
+        { label: 'Crows and tool use', query: 'crows tool use' },
+        { label: 'Spatial memory', query: 'spatial memory' },
+        { label: 'Star clusters', query: 'star clusters' }
     ];
     let suggestion = $state(-1);
     const windows = [0, 7, 30];
@@ -76,6 +82,30 @@
     );
     let startedCount = $derived(results.filter((paper) => w.continuing.includes(paper.id)).length);
     let current = $derived(results.find((paper) => paper.id === w.selectedId) ?? results[0]);
+
+    const emptyCollection = $derived(
+        (saved || queue || notes) && !current && !w.search && !(queue && w.undoQueue)
+    );
+    const openPaper = $derived(w.tabIds.length === 1 ? paperById(w.tabIds[0]) : undefined);
+    const firstProject = $derived(!w.projects.length && !w.showArchived);
+    const invitation = $derived.by(() => {
+        if (queue) {
+            return { art: queueArt, title: 'No papers in the queue' };
+        }
+        if (notes) {
+            return { art: notesArt, title: 'No notes yet' };
+        }
+        return { art: savedArt, title: 'No saved papers' };
+    });
+    const paperAction = $derived.by(() => {
+        if (notes) {
+            return 'Write a note';
+        }
+        if (queue && openPaper) {
+            return w.saved.includes(openPaper.id) ? 'Add to queue' : 'Bookmark & queue';
+        }
+        return 'Bookmark paper';
+    });
 
     const sorts = ['Original', 'Title', 'Author', 'Newest'] as const;
     let bibliography = $derived(w.project.ids.map((id) => citationFor(id, 'BibTeX')).join('\n\n'));
@@ -473,6 +503,41 @@
             return true;
         }
 
+        if (emptyCollection) {
+            if (key === 'Enter' && !notes) {
+                if (queue) {
+                    browseFromQueue();
+                } else {
+                    w.showCollection('Browse');
+                }
+                return true;
+            }
+
+            if (notes && key === 'b') {
+                w.showCollection('Browse');
+                return true;
+            }
+
+            if (notes && key === 'n') {
+                if (openPaper) {
+                    open(openPaper.id);
+                } else {
+                    w.showCollection('Manage projects');
+                    manageProject('n');
+                }
+                return true;
+            }
+
+            if (!notes && key === 's' && openPaper) {
+                if (queue) {
+                    w.toggleQueue(openPaper.id);
+                } else {
+                    w.toggleSaved(openPaper.id);
+                }
+                return true;
+            }
+        }
+
         if (!current && queue && key === 'Enter' && !w.search) {
             browseFromQueue();
             return true;
@@ -566,7 +631,9 @@
         </span>
         {#if choosing}
             <span class="muted">{w.managerProjects.length} {w.showArchived ? 'archived' : 'active'}</span>
-            <button class="accent" onclick={() => manageProject('n')}><kbd>n</kbd> New project</button>
+            {#if !firstProject}
+                <button class="accent" onclick={() => manageProject('n')}><kbd>n</kbd> New project</button>
+            {/if}
         {:else if !notebook}
             {#if !browsing}
                 <span class="muted">{results.length} {results.length === 1 ? 'paper' : 'papers'}</span>
@@ -630,7 +697,19 @@
                     </span>
                 </button>
             {:else}
-                <p class="muted">{w.showArchived ? 'No archived projects' : 'No active projects'}</p>
+                {#if firstProject}
+                    <div class="invitation">
+                        <img src={projectsArt} alt="" />
+                        <div>
+                            <strong>No active projects</strong>
+                            <button class="first-paper" onclick={() => manageProject('n')}>
+                                <kbd>n</kbd> <strong>New project</strong>
+                            </button>
+                        </div>
+                    </div>
+                {:else}
+                    <p class="muted">{w.showArchived ? 'No archived projects' : 'No active projects'}</p>
+                {/if}
             {/each}
         </div>
     {:else if notebook}
@@ -841,6 +920,7 @@
                                 <p class="muted">Choose a subject or search papers</p>
                                 {#if searchDraft === undefined && !editingFilter}
                                     <div class="suggestions">
+                                        <img src={browseArt} alt="" />
                                         <div>
                                             <strong>Suggested searches</strong>
                                             {#each suggestions as item, index (item.query)}
@@ -848,7 +928,7 @@
                                                     class={{ selected: !subjectPane && suggestion === index }}
                                                     onclick={() => runSuggestion(item.query)}
                                                 >
-                                                    {item.question}
+                                                    {item.label}
                                                 </button>
                                             {/each}
                                         </div>
@@ -865,8 +945,38 @@
                             {:else if project}
                                 <p>No papers in this project</p>
                                 <button class="accent" onclick={() => key('+')}>+ Browse saved papers</button>
+                            {:else if emptyCollection}
+                                <div class="invitation">
+                                    <img src={invitation.art} alt="" />
+                                    <div>
+                                        <strong>{invitation.title}</strong>
+                                        {#if openPaper}
+                                            <p class="muted">{openPaper.title}</p>
+                                            <button
+                                                class="first-paper"
+                                                onclick={() => key(notes ? 'n' : 's')}
+                                            >
+                                                <kbd>{notes ? 'n' : 's'}</kbd> <strong>{paperAction}</strong>
+                                            </button>
+                                        {/if}
+                                        <button
+                                            class={{ 'first-paper': !openPaper }}
+                                            onclick={() => key(notes ? 'b' : 'Enter')}
+                                        >
+                                            <kbd>{notes ? 'b' : 'Enter'}</kbd>
+                                            <strong>
+                                                {queue && w.saved.length
+                                                    ? 'Browse saved papers'
+                                                    : 'Browse papers'}
+                                            </strong>
+                                        </button>
+                                        {#if notes && !openPaper}
+                                            <button onclick={() => key('n')}><kbd>n</kbd> New project</button>
+                                        {/if}
+                                    </div>
+                                </div>
                             {:else if queue}
-                                <p>Your reading queue is empty.</p>
+                                <p>No papers in the queue</p>
                                 {#if !w.saved.length}
                                     <button class="first-paper" onclick={browseFromQueue}>
                                         <kbd>Enter</kbd> <strong>Browse papers</strong>
@@ -947,7 +1057,7 @@
             {/if}
             <button onclick={() => tree.focusFilter()}><kbd>f</kbd> Filter</button>
             <button onclick={() => tree.key('v')}><kbd>v</kbd> Lists</button>
-        {:else if queue && !current && !w.search && w.saved.length}
+        {:else if queue && !current && !w.search && w.saved.length && !emptyCollection}
             <button onclick={browseFromQueue}><kbd>Enter</kbd> Browse saved papers</button>
         {:else if current}
             {const page = $derived(w.readings[current.id]?.page ?? 1)}
@@ -1352,13 +1462,37 @@
         box-shadow: inset 2px 0 var(--cyan);
     }
 
-    @container (min-width: 880px) {
-        .suggestions::before {
-            content: '';
-            width: 17ch;
-            aspect-ratio: 1;
-            background: var(--cyan);
-            mask: url('/raven.svg') center / contain no-repeat;
+    .invitation {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5ch;
+        min-height: 18em;
+    }
+    .invitation div {
+        max-width: 40ch;
+    }
+    .invitation button {
+        display: block;
+        margin-top: 1em;
+    }
+    .invitation img,
+    .suggestions img {
+        width: 18ch;
+        flex: none;
+    }
+    @container (max-width: 880px) {
+        .suggestions img {
+            display: none;
+        }
+    }
+    @container (max-width: 580px) {
+        .invitation {
+            flex-direction: column;
+            gap: 1em;
+        }
+        .invitation img {
+            width: 13ch;
         }
     }
 

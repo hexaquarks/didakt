@@ -40,6 +40,7 @@ impl Dashboard {
         area: Rect,
         presentation: CardPresentation<'_>,
         warning_in_footer: bool,
+        workspace: &crate::workspace::Workspace,
     ) {
         let focused = presentation.focused;
         self.controls.borrow_mut().clear();
@@ -51,6 +52,11 @@ impl Dashboard {
 
         if !has_results {
             self.browser.clear_hits();
+
+            if self.empty() && !self.editing_filter() && body.width >= 28 && body.height >= 7 {
+                workspace.draw_invitation(frame, body);
+                return;
+            }
 
             if self.can_filter()
                 && let Some(warning) = warning.as_deref()
@@ -232,14 +238,6 @@ impl Dashboard {
 
                 keys
             }
-            None if self.empty() => {
-                let zotero = (IMPORT.0, IMPORT.1, "Import from Zotero");
-                if control_line(zotero).width() <= usize::from(width) {
-                    vec![zotero]
-                } else {
-                    vec![IMPORT]
-                }
-            }
             None => vec![IMPORT],
         }
     }
@@ -371,7 +369,10 @@ impl Dashboard {
         } else if self.loading && !self.initialized {
             ("Loading saved papers…", None)
         } else if self.empty() {
-            ("No saved papers", Some((KeyCode::Enter, "Enter", "Browse")))
+            (
+                "No saved papers",
+                Some((KeyCode::Enter, "Enter", "Browse papers")),
+            )
         } else {
             let clear = self.search.is_none().then_some((
                 KeyCode::Char(CLEAR_SAVED_FILTERS_KEY),

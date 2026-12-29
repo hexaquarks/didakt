@@ -28,7 +28,7 @@ fn empty_queue_can_find_a_first_paper_and_return_without_saving() {
     let start = wait(&mut workspace, "Choose a subject or search papers");
     click(&mut workspace, &start, "Reading queue", WIDTH, HEIGHT);
 
-    let message = "No papers in the reading queue";
+    let message = "No papers in the queue";
     let action = "Enter  Browse papers";
     for (width, height) in [(144, 43), (58, 18)] {
         let queue = wait_at(&mut workspace, message, width, height);
@@ -51,7 +51,7 @@ fn empty_queue_can_find_a_first_paper_and_return_without_saving() {
     wait(&mut workspace, "Choose a subject or search papers");
     assert!(workspace.take_discovery_update().is_none());
     key(&mut workspace, KeyCode::Esc);
-    wait(&mut workspace, "No papers in the reading queue");
+    wait(&mut workspace, "No papers in the queue");
 }
 
 #[test]

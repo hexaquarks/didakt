@@ -465,6 +465,14 @@ impl Workspace {
     }
 
     fn handle_pane_key(&mut self, key: KeyEvent) {
+        if self.focus.get() == Focus::Content
+            && key.modifiers.is_empty()
+            && key.kind == KeyEventKind::Press
+            && self.invitation_key(key.code)
+        {
+            return;
+        }
+
         let tab = matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
         if self.notes_focused()
             && !tab
@@ -1123,6 +1131,13 @@ impl Workspace {
         let clicked = self.screen.get() == screen
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && screen.contains(point);
+
+        if clicked && let Some(key) = self.invitations.get_mut().at(point) {
+            self.focus_pane(Focus::Content);
+            if self.invitation_key(key) {
+                return true;
+            }
+        }
 
         // Hit-test the displayed footer before dismissing its Apply and Back controls.
         let command = if clicked {

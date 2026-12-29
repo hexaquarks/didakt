@@ -9,6 +9,7 @@ export default defineConfig({
             allow: [
                 '.',
                 '../docs/assets/didakt-dark.svg',
+                '../app/assets/empty',
                 '../data/catalog/subjects.tsv',
                 '../data/catalog/aliases.tsv',
                 '../data/catalog/europe-pmc.tsv',

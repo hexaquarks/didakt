@@ -296,6 +296,11 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         );
     }
 
+    workspace.invitations.borrow_mut().clear();
+    workspace
+        .artwork
+        .borrow_mut()
+        .begin_frame(workspace.overlay_open());
     workspace.dashboard.begin_frame(workspace.overlay_open());
     workspace.sidebar.draw(
         frame,
@@ -541,6 +546,7 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             &workspace.inbox.state,
             &workspace.inbox.status(),
             super::inbox::view::Controls {
+                artwork: &workspace.artwork,
                 provider: workspace.editor_settings.inbox_provider,
                 icon: workspace.sidebar.inbox_icon(),
                 focused,
@@ -573,6 +579,7 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
                 loading: &workspace.pdf_loading,
             },
             layout.footer.saved_warning,
+            workspace,
         );
         if allow_hover {
             workspace.dashboard.hover_actions(frame, &hover);

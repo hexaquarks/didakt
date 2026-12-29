@@ -79,12 +79,37 @@ impl ProjectUi {
         self.error.as_deref().or(self.load_error.as_deref())
     }
 
-    pub(super) fn draw_manager(&self, frame: &mut Frame, area: Rect, focused: bool) {
+    pub(super) fn draw_manager(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        focused: bool,
+        artwork: &std::cell::RefCell<crate::workspace::empty::Artwork>,
+    ) {
         let rows = self.manager_projects();
         let header = paper_list_heading(area);
-        let body = self.draw_manager_header(frame, header, focused, rows.len());
+        let invite = self.loaded
+            && !self.show_archived
+            && self.projects.records().is_empty()
+            && self.manager_error().is_none()
+            && header.width >= 24
+            && header.height >= 6;
+        let body = self.draw_manager_header(frame, header, focused, rows.len(), invite);
 
-        if rows.is_empty() {
+        if invite {
+            let area = artwork.borrow_mut().place(
+                frame,
+                body,
+                crate::workspace::empty::Icon::Projects,
+                20,
+                3,
+            );
+            frame.render_widget(Line::styled("No active projects", theme::title(true)), area);
+            let action = theme::keycap_action("n", "New project", theme::primary_action());
+            let bounds = Rect::new(area.x, area.y + 2, action.width() as u16, 1);
+            frame.render_widget(action, bounds);
+            self.new_project_control.set(bounds);
+        } else if rows.is_empty() {
             let empty = match (self.loaded, self.show_archived) {
                 (false, _) if self.load_error.is_some() => "Could not load projects",
                 (false, _) => "Loading projects…",
@@ -112,6 +137,7 @@ impl ProjectUi {
         area: Rect,
         focused: bool,
         count: usize,
+        invite: bool,
     ) -> Rect {
         self.new_project_control.set(Rect::default());
         if area.is_empty() {
@@ -125,7 +151,7 @@ impl ProjectUi {
         let mut heading = Rect { height: 1, ..area };
 
         let mut heading_rows = 1;
-        if self.loaded {
+        if self.loaded && !invite {
             let control = theme::shortcuts(&[("n", "New project")]);
             let width = control.width() as u16;
             let full_heading = title.len() + prefix_width + usize::from(width + CONTROL_GAP);

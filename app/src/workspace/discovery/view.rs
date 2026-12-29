@@ -1227,7 +1227,7 @@ fn draw_results(
             } else if !matches!(discovery.input, Some(Input::Search(_))) {
                 draw_empty_state(frame, body, "Choose a subject or search papers");
                 if show_suggestions {
-                    start::draw(frame, body, discovery, focused, hits);
+                    start::draw(frame, body, workspace, focused, hits);
                 }
             }
         }

@@ -155,6 +155,13 @@ impl Workspace {
                 .paint_all(frame, controls.iter().map(|(area, _)| *area));
         }
 
+        if notes.pristine() && body.height >= 7 && body.width >= 28 {
+            notes.scroll.borrow_mut().clear_geometry();
+            notes.preview.borrow_mut().hide();
+            self.draw_invitation(frame, body);
+            return;
+        }
+
         let preview_active = matches!(notes.mode, Mode::Preview | Mode::Edit { .. });
         let preview_focused = focused && preview_active;
 

@@ -142,6 +142,18 @@ impl SuspendedNote {
 }
 
 impl AllNotes {
+    pub(super) fn pristine(&self) -> bool {
+        self.pending.is_none()
+            && self.catalog.notes.is_empty()
+            && self.catalog.warning.is_none()
+            && self.behind.is_none()
+            && matches!(self.mode, Mode::List)
+            && self.kind == Kind::All
+            && self.query.is_empty()
+            && self.project.is_none()
+            && self.subjects.is_none()
+    }
+
     pub(super) fn with_profile(library: &Path, pdf: &Path) -> Self {
         Self {
             editor: Notes::with_profile(library, pdf),

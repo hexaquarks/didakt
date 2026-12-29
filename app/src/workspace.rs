@@ -5,6 +5,7 @@ mod choice_picker;
 mod cite;
 mod confirmation;
 mod discovery;
+mod empty;
 pub mod inbox;
 mod input;
 mod keybindings;
@@ -122,6 +123,8 @@ pub struct Workspace {
     pdf_loading: pdf_loading::PdfLoading,
     library_directory: Option<PathBuf>,
     graphics: RefCell<PageGraphics>,
+    artwork: RefCell<empty::Artwork>,
+    invitations: RefCell<empty::Invitations>,
     assistant: Assistant,
     all_notes: all_notes::AllNotes,
     notes: Notes,
@@ -187,6 +190,8 @@ impl Default for Workspace {
             pdf_loading: pdf_loading::PdfLoading::default(),
             library_directory: None,
             graphics: RefCell::default(),
+            artwork: RefCell::default(),
+            invitations: RefCell::default(),
             assistant: Assistant::default(),
             all_notes: all_notes::AllNotes::default(),
             notes: Notes::default(),
@@ -292,6 +297,7 @@ impl Workspace {
             .thumbnails
             .get_mut()
             .set_renderer(graphics.thumbnail_renderer());
+        self.artwork.get_mut().renderer = graphics.thumbnail_renderer();
         *self.graphics.get_mut() = graphics;
         self.apply_reading_defaults();
     }
@@ -340,6 +346,7 @@ impl Workspace {
     }
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.artwork.get_mut().flush(writer)?;
         self.graphics.get_mut().flush(writer)?;
         self.discovery.preview.get_mut().flush_retired(writer)?;
         self.dashboard.thumbnails.get_mut().flush(writer)
@@ -405,7 +412,9 @@ impl Workspace {
         let preview = self.discovery.preview.get_mut().shutdown(writer);
         let thumbnails = self.dashboard.thumbnails.get_mut().shutdown(writer);
 
-        reader.and(preview).and(thumbnails)
+        self.artwork.get_mut().begin_frame(false);
+        let artwork = self.artwork.get_mut().flush(writer);
+        reader.and(preview).and(thumbnails).and(artwork)
     }
 
     fn show_record(&mut self, paper: &Paper) -> bool {

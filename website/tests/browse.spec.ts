@@ -162,12 +162,12 @@ test('suggested questions search the bundled papers and leave the query editable
     await expect(page.locator('.open-paper').first()).toContainText(/crows/i);
     await page.keyboard.press('x');
 
-    await button(page, 'How do we remember places?').click();
+    await button(page, 'Spatial memory').click();
     await expect(search).toHaveValue('spatial memory');
     await expect(page.locator('.open-paper').first()).toBeVisible();
     await page.keyboard.press('x');
 
-    await button(page, 'How do star clusters form?').click();
+    await button(page, 'Star clusters').click();
     await expect(search).toHaveValue('star clusters');
     await expect(page.locator('.open-paper').first()).toBeVisible();
 });

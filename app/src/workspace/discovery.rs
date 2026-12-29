@@ -43,9 +43,9 @@ use super::{
 };
 
 const SUGGESTED_SEARCHES: [(&str, &str); 3] = [
-    ("How do crows use tools?", "crows tool use"),
-    ("How do we remember places?", "spatial memory"),
-    ("How do star clusters form?", "star clusters"),
+    ("Crows and tool use", "crows tool use"),
+    ("Spatial memory", "spatial memory"),
+    ("Star clusters", "star clusters"),
 ];
 
 const DEFAULT_BROWSE_SUBJECT: &str = "cs.AI";

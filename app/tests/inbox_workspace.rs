@@ -1970,11 +1970,11 @@ fn browse_subjects_opens_the_tree_and_returns_to_the_first_follow() {
 
     for (width, height) in [(144, 43), (58, 18)] {
         let welcome = render(&workspace, width, height);
+        assert!(welcome.contains("Follow a subject"), "{welcome}");
         assert!(
-            welcome.contains("You don’t follow any subjects yet"),
+            welcome.contains("New papers will appear here."),
             "{welcome}"
         );
-        assert!(welcome.contains("Star subjects"), "{welcome}");
         assert!(welcome.contains("b  Browse subjects"), "{welcome}");
 
         click_label(&mut workspace, width, height, "Browse subjects");

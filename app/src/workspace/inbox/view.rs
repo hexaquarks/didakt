@@ -47,6 +47,7 @@ const MIN_ERROR_COLUMNS_DURING_RETRY: usize = 18;
 const SPINNER_COLUMNS: usize = 2; // One glyph and one separating space.
 
 pub(in crate::workspace) struct Controls<'a> {
+    pub artwork: &'a RefCell<crate::workspace::empty::Artwork>,
     pub provider: crate::discovery::Sources,
     pub icon: &'static str,
     pub focused: bool,
@@ -953,7 +954,7 @@ impl InboxView {
 
         if status.offer_browse {
             self.scroll.borrow_mut().clear_geometry();
-            draw_subject_invitation(frame, body, controls.focused, &mut hits);
+            draw_subject_invitation(frame, body, &controls, &mut hits);
             self.draw_footer(frame, footer, state, status.retry, &controls, &mut hits);
             return;
         }
@@ -1903,7 +1904,13 @@ fn retry_progress(status: &Status, error: bool) -> Option<&str> {
         .map(|checking| checking.strip_suffix(" subjects").unwrap_or(checking))
 }
 
-fn draw_subject_invitation(frame: &mut Frame, area: Rect, focused: bool, hits: &mut HitTargets) {
+fn draw_subject_invitation(
+    frame: &mut Frame,
+    area: Rect,
+    controls: &Controls<'_>,
+    hits: &mut HitTargets,
+) {
+    let focused = controls.focused;
     if area.is_empty() {
         return;
     }
@@ -1918,8 +1925,25 @@ fn draw_subject_invitation(frame: &mut Frame, area: Rect, focused: bool, hits: &
         button = theme::keycap_action("b", "Browse", style);
     }
 
-    let heading = "You don’t follow any subjects yet";
-    let message = "Star subjects of interest to see new papers here.";
+    let heading = "Follow a subject";
+    let message = "New papers will appear here.";
+    if area.width >= 30 && area.height >= 5 {
+        let text = controls.artwork.borrow_mut().place(
+            frame,
+            area,
+            crate::workspace::empty::Icon::Inbox,
+            29,
+            5,
+        );
+        frame.render_widget(Line::styled(heading, theme::title(true)), line_at(text, 0));
+        frame.render_widget(Line::styled(message, theme::muted()), line_at(text, 2));
+        let bounds = Rect::new(text.x, text.y + 4, button.width() as u16, 1);
+        frame.render_widget(button, bounds);
+        hits.browse_focused = focused;
+        hits.commands.push((Command::Browse, bounds));
+        return;
+    }
+
     let lines = vec![
         Line::styled(heading, theme::text()),
         Line::styled(message, theme::muted()),

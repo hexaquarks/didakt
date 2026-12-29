@@ -233,7 +233,7 @@ fn compact_tree_keeps_focus_after_show_tree_release_from_project_papers() {
     app.press(KeyCode::Home);
     app.press(KeyCode::Down);
     app.press(KeyCode::Enter);
-    app.wait("No papers in the reading queue");
+    app.wait("No papers in the queue");
 
     app.click("Show tree", 0);
     let tree = app.screen();
@@ -245,7 +245,7 @@ fn compact_tree_keeps_focus_after_show_tree_release_from_project_papers() {
     app.workspace
         .handle_mouse(release, app.terminal.get_frame().area());
     app.click("Reading queue", 0);
-    app.wait("No papers in the reading queue");
+    app.wait("No papers in the queue");
 }
 
 #[test]

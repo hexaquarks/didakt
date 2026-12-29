@@ -690,6 +690,14 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     }
 
     if workspace.on_reading_queue()
+        && workspace
+            .dashboard
+            .queue
+            .show_invitation(super::pane_with_shortcuts(content))
+    {
+        return;
+    }
+    if workspace.on_reading_queue()
         && workspace.dashboard.empty()
         && let Some(row) = workspace
             .dashboard

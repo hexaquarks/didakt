@@ -650,7 +650,7 @@ fn idle_browse_searches_from_enter_or_an_explicit_question() {
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Char('k'));
     let selected = render(&workspace, 144, 43);
-    assert!(selected.contains("❯ How do crows use tools?"), "{selected}");
+    assert!(selected.contains("❯ Crows and tool use"), "{selected}");
     assert!(workspace.take_discovery_update().is_none());
 
     press(&mut workspace, KeyCode::Enter);
@@ -673,7 +673,7 @@ fn suggested_search_click_uses_the_visible_row_and_cannot_replace_a_newer_query(
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
     let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
-    let location = find_label_after_draw(&workspace, &mut terminal, "How do we remember places?");
+    let location = find_label_after_draw(&workspace, &mut terminal, "Spatial memory");
     let area = terminal.backend().buffer().area;
     assert!(send_mouse(&mut workspace, area, location, LEFT_CLICK));
     let request = workspace.take_discovery_update().unwrap();
@@ -731,7 +731,7 @@ fn a_stale_question_click_cannot_discard_a_search_draft() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
     let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
-    let location = find_label_after_draw(&workspace, &mut terminal, "How do crows use tools?");
+    let location = find_label_after_draw(&workspace, &mut terminal, "Crows and tool use");
     let area = terminal.backend().buffer().area;
 
     press(&mut workspace, KeyCode::Char('/'));
@@ -754,7 +754,7 @@ fn shrinking_browse_never_submits_a_hidden_question() {
     press(&mut workspace, KeyCode::Tab);
     render(&workspace, 144, 43);
     press(&mut workspace, KeyCode::End);
-    assert!(render(&workspace, 144, 43).contains("❯ How do star clusters form?"));
+    assert!(render(&workspace, 144, 43).contains("❯ Star clusters"));
 
     let compact = render(&workspace, 55, 12);
     assert!(!compact.contains("Suggested searches"), "{compact}");
