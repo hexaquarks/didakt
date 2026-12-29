@@ -5,6 +5,7 @@ members = ["cargo:."]
 # Match Texo's version for reusable workflow support.
 cargo-dist-version = "0.33.0"
 ci = "github"
+github-build-setup = "../build-setup.yml"
 pr-run-mode = "plan"
 # Preserve the reviewed release description in a pre-existing draft.
 create-release = false

@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.9.0.schema.json
+PackageIdentifier: Hexaquarks.Didakt
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: Hexaquarks
+PackageName: Didakt
+PackageUrl: https://github.com/hexaquarks/didakt
+License: MIT (Didakt), AGPL-3.0 (MuPDF)
+LicenseUrl: https://github.com/hexaquarks/didakt/blob/v@VERSION@/LICENSE
+ShortDescription: Terminal workspace for discovering, reading and organizing research papers
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: didakt.exe
+        PortableCommandAlias: didakt
+    InstallerUrl: https://github.com/hexaquarks/didakt/releases/download/v@VERSION@/didakt-x86_64-pc-windows-msvc.zip
+    InstallerSha256: "@SHA256@"
+ManifestType: singleton
+ManifestVersion: 1.9.0

@@ -1,0 +1,4 @@
+- name: Bundle MuPDF with the Windows executable
+  if: runner.os == 'Windows'
+  shell: pwsh
+  run: ./.github/windows-pdf.ps1 -Package
