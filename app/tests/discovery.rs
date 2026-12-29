@@ -1626,7 +1626,7 @@ fn browse_search_boxes_switch_by_click_and_tab_without_applying_drafts() {
     let mut terminal = Terminal::new(TestBackend::new(136, 31)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     let idle = terminal.backend().buffer().clone();
-    let browse = find_heading(&idle, "Browse", &["", "⚲"]);
+    let browse = find_heading(&idle, "Browse", &["", "+"]);
     let filter = find_label(&idle, "Filter");
     let search = find_label(&idle, "Search");
 
@@ -2641,7 +2641,7 @@ fn wide_browse_fills_the_content_area_beside_the_sidebar() {
 
     let buffer = terminal.backend().buffer();
     let sidebar = find_label(buffer, "Saved papers");
-    let browse = find_heading(buffer, "Browse", &["", "⚲"]);
+    let browse = find_heading(buffer, "Browse", &["", "+"]);
     let subjects = find_heading(buffer, "Subjects", &[""]);
     let count = find_label(buffer, "(1/2)");
     let sort = find_label(buffer, "Newest");

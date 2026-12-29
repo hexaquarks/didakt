@@ -2681,7 +2681,7 @@ fn library_navigation_uses_equal_icon_space_for_sidebar_labels() {
     for (label, icons) in [
         ("Saved papers", ["⚑", ""]),
         ("Reading queue", ["≡", ""]),
-        ("Browse", ["⚲", ""]),
+        ("Browse", ["+", ""]),
         ("What's new", ["✦", ""]),
         ("Following", ["◉", "󰈈"]),
         ("Manage projects", ["⚒", ""]),

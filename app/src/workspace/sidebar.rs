@@ -193,7 +193,7 @@ impl SidebarIcons {
         saved: "⚑",
         notes: "▤",
         queue: "≡",
-        browse: "⚲",
+        browse: "+",
         inbox: "✦",
         following: "◉",
         projects: "⚒",
