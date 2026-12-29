@@ -108,7 +108,10 @@ test('installation methods switch on the homepage and link to the guide', async 
     await button(install, 'Copy command').click();
     await expect(install.getByRole('status')).toHaveText('Copy unavailable. Select the text.');
 
+    // WebKit can cancel the opening PDF request when leaving either homepage visit.
+    await expect(rendered(page, 4)).toContainText('Figure 1');
     await page.reload();
+
     await button(install, 'Cargo').click();
     await button(install, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute(
@@ -122,6 +125,8 @@ test('installation methods switch on the homepage and link to the guide', async 
     );
     await button(install, 'Homebrew').click();
     await expect(install.locator('code')).toHaveText('brew install hexaquarks/tap/didakt');
+
+    await expect(rendered(page, 4)).toContainText('Figure 1');
     await install.getByRole('link', { name: 'Installation guide' }).click();
     await expect(page).toHaveURL(/\/docs\/#install$/);
     await expect(install.locator('h2')).toHaveText('Install Didakt');
