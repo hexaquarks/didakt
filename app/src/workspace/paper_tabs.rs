@@ -824,7 +824,7 @@ impl Workspace {
             return false;
         }
 
-        if mouse.row != screen.y || self.overlay_open() {
+        if self.overlay_open() {
             return false;
         }
         let active = self.active_tab().unwrap_or_default();
@@ -979,17 +979,13 @@ impl Workspace {
         true
     }
 
-    pub(super) fn draw_tab_menu(&self, frame: &mut Frame) {
+    pub(super) fn draw_tab_menu(&self, frame: &mut Frame, tabs: Rect) {
         if let Some(menu) = self.tabs.menu.as_ref().filter(|menu| !menu.invalidated()) {
             let mut graphics = self.graphics.borrow_mut();
             let active = Some(menu.selected);
             let screen = frame.area();
-            let below_tabs = Rect::new(
-                screen.x,
-                screen.y.saturating_add(1),
-                screen.width,
-                screen.height.saturating_sub(1),
-            );
+            let below_tabs =
+                super::view::below_header(screen, tabs.bottom().saturating_sub(screen.y));
             let mut bounds = graphics.picker_bounds(below_tabs, menu.anchor, menu.label(), active);
             if bounds.is_empty() {
                 bounds = graphics.picker_bounds(screen, menu.anchor, menu.label(), active);

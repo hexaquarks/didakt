@@ -79,6 +79,7 @@ use workspace_state::PaneSizes;
 
 pub struct Workspace {
     sidebar: Sidebar,
+    about_logo: sidebar::brand::Brand,
     wide_tree_visible: bool,
     screen: Cell<Rect>,
     reader_pane: Cell<Rect>,
@@ -145,6 +146,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             sidebar: Sidebar::default(),
+            about_logo: sidebar::brand::Brand::default(),
             wide_tree_visible: true,
             screen: Cell::default(),
             reader_pane: Cell::default(),
@@ -299,6 +301,7 @@ impl Workspace {
             .crow
             .set_renderer(graphics.thumbnail_renderer());
         self.sidebar.brand.renderer = graphics.thumbnail_renderer();
+        self.about_logo.renderer = graphics.thumbnail_renderer();
         *self.graphics.get_mut() = graphics;
         self.apply_reading_defaults();
     }
@@ -348,6 +351,7 @@ impl Workspace {
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
         self.sidebar.brand.flush(writer)?;
+        self.about_logo.flush(writer)?;
         self.assistant.crow.flush(writer)?;
         self.graphics.get_mut().flush(writer)?;
         self.discovery.preview.get_mut().flush_retired(writer)?;
@@ -418,8 +422,15 @@ impl Workspace {
 
         self.sidebar.brand.bounds.set(Rect::ZERO);
         let brand = self.sidebar.brand.flush(writer);
+        self.about_logo.bounds.set(Rect::ZERO);
+        let about = self.about_logo.flush(writer);
 
-        reader.and(preview).and(thumbnails).and(crow).and(brand)
+        reader
+            .and(preview)
+            .and(thumbnails)
+            .and(crow)
+            .and(brand)
+            .and(about)
     }
 
     fn show_record(&mut self, paper: &Paper) -> bool {
@@ -944,6 +955,7 @@ impl Workspace {
             .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
         self.graphics.borrow_mut().set_theme(theme);
         self.sidebar.brand.begin_frame(theme, self.overlay_open());
+        self.about_logo.begin_frame(theme, false);
         self.assistant.crow.begin_frame(theme, self.overlay_open());
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();

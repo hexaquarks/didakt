@@ -61,7 +61,9 @@ test('the tree wordmark and keyboard open About without leaving the paper', asyn
     await button(tree, 'About Didakt').click();
 
     const about = page.getByRole('dialog', { name: 'About Didakt' });
-    await expect(about).toContainText(/Didakt \d+\.\d+\.\d+/);
+    await expect(about).toContainText(/Version \d+\.\d+\.\d+/);
+    await expect(button(about, 'Close dialog')).toBeFocused();
+    await expect(about.getByRole('img', { name: 'About Didakt' })).toBeVisible();
     await expect(about.getByRole('link')).toHaveAttribute('href', 'https://github.com/hexaquarks/didakt');
     await page.keyboard.press('Escape');
     await expect(about).toBeHidden();

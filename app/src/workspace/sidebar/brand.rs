@@ -54,9 +54,9 @@ impl Brand {
         Ok(())
     }
 
-    fn logo(&self, columns: u16) -> Option<Thumbnail> {
-        // The README SVGs use a 1976 × 460 viewBox. Exporting from y=80
-        // moves the wordmark up to the tab text without scaling the raven.
+    fn logo(&self, rows: u16, columns: u16) -> Option<Thumbnail> {
+        // Export the README SVGs with viewBox="0 115 1976 460" to trim
+        // the transparent space above the raven without stretching it.
         let theme = self.theme.get();
         if theme == ThemeName::Terminal {
             return None;
@@ -67,18 +67,35 @@ impl Brand {
             include_bytes!("dark.png")
         };
         const ASPECT: f64 = 494.0 / 115.0;
-        self.renderer
-            .inline_icon(LOGO_ROWS, columns, ASPECT, |height| {
-                let logo = image::load_from_memory(bytes).ok()?;
-                Some(logo.resize(u32::MAX, height, image::imageops::FilterType::Lanczos3))
-            })
+        self.renderer.inline_icon(rows, columns, ASPECT, |height| {
+            let logo = image::load_from_memory(bytes).ok()?;
+            Some(logo.resize(u32::MAX, height, image::imageops::FilterType::Lanczos3))
+        })
+    }
+
+    pub(in crate::workspace) fn draw_centered(&self, frame: &mut Frame, area: Rect) -> bool {
+        let mut artwork = self.artwork.borrow_mut();
+        if artwork.is_none() {
+            *artwork = self.logo(area.height, area.width);
+        }
+        let Some(icon) = artwork.as_mut().filter(|icon| icon.fits(area.as_size())) else {
+            return false;
+        };
+
+        self.bounds.set(area);
+        self.upload
+            .replace(icon.draw_rows(frame, area, 0..area.height, false));
+        frame
+            .buffer_mut()
+            .set_style(area, ratatui::style::Style::new().bg(theme::ELEVATED));
+        true
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect, available_rows: u16) -> u16 {
         let mut bounds = Rect::new(area.x + 1, area.y, area.width.saturating_sub(1), LOGO_ROWS);
         let mut artwork = self.artwork.borrow_mut();
         if available_rows >= LOGO_ROWS && artwork.is_none() {
-            *artwork = self.logo(bounds.width);
+            *artwork = self.logo(LOGO_ROWS, bounds.width);
         }
 
         if available_rows >= LOGO_ROWS

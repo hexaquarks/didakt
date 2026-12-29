@@ -1,4 +1,4 @@
-mod brand;
+pub(super) mod brand;
 
 use std::{cell::RefCell, collections::HashSet};
 

@@ -3,15 +3,16 @@ use std::{cell::Cell, io, thread::JoinHandle};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     Frame,
-    layout::{Constraint, Position, Rect},
+    layout::{Constraint, Margin, Position, Rect},
     text::Line,
+    widgets::{Block, Clear, Paragraph},
 };
 
-use super::confirmation::draw_button;
+use super::sidebar::brand::Brand;
 use crate::theme;
 
 const DIALOG_WIDTH: u16 = 46;
-const DIALOG_HEIGHT: u16 = 8;
+const DIALOG_HEIGHT: u16 = 11;
 const BUTTON_PADDING: u16 = 4;
 const PROJECT: &str = env!("CARGO_PKG_HOMEPAGE");
 const VERSION: &str = concat!("Didakt ", env!("CARGO_PKG_VERSION"));
@@ -88,26 +89,40 @@ impl Dialog {
     }
 
     pub(super) fn hover(&self, frame: &mut Frame, hover: &theme::Hover) {
-        hover.paint_rows(frame, [self.link.get(), self.close.get()]);
+        hover.paint_all(frame, [self.link.get(), self.close.get()]);
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame) {
+    pub(super) fn draw(&self, frame: &mut Frame, logo: &Brand) {
         let area = frame.area().centered(
             Constraint::Length(DIALOG_WIDTH),
             Constraint::Length(DIALOG_HEIGHT),
         );
         self.area.set(area);
-        theme::draw_dialog(frame, area, "About");
-
-        let content = super::view::dialog_content(area);
         self.link.set(Rect::ZERO);
         self.close.set(Rect::ZERO);
+
+        frame.render_widget(Clear, area);
+        frame.render_widget(Block::default().style(theme::dialog()), area);
+        let content = area.inner(Margin::new(2, 1));
         if content.is_empty() {
             return;
         }
 
-        let title = Line::styled(VERSION, theme::title(true)).centered();
-        frame.render_widget(title, content);
+        let mut row = Rect {
+            height: 1,
+            ..content
+        };
+        let artwork = Rect::new(row.x, row.y + 1, row.width, 3);
+        let title = if content.height >= 8 && logo.draw_centered(frame, artwork) {
+            row.y = artwork.bottom();
+            concat!("Version ", env!("CARGO_PKG_VERSION"))
+        } else {
+            row.y += content.height.saturating_sub(4) / 2;
+            VERSION
+        };
+        let heading = Line::styled(title, theme::title(true).fg(theme::ACCENT));
+        frame.render_widget(heading.centered(), row);
+
         if content.height < 3 {
             return;
         }
@@ -117,39 +132,44 @@ impl Dialog {
         } else {
             Line::styled(PROJECT.trim_start_matches("https://"), theme::muted())
         };
-        frame.render_widget(
-            message.centered(),
-            Rect::new(content.x, content.y + 1, content.width, 1),
-        );
+        row.y += 1;
+        frame.render_widget(message.centered(), row);
 
-        let close_width = (CLOSE.len() as u16 + BUTTON_PADDING).min(content.width);
-        let close = Rect::new(
-            content.right() - close_width,
-            content.bottom() - 1,
-            close_width,
-            1,
-        );
-        let label = if content.width > LINK.len() as u16 + BUTTON_PADDING + close_width {
+        row.y = (row.y + 2).min(content.bottom() - 1);
+        self.draw_actions(frame, row);
+    }
+
+    fn draw_actions(&self, frame: &mut Frame, row: Rect) {
+        let close_width = (CLOSE.len() as u16 + BUTTON_PADDING).min(row.width);
+        let label = if row.width > LINK.len() as u16 + BUTTON_PADDING + close_width {
             LINK
         } else {
             "GitHub"
         };
         let link_width = label.len() as u16 + BUTTON_PADDING;
-        if content.width > link_width + close_width {
-            let link = Rect::new(content.x, close.y, link_width, 1);
+        let show_link = row.width > link_width + close_width;
+        let mut close = row.centered(Constraint::Length(close_width), Constraint::Length(1));
+        if show_link {
+            let left = row.x + (row.width - link_width - close_width - 1) / 2;
+            let link = Rect::new(left, row.y, link_width, 1);
             self.link.set(link);
-            draw_button(frame, link, label, self.link_focused, false);
+            draw_action(frame, link, label, self.link_focused);
+            close.x = link.right() + 1;
         }
 
         self.close.set(close);
-        draw_button(
-            frame,
-            close,
-            CLOSE,
-            !self.link_focused || self.link.get().is_empty(),
-            false,
-        );
+        draw_action(frame, close, CLOSE, !show_link || !self.link_focused);
     }
+}
+
+fn draw_action(frame: &mut Frame, area: Rect, label: &str, focused: bool) {
+    let action = if focused {
+        Paragraph::new(format!("› {label}"))
+            .style(theme::title(true).fg(theme::CANVAS).bg(theme::ACCENT))
+    } else {
+        Paragraph::new(label).style(theme::title(false).bg(theme::BUTTON))
+    };
+    frame.render_widget(action.centered(), area);
 }
 
 #[cfg(test)]
@@ -161,7 +181,9 @@ mod tests {
     fn link_failure_keeps_about_open_and_allows_dismissal_after_resize() {
         let mut dialog = Dialog::default();
         let mut terminal = Terminal::new(TestBackend::new(58, 18)).unwrap();
-        terminal.draw(|frame| dialog.draw(frame)).unwrap();
+        terminal
+            .draw(|frame| dialog.draw(frame, &Brand::default()))
+            .unwrap();
         assert!(!dialog.key(KeyCode::Left.into()));
         assert!(dialog.opened.is_none());
         assert!(!dialog.key(KeyCode::Enter.into()));
@@ -182,7 +204,9 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
-        terminal.draw(|frame| dialog.draw(frame)).unwrap();
+        terminal
+            .draw(|frame| dialog.draw(frame, &Brand::default()))
+            .unwrap();
         assert!(
             terminal
                 .backend()
@@ -191,7 +215,9 @@ mod tests {
         );
 
         let mut narrow = Terminal::new(TestBackend::new(18, 9)).unwrap();
-        narrow.draw(|frame| dialog.draw(frame)).unwrap();
+        narrow
+            .draw(|frame| dialog.draw(frame, &Brand::default()))
+            .unwrap();
         assert!(dialog.link.get().is_empty());
         assert!(dialog.key(KeyCode::Enter.into()));
     }

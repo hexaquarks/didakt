@@ -50,7 +50,9 @@ pub(super) struct WorkspaceLayout {
 
 impl Workspace {
     pub(super) fn workspace_layout(&self, area: Rect) -> WorkspaceLayout {
-        let mut layout = WorkspaceLayout::with_sizes(area, self);
+        // Leave a shared top margin on desktop without costing short terminals a row.
+        let inset = u16::from(fits_wide_panes(area) && area.height >= 32);
+        let mut layout = WorkspaceLayout::with_sizes(below_header(area, inset), self);
         if self.browse.is_some()
             && self.discovery.actions_available()
             && self
@@ -378,7 +380,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         workspace.draw_sections(frame);
     }
     workspace.draw_viewer_notice(frame, layout.chat);
-    workspace.draw_tab_menu(frame);
+    workspace.draw_tab_menu(frame, layout.tabs);
     overlays::draw(frame, workspace, &layout);
     workspace.graphics.borrow_mut().finish_backdrop(frame);
 }

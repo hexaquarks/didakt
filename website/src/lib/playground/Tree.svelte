@@ -187,7 +187,7 @@
 
     .logo img {
         width: min(100%, 10em);
-        margin-top: -0.3em;
+        margin-top: -0.65em;
         height: auto;
     }
 

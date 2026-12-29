@@ -36,11 +36,20 @@ const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 fn sidebar_logo_dims_restores_and_releases_both_images_when_hidden() {
     let mut workspace = Workspace::default();
     workspace.sidebar.brand.renderer = PageGraphics::for_test().thumbnail_renderer();
+    workspace.about_logo.renderer = PageGraphics::for_test().thumbnail_renderer();
     let mut terminal = Terminal::new(TestBackend::new(WIDTH, 43)).unwrap();
     let mut draw_logo = |workspace: &Workspace| {
         terminal.draw(|frame| workspace.draw(frame)).unwrap();
         let bounds = workspace.sidebar.brand.bounds.get();
         assert_eq!(bounds.height, 2);
+        assert_eq!(bounds.y, 1);
+        assert_eq!(
+            workspace
+                .workspace_layout(Rect::new(0, 0, WIDTH, 43))
+                .tabs
+                .y,
+            bounds.y
+        );
         let buffer = terminal.backend().buffer();
         assert!(
             bounds
@@ -61,10 +70,12 @@ fn sidebar_logo_dims_restores_and_releases_both_images_when_hidden() {
     let _ = workspace.handle_key(prefix);
     press(&mut workspace, KeyCode::Char('A'));
     assert_ne!(draw_logo(&workspace), original);
+    assert_eq!(workspace.about_logo.bounds.get().height, 3);
     workspace.flush_pdf_graphics(&mut Vec::new()).unwrap();
 
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw_logo(&workspace), original);
+    assert!(workspace.about_logo.bounds.get().is_empty());
     let _ = workspace.handle_key(prefix);
     press(&mut workspace, KeyCode::Char('t'));
     terminal.draw(|frame| workspace.draw(frame)).unwrap();

@@ -3639,8 +3639,8 @@ fn paper_tabs_keep_browse_query_through_repeated_plus_switches_and_close_all() {
 #[test]
 fn paper_tabs_match_the_tab_fill_at_the_inactive_edge_in_every_theme() {
     let screen = Rect::new(0, 0, 144, 43);
-    let strip = Rect::new(0, 0, screen.width, 1);
-    let border = Rect::new(0, 1, screen.width, 1);
+    let strip = Rect::new(0, 1, screen.width, 1);
+    let border = Rect::new(0, 2, screen.width, 1);
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
 
     for name in theme::ThemeName::ALL {
@@ -3684,8 +3684,8 @@ fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
     let screen = Rect::new(0, 0, 144, 43);
-    let strip = Rect::new(0, 0, screen.width, 1);
-    let border = Rect::new(0, 1, screen.width, 1);
+    let strip = Rect::new(0, 1, screen.width, 1);
+    let border = Rect::new(0, 2, screen.width, 1);
     let empty = label_in(&workspace, screen, strip, "+ Find papers");
     let empty_corner = label_in(&workspace, screen, border, "┌");
     assert_eq!(empty.x, empty_corner.x + 1);
@@ -3929,7 +3929,7 @@ fn paper_tabs_hover_and_menu_close_the_target_without_selecting_it() {
     }
 
     let screen = Rect::new(0, 0, 144, 32);
-    let row = Rect::new(0, 0, screen.width, 1);
+    let row = Rect::new(0, 1, screen.width, 1);
     let first = label_in(&workspace, screen, row, "First");
     assert!(first.x > 24);
 
@@ -4095,7 +4095,7 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     let position = workspace.active_document().unwrap().2;
 
     let screen = Rect::new(0, 0, 144, 32);
-    let row = Rect::new(0, 0, screen.width, 1);
+    let row = Rect::new(0, 1, screen.width, 1);
     let right_click = MouseEventKind::Down(MouseButton::Right);
     let second = label_in(&workspace, screen, row, "2  Same");
     mouse(&mut workspace, screen, second, right_click);
@@ -4357,7 +4357,7 @@ fn paper_tabs_keep_drag_and_keyboard_moves_within_each_pin_group() {
     tab_shortcut(&mut workspace, '}');
 
     let screen = Rect::new(0, 0, 144, 32);
-    let row = Rect::new(0, 0, screen.width, 1);
+    let row = Rect::new(0, 1, screen.width, 1);
     let tab = |workspace: &Workspace, title| label_in(workspace, screen, row, title);
     let delta = tab(&workspace, "Delta");
     let cedar = tab(&workspace, "Cedar");
@@ -4419,7 +4419,7 @@ fn paper_tabs_drag_both_ways_without_switching_or_losing_position() {
     let position = workspace.active_document().unwrap().2;
 
     let screen = Rect::new(0, 0, 144, 32);
-    let row = Rect::new(0, 0, screen.width, 1);
+    let row = Rect::new(0, 1, screen.width, 1);
     let tab = |workspace: &Workspace, label| label_in(workspace, screen, row, label);
     let first = tab(&workspace, "First");
     let end = Position::new(screen.right() - 1, row.y);

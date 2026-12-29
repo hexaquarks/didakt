@@ -76,6 +76,8 @@ impl Theme {
             if kitty {
                 cell.bg = if cell.bg == HOVER_ROW {
                     self.hover
+                } else if cell.bg == ELEVATED {
+                    self.elevated
                 } else {
                     self.background
                 };
