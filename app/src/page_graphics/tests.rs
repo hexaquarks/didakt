@@ -690,6 +690,13 @@ fn fixed_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
         let position = ReadingPosition::default();
         wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
 
+        let original = terminal.backend().buffer()[(0, 0)].symbol().to_owned();
+        assert!(original.contains(if protocol == ProtocolType::Sixel {
+            "\x1bP"
+        } else {
+            "File=inline"
+        }));
+
         graphics.set_occluded(true);
         terminal
             .draw(|frame| {
@@ -716,11 +723,9 @@ fn fixed_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
 
         graphics.set_occluded(false);
         wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
-        let restored = terminal.backend().buffer();
-        assert_ne!(restored[(6, 0)].symbol(), "D");
-        if protocol == ProtocolType::Sixel {
-            assert!(restored[(0, 0)].symbol().contains("\x1bP"));
-        }
+        // TestBackend stores the image command at its origin and skips covered cells.
+        let restored = terminal.backend().buffer()[(0, 0)].symbol();
+        assert_eq!(restored, original);
     }
 }
 
