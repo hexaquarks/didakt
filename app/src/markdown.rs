@@ -59,9 +59,12 @@ pub(crate) struct PreviewRows {
     pub text: String,
     pub lines: Vec<(Line<'static>, Vec<RowLink>)>,
     pub ranges: Vec<Range<usize>>,
+    pub title_padding: Vec<usize>,
 }
 
 pub(crate) struct SourceLine {
+    /// Original character column at each terminal cell, excluding title padding.
+    pub(crate) columns: Vec<Vec<usize>>,
     pub(crate) rows: Vec<(Line<'static>, Vec<RowLink>)>,
     pub(crate) links: Vec<SourceLabel>,
     /// Styles keyed by source bytes, before Markdown markers and destinations are hidden.
@@ -309,7 +312,9 @@ impl Markdown {
                 source_lines.move_to(range.start, renderer.text.len());
                 let line = source_lines.current;
                 let start = source_lines.starts[line];
+                let before = renderer.text.len();
                 renderer.write_link(&label, dest_url.to_string());
+                source_lines.source_bytes.push((before, range.start));
                 source_lines.labels[line].push(SourceLabel {
                     bytes: range.start - start..range.end - start,
                     label,
@@ -334,7 +339,7 @@ impl Markdown {
             }
         }
 
-        source_lines.rows(renderer.finish(), width, lines)
+        source_lines.rows(source, renderer.finish(), width, lines)
     }
 
     #[cfg(test)]
@@ -348,7 +353,20 @@ impl Markdown {
             .iter()
             .map(|row| self.linked_row(row.clone(), width))
             .collect();
+        let title_padding = self
+            .styles
+            .iter()
+            .filter_map(|span| {
+                let start = span.bytes.start;
+                let at_start = start == 0 || self.text[..start].ends_with('\n');
+                (at_start
+                    && span.style.bg == Some(TITLE_BACKGROUND)
+                    && self.text[start..].starts_with(' '))
+                .then_some(start)
+            })
+            .collect();
         PreviewRows {
+            title_padding,
             text: self.text,
             lines,
             ranges,
@@ -445,6 +463,7 @@ struct SourceLines {
     rendered: Vec<Range<usize>>,
     labels: Vec<Vec<SourceLabel>>,
     source_styles: Vec<Vec<StyledText>>,
+    source_bytes: Vec<(usize, usize)>,
     current: usize,
 }
 
@@ -456,6 +475,7 @@ impl SourceLines {
         let rendered = vec![0..0; starts.len()];
 
         Self {
+            source_bytes: Vec::new(),
             labels: (0..starts.len()).map(|_| Vec::new()).collect(),
             source_styles: vec![Vec::new(); starts.len()],
             starts,
@@ -508,13 +528,67 @@ impl SourceLines {
             let mut line = self.current;
             for chunk in text.split_inclusive('\n') {
                 self.move_to(self.starts[line], renderer.text.len());
+                let before = renderer.text.len();
                 renderer.write(chunk);
+                let start = self.starts[line];
+                let end = self
+                    .starts
+                    .get(line + 1)
+                    .copied()
+                    .unwrap_or(renderer.source.len());
+                self.map_text(renderer, before, start..end, chunk);
                 line = (line + 1).min(self.starts.len() - 1);
             }
             return;
         }
 
-        renderer.render(event, range);
+        let before = renderer.text.len();
+        let content = match &event {
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) | Event::Code(text) => {
+                Some(text.clone())
+            }
+            _ => None,
+        };
+        renderer.render(event, range.clone());
+        if let Some(text) = content {
+            self.map_text(renderer, before, range, &text);
+        } else if before < renderer.text.len() {
+            self.source_bytes.push((before, offset));
+        }
+    }
+
+    // Parser offsets survive hidden delimiters and decoded entities. Text is
+    // written after any generated prefix, with each tab expanded by write().
+    fn map_text(
+        &mut self,
+        renderer: &Renderer<'_>,
+        before: usize,
+        range: Range<usize>,
+        text: &str,
+    ) {
+        let rendered = &renderer.text[before..];
+        if rendered.is_empty() {
+            return;
+        }
+        let original = &renderer.source[range.clone()];
+        let Some(start) = original.find(text) else {
+            self.source_bytes.push((before, range.start));
+            return;
+        };
+
+        let mut end = renderer.text.len();
+        let first = self.source_bytes.len();
+        for (byte, ch) in text.char_indices().rev() {
+            let width = match ch {
+                '\t' => TAB_SPACES.len(),
+                '\n' => 1,
+                ch if ch.is_control() => '�'.len_utf8(),
+                _ => ch.len_utf8(),
+            };
+            end = end.saturating_sub(width).max(before);
+            self.source_bytes.push((end, range.start + start + byte));
+        }
+        self.source_bytes[first..].reverse();
     }
 
     fn move_to(&mut self, source_offset: usize, rendered_offset: usize) {
@@ -526,7 +600,13 @@ impl SourceLines {
         }
     }
 
-    fn rows(mut self, markdown: Markdown, width: usize, lines: Range<usize>) -> Vec<SourceLine> {
+    fn rows(
+        mut self,
+        source: &str,
+        markdown: Markdown,
+        width: usize,
+        lines: Range<usize>,
+    ) -> Vec<SourceLine> {
         self.rendered[self.current].end = markdown.text.len();
         lines
             .map(|line| {
@@ -537,6 +617,7 @@ impl SourceLines {
                 let text = slice.trim_matches('\n');
                 if text.is_empty() {
                     return SourceLine {
+                        columns: vec![Vec::new()],
                         rows: vec![(Line::default(), Vec::new())],
                         links,
                         source_styles,
@@ -553,12 +634,36 @@ impl SourceLines {
                     .map(|offset| offset - start)
                     .collect();
 
-                let rows = wrapped_ranges(text, width, &fitted_rows, !links.is_empty())
-                    .into_iter()
-                    .map(|row| markdown.linked_row(start + row.start..start + row.end, width))
+                let line_start = self.starts[line];
+                let line_end = self
+                    .starts
+                    .get(line + 1)
+                    .map_or(source.len(), |next| next - 1);
+                let offsets: Vec<_> = source[line_start..line_end]
+                    .char_indices()
+                    .map(|(byte, _)| line_start + byte)
                     .collect();
+                let mut rows = Vec::new();
+                let mut columns = Vec::new();
+                for row in wrapped_ranges(text, width, &fitted_rows, !links.is_empty()) {
+                    let mut cells = Vec::new();
+                    for (byte, glyph) in text[row.clone()].grapheme_indices(true) {
+                        let rendered = start + row.start + byte;
+                        let index = self
+                            .source_bytes
+                            .partition_point(|&(offset, _)| offset <= rendered);
+                        let source_byte = self.source_bytes[..index]
+                            .last()
+                            .map_or(line_start, |&(_, byte)| byte);
+                        let column = offsets.partition_point(|&offset| offset < source_byte);
+                        cells.extend(std::iter::repeat_n(column, usize::from(glyph.cell_width())));
+                    }
+                    columns.push(cells);
+                    rows.push(markdown.linked_row(start + row.start..start + row.end, width));
+                }
 
                 SourceLine {
+                    columns,
                     rows,
                     links,
                     source_styles,

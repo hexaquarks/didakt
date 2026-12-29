@@ -318,8 +318,7 @@ impl Hybrid {
                     &line.source_styles,
                 );
             } else {
-                self.hits
-                    .rendered(source, &widget.lines()[source], line, skipped, visible);
+                self.hits.rendered(source, line, skipped, visible);
                 for ((row, links), y) in line.rows.iter().skip(skipped).zip(y..line_area.bottom()) {
                     let bounds = Rect::new(area.x, y, area.width, 1);
                     frame.render_widget(row, bounds);

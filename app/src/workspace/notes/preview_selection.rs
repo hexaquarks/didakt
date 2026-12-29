@@ -35,10 +35,23 @@ impl Selection {
             return;
         };
         let row = &layout.ranges[index];
+        if bytes.end <= row.start || row.end <= bytes.start {
+            return;
+        }
+
+        // The inverse title fill has the same monochrome treatment as selected
+        // text. Lift it while selecting so only the selected cells are reversed.
+        for point in area.positions() {
+            let cell = &mut frame.buffer_mut()[point];
+            if cell.bg == theme::LAVENDER {
+                cell.set_style(theme::text());
+            }
+        }
         let mut x = area.x;
         for (offset, glyph) in layout.text[row.clone()].grapheme_indices(true) {
             let width = glyph_width(glyph).min(area.right() - x);
-            if bytes.contains(&(row.start + offset)) {
+            let position = row.start + offset;
+            if bytes.contains(&position) && layout.title_padding.binary_search(&position).is_err() {
                 frame
                     .buffer_mut()
                     .set_style(Rect::new(x, area.y, width, 1), theme::text_selection());
@@ -53,8 +66,15 @@ fn glyph_at(layout: &PreviewRows, index: usize, column: u16) -> Option<usize> {
     let mut x = 0;
     let mut last = None;
     for (offset, glyph) in layout.text[row.clone()].grapheme_indices(true) {
-        last = Some(row.start + offset);
         x += glyph_width(glyph);
+        if layout
+            .title_padding
+            .binary_search(&(row.start + offset))
+            .is_ok()
+        {
+            continue;
+        }
+        last = Some(row.start + offset);
         if column < x {
             break;
         }
@@ -119,8 +139,17 @@ impl Preview {
             return None;
         }
 
-        let text = &self.layout().text;
-        let selected = text[self.selection.bytes(text)?].to_owned();
+        let layout = self.layout();
+        let bytes = self.selection.bytes(&layout.text)?;
+        let mut selected = String::new();
+        let mut start = bytes.start;
+        for &pad in &layout.title_padding {
+            if bytes.contains(&pad) {
+                selected.push_str(&layout.text[start..pad]);
+                start = pad + 1;
+            }
+        }
+        selected.push_str(&layout.text[start..bytes.end]);
         if yank {
             self.clear_selection();
         }
@@ -151,7 +180,9 @@ impl Preview {
                 else {
                     return false;
                 };
-                (first.start, first.start)
+                let padding = layout.title_padding.binary_search(&first.start).is_ok();
+                let start = first.start + usize::from(padding);
+                (start, start)
             }
         };
         let text = &layout.text;
@@ -170,7 +201,7 @@ impl Preview {
                 .grapheme_indices(true)
                 .nth(1)
                 .map(|(byte, _)| head + byte),
-            KeyCode::Home => Some(line.start),
+            KeyCode::Home => glyph_at(layout, row, 0),
             KeyCode::End => glyph_at(layout, row, u16::MAX),
             KeyCode::Up | KeyCode::Down => {
                 let column = text[line.start..head]
@@ -188,7 +219,16 @@ impl Preview {
             }
             _ => return false,
         };
-        let head = next.unwrap_or(head);
+        let head = next.filter(|&byte| byte < text.len()).unwrap_or(head);
+        let head = if layout.title_padding.binary_search(&head).is_ok() {
+            if key.code == KeyCode::Left {
+                head.saturating_sub(1)
+            } else {
+                head + 1
+            }
+        } else {
+            head
+        };
         let row = layout
             .ranges
             .partition_point(|range| range.start <= head)

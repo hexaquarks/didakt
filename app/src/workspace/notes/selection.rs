@@ -78,61 +78,13 @@ impl Hits {
     pub(super) fn rendered(
         &mut self,
         line: usize,
-        source: &str,
         rendered: &SourceLine,
         skip: usize,
         height: u16,
     ) {
-        // Match whole styled runs so title padding and hidden Markdown markers
-        // do not move the start of a drag into the next word.
-        let mut byte = 0;
-        let mut column = 0;
-        let mut labels = rendered.links.iter().peekable();
-        for (index, (row, links)) in rendered
-            .rows
-            .iter()
-            .take(skip + usize::from(height))
-            .enumerate()
-        {
-            let mut cells = Vec::new();
-            for span in &row.spans {
-                let text = span.content.as_ref();
-                if let Some(link) = links
-                    .iter()
-                    .find(|link| link.columns.contains(&cells.len()))
-                    && let Some(label) =
-                        labels.next_if(|label| label.destination == link.destination)
-                {
-                    cells.extend(std::iter::repeat_n(
-                        DataCursor(line, column),
-                        usize::from(text.cell_width()),
-                    ));
-                    byte = label.bytes.end;
-                    column = source[..byte].chars().count();
-                    continue;
-                }
-
-                let content = text.trim();
-                let offset = source[byte..]
-                    .find(text)
-                    .or_else(|| source[byte..].find(content));
-                if let Some(gap) = offset {
-                    column += source[byte..byte + gap].chars().count();
-                    byte += gap;
-                }
-
-                for glyph in text.graphemes(true) {
-                    let width = usize::from(glyph_width(glyph));
-                    cells.extend(std::iter::repeat_n(DataCursor(line, column), width));
-                    if source[byte..].starts_with(glyph) {
-                        column += glyph.chars().count();
-                        byte += glyph.len();
-                    }
-                }
-            }
-            if index >= skip {
-                self.rows.push(cells);
-            }
+        for row in rendered.columns.iter().skip(skip).take(usize::from(height)) {
+            self.rows
+                .push(row.iter().map(|&column| DataCursor(line, column)).collect());
         }
     }
 
@@ -412,6 +364,36 @@ mod tests {
     }
 
     #[test]
+    fn rendered_offsets_survive_tabs_entities_and_hidden_delimiters() {
+        for (prefix, start) in [("left\t", 8), ("A &amp; ", 4), ("**bold** ", 5)] {
+            for mode in [Standard, Vim] {
+                let source = format!("first\n{prefix}right");
+                let mut editor = MarkdownEditor::new(&source);
+                let mut terminal = Terminal::new(TestBackend::new(32, 5)).unwrap();
+                terminal
+                    .draw(|frame| editor.draw(frame, frame.area(), true, mode, false))
+                    .unwrap();
+
+                let x = if mode == Vim { start + 2 } else { start };
+                drag(Body::Editor(&mut editor), mode, (x, 1), (x + 4, 1));
+                assert_eq!(
+                    editor.selected_text().as_deref(),
+                    Some("right"),
+                    "{source:?}"
+                );
+                let y = KeyCode::Char('y').into();
+                if mode == Vim {
+                    assert_eq!(editor.copy_key(y).as_deref(), Some("right"));
+                    assert_eq!(editor.source(), source);
+                } else {
+                    assert!(editor.handle_key(y, mode));
+                    assert_eq!(editor.source(), format!("first\n{prefix}y"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn standard_drag_preserves_wraps_and_hard_breaks_until_replacement() {
         let mut editor = MarkdownEditor::new("one two three\nfour **five**");
         let mut terminal = Terminal::new(TestBackend::new(9, 6)).unwrap();
@@ -424,6 +406,27 @@ mod tests {
         assert_eq!(editor.copy_key(y), None);
         assert!(editor.handle_key(y, Standard));
         assert_eq!(editor.source(), "one y **five**");
+    }
+
+    #[test]
+    fn preview_heading_selection_excludes_padding_and_stands_out_in_monochrome() {
+        let mut preview = Preview::default();
+        preview.replace_source("# Heading".into());
+        let mut terminal = Terminal::new(TestBackend::new(24, 4)).unwrap();
+        terminal
+            .draw(|frame| preview.draw(frame, frame.area(), true))
+            .unwrap();
+
+        for _ in 0..3 {
+            assert!(preview.selection_key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)));
+        }
+        terminal
+            .draw(|frame| preview.draw(frame, frame.area(), true))
+            .unwrap();
+        let mut buffer = terminal.backend().buffer().clone();
+        theme::apply_monochrome(&mut buffer);
+        assert_ne!(buffer[(3, 0)].modifier, buffer[(4, 0)].modifier);
+        assert_eq!(preview.copy_key(copy(), Standard).as_deref(), Some("Hea"));
     }
 
     #[test]
