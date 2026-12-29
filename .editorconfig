@@ -4,6 +4,6 @@ root = true
 indent_style = space
 indent_size = 4
 
-[tests/fixtures/**]
+[app/tests/fixtures/**]
 trim_trailing_whitespace = false
 insert_final_newline = false
