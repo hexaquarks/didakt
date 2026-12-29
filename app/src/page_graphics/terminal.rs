@@ -181,7 +181,7 @@ impl GraphicsBackend {
             let cell = picker.font_size();
             let width = u32::from(cells.width) * u32::from(cell.width);
             let height = u32::from(cells.height) * u32::from(cell.height);
-            if width.max(height) > MAX_THUMBNAIL_UPLOAD_EDGE_PIXELS {
+            if width.max(height) > MAX_INLINE_UPLOAD_EDGE_PIXELS {
                 return Self::halfblocks(cell).prepare_thumbnail(raster, cells, reader_page);
             }
         }
