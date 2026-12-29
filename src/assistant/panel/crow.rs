@@ -4,7 +4,11 @@ use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
-use ratatui::{Frame, layout::Rect, style::Color};
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Color, Modifier, Style},
+};
 
 use crate::page_graphics::{Thumbnail, ThumbnailRenderer};
 use crate::theme::{self, ThemeName};
@@ -290,6 +294,12 @@ impl Crow {
             return;
         }
 
+        // The Terminal theme maps both normal and muted ink to the default foreground.
+        let mut body = Style::default().fg(theme::MUTED).bg(Color::Reset);
+        if self.artwork.borrow().theme == ThemeName::Terminal {
+            body = body.add_modifier(Modifier::DIM);
+        }
+
         let left = area.x + (area.width - width) / 2;
         let top = area.y + (area.height - rows.len() as u16) / 2;
         let buffer = frame.buffer_mut();
@@ -307,10 +317,7 @@ impl Crow {
                     buffer[(eye_x, y)].set_char(eye).set_fg(theme::TEAL);
                 } else {
                     // A reset background lets theme painting distinguish half blocks from PDF pixels.
-                    buffer[(x, y)]
-                        .set_char(glyph)
-                        .set_fg(theme::MUTED)
-                        .set_bg(Color::Reset);
+                    buffer[(x, y)].set_char(glyph).set_style(body);
                 }
             }
         }
@@ -411,6 +418,7 @@ mod tests {
     fn fallback_keeps_the_eye_and_side_margins_or_leaves_the_history_blank() {
         for (width, height, art_width) in [(48, 16, 16), (32, 13, 12), (23, 16, 0), (48, 5, 0)] {
             let crow = Crow::default();
+            crow.begin_frame(ThemeName::Terminal, false);
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal
                 .draw(|frame| crow.draw(frame, frame.area()))
@@ -426,6 +434,9 @@ mod tests {
                 assert_eq!(ink.count(), 0);
                 continue;
             }
+
+            let body = ink.clone().find(|cell| cell.symbol() == "█").unwrap();
+            assert!(body.modifier.contains(Modifier::DIM));
 
             let eye = ink.filter(|cell| cell.symbol() == "●").collect::<Vec<_>>();
             assert_eq!(eye.len(), 1);
