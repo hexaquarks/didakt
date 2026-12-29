@@ -293,7 +293,7 @@ fn windows_missing_mutool_preserves_the_pdf_for_retry() {
     if let Some(directory) = env::var_os(FIXTURE) {
         let cache = PdfCache::new(directory.into());
         let error = cache.open(&id, "offline").unwrap_err();
-        assert!(error.to_string().contains("mutool.exe"));
+        assert_eq!(error.to_string(), "PDF reader missing. Reinstall Didakt.");
         return;
     }
 

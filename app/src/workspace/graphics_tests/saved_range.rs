@@ -89,7 +89,7 @@ fn missing_or_invalid_replacement_does_not_resurrect_a_queued_document() {
 }
 
 #[test]
-fn mutool_failures_distinguish_missing_and_denied_for_imported_pdfs() {
+fn windows_and_unix_mutool_failures_distinguish_missing_and_denied() {
     use crate::workspace::reader::{Reader, Recovery};
     use std::io::ErrorKind;
 
@@ -99,7 +99,7 @@ fn mutool_failures_distinguish_missing_and_denied_for_imported_pdfs() {
     workspace.reader = Some(Reader::new(test_paper(id)));
 
     let missing = if cfg!(windows) {
-        "PATH"
+        "Reinstall Didakt."
     } else {
         "MuPDF installation"
     };
@@ -115,6 +115,7 @@ fn mutool_failures_distinguish_missing_and_denied_for_imported_pdfs() {
         assert!(reader.recovery() == Some(Recovery::Retry));
         let screen = render(&workspace);
         assert!(screen.contains(message), "{screen}");
+        assert!(!screen.contains("PATH"), "{screen}");
     }
 
     let reader = workspace.reader.as_mut().unwrap();

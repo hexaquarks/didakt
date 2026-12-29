@@ -145,9 +145,9 @@ impl OpenFailure {
             .and_then(|cause| cause.downcast_ref::<DamagedCopy>());
         let (message, retry) = if let Some(cause) = crate::pdf::MutoolFailure::cause(&error) {
             let message = if cause == ErrorKind::PermissionDenied {
-                "Cannot run mutool. Check execution permissions."
+                "Cannot run the PDF reader. Check execution permissions."
             } else if cfg!(windows) && cause == ErrorKind::NotFound {
-                "Cannot run mutool.exe. Check PATH and restart Didakt."
+                crate::pdf::MutoolFailure::MISSING_BUNDLED_READER
             } else {
                 "Cannot run mutool. Check the MuPDF installation."
             };

@@ -553,6 +553,8 @@ fn read_open_geometry(file: fs::File, path: &Path) -> io::Result<PageGeometry> {
 pub(crate) struct MutoolFailure(io::Error);
 
 impl MutoolFailure {
+    pub(crate) const MISSING_BUNDLED_READER: &str = "PDF reader missing. Reinstall Didakt.";
+
     pub(crate) fn cause(error: &io::Error) -> Option<io::ErrorKind> {
         let failure = error.get_ref()?.downcast_ref::<Self>()?;
         Some(failure.0.kind())
@@ -562,9 +564,7 @@ impl MutoolFailure {
 impl std::fmt::Display for MutoolFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if cfg!(windows) && self.0.kind() == io::ErrorKind::NotFound {
-            return formatter.write_str(
-                "PDF reading requires MuPDF. Add mutool.exe to PATH and restart Didakt.",
-            );
+            return formatter.write_str(Self::MISSING_BUNDLED_READER);
         }
         write!(formatter, "Could not run MuPDF (mutool run): {}", self.0)
     }
@@ -1132,7 +1132,7 @@ mod tests {
 
         if cfg!(windows) {
             assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-            assert!(error.to_string().contains("mutool.exe"));
+            assert_eq!(error.to_string(), "PDF reader missing. Reinstall Didakt.");
         } else {
             assert_eq!(error.kind(), io::ErrorKind::Other);
             assert!(error.to_string().contains("mutool run"));
