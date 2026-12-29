@@ -984,7 +984,14 @@ impl Workspace {
 
     fn handle_assistant_key(&mut self, key: KeyEvent) -> bool {
         let (assistant, paper) = self.assistant_with_paper();
-        assistant.handle_chat_key(key, paper)
+        match assistant.handle_chat_key(key, paper) {
+            crate::assistant::ChatKey::Ignored => false,
+            crate::assistant::ChatKey::Handled => true,
+            crate::assistant::ChatKey::ChooseLevel => {
+                self.choice_picker = Some(choice_picker::Picker::explanation_level(assistant));
+                true
+            }
+        }
     }
 
     fn assistant_with_paper(&mut self) -> (&mut Assistant, Option<ChatPaper<'_>>) {

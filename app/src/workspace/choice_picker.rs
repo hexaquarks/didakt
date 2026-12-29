@@ -16,6 +16,7 @@ use super::{
     view,
 };
 use crate::{
+    assistant::{Assistant, ExplanationLevel},
     discovery::{Feed, PublicationWindow},
     projects::ProjectId,
     theme,
@@ -31,6 +32,7 @@ const POINTER_WIDTH: u16 = 2;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Choice {
+    ExplanationLevel(Option<ExplanationLevel>),
     NoteType(Kind),
     Project(Option<ProjectId>),
     NoteOrder(Sort),
@@ -77,6 +79,28 @@ impl Picker {
         }
     }
 
+    pub(super) fn explanation_level(assistant: &Assistant) -> Self {
+        let default = format!("Use Settings    {}", assistant.default_level.label());
+        let inherit = (Choice::ExplanationLevel(None), default);
+        let levels = ExplanationLevel::ALL.map(|level| {
+            let description = match level {
+                ExplanationLevel::Beginner => "Everyday language",
+                ExplanationLevel::Novice => "Definitions and examples",
+                ExplanationLevel::Intermediate => "Methods and assumptions",
+                ExplanationLevel::Advanced => "Design choices and limitations",
+                ExplanationLevel::Expert => "Technical details and uncertainty",
+            };
+            let label = format!("{:<16}{description}", level.label());
+            (Choice::ExplanationLevel(Some(level)), label)
+        });
+
+        Self::new(
+            "Explanation level for this chat",
+            Choice::ExplanationLevel(assistant.level_override()),
+            std::iter::once(inherit).chain(levels),
+        )
+    }
+
     fn selected(&self) -> Option<Action> {
         self.cursor
             .selected(&self.options)
@@ -95,6 +119,16 @@ impl Picker {
                         if visible && key.kind == KeyEventKind::Press =>
                     {
                         return self.selected();
+                    }
+                    (KeyCode::Char(direction @ ('n' | 'p')), KeyModifiers::CONTROL)
+                        if matches!(self.current, Choice::ExplanationLevel(_)) =>
+                    {
+                        let arrow = if direction == 'n' {
+                            KeyCode::Down
+                        } else {
+                            KeyCode::Up
+                        };
+                        self.cursor.select_key(arrow, &self.options);
                     }
                     (KeyCode::Tab, KeyModifiers::NONE) => {
                         self.cursor.select_key(KeyCode::Down, &self.options)
@@ -153,7 +187,14 @@ impl Picker {
                     "○ "
                 };
                 let available = row.width.saturating_sub(POINTER_WIDTH + MARKER_WIDTH);
-                let label = project_label(name, usize::from(available));
+                let label = match choice {
+                    Choice::ExplanationLevel(Some(level))
+                        if name.len() > usize::from(available) =>
+                    {
+                        level.label().to_owned()
+                    }
+                    _ => project_label(name, usize::from(available)),
+                };
                 let line = Line::from(vec![Span::raw(marker), Span::raw(label)]);
                 let line = theme::choice_line(line, focused, true);
 
@@ -202,6 +243,7 @@ impl Workspace {
         self.choice_picker = None;
         if let Action::Select(choice) = action {
             match choice {
+                Choice::ExplanationLevel(level) => self.assistant.select_level(level),
                 Choice::NoteType(kind) => self.all_notes.apply_kind(kind),
                 Choice::Project(project) => self.all_notes.apply_project(project),
                 Choice::NoteOrder(sort) => self.all_notes.apply_sort(sort),

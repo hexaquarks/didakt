@@ -277,6 +277,7 @@ export const shortcuts: ShortcutSection[] = [
             {
                 name: 'Conversation',
                 bindings: [
+                    ['/level', 'Choose explanation level'],
                     ['←/→', 'Change level with empty draft'],
                     ['prefix d / prefix i', 'Change level while typing'],
                     ['↑/↓', 'Scroll transcript'],

@@ -873,7 +873,8 @@ impl Workspace {
     }
 
     pub(super) fn apply_reading_defaults(&mut self) {
-        self.assistant.default_level = self.editor_settings.chat_level;
+        self.assistant
+            .set_default_level(self.editor_settings.chat_level);
         self.graphics
             .get_mut()
             .set_initial_fit_page(self.editor_settings.pdf_fit == PdfFit::Page);

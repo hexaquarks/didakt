@@ -52,6 +52,9 @@ fn control_navigation_clamps_slash_suggestions() {
     assert!(render_suggestions(&assistant).contains("› /logout"));
     control(&mut assistant, 'n');
     control(&mut assistant, 'n');
+    control(&mut assistant, 'n');
+    assert!(render_suggestions(&assistant).contains("› /level"));
+    control(&mut assistant, 'p');
     assert!(render_suggestions(&assistant).contains("› /model"));
 
     press(&mut assistant, KeyCode::Up, None);

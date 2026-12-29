@@ -1691,6 +1691,7 @@ fn keybindings_show_chat_level_and_transcript_controls() {
     for (keys, action) in [
         ("Ctrl+J", "Focus chat or notes"),
         ("Ctrl-x m", "Switch between AI Chat and Notes"),
+        ("/level", "Choose explanation level"),
         ("←/→", "Change level with empty draft"),
         ("Ctrl-x d / i", "Change level while typing"),
         ("↑/↓", "Scroll transcript"),
