@@ -3637,9 +3637,10 @@ fn paper_tabs_keep_browse_query_through_repeated_plus_switches_and_close_all() {
 }
 
 #[test]
-fn paper_tabs_use_plain_padding_with_no_active_reader_in_every_theme() {
+fn paper_tabs_match_the_tab_fill_at_the_inactive_edge_in_every_theme() {
     let screen = Rect::new(0, 0, 144, 43);
     let strip = Rect::new(0, 0, screen.width, 1);
+    let border = Rect::new(0, 1, screen.width, 1);
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
 
     for name in theme::ThemeName::ALL {
@@ -3653,25 +3654,28 @@ fn paper_tabs_use_plain_padding_with_no_active_reader_in_every_theme() {
         .unwrap();
         let mut workspace = saved_dashboard(&profile, &["Atlas"]);
 
-        let mut check_padding = |workspace: &Workspace, label| {
+        let mut check_edge = |workspace: &Workspace, label| {
             let title = label_in(workspace, screen, strip, label);
-            let padding = Position::new(title.x - 1, title.y);
+            let corner = label_in(workspace, screen, border, "┌");
+            let edge = Position::new(corner.x, strip.y);
             terminal.draw(|frame| workspace.draw(frame)).unwrap();
             let cells = terminal.backend().buffer();
 
-            assert_eq!(cells[padding].symbol(), " ", "{name:?}, {label}");
+            assert_eq!(title.x, edge.x + 1, "{name:?}, {label}");
+            assert_eq!(cells[edge].symbol(), "▐", "{name:?}, {label}");
+            assert_eq!(cells[edge].fg, cells[title].bg, "{name:?}, {label}");
             assert_eq!(
-                cells[padding].bg,
-                name.palette().selection,
+                cells[edge].bg,
+                name.palette().background,
                 "{name:?}, {label}"
             );
         };
 
-        check_padding(&workspace, "+ Find papers");
+        check_edge(&workspace, "+ Find papers");
         workspace.open(profile.paper("Atlas", 1));
         press(&mut workspace, KeyCode::Esc);
         assert!(workspace.active_document().is_none());
-        check_padding(&workspace, "Atlas");
+        check_edge(&workspace, "Atlas");
     }
 }
 

@@ -738,13 +738,10 @@ impl Workspace {
             }
         }
 
-        // Keep the reader's half-cell edge. Inactive tabs use their plain padding
-        // so theme contrast correction doesn't turn the edge into an indicator.
-        if selected.is_some() {
-            let edge = &mut frame.buffer_mut()[(area.x, area.y)];
-            let fill = edge.bg;
-            edge.set_symbol("▐").set_fg(fill).set_bg(theme::CANVAS);
-        }
+        // The pane border crosses the center of the first cell, even with no tabs.
+        let edge = &mut frame.buffer_mut()[(area.x, area.y)];
+        let fill = edge.bg;
+        edge.set_symbol("▐").set_fg(fill).set_bg(theme::CANVAS);
 
         if let Some(press) = drag
             && let Some(point) = press.drag

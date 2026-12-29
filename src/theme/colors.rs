@@ -95,6 +95,11 @@ impl Theme {
             self.color(ink)
         };
 
+        // The inactive tab edge continues the tab fill up to the pane border.
+        if cell.symbol() == "▐" && ink == SELECTION && surface == CANVAS {
+            return;
+        }
+
         // The reader's ink swatches describe document annotations, even on light surfaces.
         if surface != TEXT_SELECTION && cell.symbol() == "■" && matches!(ink, Color::Rgb(..)) {
             cell.fg = ink;
