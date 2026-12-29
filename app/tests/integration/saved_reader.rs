@@ -4110,7 +4110,7 @@ fn paper_tabs_pin_inactive_editions_and_restore_close_after_unpinning() {
     let first = label_in(&workspace, screen, row, "1  Same");
     mouse(&mut workspace, screen, first, MouseEventKind::Moved);
     let view = render_at(&workspace, screen.width, screen.height);
-    let strip = view.lines().next().unwrap();
+    let strip = view.lines().nth(usize::from(row.y)).unwrap();
     assert!(strip.contains('📌'), "{strip}");
     assert!(!strip.contains('×'));
 
