@@ -3310,6 +3310,24 @@ fn passage_notes_wait_for_keyboard_extraction_and_append_once() {
 }
 
 #[test]
+fn quote_with_source_keeps_the_selection_when_notes_cannot_load() {
+    let pdf = include_bytes!("../../tests/fixtures/pixel-smoke.pdf");
+    let (profile, mut workspace, id) = open_reader_fixture(pdf);
+    wait_for_pdf(&mut workspace);
+
+    let store = crate::paper_notes::PaperNotes::new(&profile.path().join("library"));
+    let path = store.path(&id).unwrap();
+    fs::create_dir_all(&path).unwrap();
+
+    quote_by_keyboard(&mut workspace);
+
+    assert!(workspace.notes.visible);
+    assert!(workspace.notes.error().is_some());
+    assert!(workspace.graphics.borrow().selected_passage().is_some());
+    assert!(path.is_dir());
+}
+
+#[test]
 fn passage_notes_load_errors_keep_the_pdf_selection_for_retry() {
     use crate::paper_notes::PaperNotes;
 

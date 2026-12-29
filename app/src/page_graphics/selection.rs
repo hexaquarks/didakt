@@ -2173,6 +2173,25 @@ mod tests {
             key.selection = graphics.selection.span(1);
             key.annotations = graphics.annotations.revision(1);
 
+            assert!(graphics.open_picker(point, false));
+            graphics.move_picker(false);
+            assert_eq!(
+                graphics.focused_passage_action(),
+                Some(PassageAction::RemoveHighlight)
+            );
+            if height >= 5 {
+                graphics.move_picker(false);
+                assert_eq!(
+                    graphics.focused_passage_action(),
+                    Some(PassageAction::QuoteWithSource {
+                        first: 1,
+                        last: 1,
+                        passage: "A".into(),
+                    })
+                );
+            }
+            graphics.dismiss_picker();
+
             assert!(graphics.open_picker(point, true));
             let actions = graphics
                 .selection
@@ -2380,6 +2399,21 @@ mod tests {
         assert!(!graphics.open_picker(Position::new(10, 2), true));
         assert_eq!(graphics.selection.selected_text(), " ");
         assert!(graphics.selection.picker.is_empty());
+    }
+
+    #[test]
+    fn keyboard_menu_keeps_the_selection_when_no_actions_fit() {
+        let mut graphics = picker_reader(1);
+        assert!(!graphics.open_selection_menu(false));
+
+        let cursor = Cursor { page: 1, index: 0 };
+        graphics.selection.pages.insert(1, page("A"));
+        graphics.selection.range = Some((cursor, cursor));
+        graphics.painted_area = Rect::ZERO;
+
+        assert!(!graphics.open_selection_menu(false));
+        assert!(!graphics.picker_open());
+        assert_eq!(graphics.selected_passage().as_deref(), Some("A"));
     }
 
     #[test]
