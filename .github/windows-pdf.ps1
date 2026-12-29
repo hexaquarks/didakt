@@ -27,5 +27,10 @@ Copy-Item "$tools/COPYING.txt" "$stage/MuPDF-COPYING.txt"
 Add-Content -Path Cargo.toml -Encoding utf8 -Value @'
 
 [package.metadata.dist]
-include = ["target/windows-pdf/mutool.exe", "target/windows-pdf/MuPDF-COPYING.txt"]
+auto-includes = false
+include = [
+    "LICENSE",
+    "target/windows-pdf/mutool.exe",
+    "target/windows-pdf/MuPDF-COPYING.txt",
+]
 '@
