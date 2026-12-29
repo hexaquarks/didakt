@@ -677,6 +677,12 @@ fn create_add_unlink_archive_and_restore_keep_saved_paper_and_other_project() {
     app.wait("Saved papers");
     app.click("Manage projects", 0);
     app.wait("No active projects");
+    let empty = app.screen();
+    assert_eq!(empty.matches("New project").count(), 2, "{empty}");
+    assert!(empty.contains("Open project"), "{empty}");
+    app.press(KeyCode::Char('f'));
+    assert_eq!(app.screen(), empty);
+
     app.press(KeyCode::Char('n'));
     app.wait("Project name");
     assert!(app.workspace.handle_paste("Cancelled project".into()));

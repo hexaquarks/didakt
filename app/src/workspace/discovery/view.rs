@@ -25,7 +25,8 @@ use crate::{
     scrollbar::{ListRows, ListScroll},
     theme,
     workspace::{
-        Workspace,
+        Workspace, cite,
+        keybindings::{ABSTRACT_HINT, ACTIONS_HINT},
         library::{
             PaperPreview,
             row::{metadata_line, publication_line},
@@ -2671,6 +2672,15 @@ pub(in crate::workspace) fn footer_controls(workspace: &Workspace, footer: &mut 
 
     if dismiss.is_none() && workspace.browse_can_go_back() {
         footer.shortcut(escape, "Esc", "Back");
+    }
+
+    if discovery.paper_has_focus() && discovery.idle_search() {
+        footer.disabled_shortcuts(&[
+            (ABSTRACT_HINT, "Abstract"),
+            (ACTIONS_HINT, "Actions"),
+            (cite::HINT, "Cite"),
+            ("i", "Findings"),
+        ]);
     }
 
     if paper_selected {

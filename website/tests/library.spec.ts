@@ -139,7 +139,15 @@ test('a queue with no saved papers offers discovery beside the empty message', a
         await expect(papers).toHaveCount(remaining - 1);
     }
 
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await expect(search).toBeDisabled();
+    await expect(button(page, 'x Remove')).toBeDisabled();
+    await expect(button(page, 'a Actions')).toBeDisabled();
+
     await button(await openTree(page), /Reading queue/).click();
+    await expect(search).toBeDisabled();
+    await expect(button(page, 'f Finish')).toBeDisabled();
+    await expect(button(page, 'y Cite')).toBeDisabled();
     await expect(page.locator('.empty .invitation img')).toBeVisible();
     await button(page.locator('.empty'), 'Enter Browse papers').click();
 

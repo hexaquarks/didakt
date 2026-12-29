@@ -774,6 +774,7 @@ impl Workspace {
                     self.focus_pane(Focus::Navigation);
                 }
             }
+            KeyCode::Char('/' | 's' | 't' | 'f' | 'r') if notes.pristine() => {}
             KeyCode::Char('/') => notes.start_search(),
             KeyCode::Char('s') if notes.behind.is_none() => {
                 let subjects = self.discovery.followed_in(crate::discovery::Sources::ALL);

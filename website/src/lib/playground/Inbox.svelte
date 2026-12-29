@@ -276,7 +276,11 @@
                 <strong>{paper ? 'Open' : folded.includes(selected.date) ? 'Expand' : 'Collapse'}</strong>
             </button>
         {/if}
-        {#if paper}
+        {#if invitation}
+            <button disabled><kbd>a</kbd> Actions</button>
+            <button disabled><kbd>m</kbd> Mark read</button>
+            <button disabled><kbd>y</kbd> Cite</button>
+        {:else if paper}
             <button onclick={() => key('a')}><kbd>a</kbd> Actions</button>
             <button onclick={() => key('m')}>
                 <kbd>m</kbd>

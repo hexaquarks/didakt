@@ -1976,6 +1976,12 @@ fn browse_subjects_opens_the_tree_and_returns_to_the_first_follow() {
             "{welcome}"
         );
         assert!(welcome.contains("b  Browse subjects"), "{welcome}");
+        if width == 144 {
+            assert!(welcome.contains("m  Mark read"), "{welcome}");
+            click_label(&mut workspace, width, height, "Mark read");
+            press(&mut workspace, KeyCode::Char('m'), KeyModifiers::NONE);
+            assert_eq!(render(&workspace, width, height), welcome);
+        }
 
         click_label(&mut workspace, width, height, "Browse subjects");
         let browser = render(&workspace, width, height);

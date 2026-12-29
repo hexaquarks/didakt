@@ -346,7 +346,7 @@
         const index = visible.indexOf(w.project);
         if (key === 'n') {
             w.dialog = 'project-name';
-        } else if (key === 'f') {
+        } else if (key === 'f' && !firstProject) {
             w.showArchived = !w.showArchived;
             w.selectVisibleProject();
         } else if (index === -1) {
@@ -457,7 +457,7 @@
             return true;
         }
 
-        if (key === '/') {
+        if (key === '/' && !emptyCollection) {
             searchPapers();
             return true;
         }
@@ -631,9 +631,7 @@
         </span>
         {#if choosing}
             <span class="muted">{w.managerProjects.length} {w.showArchived ? 'archived' : 'active'}</span>
-            {#if !firstProject}
-                <button class="accent" onclick={() => manageProject('n')}><kbd>n</kbd> New project</button>
-            {/if}
+            <button class="accent" onclick={() => manageProject('n')}><kbd>n</kbd> New project</button>
         {:else if !notebook}
             {#if !browsing}
                 <span class="muted">{results.length} {results.length === 1 ? 'paper' : 'papers'}</span>
@@ -785,6 +783,7 @@
                         aria-label={notes ? 'Search notes' : 'Search papers'}
                         type="text"
                         value={searchDraft ?? w.search}
+                        disabled={emptyCollection}
                         bind:this={search}
                         onfocus={() => {
                             suggestion = -1;
@@ -1015,15 +1014,19 @@
             </button>
         {/if}
         {#if choosing}
-            {#if w.managerProjects.length && !w.showArchived}
-                <button onclick={() => manageProject('Enter')}><kbd>Enter</kbd> Open project</button>
+            {#if firstProject || (w.managerProjects.length && !w.showArchived)}
+                <button disabled={firstProject} onclick={() => manageProject('Enter')}>
+                    <kbd>Enter</kbd> Open project
+                </button>
             {/if}
-            <button onclick={() => manageProject('f')}>
+            <button disabled={firstProject} onclick={() => manageProject('f')}>
                 <kbd>f</kbd>
                 {w.showArchived ? 'Show active' : 'Show archived'}
             </button>
-            {#if w.managerProjects.length}
-                <button onclick={() => manageProject('a')}><kbd>a</kbd> Actions</button>
+            {#if firstProject || w.managerProjects.length}
+                <button disabled={firstProject} onclick={() => manageProject('a')}>
+                    <kbd>a</kbd> Actions
+                </button>
             {/if}
         {:else if notebook}
             <button onclick={() => key('e')}><kbd>e</kbd> Edit</button>
@@ -1057,7 +1060,20 @@
             {/if}
             <button onclick={() => tree.focusFilter()}><kbd>f</kbd> Filter</button>
             <button onclick={() => tree.key('v')}><kbd>v</kbd> Lists</button>
-        {:else if queue && !current && !w.search && w.saved.length && !emptyCollection}
+        {:else if emptyCollection && notes}
+            <button disabled><kbd>Enter</kbd> Open</button>
+        {:else if emptyCollection || idle}
+            {#if browsing}
+                <button disabled><kbd>b</kbd> Abstract</button>
+            {:else}
+                {#if queue}
+                    <button disabled><kbd>f</kbd> Finish</button>
+                {/if}
+                <button disabled><kbd>x</kbd> Remove</button>
+            {/if}
+            <button disabled><kbd>a</kbd> Actions</button>
+            <button disabled><kbd>y</kbd> Cite</button>
+        {:else if queue && !current && !w.search && w.saved.length}
             <button onclick={browseFromQueue}><kbd>Enter</kbd> Browse saved papers</button>
         {:else if current}
             {const page = $derived(w.readings[current.id]?.page ?? 1)}
@@ -1096,6 +1112,10 @@
 </div>
 
 <style>
+    .filter input:disabled {
+        opacity: 0.45;
+    }
+
     .collection {
         height: 100%;
         display: flex;

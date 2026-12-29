@@ -36,6 +36,13 @@ fn empty_queue_can_find_a_first_paper_and_return_without_saving() {
         assert!(rows.nth(2).unwrap().contains(action), "{queue}");
         assert_eq!(queue.matches(action).count(), 1);
 
+        for (binding, label) in [('/', "Search"), ('f', "Finish"), ('x', "Remove")] {
+            click(&mut workspace, &queue, label, width, height);
+            key(&mut workspace, KeyCode::Char(binding));
+            assert!(!workspace.handle_paste("ignored".into()));
+            assert_eq!(wait_at(&mut workspace, message, width, height), queue);
+        }
+
         click(&mut workspace, &queue, action, width, height);
         wait_at(
             &mut workspace,

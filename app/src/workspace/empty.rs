@@ -145,7 +145,7 @@ impl Artwork {
         let width = width.min(area.width);
         let height = height.min(area.height);
         let y = area.y + (area.height - height) / 2;
-        if area.width < width + COLUMNS + GAP || area.height < ROWS + 2 {
+        if area.width < width + COLUMNS + GAP || area.height < ROWS + 1 {
             return Rect::new(area.x + (area.width - width) / 2, y, width, height);
         }
 

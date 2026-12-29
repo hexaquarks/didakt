@@ -59,6 +59,41 @@ fn reader_keys_turn_pages_scroll_and_return_to_the_dashboard() {
 }
 
 #[test]
+fn empty_saved_keeps_inactive_paper_controls_and_a_live_browse_action() {
+    let mut workspace = Workspace::default();
+    let area = Rect::new(0, 0, 144, 43);
+    press(&mut workspace, KeyCode::Tab);
+    let initial = render_at(&workspace, area.width, area.height);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+
+    for (key, label) in [
+        ('/', "Search"),
+        ('f', "All subjects ▾"),
+        ('x', "Remove"),
+        ('a', "Actions"),
+        ('y', "Cite"),
+    ] {
+        let point = dashboard_label(&workspace, area, label);
+        mouse(&mut workspace, area, point, MouseEventKind::Moved);
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let style = terminal.backend().buffer()[point].modifier;
+        assert!(style.contains(ratatui::style::Modifier::DIM), "{label}");
+        assert!(
+            !style.contains(ratatui::style::Modifier::UNDERLINED),
+            "{label}"
+        );
+
+        click(&mut workspace, area, point);
+        press(&mut workspace, KeyCode::Char(key));
+        assert_eq!(render_at(&workspace, area.width, area.height), initial);
+    }
+
+    assert!(initial.contains("i  Import"), "{initial}");
+    press(&mut workspace, KeyCode::Enter);
+    assert!(render_at(&workspace, area.width, area.height).contains("Suggested searches"));
+}
+
+#[test]
 fn an_open_paper_can_be_bookmarked_from_empty_saved_and_added_to_the_queue() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
@@ -75,6 +110,11 @@ fn an_open_paper_can_be_bookmarked_from_empty_saved_and_added_to_the_queue() {
     let bookmark = dashboard_label(&workspace, area, "Bookmark paper");
     click(&mut workspace, area, bookmark);
     wait_for_screen(&mut workspace, "1 paper");
+
+    let filter = dashboard_label(&workspace, area, "All subjects");
+    click(&mut workspace, area, filter);
+    assert!(render_at(&workspace, area.width, area.height).contains("Filter saved papers"));
+    press(&mut workspace, KeyCode::Esc);
 
     let queue = dashboard_label(&workspace, area, "Reading queue");
     click(&mut workspace, area, queue);

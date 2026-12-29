@@ -3307,8 +3307,15 @@ fn all_notes_enter_without_a_selection_keeps_the_empty_list() {
 
     press(&mut workspace, KeyCode::Enter);
     assert!(!workspace.handle_paste("ignored".into()));
-    assert!(screen(&workspace).contains("No notes yet"));
-    assert!(screen(&workspace).contains("Browse papers"));
+    let empty = screen(&workspace);
+    assert!(empty.contains("No notes yet"));
+    assert!(empty.contains("Browse papers"));
+    assert!(empty.contains("Enter  Edit"));
+
+    for key in ['/', 't', 's', 'r', 'f', 'p', 'o'] {
+        press(&mut workspace, KeyCode::Char(key));
+        assert_eq!(screen(&workspace), empty, "empty notes key {key}");
+    }
 
     press(&mut workspace, KeyCode::Char('b'));
     wait_for_text(&mut workspace, "Suggested searches");

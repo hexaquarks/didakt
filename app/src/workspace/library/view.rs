@@ -176,7 +176,7 @@ impl Dashboard {
             title_row.width
         };
         let mut heading = Destination::Saved.heading(title, heading_width);
-        if self.search.is_none() && self.can_filter() {
+        if self.search.is_none() && (self.can_filter() || self.empty()) {
             let count = self.saved_count();
             let noun = if count == 1 { "paper" } else { "papers" };
             let total = format!("  {count} {noun}");
@@ -207,9 +207,16 @@ impl Dashboard {
                 (KeyCode::Enter, "Enter", "Apply"),
                 (KeyCode::Esc, "Esc", "Cancel"),
             ],
-            None if self.can_filter() => {
+            None if self.can_filter() || self.empty() => {
                 let search = (KeyCode::Char('/'), "/", "Search");
                 let subject = (KeyCode::Char('f'), "f", "");
+                if self.empty() {
+                    let full = [IMPORT, search, (subject.0, subject.1, ALL)];
+                    if controls_width(&full, CONTROL_GAP) > usize::from(width) {
+                        return vec![IMPORT];
+                    }
+                }
+
                 let clear = (
                     KeyCode::Char(CLEAR_SAVED_FILTERS_KEY),
                     CLEAR_SAVED_FILTERS_HINT,
@@ -480,8 +487,12 @@ impl Dashboard {
 
             let width = line.width() as u16;
             let bounds = Rect::new(x, area.y, width, 1);
-            frame.render_widget(line, bounds);
-            hits.push((bounds, KeyEvent::from(key)));
+            if self.empty() && matches!(key, KeyCode::Char('/' | 'f')) {
+                frame.render_widget(theme::disabled_control(line), bounds);
+            } else {
+                frame.render_widget(line, bounds);
+                hits.push((bounds, KeyEvent::from(key)));
+            }
             x = bounds.right() + control_gap_after(key, gap) as u16;
         }
     }

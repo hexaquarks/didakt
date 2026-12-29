@@ -947,7 +947,11 @@ impl InboxView {
             .commands
             .iter()
             .any(|(command, _)| *command == Command::Refresh);
-        let needs_footer = !status.offer_browse || !refresh_in_header;
+        let show_inactive = status.offer_browse
+            && refresh_in_header
+            && content.height >= 9
+            && content.width >= MIN_COLUMNS_FOR_WIDE_TOOLS;
+        let needs_footer = !status.offer_browse || !refresh_in_header || show_inactive;
         let keys = u16::from(content.height > 1 && needs_footer);
         let [body, rule, footer] = shortcut_rows(content, keys, MIN_FEED_ROWS);
         draw_footer_rule(frame, rule);
@@ -955,7 +959,16 @@ impl InboxView {
         if status.offer_browse {
             self.scroll.borrow_mut().clear_geometry();
             draw_subject_invitation(frame, body, &controls, &mut hits);
-            self.draw_footer(frame, footer, state, status.retry, &controls, &mut hits);
+            if show_inactive {
+                let actions = theme::shortcuts(&[
+                    (ACTIONS_HINT, "Actions"),
+                    ("m", "Mark read"),
+                    (cite::HINT, "Cite"),
+                ]);
+                frame.render_widget(theme::disabled_control(actions), footer);
+            } else {
+                self.draw_footer(frame, footer, state, status.retry, &controls, &mut hits);
+            }
             return;
         }
 

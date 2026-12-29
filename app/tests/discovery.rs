@@ -634,6 +634,16 @@ fn idle_browse_searches_from_enter_or_an_explicit_question() {
     let idle = render(&workspace, 144, 43);
     assert!(idle.contains("Search papers by topic or title"), "{idle}");
     assert!(idle.contains("Suggested searches"), "{idle}");
+    for (key, label) in [
+        ('b', "Abstract"),
+        ('a', "Actions"),
+        ('y', "Cite"),
+        ('i', "Findings"),
+    ] {
+        assert!(idle.contains(label), "{idle}");
+        press(&mut workspace, KeyCode::Char(key));
+        assert_eq!(render(&workspace, 144, 43), idle);
+    }
     assert!(workspace.take_discovery_update().is_none());
 
     press(&mut workspace, KeyCode::Enter);

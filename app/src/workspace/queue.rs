@@ -473,7 +473,7 @@ impl QueueView {
     }
 
     pub(super) fn key(&mut self, key: KeyCode) -> Option<Action> {
-        if key == KeyCode::Char('/') {
+        if key == KeyCode::Char('/') && self.can_search() {
             self.start_search();
             return None;
         }

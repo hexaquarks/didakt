@@ -309,6 +309,17 @@ impl PaneFooter {
         }
     }
 
+    pub(in crate::workspace) fn disabled_shortcuts(&mut self, bindings: &[(&str, &str)]) {
+        for &binding in bindings {
+            let control = theme::shortcuts(&[binding]);
+            if !self.fits(&control) {
+                break;
+            }
+
+            self.push(theme::disabled_control(control), None);
+        }
+    }
+
     pub(in crate::workspace) fn shortcut(
         &mut self,
         command: StatusCommand,
@@ -689,12 +700,22 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         return;
     }
 
-    if workspace.on_reading_queue()
-        && workspace
-            .dashboard
-            .queue
-            .show_invitation(super::pane_with_shortcuts(content))
-    {
+    let queue = &workspace.dashboard.queue;
+    if workspace.on_reading_queue() && queue.show_invitation(super::pane_with_shortcuts(content)) {
+        // Never shrink the invitation out of view to make room for inactive keys.
+        let [body, _, _] = shortcut_rows(content, 1, min_body_rows);
+        if queue.show_invitation(super::pane_with_shortcuts(body)) {
+            let content = footer_content(content);
+            let mut footer = PaneFooter::new(content.width, 1);
+            footer.disabled_shortcuts(&[
+                ("f", "Finish"),
+                (REMOVE_PAPER_HINT, "Remove"),
+                (ACTIONS_HINT, "Actions"),
+                (cite::HINT, "Cite"),
+            ]);
+            footer.place(pane, content, min_body_rows);
+            layout.footer = footer;
+        }
         return;
     }
     if workspace.on_reading_queue()
@@ -728,9 +749,23 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
             footer.open_shortcut("Open");
         }
     } else if workspace.notes_screen() {
-        workspace.note_controls(&mut footer);
+        if !workspace.all_notes.pristine() {
+            workspace.note_controls(&mut footer);
+        } else if content.height >= 14 {
+            footer.disabled_shortcuts(&[("Enter", "Edit"), ("p", "Paper"), ("o", "Notebook")]);
+        }
     } else if saved {
         saved_controls(workspace, &mut footer, content);
+
+        // Enter already belongs to Browse papers in the empty list.
+        if framed && workspace.dashboard.empty() && footer.lines.is_empty() && content.height >= 12
+        {
+            footer.disabled_shortcuts(&[
+                (REMOVE_PAPER_HINT, "Remove"),
+                (ACTIONS_HINT, "Actions"),
+                (cite::HINT, "Cite"),
+            ]);
+        }
     } else if workspace.on_reading_queue() {
         queue_controls(workspace, &mut footer, available);
     } else {
@@ -832,6 +867,31 @@ fn place_project_manager(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     let message_row = has_message && max_rows > 1;
     let mut footer = PaneFooter::new(content.width, max_rows - usize::from(message_row));
 
+    if !manager.first_project() {
+        manager_controls(manager, &mut footer);
+    } else if !has_message {
+        footer.disabled_shortcuts(&[
+            ("Enter", "Open project"),
+            ("f", "Show archived"),
+            (ACTIONS_HINT, "Actions"),
+        ]);
+    }
+
+    if message_row {
+        footer.max_rows = max_rows;
+        footer.new_row();
+    }
+    if let Some(error) = error {
+        footer.notice(error, true);
+    } else if let Some(feedback) = feedback {
+        footer.notice(feedback, false);
+    }
+
+    footer.place(pane, content, MIN_MANAGER_BODY_ROWS);
+    layout.footer = footer;
+}
+
+fn manager_controls(manager: &crate::workspace::projects::ProjectUi, footer: &mut PaneFooter) {
     for (key, label, command) in manager.manager_shortcuts() {
         if command == KeyCode::Enter {
             footer.open_shortcut(label);
@@ -848,19 +908,6 @@ fn place_project_manager(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         }
         footer.gap = CONTROL_GAP;
     }
-
-    if message_row {
-        footer.max_rows = max_rows;
-        footer.new_row();
-    }
-    if let Some(error) = error {
-        footer.notice(error, true);
-    } else if let Some(feedback) = feedback {
-        footer.notice(feedback, false);
-    }
-
-    footer.place(pane, content, MIN_MANAGER_BODY_ROWS);
-    layout.footer = footer;
 }
 
 impl Workspace {
