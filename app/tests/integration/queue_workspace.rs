@@ -1390,8 +1390,15 @@ fn scrolling_actions_moves_focus_without_finishing_the_paper() {
         .unwrap();
 
     let mut workspace = profile.workspace();
-    enter_queue(&mut workspace);
+
+    // The actions menu snapshots project availability when it opens.
+    let sidebar = wait(&mut workspace, "Manage projects");
+    click(&mut workspace, &sidebar, "Manage projects", WIDTH, HEIGHT);
+    let projects = wait(&mut workspace, "No active projects");
+
+    click(&mut workspace, &projects, "Reading queue", WIDTH, HEIGHT);
     wait(&mut workspace, &paper.title);
+
     let area = ratatui::layout::Rect::new(0, 0, 66, 4);
     let wheel = MouseEvent {
         kind: MouseEventKind::ScrollDown,
