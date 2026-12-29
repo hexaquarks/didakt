@@ -294,6 +294,8 @@ fn cite_footer_clicks_distinguish_selection_from_whole_citation() {
     draw(&dialog, 66, 18);
     let back = dialog.controls.borrow().close.as_position();
     assert!(matches!(dialog.press(back), Action::Close));
+
+    draw(&dialog, 144, 43);
     assert!(matches!(dialog.press(Position::new(0, 0)), Action::Close));
 }
 
