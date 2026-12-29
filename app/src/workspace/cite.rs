@@ -1,11 +1,14 @@
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    time::Instant,
+};
 
-use crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
+    buffer::CellWidth,
     layout::{Constraint, Position, Rect},
     text::Line,
-    widgets::Paragraph,
 };
 
 use crate::{
@@ -15,13 +18,14 @@ use crate::{
     theme,
 };
 
+use super::paper_information::{Layout, Selection};
 use super::{Focus, Workspace, sidebar::Destination, text::truncate, view};
 
 pub(super) const KEY: char = 'y';
 pub(super) const HINT: &str = "y";
 
-const WIDTH: u16 = 78;
-const HEIGHT: u16 = 19;
+const WIDTH: u16 = 86;
+const HEIGHT: u16 = 23;
 const WHEEL_ROWS: usize = 3;
 const COMPACT_STYLE_WIDTH: u16 = "Chicago".len() as u16;
 const INLINE_STYLE_WIDTH: u16 = COMPACT_STYLE_WIDTH + 3;
@@ -31,6 +35,7 @@ struct Controls {
     area: Rect,
     styles: Vec<(Rect, usize)>,
     copy: Rect,
+    excerpt: Rect,
     close: Rect,
     format: Rect,
     format_hidden: bool,
@@ -38,7 +43,7 @@ struct Controls {
 
 enum Action {
     Close,
-    Copy,
+    Copy(Option<String>),
     Stay,
 }
 
@@ -51,7 +56,12 @@ enum CopyState {
 }
 
 pub(super) struct Dialog {
+    title: String,
     edition: String,
+    layout: RefCell<Layout>,
+    selection: Selection,
+    auto_copy: bool,
+    copying_selection: bool,
     missing: String,
     entries: Vec<String>,
     selected: usize,
@@ -93,12 +103,16 @@ impl Workspace {
             return;
         };
 
+        dialog.auto_copy = self.editor_settings.auto_copy;
         match dialog.handle(event) {
             Action::Stay => {}
             Action::Close => self.cite = None,
-            Action::Copy if self.cite_write_pending => dialog.copy = CopyState::Busy,
-            Action::Copy => {
-                let text = dialog.entries[dialog.selected].clone();
+            Action::Copy(_) if self.cite_write_pending => {
+                dialog.copy = CopyState::Busy;
+            }
+            Action::Copy(selection) => {
+                dialog.copying_selection = selection.is_some();
+                let text = selection.unwrap_or_else(|| dialog.entries[dialog.selected].clone());
                 self.graphics.get_mut().copy_citation(text);
                 self.cite_write_pending = true;
                 dialog.copy = CopyState::Writing;
@@ -111,6 +125,10 @@ impl Workspace {
         let Some(copied) = self.graphics.get_mut().take_citation_result() else {
             return false;
         };
+        self.finish_cite_write(copied)
+    }
+
+    fn finish_cite_write(&mut self, copied: bool) -> bool {
         self.cite_write_pending = false;
         let Some(dialog) = &mut self.cite else {
             return false;
@@ -150,6 +168,11 @@ impl Dialog {
             .collect();
 
         Self {
+            title: paper.title.split_whitespace().collect::<Vec<_>>().join(" "),
+            layout: RefCell::default(),
+            selection: Selection::default(),
+            auto_copy: false,
+            copying_selection: false,
             edition: match paper.id {
                 crate::paper::PaperId::Zotero { .. } => crate::citation::short_label(paper),
                 _ => paper.id.label(),
@@ -173,21 +196,92 @@ impl Dialog {
     fn select(&mut self, index: usize) {
         if self.selected != index {
             self.selected = index;
+            self.selection = Selection::default();
+            *self.layout.get_mut() = Layout::default();
+            self.scrollbar.get_mut().cancel_drag();
             self.start.set(0);
             self.copy = CopyState::Idle;
         }
+    }
+
+    pub(super) fn cancel_drag(&mut self) {
+        self.selection.drag = None;
+        self.scrollbar.get_mut().cancel_drag();
+    }
+
+    pub(super) fn scroll_drag(&mut self, now: Instant) -> bool {
+        self.selection
+            .scroll_drag(self.layout.get_mut(), &self.start, self.limit.get(), now)
+    }
+
+    fn copy_selection(&mut self) -> Action {
+        self.selection
+            .text(self.layout.get_mut())
+            .map_or(Action::Stay, |text| Action::Copy(Some(text)))
+    }
+
+    fn dismiss(&mut self) -> Action {
+        if self.selection.active {
+            self.selection = Selection::default();
+            self.copy = CopyState::Idle;
+            Action::Stay
+        } else {
+            Action::Close
+        }
+    }
+
+    fn press(&mut self, point: Position) -> Action {
+        let controls = self.controls.get_mut();
+        if !controls.area.contains(point) {
+            return Action::Close;
+        }
+        if controls.close.contains(point) {
+            return self.dismiss();
+        }
+
+        if controls.format.contains(point) {
+            self.select((self.selected + 1) % self.entries.len());
+        } else if let Some(&(_, index)) = controls
+            .styles
+            .iter()
+            .find(|(rect, _)| rect.contains(point))
+        {
+            self.select(index);
+        } else if let Some(index) = self.layout.get_mut().hit(point, self.start.get(), false) {
+            self.selection.press(self.layout.get_mut(), index, point);
+            self.copy = CopyState::Idle;
+        } else if !matches!(self.copy, CopyState::Writing) {
+            if controls.excerpt.contains(point) {
+                return self.copy_selection();
+            }
+            if controls.copy.contains(point) {
+                return Action::Copy(None);
+            }
+            self.selection = Selection::default();
+            self.copy = CopyState::Idle;
+        }
+        Action::Stay
     }
 
     fn handle(&mut self, event: Event) -> Action {
         let start = self.start.get();
         let count = self.entries.len();
         let writing = matches!(self.copy, CopyState::Writing);
-        let can_select = !writing && !self.controls.borrow().format_hidden;
+        let can_select = !self.controls.borrow().format_hidden;
         let next = match event {
             Event::Key(key) => {
-                self.scrollbar.get_mut().cancel_drag();
+                self.cancel_drag();
+                if let Some(row) = self.selection.step(self.layout.get_mut(), key, start) {
+                    self.copy = CopyState::Idle;
+                    self.reveal(row);
+                    return Action::Stay;
+                }
+
                 match key.code {
-                    KeyCode::Esc => return Action::Close,
+                    KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL && !writing => {
+                        return self.copy_selection();
+                    }
+                    KeyCode::Esc => return self.dismiss(),
                     KeyCode::BackTab if can_select => {
                         self.select((self.selected + count - 1) % count);
                         return Action::Stay;
@@ -202,7 +296,7 @@ impl Dialog {
                         return Action::Stay;
                     }
                     KeyCode::Enter if !writing && !self.controls.borrow().copy.is_empty() => {
-                        return Action::Copy;
+                        return Action::Copy(None);
                     }
                     KeyCode::Up | KeyCode::Char('k') => start.saturating_sub(1),
                     KeyCode::Down | KeyCode::Char('j') => start + 1,
@@ -214,6 +308,22 @@ impl Dialog {
                 }
             }
             Event::Mouse(mouse) => {
+                let point = Position::new(mouse.column, mouse.row);
+                let release = mouse.kind == MouseEventKind::Up(MouseButton::Left);
+                if let Some(previous) = self.selection.drag
+                    && (release || mouse.kind == MouseEventKind::Drag(MouseButton::Left))
+                {
+                    let layout = self.layout.get_mut();
+                    if previous != point {
+                        self.selection.extend(layout, point, start);
+                    }
+                    self.selection.drag = (!release).then_some(point);
+                    if release && self.auto_copy && !writing && layout.area.contains(point) {
+                        return self.copy_selection();
+                    }
+                    return Action::Stay;
+                }
+
                 if let Some(scroll) = self.scrollbar.get_mut().mouse(mouse) {
                     if let Scroll::To(window) = scroll {
                         self.start.set(window.start);
@@ -223,27 +333,7 @@ impl Dialog {
                 match mouse.kind {
                     MouseEventKind::ScrollUp => start.saturating_sub(WHEEL_ROWS),
                     MouseEventKind::ScrollDown => start + WHEEL_ROWS,
-                    MouseEventKind::Down(MouseButton::Left) => {
-                        let point = Position::new(mouse.column, mouse.row);
-                        let controls = self.controls.get_mut();
-                        if controls.close.contains(point) || !controls.area.contains(point) {
-                            return Action::Close;
-                        }
-                        if !writing {
-                            if controls.copy.contains(point) {
-                                return Action::Copy;
-                            } else if controls.format.contains(point) {
-                                self.select((self.selected + 1) % count);
-                            } else if let Some(&(_, index)) = controls
-                                .styles
-                                .iter()
-                                .find(|(rect, _)| rect.contains(point))
-                            {
-                                self.select(index);
-                            }
-                        }
-                        return Action::Stay;
-                    }
+                    MouseEventKind::Down(MouseButton::Left) => return self.press(point),
                     _ => return Action::Stay,
                 }
             }
@@ -277,11 +367,15 @@ impl Dialog {
         self.draw_footer(frame, footer, &mut controls);
         view::draw_footer_rule(frame, rule);
 
+        if body.height >= 7 && !self.title.is_empty() {
+            let title = truncate(&self.title, body.width.into());
+            frame.render_widget(Line::styled(title, theme::dialog().bold()), body);
+            body = view::below_header(body, 1);
+        }
         if body.height >= 5 {
             let edition = truncate(&self.edition, usize::from(body.width));
             frame.render_widget(Line::styled(edition, theme::muted()), body);
-            body.y += 1;
-            body.height -= 1;
+            body = view::below_header(body, if body.height >= 9 { 2 } else { 1 });
         }
         if body.height == 1 && !controls.format_hidden {
             let width = self.draw_current_style(
@@ -305,10 +399,11 @@ impl Dialog {
             CopyState::Busy => ("Finishing previous copy…", theme::MUTED),
             CopyState::Writing => ("Copying…", theme::MUTED),
             CopyState::Failed => ("Clipboard unavailable. Try again.", theme::ERROR),
+            CopyState::Copied if self.copying_selection => ("Selection copied", theme::GREEN),
             CopyState::Copied => ("Citation copied", theme::GREEN),
             CopyState::Idle => (self.missing.as_str(), theme::ATTENTION),
         };
-        if body.height > 1 && !message.is_empty() {
+        if body.height > 1 && (!message.is_empty() || body.height >= 5) {
             body.height -= 1;
             let status = Rect::new(body.x, body.bottom(), body.width, 1);
             frame.render_widget(
@@ -320,6 +415,20 @@ impl Dialog {
             );
         }
         self.draw_preview(frame, body);
+    }
+
+    pub(super) fn hover(&self, frame: &mut Frame, hover: &theme::Hover) {
+        let controls = self.controls.borrow();
+        hover.paint(frame, controls.close);
+        hover.paint(frame, controls.format);
+        if !matches!(self.copy, CopyState::Writing) {
+            hover.paint_all(frame, [controls.copy, controls.excerpt]);
+        }
+        for &(area, index) in &controls.styles {
+            if index != self.selected {
+                hover.paint(frame, area);
+            }
+        }
     }
 
     fn draw_styles(&self, frame: &mut Frame, row: Rect, controls: &mut Controls) {
@@ -349,7 +458,7 @@ impl Dialog {
             _ => style.label(),
         };
         let active = theme::active_tab(true);
-        let switch = controls.format.is_empty() && !matches!(self.copy, CopyState::Writing);
+        let switch = controls.format.is_empty();
         let format = theme::keycap_action("Tab", "Format", theme::dialog());
         if switch && name.len() + 1 + format.width() <= usize::from(row.width) {
             let width = format.width() as u16;
@@ -373,29 +482,63 @@ impl Dialog {
         bounds.width
     }
 
+    fn preview(&self, width: u16) -> Layout {
+        let width = width.max(1);
+        let mut layout = Layout::default();
+        let bibtex = CitationStyle::ALL[self.selected] == CitationStyle::Bibtex;
+        let normal = theme::dialog();
+        for line in self.entries[self.selected].lines() {
+            let field = line.split_once(" = ").filter(|_| bibtex);
+            let indent = field.map_or(0, |(name, _)| name.cell_width() + " = {".cell_width());
+            let first = layout.glyphs.len();
+
+            layout.height =
+                layout.add_wrapped(line, 0, layout.height, width, normal, indent.min(width / 2));
+            if let Some((name, _)) = field {
+                let name_end = layout.text.len() - line.len() + name.len();
+                for glyph in &mut layout.glyphs[first..] {
+                    if glyph.bytes.start >= name_end {
+                        break;
+                    }
+                    glyph.style = normal.fg(theme::TEAL);
+                }
+            } else if bibtex && line.starts_with('@') {
+                for glyph in &mut layout.glyphs[first..] {
+                    glyph.style = normal.bold();
+                }
+            }
+        }
+        layout
+    }
+
+    fn reveal(&self, row: usize) {
+        let start = self.start.get().min(row);
+        let bottom = (row + 1).saturating_sub(self.page.get().max(1));
+        self.start.set(start.max(bottom).min(self.limit.get()));
+    }
+
     fn draw_preview(&self, frame: &mut Frame, area: Rect) {
-        let wrap = |width: u16| {
-            self.entries[self.selected]
-                .lines()
-                .flat_map(|line| textwrap::wrap(line, usize::from(width.max(1))))
-                .map(Line::raw)
-                .collect::<Vec<_>>()
-        };
-        let mut lines = wrap(area.width);
-        let body = ListRows::single_lines(lines.len(), area.height).body(area);
-        if body.width != area.width {
-            lines = wrap(body.width);
+        let mut layout = self.layout.borrow_mut();
+        if layout.bounds != area || layout.text.is_empty() {
+            *layout = self.preview(area.width);
+            let body = ListRows::single_lines(layout.height, area.height).body(area);
+            if body.width != area.width {
+                *layout = self.preview(body.width);
+            }
+            layout.bounds = area;
+            layout.area = body;
+            self.page.set(usize::from(body.height));
+            self.limit
+                .set(layout.height.saturating_sub(self.page.get()));
+            self.start.set(self.start.get().min(self.limit.get()));
+            if let Some(row) = self.selection.cursor_row(&layout) {
+                self.reveal(row);
+            }
         }
 
-        let page = usize::from(area.height);
-        self.page.set(page);
-        self.limit.set(lines.len().saturating_sub(page));
-        let start = self.start.get().min(self.limit.get());
-        self.start.set(start);
-
-        let rows = ListRows::single_lines(lines.len(), area.height);
-        let visible: Vec<_> = lines.into_iter().skip(start).take(page).collect();
-        frame.render_widget(Paragraph::new(visible), body);
+        let start = self.start.get();
+        let rows = ListRows::single_lines(layout.height, area.height);
+        layout.draw(frame, start, self.selection.range(&layout), None);
         self.scrollbar
             .borrow_mut()
             .draw(frame, area, rows, start, true);
@@ -403,21 +546,16 @@ impl Dialog {
 
     fn draw_footer(&self, frame: &mut Frame, footer: Rect, controls: &mut Controls) {
         let mut x = footer.x;
-        let compact = footer.width < 52;
+        let full_width = if self.selection.active { 76 } else { 52 };
+        let compact = footer.width < full_width;
         let label = if compact { "Copy" } else { "Copy citation" };
-        if matches!(self.copy, CopyState::Writing) {
-            let close = theme::shortcuts(&[("Esc", "Back")]);
-            if close.width() <= usize::from(footer.width) {
-                controls.close = Rect {
-                    width: close.width() as u16,
-                    ..footer
-                };
-                frame.render_widget(close, controls.close);
-            }
-            return;
-        }
         let copy = theme::dialog_keys(&[("Enter", label)], true);
-        let close = theme::keycap_action("Esc", "Back", theme::dialog());
+        let escape = if self.selection.active {
+            "Clear"
+        } else {
+            "Back"
+        };
+        let close = theme::keycap_action("Esc", escape, theme::dialog());
         let format = theme::keycap_action("Tab", "Format", theme::dialog());
 
         for (line, target) in [(copy, &mut controls.copy), (close, &mut controls.close)] {
@@ -429,6 +567,19 @@ impl Dialog {
             frame.render_widget(line, *target);
             x = target.right().saturating_add(2);
         }
+        if self.selection.active {
+            let label = if compact {
+                "Selection"
+            } else {
+                "Copy selection"
+            };
+            let excerpt = theme::keycap_action("Ctrl-c", label, theme::dialog());
+            if excerpt.width() <= usize::from(footer.right().saturating_sub(x)) {
+                controls.excerpt = Rect::new(x, footer.y, excerpt.width() as u16, footer.height);
+                frame.render_widget(excerpt, controls.excerpt);
+                x = controls.excerpt.right().saturating_add(2);
+            }
+        }
         if format.width() <= usize::from(footer.right().saturating_sub(x)) {
             controls.format = Rect::new(x, footer.y, format.width() as u16, footer.height);
             frame.render_widget(format, controls.format);
@@ -436,50 +587,5 @@ impl Dialog {
     }
 }
 
-#[test]
-fn dialog_copy_states() {
-    let mut dialog = Dialog::new(&super::dialog_tests::paper());
-    for state in [
-        CopyState::Writing,
-        CopyState::Busy,
-        CopyState::Copied,
-        CopyState::Failed,
-    ] {
-        dialog.copy = state;
-        super::dialog_tests::assert_dialog("Cite paper", "Esc", |frame| dialog.draw(frame));
-    }
-}
-
-#[test]
-fn dialog_compact_citation_keeps_the_active_format_visible() {
-    use ratatui::{Terminal, backend::TestBackend};
-
-    let mut dialog = Dialog::new(&super::dialog_tests::paper());
-    dialog.select(3);
-    for (width, height, name) in [
-        (26, 10, "Chicago author-date"),
-        (12, 10, "Chicago"),
-        (26, 5, "Chicago"),
-        (66, 4, "Chicago"),
-    ] {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|frame| dialog.draw(frame)).unwrap();
-        let screen = terminal.backend().to_string();
-        assert!(screen.contains(name), "{screen}");
-        assert!(
-            !screen.contains("Tab  Form") || screen.contains("Tab  Format"),
-            "{screen}"
-        );
-        assert!(!dialog.controls.borrow().format.is_empty());
-    }
-
-    let mut terminal = Terminal::new(TestBackend::new(8, 10)).unwrap();
-    terminal.draw(|frame| dialog.draw(frame)).unwrap();
-    dialog.handle(Event::Key(KeyCode::Tab.into()));
-    assert_eq!(dialog.selected, 3);
-
-    let mut terminal = Terminal::new(TestBackend::new(26, 10)).unwrap();
-    terminal.draw(|frame| dialog.draw(frame)).unwrap();
-    dialog.handle(Event::Key(KeyCode::Tab.into()));
-    assert_eq!(dialog.selected, 0);
-}
+#[cfg(test)]
+mod tests;

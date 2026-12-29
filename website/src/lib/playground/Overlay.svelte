@@ -42,6 +42,18 @@
     let format = $state<Style>('APA 7');
     let paper = $derived(w.selected);
     let reference = $derived(citationFor(paper.id, format));
+    const citationParts = $derived.by(() => {
+        if (format !== 'BibTeX') {
+            return [{ text: reference, field: false }];
+        }
+
+        // Retain separators and line breaks so selecting the preview copies the original.
+        return reference.split(/^(  [a-zA-Z]+)(?= = )/m).map((text, index) => ({
+            text,
+            field: index % 2 === 1
+        }));
+    });
+
     let saved = $derived(w.saved.includes(paper.id));
     const pendingIndex = $derived(w.upNext.indexOf(paper.id));
     let queueIndex = $derived(w.queue.indexOf(paper.id));
@@ -227,6 +239,13 @@
         w.focus('main');
     }
 
+    function changeFormat(style: Style) {
+        if (style !== format) {
+            window.getSelection()?.removeAllRanges();
+            format = style;
+        }
+    }
+
     function navigate(event: KeyboardEvent) {
         if (kind === 'about' && ['ArrowLeft', 'ArrowRight', 'Tab'].includes(event.key)) {
             event.preventDefault();
@@ -293,6 +312,13 @@
         }
 
         if (kind === 'cite') {
+            const selection = window.getSelection();
+            if (event.key === 'Escape' && selection && !selection.isCollapsed) {
+                event.preventDefault();
+                selection.removeAllRanges();
+                return;
+            }
+
             if (
                 event.key === 'Enter' &&
                 event.target instanceof Element &&
@@ -308,7 +334,7 @@
                 const reverse = event.shiftKey || event.key === 'ArrowLeft' || event.key === 'h';
                 const step = reverse ? -1 : 1;
                 const next = (styles.indexOf(format) + step + styles.length) % styles.length;
-                format = styles[next];
+                changeFormat(styles[next]);
                 dialog.querySelectorAll<HTMLButtonElement>('.formats button')[next].focus();
                 return;
             }
@@ -659,17 +685,23 @@
             <button class="t-action" onclick={() => w.openPaper(paper.id)}>Open paper</button>
         </div>
     {:else if kind === 'cite'}
+        <strong class="citation-title">{paper.title}</strong>
         <p class="muted">{paper.sample ? 'Fictional sample' : 'Europe PMC ' + paper.pmcid}</p>
         <div class="choices formats">
             {#each styles as style}
-                <button aria-pressed={format === style} onclick={() => (format = style)}>{style}</button>
+                <button aria-pressed={format === style} onclick={() => changeFormat(style)}>{style}</button>
             {/each}
         </div>
-        <pre>{reference}</pre>
+        {#key reference}
+            <pre>{#each citationParts as part}<span class={{ field: part.field }}>{part.text}</span
+                    >{/each}</pre>
+        {/key}
         <div class="dialog-footer">
-            <CopyButton value={reference} label="Copy citation" showLabel />
+            {#key reference}
+                <CopyButton value={reference} label="Copy citation" showLabel />
+            {/key}
             <button onclick={close}><kbd>Esc</kbd> Back</button>
-            <button onclick={() => (format = styles[(styles.indexOf(format) + 1) % styles.length])}>
+            <button onclick={() => changeFormat(styles[(styles.indexOf(format) + 1) % styles.length])}>
                 <kbd>Tab</kbd> Format
             </button>
         </div>
@@ -1043,7 +1075,21 @@
         white-space: nowrap;
     }
 
+    .citation-title {
+        display: block;
+        margin-top: 1em;
+        overflow-wrap: anywhere;
+    }
+
+    .citation .field {
+        color: var(--cyan);
+    }
+
     .citation pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        user-select: text;
+        -webkit-user-select: text;
         background: transparent;
         border: none;
         padding: 0;

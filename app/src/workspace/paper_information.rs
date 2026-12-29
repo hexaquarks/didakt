@@ -1,8 +1,8 @@
 mod layout;
 mod selection;
 
-use layout::Layout;
-use selection::Selection;
+pub(super) use layout::Layout;
+pub(super) use selection::Selection;
 use std::{
     cell::{Cell, RefCell},
     io,

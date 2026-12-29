@@ -651,7 +651,11 @@ impl Workspace {
         let preview_changed = preview.poll(now);
         let thumbnails_changed = self.dashboard.thumbnails.get_mut().poll();
         let graphics_changed = self.graphics.get_mut().poll();
-        let cite_changed = self.poll_cite_write();
+        let cite_changed = self.poll_cite_write()
+            || self
+                .cite
+                .as_mut()
+                .is_some_and(|dialog| dialog.scroll_drag(now));
         let mut selection_moved = false;
         if let Some(reader) = &mut self.reader
             && let Some(position) = self.graphics.get_mut().selection_scroll(reader.position)

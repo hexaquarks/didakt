@@ -857,6 +857,10 @@ impl Workspace {
 
     fn cancel_list_drags(&mut self) {
         self.citations.cancel_drag();
+        if let Some(dialog) = &mut self.cite {
+            dialog.cancel_drag();
+        }
+
         self.all_notes.cancel_drag();
         self.sidebar.cancel_scroll_drag();
         self.dashboard.cancel_scroll_drag();

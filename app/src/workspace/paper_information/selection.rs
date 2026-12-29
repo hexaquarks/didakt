@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     ops::Range,
     time::{Duration, Instant},
 };
@@ -13,7 +14,7 @@ pub(super) const CLICK_INTERVAL: Duration = Duration::from_millis(450);
 const SCROLL_INTERVAL: Duration = Duration::from_millis(65);
 
 #[derive(Default)]
-pub(super) struct Selection {
+pub(in crate::workspace) struct Selection {
     anchor: usize,
     cursor: usize,
     pub active: bool,
@@ -102,7 +103,7 @@ impl Selection {
         }
     }
 
-    fn step(&mut self, layout: &Layout, key: KeyEvent, start: usize) -> Option<usize> {
+    pub fn step(&mut self, layout: &Layout, key: KeyEvent, start: usize) -> Option<usize> {
         let begin = self.prefix && key.code == KeyCode::Char('v');
         self.prefix = key.code == KeyCode::Char('x') && key.modifiers == KeyModifiers::CONTROL;
         let extend = key.modifiers == KeyModifiers::SHIFT;
@@ -158,34 +159,43 @@ impl Selection {
         }
         Some(glyphs[next].row)
     }
-}
 
-impl Dialog {
-    pub(in crate::workspace) fn scroll_drag(&mut self, now: Instant) -> bool {
-        let Some(point) = self.selection.drag else {
+    pub fn scroll_drag(
+        &mut self,
+        layout: &Layout,
+        scroll: &Cell<usize>,
+        limit: usize,
+        now: Instant,
+    ) -> bool {
+        let Some(point) = self.drag else {
             return false;
         };
-        let layout = self.layout.get_mut();
-        let start = self.scroll.get();
+        let start = scroll.get();
         let next = if point.y < layout.area.y {
             start.saturating_sub(1)
         } else if point.y >= layout.area.bottom() {
-            (start + 1).min(self.limit.get())
+            (start + 1).min(limit)
         } else {
             return false;
         };
         if start == next
             || self
-                .selection
                 .last_scroll
                 .is_some_and(|time| now.duration_since(time) < SCROLL_INTERVAL)
         {
             return false;
         }
-        self.scroll.set(next);
-        self.selection.last_scroll = Some(now);
-        self.selection.extend(layout, point, next);
+        scroll.set(next);
+        self.last_scroll = Some(now);
+        self.extend(layout, point, next);
         true
+    }
+}
+
+impl Dialog {
+    pub(in crate::workspace) fn scroll_drag(&mut self, now: Instant) -> bool {
+        self.selection
+            .scroll_drag(self.layout.get_mut(), &self.scroll, self.limit.get(), now)
     }
 
     pub(super) fn move_selection(&mut self, key: KeyEvent) -> bool {

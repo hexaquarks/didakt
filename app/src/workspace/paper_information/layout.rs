@@ -20,7 +20,7 @@ const MIN_INLINE_VALUE: u16 = 16;
 const HEADER_GAP: u16 = 3;
 
 #[derive(Default)]
-pub(super) struct Layout {
+pub(in crate::workspace) struct Layout {
     pub area: Rect,
     pub bounds: Rect,
     sidebar_end: usize,
@@ -33,12 +33,12 @@ pub(super) struct Layout {
     labels: Vec<(u16, usize, String)>,
 }
 
-pub(super) struct Glyph {
+pub(in crate::workspace) struct Glyph {
     pub bytes: Range<usize>,
     pub x: u16,
     pub row: usize,
     pub width: u16,
-    style: Style,
+    pub style: Style,
 }
 
 impl Layout {
@@ -137,7 +137,19 @@ impl Layout {
     }
 
     // Byte ranges point into one logical document. Soft wraps never enter the clipboard.
-    fn add(&mut self, value: &str, left: u16, mut row: usize, width: u16, style: Style) -> usize {
+    fn add(&mut self, value: &str, left: u16, row: usize, width: u16, style: Style) -> usize {
+        self.add_wrapped(value, left, row, width, style, 0)
+    }
+
+    pub fn add_wrapped(
+        &mut self,
+        value: &str,
+        left: u16,
+        mut row: usize,
+        width: u16,
+        style: Style,
+        indent: u16,
+    ) -> usize {
         if value.is_empty() {
             return row;
         }
@@ -146,13 +158,15 @@ impl Layout {
         }
         let base = self.text.len();
         self.text.push_str(value);
+        let mut margin = left;
         let mut x = left;
         let mut offset = base;
         for word in value.split_inclusive(char::is_whitespace) {
             // Keep closing punctuation with its word, even at the right margin.
-            if x > left && word.trim_end().cell_width() > width - (x - left) {
+            if x > margin && word.trim_end().cell_width() > width - (x - left) {
                 row += 1;
-                x = left;
+                margin = left + indent;
+                x = margin;
             }
             for (index, cluster) in word.grapheme_indices(true) {
                 let size = cluster.cell_width();
@@ -164,7 +178,8 @@ impl Layout {
                         continue;
                     }
                     row += 1;
-                    x = left;
+                    margin = left + indent;
+                    x = margin;
                 }
                 let start = offset + index;
                 self.glyphs.push(Glyph {

@@ -1,0 +1,216 @@
+use super::*;
+use crate::workspace::dialog_tests::paper;
+use crossterm::event::{KeyEvent, MouseEvent};
+use ratatui::{Terminal, backend::TestBackend, style::Modifier};
+
+#[test]
+fn dialog_copy_states() {
+    let mut dialog = Dialog::new(&paper());
+    for state in [
+        CopyState::Writing,
+        CopyState::Busy,
+        CopyState::Copied,
+        CopyState::Failed,
+    ] {
+        dialog.copy = state;
+        crate::workspace::dialog_tests::assert_dialog("Cite paper", "Esc", |frame| {
+            dialog.draw(frame)
+        });
+    }
+}
+
+#[test]
+fn dialog_compact_citation_keeps_the_active_format_visible() {
+    let mut dialog = Dialog::new(&paper());
+    dialog.select(3);
+    for (width, height, name) in [
+        (26, 10, "Chicago author-date"),
+        (12, 10, "Chicago"),
+        (26, 5, "Chicago"),
+        (66, 4, "Chicago"),
+    ] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| dialog.draw(frame)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains(name), "{screen}");
+        assert!(
+            !screen.contains("Tab  Form") || screen.contains("Tab  Format"),
+            "{screen}"
+        );
+        assert!(!dialog.controls.borrow().format.is_empty());
+    }
+
+    let mut terminal = Terminal::new(TestBackend::new(8, 10)).unwrap();
+    terminal.draw(|frame| dialog.draw(frame)).unwrap();
+    dialog.handle(Event::Key(KeyCode::Tab.into()));
+    assert_eq!(dialog.selected, 3);
+
+    let mut terminal = Terminal::new(TestBackend::new(26, 10)).unwrap();
+    terminal.draw(|frame| dialog.draw(frame)).unwrap();
+    dialog.handle(Event::Key(KeyCode::Tab.into()));
+    assert_eq!(dialog.selected, 0);
+}
+
+fn draw(dialog: &Dialog, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| dialog.draw(frame)).unwrap();
+    terminal.backend().to_string()
+}
+
+fn key(code: KeyCode) -> Event {
+    Event::Key(code.into())
+}
+
+fn shift(code: KeyCode) -> Event {
+    Event::Key(KeyEvent::new(code, KeyModifiers::SHIFT))
+}
+
+fn mouse(kind: MouseEventKind, point: Position) -> Event {
+    Event::Mouse(MouseEvent {
+        kind,
+        column: point.x,
+        row: point.y,
+        modifiers: KeyModifiers::NONE,
+    })
+}
+
+#[test]
+fn cite_wraps_without_changing_any_format_and_resets_selection_on_tab() {
+    let mut paper = paper();
+    paper.authors = (1..=80).map(|i| format!("Zoë 調査 García{i}")).collect();
+    paper.title = "Étude de l'e\u{301}nergie 調査 ".repeat(36);
+    let mut dialog = Dialog::new(&paper);
+
+    for style in CitationStyle::ALL {
+        let screen = draw(&dialog, 58, 18);
+        assert!(screen.contains("Missing year"), "{screen}");
+        assert!(screen.contains(style.label()), "{screen}");
+        assert!(dialog.limit.get() > 0);
+        dialog.handle(shift(KeyCode::End));
+        assert_eq!(dialog.start.get(), dialog.limit.get());
+
+        draw(&dialog, 144, 43);
+        let expected = format_set(&[&paper], style);
+        assert_eq!(
+            dialog.selection.text(&dialog.layout.borrow()).unwrap(),
+            expected
+        );
+
+        dialog.handle(key(KeyCode::Tab));
+        assert!(!dialog.selection.active);
+        assert_eq!(dialog.start.get(), 0);
+        assert!(matches!(dialog.copy_selection(), Action::Stay));
+    }
+}
+
+#[test]
+fn cite_drag_copies_logical_text_and_cancels_edge_scroll_on_focus_loss() {
+    let mut dialog = Dialog::new(&paper());
+    dialog.auto_copy = true;
+    dialog.select(1);
+    draw(&dialog, 58, 18);
+    let area = dialog.layout.borrow().area;
+    let first = Position::new(area.x, area.y);
+    let edge = Position::new(area.x, area.bottom());
+    dialog.handle(mouse(MouseEventKind::Down(MouseButton::Left), first));
+    dialog.handle(mouse(MouseEventKind::Drag(MouseButton::Left), edge));
+    assert!(dialog.scroll_drag(Instant::now()));
+
+    let mut workspace = Workspace::default();
+    workspace.cite = Some(dialog);
+    workspace.cancel_pending_input();
+    let dialog = workspace.cite.as_mut().unwrap();
+    assert!(dialog.selection.drag.is_none());
+    assert!(dialog.selection.active);
+    dialog.handle(key(KeyCode::Esc));
+    assert!(!dialog.selection.active);
+
+    dialog.handle(key(KeyCode::Home));
+    draw(dialog, 58, 18);
+    dialog.handle(mouse(MouseEventKind::Down(MouseButton::Left), first));
+    let last = Position::new(area.x + 4, area.y);
+    let action = dialog.handle(mouse(MouseEventKind::Up(MouseButton::Left), last));
+    assert!(matches!(action, Action::Copy(Some(text)) if text == "@misc"));
+}
+
+#[test]
+fn cite_whole_and_partial_writes_report_only_the_originating_request() {
+    let mut workspace = Workspace::default();
+    workspace.graphics.get_mut().hold_clipboard_writes();
+    let paper = paper();
+    workspace.open_citation(&paper);
+    let screen = |workspace: &Workspace| draw(workspace.cite.as_ref().unwrap(), 144, 43);
+    screen(&workspace);
+    workspace.handle_cite(shift(KeyCode::Right));
+    workspace.handle_cite(key(KeyCode::Enter));
+    assert_eq!(
+        workspace.graphics.get_mut().take_clipboard_writes(),
+        [format_set(&[&paper], CitationStyle::Apa7)]
+    );
+    assert!(workspace.finish_cite_write(false));
+    assert!(screen(&workspace).contains("Clipboard unavailable"));
+
+    let copy = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    workspace.handle_cite(copy.clone());
+    assert_eq!(workspace.graphics.get_mut().take_clipboard_writes(), ["Au"]);
+    assert!(workspace.finish_cite_write(true));
+    assert!(screen(&workspace).contains("Selection copied"));
+
+    workspace.handle_cite(copy);
+    workspace.handle_cite(key(KeyCode::Tab));
+    assert!(!workspace.finish_cite_write(true));
+    assert!(!screen(&workspace).contains("copied"));
+
+    workspace.handle_cite(key(KeyCode::Enter));
+    workspace.handle_cite(key(KeyCode::Esc));
+    assert!(workspace.cite.is_none());
+    workspace.open_citation(&paper);
+    screen(&workspace);
+    workspace.handle_cite(key(KeyCode::Enter));
+    assert!(screen(&workspace).contains("Finishing previous copy"));
+    assert!(workspace.finish_cite_write(false));
+    assert!(!screen(&workspace).contains("Clipboard unavailable"));
+}
+
+#[test]
+fn cite_hover_never_underlines_inactive_formats_in_any_theme() {
+    let mut dialog = Dialog::new(&paper());
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    for index in 0..CitationStyle::ALL.len() {
+        dialog.select(index);
+        let mut hover = theme::Hover::default();
+        let next = (index + 1) % CitationStyle::ALL.len();
+        let frame = terminal
+            .draw(|frame| {
+                dialog.draw(frame);
+                let inactive = dialog.controls.borrow().styles[next].0;
+                hover.move_to(Some(inactive.as_position()));
+                dialog.hover(frame, &hover);
+            })
+            .unwrap();
+
+        let controls = dialog.controls.borrow();
+        let inactive = controls.styles[next].0;
+        let active = controls.styles[index].0;
+        for name in theme::ThemeName::ALL {
+            let mut buffer = frame.buffer.clone();
+            name.palette().paint(&mut buffer, true);
+            for position in inactive.positions() {
+                assert!(
+                    !buffer[position].modifier.contains(Modifier::UNDERLINED),
+                    "{name:?}"
+                );
+            }
+            assert_ne!(
+                buffer[active.as_position()].style(),
+                buffer[inactive.as_position()].style()
+            );
+        }
+
+        let mut plain = frame.buffer.clone();
+        theme::apply_monochrome(&mut plain);
+        for position in inactive.positions() {
+            assert!(!plain[position].modifier.contains(Modifier::UNDERLINED));
+        }
+    }
+}

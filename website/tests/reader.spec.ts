@@ -168,12 +168,19 @@ test('follow a citation and copy the selected study in native formats', async ({
     await selectTool(page, 'Citations');
     await button(page, 'Cite').click();
     const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('strong')).toContainText('Modifications');
     await expect(dialog.locator('pre')).toContainText('Logan, C. J.');
+    await dialog.locator('pre').selectText();
+    await page.keyboard.press('Tab');
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe('');
+    await expect(dialog.locator('pre')).toContainText('@article');
     for (const format of ['Chicago author-date', 'IEEE', 'BibTeX']) {
         await button(dialog, format).click();
         await expect(dialog.locator('pre')).toContainText('10.1371/journal.pone.0103049');
     }
+    const citation = await dialog.locator('pre').textContent();
     await button(dialog, 'Copy citation').click();
+    await expect(page.locator('html')).toHaveAttribute('data-copied', citation!);
     await expect(page.locator('html')).toHaveAttribute('data-copied', /@article\{logan2014modifications/);
     await expect(dialog.locator('pre')).toContainText('PMC4108369');
     await page.keyboard.press('Escape');
