@@ -1,7 +1,7 @@
 # Didakt website
 
 Run these commands from `website/` with Node.js 24 or later and npm. Keep the parent checkout in place.
-The build reads the original wordmark from `../assets/didakt-light.svg` and the license from `../LICENSE`.
+The build reads the original wordmark from `../docs/assets/didakt-dark.svg` and the license from `../LICENSE`.
 
 ```sh
 npm ci
@@ -39,7 +39,7 @@ The older papers use CCITT images. The build copies the matching decoder from PD
 ## Updating content
 
 - Check the current release and Homebrew formula before changing `src/lib/site.ts`.
-  Compare shortcuts with `../src/workspace/shortcut_help.rs` and `../src/workspace/keybindings.rs`.
+  Compare shortcuts with `../app/src/workspace/shortcut_help.rs` and `../app/src/workspace/keybindings.rs`.
   The playground lists its smaller set of commands separately in `Overlay.svelte`.
 - The six PLOS ONE papers live in `static/papers/`. See [license notices](src/routes/licenses.txt/+server.ts)
   for attribution. Check the article and figure licenses before replacing a paper.
@@ -47,6 +47,6 @@ The older papers use CCITT images. The build copies the matching decoder from PD
   consistent with the PDFs. These editions have the same page dimensions and no embedded bookmarks.
   The sample outline measures headings from the top and left as fractions of the page.
   The images in `static/guide/` show the linked playground examples at double resolution.
-  The four citation formats in `citations.ts` come from `format_set` in `../src/citation.rs`.
+  The four citation formats in `citations.ts` come from `format_set` in `../app/src/citation.rs`.
 - Check each answer in `answers.ts` and `explanations.ts` against the cited page.
   The playground uses scripted answers and sends no questions to a provider.

@@ -92,7 +92,7 @@ fmt-check:
 # Check native PDF pixels from a clean commit on macOS (see script --help).
 [group('Verification')]
 test-pdf ghostty_kit evidence:
-    python3 -B tests/pdf_pixel_smoke.py \
+    python3 -B app/tests/pdf_pixel_smoke.py \
         --candidate-checkout . \
         --sha "$(git rev-parse HEAD)" \
         --ghostty-kit {{quote(ghostty_kit)}} \

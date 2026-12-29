@@ -3,26 +3,26 @@ set -euo pipefail
 
 # Keep the allowlist focused on paper identity, persistence, remote data and PDF handling.
 core=(
-    src/paper.rs
-    src/paper_files.rs
-    src/paper_source.rs
-    src/library.rs
-    src/projects.rs
-    src/conversation_storage.rs
-    src/paper_notes.rs
-    src/paper_notes/transfer.rs
-    src/workspace/reading_progress.rs
-    src/workspace/workspace_state.rs
-    src/arxiv.rs
-    ':(glob)src/arxiv/**/*.rs'
-    src/openalex.rs
-    ':(glob)src/openalex/**/*.rs'
-    src/assistant/provider_api.rs
-    ':(glob)src/assistant/provider_api/**/*.rs'
-    src/pdf.rs
-    ':(glob)src/pdf/**/*.rs'
-    ':(exclude,glob)src/**/tests.rs'
-    ':(exclude,glob)src/**/*_tests.rs'
+    app/src/paper.rs
+    app/src/paper_files.rs
+    app/src/paper_source.rs
+    app/src/library.rs
+    app/src/projects.rs
+    app/src/conversation_storage.rs
+    app/src/paper_notes.rs
+    app/src/paper_notes/transfer.rs
+    app/src/workspace/reading_progress.rs
+    app/src/workspace/workspace_state.rs
+    app/src/arxiv.rs
+    ':(glob)app/src/arxiv/**/*.rs'
+    app/src/openalex.rs
+    ':(glob)app/src/openalex/**/*.rs'
+    app/src/assistant/provider_api.rs
+    ':(glob)app/src/assistant/provider_api/**/*.rs'
+    app/src/pdf.rs
+    ':(glob)app/src/pdf/**/*.rs'
+    ':(exclude,glob)app/src/**/tests.rs'
+    ':(exclude,glob)app/src/**/*_tests.rs'
 )
 
 base=$(git rev-parse --verify --end-of-options "$1^{commit}") || {
@@ -65,8 +65,8 @@ if [[ ! -s $patch ]]; then
 fi
 
 # Absolute links in a scratch copy could still point into the active checkout.
-if [[ -n $(find src -type l -print -quit) ]]; then
-    echo "Cannot isolate mutations while src contains symbolic links." >&2
+if [[ -n $(find app/src -type l -print -quit) ]]; then
+    echo "Cannot isolate mutations while app/src contains symbolic links." >&2
     exit 1
 fi
 

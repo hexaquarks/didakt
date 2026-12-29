@@ -7,6 +7,33 @@ repository = "https://github.com/hexaquarks/didakt"
 homepage = "https://github.com/hexaquarks/didakt"
 license = "MIT"
 
+[lib]
+path = "app/src/lib.rs"
+
+[[bin]]
+name = "didakt"
+path = "app/src/main.rs"
+
+[[test]]
+name = "discovery"
+path = "app/tests/discovery.rs"
+
+[[test]]
+name = "inbox_workspace"
+path = "app/tests/inbox_workspace.rs"
+
+[[test]]
+name = "integration"
+path = "app/tests/integration/main.rs"
+
+[[test]]
+name = "paper_notes"
+path = "app/tests/paper_notes.rs"
+
+[[test]]
+name = "workspace_shell"
+path = "app/tests/workspace_shell.rs"
+
 [dependencies]
 blake3 = "1"
 codex-mermaid = { git = "https://github.com/openai/codex.git", rev = "3d86e43b075adeba2193ec5c22ac92f55afd82e6" }
@@ -83,4 +110,4 @@ opt-level = 3
 inherits = "release"
 
 [patch.crates-io]
-crossterm = { path = "vendor/crossterm" }
+crossterm = { path = "app/vendor/crossterm" }

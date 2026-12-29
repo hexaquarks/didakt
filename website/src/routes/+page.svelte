@@ -1,6 +1,6 @@
 <script lang="ts">
     import { ArrowDown, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
-    import wordmark from '../../../assets/didakt-dark.svg?no-inline';
+    import wordmark from '../../../docs/assets/didakt-dark.svg?no-inline';
     import { tick } from 'svelte';
     import { afterNavigate } from '$app/navigation';
     import Command from '../lib/components/Command.svelte';
