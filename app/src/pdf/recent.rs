@@ -42,7 +42,7 @@ impl RecentPdfs {
         // Open the current file even on a hit. Its access or identity can have
         // changed, and a provider's exact-edition digest must still match.
         let mut file = super::open_pdf_file(path)?;
-        let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+        let revision = CachedPdfRevision::from_file(&file)?;
         if revision != parsed.revision {
             return Ok(None);
         }
@@ -140,7 +140,7 @@ mod tests {
         let path = directory.join("paper.pdf");
         fs::write(&path, PAPER).unwrap();
         let file = open_pdf_file(&path).unwrap();
-        let revision = CachedPdfRevision::from_metadata(&file.metadata().unwrap()).unwrap();
+        let revision = CachedPdfRevision::from_file(&file).unwrap();
 
         fs::rename(&directory, &original).unwrap();
         fs::create_dir(&directory).unwrap();

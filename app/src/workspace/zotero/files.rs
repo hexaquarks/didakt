@@ -66,6 +66,13 @@ fn open_regular(path: &Path) -> io::Result<File> {
             return Err(io::Error::other("Linked or changed file"));
         }
     }
+    #[cfg(windows)]
+    {
+        let info = winapi_util::file::information(&file)?;
+        if info.number_of_links() != 1 || path.canonicalize()? != path {
+            return Err(io::Error::other("Linked or changed file"));
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd;

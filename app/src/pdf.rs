@@ -125,6 +125,7 @@ impl PdfCache {
         if matches!(id, PaperId::Zotero { .. }) {
             return match read_cached_pdf(path, id) {
                 Ok(CachedPdf::Ready(document)) => Ok(OpenPlan::Cached(document)),
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => Err(error),
                 _ => Err(io::Error::other(
                     "Cannot open local PDF. Check the saved copy or import the file again.",
                 )),
@@ -233,7 +234,7 @@ pub(crate) enum TextState<'a> {
 
 impl PdfDocument {
     fn published(path: PathBuf, dimensions: PageGeometry, file: fs::File) -> io::Result<Self> {
-        let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+        let revision = CachedPdfRevision::from_file(&file)?;
         revision.check_path(&path)?;
 
         Ok(Self::new(path, dimensions, revision))
@@ -347,7 +348,7 @@ impl PdfDocument {
         extract: impl FnOnce(&Path, usize) -> io::Result<Vec<String>>,
     ) -> io::Result<Vec<String>> {
         let file = open_pdf_file(&self.path)?;
-        let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+        let revision = CachedPdfRevision::from_file(&file)?;
         self.revision.check_revision(revision)?;
 
         // A valid cache hit needs only a streaming hash, without a scratch copy.
@@ -447,11 +448,20 @@ fn read_open_geometry(file: fs::File, path: &Path) -> io::Result<PageGeometry> {
         command.arg(path::absolute(path)?);
     }
 
-    let output = command
-        .output()
-        .map_err(|error| io::Error::other(format!("Could not run MuPDF (mutool run): {error}")))?;
+    let output = command.output().map_err(mutool_error)?;
 
     parse_page_dimensions(output)
+}
+
+fn mutool_error(error: io::Error) -> io::Error {
+    if cfg!(windows) && error.kind() == io::ErrorKind::NotFound {
+        return io::Error::new(
+            io::ErrorKind::Unsupported,
+            "PDF reading requires MuPDF. Add mutool.exe to PATH and restart Didakt.",
+        );
+    }
+
+    io::Error::other(format!("Could not run MuPDF (mutool run): {error}"))
 }
 
 fn parse_page_dimensions(output: std::process::Output) -> io::Result<PageGeometry> {
@@ -531,15 +541,23 @@ impl RepairTarget {
     fn can_replace(&self, path: &Path) -> io::Result<bool> {
         // A retry may replace an ordinary cache entry, but must never detach a local link.
         let metadata = fs::symlink_metadata(path)?;
-        if !is_unshared_file(&metadata) {
+        if !is_unshared_file(path, &metadata) {
             return Ok(false);
         }
 
-        Ok(CachedPdfRevision::from_metadata(&metadata)? == self.revision)
+        Ok(CachedPdfRevision::at_path(path, &metadata)? == self.revision)
     }
 }
 
-fn is_unshared_file(metadata: &fs::Metadata) -> bool {
+fn is_unshared_file(_path: &Path, metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        return metadata.is_file()
+            && fs::File::open(_path)
+                .and_then(winapi_util::file::information)
+                .is_ok_and(|info| info.number_of_links() == 1);
+    }
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -548,12 +566,13 @@ fn is_unshared_file(metadata: &fs::Metadata) -> bool {
         }
     }
 
+    #[cfg(not(windows))]
     metadata.is_file()
 }
 
 pub(crate) fn can_refresh_sidecar(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) => Ok(is_unshared_file(&metadata)),
+        Ok(metadata) => Ok(is_unshared_file(path, &metadata)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(error),
     }
@@ -570,7 +589,7 @@ impl CachedPdf {
 
 fn read_cached_pdf(path: PathBuf, id: &PaperId) -> io::Result<CachedPdf> {
     let mut file = open_pdf_file(&path)?;
-    let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+    let revision = CachedPdfRevision::from_file(&file)?;
     check_open_edition(id, &mut file)?;
 
     let dimensions = read_open_geometry(file, &path);
@@ -612,12 +631,14 @@ fn open_staged_preview(
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+    let revision = CachedPdfRevision::from_file(&file)?;
 
     // An exclusive arXiv preview has no inbox link and can be promoted directly.
     // Other sources can lose links during raster cleanup or inbox eviction.
     // Give the reader its own file while checking the edition in the same pass.
-    let exclusive = matches!(&preview, PreviewPdf::Staged(staged) if Arc::strong_count(staged) == 1)
+    // Windows cannot flush a read-only handle, so publish a writable snapshot there.
+    let exclusive = !cfg!(windows)
+        && matches!(&preview, PreviewPdf::Staged(staged) if Arc::strong_count(staged) == 1)
         && matches!(id, PaperId::Arxiv { .. });
     let mut copy = None;
     if !exclusive {

@@ -663,7 +663,7 @@ fn citation_preview_only_paints_the_selected_page_even_when_two_fit() {
 }
 
 #[test]
-fn iterm_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
+fn fixed_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
     use ratatui_image::picker::{Picker, ProtocolType};
     use std::{env, process::Command};
 
@@ -672,7 +672,7 @@ fn iterm_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
         || env::var("TERM_PROGRAM").is_ok_and(|program| program == "tmux")
     {
         let status = Command::new(env::current_exe().unwrap())
-            .arg("iterm_backdrop_splits_the_page_into_native_strips_around_the_dialog")
+            .arg("fixed_backdrop_splits_the_page_into_native_strips_around_the_dialog")
             .env_remove("TERM")
             .env_remove("TERM_PROGRAM")
             .status()
@@ -682,31 +682,46 @@ fn iterm_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
     }
 
     let pdf = load_fixture();
-    let mut terminal = new_terminal();
-    let mut picker = Picker::halfblocks();
-    picker.set_protocol_type(ProtocolType::Iterm2);
-    let mut graphics = PageGraphics::with_backend(super::GraphicsBackend::Fixed(picker));
-    let position = ReadingPosition::default();
-    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+    for protocol in [ProtocolType::Iterm2, ProtocolType::Sixel] {
+        let mut terminal = new_terminal();
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(protocol);
+        let mut graphics = PageGraphics::with_backend(super::GraphicsBackend::Fixed(picker));
+        let position = ReadingPosition::default();
+        wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
 
-    graphics.set_occluded(true);
-    terminal
-        .draw(|frame| {
-            graphics.draw(frame, VIEWPORT, &pdf.document, position);
-            frame.render_widget(Clear, Rect::new(6, 0, 8, VIEWPORT.height));
-            frame.buffer_mut()[(6, 0)].set_symbol("D");
-            graphics.finish_backdrop(frame);
+        graphics.set_occluded(true);
+        terminal
+            .draw(|frame| {
+                graphics.draw(frame, VIEWPORT, &pdf.document, position);
+                frame.render_widget(Clear, Rect::new(6, 0, 8, VIEWPORT.height));
+                frame.buffer_mut()[(6, 0)].set_symbol("D");
+                graphics.finish_backdrop(frame);
 
-            // Each exposed strip spans six columns and the full six rows.
-            let buffer = frame.buffer_mut();
-            for column in [0, 14] {
-                let image = buffer[(column, 0)].symbol();
-                assert!(image.contains("File=inline"));
-                assert!(image.contains("width=60px;height=120px"));
-            }
-            assert_eq!(buffer[(6, 0)].symbol(), "D");
-        })
-        .unwrap();
+                // Each exposed strip spans six columns and the full six rows.
+                let buffer = frame.buffer_mut();
+                for column in [0, 14] {
+                    let image = buffer[(column, 0)].symbol();
+                    if protocol == ProtocolType::Sixel {
+                        assert!(image.contains("\x1bP"));
+                        assert!(image.contains("1;1;60;120"));
+                    } else {
+                        assert!(image.contains("File=inline"));
+                        assert!(image.contains("width=60px;height=120px"));
+                    }
+                }
+                assert_eq!(buffer[(6, 0)].symbol(), "D");
+            })
+            .unwrap();
+
+        graphics.set_occluded(false);
+        wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+        let restored = terminal.backend().buffer();
+        assert_ne!(restored[(6, 0)].symbol(), "D");
+        if protocol == ProtocolType::Sixel {
+            assert!(restored[(0, 0)].symbol().contains("\x1bP"));
+        }
+    }
 }
 
 #[test]

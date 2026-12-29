@@ -54,6 +54,20 @@ impl StagedPreviews {
         self.files.lock().unwrap().pop(id)
     }
 
+    #[cfg(windows)]
+    pub(super) fn shares_file(&self, id: &PaperId, info: &winapi_util::file::Information) -> bool {
+        let staged = self.files.lock().unwrap().peek(id).cloned();
+
+        staged.is_some_and(|path| {
+            fs::File::open(path.as_ref())
+                .and_then(winapi_util::file::information)
+                .is_ok_and(|file| {
+                    file.volume_serial_number() == info.volume_serial_number()
+                        && file.file_index() == info.file_index()
+                })
+        })
+    }
+
     #[cfg(unix)]
     pub(super) fn shares_file(&self, id: &PaperId, metadata: &fs::Metadata) -> bool {
         use std::os::unix::fs::MetadataExt;

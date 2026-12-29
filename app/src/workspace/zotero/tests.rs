@@ -345,6 +345,11 @@ fn missing_unsafe_or_invalid_attachments_never_escape_or_create_cache_files() {
         fs::remove_file(profile.source()).unwrap();
         symlink(&target, profile.source()).unwrap();
         assert!(!profile.review(ARTICLE).editions[0].id.has_pdf());
+    }
+
+    #[cfg(any(unix, windows))]
+    {
+        let target = profile.root.path().join("private.pdf");
         fs::remove_file(profile.source()).unwrap();
         fs::hard_link(&target, profile.source()).unwrap();
         assert!(!profile.review(ARTICLE).editions[0].id.has_pdf());

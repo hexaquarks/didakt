@@ -88,7 +88,7 @@ impl QueuePdfChecks {
             self.ready.pop(id);
             return QueuePdfStatus::Unavailable;
         }
-        let Ok(revision) = CachedPdfRevision::from_metadata(&metadata) else {
+        let Ok(revision) = CachedPdfRevision::at_path(path, &metadata) else {
             self.ready.pop(id);
             return QueuePdfStatus::Unavailable;
         };

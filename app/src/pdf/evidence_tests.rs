@@ -106,7 +106,7 @@ fn swapping_the_path_during_extraction_never_publishes_another_files_pages() {
     assert_eq!(restored.pages(), open(&pdf).pages());
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn even_a_restored_path_must_still_belong_to_the_open_document() {
     let directory = tempfile::tempdir().unwrap();
@@ -119,7 +119,10 @@ fn even_a_restored_path_must_still_belong_to_the_open_document() {
         replace(&pdf, BLANK);
         let pages = extract_text(snapshot, count)?;
         replace(&pdf, ORIGINAL);
-        fs::File::open(&pdf)?.set_modified(modified)?;
+        fs::File::options()
+            .write(true)
+            .open(&pdf)?
+            .set_modified(modified)?;
 
         Ok(pages)
     });
