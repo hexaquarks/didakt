@@ -1,12 +1,14 @@
+mod layout;
+mod selection;
+
+use layout::Layout;
+use selection::Selection;
 use std::cell::{Cell, RefCell};
 
-use crossterm::event::{Event, KeyCode, MouseButton, MouseEventKind};
+use crossterm::event::{Event, KeyCode, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Position, Rect},
-    style::Style,
-    text::Line,
-    widgets::Paragraph,
 };
 
 use super::{text::search_paste, view};
@@ -17,13 +19,24 @@ use crate::{
     theme,
 };
 
-const WIDTH: u16 = 76;
-const HEIGHT: u16 = 26;
+const WIDTH: u16 = 114;
+const HEIGHT: u16 = 36;
 const WHEEL_ROWS: usize = 3;
+const SPACIOUS_ROWS: u16 = 20;
 
 pub(super) struct Dialog {
     pub(super) paper: Paper,
-    paragraphs: Vec<(String, Style)>,
+    title: String,
+    authors: String,
+    summary: String,
+    availability: String,
+    details: Vec<(String, String)>,
+    layout: RefCell<Layout>,
+    selection: Selection,
+    pub(super) copy_text: Cell<Rect>,
+    pub(super) auto_copy: bool,
+    text_requested: bool,
+    can_copy_text: Cell<bool>,
     area: Cell<Rect>,
     pub(super) cite: Cell<Rect>,
     pub(super) close: Cell<Rect>,
@@ -38,14 +51,36 @@ pub(super) struct Dialog {
 
 impl Dialog {
     pub(super) fn new(preview: super::library::PaperPreview<'_>) -> Self {
-        let notice = preview.notice(WIDTH).unwrap_or("No readable PDF");
+        let notice = preview
+            .notice(WIDTH)
+            .unwrap_or(if preview.paper.id.has_pdf() {
+                "PDF available"
+            } else {
+                "No readable PDF"
+            });
         Self::with_availability(preview.paper, notice)
     }
 
     pub(super) fn with_availability(paper: &Paper, availability: &str) -> Self {
         let mut dialog = Self {
             paper: paper.clone(),
-            paragraphs: Vec::new(),
+            title: search_paste(&paper.title),
+            authors: search_paste(&paper.authors.join(", ")),
+            summary: paper
+                .summary
+                .lines()
+                .map(search_paste)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            availability: availability.to_owned(),
+            details: Vec::new(),
+            layout: RefCell::default(),
+            selection: Selection::default(),
+            copy_text: Cell::default(),
+            auto_copy: false,
+            text_requested: false,
+            can_copy_text: Cell::default(),
             area: Cell::default(),
             cite: Cell::default(),
             close: Cell::default(),
@@ -58,22 +93,8 @@ impl Dialog {
             scrollbar: RefCell::default(),
         };
 
-        let title = search_paste(&paper.title);
-        let heading = if title.is_empty() {
-            "Untitled paper"
-        } else {
-            &title
-        };
-        dialog.push(heading, theme::dialog().bold());
-        dialog.push(&paper.authors.join(", "), theme::muted());
-        dialog.space();
-
-        if let Some(publication) = &paper.publication {
-            dialog.publication(publication);
-        }
-
-        if !paper.id.has_pdf() {
-            dialog.push(availability, theme::muted());
+        if dialog.title.is_empty() {
+            dialog.title = "Untitled paper".into();
         }
 
         let (source, date_label) = match &paper.id {
@@ -102,31 +123,34 @@ impl Dialog {
             } else {
                 date.date().to_string()
             };
-            dialog.push(&format!("{date_label}  {published}"), theme::dialog());
+            dialog.detail(&format!("◷ {date_label}"), &published);
         } else if let Some(year) = paper.publication_year() {
-            dialog.push(&format!("{date_label}  {year}"), theme::dialog());
+            dialog.detail(&format!("◷ {date_label}"), &year.to_string());
         }
         if let Some(indexed) = paper
             .publication
             .as_ref()
             .and_then(|details| details.indexed_at)
         {
-            dialog.push(&format!("Indexed  {}", indexed.date()), theme::dialog());
+            dialog.detail("◷ Indexed", &indexed.date().to_string());
         }
-        dialog.push(&source, theme::muted());
-        if !paper.categories.is_empty() {
-            dialog.push(
-                &format!("Subjects  {}", paper.categories.join(", ")),
-                theme::dialog().fg(theme::ACCENT),
-            );
+        dialog.detail("↗ Source", &source);
+        if let Some(publication) = &paper.publication {
+            dialog.publication(publication);
         }
-
-        if !paper.summary.trim().is_empty() {
-            dialog.space();
-            dialog.push("Abstract", theme::title(true));
-            dialog.space();
-            dialog.push(&paper.summary, theme::dialog());
-        }
+        let subjects = paper
+            .categories
+            .iter()
+            .map(|code| {
+                let label = crate::taxonomy::Taxonomy::bundled().subject_label(code);
+                if label != *code && !code.contains(':') {
+                    format!("{label} ({code})")
+                } else {
+                    label.into_owned()
+                }
+            })
+            .collect::<Vec<_>>();
+        dialog.detail("◇ Subjects", &subjects.join(", "));
         dialog
     }
 
@@ -139,7 +163,7 @@ impl Dialog {
         }
 
         if let Some(venue) = present(&publication.venue) {
-            self.push(venue, theme::dialog().italic());
+            self.detail("▤ Venue", venue);
         }
 
         let mut citation = Vec::new();
@@ -163,33 +187,20 @@ impl Dialog {
             (None, Some(last)) => citation.push(format!("Last page {last}")),
             (None, None) => {}
         }
-        self.push(&citation.join("   "), theme::dialog());
+        self.detail("§ Citation", &citation.join("   "));
 
         self.doi_link = publication.doi.as_deref().and_then(doi_link);
         if let Some(doi) = present(&publication.doi) {
-            self.push(&format!("DOI  {doi}"), theme::dialog());
+            self.detail("# DOI", doi);
         }
     }
 
-    fn push(&mut self, value: &str, style: Style) {
-        let value = search_paste(value);
-        if !value.is_empty() {
-            self.paragraphs.push((value, style));
+    fn detail(&mut self, label: &str, value: &str) {
+        let text = search_paste(value);
+        if !text.is_empty() {
+            self.details.push((label.to_owned(), text));
+            self.layout.get_mut().bounds = Rect::default();
         }
-    }
-
-    fn space(&mut self) {
-        self.paragraphs.push((String::new(), theme::dialog()));
-    }
-
-    fn lines(&self, width: u16) -> Vec<Line<'_>> {
-        let mut lines = Vec::new();
-        for (text, style) in &self.paragraphs {
-            for line in textwrap::wrap(text, usize::from(width.max(1))) {
-                lines.push(Line::styled(line, *style));
-            }
-        }
-        lines
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, feedback: Option<&str>) {
@@ -198,18 +209,42 @@ impl Dialog {
         let max_height = HEIGHT.min(screen.height.saturating_sub(2));
         let bounds = Rect::new(0, 0, width, max_height);
         let inner = view::dialog_content(bounds);
-        let close = theme::keycap_action("Esc", "Close", theme::dialog());
+        let selecting = self.selection.active;
+        let close = theme::keycap_action(
+            "Esc",
+            if selecting { "Clear" } else { "Close" },
+            theme::dialog(),
+        );
         let cite = theme::keycap_action(super::cite::HINT, "Cite", theme::dialog());
         let copy = theme::keycap_action("d", "Copy DOI link", theme::dialog());
         let gap = 1;
         let first_row = close.width() + gap + cite.width();
         let stacked =
             self.doi_link.is_some() && usize::from(inner.width) < first_row + gap + copy.width();
-        let footer_rows = if stacked { 2 } else { 1 };
+        let base_rows = if stacked { 2 } else { 1 };
+        let first_width = if self.doi_link.is_some() && !stacked {
+            first_row + gap + copy.width()
+        } else {
+            first_row
+        };
+        let feedback_width = theme::keycap_action("Enter", "Copy failed", theme::dialog()).width();
+        let needs_row = usize::from(inner.width) < first_width + 2 + feedback_width;
+        self.can_copy_text.set(
+            usize::from(inner.width) >= feedback_width
+                && inner.height > base_rows + u16::from(needs_row),
+        );
+        let own_row = selecting && needs_row && self.can_copy_text.get();
+        let footer_rows = base_rows + u16::from(own_row);
 
         let [available, _, _] = view::shortcut_rows(inner, footer_rows, 1);
-        let mut lines = self.lines(available.width);
-        let unused = usize::from(available.height).saturating_sub(lines.len());
+        let mut layout = self.layout.borrow_mut();
+        let reflow = layout.bounds.width != available.width;
+        let resized = layout.bounds != available;
+        let compact = available.height < SPACIOUS_ROWS;
+        if resized {
+            *layout = Layout::new(self, available.width, compact);
+        }
+        let unused = usize::from(available.height).saturating_sub(layout.height);
         let area = screen.centered(
             Constraint::Length(width),
             Constraint::Length(max_height - unused as u16),
@@ -219,20 +254,24 @@ impl Dialog {
 
         let [content, rule, footer] =
             view::shortcut_rows(view::dialog_content(area), footer_rows, 1);
-        let body = ListRows::single_lines(lines.len(), content.height).body(content);
-        if body.width != content.width {
-            lines = self.lines(body.width);
+        let body = ListRows::single_lines(layout.height, content.height).body(content);
+        if resized && body.width != content.width {
+            *layout = Layout::new(self, body.width, compact);
         }
-
-        let rows = ListRows::single_lines(lines.len(), content.height);
+        layout.bounds = available;
+        layout.area = body;
+        let rows = ListRows::single_lines(layout.height, content.height);
         let page = usize::from(content.height);
         self.page.set(page);
-        self.limit.set(lines.len().saturating_sub(page));
-        let start = self.scroll.get().min(self.limit.get());
+        self.limit.set(layout.height.saturating_sub(page));
+        let selected = self.selection.range(&layout);
+        let mut start = self.scroll.get().min(self.limit.get());
+        if reflow && let Some(row) = self.selection.cursor_row(&layout) {
+            start = row.saturating_sub(page / 2).min(self.limit.get());
+        }
         self.scroll.set(start);
-
-        let visible: Vec<_> = lines.into_iter().skip(start).take(page).collect();
-        frame.render_widget(Paragraph::new(visible), body);
+        layout.draw(frame, start, selected);
+        drop(layout);
         self.scrollbar
             .borrow_mut()
             .draw(frame, content, rows, start, true);
@@ -257,19 +296,34 @@ impl Dialog {
         self.cite.set(cite_area);
         frame.render_widget(cite, cite_area);
 
-        if self.limit.get() > 0 {
-            let reserved = if self.doi_link.is_some() && !stacked {
-                copy.width() as u16 + 1
-            } else {
-                0
-            };
-            let x = cite_area.right() + reserved + 2;
-            let rest = Rect::new(
-                x,
-                footer.y,
-                footer.right().saturating_sub(x),
-                close_area.height,
-            );
+        let reserved = if self.doi_link.is_some() && !stacked {
+            copy.width() as u16 + 1
+        } else {
+            0
+        };
+        let x = cite_area.right() + reserved + 2;
+        let mut rest = Rect::new(
+            x,
+            footer.y,
+            footer.right().saturating_sub(x),
+            close_area.height,
+        );
+        if own_row && footer.height == footer_rows {
+            rest = Rect::new(footer.x, footer.bottom() - 1, footer.width, 1);
+        }
+        self.copy_text.set(Rect::default());
+        if selecting && self.can_copy_text.get() {
+            let label = feedback.filter(|_| self.text_requested).unwrap_or("Copy");
+            let action = theme::keycap_action("Enter", label, theme::dialog());
+            if usize::from(rest.width) >= action.width() {
+                let target = Rect {
+                    width: action.width() as u16,
+                    ..rest
+                };
+                self.copy_text.set(target);
+                frame.render_widget(action, target);
+            }
+        } else if self.limit.get() > 0 {
             theme::draw_keys(frame, rest, &[("↑/↓", "Scroll")], false);
         }
 
@@ -289,7 +343,7 @@ impl Dialog {
             return;
         }
 
-        let copy_area = Rect::new(x, footer.bottom() - 1, width, 1);
+        let copy_area = Rect::new(x, footer.y + base_rows - 1, width, 1);
         let label = if self.copy_requested
             && let Some(message) = feedback
         {
@@ -308,9 +362,31 @@ impl Dialog {
         if !self.copy.get().is_empty()
             && let Some(link) = &self.doi_link
         {
-            graphics.copy_doi_link(link.clone());
+            graphics.copy_paper_text(link.clone());
             self.copy_requested = true;
+            self.text_requested = false;
         }
+    }
+
+    fn copy_selected(&mut self, graphics: &mut PageGraphics) {
+        if self.can_copy_text.get()
+            && let Some(text) = self.selection.text(self.layout.get_mut())
+        {
+            graphics.copy_paper_text(text);
+            self.text_requested = true;
+            self.copy_requested = false;
+        }
+    }
+
+    fn dismiss(&mut self) -> bool {
+        let close = !self.selection.active;
+        self.selection = Selection::default();
+        close
+    }
+
+    pub(super) fn cancel_drag(&mut self) {
+        self.selection.drag = None;
+        self.scrollbar.get_mut().cancel_drag();
     }
 
     /// Return true when the reader should regain control.
@@ -318,9 +394,21 @@ impl Dialog {
         let start = self.scroll.get();
         let next = match event {
             Event::Key(key) => {
-                self.scrollbar.get_mut().cancel_drag();
+                self.cancel_drag();
+                if self.move_selection(key) {
+                    self.text_requested = false;
+                    return false;
+                }
                 match key.code {
-                    KeyCode::Esc => return true,
+                    KeyCode::Esc => return self.dismiss(),
+                    KeyCode::Enter if key.modifiers.is_empty() => {
+                        self.copy_selected(graphics);
+                        return false;
+                    }
+                    KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => {
+                        self.copy_selected(graphics);
+                        return false;
+                    }
                     KeyCode::Char('d') if key.modifiers.is_empty() => {
                         self.copy_link(graphics);
                         return false;
@@ -335,6 +423,25 @@ impl Dialog {
                 }
             }
             Event::Mouse(mouse) => {
+                let point = Position::new(mouse.column, mouse.row);
+                if self.selection.drag.is_some()
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::Drag(MouseButton::Left)
+                            | MouseEventKind::Up(MouseButton::Left)
+                    )
+                {
+                    self.selection.extend(self.layout.get_mut(), point, start);
+                    if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                        self.selection.drag = None;
+                        if self.auto_copy && self.layout.get_mut().area.contains(point) {
+                            self.copy_selected(graphics);
+                        }
+                    } else {
+                        self.selection.drag = Some(point);
+                    }
+                    return false;
+                }
                 if let Some(update) = self.scrollbar.get_mut().mouse(mouse) {
                     if let Scroll::To(window) = update {
                         self.scroll.set(window.start);
@@ -345,14 +452,24 @@ impl Dialog {
                     MouseEventKind::ScrollUp => start.saturating_sub(WHEEL_ROWS),
                     MouseEventKind::ScrollDown => start + WHEEL_ROWS,
                     MouseEventKind::Down(MouseButton::Left) => {
-                        let point = Position::new(mouse.column, mouse.row);
                         if self.copy.get().contains(point) {
                             self.copy_link(graphics);
-                            return false;
+                        } else if self.copy_text.get().contains(point) {
+                            self.copy_selected(graphics);
+                        } else if self.close.get().contains(point) {
+                            return self.dismiss();
+                        } else if !self.area.get().contains(point) {
+                            return true;
+                        } else {
+                            let layout = self.layout.get_mut();
+                            self.text_requested = false;
+                            if let Some(index) = layout.hit(point, start, false) {
+                                self.selection.press(layout, index, point);
+                            } else {
+                                self.selection = Selection::default();
+                            }
                         }
-
-                        return !self.area.get().contains(point)
-                            || self.close.get().contains(point);
+                        return false;
                     }
                     _ => return false,
                 }
@@ -531,7 +648,7 @@ mod tests {
         fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
 
         terminal
-            .draw(|frame| dialog.draw(frame, graphics.doi_feedback()))
+            .draw(|frame| dialog.draw(frame, graphics.paper_feedback()))
             .unwrap();
         assert!(terminal.backend().to_string().contains("Copy failed"));
         let target = dialog.copy.get();
@@ -544,7 +661,7 @@ mod tests {
         assert!(!dialog.handle(click, &mut graphics));
         wait_for_feedback(&mut graphics, "Copied");
         terminal
-            .draw(|frame| dialog.draw(frame, graphics.doi_feedback()))
+            .draw(|frame| dialog.draw(frame, graphics.paper_feedback()))
             .unwrap();
         assert!(terminal.backend().to_string().contains("Copied"));
         assert!(dialog.handle(Event::Key(KeyCode::Esc.into()), &mut graphics));
@@ -559,11 +676,11 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let deadline = Instant::now() + Duration::from_secs(5);
-        while graphics.doi_feedback().is_none() {
+        while graphics.paper_feedback().is_none() {
             assert!(Instant::now() < deadline);
             graphics.poll();
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(graphics.doi_feedback(), Some(expected));
+        assert_eq!(graphics.paper_feedback(), Some(expected));
     }
 }

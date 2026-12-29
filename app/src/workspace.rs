@@ -561,6 +561,11 @@ impl Workspace {
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
+        let information_scrolled = self.cite.is_none()
+            && self
+                .paper_information
+                .as_mut()
+                .is_some_and(|dialog| dialog.scroll_drag(now));
         let viewer_changed = self
             .reader
             .as_mut()
@@ -656,6 +661,7 @@ impl Workspace {
             || sections_changed
             || index_changed
             || search_changed
+            || information_scrolled
             || viewer_changed
             || reader_changed
             || selection_moved
