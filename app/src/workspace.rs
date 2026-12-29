@@ -860,6 +860,12 @@ impl Workspace {
             self.notebook.record_page_count(&reader.paper.id, pages);
 
             reader.finish_open(outcome, resume);
+            if reader.original_page
+                && let Some(document) = reader.document()
+            {
+                self.graphics.get_mut().resume_original(document);
+            }
+
             let focus_notes = reader.focus_notes_on_open;
             if restoring && reader.can_retry() && self.focus.get() == Focus::Assistant {
                 self.focus_pane(Focus::Content);

@@ -560,6 +560,25 @@ def test_reader_without_graphics_finds_text_and_resumes_after_a_blank_page(binar
         terminal.quit()
 
 
+def test_original_page_choice_survives_restart_and_switching_back(binary, profile):
+    create_profile(profile, source="pixel-smoke.pdf")
+    for visit in range(3):
+        with launch(
+            binary, profile, rows=43, columns=144, reply=STATUS_REPLY, resume=visit > 0,
+        ) as terminal:
+            if visit == 1:
+                terminal.wait_frame(lambda frame: b"Text" in frame and b"100%" in frame)
+                terminal.send(b"m")
+                terminal.wait(b"Open in PDF viewer")
+            else:
+                terminal.wait(b"Open in PDF viewer")
+                if visit == 0:
+                    terminal.send(b"m")
+                    terminal.wait(b"Text")
+
+            terminal.quit()
+
+
 def test_text_reader_retries_failed_extraction_without_leaving_the_page(binary, profile):
     create_profile(profile, page=2, source="pixel-smoke.pdf")
     shim = profile / "shim"
@@ -2009,6 +2028,7 @@ if __name__ == "__main__":
             test_retry_restores_visible_page_thumbnails,
             test_missing_mutool_offers_retry,
             test_reader_without_graphics_finds_text_and_resumes_after_a_blank_page,
+            test_original_page_choice_survives_restart_and_switching_back,
             test_text_reader_retries_failed_extraction_without_leaving_the_page,
             test_text_reader_keeps_keyboard_highlight_controls_reachable,
             test_no_color_keeps_page_detail_without_kitty,

@@ -224,6 +224,10 @@ impl Workspace {
         let notes = self.notes.suspend();
         self.notes.visible = notes.visible;
 
+        if reader.document().is_some() {
+            reader.original_page = self.graphics.get_mut().prefers_original();
+        }
+
         let resume = self
             .graphics
             .get_mut()

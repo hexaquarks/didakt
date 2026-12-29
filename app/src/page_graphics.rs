@@ -725,7 +725,7 @@ impl PageGraphics {
             layout,
             anchor,
             focused_mark: self.annotations.focused.take(),
-            original: self.plain.as_ref().is_some_and(|reader| reader.original),
+            original: self.prefers_original(),
         })
     }
 

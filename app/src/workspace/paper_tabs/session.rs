@@ -68,6 +68,7 @@ impl Workspace {
 struct OpenTab {
     source: Source,
     position: ReadingPosition,
+    original_page: bool,
     pinned: bool,
     side: PaperSideMode,
     incoming: bool,
@@ -139,6 +140,7 @@ impl Workspace {
             return Some(OpenTab {
                 source,
                 position,
+                original_page: reader.original_page,
                 pinned: tab.pinned,
                 side: PaperSideMode::from_visibility(
                     parked.notes.visible,
@@ -150,10 +152,16 @@ impl Workspace {
             });
         }
 
+        let original_page = if reader.document().is_some() {
+            self.graphics.borrow().prefers_original()
+        } else {
+            reader.original_page
+        };
         let panes = self.pane_origin();
         Some(OpenTab {
             source,
             position,
+            original_page,
             pinned: tab.pinned,
             side: self.paper_side_mode(),
             incoming: self.citations.incoming(),
@@ -184,6 +192,7 @@ impl Workspace {
 
         let mut reader = Reader::new(paper);
         reader.position = tab.position;
+        reader.original_page = tab.original_page;
         reader.restoring = true;
 
         let mut notes = self.notes.for_tab();
