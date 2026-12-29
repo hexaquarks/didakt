@@ -567,6 +567,7 @@ fn dialog_frame_and_keys() {
     let mut dialog = ProviderDialog::new();
     for step in [
         Step::ChooseProvider,
+        Step::ConfirmFile(0),
         Step::ChooseMethod,
         Step::EnterKey,
         Step::ConnectingCodex,
@@ -580,6 +581,7 @@ fn dialog_frame_and_keys() {
         dialog.message = "Example".into();
         let title = match step {
             Step::ChooseProvider => "Choose a provider",
+            Step::ConfirmFile(_) => "Save API key?",
             Step::ChooseMethod => "Choose a sign-in method",
             Step::EnterKey => "Enter an API key",
             Step::ConnectingCodex => "ChatGPT / Codex",
