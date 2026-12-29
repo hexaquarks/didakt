@@ -82,7 +82,7 @@ impl Artwork {
             Entry::Vacant(entry) => {
                 let icon = self
                     .renderer
-                    .square_icon(rows, columns, || pose.image(self.theme));
+                    .square_icon(rows, columns, |edge| pose.image(self.theme, edge));
                 let Some(icon) = icon else {
                     return false;
                 };
@@ -99,8 +99,42 @@ impl Artwork {
     }
 }
 
+// The two quotation marks leave the crow in negative space. A dot is transparent.
+const SPRITE: [&[u8; 30]; 30] = [
+    b"..............................",
+    b"..............................",
+    b"....###...........###.........",
+    b"......###...........###.......",
+    b"........###...........###.....",
+    b".........###...........###....",
+    b".........####..........####...",
+    b"..........####..........####..",
+    b"..........####..........####..",
+    b"...........####..........####.",
+    b"...........####..........####.",
+    b"......####.####.....####.####.",
+    b"....###########...###########.",
+    b"...############..############.",
+    b"..#########..##..############.",
+    b"..#######.....#.#############.",
+    b".#######....oo..#############.",
+    b".######.....oo.....##########.",
+    b".####.................#######.",
+    b".#####..................#####.",
+    b".####.........#.#############.",
+    b"..###........##.#############.",
+    b"..##........###.#############.",
+    b"..##.......####.############..",
+    b"...#.......####..###########..",
+    b"...........####...#########...",
+    b"...........####....#######....",
+    b".....................###......",
+    b"..............................",
+    b"..............................",
+];
+
 impl Pose {
-    fn image(self, theme: ThemeName) -> Option<image::DynamicImage> {
+    fn image(self, theme: ThemeName, edge: u32) -> Option<image::DynamicImage> {
         let palette = theme.palette();
         let (Color::Rgb(red, green, blue), Color::Rgb(eye_r, eye_g, eye_b)) =
             (palette.foreground, palette.tertiary)
@@ -108,27 +142,35 @@ impl Pose {
             return None;
         };
 
-        // Three square frames of the README mark, with only the eye changing.
-        let strip = image::load_from_memory(include_bytes!("crow.png")).ok()?;
-        let edge = strip.height();
-        let column = match self {
-            Self::Still => 0,
-            Self::Blink => 1,
-            Self::Glance => 2,
-        };
-
-        // The body is white and the eye is teal. Preserve the antialiased alpha mask.
-        let mut icon = strip.crop_imm(column * edge, 0, edge, edge).to_rgba8();
-        for pixel in icon.pixels_mut() {
-            let [r, g, _, alpha] = pixel.0;
-            if r == g {
-                *pixel = image::Rgba([red, green, blue, alpha]);
-            } else {
-                *pixel = image::Rgba([eye_r, eye_g, eye_b, alpha]);
+        let ink = image::Rgba([red, green, blue, 255]);
+        let eye = image::Rgba([eye_r, eye_g, eye_b, 255]);
+        let mut rows = SPRITE;
+        match self {
+            Self::Still => {}
+            Self::Blink => rows[16] = b".#######........#############.",
+            Self::Glance => {
+                // Look toward the tip and part the beak by one pixel.
+                rows[16] = b".#######.....oo.#############.";
+                rows[17] = b".######......oo....##########.";
+                rows[19] = b".#####............###########.";
+                rows[20] = b".####.........#......########.";
             }
         }
 
-        Some(icon.into())
+        let mut sprite = image::RgbaImage::new(30, 30);
+        for (y, row) in rows.iter().enumerate() {
+            for (x, pixel) in row.iter().enumerate() {
+                let color = match pixel {
+                    b'#' => ink,
+                    b'o' => eye,
+                    _ => continue,
+                };
+                sprite.put_pixel(x as u32, y as u32, color);
+            }
+        }
+
+        let icon = image::DynamicImage::from(sprite);
+        Some(icon.resize_exact(edge, edge, image::imageops::FilterType::Nearest))
     }
 }
 
@@ -274,6 +316,25 @@ mod tests {
 
         crow.begin_frame(ThemeName::Texo, false);
         assert!(!crow.needs_redraw(at(20000)));
+    }
+
+    #[test]
+    fn pixel_art_keeps_sharp_edges_and_limits_motion_to_the_face() {
+        let render = |pose: Pose| pose.image(ThemeName::Texo, 120).unwrap().into_rgba8();
+        let still = render(Pose::Still);
+        for pose in [Pose::Blink, Pose::Glance] {
+            let frame = render(pose);
+            assert_ne!(frame, still);
+
+            for (x, y, pixel) in frame.enumerate_pixels() {
+                // At 120px each sprite pixel should be a solid 4x4 square.
+                assert_eq!(pixel, frame.get_pixel(x - x % 4, y - y % 4));
+                if pixel != still.get_pixel(x, y) {
+                    assert!((12..24).contains(&(x / 4)));
+                    assert!((16..21).contains(&(y / 4)));
+                }
+            }
+        }
     }
 
     #[test]
