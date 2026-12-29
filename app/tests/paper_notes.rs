@@ -5813,14 +5813,16 @@ fn all_notes_visual_yank_copies_without_saving_and_keeps_the_register_on_failure
     wait_for_text(&mut workspace, "Copied");
     assert_eq!(fs::read_to_string(bin.join("copied")).unwrap(), "beta");
 
-    let rendered = screen(&workspace);
-    let (row, line) = rendered
-        .lines()
-        .enumerate()
-        .find(|(_, line)| line.contains(original))
+    let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let index = buffer
+        .content()
+        .windows(original.len())
+        .position(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>() == original)
         .unwrap();
-    let (prefix, _) = line.split_once(original).unwrap();
-    let start = ratatui::text::Line::raw(prefix).width() as u16;
+    let (start, row) = buffer.pos_of(index);
+
     let left = MouseButton::Left;
     for (kind, column) in [
         (MouseEventKind::Down(left), start),
@@ -5830,7 +5832,7 @@ fn all_notes_visual_yank_copies_without_saving_and_keeps_the_register_on_failure
         workspace.handle_mouse(
             MouseEvent {
                 kind,
-                row: row as u16,
+                row,
                 column,
                 modifiers: KeyModifiers::NONE,
             },
