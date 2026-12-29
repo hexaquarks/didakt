@@ -648,6 +648,7 @@ impl QueueView {
             self.hide_pdfs();
             geometry.scroll.clear_geometry();
             if self.show_invitation(area) {
+                super::empty::draw_header_rule(frame, area, 1, list);
                 workspace.draw_invitation(frame, list);
                 return;
             }

@@ -709,7 +709,7 @@
     </div>
 
     {#if choosing}
-        <div class="simple-list" bind:this={manager}>
+        <div class={['simple-list', { ruled: firstProject }]} bind:this={manager}>
             {#each w.managerProjects as entry}
                 <button
                     aria-current={entry === w.project ? 'true' : undefined}
@@ -810,7 +810,11 @@
                     </div>
                 {/if}
                 <div class={['filter', { concealed: abstract }]}>
-                    <Search size={15} />
+                    {#if emptyCollection}
+                        <kbd>/</kbd>
+                    {:else}
+                        <Search size={15} />
+                    {/if}
                     <input
                         {placeholder}
                         data-paper-search={browsing ? true : undefined}
@@ -861,7 +865,7 @@
                         </button>
                     {/if}
                 </div>
-                <div class={['paper-list', { concealed: abstract }]} bind:this={list}>
+                <div class={['paper-list', { concealed: abstract, ruled: emptyCollection }]} bind:this={list}>
                     {#each results as paper, position (paper.id)}
                         {const upcoming = $derived(queue && position >= startedCount)}
                         {#if queue && position === 0 && startedCount}
@@ -1174,8 +1178,13 @@
 </div>
 
 <style>
-    .filter input:disabled {
+    .filter input:disabled,
+    .filter kbd {
         opacity: 0.45;
+    }
+
+    .ruled {
+        border-top: 1px solid var(--line);
     }
 
     .collection {

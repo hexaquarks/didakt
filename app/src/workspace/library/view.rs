@@ -188,7 +188,11 @@ impl Dashboard {
         }
         frame.render_widget(heading, title_row);
 
-        paper_list_body(area, header_rows)
+        let body = paper_list_body(area, header_rows);
+        if self.empty() && !self.editing_filter() {
+            crate::workspace::empty::draw_header_rule(frame, header, header_rows, body);
+        }
+        body
     }
 
     fn heading_can_wrap(&self, area: Rect) -> bool {

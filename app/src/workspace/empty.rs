@@ -6,7 +6,7 @@ use ratatui::{
     Frame,
     layout::{Position, Rect},
     style::Color,
-    text::Line,
+    text::{Line, Span},
     widgets::Paragraph,
 };
 
@@ -183,6 +183,14 @@ impl Artwork {
     }
 }
 
+// Use only the gap already reserved below the controls, including wrapped toolbars.
+pub(super) fn draw_header_rule(frame: &mut Frame, header: Rect, rows: u16, body: Rect) {
+    let y = header.y + rows;
+    if y < body.y {
+        theme::draw_footer_rule(frame, Rect::new(header.x, y, header.width, 1));
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Invitations {
     destination: Option<Destination>,
@@ -349,10 +357,11 @@ impl Workspace {
 
         if explain_bookmark {
             lines.push(Line::default());
-            lines.push(Line::styled(
-                "Open a paper and press s to bookmark it.",
-                theme::muted(),
-            ));
+            lines.push(Line::from(vec![
+                Span::styled("Open a paper and press ", theme::muted()),
+                theme::keycap("s"),
+                Span::styled(" to save it.", theme::muted()),
+            ]));
         }
 
         let new_project = icon == Icon::Notes && count == 0 && self.project_ui.can_add_to_project();

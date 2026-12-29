@@ -94,6 +94,44 @@ fn empty_saved_keeps_inactive_paper_controls_and_a_live_browse_action() {
 }
 
 #[test]
+fn empty_collection_toolbars_keep_their_dividers_and_themed_shortcuts() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let area = Rect::new(0, 0, 144, 43);
+    let sidebar = Rect::new(0, 0, 24, area.height);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    wait_until_screen_at(&mut workspace, area.width, area.height, |text| {
+        text.contains("Suggested searches")
+    });
+
+    for (destination, control, message) in [
+        ("Saved papers", "All subjects", "Open a paper and press"),
+        ("Reading queue", "Search", "No papers in the queue"),
+        ("All notes", "Recently edited", "No notes yet"),
+        ("Manage projects", "New project", "No active projects"),
+    ] {
+        let target = label_in(&workspace, area, sidebar, destination);
+        click(&mut workspace, area, target);
+        wait_until_screen_at(&mut workspace, area.width, area.height, |text| {
+            text.contains(message)
+        });
+
+        let key = dashboard_label(&workspace, area, control);
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let divider = &buffer[Position::new(key.x, key.y + 1)];
+        assert_eq!(divider.symbol(), "─", "{destination}");
+        assert_eq!(divider.fg, theme::DIVIDER, "{destination}");
+
+        if destination == "Saved papers" {
+            let hint = dashboard_label(&workspace, area, "s  to save it.");
+            assert_eq!(buffer[hint].bg, theme::KEYCAP);
+            assert_eq!(buffer[hint].fg, theme::TEXT);
+        }
+    }
+}
+
+#[test]
 fn an_open_paper_can_be_bookmarked_from_empty_saved_and_added_to_the_queue() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();

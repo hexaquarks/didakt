@@ -191,7 +191,11 @@ impl ProjectUi {
         }
         frame.render_widget(title, heading);
 
-        paper_list_body(area, heading_rows)
+        let body = paper_list_body(area, heading_rows);
+        if self.first_project() {
+            crate::workspace::empty::draw_header_rule(frame, area, heading_rows, body);
+        }
+        body
     }
 
     pub(in crate::workspace) fn hover_dialog_actions(

@@ -141,11 +141,15 @@ test('a queue with no saved papers offers discovery beside the empty message', a
 
     const search = page.getByRole('textbox', { name: 'Search papers' });
     await expect(search).toBeDisabled();
+    await expect(page.locator('.filter kbd')).toHaveText('/');
+    await expect(page.locator('.paper-list')).toHaveCSS('border-top-style', 'solid');
     await expect(button(page, 'x Remove')).toBeDisabled();
     await expect(button(page, 'a Actions')).toBeDisabled();
 
     await button(await openTree(page), /Reading queue/).click();
     await expect(search).toBeDisabled();
+    await expect(page.locator('.filter kbd')).toHaveText('/');
+    await expect(page.locator('.paper-list')).toHaveCSS('border-top-style', 'solid');
     await expect(button(page, 'f Finish')).toBeDisabled();
     await expect(button(page, 'y Cite')).toBeDisabled();
     await expect(page.locator('.empty .invitation img')).toBeVisible();
