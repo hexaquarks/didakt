@@ -20,8 +20,6 @@ A terminal workspace for finding, reading and organizing research papers from mu
   <img src="docs/assets/didakt-demo.png" width="1000" alt="Didakt showing the reading queue, new editions, followed subjects and projects, three paper tabs, and a highlighted page of The Harness Effect beside a sample chat with PDF citations and an unsent question." />
 </p>
 
-The screenshot shows sample papers, a scripted chat, and sample weekly quota data.
-
 ## Features
 
 - Search millions of papers from 10 providers across 26 research fields and 250 subfields.
