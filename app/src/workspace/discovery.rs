@@ -12,7 +12,7 @@ pub(super) mod view;
 
 use std::{
     cell::{Cell, RefCell},
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     path::Path,
     sync::Arc,
     time::Instant,
@@ -70,7 +70,7 @@ pub(super) struct Discovery {
     generation: u64,
     update: Option<Request>,
     pending: Option<Fetch>,
-    checking_pdfs: std::collections::HashMap<usize, PaperId>,
+    checking_pdfs: HashSet<PaperId>,
     cache: cache::Cache,
     results: Results,
     paging: paging::Paging,
@@ -1376,7 +1376,7 @@ impl Discovery {
     }
 
     fn checking_pdf(&self, paper: &Paper) -> bool {
-        self.checking_pdfs.values().any(|id| id == &paper.id)
+        self.checking_pdfs.contains(&paper.id)
     }
 
     pub(super) fn finish(&mut self, completion: Completion) -> bool {
