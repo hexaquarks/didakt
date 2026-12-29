@@ -154,7 +154,7 @@
 <div class="shelf">
     <div class="shelf-title">
         <Bell size={15} fill="currentColor" /> What’s new
-        <button onclick={() => key('u')}><kbd>u</kbd><span class="choice">{w.provider} ▾</span></button>
+        <button onclick={() => key('u')}><kbd>u</kbd><span class="choice">{w.providerLabel} ▾</span></button>
     </div>
     <div class="shelf-filters">
         <button onclick={() => key('f')}><kbd>f</kbd> {w.unreadOnly ? 'Unread only' : 'All updates'}</button>

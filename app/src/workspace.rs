@@ -26,6 +26,7 @@ mod pdf_loading;
 mod pdf_loads;
 mod pdf_viewer;
 mod projects;
+mod provider_catalog;
 mod provider_picker;
 mod queue;
 mod queue_worker;

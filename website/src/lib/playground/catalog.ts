@@ -14,9 +14,8 @@ const repositoryNames = {
 } as const;
 
 export const providers = [
-    'All providers',
-    'arXiv',
     'OpenAlex',
+    'arXiv',
     'Europe PMC',
     'DOAJ',
     ...Object.values(repositoryNames)
@@ -113,15 +112,15 @@ export function includesSubject(parent: string, codes: string[]) {
     return codes.some((code) => code === parent || byCode.get(code)?.path.includes(parent));
 }
 
-export function available(row: SubjectRow, provider: Provider) {
-    return provider === 'All providers' ? row.routes.length > 0 : row.routes.includes(provider);
+export function available(row: SubjectRow, provider: Provider[]) {
+    return row.routes.some((route) => provider.includes(route));
 }
 
 export function subjectRows(
     expanded: string[],
     filter: string,
     favorites: string[] | undefined,
-    provider: Provider
+    provider: Provider[]
 ) {
     const term = filter.trim().toLowerCase();
     const words = term.split(/\s+/);
@@ -155,3 +154,16 @@ export function subjectRows(
         entries[0];
     return { entries, preferred, branches };
 }
+
+export const coverage: Record<Provider, [string, number, string]> = {
+    OpenAlex: ['All disciplines', 5, '~199M'],
+    arXiv: ['Physics, math & computing', 3, '3M+'],
+    'Europe PMC': ['Medicine & life sciences', 4, '46M+'],
+    DOAJ: ['Open access across fields', 3, '~1.4M'],
+    HAL: ['Sciences & humanities', 3, '~1.6M'],
+    PsyArXiv: ['Psychology & behavior', 2, '~55K'],
+    OSTI: ['Energy & physical sciences', 3, '~2.4M'],
+    'World Bank': ['Development economics', 2, '~11K'],
+    eLife: ['Biology & medicine', 2, '~15K'],
+    USGS: ['Geology, water & ecology', 1, '~4.8K']
+};

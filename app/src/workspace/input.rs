@@ -336,8 +336,8 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
         if self.handle_choice_picker(Event::Key(key), self.screen.get())
-            || self.handle_provider_picker(Event::Key(key))
             || self.handle_settings(Event::Key(key), self.screen.get())
+            || self.handle_provider_picker(Event::Key(key))
         {
             return ControlFlow::Continue(());
         }
@@ -1086,8 +1086,8 @@ impl Workspace {
             return true;
         }
         if self.handle_choice_picker(Event::Mouse(mouse), screen)
-            || self.handle_provider_picker(Event::Mouse(mouse))
             || self.handle_settings(Event::Mouse(mouse), screen)
+            || self.handle_provider_picker(Event::Mouse(mouse))
         {
             return true;
         }

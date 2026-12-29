@@ -2630,7 +2630,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert_eq!(providers[(meter, bar)].bg, theme::READING_FILL);
         assert_eq!(providers[(balance - 3, bar)].bg, theme::READING_TRACK);
         let details = text(&providers);
-        assert!(details.contains("Papers across all fields"), "{details}");
+        assert!(details.contains("All disciplines"), "{details}");
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
@@ -2646,7 +2646,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         }
         let paused = draw(&workspace, width, height);
         assert_eq!(label_location(&paused, "☐ arXiv").0, second);
-        assert!(text(&paused).contains("Science and math preprints"));
+        assert!(text(&paused).contains("Physics, math & computing"));
         assert!(text(&paused).contains("3 seconds"));
         assert!(text(&paused).contains("Disabled"));
         press(&mut workspace, KeyCode::Up);

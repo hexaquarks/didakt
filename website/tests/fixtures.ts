@@ -73,3 +73,9 @@ export async function prefix(page: Page, key: string) {
 export function rendered(page: Page, number: number) {
     return page.locator('.pdf-scroll [data-page="' + number + '"][data-rendered="true"]');
 }
+
+export async function selectOnlyProvider(dialog: Locator, name: string) {
+    await button(dialog, 'Custom').click();
+    await button(dialog, name).click();
+    await button(dialog, 'OpenAlex').click();
+}

@@ -29,10 +29,8 @@
     let days = $derived(windows[w.publicationWindow]);
     let cutoff = $derived(Date.now() - days * 86_400_000);
 
-    const supportsMostCited = $derived(
-        w.provider === 'All providers' || w.provider === 'OpenAlex' || w.provider === 'Europe PMC'
-    );
-    const supportsBestMatch = $derived(w.provider !== 'USGS');
+    const supportsMostCited = $derived(w.provider.includes('OpenAlex') || w.provider.includes('Europe PMC'));
+    const supportsBestMatch = $derived(w.provider.some((name) => name !== 'USGS'));
     const canSortFeed = $derived(supportsMostCited || (supportsBestMatch && !!w.search.trim()));
 
     let browsing = $derived(w.collection === 'Browse');
@@ -524,7 +522,7 @@
                     {subjectPane ? 'Papers' : 'Subjects'}
                 </button>
                 <button class="provider" onclick={() => key('u')}>
-                    <kbd>u</kbd> <span>{w.provider} ▾</span>
+                    <kbd>u</kbd> <span>{w.providerLabel} ▾</span>
                 </button>
             {:else if project}
                 <button class="accent" onclick={() => (w.dialog = 'add-papers')}>
@@ -783,8 +781,8 @@
                         <div class="empty">
                             {#if browsing && !w.subject && !w.search}
                                 <p class="muted">Choose a subject or search papers</p>
-                            {:else if browsing && w.provider !== 'All providers' && !browseResults().length}
-                                <p>No {w.provider} papers in this sample.</p>
+                            {:else if browsing && w.providerLabel !== 'All enabled' && !browseResults().length}
+                                <p>No {w.providerLabel} papers in this sample.</p>
                             {:else if browsing && days}
                                 <p>No sample papers in the last {days} days.</p>
                             {:else if w.search}

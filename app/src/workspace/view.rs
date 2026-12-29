@@ -399,9 +399,9 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
         help.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.choice_picker {
         dialog.hover_actions(frame, &hover);
-    } else if let Some(dialog) = &workspace.provider_picker {
-        dialog.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.settings {
+        dialog.hover_actions(frame, &hover);
+    } else if let Some(dialog) = &workspace.provider_picker {
         dialog.hover_actions(frame, &hover);
     }
 }
@@ -543,7 +543,9 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             &workspace.inbox.state,
             &workspace.inbox.status(),
             super::inbox::view::Controls {
-                provider: workspace.editor_settings.inbox_provider,
+                provider: workspace
+                    .editor_settings
+                    .filter_label(workspace.editor_settings.inbox_provider),
                 icon: workspace.sidebar.inbox_icon(),
                 focused,
                 actions_available,

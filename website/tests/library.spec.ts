@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { type Page } from '@playwright/test';
-import { test, expect, button, openTree, prefix, rendered, start } from './fixtures';
+import { selectOnlyProvider, test, expect, button, openTree, prefix, rendered, start } from './fixtures';
 
 async function browse(page: Page) {
     await start(page);
@@ -519,8 +519,8 @@ test('What’s new keeps the daily total after reading and opens Browse by key o
 test('the sidebar hides the daily count when a provider has no updates', async ({ page }) => {
     await start(page);
     await button(await openTree(page), /What’s new/).click();
-    await button(page, /u All providers/).click();
-    await button(page.getByRole('dialog'), 'arXiv').click();
+    await button(page, /u All enabled/).click();
+    await selectOnlyProvider(page.getByRole('dialog'), 'arXiv');
     await button(page, 'Enter Apply').click();
     await expect(page.getByText('No updates for this provider.')).toBeVisible();
 
@@ -528,7 +528,7 @@ test('the sidebar hides the daily count when a provider has no updates', async (
     await expect(inbox).toHaveText('What’s new');
     await inbox.click();
     await button(page, /u arXiv/).click();
-    await button(page.getByRole('dialog'), 'All providers').click();
+    await button(page.getByRole('dialog'), 'All enabled').click();
     await button(page, 'Enter Apply').click();
     await expect(button(await openTree(page), /What’s new/)).toContainText('5 papers today');
 });
