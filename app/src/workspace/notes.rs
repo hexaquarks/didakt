@@ -1459,6 +1459,21 @@ fn save_error(error: &io::Error) -> String {
 }
 
 #[test]
+fn save_errors_explain_the_write_failure_without_exposing_the_path() {
+    for (kind, reason) in [
+        (io::ErrorKind::PermissionDenied, "Permission denied"),
+        (io::ErrorKind::ReadOnlyFilesystem, "Read-only folder"),
+        (io::ErrorKind::StorageFull, "Disk full"),
+    ] {
+        let error = io::Error::new(kind, "writing /private/library/notes/paper.md");
+        assert_eq!(
+            save_error(&error),
+            format!("Could not save notes: {reason}")
+        );
+    }
+}
+
+#[test]
 fn an_external_edit_during_note_staging_survives_publication_and_retry() {
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path().join("2501.01234v1.notes.md");

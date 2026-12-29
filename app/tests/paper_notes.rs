@@ -3016,6 +3016,26 @@ fn all_notes_keeps_a_copy_when_the_notes_directory_is_blocked() {
 }
 
 #[test]
+fn all_notes_ignores_lookalike_files_and_directories_during_recovery() {
+    let profile = Profile::new();
+    let notes = profile.library_dir().join("notes");
+    let unrelated = notes.join(".didakt-notes-astro-ph_0601001v1.backup.md");
+    let directory = notes.join(".didakt-notes-astro-ph_0601001v1.draft-folder.md");
+    fs::write(&unrelated, "Private backup").unwrap();
+    fs::create_dir(&directory).unwrap();
+    fs::write(profile.notes_path(1), "Ordinary note").unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "Ordinary note");
+    let list = screen(&workspace);
+    assert!(!list.contains("Recovered draft"), "{list}");
+    assert!(!list.contains("Could not read draft"), "{list}");
+    assert_eq!(fs::read_to_string(unrelated).unwrap(), "Private backup");
+    assert!(directory.is_dir());
+}
+
+#[test]
 fn all_notes_warns_about_a_damaged_draft_without_hiding_valid_copies() {
     let profile = Profile::new();
     let notes = profile.library_dir().join("notes");
