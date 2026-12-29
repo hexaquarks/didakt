@@ -449,6 +449,13 @@ impl Inbox {
             Reply::Progress { check, data } => {
                 self.apply_arrival_reply(check, data);
             }
+            // A competing write may first become visible on our final save.
+            // Reconcile stale jobs while their original requests are still tracked.
+            Reply::Arrivals(Ok((state, RefreshStatus::Stale))) => {
+                self.replace_state(state);
+                self.arrivals.saving = None;
+                self.arrivals.committing = false;
+            }
             Reply::Arrivals(data) => {
                 if let Some(check) = self.arrivals.saving.take() {
                     self.batch
@@ -462,7 +469,7 @@ impl Inbox {
             Reply::Edited { edit, data } => self.finish_edit(edit, data),
             Reply::Applied { request, data } => match data {
                 Ok((state, status)) => {
-                    if status != RefreshStatus::InProgress {
+                    if !matches!(status, RefreshStatus::InProgress | RefreshStatus::Stale) {
                         self.complete_request(&request, status);
                     }
                     self.replace_state(state);
@@ -1564,6 +1571,51 @@ mod tests {
                 assert_eq!(subjects, ["field:12", "field:13"]);
             } else {
                 assert_eq!(subjects, ["field:11", "field:12", "field:13", "field:14"]);
+            }
+        }
+    }
+
+    #[test]
+    fn stale_final_saves_retry_only_missing_coverage_for_the_same_follow() {
+        let now = OffsetDateTime::now_utc();
+        for subject in ["cs.AI", "field:11"] {
+            for change in ["different mode", "matching mode", "removed", "replaced"] {
+                let mut state = InboxState::default();
+                state.follow(subject, now - Duration::DAY);
+                let mut inbox = Inbox::default();
+                inbox.filter_pdfs(true);
+                inbox.start_with_state(state);
+
+                let saved = serde_json::to_vec(&inbox.state).unwrap();
+                let mut other: InboxState = serde_json::from_slice(&saved).unwrap();
+                if matches!(change, "removed" | "replaced") {
+                    other.unfollow(subject);
+                    if change == "replaced" {
+                        other.follow(subject, now);
+                    }
+                } else {
+                    let follow = other.follows.get_mut(subject).unwrap();
+                    follow.checkpoint = Some(now);
+                    follow.include_without_pdf = change == "matching mode";
+                }
+
+                let data = Ok((other, RefreshStatus::Stale));
+                let retry = change == "different mode";
+                if subject == "cs.AI" {
+                    let request = inbox.take_request().unwrap();
+                    inbox.apply_reply(Reply::Applied { request, data });
+                    assert_eq!(inbox.take_request().is_some(), retry);
+                    assert!(inbox.take_request().is_none());
+                } else {
+                    let request = inbox.arrivals.take(&inbox.state).unwrap();
+                    inbox.arrivals.saving = inbox.arrivals.finish(request.generation, false);
+                    inbox.arrivals.committing = true;
+                    inbox.apply_reply(Reply::Arrivals(data));
+                    assert!(!inbox.arrivals.committing);
+                    assert!(inbox.arrivals.saving.is_none());
+                    assert_eq!(inbox.arrivals.pending.len(), usize::from(retry));
+                }
+                assert!(inbox.view.deferred.is_empty());
             }
         }
     }
