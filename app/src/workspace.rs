@@ -100,6 +100,7 @@ pub struct Workspace {
     editor_settings: EditorSettings,
     editor_settings_path: Option<PathBuf>,
     about: Option<about::Dialog>,
+    release_check: about::release::Check,
     shortcuts: Option<ShortcutHelp>,
     actions: Option<actions::Menu>,
     confirmation: Option<Confirmation>,
@@ -167,6 +168,7 @@ impl Default for Workspace {
             editor_settings: EditorSettings::default(),
             editor_settings_path: None,
             about: None,
+            release_check: Default::default(),
             shortcuts: None,
             actions: None,
             confirmation: None,
@@ -587,7 +589,10 @@ impl Workspace {
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
-        let about_changed = self.about.as_mut().is_some_and(about::Dialog::poll);
+        let about_changed = self
+            .about
+            .as_mut()
+            .is_some_and(|dialog| dialog.poll(&mut self.release_check));
         let information_changed = self.cite.is_none()
             && self
                 .paper_information

@@ -43,14 +43,16 @@ fn sidebar_about_preserves_the_active_pane_and_handles_a_hidden_tree() {
     click_label(&mut workspace, &before, "DIDAKT");
 
     let about = text(&draw(&workspace, COLUMNS, ROWS));
-    assert!(about.contains(concat!("Didakt ", env!("CARGO_PKG_VERSION"))));
-    assert!(about.contains("github.com/hexaquarks/didakt"));
+    assert!(about.contains(concat!("Didakt v", env!("CARGO_PKG_VERSION"))));
+    for link in ["GitHub", "Releases", "Website", "Docs"] {
+        assert!(about.contains(link));
+    }
     assert!(about.contains("› Close"));
     assert!(!workspace.handle_paste("unrelated text".into()));
 
     press(&mut workspace, KeyCode::Tab);
     let focused = text(&draw(&workspace, COMPACT_COLUMNS, 18));
-    assert!(focused.contains("› View on GitHub"));
+    assert!(focused.contains("› GitHub"));
     press(&mut workspace, KeyCode::Esc);
     assert_eq!(draw(&workspace, COLUMNS, ROWS), before);
 
@@ -69,7 +71,7 @@ fn compact_about_is_keyboard_accessible_without_the_brand_row() {
     let before = draw(&workspace, COMPACT_COLUMNS, 18);
     prefix(&mut workspace, 'A');
     let dialog = draw(&workspace, COMPACT_COLUMNS, 18);
-    assert!(text(&dialog).contains("View on GitHub"));
+    assert!(text(&dialog).contains("GitHub"));
     press(&mut workspace, KeyCode::Enter);
     assert_eq!(draw(&workspace, COMPACT_COLUMNS, 18), before);
 }

@@ -817,6 +817,9 @@ impl Workspace {
     fn open_about(&mut self) {
         self.cancel_pending_input();
         self.graphics.get_mut().set_occluded(true);
+        if self.library_directory.is_some() {
+            self.release_check.start();
+        }
         self.about = Some(super::about::Dialog::default());
     }
 

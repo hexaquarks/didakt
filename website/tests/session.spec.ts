@@ -58,19 +58,36 @@ test('Activity opens the note itself and returns to the same row with one Escape
 test('the tree wordmark and keyboard open About without leaving the paper', async ({ page }) => {
     await start(page);
     const tree = await openTree(page);
+    const endpoint = 'https://api.github.com/repos/hexaquarks/didakt/releases/latest';
+    await page.route(endpoint, (route) => route.fulfill({ json: { tag_name: 'v999.0.0' } }));
     await button(tree, 'About Didakt').click();
 
     const about = page.getByRole('dialog', { name: 'About Didakt' });
-    await expect(about).toContainText(/Version \d+\.\d+\.\d+/);
+    await expect(about).toContainText(/Didakt v\d+\.\d+\.\d+/);
     await expect(button(about, 'Close dialog')).toBeFocused();
     await expect(about.getByRole('img', { name: 'About Didakt' })).toBeVisible();
-    await expect(about.getByRole('link')).toHaveAttribute('href', 'https://github.com/hexaquarks/didakt');
+    await expect(about).toContainText('v999.0.0 available');
+    const project = 'https://github.com/hexaquarks/didakt';
+    const site = 'https://didakt.vercel.app/';
+    for (const [name, href] of Object.entries({
+        GitHub: project,
+        Releases: project + '/releases',
+        Website: site,
+        Docs: site + 'docs/'
+    })) {
+        await page.keyboard.press('Tab');
+        const link = about.getByRole('link', { name });
+        await expect(link).toBeFocused();
+        await expect(link).toHaveAttribute('href', href);
+    }
     await page.keyboard.press('Escape');
     await expect(about).toBeHidden();
 
+    await page.route(endpoint, (route) => route.fulfill({ status: 403 }));
     await button(tree, 'About Didakt').focus();
     await page.keyboard.press('Control+x');
     await page.keyboard.press('A');
+    await expect(about).toContainText('Check failed');
     await button(about, 'Close dialog').click();
     await expect(about).toBeHidden();
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import wordmark from '../../../../docs/assets/didakt-dark.svg?no-inline';
+    import About from './About.svelte';
     import { ArrowUpRight, Folder, X } from '@lucide/svelte';
     import { onMount, untrack } from 'svelte';
     import CopyButton from '../components/CopyButton.svelte';
@@ -196,6 +196,14 @@
     }
 
     function navigate(event: KeyboardEvent) {
+        if (kind === 'about' && ['ArrowLeft', 'ArrowRight', 'Tab'].includes(event.key)) {
+            event.preventDefault();
+            const actions = Array.from(dialog.querySelectorAll<HTMLElement>('button, a'));
+            const index = actions.findIndex((node) => node === document.activeElement);
+            const reverse = event.shiftKey || event.key === 'ArrowLeft';
+            actions[(index + (reverse ? -1 : 1) + actions.length) % actions.length].focus();
+            return;
+        }
         if (kind === 'paper' && !event.ctrlKey && !event.metaKey && !event.altKey) {
             if (event.key === 'y') {
                 event.preventDefault();
@@ -620,17 +628,7 @@
             </button>
         </div>
     {:else if kind === 'about'}
-        <div class="about">
-            <h3 id="overlay-title"><img src={wordmark} alt="About Didakt" /></h3>
-            <strong>Version {import.meta.env.DIDAKT_VERSION}</strong>
-            <p>github.com/hexaquarks/didakt</p>
-            <div class="choices">
-                <a href="https://github.com/hexaquarks/didakt" target="_blank" rel="noopener noreferrer">
-                    View on GitHub <ArrowUpRight size={14} />
-                </a>
-                <button aria-label="Close dialog" onclick={close}>Close</button>
-            </div>
-        </div>
+        <About {close} />
     {:else if kind === 'shortcuts'}
         <dl>
             {#each commands as [key, action]}
@@ -659,51 +657,12 @@
         scrollbar-width: thin;
     }
 
-    dialog:has(.about) {
-        width: min(46ch, 100% - 32px);
+    dialog:has(:global(.about)) {
+        width: min(66ch, 100% - 32px);
         border: 0;
         outline: none;
         border-radius: 12px;
-        padding: 1.4em 2ch 2em;
         box-shadow: 0 18px 60px #0008;
-    }
-
-    .about {
-        text-align: center;
-        color: var(--muted-terminal);
-    }
-
-    .about img {
-        width: min(28ch, 100%);
-        margin: auto;
-        display: block;
-    }
-
-    .about strong {
-        color: var(--cyan);
-    }
-
-    .about .choices {
-        justify-content: center;
-        margin-top: 1lh;
-        flex-wrap: wrap;
-    }
-
-    .about :is(a, button) {
-        padding: 0.4em 1.2ch;
-        border-radius: 5px;
-        color: var(--text);
-        background: var(--select);
-    }
-
-    .about .choices button:focus,
-    .about .choices a:focus {
-        color: black;
-        background: var(--cyan);
-    }
-
-    .about :is(a, button):hover {
-        filter: brightness(1.2);
     }
 
     dialog::backdrop {
