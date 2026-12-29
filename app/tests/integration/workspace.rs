@@ -237,7 +237,8 @@ fn hovering_either_span_of_a_global_action_preserves_the_label_background() {
         assert_eq!(buffer[label].symbol(), baseline[label].symbol());
     }
 
-    let blank = Position::new(WIDE_COLUMNS / 2, status);
+    let blank = Position::new(WIDE_COLUMNS / 3, status);
+    assert_eq!(baseline[blank].symbol(), " ");
     assert!(workspace.handle_mouse(mouse_at(blank, MouseEventKind::Moved), screen));
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
     assert_eq!(terminal.backend().buffer(), &baseline);
