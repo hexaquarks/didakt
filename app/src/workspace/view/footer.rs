@@ -37,6 +37,7 @@ const COMPACT_FOOTER_COLUMNS: usize = 36;
 const MIN_PANE_ROWS: u16 = 2;
 // Keep the mode tabs, input and model or Vim status above the keys.
 const MIN_SIDE_ROWS: u16 = 3;
+const EDITOR_NAVIGATION_WIDTH: usize = "Ctrl-x a Actions Esc Back Ctrl-x p PDF ".len();
 const SAVED_SCOPE_ROWS: u16 = 3;
 const PAPER_LIST_FOOTER_ROWS: usize = 2;
 const READER_FEEDBACK_ROWS: usize = 2;
@@ -1291,7 +1292,7 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     let side = if pdf.is_empty() && !workspace.showing_citations() {
         // Give the standalone editor's navigation and save status priority over padding.
         let status = editor_save_width(workspace).max("Saved".len());
-        let minimum = ("Ctrl-x a Actions Esc Back Ctrl-x p PDF ".len() + status) as u16;
+        let minimum = (EDITOR_NAVIGATION_WIDTH + status) as u16;
         let inset = theme::PANEL_PADDING.min(editor.width.saturating_sub(minimum) / 2);
         editor.inner(Margin::new(inset, 0))
     } else {
@@ -1334,6 +1335,8 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         } else if workspace.notes.visible {
             side_controls(workspace, &mut side_keys, pdf.is_empty());
             if let Some(status) = workspace.notes.save_status() {
+                // Keep the editor shortcuts intact when the status needs its own row.
+                side_keys.max_rows = 2;
                 side_keys.push(Line::styled(status, theme::muted()), None);
             }
         } else {
@@ -1572,7 +1575,14 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     };
 
     if standalone {
-        standalone_editor_controls(footer, escape, extra, editor_save_width(workspace));
+        let mut reserved = editor_save_width(workspace);
+        if workspace.notes.visible
+            && workspace.notes.save_status().is_some()
+            && !footer.fits_width(EDITOR_NAVIGATION_WIDTH + reserved)
+        {
+            reserved = 0;
+        }
+        standalone_editor_controls(footer, escape, extra, reserved);
         return;
     }
 

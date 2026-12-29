@@ -672,6 +672,13 @@ fn compact_footer_keeps_the_pdf_shortcut_and_editor_draft() {
                 assert!(controls.contains("Ctrl-x a Actions"), "{screen}");
             }
 
+            if mode == '2' {
+                assert!(
+                    controls.contains("Note pending") || controls.contains("Note saved"),
+                    "{screen}"
+                );
+            }
+
             click_label(&mut workspace, &editor, "Ctrl-x p");
             let reader = text(&draw(&workspace, width, height));
             assert!(!reader.contains("paper draft"), "{reader}");
