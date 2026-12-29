@@ -1,6 +1,7 @@
 // Adapted from Texo 0.4.0 chat_view.rs and chat_transcript.rs. See LICENSE.
 
 mod composer;
+pub(super) mod crow;
 mod history;
 pub(super) mod selection;
 mod viewport;
@@ -138,6 +139,10 @@ impl Assistant {
         } else {
             conversation.transcript.take();
             self.citations.borrow_mut().hide();
+
+            if !(focused && self.command_suggestions_open()) {
+                self.crow.draw(frame, layout.history);
+            }
         }
 
         frame.render_widget(feedback, layout.feedback);

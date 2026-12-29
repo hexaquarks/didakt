@@ -670,6 +670,7 @@ impl Workspace {
             || favorites_changed
             || inbox_changed
             || self.pdf_loading.needs_redraw(now)
+            || (self.assistant.crow.needs_redraw(now) && !self.overlay_open())
     }
 
     fn finish_pending_quit(&mut self) {
@@ -919,6 +920,7 @@ impl Workspace {
             .as_ref()
             .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
         self.graphics.borrow_mut().set_theme(theme);
+        self.assistant.crow.begin_frame();
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();
         view::draw(frame, self);

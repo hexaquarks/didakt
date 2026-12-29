@@ -120,6 +120,7 @@ pub struct Assistant {
     login_usage: JoinSet<Option<Usage>>,
     findings_cache: Option<FindingsCache>,
     active_paper: Option<PaperId>,
+    pub(crate) crow: super::panel::crow::Crow,
     pub(super) selection: RefCell<super::panel::selection::ChatSelection>,
     pub(super) citations: RefCell<super::citations::Citations>,
     conversations: HashMap<PaperId, Conversation>,
