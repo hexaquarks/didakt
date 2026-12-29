@@ -3061,3 +3061,99 @@ fn chat_footer_never_submits_a_hidden_suggestion_or_blank_draft() {
     click_label(&mut workspace, &menu, "/level");
     assert!(text(&draw(&workspace, 144, 43)).contains("Explanation level for this chat"));
 }
+
+#[test]
+fn parity_workspace_menu_matches_direct_pane_and_tab_shortcuts() {
+    let keyboard_profile = tempfile::tempdir().unwrap();
+    let mouse_profile = tempfile::tempdir().unwrap();
+    let mut keyboard = offline_workspace(keyboard_profile.path());
+    let mut mouse = offline_workspace(mouse_profile.path());
+
+    for workspace in [&mut keyboard, &mut mouse] {
+        prefix(workspace, 'p');
+        draw(workspace, 144, 43);
+        prefix(workspace, 'L');
+    }
+
+    for (command, shortcut) in [
+        ("Reset pane sizes", '='),
+        ("Zoom or restore pane", 'z'),
+        ("Zoom or restore pane", 'z'),
+        ("Cycle pane", 'c'),
+        ("Open Browse in a new tab", 'n'),
+    ] {
+        let screen = draw(&mouse, 144, 43);
+        click_label(&mut mouse, &screen, "Prefix");
+        let menu = draw(&mouse, 144, 43);
+        click_label(&mut mouse, &menu, command);
+
+        prefix(&mut keyboard, shortcut);
+        assert_eq!(draw(&mouse, 144, 43), draw(&keyboard, 144, 43), "{command}");
+    }
+}
+
+#[test]
+fn parity_quit_from_keyboard_menu_exits_the_event_loop() {
+    let mut workspace = Workspace::default();
+    draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, '/');
+    // Skip Browse, Cycle pane and Reset pane sizes to select Quit.
+    for _ in 0..3 {
+        press(&mut workspace, KeyCode::Down);
+    }
+
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(workspace.handle_key(enter), ControlFlow::Break(()));
+    assert!(workspace.quit_confirmed());
+}
+
+#[test]
+fn parity_chat_footer_selects_a_command_and_clear_draft_discards_text() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    assert!(workspace.handle_paste("Unsent question".into()));
+    prefix(&mut workspace, 'a');
+    let actions = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &actions, "Clear draft");
+    assert!(!text(&draw(&workspace, 144, 43)).contains("Unsent question"));
+
+    for ch in "/lev".chars() {
+        press(&mut workspace, KeyCode::Char(ch));
+    }
+    let suggestions = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &suggestions, "Select");
+    let levels = text(&draw(&workspace, 144, 43));
+    assert!(
+        levels.contains("Explanation level for this chat"),
+        "{levels}"
+    );
+    assert!(!workspace.assistant_reply_pending());
+}
+
+#[test]
+fn parity_pdf_footer_focuses_the_toolbar_and_fit_actions_match_keys() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, 'p');
+    let reader = draw_with_ready_pdf(&mut workspace, 144, 43);
+    click_label(&mut workspace, &reader, "Toolbar");
+    let toolbar = draw(&workspace, 144, 43);
+    assert!(!text(&toolbar).contains("Toolbar"));
+    press(&mut workspace, KeyCode::Esc);
+
+    for (command, key, other) in [
+        ("Fit whole PDF page", '0', 'w'),
+        ("Fit PDF width", 'w', '0'),
+    ] {
+        press(&mut workspace, KeyCode::Char(key));
+        let expected = draw_with_ready_pdf(&mut workspace, 144, 43);
+        press(&mut workspace, KeyCode::Char(other));
+        assert_ne!(draw_with_ready_pdf(&mut workspace, 144, 43), expected);
+
+        press(&mut workspace, KeyCode::Char('a'));
+        let actions = draw(&workspace, 144, 43);
+        click_label(&mut workspace, &actions, command);
+        assert_eq!(draw_with_ready_pdf(&mut workspace, 144, 43), expected);
+    }
+}
