@@ -2845,6 +2845,11 @@ fn chat_commands_can_be_chosen_entirely_by_mouse() {
         let controls = menu.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(controls.contains("Enter Select"), "{menu}");
         assert!(controls.contains("Esc Dismiss"), "{menu}");
+        let (_, after_dismiss) = controls.split_once("Esc Dismiss").unwrap();
+        assert!(after_dismiss.contains("Actions"), "{menu}");
+        if width == COMPACT_COLUMNS {
+            assert!(after_dismiss.contains("PDF"), "{menu}");
+        }
     }
 
     let commands = draw(&workspace, COLUMNS, ROWS);

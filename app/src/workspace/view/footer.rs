@@ -1516,8 +1516,13 @@ fn suggestion_controls(footer: &mut PaneFooter, standalone: bool) {
     let dismiss = StatusCommand::Key(KeyCode::Esc);
     let select = StatusCommand::SubmitChat;
     let bindings = [("Enter", "Select"), ("Esc", "Dismiss")];
-    let actions_width = footer.gap + "Actions".len();
-    if footer.fits_width(theme::shortcuts(&bindings).width() + actions_width) {
+    let pdf = standalone.then(|| theme::shortcuts(&[("Ctrl-x p", "PDF")]));
+    let mut required = theme::shortcuts(&bindings).width() + footer.gap + "Actions".len();
+    if let Some(pdf) = &pdf {
+        required += footer.gap + pdf.width();
+    }
+
+    if footer.fits_width(required) {
         footer.shortcut(select, "Enter", "Select");
         footer.shortcut(dismiss, "Esc", "Dismiss");
     } else {
@@ -1538,8 +1543,12 @@ fn suggestion_controls(footer: &mut PaneFooter, standalone: bool) {
         }
     }
 
-    if standalone {
-        footer.shortcut(StatusCommand::FocusPdf, "Ctrl-x p", "PDF");
+    if let Some(pdf) = pdf {
+        if footer.fits_width(pdf.width() + footer.gap + "Actions".len()) {
+            footer.push(pdf, Some(StatusCommand::FocusPdf));
+        } else {
+            footer.link(StatusCommand::FocusPdf, "PDF");
+        }
     }
     footer.shortcut(StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions");
 }
