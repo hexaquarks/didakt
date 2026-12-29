@@ -62,7 +62,7 @@ pub(super) enum Command {
     RecoverDraft,
     ExplainPage,
     ChatCommands,
-    CompleteCommand,
+    CompleteSlashInput,
     ChangeLevel,
     ClearDraft,
     Cite,
@@ -104,7 +104,7 @@ impl Command {
             Self::RecoverDraft => "Keep a copy",
             Self::ExplainPage => "Explain current PDF page",
             Self::ChatCommands => "Chat commands",
-            Self::CompleteCommand => "Complete command",
+            Self::CompleteSlashInput => "Complete command",
             Self::ChangeLevel => "Change explanation level",
             Self::ClearDraft => "Clear draft",
             Self::Cite => "Cite…",
@@ -608,7 +608,7 @@ impl Workspace {
             (Command::ChatCommands, Source::ReaderChat) if !self.assistant.has_draft() => {
                 self.handle_assistant_key(KeyCode::Char('/').into());
             }
-            (Command::CompleteCommand, Source::ReaderChat)
+            (Command::CompleteSlashInput, Source::ReaderChat)
                 if self.assistant.command_suggestions_open() =>
             {
                 self.assistant.clear_chat_selection();
@@ -778,7 +778,7 @@ impl Workspace {
             commands.push(Command::ExplainPage);
             if self.assistant.has_draft() {
                 if self.assistant.command_suggestions_open() {
-                    commands.push(Command::CompleteCommand);
+                    commands.push(Command::CompleteSlashInput);
                 }
                 commands.push(Command::ChangeLevel);
                 commands.push(Command::ClearDraft);
