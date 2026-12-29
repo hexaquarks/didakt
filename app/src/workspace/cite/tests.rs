@@ -266,3 +266,60 @@ fn cite_pointer_tracks_format_controls_through_workspace_input() {
         assert_eq!(workspace.cite.as_ref().unwrap().selected, 0);
     }
 }
+
+#[test]
+fn cite_footer_clicks_distinguish_selection_from_whole_citation() {
+    let mut dialog = Dialog::new(&paper());
+    draw(&dialog, 144, 43);
+    dialog.handle(shift(KeyCode::Right));
+    draw(&dialog, 144, 43);
+
+    let excerpt = dialog.controls.borrow().excerpt.as_position();
+    let copy = dialog.controls.borrow().copy.as_position();
+    let clear = dialog.controls.borrow().close.as_position();
+    assert!(matches!(dialog.press(excerpt), Action::Copy(Some(text)) if text == "Au"));
+    assert!(matches!(dialog.press(copy), Action::Copy(None)));
+    assert!(matches!(dialog.press(clear), Action::Stay));
+    assert!(!dialog.selection.active);
+
+    draw(&dialog, 144, 43);
+    dialog.handle(shift(KeyCode::Right));
+    let compact = draw(&dialog, 66, 18);
+    assert!(compact.contains("y  Selection"));
+
+    let border = dialog.controls.borrow().area.as_position();
+    assert!(matches!(dialog.press(border), Action::Stay));
+    assert!(!dialog.selection.active);
+
+    draw(&dialog, 66, 18);
+    let back = dialog.controls.borrow().close.as_position();
+    assert!(matches!(dialog.press(back), Action::Close));
+    assert!(matches!(dialog.press(Position::new(0, 0)), Action::Close));
+}
+
+#[test]
+fn cite_scrolling_keeps_the_format_and_switching_back_resets_the_view() {
+    let mut paper = paper();
+    paper.title = "A long title ".repeat(100);
+    let mut dialog = Dialog::new(&paper);
+    draw(&dialog, 58, 18);
+    let point = dialog.layout.borrow().area.as_position();
+
+    dialog.handle(mouse(MouseEventKind::ScrollDown, point));
+    assert_eq!(dialog.start.get(), WHEEL_ROWS);
+    dialog.handle(mouse(MouseEventKind::ScrollUp, point));
+    assert_eq!(dialog.start.get(), 0);
+
+    dialog.handle(key(KeyCode::PageDown));
+    assert_eq!(dialog.start.get(), dialog.page.get());
+    dialog.handle(key(KeyCode::PageUp));
+    assert_eq!(dialog.start.get(), 0);
+
+    dialog.handle(key(KeyCode::Down));
+    assert_eq!(dialog.start.get(), 1);
+    assert_eq!(dialog.selected, 0);
+
+    dialog.handle(key(KeyCode::BackTab));
+    assert_eq!(dialog.selected, CitationStyle::ALL.len() - 1);
+    assert_eq!(dialog.start.get(), 0);
+}
