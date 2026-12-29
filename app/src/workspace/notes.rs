@@ -18,7 +18,7 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 use ratatui_textarea::{CursorMove, DataCursor, TextArea, WrapMode};
-use tempfile::{Builder, NamedTempFile};
+use tempfile::NamedTempFile;
 
 use crate::markdown::{Markdown, RowLink};
 use crate::paper::{Paper, PaperId};
@@ -29,14 +29,13 @@ use hybrid::{Cursor, Hybrid, LineNumbers, LinkedPaper};
 
 use super::{
     EditorInputMode,
-    keybindings::{EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, NOTES_RETRY_KEY},
+    keybindings::{EDITOR_RECOVERY_HINT, EDITOR_RECOVERY_KEY, NOTES_RETRY_HINT, NOTES_RETRY_KEY},
     notebook_sources::{self, SourceLink},
     view::draw_empty_state,
 };
 
 pub(super) const AUTOSAVE_DELAY: Duration = Duration::from_millis(350);
 const WRITE_LOCK_FILE: &str = ".notes.lock";
-const RECOVERY_FILE_PREFIX: &str = ".didakt-notes-";
 const MAX_ERROR_ROWS: u16 = 3;
 pub(super) const MIN_FEEDBACK_ROWS: u16 = 3;
 
@@ -167,9 +166,11 @@ pub(super) enum Paste {
 
 enum SaveState {
     Clean,
+    Saved,
     Pending(Instant),
     Failed(io::Error),
-    Recovered(PathBuf),
+    CopyFailed { conflict: bool },
+    Recovered { path: PathBuf, conflict: bool },
 }
 
 impl Notes {
@@ -592,25 +593,27 @@ impl Notes {
     }
 
     pub(super) fn can_recover(&self) -> bool {
-        self.draft
-            .as_ref()
-            .is_some_and(|draft| matches!(draft.save, SaveState::Failed(_)))
+        self.draft.as_ref().is_some_and(|draft| {
+            matches!(
+                draft.save,
+                SaveState::Failed(_) | SaveState::CopyFailed { .. }
+            )
+        })
     }
 
     pub(super) fn recover_failed_draft(&mut self) {
         let Some(draft) = &mut self.draft else {
             return;
         };
-        let SaveState::Failed(save_error) = &draft.save else {
-            return;
+        let conflict = match &draft.save {
+            SaveState::Failed(error) => is_conflict(error),
+            SaveState::CopyFailed { conflict } => *conflict,
+            _ => return,
         };
 
         draft.save = match draft.write_recovery() {
-            Ok(path) => SaveState::Recovered(path),
-            Err(error) => SaveState::Failed(io::Error::new(
-                save_error.kind(),
-                format!("{save_error}. Could not keep a recovery copy: {error}"),
-            )),
+            Ok(path) => SaveState::Recovered { path, conflict },
+            Err(_) => SaveState::CopyFailed { conflict },
         };
     }
 
@@ -631,10 +634,38 @@ impl Notes {
         Err(io::Error::new(save_error.kind(), reason))
     }
 
-    pub(super) fn can_retry(&self) -> bool {
+    pub(super) fn save_action(&self) -> Option<(char, &'static str, &'static str)> {
+        let draft = self.draft.as_ref()?;
+        if matches!(&draft.save, SaveState::Failed(error) if is_conflict(error))
+            || matches!(draft.save, SaveState::CopyFailed { .. })
+        {
+            return Some((EDITOR_RECOVERY_KEY, EDITOR_RECOVERY_HINT, "Keep a copy"));
+        }
+
+        self.can_retry()
+            .then_some((NOTES_RETRY_KEY, NOTES_RETRY_HINT, "Retry"))
+    }
+
+    pub(super) fn save_status(&self) -> Option<&'static str> {
+        match &self.draft.as_ref()?.save {
+            SaveState::Pending(_) => Some("Note pending"),
+            SaveState::Saved => Some("Note saved"),
+            _ => None,
+        }
+    }
+
+    fn can_retry(&self) -> bool {
         self.draft.as_ref().is_some_and(|draft| {
             draft.editor.is_err()
-                || matches!(draft.save, SaveState::Failed(_) | SaveState::Recovered(_))
+                || matches!(
+                    draft.save,
+                    SaveState::Failed(_)
+                        | SaveState::CopyFailed { .. }
+                        | SaveState::Recovered {
+                            conflict: false,
+                            ..
+                        }
+                )
         })
     }
 
@@ -642,10 +673,10 @@ impl Notes {
         let draft = self.draft.as_ref()?;
         match &draft.save {
             SaveState::Failed(error) => return Some(save_error(error)),
-            SaveState::Recovered(path) => {
-                if path.parent() == Some(draft.directory()) {
-                    let file = path.file_name().expect("recovery file has a name");
-                    return Some(format!("Draft kept in notes as {}", file.display()));
+            SaveState::CopyFailed { .. } => return Some("Unsaved: could not keep a copy".into()),
+            SaveState::Recovered { path, .. } => {
+                if draft.store.draft_in_library(path) {
+                    return Some("Draft kept in All notes".into());
                 }
 
                 return Some(format!("Draft kept at {}", path.display()));
@@ -691,7 +722,10 @@ impl Notes {
         let mut body = area;
         if let Some(error) = error {
             let reserved = u16::from(draft.editor.is_ok());
-            let (message, rows) = error_message(error, body, reserved);
+            let (mut message, rows) = error_message(error, body, reserved);
+            if matches!(draft.save, SaveState::Recovered { .. }) {
+                message = message.style(theme::muted());
+            }
             frame.render_widget(
                 message,
                 Rect {
@@ -1123,7 +1157,10 @@ impl Draft {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if matches!(self.save, SaveState::Clean | SaveState::Recovered(_)) {
+        if matches!(
+            self.save,
+            SaveState::Clean | SaveState::Saved | SaveState::Recovered { .. }
+        ) {
             return Ok(());
         }
 
@@ -1131,14 +1168,17 @@ impl Draft {
     }
 
     fn retry_save(&mut self) {
-        let SaveState::Recovered(path) = &self.save else {
+        let SaveState::Recovered { path, .. } = &self.save else {
             let _ = self.flush();
             return;
         };
 
         let recovery_path = path.clone();
         if self.persist().is_err() {
-            self.save = SaveState::Recovered(recovery_path);
+            self.save = SaveState::Recovered {
+                path: recovery_path,
+                conflict: matches!(&self.save, SaveState::Failed(error) if is_conflict(error)),
+            };
         }
     }
 
@@ -1169,12 +1209,8 @@ impl Draft {
 
         self.nonempty_write = !text.trim().is_empty();
         editor.saved_text = Some(text);
-        self.save = SaveState::Clean;
+        self.save = SaveState::Saved;
         Ok(())
-    }
-
-    fn directory(&self) -> &Path {
-        self.store.directory()
     }
 
     fn write_recovery(&self) -> io::Result<PathBuf> {
@@ -1182,20 +1218,8 @@ impl Draft {
             .editor
             .as_ref()
             .expect("only a loaded editor can be dirty");
-        let text = editor.markdown.source();
-        let mut builder = Builder::new();
-        builder.prefix(RECOVERY_FILE_PREFIX).suffix(".md");
-
-        let write_copy = |directory: &Path| -> io::Result<PathBuf> {
-            let mut recovery = builder.tempfile_in(directory)?;
-
-            recovery.write_all(text.as_bytes())?;
-            recovery.as_file().sync_all()?;
-
-            let (_, path) = recovery.keep().map_err(|error| error.error)?;
-            Ok(path)
-        };
-        write_copy(self.directory()).or_else(|_| write_copy(&std::env::temp_dir()))
+        self.store
+            .keep_draft(&self.paper.id, &editor.markdown.source())
     }
 }
 
@@ -1387,9 +1411,7 @@ fn replace_if_unchanged(
         return Ok(());
     }
     if current_text.as_deref() != saved_text {
-        return Err(io::Error::other(format!(
-            "notes changed on disk. {EDITOR_RECOVERY_HINT} keeps a copy"
-        )));
+        return Err(io::Error::other(NoteConflict));
     }
 
     if saved_text.is_some() {
@@ -1403,8 +1425,37 @@ fn replace_if_unchanged(
     Ok(())
 }
 
+#[derive(Debug)]
+struct NoteConflict;
+
+impl std::fmt::Display for NoteConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("notes changed on disk")
+    }
+}
+
+impl std::error::Error for NoteConflict {}
+
+fn is_conflict(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<NoteConflict>())
+}
+
 fn save_error(error: &io::Error) -> String {
-    format!("Could not save notes: {error}")
+    if is_conflict(error) {
+        return "Unsaved: notes changed on disk".into();
+    }
+
+    let cause = match error.kind() {
+        io::ErrorKind::PermissionDenied => "Permission denied",
+        io::ErrorKind::ReadOnlyFilesystem => "Read-only folder",
+        io::ErrorKind::StorageFull => "Disk full",
+        io::ErrorKind::WouldBlock => "notes are locked",
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => "Notes folder unavailable",
+        _ => "Write failed",
+    };
+    format!("Could not save notes: {cause}")
 }
 
 #[test]

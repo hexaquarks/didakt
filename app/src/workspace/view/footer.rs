@@ -16,9 +16,8 @@ use crate::workspace::{
     cite,
     keybindings::{
         ABSTRACT_HINT, ABSTRACT_KEY, ACTIONS_HINT, ADD_PAPERS_HINT, ADD_PAPERS_KEY,
-        EDITOR_ACTIONS_HINT, EXPORT_HINT, EXPORT_KEY, KEYBINDINGS_KEY, NOTES_RETRY_HINT,
-        NOTES_RETRY_KEY, OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
-        REMOVE_PAPER_KEY, SETTINGS_KEY,
+        EDITOR_ACTIONS_HINT, EXPORT_HINT, EXPORT_KEY, KEYBINDINGS_KEY, OPEN_NOTEBOOK_HINT,
+        OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT, REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
     sidebar::Destination,
     text::{trailing_excerpt, wrapped_excerpt},
@@ -1334,6 +1333,9 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
             }
         } else if workspace.notes.visible {
             side_controls(workspace, &mut side_keys, pdf.is_empty());
+            if let Some(status) = workspace.notes.save_status() {
+                side_keys.push(Line::styled(status, theme::muted()), None);
+            }
         } else {
             chat_controls(workspace, &mut side_keys, pdf.is_empty());
         }
@@ -1553,11 +1555,10 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     };
 
     let extra = if workspace.notes.visible {
-        workspace.notes.can_retry().then_some((
-            StatusCommand::EditorControl(NOTES_RETRY_KEY),
-            NOTES_RETRY_HINT,
-            "Retry",
-        ))
+        if let Some((key, hint, label)) = workspace.notes.save_action() {
+            footer.shortcut(StatusCommand::EditorControl(key), hint, label);
+        }
+        None
     } else if suggestions {
         Some((StatusCommand::Prefix('1'), "Ctrl-x 1", "Chat"))
     } else if workspace.assistant.can_submit_draft() {
@@ -1629,6 +1630,13 @@ fn suggestion_controls(footer: &mut PaneFooter, standalone: bool) {
 }
 
 fn editor_save_width(workspace: &Workspace) -> usize {
+    if let Some(status) = workspace.notes.save_status() {
+        return status.len();
+    }
+    if workspace.notes.save_action().is_some() {
+        return 0;
+    }
+
     if workspace.notes.visible
         && let Some(reader) = &workspace.reader
         && let Some(status) = workspace.dashboard.save_status(&reader.paper.id)
@@ -1726,6 +1734,8 @@ fn reader_feedback(workspace: &Workspace, layout: &WorkspaceLayout, footer: &mut
     }
     if layout.paper.is_empty()
         && workspace.notes.visible
+        && workspace.notes.error().is_none()
+        && workspace.notes.save_status().is_none()
         && let Some(status) = workspace.dashboard.save_status(id)
     {
         let label = Line::styled(status.to_owned(), theme::muted());

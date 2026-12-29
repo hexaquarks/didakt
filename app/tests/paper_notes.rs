@@ -2935,6 +2935,80 @@ fn conflict_keeps_the_draft_and_prevents_switching_papers() {
 }
 
 #[test]
+fn recovered_draft_from_another_window_previews_and_exports_without_replacing_either_edition() {
+    let profile = Profile::new();
+    let first = profile.notes_path(1);
+    let second = profile.notes_path(2);
+    fs::write(&first, "Original").unwrap();
+    fs::write(&second, "Other edition").unwrap();
+
+    let mut local = profile.workspace();
+    let mut other = profile.workspace();
+    for window in [&mut local, &mut other] {
+        open(window, profile.paper(1));
+        toggle_notes(window);
+    }
+
+    other.handle_paste("External ".into());
+    other.finish_notes().unwrap();
+    assert_eq!(fs::read_to_string(&first).unwrap(), "External Original");
+
+    local.handle_paste("Local ".into());
+    wait_for_text(&mut local, "Keep a copy");
+    assert!(!screen(&local).contains("Retry"));
+    prefix(&mut local, 'y');
+    assert!(screen(&local).contains("Draft kept in All notes"));
+    drop(local);
+    drop(other);
+
+    let mut reopened = profile.workspace();
+    open_all_notes(&mut reopened);
+    wait_for_text(&mut reopened, "Recovered draft");
+    press(&mut reopened, KeyCode::Char('/'));
+    type_text(&mut reopened, "Local");
+    press(&mut reopened, KeyCode::Enter);
+    press(&mut reopened, KeyCode::Enter);
+
+    let preview = screen_at(&reopened, 58, 18);
+    assert!(preview.contains("Local Original"), "{preview}");
+    assert!(preview.contains("Export copy"), "{preview}");
+
+    press(&mut reopened, KeyCode::Char('e'));
+    let export = profile.0.path().join("local.md");
+    enter_export_path(&mut reopened, &export);
+    assert_eq!(fs::read_to_string(export).unwrap(), "Local Original");
+    assert_eq!(fs::read_to_string(first).unwrap(), "External Original");
+    assert_eq!(fs::read_to_string(second).unwrap(), "Other edition");
+}
+
+#[test]
+fn note_pending_and_retry_acknowledge_only_the_successful_write() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+
+    let lock = fs::File::create(path.with_file_name(".notes.lock")).unwrap();
+    lock.try_lock().unwrap();
+    workspace.handle_paste("First observation".into());
+    assert!(screen(&workspace).contains("Note pending"));
+    assert!(!path.exists());
+
+    wait_for_text(&mut workspace, "notes are locked");
+    let failed = screen_at(&workspace, 58, 18);
+    assert!(failed.contains("Retry"), "{failed}");
+    assert!(failed.contains("First observation"), "{failed}");
+    assert!(!failed.contains("Note saved"));
+    assert!(!path.exists());
+
+    drop(lock);
+    prefix(&mut workspace, 'b');
+    assert!(screen(&workspace).contains("Note saved"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "First observation");
+}
+
+#[test]
 fn very_short_notes_keep_the_active_draft_visible() {
     let profile = Profile::new();
     let mut workspace = profile.workspace();

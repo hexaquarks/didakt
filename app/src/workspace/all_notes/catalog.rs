@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use time::{OffsetDateTime, UtcOffset};
@@ -38,6 +38,7 @@ pub(super) struct Entry {
 #[derive(Clone, PartialEq)]
 pub(super) enum Source {
     Paper(Box<Paper>),
+    Draft(Box<Paper>, PathBuf),
     Notebook(ProjectId),
 }
 
@@ -134,7 +135,7 @@ impl Entry {
         }
 
         match &self.source {
-            Source::Paper(paper) => {
+            Source::Paper(paper) | Source::Draft(paper, _) => {
                 kind != Kind::Notebook
                     && project.is_none_or(|project| project.papers.contains(&paper.id))
             }
@@ -184,7 +185,7 @@ impl Catalog {
 
         let mut by_id = HashMap::new();
         for entry in &mut self.notes {
-            let Source::Paper(paper) = &mut entry.source else {
+            let (Source::Paper(paper) | Source::Draft(paper, _)) = &mut entry.source else {
                 continue;
             };
 
@@ -256,6 +257,15 @@ impl Catalog {
             Err(error) => warnings.push(format!("Could not load paper notes. {error}")),
         }
 
+        for (path, note) in papers.recovered_drafts(&mut warnings) {
+            catalog.notes.push(Entry::new(
+                note.paper.title.clone(),
+                Source::Draft(Box::new(note.paper), path),
+                note.modified_at,
+                note.markdown,
+            ));
+        }
+
         match research.load_projects() {
             Ok(projects) => catalog.projects = projects,
             Err(error) => warnings.push(format!("Could not load projects. {error}")),
@@ -271,6 +281,10 @@ impl Catalog {
         let additions = activity::document_additions(library);
         for entry in &mut catalog.notes {
             let target = match &entry.source {
+                Source::Draft(..) => {
+                    entry.added = Some(entry.modified);
+                    continue;
+                }
                 Source::Paper(paper) => activity::Target::Note(paper.id.clone()),
                 Source::Notebook(id) => activity::Target::Notebook(*id),
             };
