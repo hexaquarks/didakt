@@ -580,6 +580,12 @@ impl Notes {
         std::mem::take(&mut draft.nonempty_write).then(|| draft.paper.clone())
     }
 
+    pub(super) fn can_recover(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|draft| matches!(draft.save, SaveState::Failed(_)))
+    }
+
     pub(super) fn recover_failed_draft(&mut self) {
         let Some(draft) = &mut self.draft else {
             return;

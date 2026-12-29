@@ -3,7 +3,9 @@ use std::{
     num::NonZeroUsize,
 };
 
-use crossterm::event::{Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
 use ratatui::{
     Frame,
     layout::{Position, Rect},
@@ -50,6 +52,17 @@ pub(super) struct Target {
 
 #[derive(Clone, Copy)]
 pub(super) enum Command {
+    NewTab,
+    CyclePane,
+    ZoomPane,
+    ResetPanes,
+    Quit,
+    FitPage,
+    FitWidth,
+    RecoverDraft,
+    ExplainPage,
+    ChatCommands,
+    ClearDraft,
     Cite,
     SaveToLibrary,
     PaperDetails,
@@ -79,6 +92,17 @@ pub(super) enum Command {
 impl Command {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::NewTab => "Open Browse in a new tab",
+            Self::CyclePane => "Cycle pane",
+            Self::ZoomPane => "Zoom or restore pane",
+            Self::ResetPanes => "Reset pane sizes",
+            Self::Quit => "Quit",
+            Self::FitPage => "Fit whole PDF page",
+            Self::FitWidth => "Fit PDF width",
+            Self::RecoverDraft => "Keep a recovery copy",
+            Self::ExplainPage => "Explain current PDF page",
+            Self::ChatCommands => "Chat commands",
+            Self::ClearDraft => "Clear draft",
             Self::Cite => "Cite…",
             Self::InsertSource => "Insert source",
             Self::Sources => "Sources",
@@ -128,6 +152,7 @@ impl Command {
 }
 
 enum MenuTarget {
+    Workspace,
     Paper(Target),
     Note(Paper),
     Project(String),
@@ -298,7 +323,10 @@ impl Menu {
         let buttons = if enabled {
             let primary = !matches!(
                 self.commands[self.selected],
-                Command::RemoveFromQueue | Command::Project(ProjectOption::Archive(_))
+                Command::Quit
+                    | Command::ClearDraft
+                    | Command::RemoveFromQueue
+                    | Command::Project(ProjectOption::Archive(_))
             );
             let bindings = [("Enter", "Select"), cancel, movement];
             let [select, cancel, _] =
@@ -313,7 +341,8 @@ impl Menu {
 
         let header_height = rows.y - inner.y;
         if header_height > 0 {
-            let (title, edition) = match &self.target {
+            let (title, edition): (&str, _) = match &self.target {
+                MenuTarget::Workspace => ("Workspace", None),
                 MenuTarget::Paper(target) => (&target.paper.title, target.paper.id.public_id()),
                 MenuTarget::Note(paper) => (&paper.title, paper.id.public_id()),
                 MenuTarget::Project(name) => (name, None),
@@ -572,6 +601,16 @@ impl Workspace {
 
     pub(super) fn execute_action(&mut self, command: Command, target: Target) {
         match (command, target.source) {
+            (Command::FitPage, Source::ReaderPdf) => self.handle_content_key(KeyCode::Char('0')),
+            (Command::FitWidth, Source::ReaderPdf) => self.handle_content_key(KeyCode::Char('w')),
+            (Command::RecoverDraft, Source::ReaderNotes) => self.notes.recover_failed_draft(),
+            (Command::ExplainPage, Source::ReaderChat) => self.side_command('e'),
+            (Command::ChatCommands, Source::ReaderChat) if !self.assistant.has_draft() => {
+                self.handle_assistant_key(KeyCode::Char('/').into());
+            }
+            (Command::ClearDraft, Source::ReaderChat) if !self.assistant.is_pending() => {
+                self.handle_assistant_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+            }
             (Command::Cite, _) => self.open_citation(&target.paper),
             (Command::InsertSource, Source::ReaderNotes) => self.begin_insert_source(),
             (Command::Sources, Source::ReaderNotes) => self.open_note_sources(),
@@ -683,6 +722,27 @@ impl Workspace {
         }
     }
 
+    pub(super) fn open_workspace_actions(&mut self) {
+        let mut commands = vec![Command::NewTab, Command::CyclePane];
+        if self.focus.get() != Focus::Navigation
+            && self.browse.is_none()
+            && self.active_document().is_some()
+        {
+            commands.push(Command::ZoomPane);
+        }
+        commands.extend([Command::ResetPanes, Command::Quit]);
+
+        self.cancel_pending_input();
+        self.actions = Some(Menu {
+            target: MenuTarget::Workspace,
+            commands,
+            selected: 0,
+            scroll: RefCell::default(),
+            buttons: Cell::default(),
+        });
+        self.graphics.get_mut().set_occluded(true);
+    }
+
     pub(super) fn open_actions(&mut self) {
         if self.project_screen()
             && self.destination == Destination::ManageProjects
@@ -696,7 +756,23 @@ impl Workspace {
             return;
         };
         let mut commands = self.available_actions(paper, source);
+        if matches!(source, Source::ReaderPdf) && !self.graphics.borrow().reading_text() {
+            commands.extend([Command::FitWidth, Command::FitPage]);
+        }
+
+        if matches!(source, Source::ReaderChat) && !self.assistant.is_pending() {
+            commands.push(Command::ExplainPage);
+            if self.assistant.has_draft() {
+                commands.push(Command::ClearDraft);
+            } else {
+                commands.push(Command::ChatCommands);
+            }
+        }
+
         if matches!(source, Source::ReaderNotes) && self.notes.can_link_page(&paper.id) {
+            if self.notes.can_recover() {
+                commands.push(Command::RecoverDraft);
+            }
             self.add_page_link_actions(&mut commands);
             commands.extend([Command::InsertSource, Command::Sources, Command::ExportNote]);
         }
@@ -743,6 +819,9 @@ impl Workspace {
             .map(Command::FollowPageLink)
             .collect();
         if self.all_notes.editing() {
+            if self.all_notes.editor.can_recover() {
+                commands.push(Command::RecoverDraft);
+            }
             commands.extend([Command::InsertSource, Command::Sources, Command::ExportNote]);
         }
         if commands.is_empty() {
@@ -791,9 +870,19 @@ impl Workspace {
             let menu = self.actions.take().expect("Actions owns this event");
             if let Outcome::Run(command) = outcome {
                 match (command, menu.target) {
+                    (Command::NewTab, MenuTarget::Workspace) => self.show_discovery(),
+                    (Command::CyclePane, MenuTarget::Workspace) => self.cycle_pane(false),
+                    (Command::ZoomPane, MenuTarget::Workspace) => self.toggle_workspace_expansion(),
+                    (Command::ResetPanes, MenuTarget::Workspace) => self.reset_pane_sizes(),
+                    (Command::Quit, MenuTarget::Workspace) => {
+                        let _ = self.request_quit();
+                    }
                     (Command::Project(option), MenuTarget::Project(_)) => {
                         let action = self.project_ui.choose_option(option);
                         self.apply_project_action(action);
+                    }
+                    (Command::RecoverDraft, MenuTarget::Note(_)) => {
+                        self.all_notes.editor.recover_failed_draft();
                     }
                     (Command::ExportNote, _) => self.export_note(),
                     (Command::InsertSource, MenuTarget::Note(_)) => self.begin_insert_source(),

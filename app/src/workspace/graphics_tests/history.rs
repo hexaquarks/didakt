@@ -1389,3 +1389,25 @@ fn annotations_are_scoped_to_the_active_paper() {
     assert_eq!(key(&mut workspace, KeyCode::Enter), 2);
     assert_eq!(focused_mark(&workspace), Some(0));
 }
+
+#[test]
+fn annotations_keyboard_menu_removes_only_the_chosen_highlight() {
+    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
+    present(&mut workspace);
+    workspace.graphics.get_mut().save_mark_for_test(1, 0.2);
+    workspace.graphics.get_mut().save_mark_for_test(2, 0.4);
+
+    key(&mut workspace, KeyCode::Char('A'));
+    press(&mut workspace, KeyCode::Down);
+    press(&mut workspace, KeyCode::Char('T'));
+    render(&workspace);
+    assert!(workspace.graphics.borrow().picker_open());
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(workspace.graphics.borrow().highlight_count(), 2);
+
+    press(&mut workspace, KeyCode::Char('T'));
+    press(&mut workspace, KeyCode::Enter);
+    let graphics = workspace.graphics.borrow();
+    assert_eq!(graphics.highlight_count(), 1);
+    assert_eq!(graphics.saved_highlights().next().unwrap().page, 1);
+}

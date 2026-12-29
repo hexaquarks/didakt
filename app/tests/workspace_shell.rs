@@ -1574,7 +1574,10 @@ fn keybindings_search_erases_one_grapheme_and_restores_matches() {
 #[test]
 fn keybindings_mouse_controls_search_apply_clear_and_close() {
     for (width, height, name) in [(144, 43, "Keybindings"), (58, 18, "Help")] {
+        // Keep the animated inbox badge outside the frame being compared.
         let mut workspace = Workspace::default();
+        draw(&workspace, width, height);
+        prefix(&mut workspace, 't');
         let initial = draw(&workspace, width, height);
         click_label(&mut workspace, &initial, name);
         let help = draw(&workspace, width, height);
@@ -1693,7 +1696,7 @@ fn keybindings_show_chat_level_and_transcript_controls() {
         ("Ctrl-x m", "Switch between AI Chat and Notes"),
         ("/level", "Choose explanation level"),
         ("←/→", "Change level with empty draft"),
-        ("Ctrl-x d / i", "Change level while typing"),
+        ("Ctrl-x d / Ctrl-x i", "Change level while typing"),
         ("↑/↓", "Scroll transcript"),
         ("Enter", "Send question"),
         ("Ctrl-x a", "Actions for the reading pane"),
@@ -2682,4 +2685,78 @@ fn theme_preview_fits_inside_settings_and_covers_adjacent_values() {
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Down);
     }
+}
+
+#[test]
+fn workspace_menu_from_prefix_matches_keyboard_and_respects_cancel() {
+    let mut workspace = Workspace::default();
+    let initial = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &initial, "Prefix");
+    let menu = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&menu).contains("Reset pane sizes"));
+    assert!(!text(&menu).contains("Zoom or restore pane"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), initial);
+
+    prefix(&mut workspace, '/');
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), menu);
+    click_label(&mut workspace, &menu, "Quit");
+    assert!(workspace.quit_confirmed());
+}
+
+#[test]
+fn keybindings_search_supports_word_order_editing_and_recovery() {
+    let mut workspace = Workspace::default();
+    draw(&workspace, COLUMNS, ROWS);
+    prefix(&mut workspace, '?');
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("grid pd".into()));
+    press(&mut workspace, KeyCode::Char('f'));
+    let results = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(results.contains("PDF Pages grid"), "{results}");
+
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Char('z'));
+    let empty = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(empty.contains("No matching shortcuts"));
+    press(&mut workspace, KeyCode::Backspace);
+    assert_eq!(text(&draw(&workspace, COLUMNS, ROWS)), results);
+
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Ctrl+x resize".into()));
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Resize pane"));
+}
+
+#[test]
+fn chat_commands_can_be_chosen_entirely_by_mouse() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    let chat = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &chat, "Ctrl-x a");
+    let actions = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &actions, "Chat commands");
+    let commands = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &commands, "/level");
+    let levels = draw(&workspace, COLUMNS, ROWS);
+    assert!(text(&levels).contains("Explanation level for this chat"));
+    click_label(&mut workspace, &levels, "Cancel");
+    assert!(!text(&draw(&workspace, COLUMNS, ROWS)).contains("/level"));
+}
+
+#[test]
+fn compact_workspace_actions_leave_the_tree_and_help_reachable() {
+    let mut workspace = Workspace::default();
+    let initial = draw(&workspace, 58, 18);
+    click_label(&mut workspace, &initial, "Help");
+    let help = draw(&workspace, 58, 18);
+    click_label(&mut workspace, &help, "Prefix: Ctrl-x");
+
+    let actions = draw(&workspace, 58, 18);
+    assert!(text(&actions).contains("Reset pane sizes"));
+    click_label(&mut workspace, &actions, "Cancel");
+    let restored = draw(&workspace, 58, 18);
+    assert!(text(&restored).contains("Hide tree"));
+    assert!(text(&restored).contains("Help"));
 }

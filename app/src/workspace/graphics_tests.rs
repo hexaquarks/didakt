@@ -3949,3 +3949,57 @@ fn external_viewer_delayed_failure_stays_with_its_paper() {
         screen.contains("Could not open PDF")
     });
 }
+
+#[test]
+fn reader_info_key_respects_find_and_matches_toolbar() {
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('i'));
+    let details = render(&workspace);
+    assert!(details.contains("Paper information"));
+    press(&mut workspace, KeyCode::Esc);
+
+    wait_for_pdf(&mut workspace);
+    click_toolbar(&mut workspace, KeyCode::Char('i'));
+    assert_eq!(render(&workspace), details);
+    press(&mut workspace, KeyCode::Esc);
+
+    wait_for_pdf(&mut workspace);
+    press(&mut workspace, KeyCode::Char('/'));
+    press(&mut workspace, KeyCode::Char('i'));
+    assert!(render(&workspace).contains("/ i"));
+    assert!(workspace.paper_information.is_none());
+
+    let mut layout = workspace.workspace_layout(Rect::new(0, 0, WIDTH, HEIGHT));
+    let submit = layout.paper.positions().find(|point| {
+        matches!(
+            super::view::status_command(&mut layout, &workspace, *point),
+            Some(super::view::StatusCommand::SubmitFind)
+        )
+    });
+    click_pdf(&mut workspace, submit.expect("Find button"));
+    let reader = workspace.reader.as_ref().unwrap();
+    assert!(reader.search_field.is_none());
+    assert!(reader.search.borrow().is_some());
+}
+
+#[test]
+fn escape_dismisses_viewer_notice_before_leaving_reader() {
+    let (_profile, mut workspace, _) = open_reader_fixture(PDF);
+    wait_for_pdf(&mut workspace);
+    *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(
+        terminal
+            .backend()
+            .to_string()
+            .contains("PDF graphics unavailable")
+    );
+
+    press(&mut workspace, KeyCode::Esc);
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(!screen.contains("PDF graphics unavailable"));
+    assert!(screen.contains("Open in PDF viewer"));
+}

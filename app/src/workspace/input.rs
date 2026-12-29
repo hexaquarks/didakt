@@ -326,7 +326,11 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
         if self.handle_actions(Event::Key(key), self.screen.get()) {
-            return ControlFlow::Continue(());
+            return if self.quit_confirmed {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            };
         }
 
         if let Some(help) = self.shortcuts.as_mut() {
@@ -399,6 +403,13 @@ impl Workspace {
                 }
                 ToolbarInput::Pass => {
                     if reader.search_key(key, self.graphics.get_mut()) {
+                        return ControlFlow::Continue(());
+                    }
+                    if key.code == KeyCode::Char('i') && key.modifiers.is_empty() {
+                        self.activate_reader_control(key.code);
+                        return ControlFlow::Continue(());
+                    }
+                    if key.code == KeyCode::Esc && reader.viewer.dismiss_visible() {
                         return ControlFlow::Continue(());
                     }
                 }
@@ -657,6 +668,7 @@ impl Workspace {
             'h' | 'j' | 'k' | 'l' => self.select_directional_pane(command, screen),
             'H' | 'J' | 'K' | 'L' => self.resize_directional_pane(command, screen),
             '=' => self.reset_pane_sizes(),
+            '/' => self.open_workspace_actions(),
             '[' | ']' | '{' | '}' | 'P' | 'w' => self.tab_command(command),
             'W' => self.open_active_tab_menu(screen),
             'c' => self.cycle_pane(false),
@@ -718,7 +730,7 @@ impl Workspace {
             && self.queue_shortcut_target().is_none()
     }
 
-    fn side_command(&mut self, command: char) {
+    pub(super) fn side_command(&mut self, command: char) {
         if command == ACTIONS_KEY {
             self.open_actions();
             return;
@@ -1080,7 +1092,14 @@ impl Workspace {
             return true;
         }
         if let Some(help) = self.shortcuts.as_mut() {
-            if help.handle(Event::Mouse(mouse), screen) {
+            let point = Position::new(mouse.column, mouse.row);
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && screen == self.screen.get()
+                && help.workspace_button(screen).contains(point)
+            {
+                self.shortcuts = None;
+                self.open_workspace_actions();
+            } else if help.handle(Event::Mouse(mouse), screen) {
                 self.shortcuts = None;
             }
             return true;
@@ -1344,6 +1363,10 @@ impl Workspace {
                 return true;
             }
             if self.focus.get() == Focus::Assistant {
+                if self.assistant.select_clicked_command(mouse) {
+                    self.handle_assistant_key(KeyCode::Enter.into());
+                    return true;
+                }
                 return self.assistant.handle_command_mouse(mouse);
             }
         }
@@ -1822,6 +1845,22 @@ impl Workspace {
                 self.focus_pane(Focus::Content);
                 self.cite_selected();
             }
+            view::StatusCommand::FocusToolbar => {
+                if let Some(reader) = &mut self.reader {
+                    reader.toolbar_input(KeyCode::Enter.into());
+                }
+            }
+            view::StatusCommand::SubmitFind => {
+                if self.editing_pdf_search() {
+                    self.activate_reader_control(KeyCode::Enter);
+                }
+            }
+            view::StatusCommand::SubmitChat => {
+                self.finish_chat_press();
+                self.assistant.clear_chat_selection();
+                self.assistant.clear_citation_focus();
+                self.handle_assistant_key(KeyCode::Enter.into());
+            }
             view::StatusCommand::OpenQueue => {
                 self.open_selected_queue_entry();
             }
@@ -1917,7 +1956,7 @@ impl Workspace {
                     reader.search_key(key.into(), self.graphics.get_mut());
                 }
             }
-            KeyCode::Esc | KeyCode::Char('/') => {
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('/') => {
                 if self.handle_selection_key(key.into()) {
                     return;
                 }

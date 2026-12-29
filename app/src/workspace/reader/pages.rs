@@ -414,6 +414,17 @@ impl Workspace {
             self.toggle_drawer(true);
             return true;
         }
+        if pages.sections_focused()
+            && pages.drawer.showing_annotations
+            && key.code == KeyCode::Char('T')
+            && key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+        {
+            if let Some(id) = pages.drawer.annotations.selected_id() {
+                self.graphics.get_mut().open_highlight_menu(id);
+            }
+            return true;
+        }
+
         if !key.modifiers.is_empty() {
             return false;
         }

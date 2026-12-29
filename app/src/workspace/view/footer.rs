@@ -151,6 +151,9 @@ fn shortcut_with_gap(key: &str, label: &str, style: Style, gap: &str) -> Line<'s
 #[derive(Clone, Copy)]
 pub(in crate::workspace) enum StatusCommand {
     Prefix(char),
+    FocusToolbar,
+    SubmitFind,
+    SubmitChat,
     Actions,
     FocusPdf,
     EditorControl(char),
@@ -1304,6 +1307,7 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
 
     let reader = workspace.reader.as_ref();
     if reader.is_some_and(|reader| reader.search_field.is_some()) {
+        footer.shortcut(StatusCommand::SubmitFind, "Enter", "Find");
         footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Cancel");
         return;
     }
@@ -1317,6 +1321,9 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
             pdf_back_control(footer, queued, "Clear");
         } else {
             footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Back");
+            if reader.is_some_and(|reader| reader.can_retry()) {
+                footer.shortcut(StatusCommand::Key(KeyCode::Char('r')), "r", "Retry");
+            }
         }
         return;
     }
@@ -1329,6 +1336,16 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
         pdf_actions(footer, queued, "Clear");
     } else {
         pdf_actions(footer, queued, "Back");
+        if !queued
+            && reader.is_some_and(|reader| {
+                !reader.pages.borrow().focused && reader.toolbar_focus.get().is_none()
+            })
+        {
+            let toolbar = theme::shortcuts(&[("Enter", "Toolbar")]);
+            if footer.fits(&toolbar) {
+                footer.push(toolbar, Some(StatusCommand::FocusToolbar));
+            }
+        }
     }
 }
 
@@ -1463,6 +1480,9 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
             NOTES_RETRY_HINT,
             "Retry",
         ))
+    } else if workspace.assistant.has_draft() && !workspace.assistant.is_pending() {
+        let label = if dismiss { "Select" } else { "Send" };
+        Some((StatusCommand::SubmitChat, "Enter", label))
     } else {
         (!workspace.assistant.is_pending()).then_some((
             StatusCommand::EditorControl('e'),
@@ -1738,7 +1758,7 @@ impl GlobalStatus {
         let prefix_hint = theme::shortcuts(&[(prefix, "Prefix")]);
         let mut controls = PaneFooter::new(width as u16, 1);
         if tree_width + CONTROL_GAP + prefix_hint.width() + CONTROL_GAP + actions_width <= width {
-            controls.push(prefix_hint, None);
+            controls.push(prefix_hint, Some(StatusCommand::Prefix('/')));
         }
 
         controls.push(settings, Some(StatusCommand::Prefix(SETTINGS_KEY)));
