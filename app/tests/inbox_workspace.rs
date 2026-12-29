@@ -16,6 +16,8 @@ use didakt::{
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer, layout::Position, style::Modifier};
 use time::{Duration as Span, OffsetDateTime};
 
+const LOADING_DOTS: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+
 #[test]
 fn sidebar_counts_the_latest_date_independently_of_visits_and_unread_papers() {
     let profile = tempfile::tempdir().unwrap();
@@ -1739,7 +1741,7 @@ fn overlapping_refreshes_show_mixed_results_and_only_commit_complete_coverage() 
         screen
             .lines()
             .find(|line| line.contains(progress))
-            .and_then(|line| line.chars().find(|glyph| "◐◓◑◒".contains(*glyph)))
+            .and_then(|line| line.chars().find(|glyph| LOADING_DOTS.contains(*glyph)))
     };
     let first_frame = spinner(&checking).expect(&checking);
     assert!(checking.contains("Details"), "{checking}");

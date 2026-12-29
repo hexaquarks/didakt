@@ -7,12 +7,11 @@ use std::{
 
 use ratatui::{Frame, layout::Rect, style::Style, text::Line};
 
+use crate::loading::{FRAME_INTERVAL, FRAMES};
 use crate::{paper::PaperId, theme};
 
-const FRAMES: &[&str] = &["◐", "◓", "◑", "◒"];
 // Leave the slot quiet while a warm disk thumbnail has time to decode.
 const REVEAL_DELAY: Duration = Duration::from_millis(180);
-const STEP_INTERVAL: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Surface {
@@ -123,7 +122,7 @@ impl PdfLoading {
 
         if now >= indicator.next_step {
             indicator.step = Some(indicator.step.map_or(0, |step| (step + 1) % FRAMES.len()));
-            indicator.next_step = now + STEP_INTERVAL;
+            indicator.next_step = now + FRAME_INTERVAL;
         }
 
         let step = indicator.step;
@@ -175,14 +174,14 @@ mod tests {
         draw_loading(&loading, &mut terminal, reveal, &paper);
         assert_eq!(terminal.backend().buffer()[CENTER].symbol(), FRAMES[0]);
 
-        let next = reveal + STEP_INTERVAL;
+        let next = reveal + FRAME_INTERVAL;
         assert!(loading.needs_redraw(next));
         draw_loading(&loading, &mut terminal, next, &paper);
         assert_eq!(terminal.backend().buffer()[CENTER].symbol(), FRAMES[1]);
 
         loading.begin_frame(next);
         loading.end_frame();
-        assert!(!loading.needs_redraw(next + STEP_INTERVAL));
+        assert!(!loading.needs_redraw(next + FRAME_INTERVAL));
     }
 
     #[test]
@@ -212,7 +211,7 @@ mod tests {
         assert_eq!(loading.text_glyph(Surface::Discover, area), FRAMES[0]);
         loading.end_frame();
 
-        let next = now + STEP_INTERVAL;
+        let next = now + FRAME_INTERVAL;
         assert!(loading.needs_redraw(next));
         loading.begin_frame(next);
         assert_eq!(loading.text_glyph(Surface::Discover, area), FRAMES[1]);
@@ -221,7 +220,34 @@ mod tests {
 
         loading.begin_frame(next);
         loading.end_frame();
-        assert!(!loading.needs_redraw(next + STEP_INTERVAL));
+        assert!(!loading.needs_redraw(next + FRAME_INTERVAL));
+    }
+
+    #[test]
+    fn delayed_inbox_dots_cycle_without_a_paper_and_stop_when_hidden() {
+        let loading = PdfLoading::default();
+        let area = Rect::new(0, 0, 1, 1);
+        let start = Instant::now();
+        let glyph_at = |now| {
+            loading.begin_frame(now);
+            let glyph = loading.glyph(Surface::Inbox, None, area, REVEAL_DELAY);
+            loading.end_frame();
+            glyph
+        };
+
+        assert_eq!(glyph_at(start), None);
+        let mut next = start + Duration::from_millis(180);
+        for dot in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠋".chars() {
+            assert!(!loading.needs_redraw(next - Duration::from_millis(1)));
+            assert!(loading.needs_redraw(next));
+            assert_eq!(glyph_at(next).unwrap(), dot.to_string());
+            next += Duration::from_millis(150);
+        }
+
+        loading.begin_frame(next);
+        loading.end_frame();
+        assert!(!loading.needs_redraw(next));
+        assert_eq!(glyph_at(next), None);
     }
 
     fn draw_loading(

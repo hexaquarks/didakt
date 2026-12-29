@@ -17,6 +17,7 @@ use ratatui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::loading;
 use crate::markdown::{self, SoftWraps, wrap_text};
 use crate::theme;
 use selection::VisibleText;
@@ -50,7 +51,6 @@ const CHAT_TAB_SPACES: &str = "    ";
 const REPLY_PREVIEW_ROWS: usize = 4;
 const SEPARATOR_AND_FIRST_LINE: usize = 2;
 const EVIDENCE_LIMIT_HEADING: &str = "Evidence limit";
-const THINKING_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 impl Assistant {
     pub fn draw(
@@ -587,9 +587,9 @@ impl AnswerJob {
 }
 
 fn thinking_frame(step: u128) -> &'static str {
-    let frame = (step % THINKING_FRAMES.len() as u128) as usize;
+    let frame = (step % loading::FRAMES.len() as u128) as usize;
 
-    THINKING_FRAMES[frame]
+    loading::FRAMES[frame]
 }
 
 pub(super) fn findings_rows(

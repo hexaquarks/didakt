@@ -684,7 +684,7 @@ fn s1_navigating_the_tree_loads_recent_galaxy_papers() {
     let loading = render(&workspace, 120, 26);
     assert!(loading.contains("Astrophysics of Galaxies"));
     assert!(loading.contains("astro.GA"));
-    assert!(loading.contains("◐ Loading papers"), "{loading}");
+    assert!(loading.contains("⠋ Loading papers"), "{loading}");
     assert_eq!(parameter(&request, "sortBy"), "submittedDate");
 
     complete(&mut workspace, request, PAPERS);

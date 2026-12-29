@@ -1291,7 +1291,7 @@ fn day_spinners(screen: &str) -> Vec<Option<char>> {
     screen
         .lines()
         .filter(|line| line.contains(['▼', '▶']))
-        .map(|line| line.chars().find(|glyph| "◐◓◑◒".contains(*glyph)))
+        .map(|line| line.chars().find(|glyph| LOADING_DOTS.contains(*glyph)))
         .collect()
 }
 
