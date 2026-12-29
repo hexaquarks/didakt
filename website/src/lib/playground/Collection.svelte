@@ -19,7 +19,6 @@
 
     import browseArt from '../../../../app/assets/empty/browse.png';
     import savedArt from '../../../../app/assets/empty/saved.png';
-    import notesArt from '../../../../app/assets/empty/notes.png';
     import queueArt from '../../../../app/assets/empty/queue.png';
     import projectsArt from '../../../../app/assets/empty/projects.png';
 
@@ -61,13 +60,7 @@
     let inbox = $derived(w.collection === 'What’s new');
     let queue = $derived(w.collection === 'Reading queue');
     let project = $derived(w.collection === 'Project');
-    let notes = $derived(w.collection === 'All notes');
-    let placeholder = $derived.by(() => {
-        if (idle) {
-            return 'Search papers by topic or title';
-        }
-        return notes ? 'Search notes' : 'Search';
-    });
+    const placeholder = $derived(idle ? 'Search papers by topic or title' : 'Search');
     let notebook = $derived(w.collection === 'Notebook');
     let editor = $state<HTMLTextAreaElement>()!;
     let showNotes = $state(false);
@@ -85,40 +78,26 @@
                 return false;
             }
 
-            const text = notes ? w.readings[paper.id].note.toLowerCase() : '';
-            return matchesPaper(paper, w.search) || (notes && text.includes(w.search.trim().toLowerCase()));
+            return matchesPaper(paper, w.search);
         })
     );
     let startedCount = $derived(results.filter((paper) => w.continuing.includes(paper.id)).length);
     let current = $derived(results.find((paper) => paper.id === w.selectedId) ?? results[0]);
 
-    const emptyCollection = $derived(
-        (saved || queue || notes) && !current && !w.search && !(queue && w.undoQueue)
-    );
+    const emptyCollection = $derived((saved || queue) && !current && !w.search && !(queue && w.undoQueue));
     const multipleTabs = $derived(w.tabIds.length > 1);
-    const openPaper = $derived.by(() => {
-        const id = multipleTabs ? w.chosenTab : w.tabIds[0];
-        if (id && w.tabIds.includes(id)) {
-            return paperById(id);
-        }
-    });
+    const openPaper = $derived(w.invitationPaper);
     const canFindRecent = $derived(
-        w.recentPapers.length > 0 && (idle || (emptyCollection && !notes && !w.tabIds.length))
+        w.recentPapers.length > 0 && (idle || (emptyCollection && !w.tabIds.length))
     );
     const firstProject = $derived(!w.projects.length && !w.showArchived);
     const invitation = $derived.by(() => {
         if (queue) {
             return { art: queueArt, title: 'No papers in the queue' };
         }
-        if (notes) {
-            return { art: notesArt, title: 'No notes yet' };
-        }
         return { art: savedArt, title: 'No saved papers' };
     });
     const paperAction = $derived.by(() => {
-        if (notes) {
-            return 'Write a note';
-        }
         if (queue && openPaper) {
             return w.saved.includes(openPaper.id) ? 'Add to queue' : 'Bookmark & queue';
         }
@@ -273,8 +252,6 @@
                 return [...w.continuing, ...w.upNext].map(paperById);
             case 'Project':
                 return w.project.ids.map(paperById);
-            case 'All notes':
-                return w.noted;
             case 'What’s new':
                 return w.unreadOnly ? w.unread : w.feed;
             case 'Browse':
@@ -288,13 +265,6 @@
         if (w.finished.includes(paper.id)) return 100;
         const count = w.readings[paper.id].viewed.length;
         return Math.round((100 * count) / paper.pages);
-    }
-
-    function open(id: string) {
-        w.openPaper(id);
-        if (notes) {
-            w.showSide('Notes');
-        }
     }
 
     function chooseSubject(code?: Subject, keyboard = true) {
@@ -358,7 +328,7 @@
             return;
         } else if (event.key === 'Enter' && current) {
             event.preventDefault();
-            open(current.id);
+            w.openPaper(current.id);
         } else if (event.key === 'ArrowDown') {
             event.preventDefault();
             list.querySelector<HTMLButtonElement>('.open-paper')?.focus();
@@ -537,7 +507,7 @@
                 return true;
             }
 
-            if (key === 'Enter' && !notes) {
+            if (key === 'Enter') {
                 if (queue) {
                     browseFromQueue();
                 } else {
@@ -546,22 +516,7 @@
                 return true;
             }
 
-            if (notes && key === 'b') {
-                w.showCollection('Browse');
-                return true;
-            }
-
-            if (notes && key === 'n') {
-                if (openPaper) {
-                    open(openPaper.id);
-                } else {
-                    w.showCollection('Manage projects');
-                    manageProject('n');
-                }
-                return true;
-            }
-
-            if (!notes && key === 's' && openPaper) {
+            if (key === 's' && openPaper) {
                 if (queue) {
                     w.toggleQueue(openPaper.id);
                 } else {
@@ -596,7 +551,7 @@
                 move(results.length - 1 - results.indexOf(current));
                 break;
             case 'Enter':
-                open(current.id);
+                w.openPaper(current.id);
                 break;
             case 'o':
                 if (queue || !w.queue.includes(current.id)) return false;
@@ -611,7 +566,6 @@
                 w.focus('main');
                 break;
             case 'y':
-                if (notes) return false;
                 w.actionFor(current.id, 'cite');
                 break;
             case 'a':
@@ -818,7 +772,7 @@
                     <input
                         {placeholder}
                         data-paper-search={browsing ? true : undefined}
-                        aria-label={notes ? 'Search notes' : 'Search papers'}
+                        aria-label="Search papers"
                         type="text"
                         value={searchDraft ?? w.search}
                         disabled={emptyCollection}
@@ -890,7 +844,7 @@
                                 onkeydown={(event) => {
                                     if (event.key === 'Enter') {
                                         event.preventDefault();
-                                        open(paper.id);
+                                        w.openPaper(paper.id);
                                     }
                                 }}
                             >
@@ -919,24 +873,20 @@
                                             {paper.published}
                                         </time>
                                     </span>
-                                    {#if notes}
-                                        <span class="note">{w.readings[paper.id].note}</span>
-                                    {:else}
-                                        {#if !browsing}<small class="accent">
-                                                {paper.subjects.join('  ')}
-                                            </small>{/if}
-                                        {#if upcoming}
-                                            <small class="muted">Page {w.readings[paper.id].page}</small>
-                                        {:else if project && w.finished.includes(paper.id)}
-                                            <small class="muted">Finished</small>
-                                        {:else if saved || queue}
-                                            <span class="progress muted">
-                                                <span class="track">
-                                                    <span style:width={progress(paper) + '%'}></span>
-                                                </span>
-                                                {progress(paper)}%{progress(paper) === 100 ? ' ✓' : ''}
+                                    {#if !browsing}<small class="accent">
+                                            {paper.subjects.join('  ')}
+                                        </small>{/if}
+                                    {#if upcoming}
+                                        <small class="muted">Page {w.readings[paper.id].page}</small>
+                                    {:else if project && w.finished.includes(paper.id)}
+                                        <small class="muted">Finished</small>
+                                    {:else if saved || queue}
+                                        <span class="progress muted">
+                                            <span class="track">
+                                                <span style:width={progress(paper) + '%'}></span>
                                             </span>
-                                        {/if}
+                                            {progress(paper)}%{progress(paper) === 100 ? ' ✓' : ''}
+                                        </span>
                                     {/if}
                                 </span>
                             </button>
@@ -999,11 +949,8 @@
                                         <strong>{invitation.title}</strong>
                                         {#if openPaper}
                                             <p class="muted">{openPaper.title}</p>
-                                            <button
-                                                class="first-paper"
-                                                onclick={() => key(notes ? 'n' : 's')}
-                                            >
-                                                <kbd>{notes ? 'n' : 's'}</kbd> <strong>{paperAction}</strong>
+                                            <button class="first-paper" onclick={() => key('s')}>
+                                                <kbd>s</kbd> <strong>{paperAction}</strong>
                                             </button>
                                         {:else if multipleTabs}
                                             <p class="muted">{w.tabIds.length} papers open</p>
@@ -1018,9 +965,9 @@
                                         {/if}
                                         <button
                                             class={{ 'first-paper': !openPaper && !multipleTabs }}
-                                            onclick={() => key(notes ? 'b' : 'Enter')}
+                                            onclick={() => key('Enter')}
                                         >
-                                            <kbd>{notes ? 'b' : 'Enter'}</kbd>
+                                            <kbd>Enter</kbd>
                                             <strong>
                                                 {queue && w.saved.length
                                                     ? 'Browse saved papers'
@@ -1035,8 +982,6 @@
                                             <button onclick={() => key('t')}>
                                                 <kbd>t</kbd> Choose another paper…
                                             </button>
-                                        {:else if notes && !openPaper}
-                                            <button onclick={() => key('n')}><kbd>n</kbd> New project</button>
                                         {/if}
                                     </div>
                                 </div>
@@ -1053,7 +998,7 @@
                                     Show all papers
                                 </button>
                             {:else}
-                                <p>{notes ? 'No notes yet.' : 'No papers here yet.'}</p>
+                                <p>No papers here yet.</p>
                                 <button class="accent" onclick={() => w.showCollection('Browse')}>
                                     Browse papers
                                 </button>
@@ -1126,8 +1071,6 @@
             {/if}
             <button onclick={() => tree.focusFilter()}><kbd>f</kbd> Filter</button>
             <button onclick={() => tree.key('v')}><kbd>v</kbd> Lists</button>
-        {:else if emptyCollection && notes}
-            <button disabled><kbd>Enter</kbd> Open</button>
         {:else if emptyCollection || idle}
             {#if browsing}
                 <button disabled><kbd>b</kbd> Abstract</button>
@@ -1143,7 +1086,7 @@
             <button onclick={browseFromQueue}><kbd>Enter</kbd> Browse saved papers</button>
         {:else if current}
             {const page = $derived(w.readings[current.id]?.page ?? 1)}
-            <button onclick={() => open(current.id)}>
+            <button onclick={() => w.openPaper(current.id)}>
                 <kbd>Enter</kbd>
                 {(saved || queue || project) && page > 1 ? 'Resume p. ' + page : 'Open'}
             </button>
@@ -1164,9 +1107,7 @@
                     {w.readIds.includes(current.id) ? 'Mark unread' : 'Mark read'}
                 </button>
             {/if}
-            {#if !notes}
-                <button onclick={() => w.actionFor(current.id)}><kbd>a</kbd> Actions</button>
-            {/if}
+            <button onclick={() => w.actionFor(current.id)}><kbd>a</kbd> Actions</button>
             {#if saved || queue || project || browsing}
                 <button onclick={() => key('y')}><kbd>y</kbd> Cite</button>
             {/if}
@@ -1290,8 +1231,7 @@
         background: #354c66;
         font-weight: 700;
     }
-    .choose strong,
-    .first-paper strong {
+    .choose strong {
         padding: 0 1ch;
         background: #a6da70;
         color: #080808;
@@ -1399,8 +1339,7 @@
         overflow-wrap: anywhere;
     }
 
-    .collection small,
-    .note {
+    .collection small {
         display: block;
         margin-top: 4px;
         font-size: inherit;
@@ -1482,11 +1421,6 @@
         font-weight: 600;
     }
 
-    .note {
-        color: var(--meta);
-        white-space: pre-wrap;
-    }
-
     .simple-list {
         gap: 0;
     }
@@ -1561,21 +1495,6 @@
         box-shadow: inset 2px 0 var(--cyan);
     }
 
-    .invitation {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 5ch;
-        min-height: 18em;
-    }
-    .invitation div {
-        max-width: 40ch;
-    }
-    .invitation button {
-        display: block;
-        margin-top: 1em;
-    }
-    .invitation img,
     .suggestions img {
         width: 18ch;
         flex: none;
@@ -1585,16 +1504,6 @@
             display: none;
         }
     }
-    @container (max-width: 580px) {
-        .invitation {
-            flex-direction: column;
-            gap: 1em;
-        }
-        .invitation img {
-            width: 13ch;
-        }
-    }
-
     @container (max-width: 720px) {
         .small-subjects {
             display: block;

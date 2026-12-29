@@ -462,6 +462,64 @@ test('open a project notebook, rename, archive and restore the project', async (
     await expect(page.locator('.open-paper')).toHaveCount(2);
 });
 
+test('empty All notes offers a paper or a project and shows new notes', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), 'All notes').click();
+    const main = page.locator('.main-pane');
+    const entries = main.locator('.entries button');
+    const edit = button(main, 'Enter Edit');
+
+    for (let remaining = await entries.count(); remaining > 0; remaining--) {
+        await edit.click();
+        const editor = main.getByRole('textbox', { name: /Paper notes|Project notebook/ });
+        await editor.fill('');
+        await editor.press('Escape');
+        await expect(entries).toHaveCount(remaining - 1);
+    }
+
+    await expect(main).toContainText('No notes yet');
+    await expect(main.locator('.invitation img')).toBeVisible();
+    await expect(edit).toBeDisabled();
+    await expect(button(main, '/ Search')).toBeDisabled();
+    await expect(main.getByRole('combobox', { name: 'Note type' })).toBeDisabled();
+    await button(main, 'n Choose a paper for a note…').click();
+    const options = page.getByRole('dialog').locator('.options button');
+    await expect(options).toHaveCount(3);
+    await options.nth(1).click();
+    await expect(button(main, 'n Write a note')).toBeVisible();
+    await page.keyboard.press('t');
+    await expect(options).toHaveCount(3);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('n');
+    const note = page.getByRole('textbox', { name: 'Paper notes' });
+    await expect(note).toBeFocused();
+    await note.fill('Check the second experiment.');
+    await button(await openTree(page), 'All notes').click();
+    await expect(entries).toHaveCount(1);
+    await expect(entries).toContainText('Check the second experiment.');
+    await edit.click();
+    await note.fill('');
+    await note.press('Escape');
+
+    await prefix(page, '2');
+    await prefix(page, 'p');
+    for (const title of ['Water displacement', 'Ravens and keas']) {
+        await button(page, 'Close ' + title).click();
+    }
+    await button(await openTree(page), 'All notes').click();
+    await button(main, 'n Write a note').click();
+    await expect(note).toBeFocused();
+    await prefix(page, 'p');
+    await button(page, 'Close String pulling').click();
+    await button(await openTree(page), 'All notes').click();
+    await button(main, 'n New project').click();
+    await expect(page.getByRole('textbox', { name: 'Project name' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await button(await openTree(page), 'All notes').click();
+    await button(main, 'b Browse papers').click();
+    await expect(main.locator('[data-subject="bio"]')).toBeVisible();
+});
+
 test('All notes search stays in the collection and Enter edits the matching note', async ({ page }) => {
     await start(page);
     await button(await openTree(page), 'All notes').click();
@@ -477,6 +535,8 @@ test('All notes search stays in the collection and Enter edits the matching note
 
     await button(notes, '/ Looking below the perch').click();
     await search.fill('No such seeded note');
+    await expect(notes).toContainText('No matching notes');
+    await expect(notes.locator('.invitation')).toHaveCount(0);
     await expect(stringPulling).toHaveCount(0);
     await search.press('Escape');
     await expect(button(notes, '/ Looking below the perch')).toBeVisible();

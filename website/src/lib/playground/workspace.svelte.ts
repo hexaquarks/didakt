@@ -140,6 +140,12 @@ export class Workspace {
     recentSearches = $state<string[]>([]);
     titleDraft = $state<string>();
     chosenTab = $state<string>();
+    invitationPaper = $derived.by(() => {
+        const id = this.tabIds.length > 1 ? this.chosenTab : this.tabIds[0];
+        if (id && this.tabIds.includes(id)) {
+            return paperById(id);
+        }
+    });
     recentPapers = $derived.by(() => {
         const seen = new Set<string>();
         const ids: string[] = [];
