@@ -248,6 +248,17 @@ impl AllNotes {
             .get(self.selected)
             .and_then(|index| old.notes.get(*index));
         self.filter(previous.map(|entry| &entry.source));
+
+        // A restored editor can load before its catalog. A newer recovery copy
+        // belongs to the same paper but is never the document being edited.
+        if self.editing()
+            && let Some(id) = self.editor.draft_id()
+            && let Some(index) = self.results.iter().position(|&index| {
+                matches!(&self.catalog.notes[index].source, Source::Paper(paper) if paper.id == id)
+            })
+        {
+            self.select(index);
+        }
         true
     }
 

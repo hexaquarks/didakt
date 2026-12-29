@@ -177,18 +177,24 @@ impl PaperNotes {
         };
 
         write_copy(&self.directory)
-            .or_else(|_| write_copy(&self.library))
+            .or_else(|_| {
+                // The workspace is protected from exports even when notes is unavailable.
+                let workspace = self.library.join("workspace");
+                fs::create_dir_all(&workspace)?;
+                write_copy(&workspace)
+            })
             .or_else(|_| write_copy(&std::env::temp_dir()))
     }
 
     pub(crate) fn draft_in_library(&self, path: &Path) -> bool {
-        path.parent()
-            .is_some_and(|parent| parent == self.directory || parent == self.library)
+        path.parent().is_some_and(|parent| {
+            parent == self.directory || parent == self.library.join("workspace")
+        })
     }
 
     pub(crate) fn recovered_drafts(&self, warnings: &mut Vec<String>) -> Vec<(PathBuf, PaperNote)> {
         let mut drafts = Vec::new();
-        for directory in [&self.directory, &self.library] {
+        for directory in [&self.directory, &self.library.join("workspace")] {
             let Ok(entries) = fs::read_dir(directory) else {
                 continue;
             };

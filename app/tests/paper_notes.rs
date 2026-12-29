@@ -3002,9 +3002,11 @@ fn note_pending_and_retry_acknowledge_only_the_successful_write() {
     assert!(!failed.contains("Note saved"));
     assert!(!path.exists());
 
-    drop(lock);
+    // Concurrent PDF workers can inherit the descriptor before exec.
+    lock.unlock().unwrap();
     prefix(&mut workspace, 'b');
-    assert!(screen(&workspace).contains("Note saved"));
+    let saved = screen(&workspace);
+    assert!(saved.contains("Note saved"), "{saved}");
     assert_eq!(fs::read_to_string(path).unwrap(), "First observation");
 }
 

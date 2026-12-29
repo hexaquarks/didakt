@@ -388,9 +388,27 @@ def test_recovery_stays_in_library_if_notes_directory_fails(runner, directory):
 
         screen.keys("C-x", "y")
         screen.expect("Draft kept in All notes")
-        recovery, = notes.parent.glob(".didakt-notes-*.md")
+        recovery, = (notes.parent / "workspace").glob(".didakt-notes-*.md")
         assert recovery.read_text() == "Draft " + ORIGINAL
         assert (retained_notes / screen.note.name).read_text() == ORIGINAL
+        screen.exit_didakt()
+
+    with screen:
+        screen.expect("Saved papers")
+        screen.click("All notes")
+        screen.expect("Recovered draft", "Export copy")
+        screen.keys("e")
+        screen.expect("Export note as Markdown")
+
+        destination = directory / "recovered.md"
+        screen.keys("C-a")
+        screen.paste(str(destination))
+        screen.keys("Enter")
+        screen.expect("Markdown saved")
+        assert destination.read_text() == "Draft " + ORIGINAL
+        assert recovery.read_text() == destination.read_text()
+        assert (retained_notes / screen.note.name).read_text() == ORIGINAL
+        screen.keys("Escape")
         screen.exit_didakt()
 
 
