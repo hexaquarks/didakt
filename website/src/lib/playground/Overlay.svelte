@@ -197,11 +197,16 @@
     }
 
     function applyProvider() {
-        if (w.collection === 'What’s new') {
-            w.inboxProviders = provider;
-        } else {
-            w.browseProviders = provider;
+        const changed =
+            provider.length !== w.provider.length || provider.some((name) => !w.provider.includes(name));
+        if (changed) {
+            if (w.collection === 'What’s new') {
+                w.inboxProviders = provider;
+            } else {
+                w.browseProviders = provider;
+            }
         }
+
         close();
         w.focus('main');
     }
@@ -822,8 +827,13 @@
         gap: 1ch;
         border-bottom: 1px solid var(--border);
     }
+    .modes button {
+        width: auto;
+        white-space: nowrap;
+    }
     .modes small {
         margin-left: auto;
+        white-space: nowrap;
     }
     .providers > button {
         display: grid;

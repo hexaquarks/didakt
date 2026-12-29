@@ -221,7 +221,22 @@ test('checking the final provider restores all enabled', async ({ page }) => {
     const dialog = page.getByRole('dialog');
     await button(dialog, 'arXiv').click();
     await expect(button(dialog, 'Custom')).toHaveAttribute('aria-pressed', 'true');
-    await expect(dialog).toContainText('9 of 10 selected');
+    const count = dialog.getByText('9 of 10 selected');
+    await expect(count).toBeVisible();
+    await expect(count).toHaveCSS('white-space', 'nowrap');
     await button(dialog, 'arXiv').click();
     await expect(button(dialog, 'All enabled')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('applying unchanged providers keeps the selected paper in view', async ({ page }) => {
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    const paper = page.locator('.open-paper:visible').nth(16);
+    await paper.click();
+    await expect(paper).toHaveAttribute('aria-pressed', 'true');
+
+    await button(page, /u All enabled/).click();
+    await button(page.getByRole('dialog'), 'Enter Apply').click();
+    await expect(paper).toHaveAttribute('aria-pressed', 'true');
+    await expect(paper).toBeInViewport();
 });
