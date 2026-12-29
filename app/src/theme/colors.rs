@@ -91,7 +91,12 @@ impl Theme {
 
     fn paint_control(&self, cell: &mut Cell) {
         let hovered = self.background == Color::Reset && is_terminal_hover(cell);
-        let ink = cell.fg;
+
+        // The tab strip also uses its button fill as ink on the left half-cell.
+        let ink = match cell.fg {
+            RAISED_BUTTON => SELECTION,
+            other => other,
+        };
         let surface = match cell.bg {
             SECONDARY_SELECTION if self.background == Color::Reset => FOCUS_TINT,
             INSET | SECONDARY_SELECTION => HOVER_ROW,
