@@ -55,6 +55,10 @@ The screenshot shows sample papers, a scripted chat, and sample weekly quota dat
 brew install hexaquarks/tap/didakt
 ```
 
+**Prebuilt binaries**
+
+[Download Didakt for macOS or Linux from GitHub Releases](https://github.com/hexaquarks/didakt/releases/latest). Choose the archive for your processor, extract it and run `./didakt`.
+
 **Cargo**
 
 Install the stable v0.4.0 release with Rust and Cargo.
