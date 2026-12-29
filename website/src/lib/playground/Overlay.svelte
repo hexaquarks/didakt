@@ -52,6 +52,8 @@
     let queueLabel = $derived(!saved && canCite ? 'Bookmark & queue' : 'Add to queue');
 
     const titles: Record<Dialog, string> = {
+        'recent-papers': 'Recent papers',
+        'open-papers': 'Open papers',
         providers: 'Providers',
         actions: 'Actions',
         projects: 'Add to project',
@@ -117,6 +119,17 @@
 
     function close() {
         w.dialog = undefined;
+    }
+
+    function choosePaper(id: string) {
+        if (kind === 'recent-papers') {
+            w.showCollection('Browse');
+            w.titleDraft = paperById(id).title;
+        } else {
+            w.chosenTab = id;
+            w.focus('main');
+        }
+        close();
     }
 
     function createProject(event: SubmitEvent) {
@@ -298,7 +311,13 @@
         <button class="close" aria-label="Close dialog" onclick={close}><X size={17} /></button>
     </div>
 
-    {#if kind === 'providers'}
+    {#if kind === 'recent-papers' || kind === 'open-papers'}
+        <div class="options">
+            {#each kind === 'recent-papers' ? w.recentPapers : w.tabIds as id (id)}
+                <button onclick={() => choosePaper(id)}>{paperById(id).title}</button>
+            {/each}
+        </div>
+    {:else if kind === 'providers'}
         <div class="options providers">
             {#each providers as name}
                 <button

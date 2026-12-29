@@ -75,6 +75,7 @@ pub(super) struct Discovery {
     paging: paging::Paging,
     result_cursor: usize,
     suggestion: Option<usize>,
+    recent_searches: VecDeque<String>,
     abstract_scroll: Cell<Option<u16>>,
     findings: Option<Findings>,
     hits: RefCell<mouse::HitAreas>,
@@ -82,6 +83,7 @@ pub(super) struct Discovery {
 }
 
 pub(super) enum Action {
+    RecentPapers,
     Providers,
     Choose(Box<Picker>),
     Dismiss,
@@ -523,6 +525,12 @@ impl Discovery {
 
                 self.trending = None;
                 self.text = text.trim().to_owned();
+                if Query::has_keywords(&self.text) {
+                    self.recent_searches
+                        .retain(|query| !query.eq_ignore_ascii_case(&self.text));
+                    self.recent_searches.push_front(self.text.clone());
+                    self.recent_searches.truncate(SUGGESTED_SEARCHES.len());
+                }
                 self.pane = Pane::Papers;
                 self.queue_query(false);
             }
@@ -628,7 +636,10 @@ impl Discovery {
         // A suggestion from the previous frame must not blur a newly opened draft.
         if clearing_draft
             || picker
-            || matches!(target, Some(Target::Field(_) | Target::Suggestion(_)))
+            || matches!(
+                target,
+                Some(Target::Field(_) | Target::Suggestion(_) | Target::RecentPapers)
+            )
         {
             return false;
         }
@@ -709,6 +720,9 @@ impl Discovery {
                 None
             }
             Target::Providers => Some(Action::Providers),
+            Target::RecentPapers => {
+                (self.input.is_none() && self.idle_search()).then_some(Action::RecentPapers)
+            }
             Target::Suggestion(index) => {
                 if self.input.is_none() && self.idle_search() {
                     self.search_suggestion(index);
@@ -1043,6 +1057,11 @@ impl Discovery {
                 self.text.clear();
                 self.queue_query(false);
             }
+            KeyCode::Char('r')
+                if self.idle_search() && !self.hits.borrow().recent_papers.is_empty() =>
+            {
+                return Some(Action::RecentPapers);
+            }
             KeyCode::Char('r') if self.can_retry() => {
                 self.pane = Pane::Papers;
                 if self.has_more() {
@@ -1127,6 +1146,34 @@ impl Discovery {
         }
     }
 
+    pub(super) fn can_search_title(&self) -> bool {
+        let has_draft = if self.scope.is_none() {
+            self.input.is_some()
+        } else {
+            self.hidden_scopes
+                .iter()
+                .any(|origin| origin.scope.is_none() && origin.input.is_some())
+        };
+        !has_draft
+            && self
+                .tree
+                .sources
+                .resolve(self.tree.sources.global())
+                .is_some()
+    }
+
+    pub(super) fn prefill_title(&mut self, title: String) {
+        self.pane = Pane::Papers;
+        self.subject = None;
+        self.tree.native_route = None;
+        self.publication_window = PublicationWindow::default();
+        self.trending = None;
+        self.feed = Feed::Recent;
+        self.text.clear();
+        self.queue_query(false);
+        self.input = Some(Input::Search(title));
+    }
+
     fn idle_search(&self) -> bool {
         matches!(self.results, Results::Idle)
             && self.subject.is_none()
@@ -1140,8 +1187,16 @@ impl Discovery {
     }
 
     fn search_suggestion(&mut self, index: usize) {
-        let (_, query) = SUGGESTED_SEARCHES[index];
-        self.input = Some(Input::Search(query.to_owned()));
+        let Some(query) = self
+            .hits
+            .get_mut()
+            .suggestions
+            .get(index)
+            .map(|(_, text)| text.clone())
+        else {
+            return;
+        };
+        self.input = Some(Input::Search(query));
         self.apply_input();
     }
 
@@ -1223,6 +1278,7 @@ impl Discovery {
     fn queue_query(&mut self, retry: bool) {
         self.suggestion = None;
         self.hits.get_mut().suggestions.clear();
+        self.hits.get_mut().recent_papers = Rect::default();
         let route = self.eligible_route();
         if !matches!(route, Some(Route::Arxiv(Some(_)))) {
             self.trending = None;

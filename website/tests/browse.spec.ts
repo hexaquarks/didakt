@@ -172,6 +172,27 @@ test('suggested questions search the bundled papers and leave the query editable
     await expect(page.locator('.open-paper').first()).toBeVisible();
 });
 
+test('recent papers prefill an editable search and submitted terms stay in the session', async ({ page }) => {
+    await page.keyboard.press('Tab');
+    await button(page, 'r Find a recent paper…').click();
+    const dialog = page.getByRole('dialog');
+    const first = dialog.locator('.options button').first();
+    const title = await first.innerText();
+    await first.click();
+
+    const search = page.getByRole('textbox', { name: 'Search papers' });
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue(title);
+    await expect(page.locator('.open-paper')).toHaveCount(0);
+    await search.fill('Logan');
+    await search.press('Enter');
+    await expect(page.locator('.open-paper')).toHaveCount(1);
+    await page.keyboard.press('x');
+    await expect(page.getByText('Recent searches')).toBeVisible();
+    await button(page, 'Logan').click();
+    await expect(search).toHaveValue('Logan');
+});
+
 test('DOAJ includes sample papers for a mapped subject', async ({ page }) => {
     await page.keyboard.press('u');
     await button(page.getByRole('dialog'), 'DOAJ').click();

@@ -296,7 +296,10 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         );
     }
 
-    workspace.invitations.borrow_mut().clear();
+    workspace
+        .invitations
+        .borrow_mut()
+        .clear(workspace.destination);
     workspace
         .artwork
         .borrow_mut()

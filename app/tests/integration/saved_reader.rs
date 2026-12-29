@@ -125,6 +125,106 @@ fn an_open_paper_can_be_bookmarked_from_empty_saved_and_added_to_the_queue() {
 }
 
 #[test]
+fn returning_reader_can_search_a_recent_title_without_saving_or_auto_submitting() {
+    let profile = TestProfile::new();
+    {
+        let mut first = profile.workspace();
+        first.open(profile.paper("Memory in crows", 1));
+        wait_for_page(&mut first, PAGE_ONE);
+    }
+
+    let mut workspace = profile.workspace();
+    let area = Rect::new(0, 0, 144, 43);
+    wait_until_screen_at(&mut workspace, area.width, area.height, |screen| {
+        screen.contains("Find a recent paper")
+    });
+    assert!(!render_at(&workspace, 144, 43).contains("Memory in crows"));
+
+    press(&mut workspace, KeyCode::Char('r'));
+    let recent = dashboard_label(&workspace, area, "Memory in crows");
+    click(&mut workspace, area, recent);
+    let draft = render_at(&workspace, 144, 43);
+    assert!(draft.contains("Memory in crows"), "{draft}");
+    assert!(workspace.take_discovery_update().is_none());
+    press(&mut workspace, KeyCode::Esc);
+
+    for destination in ["Reading queue", "Saved papers"] {
+        let target = label_in(&workspace, area, Rect::new(0, 0, 24, 43), destination);
+        click(&mut workspace, area, target);
+        wait_until_screen_at(&mut workspace, area.width, area.height, |screen| {
+            screen.contains("Find a recent paper")
+        });
+        let action = dashboard_label(&workspace, area, "Find a recent paper");
+        click(&mut workspace, area, action);
+        assert!(render_at(&workspace, 144, 43).contains("Recent papers"));
+        press(&mut workspace, KeyCode::Esc);
+        assert!(workspace.take_discovery_update().is_none());
+    }
+
+    render_at(&workspace, 144, 43);
+    press(&mut workspace, KeyCode::Char('r'));
+    assert!(render_at(&workspace, 144, 43).contains("Recent papers"));
+    press(&mut workspace, KeyCode::Enter);
+    assert!(workspace.take_discovery_update().is_none());
+    assert!(workspace.handle_paste(" today".into()));
+    press(&mut workspace, KeyCode::Enter);
+    let request = workspace.take_discovery_update().unwrap();
+    assert_eq!(
+        request.query.unwrap().terms(),
+        ["Memory", "in", "crows", "today"]
+    );
+}
+
+#[test]
+fn several_open_papers_require_a_choice_before_bookmarking_or_queueing() {
+    let profile = TestProfile::new();
+    let mut workspace = profile.workspace();
+    let area = Rect::new(0, 0, 144, 43);
+    for (version, title) in [(1, "First paper"), (2, "Second paper")] {
+        workspace.open(profile.paper(title, version));
+        wait_for_page(&mut workspace, PAGE_ONE);
+    }
+
+    let sidebar = Rect::new(0, 0, 24, 43);
+    let saved = label_in(&workspace, area, sidebar, "Saved papers");
+    click(&mut workspace, area, saved);
+    wait_until_screen_at(&mut workspace, area.width, area.height, |screen| {
+        screen.contains("Choose a paper to bookmark")
+    });
+    let choose = dashboard_label(&workspace, area, "Choose a paper to bookmark");
+    click(&mut workspace, area, choose);
+    assert!(render_at(&workspace, 144, 43).contains("Open papers"));
+    press(&mut workspace, KeyCode::Char('j'));
+    press(&mut workspace, KeyCode::Enter);
+    let selection = render_at(&workspace, 144, 43);
+    assert!(selection.contains("Bookmark paper"), "{selection}");
+    assert!(selection.contains("No saved papers"));
+
+    press(&mut workspace, KeyCode::Char('t'));
+    let first = dashboard_label(&workspace, area, "First paper");
+    click(&mut workspace, area, first);
+    let bookmark = dashboard_label(&workspace, area, "Bookmark paper");
+    click(&mut workspace, area, bookmark);
+    wait_for_screen(&mut workspace, "1 paper");
+    let saved = Library::new(profile.library_dir()).load().unwrap();
+    assert!(saved.position(&TestProfile::paper_id(1)).is_some());
+
+    let queue = label_in(&workspace, area, sidebar, "Reading queue");
+    click(&mut workspace, area, queue);
+    wait_until_screen_at(&mut workspace, area.width, area.height, |screen| {
+        screen.contains("Choose a paper to queue")
+    });
+    let choose = dashboard_label(&workspace, area, "Choose a paper to queue");
+    click(&mut workspace, area, choose);
+    let second = dashboard_label(&workspace, area, "Second paper");
+    click(&mut workspace, area, second);
+    let add = dashboard_label(&workspace, area, "Bookmark & queue");
+    click(&mut workspace, area, add);
+    wait_for_screen(&mut workspace, "Continue reading");
+    assert!(render(&workspace).contains("Second paper"));
+}
+
+#[test]
 fn vim_reader_keys_turn_pages_and_scroll_at_document_bounds() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();

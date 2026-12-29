@@ -10,7 +10,11 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use super::{Destination, Workspace, text::wrapped_excerpt};
+use super::{
+    Destination, Workspace,
+    choice_picker::{Choice, Picker},
+    text::wrapped_excerpt,
+};
 use crate::{
     page_graphics::{Thumbnail, ThumbnailRenderer},
     paper::PaperId,
@@ -182,12 +186,16 @@ impl Artwork {
 #[derive(Default)]
 pub(super) struct Invitations {
     destination: Option<Destination>,
+    chosen: Option<PaperId>,
     paper: Option<PaperId>,
     buttons: Vec<(Rect, KeyCode)>,
 }
 
 impl Invitations {
-    pub(super) fn clear(&mut self) {
+    pub(super) fn clear(&mut self, destination: Destination) {
+        if self.destination != Some(destination) {
+            self.chosen = None;
+        }
         self.destination = None;
         self.paper = None;
         self.buttons.clear();
@@ -206,13 +214,60 @@ impl Invitations {
         } else {
             theme::shortcuts(&[(hint, label)])
         };
-        let bounds = Rect::new(area.x, area.y, control.width() as u16, 1);
+        let width = area.width.min(control.width() as u16);
+        let bounds = Rect::new(area.x, area.y, width, 1);
         frame.render_widget(control, bounds);
         self.buttons.push((bounds, key));
     }
 }
 
 impl Workspace {
+    pub(super) fn can_find_recent_paper(&self) -> bool {
+        self.discovery.can_search_title() && self.activity.recent_papers().next().is_some()
+    }
+
+    pub(super) fn pick_recent_paper(&mut self) {
+        if !self.can_find_recent_paper() {
+            return;
+        }
+
+        const RECENT_PAPER_LIMIT: usize = 12;
+        let options = self
+            .activity
+            .recent_papers()
+            .take(RECENT_PAPER_LIMIT)
+            .map(|(id, title)| (Choice::RecentPaper(id), title.to_owned()));
+        self.choice_picker = Picker::papers("Recent papers", options);
+    }
+
+    pub(super) fn find_recent_paper(&mut self, id: uuid::Uuid) {
+        if !self.discovery.can_search_title() {
+            return;
+        }
+        let Some(title) = self
+            .activity
+            .recent_papers()
+            .find(|(event, _)| *event == id)
+            .map(|(_, title)| title.to_owned())
+        else {
+            return;
+        };
+
+        self.show_discovery();
+        if self.browse.is_some() {
+            self.discovery.prefill_title(title);
+        }
+    }
+
+    pub(super) fn choose_open_paper(&mut self, id: PaperId) {
+        let hits = self.invitations.get_mut();
+        if hits.destination == Some(self.destination)
+            && self.tabs.open_readers().any(|r| r.paper.id == id)
+        {
+            hits.chosen = Some(id);
+        }
+    }
+
     pub(super) fn draw_invitation(&self, frame: &mut Frame, area: Rect) {
         let (icon, heading) = match self.destination {
             Destination::Saved => (Icon::Saved, "No saved papers"),
@@ -224,8 +279,29 @@ impl Workspace {
         let mut hits = self.invitations.borrow_mut();
         hits.destination = Some(self.destination);
 
-        let paper = self.tabs.only_open_reader().map(|reader| &reader.paper);
-        let width = if paper.is_some() { 40 } else { 24 };
+        let count = self.tabs.open_readers().count();
+        let multiple = count > 1;
+        if !multiple {
+            hits.chosen = None;
+        }
+
+        let paper = self
+            .tabs
+            .open_readers()
+            .map(|reader| &reader.paper)
+            .find(|paper| !multiple || Some(&paper.id) == hits.chosen.as_ref());
+        let recent = count == 0 && icon != Icon::Notes && self.can_find_recent_paper();
+        let explain_bookmark = icon == Icon::Saved
+            && count == 0
+            && self.activity.confirmed_empty()
+            && area.width >= 40;
+        let width = if count > 0 || explain_bookmark {
+            40
+        } else if recent {
+            28
+        } else {
+            24
+        };
         let mut lines = vec![Line::styled(heading, theme::title(true))];
         let mut primary = None;
         if let Some(paper) = paper {
@@ -242,7 +318,11 @@ impl Workspace {
             let title = wrapped_excerpt(
                 notice.unwrap_or(&paper.title),
                 usize::from(area.width.min(width)),
-                usize::from(area.height.saturating_sub(6).min(3)),
+                usize::from(
+                    area.height
+                        .saturating_sub(if multiple { 8 } else { 6 })
+                        .clamp(1, 3),
+                ),
             );
             lines.extend(
                 title
@@ -257,16 +337,29 @@ impl Workspace {
                 Icon::Queue => Some(('s', "Bookmark & queue")),
                 _ => Some(('s', "Bookmark paper")),
             };
+        } else if multiple {
+            lines.push(Line::default());
+            lines.push(Line::styled(format!("{count} papers open"), theme::muted()));
+            primary = Some(match icon {
+                Icon::Saved => ('s', "Choose a paper to bookmark…"),
+                Icon::Queue => ('s', "Choose a paper to queue…"),
+                _ => ('n', "Choose a paper for a note…"),
+            });
         }
 
-        let new_project =
-            icon == Icon::Notes && paper.is_none() && self.project_ui.can_add_to_project();
+        if explain_bookmark {
+            lines.push(Line::default());
+            lines.push(Line::styled(
+                "Open a paper and press s to bookmark it.",
+                theme::muted(),
+            ));
+        }
+
+        let new_project = icon == Icon::Notes && count == 0 && self.project_ui.can_add_to_project();
         let first_action = lines.len() as u16 + 1;
-        let action_rows = if primary.is_some() || new_project {
-            3
-        } else {
-            1
-        };
+        let choose_another = multiple && paper.is_some() && area.height >= first_action + 5;
+        let extra_action = new_project || recent || choose_another;
+        let action_rows = 1 + 2 * u16::from(primary.is_some()) + 2 * u16::from(extra_action);
         let mut text =
             self.artwork
                 .borrow_mut()
@@ -290,9 +383,16 @@ impl Workspace {
             hits.button(frame, text, KeyCode::Enter, "Enter", browse);
         }
 
-        if new_project {
+        if extra_action {
             text.y += 2;
-            hits.button(frame, text, KeyCode::Char('n'), "n", "New project");
+            let (key, label) = if recent {
+                ('r', "Find a recent paper…")
+            } else if choose_another {
+                ('t', "Choose another paper…")
+            } else {
+                ('n', "New project")
+            };
+            hits.button(frame, text, KeyCode::Char(key), &key.to_string(), label);
         }
 
         if !self.overlay_open() {
@@ -312,8 +412,17 @@ impl Workspace {
             return false;
         }
 
-        let reader = self.tabs.only_open_reader();
-        if hits.paper.as_ref() != reader.map(|reader| &reader.paper.id) {
+        let reader = self
+            .tabs
+            .open_readers()
+            .find(|reader| Some(&reader.paper.id) == hits.paper.as_ref());
+        if hits.paper.is_some() && reader.is_none() {
+            return false;
+        }
+        if hits.paper.is_none()
+            && key == KeyCode::Char('n')
+            && self.tabs.open_readers().count() == 1
+        {
             return false;
         }
 
@@ -331,6 +440,18 @@ impl Workspace {
         }
 
         match (key, reader) {
+            (KeyCode::Char('r'), _) => self.pick_recent_paper(),
+            (KeyCode::Char('t'), _) | (KeyCode::Char('s' | 'n'), None)
+                if self.tabs.open_readers().count() > 1 =>
+            {
+                let options = self.tabs.open_readers().map(|reader| {
+                    (
+                        Choice::OpenPaper(reader.paper.id.clone()),
+                        reader.paper.title.clone(),
+                    )
+                });
+                self.choice_picker = Picker::papers("Open papers", options);
+            }
             (KeyCode::Enter, _) if self.destination == Destination::ReadingQueue => {
                 self.apply_queue_action(Some(super::queue::Action::Browse));
             }

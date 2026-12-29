@@ -25,17 +25,26 @@
 
     const w = useWorkspace();
     let tree = $state<SubjectTree>()!;
-    let subjectPane = $state(untrack(() => w.collection === 'Browse' && !w.subject && !w.search));
+    let subjectPane = $state(
+        untrack(() => w.collection === 'Browse' && !w.subject && !w.search && !w.titleDraft)
+    );
     let editingFilter = $state(false);
     let searchDraft = $state<string>();
     let provider = $state(w.provider);
     let list = $state<HTMLDivElement>()!;
     let search = $state<HTMLInputElement>()!;
-    const suggestions = [
+    const examples = [
         { label: 'Crows and tool use', query: 'crows tool use' },
         { label: 'Spatial memory', query: 'spatial memory' },
         { label: 'Star clusters', query: 'star clusters' }
     ];
+    const suggestions = $derived.by(() => {
+        const recent = w.recentSearches.map((query) => ({ label: query, query }));
+        const other = examples.filter(
+            (item) => !recent.some(({ query }) => query.toLowerCase() === item.query)
+        );
+        return [...recent, ...other].slice(0, examples.length);
+    });
     let suggestion = $state(-1);
     const windows = [0, 7, 30];
     let days = $derived(windows[w.publicationWindow]);
@@ -86,7 +95,16 @@
     const emptyCollection = $derived(
         (saved || queue || notes) && !current && !w.search && !(queue && w.undoQueue)
     );
-    const openPaper = $derived(w.tabIds.length === 1 ? paperById(w.tabIds[0]) : undefined);
+    const multipleTabs = $derived(w.tabIds.length > 1);
+    const openPaper = $derived.by(() => {
+        const id = multipleTabs ? w.chosenTab : w.tabIds[0];
+        if (id && w.tabIds.includes(id)) {
+            return paperById(id);
+        }
+    });
+    const canFindRecent = $derived(
+        w.recentPapers.length > 0 && (idle || (emptyCollection && !notes && !w.tabIds.length))
+    );
     const firstProject = $derived(!w.projects.length && !w.showArchived);
     const invitation = $derived.by(() => {
         if (queue) {
@@ -234,6 +252,12 @@
         suggestion = -1;
         w.search = query;
         if (browsing) {
+            if (query.trim()) {
+                const previous = w.recentSearches.filter(
+                    (item) => item.toLowerCase() !== query.toLowerCase()
+                );
+                w.recentSearches = [query, ...previous].slice(0, examples.length);
+            }
             w.feedSort = query.trim() && supportsBestMatch ? 'Best match' : 'Newest';
         }
 
@@ -405,6 +429,10 @@
             } else if (key === 'y' && current) w.actionFor(current.id, 'cite');
             return key !== 'Tab';
         }
+        if (key === 'r' && canFindRecent && searchDraft === undefined && !editingFilter) {
+            w.dialog = 'recent-papers';
+            return true;
+        }
         if (browsing && tree.key(key)) return true;
         if (browsing && key === 'Tab') {
             switchPane();
@@ -504,6 +532,11 @@
         }
 
         if (emptyCollection) {
+            if (multipleTabs && key === (openPaper ? 't' : 's')) {
+                w.dialog = 'open-papers';
+                return true;
+            }
+
             if (key === 'Enter' && !notes) {
                 if (queue) {
                     browseFromQueue();
@@ -780,6 +813,7 @@
                     <Search size={15} />
                     <input
                         {placeholder}
+                        data-paper-search={browsing ? true : undefined}
                         aria-label={notes ? 'Search notes' : 'Search papers'}
                         type="text"
                         value={searchDraft ?? w.search}
@@ -788,7 +822,8 @@
                         onfocus={() => {
                             suggestion = -1;
                             if (browsing) {
-                                searchDraft = w.search;
+                                searchDraft = w.titleDraft ?? w.search;
+                                w.titleDraft = undefined;
                             }
                         }}
                         onblur={() => (searchDraft = undefined)}
@@ -921,8 +956,12 @@
                                     <div class="suggestions">
                                         <img src={browseArt} alt="" />
                                         <div>
-                                            <strong>Suggested searches</strong>
                                             {#each suggestions as item, index (item.query)}
+                                                {#if index === w.recentSearches.length}
+                                                    <strong>Suggested searches</strong>
+                                                {:else if index === 0}
+                                                    <strong>Recent searches</strong>
+                                                {/if}
                                                 <button
                                                     class={{ selected: !subjectPane && suggestion === index }}
                                                     onclick={() => runSuggestion(item.query)}
@@ -930,6 +969,11 @@
                                                     {item.label}
                                                 </button>
                                             {/each}
+                                            {#if canFindRecent}
+                                                <button onclick={() => key('r')}>
+                                                    <kbd>r</kbd> Find a recent paper…
+                                                </button>
+                                            {/if}
                                         </div>
                                     </div>
                                 {/if}
@@ -957,9 +1001,19 @@
                                             >
                                                 <kbd>{notes ? 'n' : 's'}</kbd> <strong>{paperAction}</strong>
                                             </button>
+                                        {:else if multipleTabs}
+                                            <p class="muted">{w.tabIds.length} papers open</p>
+                                            <button class="first-paper" onclick={() => key('s')}>
+                                                <kbd>s</kbd>
+                                                <strong>
+                                                    {queue
+                                                        ? 'Choose a paper to queue…'
+                                                        : 'Choose a paper to bookmark…'}
+                                                </strong>
+                                            </button>
                                         {/if}
                                         <button
-                                            class={{ 'first-paper': !openPaper }}
+                                            class={{ 'first-paper': !openPaper && !multipleTabs }}
                                             onclick={() => key(notes ? 'b' : 'Enter')}
                                         >
                                             <kbd>{notes ? 'b' : 'Enter'}</kbd>
@@ -969,7 +1023,15 @@
                                                     : 'Browse papers'}
                                             </strong>
                                         </button>
-                                        {#if notes && !openPaper}
+                                        {#if canFindRecent}
+                                            <button onclick={() => key('r')}>
+                                                <kbd>r</kbd> Find a recent paper…
+                                            </button>
+                                        {:else if multipleTabs && openPaper}
+                                            <button onclick={() => key('t')}>
+                                                <kbd>t</kbd> Choose another paper…
+                                            </button>
+                                        {:else if notes && !openPaper}
                                             <button onclick={() => key('n')}><kbd>n</kbd> New project</button>
                                         {/if}
                                     </div>
@@ -1469,7 +1531,15 @@
         margin-top: 3em;
     }
 
+    .suggestions strong {
+        display: block;
+        margin-top: 1em;
+    }
     .suggestions button {
+        max-width: 32ch;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         display: block;
         padding: 0 1ch;
         text-align: left;

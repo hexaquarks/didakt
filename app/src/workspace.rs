@@ -1009,6 +1009,7 @@ impl Workspace {
     fn apply_discovery_action(&mut self, action: Option<discovery::Action>) {
         self.discovery.discard_mismatched_findings();
         match action {
+            Some(discovery::Action::RecentPapers) => self.pick_recent_paper(),
             Some(discovery::Action::Providers) => self.open_provider_picker(),
             Some(discovery::Action::Choose(picker)) => self.choice_picker = Some(*picker),
             Some(discovery::Action::Dismiss) => self.back_from_browse(),

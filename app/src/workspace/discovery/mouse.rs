@@ -23,6 +23,7 @@ pub(super) enum Target {
     ClearQuery,
     Field(Pane),
     Suggestion(usize),
+    RecentPapers,
     CategoryList(CategoryList),
     Star(usize),
     Branch(usize),
@@ -50,7 +51,8 @@ pub(super) struct HitAreas {
     pub(super) providers: Rect,
     pub(super) pane_toggle: Rect,
     pub(super) clear_query: Rect,
-    pub(super) suggestions: Vec<Rect>,
+    pub(super) suggestions: Vec<(Rect, String)>,
+    pub(super) recent_papers: Rect,
     pub(super) abstract_body: Rect,
     pub(super) abstract_scroll_limit: u16,
     pub(super) findings: Viewport,
@@ -72,6 +74,7 @@ impl HitAreas {
         self.pane_toggle = Rect::default();
         self.clear_query = Rect::default();
         self.suggestions.clear();
+        self.recent_papers = Rect::default();
         self.abstract_body = Rect::default();
         self.preview_abstract.clear_geometry();
         self.findings.clear_geometry();
@@ -87,6 +90,7 @@ impl HitAreas {
     pub(super) fn hover_actions(&self, frame: &mut ratatui::Frame, hover: &crate::theme::Hover) {
         let controls = [
             self.providers,
+            self.recent_papers,
             self.pane_toggle,
             self.categories.field,
             self.clear_query,
@@ -107,7 +111,10 @@ impl HitAreas {
             .panels()
             .into_iter()
             .flat_map(|(_, panel)| panel.choices.iter().map(|hit| hit.area));
-        hover.paint_rows(frame, rows.chain(self.suggestions.iter().copied()));
+        hover.paint_rows(
+            frame,
+            rows.chain(self.suggestions.iter().map(|(area, _)| *area)),
+        );
     }
 
     pub(super) fn target(&self, mouse: MouseEvent, screen: Rect) -> Option<Target> {
@@ -252,10 +259,13 @@ impl HitAreas {
             return Some(Target::Date);
         }
 
+        if self.recent_papers.contains(position) {
+            return Some(Target::RecentPapers);
+        }
         if let Some(index) = self
             .suggestions
             .iter()
-            .position(|area| area.contains(position))
+            .position(|(area, _)| area.contains(position))
         {
             return Some(Target::Suggestion(index));
         }

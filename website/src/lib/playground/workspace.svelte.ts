@@ -27,6 +27,8 @@ export type Collection =
     | 'Manage projects'
     | 'Activity';
 export type Dialog =
+    | 'recent-papers'
+    | 'open-papers'
     | 'actions'
     | 'projects'
     | 'shortcuts'
@@ -135,6 +137,27 @@ export class Workspace {
     feedSort = $state<'Newest' | 'Best match' | 'Most cited'>('Newest');
     sort = $state<'Original' | 'Title' | 'Author' | 'Newest'>('Original');
     search = $state('');
+    recentSearches = $state<string[]>([]);
+    titleDraft = $state<string>();
+    chosenTab = $state<string>();
+    recentPapers = $derived.by(() => {
+        const seen = new Set<string>();
+        const ids: string[] = [];
+        for (const event of this.history) {
+            const id = event.paperId;
+            if (!id || seen.has(id)) {
+                continue;
+            }
+            if (event.action === 'Removed from saved papers') {
+                seen.add(id);
+            }
+            if (event.action === 'Opened') {
+                seen.add(id);
+                ids.push(id);
+            }
+        }
+        return ids.slice(0, 12);
+    });
     activeId = $state(openingPaper.id);
     tabIds = $state(['0009345', '0006368', openingPaper.id]);
     selectedId = $state(openingPaper.id);
@@ -236,6 +259,8 @@ export class Workspace {
         // A new visit also resets the subject picker when Browse is already open.
         this.undoQueue = undefined;
         this.collectionVisit += 1;
+        this.chosenTab = undefined;
+        this.titleDraft = undefined;
         this.collection = collection;
         if (collection === 'Activity') this.activityCursor = 0;
         if (collection === 'What’s new') this.selectedId = this.feed[0]?.id ?? this.activeId;

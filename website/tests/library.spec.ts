@@ -149,6 +149,14 @@ test('a queue with no saved papers offers discovery beside the empty message', a
     await expect(button(page, 'f Finish')).toBeDisabled();
     await expect(button(page, 'y Cite')).toBeDisabled();
     await expect(page.locator('.empty .invitation img')).toBeVisible();
+    await button(page, 's Choose a paper to queue…').click();
+    const tabs = page.getByRole('dialog').locator('.options button');
+    await expect(tabs).toHaveCount(3);
+    await tabs.nth(1).click();
+    await expect(button(page, 's Bookmark & queue')).toBeVisible();
+    await expect(papers).toHaveCount(0);
+    await button(page, 't Choose another paper…').click();
+    await page.keyboard.press('Escape');
     await button(page.locator('.empty'), 'Enter Browse papers').click();
 
     const papersTab = button(page, 'Papers');

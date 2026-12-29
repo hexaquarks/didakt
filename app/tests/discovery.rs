@@ -708,6 +708,40 @@ fn idle_browse_searches_from_enter_or_an_explicit_question() {
 }
 
 #[test]
+fn recent_searches_replace_examples_in_order_and_keep_the_full_query() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+    let long = "migration of songbirds across the Atlantic";
+    for text in ["crows tool use", "memory", "memory", long] {
+        press(&mut workspace, KeyCode::Char('/'));
+        assert!(workspace.handle_paste(text.into()));
+        press(&mut workspace, KeyCode::Enter);
+        let request = workspace.take_discovery_update().unwrap();
+        complete(&mut workspace, request, PAPERS);
+        press(&mut workspace, KeyCode::Char('x'));
+        let idle = render(&workspace, 144, 43);
+        assert!(idle.contains("Recent searches"), "{idle}");
+        assert_eq!(idle.matches("crows tool use").count(), 1);
+        assert!(!idle.contains("Crows and tool use"));
+    }
+
+    let idle = render(&workspace, 144, 43);
+    assert!(!idle.contains("Suggested searches"));
+    assert_eq!(idle.matches("memory").count(), 1);
+    let row = find_label_after_draw(&workspace, &mut terminal, "migration of songbirds");
+    assert!(send_mouse(
+        &mut workspace,
+        Rect::new(0, 0, 144, 43),
+        row,
+        LEFT_CLICK
+    ));
+    assert!(workspace.selected_paper().is_some());
+    let restored = render(&workspace, 200, 43);
+    assert!(restored.contains(long), "{restored}");
+}
+
+#[test]
 fn suggested_search_click_uses_the_visible_row_and_cannot_replace_a_newer_query() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
