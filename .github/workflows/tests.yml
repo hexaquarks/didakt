@@ -67,6 +67,52 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Allow long paths in the pinned Codex checkout
+        run: git config --global core.longpaths true
+
+      - name: Install MuPDF for tests
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'mupdf.zip'
+          $url = 'https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/1.28.5/mupdf-1.28.5-windows.zip'
+          Invoke-WebRequest $url -OutFile $archive
+          $expected = '13476a53e84f5527983158acb6442c7853b3cdc022f3b24880780dcfba1fcc99'
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw 'MuPDF archive checksum mismatch'
+          }
+
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP
+          Join-Path $env:RUNNER_TEMP 'mupdf-1.28.5-windows' >> $env:GITHUB_PATH
+
+      - name: Build the Windows executable and test targets
+        run: cargo build --locked --all-targets
+
+      - name: Check the executable from PowerShell
+        run: .\target\debug\didakt.exe --version
+
+      - name: Test Windows PDF reading, storage, input and provider recovery
+        run: >-
+          cargo test --locked --all-targets --
+          windows_ pdf_cache:: pdf::evidence_tests pdf::inbox::tests
+          fixed_backdrop_splits fallback_draws_both scroll_keeps_source_position
+          selection_hits_respect pdf_toolbar_keyboard_activation
+          zoom_steps_return_to_fit_width thumbnail::tests pdf_search_
+          highlight_keyboard_retries highlight_toolbar_supports
+          cached_pdf_status_revalidates workspace::zotero::tests
+          missing_and_locked_credentials external_viewer_
+
   coverage:
     runs-on: ubuntu-24.04
 
