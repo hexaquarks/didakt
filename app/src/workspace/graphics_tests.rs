@@ -2652,7 +2652,7 @@ fn open_sections_distinguishes_keyboard_focus_in_solarized() {
     for name in [ThemeName::SolarizedDark, ThemeName::SolarizedLight] {
         workspace.editor_settings.theme = name;
         let open = icon(&workspace);
-        assert_eq!(open.symbol(), "▾");
+        assert_eq!(open.symbol(), "▸");
 
         let reader = workspace.reader.as_ref().unwrap();
         reader.toolbar_focus.set(Some(sections));
