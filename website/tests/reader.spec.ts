@@ -106,6 +106,23 @@ test('older PLOS pages load the local image decoder', async ({ page }) => {
     );
 });
 
+test('a missing PDF offers its abstract without retrying the missing file', async ({ page }) => {
+    await page.route('**/papers/0092895.pdf', (route) => route.fulfill({ status: 404 }), { times: 1 });
+    await page.goto('/');
+    await expect(page.getByRole('alert')).toHaveText('PDF unavailable.');
+    await button(page, 'Try the playground').click();
+    await expect(button(page, 'Retry')).toHaveCount(0);
+    await page.keyboard.press('r');
+    await page.keyboard.press('i');
+    await expect(page.locator('.paper-details .summary')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await button(page, 'Abstract').click();
+    await expect(page.locator('.paper-details .summary')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await button(page, 'Back').click();
+    await expect(page.getByRole('region', { name: 'PDF reader' })).toBeHidden();
+});
+
 test('a failed PDF can be retried without losing the selected page', async ({ page }) => {
     await page.route('**/papers/0092895.pdf', (route) => route.abort(), { times: 1 });
     await page.goto('/');
