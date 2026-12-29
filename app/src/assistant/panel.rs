@@ -715,8 +715,8 @@ fn with_marker<'a>(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AnswerView<'a> {
-    Chat(&'a str),
+enum AnswerView {
+    Chat,
     Findings,
 }
 
@@ -731,7 +731,7 @@ fn layout_reply(
             &turn.answer,
             &turn.cited_pages,
             width,
-            AnswerView::Chat(&turn.question),
+            AnswerView::Chat,
             links,
             wraps,
         ),
@@ -748,7 +748,7 @@ fn completed_answer_rows(
     source: &str,
     cited_pages: &[usize],
     width: usize,
-    view: AnswerView<'_>,
+    view: AnswerView,
     links: &mut Vec<Link>,
     wraps: &mut SoftWraps,
 ) -> Vec<Line<'static>> {
@@ -764,21 +764,30 @@ fn completed_answer_rows(
         let content = line.trim_end_matches('\n');
         if let Some(pages) = citations::validated_pages(content, cited_pages) {
             let passage = source[passage_start..line_start].trim_end_matches('\n');
-            let passage = match view {
-                AnswerView::Chat(question) => citations::chat_prose(passage, &pages, question),
-                AnswerView::Findings => Cow::Borrowed(passage),
-            };
-            let placement = citations::placement(&passage);
+            let placement = citations::placement(passage);
             if let Some(previous) = pending.take()
                 && (previous != pages || !placement.continues_section)
             {
                 citations::append_links(&mut rows, links, &previous, width, false);
             }
 
-            append_completed_markdown(&mut rows, &passage, width, view, wraps);
+            let list = match view {
+                AnswerView::Chat => citations::matching_list(passage, &pages),
+                AnswerView::Findings => None,
+            };
+            let prose = list.map_or(passage, |(prose, _)| prose);
+            let first_row = rows.len();
+            append_completed_markdown(&mut rows, prose, width, view, wraps);
+
             if view == AnswerView::Findings {
                 let style = Style::new().fg(theme::REFERENCE_TEXT);
                 rows.extend(styled_plain_rows(content, width, style));
+            } else if let Some((_, punctuation)) = list {
+                if rows.len() == first_row {
+                    rows.push(Line::default());
+                }
+
+                citations::append_page_list(&mut rows, links, &pages, punctuation, width, wraps);
             } else if placement.inline {
                 citations::append_links(&mut rows, links, &pages, width, true);
             } else {
@@ -803,7 +812,7 @@ fn append_answer_tail(
     rows: &mut Vec<Line<'static>>,
     tail: &str,
     width: usize,
-    view: AnswerView<'_>,
+    view: AnswerView,
     wraps: &mut SoftWraps,
 ) {
     let body = tail
@@ -821,7 +830,7 @@ fn append_answer_tail(
 
     let style = theme::muted().add_modifier(Modifier::BOLD);
     rows.extend(styled_plain_rows(EVIDENCE_LIMIT_HEADING, width, style));
-    if matches!(view, AnswerView::Chat(_)) {
+    if view == AnswerView::Chat {
         rows.push(Line::default());
     }
 
@@ -840,15 +849,15 @@ fn append_completed_markdown(
     rows: &mut Vec<Line<'static>>,
     source: &str,
     width: usize,
-    view: AnswerView<'_>,
+    view: AnswerView,
     wraps: &mut SoftWraps,
 ) {
     let markdown = match view {
-        AnswerView::Chat(_) => markdown::Markdown::parse_chat(source, width),
+        AnswerView::Chat => markdown::Markdown::parse_chat(source, width),
         AnswerView::Findings => markdown::Markdown::parse(source, width),
     };
     let markdown = match view {
-        AnswerView::Chat(_) => protect_chat_text(source, markdown),
+        AnswerView::Chat => protect_chat_text(source, markdown),
         AnswerView::Findings => protect_citation_text(source, markdown),
     };
     if markdown.text.is_empty() {
@@ -860,7 +869,7 @@ fn append_completed_markdown(
     }
 
     match view {
-        AnswerView::Chat(_) => markdown.append_chat_rows(width, rows, wraps),
+        AnswerView::Chat => markdown.append_chat_rows(width, rows, wraps),
         AnswerView::Findings => rows.extend(markdown.rows(width)),
     }
 }

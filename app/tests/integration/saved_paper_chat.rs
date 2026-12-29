@@ -219,17 +219,15 @@ fn saved_chat_shows_each_supporting_page_once_and_opens_it_on_click() {
     let mut workspace = profile.offline_workspace();
     open(&mut workspace, &paper);
     focus_chat(&mut workspace);
-    wait_for_screen(&mut workspace, "[p. 6]");
+    wait_for_screen(&mut workspace, "[2, 4, 6].");
 
     let area = Rect::new(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-    for page in [2, 4, 6] {
+    for (page, suffix) in [(2, "2, 4, 6]."), (4, "4, 6]."), (6, "6].")] {
         let screen = render(&workspace);
-        assert!(screen.contains("code."), "{screen}");
-        assert!(!screen.contains("[2, 4, 6]"), "{screen}");
+        assert_eq!(screen.matches("[2, 4, 6].").count(), 1);
+        assert!(!screen.contains("[p. "), "{screen}");
 
-        let label = format!("[p. {page}]");
-        assert_eq!(screen.matches(&label).count(), 1);
-        let (column, row) = citation_location(&screen, &label);
+        let (column, row) = citation_location(&screen, suffix);
         for kind in [
             MouseEventKind::Down(MouseButton::Left),
             MouseEventKind::Up(MouseButton::Left),
@@ -245,6 +243,11 @@ fn saved_chat_shows_each_supporting_page_once_and_opens_it_on_click() {
 
         assert_eq!(workspace.active_document().unwrap().2.page, page);
     }
+
+    prefix(&mut workspace, 'f');
+    press(&mut workspace, KeyCode::Right, KeyModifiers::NONE);
+    press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!(workspace.active_document().unwrap().2.page, 4);
 }
 
 #[test]

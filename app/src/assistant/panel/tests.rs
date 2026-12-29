@@ -434,71 +434,63 @@ fn math_waits_for_the_full_length_of_each_delimiter() {
 }
 
 #[test]
-fn only_the_matching_passage_loses_its_redundant_page_list() {
-    let turn = Turn {
-        question: "How are the tracks edited?".into(),
-        answer: concat!(
-            "They write edited tracks as code [2, 4, 6].\n",
-            "[PDF p. 2] [PDF p. 4] [PDF p. 6]\n\n",
-            "They write the output as code [2, 4, 6].\n[PDF p. 2]\n\n",
-            "Evidence limit\nMissing context [2, 4, 6]."
-        )
-        .into(),
-        cited_pages: vec![2, 4, 6],
-    };
+fn matching_page_lists_preserve_literal_values_and_wrap_with_one_link_per_number() {
+    for passage in [
+        "They write edited tracks as code [2, 4, 6].",
+        "The algorithm keeps channels [2, 4, 6].",
+        "It writes the lab result as text [2, 4, 6].",
+        "[2, 4, 6]",
+    ] {
+        let turn = Turn {
+            question: "What did the instrument record?".into(),
+            answer: format!("{passage}\n[PDF p. 2] [PDF p. 4] [PDF p. 6]"),
+            cited_pages: vec![2, 4, 6],
+        };
 
-    for width in [16, 80] {
-        let rows = answer_rows(Reply::Complete(&turn), width);
-        let rendered = rows.iter().map(contents).collect::<String>();
-        assert_source_preserved(
-            concat!(
-                "They write edited tracks as code. [p. 2] [p. 4] [p. 6] ",
-                "They write the output as code [2, 4, 6]. [p. 2] ",
-                "Evidence limit Missing context [2, 4, 6]."
-            ),
-            &rendered,
-        );
+        for width in [7, 16, 80] {
+            let mut links = Vec::new();
+            let mut wraps = SoftWraps::default();
+            let rows = layout_reply(Reply::Complete(&turn), width, &mut links, &mut wraps);
+            let mut text = String::new();
+            for (index, row) in rows.iter().enumerate() {
+                if let Some(wrap) = wraps.get(&index) {
+                    text.push_str(&wrap.gap);
+                }
+                text.push_str(&contents(row));
+                assert!(row.width() <= width);
+            }
+
+            assert_eq!(text, passage);
+            assert_eq!(links.len(), 3);
+            let labels: Vec<_> = rows
+                .iter()
+                .flat_map(|row| &row.spans)
+                .filter(|span| span.style == citations::link_style())
+                .map(|span| span.content.as_ref())
+                .collect();
+            assert_eq!(labels, ["2", "4", "6"]);
+        }
     }
 }
 
 #[test]
-fn ambiguous_numbers_remain_part_of_the_passage() {
+fn only_bare_lists_matching_the_validated_passage_become_links() {
     let pages = citations::validated_pages("[PDF p. 2] [PDF p. 4] [PDF p. 6]", &[2, 4, 6]).unwrap();
-    let question = "What did they find?";
     for passage in [
-        "The result is [2, 4, 6].",
-        "They write the array as code [2, 4, 6].",
-        "They write the output as JSON [2, 4, 6].",
-        "Smith et al. write the output as code [2, 4, 6].",
-        "The model predicts [2, 4, 6].",
-        "Smith et al. report similar findings [2, 4, 6].",
-        "The vector is [2, 4, 6].",
-        "See prior work [2, 4, 6].",
-        "They write edited tracks as code [2, 6, 4].",
-        "They write edited tracks as code [2, 4].",
-        "They write edited tracks as code [2, 4, 7].",
-        "They write edited tracks as code [2, 4, 6](https://example.org).",
-        "They write edited tracks as code `[2, 4, 6]`.",
-        "~~~text\nThey write edited tracks as code [2, 4, 6].",
-        "    They write edited tracks as code [2, 4, 6].",
-        "[2, 4, 6].",
+        "Other pages [2, 6, 4].",
+        "Other pages [2, 4].",
+        "Other pages [2, 4, 7].",
+        "Other pages [2, 4, 6] are missing.",
+        "Read [2, 4, 6](https://example.org).",
+        "Use `[2, 4, 6]`.",
+        "~~~text\nIndices [2, 4, 6].",
+        "    Indices [2, 4, 6].",
     ] {
-        assert_eq!(citations::chat_prose(passage, &pages, question), passage);
+        assert!(
+            citations::matching_list(passage, &pages).is_none(),
+            "{passage}"
+        );
     }
-
-    let other_format = "The renderer writes its report as text [2, 4, 6].";
-    assert_eq!(
-        citations::chat_prose(other_format, &pages, question),
-        "The renderer writes its report as text."
-    );
-
-    let question = "Which channels does the algorithm retain?";
-    let channels = "The algorithm keeps channels [2, 4, 6].";
-    assert_eq!(citations::chat_prose(channels, &pages, question), channels);
-
-    let answer = "They write edited tracks as code [2, 4, 6].";
-    let question = "Which pages describe the edits?";
-    assert_eq!(citations::chat_prose(answer, &pages, question), answer);
 }
 
 #[test]
