@@ -35,7 +35,8 @@ const TREE_BRANCH_COLUMNS: usize = 3;
 const DISCLOSURE_COLUMNS: usize = 2;
 const GROUP_HEADING_ROWS: u16 = 2;
 const GROUP_GAP: u16 = 1;
-const BRAND_ROWS: u16 = 2;
+const BRAND_GAP: u16 = 1;
+const LOGO_ROWS: u16 = 2;
 const TITLE_ROWS: u16 = 1;
 const STANDARD_ENTRY_ROWS: u16 = 2;
 const ROOTS: [Entry; 5] = [
@@ -456,7 +457,7 @@ impl Sidebar {
             + manage_rows
             + following_rows
             + Entry::Leaf(Destination::Activity).height();
-        // Keep the first project reachable before spending two rows on branding.
+        // Keep the first project reachable before allocating space for the brand.
         let project_rows = self
             .active_projects
             .first()
@@ -981,12 +982,13 @@ fn draw_brand(
     if area.width > 1 {
         area.width -= 1;
     }
-    if area.height >= BRAND_ROWS + grouped_height {
-        brand.draw(frame, area);
-        return below_header(area, BRAND_ROWS);
+    let available = area.height.saturating_sub(grouped_height);
+    if available < TITLE_ROWS + BRAND_GAP {
+        return area;
     }
 
-    area
+    let rows = brand.draw(frame, area, available - BRAND_GAP);
+    below_header(area, rows + BRAND_GAP)
 }
 
 fn draw_selection_rail(frame: &mut Frame, bounds: Rect, column: u16, focused: bool) {

@@ -47,6 +47,11 @@ fn sidebar_logo_dims_restores_and_releases_both_images_when_hidden() {
                 .positions()
                 .all(|point| buffer[point].symbol().contains(IMAGE_CELL))
         );
+        let gap = Rect::new(bounds.x, bounds.bottom(), bounds.width, 1);
+        assert!(gap.positions().all(|point| buffer[point].symbol() == " "));
+        let heading = buffer[(bounds.x + 1, gap.bottom())].symbol();
+        assert_eq!(heading, "L");
+
         buffer[bounds.as_position()].fg
     };
 

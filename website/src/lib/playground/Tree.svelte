@@ -181,11 +181,13 @@
     }
 
     .logo {
-        margin-bottom: 1em;
+        padding-block: 0;
+        margin-bottom: 1lh;
     }
 
     .logo img {
         width: min(100%, 10em);
+        margin-top: -0.3em;
         height: auto;
     }
 
