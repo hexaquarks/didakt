@@ -1302,6 +1302,45 @@ fn refreshing_inbox_does_not_require_the_favorites_writer_lock() {
 }
 
 #[test]
+fn importing_a_missing_follow_keeps_the_warm_snapshot_during_lock_contention() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let folder = library.join("workspace");
+    save_inbox_batch(&library, OffsetDateTime::now_utc(), "Current", 1, 1);
+    fs::write(
+        folder.join("discover-favorites.json"),
+        r#"["astro-ph.GA","cs.AI"]"#,
+    )
+    .unwrap();
+
+    let lock = fs::File::options()
+        .write(true)
+        .open(folder.join("inbox.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let mut app = Workspace::with_profile(library.clone(), profile.path().join("pdf")).unwrap();
+    open_inbox(&mut app);
+    wait(&mut app, |app| {
+        render(app, 144, 43).contains("Inbox storage")
+    });
+    let blocked = render(&app, 144, 43);
+    assert!(blocked.contains("1 new paper"), "{blocked}");
+    assert!(blocked.contains("Current paper 1"), "{blocked}");
+    lock.unlock().unwrap();
+
+    press(&mut app, KeyCode::Char('r'), KeyModifiers::NONE);
+    let store = InboxStore::new(&library);
+    wait(&mut app, |_| {
+        store
+            .load()
+            .unwrap()
+            .refresh_request("cs.AI", OffsetDateTime::now_utc())
+            .is_some()
+    });
+    assert!(render(&app, 144, 43).contains("1 new paper"));
+}
+
+#[test]
 fn a_held_inbox_write_lock_reports_a_recoverable_refresh_error() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");

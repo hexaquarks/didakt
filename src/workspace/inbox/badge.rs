@@ -42,13 +42,18 @@ impl Badge {
 
         // Only a completed check advances a follow's checkpoint. Empty queues
         // also occur when providers are offline, paused or over quota.
-        let covered = state.follows.values().all(|follow| {
-            follow.include_without_pdf == state.include_without_pdf
-                && follow.checkpoint.is_some_and(|at| at.date() == today)
-        });
+        let importing = state
+            .pending_import
+            .iter()
+            .any(|key| state.sources.tracks(key));
+        let covered = !importing
+            && state.follows.values().all(|follow| {
+                follow.include_without_pdf == state.include_without_pdf
+                    && follow.checkpoint.is_some_and(|at| at.date() == today)
+            });
         self.confirmed = (count > 0 || covered).then_some(count);
 
-        if reset {
+        if reset || state.follows.is_empty() {
             self.started = Some(Instant::now());
             self.displayed = self.confirmed.map_or(Count::Loading, Count::Known);
         }

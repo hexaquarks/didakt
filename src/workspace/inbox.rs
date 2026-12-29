@@ -29,6 +29,9 @@ pub struct InboxState {
     sources: crate::discovery::Sources,
     #[serde(skip)]
     paused: BTreeMap<String, Follow>,
+    // Older favorites need a persisted identity before we can request coverage.
+    #[serde(skip)]
+    pending_import: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     viewed_arxiv: Option<OffsetDateTime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

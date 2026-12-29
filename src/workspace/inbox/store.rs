@@ -36,15 +36,15 @@ impl InboxStore {
 
     pub(super) fn load_with_following(
         &self,
-        sync: impl FnOnce(&mut InboxState, &Membership) -> bool,
-    ) -> io::Result<(InboxState, bool)> {
+        sync: impl FnOnce(&mut InboxState, &Membership),
+    ) -> io::Result<InboxState> {
         let mut state = self.load()?;
 
         // The Favorites writer can finish after the last inbox poll on quit. Reconcile
         // its snapshot with the cached inbox, and validate it again under lock on commit.
         let membership = read_membership(&self.workspace)?;
-        let missing = sync(&mut state, &membership);
-        Ok((state, missing))
+        sync(&mut state, &membership);
+        Ok(state)
     }
 
     pub(super) fn update_with_following<T>(

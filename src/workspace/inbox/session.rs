@@ -156,7 +156,6 @@ enum Work {
 
 enum Reply {
     Loaded(io::Result<InboxState>),
-    ImportFollows,
     Refreshed {
         at: OffsetDateTime,
         data: io::Result<(InboxState, BTreeSet<String>)>,
@@ -406,7 +405,6 @@ impl Inbox {
 
     fn apply_reply(&mut self, reply: Reply) {
         match reply {
-            Reply::ImportFollows => self.refresh(false),
             Reply::Loaded(result) => match result {
                 Ok(state) => self.start_with_state(state),
                 Err(error) => self.report_storage(error),
@@ -455,7 +453,6 @@ impl Inbox {
                     self.replace_state(state);
                 }
                 self.arrivals.committing = false;
-                self.fill_pending();
             }
             Reply::Edited { edit, data } => self.finish_edit(edit, data),
             Reply::Applied { request, data } => match data {
@@ -470,6 +467,10 @@ impl Inbox {
                 }
             },
         }
+
+        // Any storage reply can supersede running checks, including a read
+        // edit that picks up another workspace's newer checkpoints.
+        self.fill_pending();
     }
 
     fn apply_arrival_reply(&mut self, check: Check, data: io::Result<(InboxState, RefreshStatus)>) {
@@ -505,7 +506,13 @@ impl Inbox {
         self.replace_state(state);
 
         // Opening the feed during startup already requested a fresh snapshot.
-        if self.refresh_pending.is_empty() && !self.state.follows.is_empty() {
+        if !self.refresh_pending.is_empty() {
+            return;
+        }
+
+        if !self.state.pending_import.is_empty() {
+            self.refresh(false);
+        } else if !self.state.follows.is_empty() {
             self.queue_refresh(OffsetDateTime::now_utc(), Refresh::Automatic);
         }
     }
@@ -656,7 +663,12 @@ impl Inbox {
             self.explicit_provider,
         );
 
-        self.view.deferred.retain(|key| same_follow(key));
+        self.view.deferred.retain(|key| {
+            same_follow(key)
+                && previous
+                    .as_ref()
+                    .is_none_or(|old| old[key].checkpoint == state.follows[key].checkpoint)
+        });
         self.arrivals.retain_current(&state);
         self.view.checking = self
             .arrivals
@@ -997,6 +1009,7 @@ impl Inbox {
             && self.storage_error.is_none()
             && self.state.follows.is_empty()
             && self.state.paused.is_empty()
+            && self.state.pending_import.is_empty()
     }
 
     pub fn status(&self) -> Status {
@@ -1308,20 +1321,9 @@ impl Drop for Worker {
 
 fn handle_work(store: &InboxStore, cache: &PdfCache, work: Work) -> Reply {
     match work {
-        Work::Load => {
-            let loaded = store.load_with_following(|state, membership| {
-                sync_follows(state, membership, None);
-                membership
-                    .keys()
-                    .any(|key| !state.follows.contains_key(key))
-            });
-            match loaded {
-                // The refresh worker assigns identities under the membership lock.
-                Ok((_, true)) => Reply::ImportFollows,
-                Ok((state, false)) => Reply::Loaded(Ok(state)),
-                Err(error) => Reply::Loaded(Err(error)),
-            }
-        }
+        Work::Load => Reply::Loaded(store.load_with_following(|state, membership| {
+            sync_follows(state, membership, None);
+        })),
         Work::Refresh { at } => {
             let data = store.update_with_following(|state, membership| {
                 sync_follows(state, membership, Some(at))
@@ -1404,6 +1406,7 @@ fn sync_follows(
         keys.retain(|key| membership.contains_key(key));
     }
 
+    state.pending_import.clear();
     let mut imported = BTreeSet::new();
     for (code, stamp) in membership {
         if let Some(stamp) = stamp {
@@ -1427,11 +1430,13 @@ fn sync_follows(
                     },
                 );
             }
-        } else if let Some(at) = track_legacy_at
-            && !state.follows.contains_key(code)
-        {
-            state.follow(code, at);
-            imported.insert(code.clone());
+        } else if !state.follows.contains_key(code) {
+            if let Some(at) = track_legacy_at {
+                state.follow(code, at);
+                imported.insert(code.clone());
+            } else {
+                state.pending_import.insert(code.clone());
+            }
         }
     }
     imported
@@ -1449,6 +1454,42 @@ mod tests {
         state.follow("hep-ex", OffsetDateTime::now_utc());
         state.subject_filter = Some(BTreeSet::from(["cs.AI".into()]));
         state
+    }
+
+    #[test]
+    fn competing_checkpoints_refill_the_queue_and_ignore_the_canceled_reply() {
+        let mut inbox = Inbox::default();
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        for key in ["field:11", "field:12", "field:13", "field:14"] {
+            state.follow(key, now - Duration::DAY);
+        }
+
+        inbox.start_with_state(state);
+        let old = inbox.arrivals.take(&inbox.state).unwrap();
+        let saved = serde_json::to_vec(&inbox.state).unwrap();
+        let mut other: InboxState = serde_json::from_slice(&saved).unwrap();
+        for key in ["field:11", "field:12", "field:13"] {
+            other.follows.get_mut(key).unwrap().checkpoint = Some(now);
+        }
+
+        inbox.apply_reply(Reply::Edited {
+            edit: Edit::Filter(None),
+            data: Ok((other, ())),
+        });
+        assert!(inbox.arrivals.cancel);
+        assert!(inbox.view.deferred.is_empty());
+        assert_eq!(inbox.arrivals.running().count(), 1);
+        let next = inbox.arrivals.take(&inbox.state).unwrap();
+        assert!(inbox.arrivals.finish(old.generation, false).is_none());
+        assert_eq!(
+            inbox
+                .arrivals
+                .finish(next.generation, false)
+                .unwrap()
+                .subject,
+            "field:14"
+        );
     }
 
     #[test]
