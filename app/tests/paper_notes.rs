@@ -2982,6 +2982,93 @@ fn recovered_draft_from_another_window_previews_and_exports_without_replacing_ei
 }
 
 #[test]
+fn all_notes_keeps_a_copy_when_the_notes_directory_is_blocked() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "Original").unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "Original");
+    press(&mut workspace, KeyCode::Enter);
+
+    let notes = profile.library_dir().join("notes");
+    let backup = profile.library_dir().join("backup");
+    fs::rename(&notes, &backup).unwrap();
+    fs::write(&notes, "Unrelated file").unwrap();
+
+    workspace.handle_paste("Local ".into());
+    wait_for_text(&mut workspace, "Could not save notes");
+    prefix(&mut workspace, 'a');
+    assert!(screen(&workspace).contains("Keep a copy"));
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "Draft kept in All notes");
+    drop(workspace);
+
+    let mut reopened = profile.workspace();
+    open_all_notes(&mut reopened);
+    wait_for_text(&mut reopened, "Recovered draft");
+    assert!(screen(&reopened).contains("Local Original"));
+    assert_eq!(fs::read_to_string(notes).unwrap(), "Unrelated file");
+
+    let original = backup.join(path.file_name().unwrap());
+    assert_eq!(fs::read_to_string(original).unwrap(), "Original");
+}
+
+#[test]
+fn all_notes_warns_about_a_damaged_draft_without_hiding_valid_copies() {
+    let profile = Profile::new();
+    let notes = profile.library_dir().join("notes");
+    let damaged = notes.join(".didakt-notes-astro-ph_0601001v1.draft-bad.md");
+    fs::write(&damaged, [0xff]).unwrap();
+    fs::write(
+        notes.join(".didakt-notes-astro-ph_0601001v1.draft-good.md"),
+        "Recovered observation",
+    )
+    .unwrap();
+
+    let mut workspace = profile.workspace();
+    open_all_notes(&mut workspace);
+    wait_for_text(&mut workspace, "Could not read draft");
+    let list = screen(&workspace);
+    assert!(list.contains("Recovered observation"), "{list}");
+    assert_eq!(fs::read(damaged).unwrap(), [0xff]);
+}
+
+#[test]
+fn retry_after_keeping_a_copy_preserves_a_new_external_edit() {
+    let profile = Profile::new();
+    let path = profile.notes_path(1);
+    fs::write(&path, "Original").unwrap();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    toggle_notes(&mut workspace);
+
+    let lock = fs::File::create(path.with_file_name(".notes.lock")).unwrap();
+    lock.try_lock().unwrap();
+    workspace.handle_paste("Local ".into());
+    wait_for_text(&mut workspace, "notes are locked");
+    prefix(&mut workspace, 'a');
+    assert!(screen(&workspace).contains("Keep a copy"));
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_text(&mut workspace, "Draft kept in All notes");
+    assert!(screen(&workspace).contains("Retry"));
+
+    fs::write(&path, "External").unwrap();
+    lock.unlock().unwrap();
+    prefix(&mut workspace, 'b');
+    let recovered = screen(&workspace);
+    assert!(recovered.contains("Draft kept in All notes"), "{recovered}");
+    assert!(!recovered.contains("Retry"), "{recovered}");
+    assert_eq!(fs::read_to_string(path).unwrap(), "External");
+
+    let mut reopened = profile.workspace();
+    open_all_notes(&mut reopened);
+    wait_for_text(&mut reopened, "Recovered draft");
+    assert!(screen(&reopened).contains("Local Original"));
+}
+
+#[test]
 fn note_pending_and_retry_acknowledge_only_the_successful_write() {
     let profile = Profile::new();
     let path = profile.notes_path(1);
