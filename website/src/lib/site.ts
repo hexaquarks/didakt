@@ -9,5 +9,6 @@ export type Example = (typeof examples)[number];
 export const links = [
     { label: 'Playground', href: '/#playground' },
     { label: 'Docs', href: '/docs/' },
-    { label: 'Shortcuts', href: '/shortcuts/' }
+    { label: 'Shortcuts', href: '/shortcuts/' },
+    { label: 'Changelog', href: '/changelog/' }
 ];

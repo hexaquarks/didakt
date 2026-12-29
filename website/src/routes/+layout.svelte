@@ -100,6 +100,7 @@
     <nav aria-label="Footer">
         <a href="/docs/">Docs</a>
         <a href="/shortcuts/">Shortcuts</a>
+        <a href="/changelog/">Changelog</a>
         <a href="/licenses.txt" target="_blank" rel="noreferrer" data-sveltekit-reload>Licenses</a>
     </nav>
 </footer>
@@ -167,7 +168,7 @@
         display: none;
     }
 
-    @media (max-width: 760px) {
+    @media (max-width: 960px) {
         .masthead {
             gap: 12px;
             padding: 13px 0;

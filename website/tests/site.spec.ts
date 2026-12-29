@@ -21,7 +21,7 @@ test('the static site uses the original wordmark and links to real local pages a
 }) => {
     const targets = new Map<string, Set<string>>();
 
-    for (const path of ['/', '/docs/', '/shortcuts/']) {
+    for (const path of ['/', '/docs/', '/shortcuts/', '/changelog/']) {
         await page.goto(path);
         if (path === '/') {
             // Let the opening PDF finish before navigating away in WebKit.
@@ -63,6 +63,66 @@ test('the static site uses the original wordmark and links to real local pages a
             expect(source, path + '#' + anchor).toContain('id="' + anchor + '"');
         }
     }
+});
+
+test('the changelog links each dated entry to its release and accepts direct links', async ({ page }) => {
+    await page.goto('/changelog/#v0.2.0');
+    await expect(page.getByRole('heading', { name: 'v0.2.0' })).toBeInViewport();
+
+    const entries = page.locator('main section');
+    const published = [
+        ['v0.4.0', '2026-12-29'],
+        ['v0.3.0', '2026-12-27'],
+        ['v0.2.0', '2026-12-19'],
+        ['v0.1.0', '2026-12-15']
+    ];
+
+    await expect(entries).toHaveCount(published.length);
+    for (const [index, [version, date]] of published.entries()) {
+        const entry = entries.nth(index);
+        await expect(entry).toHaveAttribute('id', version);
+        await expect(entry.locator('time')).toHaveAttribute('datetime', date);
+        await expect(entry.getByRole('link', { name: version, exact: true })).toHaveAttribute(
+            'href',
+            '#' + version
+        );
+        await expect(entry.getByRole('link', { name: 'GitHub release' })).toHaveAttribute(
+            'href',
+            'https://github.com/hexaquarks/didakt/releases/tag/' + version
+        );
+    }
+});
+
+test('visiting the changelog and going back preserves a playground draft', async ({ page, hasTouch }) => {
+    await page.goto('/?demo=notes#playground');
+    const notes = page.getByRole('textbox', { name: 'Paper notes' });
+    const draft = 'Check the units in figure 1.';
+    await notes.fill(draft);
+
+    const navigation = page.locator('#navigation');
+    const changelog = navigation.getByRole('link', { name: 'Changelog' });
+    if (hasTouch) {
+        await button(page, 'Open menu').tap();
+        await changelog.tap();
+    } else {
+        await navigation.getByRole('link', { name: 'Shortcuts' }).focus();
+        await page.keyboard.press('Tab');
+        await expect(changelog).toBeFocused();
+        await page.keyboard.press('Enter');
+    }
+
+    await expect(page).toHaveURL('/changelog/');
+    await expect(navigation.locator('[aria-current="page"]')).toHaveText('Changelog');
+    if (hasTouch) {
+        await expect(navigation).toBeHidden();
+    }
+
+    await page.getByRole('link', { name: 'v0.3.0', exact: true }).press('Enter');
+    await expect(page).toHaveURL('/changelog/#v0.3.0');
+    await page.goBack();
+    await expect(page).toHaveURL('/changelog/');
+    await page.goBack();
+    await expect(notes).toHaveValue(draft);
 });
 
 test('controls wait for scripts while guide links stay available', async ({ page }) => {
@@ -322,7 +382,7 @@ test('WCAG A and AA rules across the home page, results and static guides', asyn
     await button(page, 'Browse papers').click();
     await checkAccessibility(page);
 
-    for (const route of ['/docs/', '/shortcuts/']) {
+    for (const route of ['/docs/', '/shortcuts/', '/changelog/']) {
         await page.goto(route);
         await checkAccessibility(page);
     }
