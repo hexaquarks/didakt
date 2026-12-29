@@ -431,7 +431,10 @@ impl Dialog {
                             | MouseEventKind::Up(MouseButton::Left)
                     )
                 {
-                    self.selection.extend(self.layout.get_mut(), point, start);
+                    // Clearing a selection may move the text under a stationary pointer.
+                    if self.selection.drag != Some(point) {
+                        self.selection.extend(self.layout.get_mut(), point, start);
+                    }
                     if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
                         self.selection.drag = None;
                         if self.auto_copy && self.layout.get_mut().area.contains(point) {

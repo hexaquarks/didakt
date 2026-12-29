@@ -49,7 +49,8 @@ impl Selection {
         let range = self.range(layout)?;
         let start = layout.glyphs[range.start].bytes.start;
         let end = layout.glyphs[range.end - 1].bytes.end;
-        Some(layout.text[start..end].to_owned())
+        let text = &layout.text[start..end];
+        (!text.trim().is_empty()).then(|| text.to_owned())
     }
 
     pub fn press(&mut self, layout: &Layout, index: usize, point: Position) {
@@ -74,6 +75,7 @@ impl Selection {
                 .split_word_bound_indices()
                 .find(|(start, word)| (*start..*start + word.len()).contains(&byte))
             {
+                self.active = !word.trim().is_empty();
                 self.anchor = start;
                 self.cursor = start + word.len() - 1;
             }
@@ -272,6 +274,96 @@ mod tests {
         assert_eq!(graphics.take_clipboard_writes(), [paper.summary.trim_end()]);
         assert!(!dialog.handle(Event::Key(KeyCode::Esc.into()), &mut graphics));
         assert!(dialog.handle(Event::Key(KeyCode::Esc.into()), &mut graphics));
+    }
+
+    #[test]
+    fn clearing_a_selection_never_copies_text_moved_by_the_footer() {
+        let mut paper = paper();
+        paper.publication = Some(Box::new(crate::paper::Publication {
+            doi: Some("10.1234/test".into()),
+            ..Default::default()
+        }));
+        let mut dialog = Dialog::with_availability(&paper, "No readable PDF");
+        dialog.auto_copy = true;
+        let mut graphics = PageGraphics::default();
+        graphics.hold_clipboard_writes();
+
+        draw(&dialog, 58, 18);
+        let select = KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT);
+        dialog.handle(Event::Key(select), &mut graphics);
+        draw(&dialog, 58, 18);
+        dialog.scroll.set(dialog.limit.get());
+        draw(&dialog, 58, 18);
+        let area = dialog.layout.get_mut().area;
+        let point = Position::new(area.x, area.y + 1);
+        dialog.handle(
+            click(point, MouseEventKind::Down(MouseButton::Left)),
+            &mut graphics,
+        );
+        assert!(dialog.selection.drag.is_some());
+
+        let before = dialog.scroll.get();
+        draw(&dialog, 58, 18);
+        assert!(dialog.scroll.get() < before);
+        dialog.handle(
+            click(point, MouseEventKind::Up(MouseButton::Left)),
+            &mut graphics,
+        );
+        assert!(!dialog.selection.active);
+        assert!(graphics.take_clipboard_writes().is_empty());
+    }
+
+    #[test]
+    fn double_click_skips_whitespace_and_copies_the_next_word() {
+        let mut paper = paper();
+        paper.title = "one two".into();
+        let mut dialog = Dialog::with_availability(&paper, "No readable PDF");
+        dialog.auto_copy = true;
+        let mut graphics = PageGraphics::default();
+        graphics.hold_clipboard_writes();
+        draw(&dialog, 144, 43);
+        let area = dialog.layout.get_mut().area;
+
+        for column in [3, 4] {
+            let point = Position::new(area.x + column, area.y);
+            for _ in 0..2 {
+                dialog.handle(
+                    click(point, MouseEventKind::Down(MouseButton::Left)),
+                    &mut graphics,
+                );
+                dialog.handle(
+                    click(point, MouseEventKind::Up(MouseButton::Left)),
+                    &mut graphics,
+                );
+            }
+        }
+        assert_eq!(graphics.take_clipboard_writes(), ["two"]);
+    }
+
+    #[test]
+    fn losing_focus_stops_edge_scrolling_without_clearing_selection() {
+        let mut workspace = crate::workspace::Workspace::default();
+        let mut dialog = Dialog::with_availability(&paper(), "No readable PDF");
+        draw(&dialog, 80, 22);
+        let area = dialog.layout.get_mut().area;
+        let first = Position::new(area.x, area.y);
+        let edge = Position::new(area.x, area.bottom());
+        let mut graphics = PageGraphics::default();
+        dialog.handle(
+            click(first, MouseEventKind::Down(MouseButton::Left)),
+            &mut graphics,
+        );
+        dialog.handle(
+            click(edge, MouseEventKind::Drag(MouseButton::Left)),
+            &mut graphics,
+        );
+        assert!(dialog.scroll_drag(Instant::now()));
+
+        workspace.paper_information = Some(dialog);
+        workspace.cancel_pending_input();
+        let dialog = workspace.paper_information.as_mut().unwrap();
+        assert!(!dialog.scroll_drag(Instant::now() + SCROLL_INTERVAL));
+        assert!(dialog.selection.active);
     }
 
     #[test]

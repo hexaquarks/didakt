@@ -841,6 +841,10 @@ impl Workspace {
             reader.pages.get_mut().cancel_drag();
         }
 
+        if let Some(dialog) = &mut self.paper_information {
+            dialog.cancel_drag();
+        }
+
         if let Some(help) = &mut self.shortcuts {
             help.cancel_drag();
         }
