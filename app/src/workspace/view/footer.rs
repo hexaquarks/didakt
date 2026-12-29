@@ -745,7 +745,7 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
     let mut footer = PaneFooter::new(content.width, max_rows);
     if workspace.activity_screen() {
         if workspace.activity.can_open() {
-            footer.open_shortcut("Open");
+            footer.open_shortcut(workspace.activity.open_label());
         }
     } else if workspace.notes_screen() {
         if !workspace.all_notes.pristine() {

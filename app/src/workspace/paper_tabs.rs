@@ -241,6 +241,12 @@ impl Workspace {
             .get_mut()
             .displayed_resume_position()
             .unwrap_or(reader.position);
+        if let Some(visit) = reader.activity_visit
+            && reader.document().is_some()
+        {
+            self.activity.recorder.checkpoint(visit, resume);
+        }
+
         let tab = Parked {
             resume,
             reader,
@@ -278,7 +284,7 @@ impl Workspace {
         if tab.reader.is_loading()
             && let Some(loads) = &mut self.pdf_loads
         {
-            let mode = if tab.reader.restoring {
+            let mode = if tab.reader.restoring || tab.reader.activity_visit.is_some() {
                 LoadMode::Restore
             } else {
                 LoadMode::Open

@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, ErrorKind};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::{Action, Event, Target};
+use super::{Action, Event, ReadingPosition, Target, Visit};
 use crate::library::Library;
 use crate::workspace::notebook_capture::Target as NotebookTarget;
 use crate::workspace::{notebook_store, research::ResearchStore, workspace_state};
@@ -13,6 +15,7 @@ use crate::{
     paper_notes::PaperNotes,
     projects::ProjectId,
 };
+use uuid::Uuid;
 
 const CAPACITY: usize = 500;
 
@@ -21,7 +24,8 @@ pub(in crate::workspace) struct Recorder(Option<Sender<Request>>);
 
 enum Request {
     Stop,
-    Resolve(Event, Sender<Option<Resolution>>),
+    Checkpoint(Uuid, ReadingPosition),
+    Resolve(Event, Option<PathBuf>, Sender<Option<Resolution>>),
     Refresh,
     Record(Event),
 }
@@ -33,10 +37,20 @@ impl Recorder {
         }
     }
 
-    pub(super) fn resolve(&self, event: Event) -> Receiver<Option<Resolution>> {
+    pub(in crate::workspace) fn checkpoint(&self, visit: Uuid, position: ReadingPosition) {
+        if let Some(sender) = &self.0 {
+            let _ = sender.send(Request::Checkpoint(visit, position));
+        }
+    }
+
+    pub(super) fn resolve(
+        &self,
+        event: Event,
+        path: Option<PathBuf>,
+    ) -> Receiver<Option<Resolution>> {
         let (reply, results) = mpsc::channel();
         if let Some(sender) = &self.0 {
-            let _ = sender.send(Request::Resolve(event, reply));
+            let _ = sender.send(Request::Resolve(event, path, reply));
         }
         results
     }
@@ -80,6 +94,7 @@ fn run_worker(
     results: Sender<io::Result<Vec<Event>>>,
 ) {
     let mut pending = Vec::new();
+    let mut positions = HashMap::new();
     while let Ok(first) = requests.recv() {
         // A stalled peer should cost one lock wait per batch, even during shutdown.
         let mut refresh = false;
@@ -87,12 +102,15 @@ fn run_worker(
         for request in std::iter::once(first).chain(requests.try_iter()) {
             match request {
                 Request::Stop => {
-                    if !pending.is_empty() {
-                        let _ = sync_history(&library, &mut pending);
+                    if !pending.is_empty() || !positions.is_empty() {
+                        let _ = sync_batch(&library, &mut pending, &mut positions);
                     }
                     return;
                 }
-                Request::Resolve(event, reply) => lookups.push((event, reply)),
+                Request::Resolve(event, path, reply) => lookups.push((event, path, reply)),
+                Request::Checkpoint(id, position) => {
+                    positions.insert(id, position);
+                }
                 Request::Refresh => refresh = true,
                 Request::Record(event) => {
                     if pending.len() == CAPACITY {
@@ -103,12 +121,18 @@ fn run_worker(
             }
         }
 
-        if refresh || !pending.is_empty() {
-            let _ = results.send(sync_history(&library, &mut pending));
+        if refresh || !pending.is_empty() || !positions.is_empty() {
+            let _ = results.send(sync_batch(&library, &mut pending, &mut positions));
         }
 
-        for (event, reply) in lookups {
-            let _ = reply.send(resolve(&library, event));
+        for (event, path, reply) in lookups {
+            let result = match resolve(&library, event) {
+                Some(Resolution::Cached(_)) if !path.is_some_and(|path| path.is_file()) => {
+                    Some(Resolution::Missing)
+                }
+                other => other,
+            };
+            let _ = reply.send(result);
         }
     }
 }
@@ -170,8 +194,12 @@ fn lock_history(library: &Library) -> io::Result<File> {
 
 // Keep unsaved actions until the whole batch is committed. A refresh after
 // contention must retry the write instead of hiding the failure with a read.
-fn sync_history(library: &Library, pending: &mut Vec<Event>) -> io::Result<Vec<Event>> {
-    if pending.is_empty() {
+fn sync_batch(
+    library: &Library,
+    pending: &mut Vec<Event>,
+    positions: &mut HashMap<Uuid, ReadingPosition>,
+) -> io::Result<Vec<Event>> {
+    if pending.is_empty() && positions.is_empty() {
         return load(library).map(group_events);
     }
 
@@ -181,10 +209,20 @@ fn sync_history(library: &Library, pending: &mut Vec<Event>) -> io::Result<Vec<E
     events.sort_by_key(|event| std::cmp::Reverse(event.at));
     events.truncate(CAPACITY);
 
+    // Update only the original visit. Never recreate a pruned entry or overwrite a later visit.
+    for event in &mut events {
+        if let Some(position) = positions.get(&event.id)
+            && let Some(visit) = &mut event.visit
+        {
+            visit.position = *position;
+        }
+    }
+
     // A peer may later write a removal between two visits. Keep their original
     // IDs on disk so a refresh can split the group and reject the earlier visit.
     workspace_state::save(&history_path(library), &events)?;
     pending.clear();
+    positions.clear();
     Ok(group_events(events))
 }
 
@@ -206,6 +244,8 @@ fn group_events(events: Vec<Event>) -> Vec<Event> {
 pub(super) enum Resolution {
     Paper(Paper),
     Browse(PaperId),
+    Cached(Box<Visit>),
+    Missing,
     Note(Paper),
     Project(ProjectId),
     Notebook(NotebookTarget),
@@ -214,12 +254,10 @@ pub(super) enum Resolution {
 
 // Another window may have removed this edition since Activity was drawn.
 // Only allow the exact visit while it still exists and no removal supersedes it.
-fn live_visit(library: &Library, visit: &Event) -> bool {
-    let Ok(history) = load(library) else {
-        return false;
-    };
+fn live_visit(library: &Library, visit: &Event) -> Option<Event> {
+    let history = load(library).ok()?;
 
-    let mut found_visit = false;
+    let mut found_visit = None;
     for event in history {
         if event.target != visit.target {
             continue;
@@ -228,9 +266,9 @@ fn live_visit(library: &Library, visit: &Event) -> bool {
         // History is newest first. A save without a library record can mean
         // a peer has deleted the paper but its removal is still queued.
         match event.action {
-            Action::Saved => return false,
+            Action::Saved => return None,
             Action::Removed => return found_visit,
-            Action::Opened if event.id == visit.id => found_visit = true,
+            Action::Opened if event.id == visit.id => found_visit = Some(event),
             _ => {}
         }
     }
@@ -244,10 +282,20 @@ fn resolve(library: &Library, event: Event) -> Option<Resolution> {
                 return Some(Resolution::Paper(paper));
             }
 
-            if event.action == Action::Opened && live_visit(library, &event) {
-                return Some(Resolution::Browse(id.clone()));
+            if event.action != Action::Opened {
+                return None;
             }
-            None
+
+            let live = live_visit(library, &event)?;
+            if let Some(mut visit) = live.visit {
+                if visit.paper.id != *id || !id.has_pdf() {
+                    return None;
+                }
+                visit.paper.pdf_url.clear();
+                return Some(Resolution::Cached(visit));
+            }
+
+            Some(Resolution::Browse(id.clone()))
         }
         Target::Note(id) => {
             let notes = PaperNotes::new(library.directory());
@@ -288,6 +336,10 @@ mod tests {
     use super::*;
     use std::fs;
 
+    fn sync_history(library: &Library, pending: &mut Vec<Event>) -> io::Result<Vec<Event>> {
+        sync_batch(library, pending, &mut HashMap::new())
+    }
+
     fn event() -> Event {
         let target = Target::Subject {
             id: "cs.AI".into(),
@@ -323,6 +375,45 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_stale_reader_cannot_revive_a_removed_visit_or_move_a_new_one() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::new(root.path().to_owned());
+        let paper = super::super::tests::paper();
+        let original = Event::browse_visit(&paper);
+        let removal = Event::paper(Action::Removed, &paper);
+        let latest = Event::browse_visit(&paper);
+        let mut events = vec![original.clone(), removal, latest.clone()];
+        sync_history(&library, &mut events).unwrap();
+
+        let position = ReadingPosition {
+            page: 3,
+            ..ReadingPosition::default()
+        };
+        let mut positions = HashMap::from([(original.id, position)]);
+        sync_batch(&library, &mut Vec::new(), &mut positions).unwrap();
+
+        assert!(resolve(&library, original).is_none());
+        let Some(Resolution::Cached(visit)) = resolve(&library, latest) else {
+            panic!("the later visit should still be available");
+        };
+        assert_eq!(visit.position, ReadingPosition::default());
+    }
+
+    #[test]
+    fn a_cached_visit_cannot_redirect_to_a_different_edition() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::new(root.path().to_owned());
+        let paper = super::super::tests::paper();
+        let visit = Event::browse_visit(&paper);
+        let mut changed = visit.clone();
+        let next = paper.id.version().unwrap().checked_add(1).unwrap();
+        changed.visit.as_mut().unwrap().paper.id = PaperId::new(paper.id.work_id(), next);
+
+        sync_history(&library, &mut vec![changed]).unwrap();
+        assert!(resolve(&library, visit).is_none());
+    }
+
+    #[test]
     fn a_late_removal_separates_visits_and_invalidates_only_the_earlier_one() {
         let paper = super::super::tests::paper();
         let first = Event::paper(Action::Opened, &paper);
@@ -341,8 +432,8 @@ mod tests {
             let rows = sync_history(&library, &mut Vec::new()).unwrap();
             let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
             assert_eq!(ids, [last.id, removed.id, first.id]);
-            assert!(!live_visit(&library, &first));
-            assert!(live_visit(&library, &last));
+            assert!(live_visit(&library, &first).is_none());
+            assert!(live_visit(&library, &last).is_some());
         }
     }
 

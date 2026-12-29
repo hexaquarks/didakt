@@ -14,7 +14,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    library::Library,
+    library::{Library, ReadingPosition},
     paper::{Paper, PaperId},
     projects::ProjectId,
 };
@@ -61,13 +61,21 @@ pub(super) enum Target {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Event {
-    id: Uuid,
+    pub(super) id: Uuid,
     at: OffsetDateTime,
     #[serde(skip)]
     grouped_ids: Vec<Uuid>,
     action: Action,
     target: Target,
     label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visit: Option<Box<Visit>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Visit {
+    paper: Paper,
+    position: ReadingPosition,
 }
 
 impl Event {
@@ -86,11 +94,24 @@ impl Event {
             action,
             target,
             label,
+            visit: None,
         }
     }
 
     pub(super) fn paper(action: Action, paper: &Paper) -> Self {
         Self::new(action, Target::Paper(paper.id.clone()), &paper.title)
+    }
+
+    pub(super) fn browse_visit(paper: &Paper) -> Self {
+        let mut event = Self::paper(Action::Opened, paper);
+        let mut paper = paper.clone();
+        // Provider URLs can contain temporary credentials.
+        paper.pdf_url.clear();
+        event.visit = Some(Box::new(Visit {
+            paper,
+            position: ReadingPosition::default(),
+        }));
+        event
     }
 
     fn merge(&mut self, next: &Self) -> bool {
@@ -111,6 +132,7 @@ impl Event {
             self.grouped_ids.push(self.id);
             self.id = next.id;
             self.label.clone_from(&next.label);
+            self.visit.clone_from(&next.visit);
             self.at = next.at;
         }
         repeated
@@ -174,6 +196,7 @@ pub(super) struct Activity {
     pending: Option<(Uuid, Receiver<Option<Resolution>>)>,
     scroll: RefCell<ListScroll>,
     body: Cell<Rect>,
+    find_paper: bool,
     open_error: Option<&'static str>,
     error: Option<&'static str>,
 }
@@ -208,6 +231,7 @@ impl Activity {
                     let current = self.selected_id();
                     self.selected = self.selection_after_refresh(&events);
                     if events.get(self.selected).map(|event| event.id) != current {
+                        self.find_paper = false;
                         self.open_error = None;
                     }
                     self.events = events;
@@ -273,11 +297,20 @@ impl Activity {
     pub(super) fn cancel_open(&mut self) {
         self.follow_newest = false;
         self.pending = None;
+        self.find_paper = false;
         self.open_error = None;
     }
 
     fn selected_id(&self) -> Option<Uuid> {
         self.events.get(self.selected).map(|event| event.id)
+    }
+
+    pub(super) fn open_label(&self) -> &'static str {
+        if self.find_paper {
+            "Find in Browse"
+        } else {
+            "Open"
+        }
     }
 
     pub(super) fn can_open(&self) -> bool {
@@ -315,6 +348,16 @@ impl Workspace {
 
         activity.follow_newest = false;
         let event = &activity.events[activity.selected];
+        if activity.find_paper {
+            let title = event.label.clone();
+            let prefill = self.discovery.can_search_title();
+            self.show_discovery();
+            if self.browse.is_some() && prefill {
+                self.discovery.prefill_title(title);
+            }
+            return;
+        }
+
         if let Target::Subject { id, native } = &event.target {
             let Some(code) = self.discovery.activity_subject(id, native.as_deref()) else {
                 activity.open_error = Some("Target unavailable");
@@ -324,7 +367,15 @@ impl Workspace {
             return;
         }
 
-        activity.pending = Some((event.id, activity.recorder.resolve(event.clone())));
+        let path = match &event.target {
+            Target::Paper(id) => self
+                .pdf_loads
+                .as_ref()
+                .and_then(|loads| loads.cache().cached_path(id).ok()),
+            _ => None,
+        };
+        let result = activity.recorder.resolve(event.clone(), path);
+        activity.pending = Some((event.id, result));
     }
 
     fn open_activity_paper(&mut self, paper: Paper) {
@@ -352,9 +403,22 @@ impl Workspace {
             Err(TryRecvError::Empty) => return changed,
             Err(_) => None,
         };
+        let visit_id = *id;
         self.activity.cancel_open();
         match target {
             Some(Resolution::Paper(paper)) => self.open_activity_paper(paper),
+            Some(Resolution::Cached(visit)) => {
+                if self.prepare_paper_change() {
+                    let mut reader = super::reader::Reader::new(visit.paper.with_exact_pdf_url());
+                    reader.position = visit.position;
+                    reader.activity_visit = Some(visit_id);
+                    self.start_reader_instance(reader, ReaderOrigin::Activity);
+                }
+            }
+            Some(Resolution::Missing) => {
+                self.activity.open_error = Some("PDF not cached");
+                self.activity.find_paper = true;
+            }
             Some(Resolution::Browse(id)) => {
                 if let Some(paper) = self.discovery.result_by_id(&id).cloned() {
                     self.open_activity_paper(paper);

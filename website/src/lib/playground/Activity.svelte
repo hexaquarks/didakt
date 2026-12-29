@@ -72,12 +72,12 @@
                 if (current.paperId) {
                     const entry = current;
                     const id = entry.paperId!;
-                    if (
-                        !w.saved.includes(id) &&
-                        w.history.some(
-                            (event) => event.paperId === id && event.action === 'Removed from saved papers'
-                        )
-                    ) {
+                    const newer = w.history.slice(0, w.activityCursor);
+                    const removed = newer.some(
+                        (event) => event.paperId === id && event.action === 'Removed from saved papers'
+                    );
+
+                    if (!w.saved.includes(id) && removed) {
                         unavailable = true;
                         break;
                     }
