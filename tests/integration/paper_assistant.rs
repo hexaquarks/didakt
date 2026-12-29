@@ -104,6 +104,7 @@ fn login_opens_from_the_open_papers_chat_composer() {
     press(&mut workspace, KeyCode::Char('/'));
     let all = render(&workspace, 120);
     assert!(all.contains("› /login"), "{all}");
+    assert!(all.contains("/level"), "{all}");
     assert!(all.contains("/model"), "{all}");
     assert!(all.contains("/logout"), "{all}");
 
@@ -162,12 +163,13 @@ fn model_picker_stays_inside_chat_and_cancel_preserves_the_active_model() {
     for height in [7, 12, 18] {
         let compact = render_at(&workspace, 24, height);
         assert!(compact.contains("› GPT-6.2 Sol"), "{compact}");
-        assert!(compact.contains("GPT-6.3 Astra Advanced"), "{compact}");
+        assert!(compact.contains("GPT-6.3 Astra"), "{compact}");
+        assert!(!compact.contains("Astra Advanced"), "{compact}");
     }
 
     press(&mut workspace, KeyCode::Esc);
     let restored = render_at(&workspace, 24, 18);
-    assert!(restored.contains("GPT-6.3 Astra Advanced"), "{restored}");
+    assert!(restored.contains("GPT-6.3 Astra"), "{restored}");
     assert!(!restored.contains("GPT-6.2 Sol"), "{restored}");
     let preferences = profile.path().join("library/assistant/provider.json");
     assert!(!preferences.exists());
@@ -213,7 +215,8 @@ fn assistant_shortcuts_use_the_loaded_pdf_and_all_five_skills() {
         for (width, height) in [(60, 20), (120, 36)] {
             let screen = render_at(&workspace, width, height);
             let status = screen.lines().find(|line| line.contains("GPT-6.3 Astra"));
-            assert!(status.is_some_and(|line| line.contains(level)), "{screen}");
+            assert!(status.is_some_and(|line| !line.contains(level)), "{screen}");
+            assert!(screen.contains(level), "{screen}");
         }
 
         explain(&mut workspace);
@@ -276,6 +279,89 @@ fn assistant_shortcuts_use_the_loaded_pdf_and_all_five_skills() {
     );
 }
 
+fn advance_default(workspace: &mut Workspace) {
+    prefix(workspace, 's');
+    press(workspace, KeyCode::Enter);
+    for _ in 0..3 {
+        press(workspace, KeyCode::Down);
+    }
+    press(workspace, KeyCode::Right);
+    // Move through Theme and Cancel to Apply.
+    for _ in 0..3 {
+        press(workspace, KeyCode::Tab);
+    }
+    press(workspace, KeyCode::Enter);
+}
+
+fn open_level_picker(workspace: &mut Workspace) -> String {
+    for character in "/level".chars() {
+        press(workspace, KeyCode::Char(character));
+    }
+    press(workspace, KeyCode::Enter);
+    let picker = render_at(workspace, 144, 43);
+    assert!(
+        picker.contains("Explanation level for this chat"),
+        "{picker}"
+    );
+    picker
+}
+
+#[test]
+fn level_picker_can_override_cancel_and_resume_following_settings() {
+    let profile = tempfile::tempdir().unwrap();
+    let (mut workspace, requests) = workspace(&profile);
+    workspace.open(cached_paper(&profile, 1));
+    wait_for_document(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+
+    let picker = open_level_picker(&mut workspace);
+    assert!(
+        picker.contains("● Use Settings    Intermediate"),
+        "{picker}"
+    );
+    assert!(
+        picker.contains("Technical details and uncertainty"),
+        "{picker}"
+    );
+    press(&mut workspace, KeyCode::End);
+    press_modified(&mut workspace, KeyCode::Char('p'), KeyModifiers::CONTROL);
+    let compact = render_at(&workspace, 40, 14);
+    assert!(compact.contains("❯ ○ Advanced"), "{compact}");
+    press_modified(&mut workspace, KeyCode::Char('n'), KeyModifiers::CONTROL);
+    render_at(&workspace, 144, 43);
+    press(&mut workspace, KeyCode::Enter);
+    let screen = render_at(&workspace, 144, 43);
+    assert!(screen.contains("Explanation level: Expert"), "{screen}");
+
+    advance_default(&mut workspace);
+    let picker = open_level_picker(&mut workspace);
+    assert!(picker.contains("Use Settings    Advanced"), "{picker}");
+    assert!(picker.contains("● Expert"), "{picker}");
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Esc);
+    assert!(requests.try_recv().is_err());
+
+    explain(&mut workspace);
+    let request = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert!(request.instructions.contains("alternative interpretations"));
+    request.reply.send(Ok(cited("Sample answer.", 1))).unwrap();
+    wait_for(&mut workspace, |workspace| {
+        render(workspace, 120).contains("Sample answer.")
+    });
+
+    open_level_picker(&mut workspace);
+    press(&mut workspace, KeyCode::Home);
+    press(&mut workspace, KeyCode::Enter);
+    let picker = open_level_picker(&mut workspace);
+    assert!(picker.contains("● Use Settings    Advanced"), "{picker}");
+    press(&mut workspace, KeyCode::Esc);
+
+    advance_default(&mut workspace);
+    explain(&mut workspace);
+    let request = requests.recv_timeout(WAIT_FOR_WORKER).unwrap();
+    assert!(request.instructions.contains("alternative interpretations"));
+}
+
 #[test]
 fn chat_uses_the_library_level_until_the_reader_overrides_it() {
     let profile = tempfile::tempdir().unwrap();
@@ -284,20 +370,6 @@ fn chat_uses_the_library_level_until_the_reader_overrides_it() {
     wait_for_document(&mut workspace);
     press(&mut workspace, KeyCode::Tab);
     assert!(workspace.handle_paste("keep the draft".into()));
-
-    let advance_default = |workspace: &mut Workspace| {
-        prefix(workspace, 's');
-        press(workspace, KeyCode::Enter);
-        for _ in 0..3 {
-            press(workspace, KeyCode::Down);
-        }
-        press(workspace, KeyCode::Right);
-        // Move through Theme and Cancel to Apply.
-        for _ in 0..3 {
-            press(workspace, KeyCode::Tab);
-        }
-        press(workspace, KeyCode::Enter);
-    };
 
     advance_default(&mut workspace);
     let screen = render(&workspace, 120);
@@ -366,7 +438,7 @@ fn prefix_commands_change_chat_level_without_moving_the_draft_caret() {
     assert!(explanation.instructions.contains("worked example"));
 
     prefix(&mut workspace, 'i');
-    assert!(render(&workspace, 120).contains("Novice"));
+    assert!(!render(&workspace, 120).contains("Explanation level"));
     explanation.reply.send(Ok(cited("Evidence.", 3))).unwrap();
     wait_for(&mut workspace, |workspace| {
         render(workspace, 120).contains("Evidence.")

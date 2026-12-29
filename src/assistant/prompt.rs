@@ -87,7 +87,7 @@ pub enum ExplanationLevel {
 }
 
 impl ExplanationLevel {
-    pub(super) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Beginner,
         Self::Novice,
         Self::Intermediate,

@@ -157,13 +157,15 @@ test('the guide and shortcuts work on a direct visit, filtered searches and empt
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
     await filter.fill('ctrl+x browse');
     await expect(page.getByText('Open Browse for a new paper tab')).toBeVisible();
+    await filter.fill('/level');
+    await expect(page.getByText('Choose explanation level')).toBeVisible();
     await filter.fill('zotero');
     await expect(page.locator('.binding kbd')).toHaveText('i');
     await filter.fill('this is not a real binding');
     await expect(page.getByText('No shortcuts found')).toBeVisible();
     await button(page, 'Show all shortcuts').click();
     await expect(filter).toBeFocused();
-    await expect(page.locator('.binding')).toHaveCount(133);
+    await expect(page.locator('.binding')).toHaveCount(134);
 });
 
 test('illustrated examples open their playground panes and preserve edits', async ({ page }) => {

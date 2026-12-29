@@ -21,22 +21,35 @@ pub(super) enum Command {
     Model,
 }
 
-const COMMANDS: [Command; 3] = [Command::Login, Command::Logout, Command::Model];
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum SlashCommand {
+    Provider(Command),
+    Level,
+}
 
-impl Command {
+const COMMANDS: [SlashCommand; 4] = [
+    SlashCommand::Provider(Command::Login),
+    SlashCommand::Provider(Command::Logout),
+    SlashCommand::Provider(Command::Model),
+    SlashCommand::Level,
+];
+
+impl SlashCommand {
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Login => "/login",
-            Self::Logout => "/logout",
-            Self::Model => "/model",
+            Self::Provider(Command::Login) => "/login",
+            Self::Provider(Command::Logout) => "/logout",
+            Self::Provider(Command::Model) => "/model",
+            Self::Level => "/level",
         }
     }
 
     fn description(self) -> &'static str {
         match self {
-            Self::Login => "Connect a provider",
-            Self::Logout => "Disconnect provider",
-            Self::Model => "Choose a model",
+            Self::Provider(Command::Login) => "Connect a provider",
+            Self::Provider(Command::Logout) => "Disconnect provider",
+            Self::Provider(Command::Model) => "Choose a model",
+            Self::Level => "Choose explanation level",
         }
     }
 }
@@ -49,7 +62,7 @@ pub(super) struct Suggestions {
 }
 
 impl Suggestions {
-    pub(super) fn matching(input: &str) -> Vec<Command> {
+    pub(super) fn matching(input: &str) -> Vec<SlashCommand> {
         let draft = input.trim();
         if input.contains('\n') || !draft.starts_with('/') || draft.contains(char::is_whitespace) {
             return Vec::new();
@@ -65,7 +78,7 @@ impl Suggestions {
         !self.dismissed && !Self::matching(input).is_empty()
     }
 
-    pub(super) fn selected(&self, input: &str) -> Option<Command> {
+    pub(super) fn selected(&self, input: &str) -> Option<SlashCommand> {
         let choices = Self::matching(input);
         if self.dismissed {
             return choices
@@ -182,8 +195,8 @@ mod tests {
     #[test]
     fn moving_selection_keeps_both_columns_and_fills_only_the_menu_width() {
         for (width, inset) in [(25, 0), (52, 1)] {
-            let mut terminal = Terminal::new(TestBackend::new(width + 2, 3)).unwrap();
-            let menu = Rect::new(1, 0, width, 3);
+            let mut terminal = Terminal::new(TestBackend::new(width + 2, 4)).unwrap();
+            let menu = Rect::new(1, 0, width, 4);
             let mut suggestions = Suggestions::default();
 
             for selected in 0..menu.height {
@@ -196,7 +209,7 @@ mod tests {
                 let name = marker + "› ".cell_width();
                 let description = name + "/logout  ".cell_width();
 
-                for (row, initial) in [(0, "C"), (1, "D"), (2, "C")] {
+                for (row, initial) in [(0, "C"), (1, "D"), (2, "C"), (3, "C")] {
                     assert_eq!(buffer[(name, row)].symbol(), "/");
                     assert_eq!(buffer[(description, row)].symbol(), initial);
 

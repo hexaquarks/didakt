@@ -94,6 +94,8 @@ def exercise_selectors(screen, save):
     screen.expect("› /login")
     save("04b-slash-previous")
     screen.press("C-n", "C-n", "C-n")
+    screen.expect("› /level")
+    screen.press("C-p")
     screen.expect("› /model")
     screen.press("C-p", "Up", "Enter")
     screen.expect("Choose a provider", "› OpenAI / ChatGPT")

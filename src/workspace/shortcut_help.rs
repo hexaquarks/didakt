@@ -189,6 +189,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ),
     ("Paper", ACTIONS_HINT, "Actions for the displayed PDF page"),
     ("Paper", "r / Esc", "Retry / return to results or library"),
+    ("Chat", "/level", "Choose explanation level"),
     ("Chat", "←/→", "Change level with empty draft"),
     ("Chat", "Ctrl-x d / i", "Change level while typing"),
     ("Chat", "↑/↓", "Scroll transcript"),

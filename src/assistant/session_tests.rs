@@ -1119,7 +1119,7 @@ fn transcript_leaves_one_unshaded_row_above_the_composer() {
         }
         assert_eq!(buffer[(inner.x, gap_row + 1)].bg, crate::theme::ELEVATED);
 
-        assert!(screen.contains("Advanced"), "{screen}");
+        assert!(!screen.contains("Advanced"), "{screen}");
         assert!(screen.contains("› Draft"), "{screen}");
         assert!(screen.contains("GPT-6.3 Astra"), "{screen}");
         for hint in ["prefix+", "Level:", "Ctrl-x e", "Enter", "Ask", "Read"] {
@@ -2246,4 +2246,18 @@ fn reflow_and_an_archive_merge_do_not_reuse_another_editions_rendered_turns() {
     let merged = draw(&assistant, 32);
     assert!(merged.contains("Source Orion") && merged.contains("Source Pegasus"));
     assert!(!merged.contains("Lyra") && !merged.contains("[p. 2]"));
+}
+
+#[test]
+fn level_feedback_expires_without_changing_the_selected_skill() {
+    let mut assistant = Assistant::default();
+    assistant.select_paper(Some(&version(1)));
+    assistant.change_level(true);
+    let chat = assistant.conversation_mut().unwrap();
+    assert!(chat.level_changed.is_some());
+    chat.level_changed = Some(Instant::now() - Duration::from_secs(4));
+
+    assert!(assistant.poll());
+    assert!(assistant.conversation().unwrap().level_changed.is_none());
+    assert_eq!(assistant.level_override().unwrap().label(), "Advanced");
 }
