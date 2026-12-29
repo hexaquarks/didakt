@@ -1,6 +1,6 @@
 <script lang="ts">
     import { ArrowDown, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
-    import wordmark from '../../../assets/didakt-dark.svg?no-inline';
+    import wordmark from '../../../docs/assets/didakt-dark.svg?no-inline';
     import { tick } from 'svelte';
     import { afterNavigate } from '$app/navigation';
     import Command from '../lib/components/Command.svelte';
@@ -66,7 +66,7 @@
     <title>Didakt — Research papers in your terminal</title>
     <meta
         name="description"
-        content="Find papers on arXiv, OpenAlex and Europe PMC. Read PDFs, follow citations and take notes in your terminal. Try Didakt with six open-access studies."
+        content="Search millions of papers across 10 providers, including arXiv and OpenAlex. Read PDFs, follow citations and take notes in your terminal. Try Didakt with six open-access studies."
     />
 </svelte:head>
 
@@ -77,8 +77,8 @@
             <em>in your terminal<span aria-hidden="true" class="cursor"></span></em>
         </h1>
         <p>
-            Search arXiv, OpenAlex and Europe PMC. Read PDFs, follow citations and keep your notes beside the
-            paper.
+            Search millions of papers across 10 providers, including arXiv and OpenAlex. Read PDFs, follow
+            citations and keep your notes beside the paper.
         </p>
         <div class="start">
             <button class="button" disabled={!session.ready} onclick={() => start()}>

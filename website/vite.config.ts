@@ -8,10 +8,12 @@ export default defineConfig({
         fs: {
             allow: [
                 '.',
-                '../assets/didakt-light.svg',
+                '../docs/assets/didakt-dark.svg',
                 '../data/catalog/subjects.tsv',
                 '../data/catalog/aliases.tsv',
-                '../data/catalog/europe-pmc.tsv'
+                '../data/catalog/europe-pmc.tsv',
+                '../data/catalog/doaj.tsv',
+                '../data/catalog/repositories.tsv'
             ]
         }
     }

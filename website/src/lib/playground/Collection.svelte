@@ -35,6 +35,12 @@
     let days = $derived(windows[w.publicationWindow]);
     let cutoff = $derived(Date.now() - days * 86_400_000);
 
+    const supportsMostCited = $derived(
+        w.provider === 'All providers' || w.provider === 'OpenAlex' || w.provider === 'Europe PMC'
+    );
+    const supportsBestMatch = $derived(w.provider !== 'USGS');
+    const canSortFeed = $derived(supportsMostCited || (supportsBestMatch && !!w.search.trim()));
+
     let browsing = $derived(w.collection === 'Browse');
     let idle = $derived(browsing && !w.subject && !w.search);
     let inbox = $derived(w.collection === 'What’s new');
@@ -80,6 +86,13 @@
     $effect(() => {
         if (browsing && provider !== w.provider) {
             provider = w.provider;
+            const unsupportedSort =
+                (w.feedSort === 'Most cited' && !supportsMostCited) ||
+                (w.feedSort === 'Best match' && !supportsBestMatch);
+            if (unsupportedSort) {
+                w.feedSort = 'Newest';
+            }
+
             selectAfterFilter();
         }
     });
@@ -100,9 +113,13 @@
     }
 
     function sortFeed() {
-        if (w.feedSort === 'Newest' && w.search) {
+        if (!canSortFeed) {
+            return;
+        }
+
+        if (w.feedSort === 'Newest' && w.search.trim()) {
             w.feedSort = 'Best match';
-        } else if (w.feedSort !== 'Most cited' && w.provider !== 'arXiv') {
+        } else if (w.feedSort !== 'Most cited' && supportsMostCited) {
             w.feedSort = 'Most cited';
         } else {
             w.feedSort = 'Newest';
@@ -187,7 +204,7 @@
         suggestion = -1;
         w.search = query;
         if (browsing) {
-            w.feedSort = query ? 'Best match' : 'Newest';
+            w.feedSort = query.trim() && supportsBestMatch ? 'Best match' : 'Newest';
         }
 
         searchDraft = undefined;
@@ -655,7 +672,7 @@
             >
                 {#if browsing}
                     <div class="feed-order muted">
-                        <button onclick={sortFeed} disabled={w.provider === 'arXiv' && !w.search}>
+                        <button onclick={sortFeed} disabled={!canSortFeed}>
                             <kbd>s</kbd>
                             {w.feedSort}
                         </button>

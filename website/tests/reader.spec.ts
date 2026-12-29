@@ -199,6 +199,37 @@ test('citation keys move focus and Enter opens the highlighted reference', async
     await expect(page.locator('.paper-title')).toContainText('String');
 });
 
+test('hover spans the citation row without moving focus or selection', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'Mouse hover requires a pointer');
+
+    await start(page);
+    await selectTool(page, 'Citations');
+    const citedBy = button(page, 'Cited by 1');
+    await citedBy.click();
+
+    const incoming = button(page, /Modifications to the Aesop/);
+    await incoming.hover({ position: { x: 2, y: 2 } });
+    await expect(incoming).toHaveCSS('background-color', 'rgb(27, 44, 64)');
+    await expect(citedBy).toBeFocused();
+    await expect(page.locator('.paper-title')).toContainText('Water Displacement');
+
+    await incoming.click();
+    await selectTool(page, 'Citations');
+    const entries = page.locator('.related-paper');
+    const selected = page.locator('.related[aria-current] .related-paper');
+    const unselected = entries.last();
+    const rowWidth = await unselected.locator('..').evaluate((row) => row.clientWidth);
+
+    await entries.first().focus();
+    await unselected.hover({ position: { x: rowWidth - 2, y: 2 } });
+    await expect(unselected).toHaveCSS('background-color', 'rgb(53, 60, 74)');
+    await expect(entries.first()).toBeFocused();
+    await expect(selected).toHaveText(await entries.first().innerText());
+
+    await button(page, 'References 2').hover();
+    await expect(unselected).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
 test('keyboard commands stay within the playground and respect edits', async ({ page }) => {
     await page.goto('/');
     await page.locator('header .brand').focus();

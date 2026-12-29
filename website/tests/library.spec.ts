@@ -520,3 +520,38 @@ test('leaving All notes with the prefix saves the open draft', async ({ page }) 
     await editNote();
     await expect(editor).toHaveValue('Compare the two groups.');
 });
+
+test('What’s new keeps the daily total after reading and opens Browse by key or click', async ({ page }) => {
+    await start(page);
+    const inbox = button(await openTree(page), /What’s new/);
+    await expect(inbox).toContainText('5 papers today');
+    const dailyTotal = await inbox.innerText();
+    await inbox.click();
+
+    await page.locator('.open-paper').first().press('m');
+    await page.keyboard.press('b');
+    await expect(page.getByRole('textbox', { name: 'Filter subjects' })).toBeVisible();
+
+    const reopened = button(await openTree(page), /What’s new/);
+    await expect(reopened).toHaveText(dailyTotal);
+    await reopened.click();
+    await button(page, 'b Browse subjects').click();
+    await expect(page.getByRole('textbox', { name: 'Filter subjects' })).toBeVisible();
+});
+
+test('the sidebar hides the daily count when a provider has no updates', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /What’s new/).click();
+    await button(page, /u All providers/).click();
+    await button(page.getByRole('dialog'), 'arXiv').click();
+    await button(page, 'Enter Apply').click();
+    await expect(page.getByText('No updates for this provider.')).toBeVisible();
+
+    const inbox = button(await openTree(page), /What’s new/);
+    await expect(inbox).toHaveText('What’s new');
+    await inbox.click();
+    await button(page, /u arXiv/).click();
+    await button(page.getByRole('dialog'), 'All providers').click();
+    await button(page, 'Enter Apply').click();
+    await expect(button(await openTree(page), /What’s new/)).toContainText('5 papers today');
+});

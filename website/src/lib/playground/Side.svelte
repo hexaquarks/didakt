@@ -618,22 +618,20 @@
         margin-bottom: 0.8em;
     }
 
-    .related[aria-current] {
+    .related[aria-current] .related-paper {
         background: #1b2c40;
     }
 
     .related {
-        display: flex;
-        gap: 3px;
-        padding: 0.6em 0;
         border-top: 1px solid var(--line);
     }
 
     .related-paper {
         display: grid;
         gap: 8px;
+        width: 100%;
         text-align: left;
-        padding: 4px;
+        padding: calc(0.6em + 4px) 4px;
     }
 
     .related-paper small {

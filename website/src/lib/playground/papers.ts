@@ -58,8 +58,15 @@ export function citing(id: string) {
 }
 
 export function fromProvider(paper: Paper, provider: Provider) {
-    if (provider === 'All providers') return true;
-    return paper.sample ? paper.sample.routes.includes(provider) : provider !== 'arXiv';
+    if (provider === 'All providers') {
+        return true;
+    }
+    if (paper.sample) {
+        return paper.sample.routes.includes(provider);
+    }
+
+    // The six published studies are PLOS ONE articles.
+    return provider === 'OpenAlex' || provider === 'Europe PMC' || provider === 'DOAJ';
 }
 
 export function paperById(id: string) {
