@@ -2663,14 +2663,14 @@ fn wide_browse_fills_the_content_area_beside_the_sidebar() {
 
     assert!(sidebar.x < subjects.x);
     assert_eq!(browse.x, subjects.x);
-    assert_eq!(browse.y, buffer.area.y + 3);
+    assert_eq!(browse.y, buffer.area.y + 4);
     assert_eq!(sort.y, browse.y + 2);
     assert_eq!(sort.y, date.y);
     assert!(sort.x < date.x);
     assert_eq!(sort, loading_sort);
     assert_eq!(date, loading_date);
     assert_eq!(subjects.y, sort.y + 2);
-    let border = Position::new(browse.x - 1 - theme::PANEL_PADDING, buffer.area.y + 1);
+    let border = Position::new(browse.x - 1 - theme::PANEL_PADDING, buffer.area.y + 2);
     assert_eq!(buffer[border].symbol(), "┌");
     assert_eq!(buffer[border].fg, theme::ACCENT);
     assert_eq!(buffer[(browse.x, browse.y - 1)].symbol(), " ");
@@ -4072,7 +4072,13 @@ fn find_label(buffer: &Buffer, label: &str) -> Position {
     let length = label.chars().count() as u16;
 
     // The “+ Browse papers” tab is separate from the Browse heading and sidebar destination.
-    let skip_tabs = usize::from(label == "Browse");
+    let skip_tabs = if label != "Browse" {
+        0
+    } else if buffer.area.width >= 100 && buffer.area.height >= 32 {
+        2
+    } else {
+        1
+    };
     for row in buffer.area.rows().skip(skip_tabs) {
         for x in row.left()..=row.right().saturating_sub(length) {
             let matches = (x..x + length)
@@ -6782,7 +6788,11 @@ fn category_scrollbar_hides_after_filtering_and_reappears_when_cleared() {
 
 // The leading edge of the paper strip uses the same glyph as a scrollbar thumb.
 fn below_tabs(screen: &str) -> &str {
-    screen.split_once('\n').unwrap().1
+    let (first, rest) = screen.split_once('\n').unwrap();
+    if first.trim_matches('"').trim().is_empty() {
+        return rest.split_once('\n').unwrap().1;
+    }
+    rest
 }
 
 fn scrollbar_endpoints(
@@ -8318,7 +8328,8 @@ fn a_single_star_controls_subject_membership_and_sidebar_visibility() {
 
 #[test]
 fn computer_science_siblings_keep_their_name_column_when_expanding_and_starring() {
-    for (width, height) in [(141, 35), (58, 19)] {
+    // Keep 35 workspace rows below the desktop top margin.
+    for (width, height) in [(141, 36), (58, 19)] {
         let mut workspace = Workspace::default();
         open_shortcut(&mut workspace);
         expand_computer_science(&mut workspace);
@@ -8361,6 +8372,7 @@ fn computer_science_siblings_keep_their_name_column_when_expanding_and_starring(
 
             let before = buffer.clone();
             press(&mut workspace, KeyCode::Char('s'));
+
             let followed = find_label_after_draw(&workspace, &mut terminal, code);
             assert_eq!(followed, position, "{code}");
             let after = terminal.backend().buffer();

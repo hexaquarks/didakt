@@ -1,4 +1,5 @@
 <script lang="ts">
+    import About from './About.svelte';
     import { ArrowUpRight, Folder, X } from '@lucide/svelte';
     import { onMount, untrack } from 'svelte';
     import CopyButton from '../components/CopyButton.svelte';
@@ -75,6 +76,7 @@
         'remove-member': 'Remove from project?',
         'project-actions': 'Actions',
         'add-papers': 'Add saved papers',
+        about: 'About Didakt',
         shortcuts: 'Playground keys',
         paper: 'Paper details',
         remove: 'Remove from library?',
@@ -84,6 +86,7 @@
     };
 
     const commands = [
+        ['prefix A', 'About Didakt'],
         ['prefix n', 'Browse'],
         ['prefix r / p', 'Library tree / PDF'],
         ['prefix 1 / 2 / 3', 'AI Chat / Notes / Citations'],
@@ -225,6 +228,14 @@
     }
 
     function navigate(event: KeyboardEvent) {
+        if (kind === 'about' && ['ArrowLeft', 'ArrowRight', 'Tab'].includes(event.key)) {
+            event.preventDefault();
+            const actions = Array.from(dialog.querySelectorAll<HTMLElement>('button, a'));
+            const index = actions.findIndex((node) => node === document.activeElement);
+            const reverse = event.shiftKey || event.key === 'ArrowLeft';
+            actions[(index + (reverse ? -1 : 1) + actions.length) % actions.length].focus();
+            return;
+        }
         if (kind === 'paper' && !event.ctrlKey && !event.metaKey && !event.altKey) {
             if (event.key === 'y') {
                 event.preventDefault();
@@ -349,10 +360,12 @@
     oncancel={close}
     onkeydown={navigate}
 >
-    <div class="title">
-        <h3 id="overlay-title">{titles[kind]}</h3>
-        <button class="close" aria-label="Close dialog" onclick={close}><X size={17} /></button>
-    </div>
+    {#if kind !== 'about'}
+        <div class="title">
+            <h3 id="overlay-title">{titles[kind]}</h3>
+            <button class="close" aria-label="Close dialog" onclick={close}><X size={17} /></button>
+        </div>
+    {/if}
 
     {#if kind === 'recent-papers' || kind === 'open-papers'}
         <div class="options">
@@ -684,6 +697,8 @@
                 PDF thumbnails <span>{w.thumbnails ? 'On' : 'Off'}</span>
             </button>
         </div>
+    {:else if kind === 'about'}
+        <About {close} />
     {:else if kind === 'shortcuts'}
         <dl>
             {#each commands as [key, action]}
@@ -710,6 +725,14 @@
         overflow-wrap: anywhere;
         overflow: auto;
         scrollbar-width: thin;
+    }
+
+    dialog:has(:global(.about)) {
+        width: min(66ch, 100% - 32px);
+        border: 0;
+        outline: none;
+        border-radius: 12px;
+        box-shadow: 0 18px 60px #0008;
     }
 
     dialog::backdrop {

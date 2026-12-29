@@ -106,6 +106,7 @@ fn run(
             &mut input_mode,
         )
     });
+    let session = session.and_then(|()| workspace.save_session());
     drop(input_mode);
     let cleanup = workspace.stop_pdf_graphics(&mut io::stdout());
 

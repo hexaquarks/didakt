@@ -36,6 +36,72 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn sidebar_about_preserves_the_active_pane_and_handles_a_hidden_tree() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 'p');
+    let before = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &before, "DIDAKT");
+
+    let about = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(about.contains(concat!("Didakt v", env!("CARGO_PKG_VERSION"))));
+    for link in ["GitHub", "Releases", "Website", "Docs"] {
+        assert!(about.contains(link));
+    }
+    assert!(about.contains("› Close"));
+    assert!(!workspace.handle_paste("unrelated text".into()));
+
+    press(&mut workspace, KeyCode::Tab);
+    let focused = text(&draw(&workspace, COMPACT_COLUMNS, 18));
+    assert!(focused.contains("› GitHub"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), before);
+
+    prefix(&mut workspace, 't');
+    let hidden = draw(&workspace, COLUMNS, ROWS);
+    assert!(!text(&hidden).contains("DIDAKT"));
+    prefix(&mut workspace, 'A');
+    let dialog = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &dialog, "Close");
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), hidden);
+}
+
+#[test]
+fn hovering_about_links_and_clicking_outside_preserves_the_saved_view() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &before, "DIDAKT");
+    let dialog = draw(&workspace, 144, 43);
+    let (column, row) = label_location(&dialog, "Releases");
+    let hover = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(hover, dialog.area));
+
+    let hovered = draw(&workspace, 144, 43);
+    let link = &hovered[(column, row)];
+    assert_ne!(link.bg, dialog[(column, row)].bg);
+    assert!(!link.modifier.contains(Modifier::UNDERLINED));
+    assert!(text(&hovered).contains("› Close"));
+
+    click_label(&mut workspace, &hovered, "DIDAKT");
+    assert_eq!(draw(&workspace, 144, 43), before);
+}
+
+#[test]
+fn compact_about_is_keyboard_accessible_without_the_brand_row() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, COMPACT_COLUMNS, 18);
+    prefix(&mut workspace, 'A');
+    let dialog = draw(&workspace, COMPACT_COLUMNS, 18);
+    assert!(text(&dialog).contains("GitHub"));
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(draw(&workspace, COMPACT_COLUMNS, 18), before);
+}
+
+#[test]
 fn saved_heading_reuses_the_sidebar_glyph_at_wide_and_compact_widths() {
     let mut workspace = Workspace::default();
     for width in [COLUMNS, COMPACT_COLUMNS] {
@@ -920,7 +986,7 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
     press(&mut workspace, KeyCode::Char('?'));
     let help = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(help.contains("Keybindings"));
-    assert!(help.contains("didakt"));
+    assert!(help.contains("DIDAKT"));
 
     press(&mut workspace, KeyCode::Char('/'));
     for letter in "resize".chars() {

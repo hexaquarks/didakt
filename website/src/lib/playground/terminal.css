@@ -103,6 +103,12 @@
     font-weight: 600;
 }
 
+@media (min-width: 1000px) and (min-height: 640px) {
+    .terminal-workspace {
+        padding-top: 1lh;
+    }
+}
+
 .terminal-workspace {
     flex: 1;
     min-height: 0;

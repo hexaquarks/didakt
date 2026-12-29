@@ -1,6 +1,5 @@
 use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::sync::Arc;
 
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -70,6 +69,7 @@ enum Step {
     ConnectingCopilot,
     LoadingModels,
     ChooseModel,
+    ConfirmFile(usize),
     Saving,
     Message,
 }
@@ -274,7 +274,10 @@ impl ProviderDialog {
         } else {
             let choosing = matches!(
                 self.step,
-                Step::ChooseProvider | Step::ChooseMethod | Step::ChooseModel
+                Step::ChooseProvider
+                    | Step::ChooseMethod
+                    | Step::ChooseModel
+                    | Step::ConfirmFile(_)
             );
 
             match (key.code, key.modifiers) {
@@ -355,6 +358,7 @@ impl ProviderDialog {
         match self.step {
             Step::ChooseProvider => PROVIDERS.iter().map(|(_, label)| *label).collect(),
             Step::ChooseMethod => self.methods().iter().map(|method| method.label()).collect(),
+            Step::ConfirmFile(_) => vec!["Cancel", "Save plaintext key"],
             Step::ChooseModel => self
                 .models
                 .iter()
@@ -401,6 +405,15 @@ impl ProviderDialog {
             Step::ChooseMethod => self.activate_method(settings, runtime),
             Step::EnterKey if !self.key_rejected => self.start_models(settings, runtime),
             Step::ChooseModel => self.select_model(settings, runtime),
+            Step::ConfirmFile(index) => {
+                if self.selected == 0 {
+                    return true;
+                }
+                if !self.body.get().is_empty() {
+                    self.selected = index;
+                    self.select_model(settings, runtime);
+                }
+            }
             Step::Message => return true,
             _ => {}
         }
@@ -542,6 +555,10 @@ impl ProviderDialog {
             profile.key_source = KeySource::Copilot(account.clone());
         }
 
+        if matches!(self.step, Step::ConfirmFile(_)) {
+            profile.key_source = KeySource::PrivateFile;
+        }
+
         self.save(profile, settings, runtime);
     }
 
@@ -557,7 +574,7 @@ impl ProviderDialog {
         };
 
         let path = settings.path.clone();
-        let store = Arc::clone(&settings.backends.store);
+        let backends = settings.backends.clone();
         let command = self.command;
         let entered = (!self.key.is_empty()).then(|| SecretString::from(self.key.to_string()));
 
@@ -569,7 +586,7 @@ impl ProviderDialog {
                     &profile,
                     entered.as_ref(),
                     command,
-                    store.as_ref(),
+                    &backends,
                 )?;
 
                 Ok(Outcome::ProfileSaved(profile, warning))
@@ -626,6 +643,17 @@ impl ProviderDialog {
                 settings.profile = Ok(profile);
                 self.step = Step::Message;
                 return LoginPoll::ConnectionChanged;
+            }
+            Err(AssistantError::NoSecretService)
+                if self.command == Command::Login
+                    && self.step == Step::Saving
+                    && !self.key.is_empty() =>
+            {
+                self.step = Step::ConfirmFile(self.selected);
+                self.selected = 0;
+                self.message.clear();
+                self.body.set(Rect::default());
+                *self.scroll.get_mut() = ListScroll::default();
             }
             Err(error) => self.recover(error),
         }

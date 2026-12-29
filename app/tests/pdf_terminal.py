@@ -345,7 +345,7 @@ def terminal_environment(term):
 @contextmanager
 def launch(
     binary, profile, rows=17, columns=108, herdr=False, shim=None, reply=KITTY_REPLY,
-    wayland=False, no_color=False,
+    wayland=False, no_color=False, resume=False,
 ):
     environment = terminal_environment("xterm-kitty")
     if no_color:
@@ -361,15 +361,17 @@ def launch(
         terminal.wait(PROBE)
         terminal.send(reply)
 
-        # Short sidebars can scroll Browse out of view. Saved papers starts selected.
-        start = terminal.wait(lambda data: b"Saved papers" in data and FRAME_END in data)
-        assert PROBE not in start
+        # On relaunch the reader must appear without any navigation input.
+        if not resume:
+            # Short sidebars can scroll Browse out of view. Saved papers starts selected.
+            start = terminal.wait(lambda data: b"Saved papers" in data and FRAME_END in data)
+            assert PROBE not in start
 
-        # The sidebar can appear before the library finishes loading. Enter
-        # only opens the selected paper once its footer action is available.
-        terminal.send(FOCUS_PDF)
-        terminal.wait_frame(lambda frame: b"Open" in frame or b"Resume" in frame)
-        terminal.send(b"\r")
+            # The sidebar can appear before the library finishes loading. Enter
+            # only opens the selected paper once its footer action is available.
+            terminal.send(FOCUS_PDF)
+            terminal.wait_frame(lambda frame: b"Open" in frame or b"Resume" in frame)
+            terminal.send(b"\r")
 
         yield terminal
         assert process.wait(timeout=TIMEOUT) == 0
@@ -553,9 +555,28 @@ def test_reader_without_graphics_finds_text_and_resumes_after_a_blank_page(binar
         terminal.quit()
 
     assert json.loads(record.read_text())["position"]["page"] == 3
-    with launch(binary, profile, rows=24, columns=80, reply=STATUS_REPLY) as terminal:
+    with launch(binary, profile, rows=24, columns=80, reply=STATUS_REPLY, resume=True) as terminal:
         terminal.wait_frame(lambda frame: b"physical" in frame)
         terminal.quit()
+
+
+def test_original_page_choice_survives_restart_and_switching_back(binary, profile):
+    create_profile(profile, source="pixel-smoke.pdf")
+    for visit in range(3):
+        with launch(
+            binary, profile, rows=43, columns=144, reply=STATUS_REPLY, resume=visit > 0,
+        ) as terminal:
+            if visit == 1:
+                terminal.wait_frame(lambda frame: b"Text" in frame and b"100%" in frame)
+                terminal.send(b"m")
+                terminal.wait(b"Open in PDF viewer")
+            else:
+                terminal.wait(b"Open in PDF viewer")
+                if visit == 0:
+                    terminal.send(b"m")
+                    terminal.wait(b"Text")
+
+            terminal.quit()
 
 
 def test_text_reader_retries_failed_extraction_without_leaving_the_page(binary, profile):
@@ -645,7 +666,7 @@ def test_resume(binary, profile):
     assert position["pdf_scroll_row"] == SCROLL_STEPS, position
     assert position["pdf_scroll_page_rows"] > SCROLL_STEPS
 
-    with launch(binary, profile) as terminal:
+    with launch(binary, profile, resume=True) as terminal:
         frame = terminal.reader_frame()
         assert starts_at_row(frame, SCROLL_STEPS)
         assert graphic(frame) == original
@@ -809,7 +830,7 @@ def test_zoom_pan_and_resume_use_the_same_physical_page(binary, profile):
         "pdf_scroll_page_rows": original_rows,
     }
 
-    with launch(binary, profile) as terminal:
+    with launch(binary, profile, resume=True) as terminal:
         frame = terminal.reader_frame()
         assert starts_at_row(frame, SCROLL_STEPS)
         restored, _ = next(graphics(frame))
@@ -894,7 +915,7 @@ def test_zoom_reversal_keeps_the_original_row_on_reopen(binary, profile):
     assert position["pdf_scroll_row"] == SCROLL_STEPS, position
     assert position["pdf_scroll_page_rows"] == original_rows, position
 
-    with launch(binary, profile) as terminal:
+    with launch(binary, profile, resume=True) as terminal:
         frame = terminal.reader_frame()
         assert starts_at_row(frame, SCROLL_STEPS)
         assert graphic(frame) == pixels
@@ -917,7 +938,7 @@ def test_resume_tracks_the_presented_page_during_a_pending_turn(binary, profile)
     )
 
     for cancel_removal in (True, False):
-        with launch(binary, profile, shim=shim) as terminal:
+        with launch(binary, profile, shim=shim, resume=not cancel_removal) as terminal:
             page_two = terminal.image()
             terminal.send(RIGHT)
 
@@ -934,7 +955,7 @@ def test_resume_tracks_the_presented_page_during_a_pending_turn(binary, profile)
         assert position["page"] == 2, (cancel_removal, position)
         pending.unlink()
 
-    with launch(binary, profile) as terminal:
+    with launch(binary, profile, resume=True) as terminal:
         assert terminal.image() == page_two
         terminal.send(RIGHT)
         page_three = terminal.image()
@@ -943,7 +964,7 @@ def test_resume_tracks_the_presented_page_during_a_pending_turn(binary, profile)
 
     assert json.loads(record.read_text())["position"]["page"] == 3
 
-    with launch(binary, profile) as terminal:
+    with launch(binary, profile, resume=True) as terminal:
         assert terminal.image() == page_three
         terminal.quit()
 
@@ -2014,6 +2035,7 @@ if __name__ == "__main__":
             test_retry_restores_visible_page_thumbnails,
             test_missing_mutool_offers_retry,
             test_reader_without_graphics_finds_text_and_resumes_after_a_blank_page,
+            test_original_page_choice_survives_restart_and_switching_back,
             test_text_reader_retries_failed_extraction_without_leaving_the_page,
             test_text_reader_keeps_keyboard_highlight_controls_reachable,
             test_no_color_keeps_page_detail_without_kitty,

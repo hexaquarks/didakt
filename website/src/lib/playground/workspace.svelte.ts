@@ -31,6 +31,7 @@ export type Dialog =
     | 'open-papers'
     | 'actions'
     | 'projects'
+    | 'about'
     | 'shortcuts'
     | 'reset'
     | 'paper'

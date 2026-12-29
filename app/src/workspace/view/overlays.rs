@@ -16,6 +16,7 @@ enum Overlay<'a> {
     Choice(&'a super::super::choice_picker::Picker),
     NotebookCapture(&'a Capture),
     Settings(&'a SettingsDialog),
+    About(&'a crate::workspace::about::Dialog),
     Shortcuts(&'a ShortcutHelp),
     Actions(&'a Menu),
     Project,
@@ -41,6 +42,7 @@ impl Workspace {
             self.provider_picker.as_ref().map(Overlay::Providers),
             self.choice_picker.as_ref().map(Overlay::Choice),
             self.settings.as_ref().map(Overlay::Settings),
+            self.about.as_ref().map(Overlay::About),
             self.shortcuts.as_ref().map(Overlay::Shortcuts),
             self.actions.as_ref().map(Overlay::Actions),
             self.project_ui.has_dialog().then_some(Overlay::Project),
@@ -82,6 +84,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace, layout: &super::Wor
             Overlay::Inbox => workspace.draw_inbox_overlay(frame),
             Overlay::NotebookCapture(capture) => capture.draw(frame),
             Overlay::Settings(dialog) => dialog.draw(frame, workspace.inbox.quota),
+            Overlay::About(dialog) => dialog.draw(frame, &workspace.about_logo),
             Overlay::Shortcuts(help) => help.draw(frame),
             Overlay::Actions(menu) => menu.draw(frame),
             Overlay::Project => workspace

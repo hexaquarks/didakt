@@ -242,6 +242,9 @@
                     collection.key('a');
                 }
                 break;
+            case 'A':
+                w.dialog = 'about';
+                break;
             case '?':
                 w.dialog = 'shortcuts';
                 break;

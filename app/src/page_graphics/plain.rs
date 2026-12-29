@@ -117,6 +117,16 @@ impl PageGraphics {
             .is_some_and(|reader| matches!(reader.source, Source::Failed))
     }
 
+    pub(crate) fn prefers_original(&self) -> bool {
+        self.plain.as_ref().is_some_and(|reader| reader.original)
+    }
+
+    pub(crate) fn resume_original(&mut self, document: &PdfDocument) {
+        // The first draw of a different document clears its text reader.
+        self.set_document(document);
+        self.show_original();
+    }
+
     pub(crate) fn show_original(&mut self) {
         if let Some(reader) = &mut self.plain {
             reader.original = true;
