@@ -12,7 +12,7 @@
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue" /></a>
 </p>
 
-A terminal workspace for finding, reading and organizing research papers from multiple providers. Didakt supports both keyboard and mouse navigation across its main workflows.
+A terminal workspace for finding, reading and organizing research papers from multiple providers.
 
 **[Visit web playground ↗](https://didakt.vercel.app/#playground)**
 
@@ -31,6 +31,7 @@ The screenshot shows sample papers, a scripted chat, and sample weekly quota dat
 - Follow references and citing papers from the reader and see citation counts where available.
 - Ask AI Chat about a paper and jump straight to cited pages.
 - Write and export Markdown notes and project notebooks with optional Vim controls.
+- Navigate Didakt’s main workflows with the keyboard or mouse.
 
 ## Supported providers
 
