@@ -126,10 +126,29 @@ impl ConversationStorage {
 
         staged.write_all(&data)?;
         staged.as_file().sync_all()?;
+
+        #[cfg(windows)]
+        replace_transcript(staged, path)?;
+
+        #[cfg(not(windows))]
         staged.persist(path).map_err(|error| error.error)?;
 
         Ok(())
     }
+}
+
+#[cfg(windows)]
+fn replace_transcript(staged: NamedTempFile, path: &Path) -> io::Result<()> {
+    // Unlike tempfile's MoveFileExW, Rust's rename can replace a transcript still open
+    // in another window. Clear the temporary attribute before publishing the file.
+    let (_file, staged_path) = staged.keep()?;
+
+    if let Err(error) = fs::rename(&staged_path, path) {
+        let _ = fs::remove_file(staged_path);
+        return Err(error);
+    }
+
+    Ok(())
 }
 
 #[derive(Deserialize, Serialize)]

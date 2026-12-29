@@ -53,7 +53,7 @@ jobs:
       - name: Test Windows PDF reading, storage, input and provider recovery
         run: >-
           cargo test --locked --all-targets --
-          windows_ pdf_cache:: pdf::evidence_tests pdf::inbox::tests
+          windows_ conversation_storage:: pdf_cache:: pdf::evidence_tests pdf::inbox::tests
           sixel_ fixed_backdrop_splits fallback_draws_both scroll_keeps_source_position
           selection_hits_respect pdf_toolbar_keyboard_activation
           zoom_steps_return_to_fit_width thumbnail::tests pdf_search_
