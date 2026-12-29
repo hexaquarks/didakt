@@ -143,8 +143,10 @@ impl OpenFailure {
         let damage = error
             .get_ref()
             .and_then(|cause| cause.downcast_ref::<DamagedCopy>());
-        let (message, retry) = if error.kind() == ErrorKind::Unsupported {
-            let message = if cfg!(windows) {
+        let (message, retry) = if let Some(cause) = crate::pdf::MutoolFailure::cause(&error) {
+            let message = if cause == ErrorKind::PermissionDenied {
+                "Cannot run mutool. Check execution permissions."
+            } else if cfg!(windows) && cause == ErrorKind::NotFound {
                 "Cannot run mutool.exe. Check PATH and restart Didakt."
             } else {
                 "Cannot run mutool. Check the MuPDF installation."

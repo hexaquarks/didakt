@@ -162,7 +162,7 @@ impl PdfCache {
         if matches!(id, PaperId::Zotero { .. }) {
             return match read_cached_pdf(path, id) {
                 Ok(CachedPdf::Ready(document)) => Ok(OpenPlan::Cached(document)),
-                Err(error) if error.kind() == io::ErrorKind::Unsupported => Err(error),
+                Err(error) if MutoolFailure::cause(&error).is_some() => Err(error),
                 _ => Err(io::Error::other(
                     "Cannot open local PDF. Check the saved copy or import the file again.",
                 )),
@@ -545,22 +545,40 @@ fn read_open_geometry(file: fs::File, path: &Path) -> io::Result<PageGeometry> {
         command.arg(path::absolute(path)?);
     }
 
-    let output = command
-        .output()
-        .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, mutool_error(error)))?;
-
+    let output = command.output().map_err(mutool_error)?;
     parse_page_dimensions(output)
 }
 
-fn mutool_error(error: io::Error) -> io::Error {
-    if cfg!(windows) && error.kind() == io::ErrorKind::NotFound {
-        return io::Error::new(
-            io::ErrorKind::Unsupported,
-            "PDF reading requires MuPDF. Add mutool.exe to PATH and restart Didakt.",
-        );
-    }
+#[derive(Debug)]
+pub(crate) struct MutoolFailure(io::Error);
 
-    io::Error::other(format!("Could not run MuPDF (mutool run): {error}"))
+impl MutoolFailure {
+    pub(crate) fn cause(error: &io::Error) -> Option<io::ErrorKind> {
+        let failure = error.get_ref()?.downcast_ref::<Self>()?;
+        Some(failure.0.kind())
+    }
+}
+
+impl std::fmt::Display for MutoolFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if cfg!(windows) && self.0.kind() == io::ErrorKind::NotFound {
+            return formatter.write_str(
+                "PDF reading requires MuPDF. Add mutool.exe to PATH and restart Didakt.",
+            );
+        }
+        write!(formatter, "Could not run MuPDF (mutool run): {}", self.0)
+    }
+}
+
+impl std::error::Error for MutoolFailure {}
+
+pub(crate) fn mutool_error(error: io::Error) -> io::Error {
+    let kind = if cfg!(windows) && error.kind() == io::ErrorKind::NotFound {
+        io::ErrorKind::Unsupported
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, MutoolFailure(error))
 }
 
 fn parse_page_dimensions(output: std::process::Output) -> io::Result<PageGeometry> {

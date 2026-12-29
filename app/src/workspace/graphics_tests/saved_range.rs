@@ -89,23 +89,37 @@ fn missing_or_invalid_replacement_does_not_resurrect_a_queued_document() {
 }
 
 #[test]
-fn missing_mutool_allows_retry_even_for_an_imported_pdf() {
+fn mutool_failures_distinguish_missing_and_denied_for_imported_pdfs() {
     use crate::workspace::reader::{Reader, Recovery};
+    use std::io::ErrorKind;
 
+    let (_profile, mut workspace, _) = open_graphics_fixture();
+    wait_for_pdf(&mut workspace);
     let id = PaperId::zotero(&"a".repeat(64), Some(&"b".repeat(64))).unwrap();
-    let mut reader = Reader::new(test_paper(id));
-    reader.finish_open(
-        Err(std::io::ErrorKind::Unsupported.into()),
-        ReadingPosition::default(),
-    );
-    assert!(reader.recovery() == Some(Recovery::Retry));
+    workspace.reader = Some(Reader::new(test_paper(id)));
 
-    reader.begin_retry();
-    reader.finish_open(
-        Err(std::io::ErrorKind::NotFound.into()),
-        ReadingPosition::default(),
-    );
-    assert!(reader.recovery() != Some(Recovery::Retry));
+    let missing = if cfg!(windows) {
+        "PATH"
+    } else {
+        "MuPDF installation"
+    };
+    for (kind, message) in [
+        (ErrorKind::NotFound, missing),
+        (ErrorKind::PermissionDenied, "execution permissions"),
+    ] {
+        let reader = workspace.reader.as_mut().unwrap();
+        reader.finish_open(
+            Err(crate::pdf::mutool_error(kind.into())),
+            ReadingPosition::default(),
+        );
+        assert!(reader.recovery() == Some(Recovery::Retry));
+        let screen = render(&workspace);
+        assert!(screen.contains(message), "{screen}");
+    }
+
+    let reader = workspace.reader.as_mut().unwrap();
+    reader.finish_open(Err(ErrorKind::NotFound.into()), ReadingPosition::default());
+    assert!(reader.recovery() == Some(Recovery::Abstract));
 }
 
 #[test]
