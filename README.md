@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/hexaquarks/didakt/actions/workflows/tests.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/hexaquarks/didakt/tests.yml?branch=main&amp;label=tests" /></a>
   <a href="https://app.codecov.io/gh/hexaquarks/didakt"><img alt="Coverage" src="https://img.shields.io/codecov/c/github/hexaquarks/didakt/main" /></a>
-  <a href="https://github.com/hexaquarks/didakt/releases/tag/v0.4.0"><img alt="Stable release" src="https://img.shields.io/badge/version-0.4.0-blue" /></a>
+  <a href="https://github.com/hexaquarks/didakt/releases/tag/v0.5.0"><img alt="Stable release" src="https://img.shields.io/badge/version-0.5.0-blue" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue" /></a>
 </p>
 
@@ -48,7 +48,7 @@ A terminal workspace for finding, reading and organizing research papers from mu
 
 ## Install
 
-**Homebrew**
+**Homebrew (macOS and Linux)**
 
 ```sh
 brew install hexaquarks/tap/didakt
@@ -57,16 +57,19 @@ brew install hexaquarks/tap/didakt
 **Cargo**
 
 ```sh
-cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.4.0
+cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0
 ```
 
 From a local checkout, run `cargo install --locked --path .`.
 
-**Release binaries**
+**Release binaries (macOS, Linux and Windows x64)**
 
-[Download from GitHub Releases](https://github.com/hexaquarks/didakt/releases/latest)
+[Download from GitHub Releases](https://github.com/hexaquarks/didakt/releases/tag/v0.5.0)
 
-PDF reading uses MuPDF (`mutool`), included with Homebrew and the Windows x64 ZIP.
+On Windows x64, extract all of `didakt-x86_64-pc-windows-msvc.zip` and run `.\didakt.exe` in PowerShell.
+Keep `mutool.exe` beside it for PDFs. Windows Smart App Control may block the unsigned executable.
+
+On macOS and Linux, install MuPDF’s `mutool` separately unless you use Homebrew.
 See [system requirements](https://didakt.vercel.app/docs/#install) for Linux and source builds.
 
 ## Terminal compatibility

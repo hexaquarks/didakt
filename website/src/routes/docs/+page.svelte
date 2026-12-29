@@ -2,7 +2,7 @@
     import { TriangleAlert, SquareTerminal } from '@lucide/svelte';
     import Guide from '../../lib/components/Guide.svelte';
     import Command from '../../lib/components/Command.svelte';
-    import { brew, cargo, download, type Example } from '../../lib/site';
+    import { brew, cargo, download, version, type Example } from '../../lib/site';
 
     const kitty = {
         name: 'Kitty Unicode placeholders',
@@ -83,14 +83,14 @@
 
         <h3 id="source">Build with Cargo</h3>
         <p>
-            Cargo builds the latest source from GitHub. On Linux, you’ll also need <code>pkg-config</code> and the
+            Cargo builds Didakt {version} from GitHub. On Linux, you’ll also need <code>pkg-config</code> and the
             D-Bus development headers.
         </p>
         <Command command={cargo} />
 
         <h3>Download a binary</h3>
         <p>
-            <a href={download} target="_blank" rel="noreferrer">Download</a> the archive for your system.
+            <a href={download} target="_blank" rel="noreferrer">Download</a> the macOS or Linux archive.
             Choose <code>aarch64</code> for Apple silicon or 64-bit Arm and
             <code>x86_64</code> for Intel or AMD. Extract it and run <code>./didakt</code>.
         </p>
@@ -98,13 +98,15 @@
         <p>
             On Windows x64, look for <code>didakt-x86_64-pc-windows-msvc.zip</code> in the release assets.
             Extract the entire ZIP and run <code>.\didakt.exe</code> from PowerShell in the extracted folder.
-            Keep <code>mutool.exe</code> beside <code>didakt.exe</code>.
+            Keep <code>mutool.exe</code> beside <code>didakt.exe</code> when you update. Extract each new ZIP into
+            a fresh folder. Windows Smart App Control may block the unsigned executable.
         </p>
 
         <h3>System requirements</h3>
         <p>
             For PDFs, Didakt uses MuPDF’s <code>mutool</code>. Homebrew and the Windows ZIP include it. On
-            Linux, Didakt uses D-Bus and needs a Secret Service provider to save API keys.
+            Windows, MuPDF may need the Microsoft Visual C++ x64 Redistributable. On Linux, Didakt uses D-Bus
+            and needs a Secret Service provider to save API keys.
         </p>
     </section>
 
@@ -186,7 +188,10 @@
 
     <section id="providers">
         <h2>Search providers</h2>
-        <p>Didakt 0.4.0 covers 10 providers across 26 research fields.</p>
+        <p>
+            Didakt {version} covers 10 providers across 26 research fields. Press <kbd>u</kbd> in Browse or What’s
+            new to choose providers for each view separately.
+        </p>
         <dl class="providers">
             <dt>arXiv</dt>
             <dd>Preprints in physics, mathematics and computer science</dd>

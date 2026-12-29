@@ -116,12 +116,12 @@ test('installation methods switch on the homepage and link to the guide', async 
     await button(install, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute(
         'data-copied',
-        'cargo install --locked --git https://github.com/hexaquarks/didakt'
+        'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0'
     );
     await button(install, 'Download').click();
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
-        'https://github.com/hexaquarks/didakt/releases/latest'
+        'https://github.com/hexaquarks/didakt/releases/tag/v0.5.0'
     );
     await button(install, 'Homebrew').click();
     await expect(install.locator('code')).toHaveText('brew install hexaquarks/tap/didakt');
@@ -138,14 +138,17 @@ test('installation methods switch on the homepage and link to the guide', async 
     ]);
     await expect(install.getByRole('link', { name: 'Download' })).toHaveAttribute(
         'href',
-        'https://github.com/hexaquarks/didakt/releases/latest'
+        'https://github.com/hexaquarks/didakt/releases/tag/v0.5.0'
     );
+    await expect(install).toContainText('didakt-x86_64-pc-windows-msvc.zip');
+    await expect(install).toContainText('Windows Smart App Control may block the unsigned executable');
+
     const cargo = install.locator('.command').filter({ hasText: 'cargo install' });
     await expect(cargo).toBeVisible();
     await button(cargo, 'Copy command').click();
     await expect(page.locator('html')).toHaveAttribute(
         'data-copied',
-        'cargo install --locked --git https://github.com/hexaquarks/didakt'
+        'cargo install --locked --git https://github.com/hexaquarks/didakt --tag v0.5.0'
     );
 });
 
