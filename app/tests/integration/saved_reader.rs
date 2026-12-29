@@ -2169,7 +2169,7 @@ fn following_scrollbar_accepts_track_click_drag_wheel_and_resize() {
 }
 
 fn navigation_thumb(workspace: &Workspace, screen: Rect, sidebar: Rect) -> Position {
-    const THUMB_FOREGROUND: Color = didakt::theme::MUTED;
+    const THUMB_FOREGROUND: Color = Color::Rgb(108, 112, 134);
 
     let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
     terminal.draw(|frame| workspace.draw(frame)).unwrap();
@@ -2353,7 +2353,7 @@ fn saved_cards_show_note_word_count_above_completion() {
     let note = dashboard_label(&workspace, area, "Notes  4 words");
     assert_eq!(note.y + 1, finished.y);
     assert_eq!(note.x, finished.x + 2);
-    assert_eq!(buffer[note].fg, theme::TEXT);
+    assert_eq!(buffer[note].fg, theme::METADATA);
     assert!(!render(&workspace).contains("Compare estimates"));
     assert!(!render(&workspace).contains("Second line"));
 }
@@ -2380,9 +2380,9 @@ fn dashboard_insets_card_text_and_draws_the_selection_rail_at_full_height() {
     let edition = dashboard_label(&workspace, wide, "arXiv 2501.01234v1");
     assert_eq!(edition.y, author.y);
     assert!(author.x < edition.x && edition.x < published.x);
-    assert_eq!(buffer[edition].fg, theme::TEXT);
+    assert_eq!(buffer[edition].fg, theme::MUTED);
     assert_eq!(buffer[author].fg, didakt::theme::LAVENDER);
-    assert_eq!(buffer[published].fg, theme::TEXT);
+    assert_eq!(buffer[published].fg, theme::METADATA);
 
     for y in rail.y..second_title.y - 1 {
         let cell = &buffer[Position::new(rail.x, y)];
