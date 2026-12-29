@@ -288,16 +288,16 @@ impl Crow {
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, area: Rect) {
-        // Use about a quarter of the pane width, capped even when chat is zoomed.
+        // Grow by one row per eight columns, capped even when chat is zoomed.
         const MIN_ROWS: u16 = 4;
-        const MAX_ROWS: u16 = 7;
+        const MAX_ROWS: u16 = 8;
         const MIN_COLUMNS: u16 = 24;
         const COLUMNS_PER_ROW: u16 = 8;
         if area.width < MIN_COLUMNS {
             return;
         }
 
-        let icon_rows = (area.width / COLUMNS_PER_ROW)
+        let icon_rows = (1 + area.width / COLUMNS_PER_ROW)
             .clamp(MIN_ROWS, MAX_ROWS)
             .min(area.height.saturating_sub(2));
         if icon_rows < MIN_ROWS {
@@ -309,7 +309,7 @@ impl Crow {
             return;
         }
 
-        let (width, rows) = if icon_rows >= 6 && area.height >= LARGE.len() as u16 + 2 {
+        let (width, rows) = if area.width >= 48 && area.height >= LARGE.len() as u16 + 2 {
             (16, LARGE)
         } else {
             (12, SMALL)
@@ -409,7 +409,7 @@ mod tests {
         crow.set_renderer(crate::page_graphics::PageGraphics::for_test().thumbnail_renderer());
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
 
-        for (width, height, expected_rows) in [(48, 24, 6), (28, 24, 4), (90, 24, 7), (90, 7, 5)] {
+        for (width, height, expected_rows) in [(48, 24, 7), (28, 24, 4), (90, 24, 8), (90, 7, 5)] {
             let area = Rect::new(3, 2, width, height);
             crow.begin_frame(ThemeName::Texo, false);
             terminal.draw(|frame| crow.draw(frame, area)).unwrap();
