@@ -903,14 +903,28 @@ fn query_terminal(
         return detect_multiplexer(in_tmux, options);
     }
 
-    Some((query_direct_terminal(options)?, None))
+    Some((query_direct_terminal(options, &terminal_program)?, None))
 }
 
-fn query_direct_terminal(options: QueryStdioOptions) -> Option<GraphicsBackend> {
+fn query_direct_terminal(options: QueryStdioOptions, program: &str) -> Option<GraphicsBackend> {
+    let konsole = env::var_os("KONSOLE_VERSION").is_some_and(|value| !value.is_empty());
+    if konsole {
+        // The picker skips both Kitty and device attributes on Konsole. Ask for
+        // device attributes alongside its cell-size query, without using placeholders.
+        let mut output = io::stdout().lock();
+        output.write_all(b"\x1b[c").ok()?;
+        output.flush().ok()?;
+    }
+
     let picker = Picker::from_query_stdio_with_options(options).ok()?;
     let cell = picker.font_size();
     if !valid_cell_size(cell) {
         return None;
+    }
+
+    // VS Code sets TERM_PROGRAM even when its image addon is disabled.
+    if program == "vscode" && picker.protocol_type() == ProtocolType::Iterm2 {
+        return Some(GraphicsBackend::halfblocks(cell));
     }
 
     if picker.protocol_type() == ProtocolType::Kitty {

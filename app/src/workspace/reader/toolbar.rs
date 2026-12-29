@@ -187,11 +187,8 @@ impl Reader {
             return;
         }
 
-        let icon = if terminal_icons::ghostty_icons_available() {
-            ""
-        } else {
-            "ⓘ"
-        };
+        let ghostty = terminal_icons::ghostty_icons_available();
+        let icon = if ghostty { "" } else { "i" };
         let info = Item::button(KeyCode::Char('i'), icon, "", true);
 
         let search = self.search.borrow();
@@ -203,9 +200,14 @@ impl Reader {
             .map_or(0, |(_, status)| Line::raw(status.as_str()).width());
 
         let (back, forward) = self.history_buttons(graphics);
+        let (previous, next) = if ghostty {
+            ("󱞳", "󱞷")
+        } else {
+            ("<", ">")
+        };
         let history = [
-            Item::button(KeyCode::Char('b'), "󱞳", "", back),
-            Item::button(KeyCode::Char('f'), "󱞷", "", forward),
+            Item::button(KeyCode::Char('b'), previous, "", back),
+            Item::button(KeyCode::Char('f'), next, "", forward),
         ];
         let history_width = history
             .iter()
@@ -408,10 +410,12 @@ impl Reader {
             groups.push(self.zoom_controls(graphics, percent));
             let index = groups.len();
             // Keep the space between the two hover targets outside both buttons.
+            let ghostty = terminal_icons::ghostty_icons_available();
+            let fit_page = if ghostty { "|⤢| " } else { "Fit " };
             groups.push(vec![
-                fit_width_button(terminal_icons::ascii_fit_width()),
+                fit_width_button(!ghostty),
                 Item::value(Line::raw(" ")),
-                Item::button(KeyCode::Char('0'), "0", "|⤢| ", true),
+                Item::button(KeyCode::Char('0'), "0", fit_page, true),
             ]);
             groups.push(highlight_controls(graphics));
             Some(index)

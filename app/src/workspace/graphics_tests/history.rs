@@ -331,7 +331,7 @@ fn history_buttons_follow_the_published_frame_and_reverse_with_clicks_or_enter()
     let back = KeyCode::Char('b');
     let forward = KeyCode::Char('f');
     let frame = wait_for_pdf(&mut workspace);
-    assert!(frame.contains("󱞳  󱞷"));
+    assert!(frame.contains("󱞳  󱞷") || frame.contains("<  >"));
     assert!(toolbar_control(&workspace, back).is_none());
     assert!(toolbar_control(&workspace, forward).is_none());
 

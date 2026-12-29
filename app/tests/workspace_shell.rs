@@ -2103,7 +2103,10 @@ fn paper_heading_centers_wrapped_lines_above_sections_and_history() {
         controls.trim_start().starts_with("≡ Sections"),
         "{controls}"
     );
-    assert!(controls.contains("󱞳  󱞷"), "{controls}");
+    assert!(
+        controls.contains("󱞳  󱞷") || controls.contains("<  >"),
+        "{controls}"
+    );
     for expected in ["1/2", "%", "→"] {
         assert!(controls.contains(expected), "{controls}");
     }

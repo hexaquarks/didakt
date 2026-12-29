@@ -1366,10 +1366,10 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
     wait_for_pdf(&mut workspace);
     let reader = workspace.reader.as_ref().unwrap();
 
-    let fit_controls = if super::terminal_icons::ascii_fit_width() {
-        "w |<->|  0 |⤢| "
+    let (back, forward, fit_controls) = if super::terminal_icons::ghostty_icons_available() {
+        ("󱞳", "󱞷", " w |⟷|   0 |⤢| ")
     } else {
-        " w |⟷|   0 |⤢| "
+        ("<", ">", "w |<->|  0 Fit ")
     };
 
     for (width, pages_visible) in [
@@ -1414,8 +1414,8 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
         if pages_visible {
             let margin = crate::theme::PANEL_PADDING;
             let first_icon = " ≡ Sections".chars().count() as u16 + margin + 1;
-            assert_eq!(rendered.buffer[(first_icon, row)].symbol(), "󱞳");
-            assert_eq!(rendered.buffer[(first_icon + 3, row)].symbol(), "󱞷");
+            assert_eq!(rendered.buffer[(first_icon, row)].symbol(), back);
+            assert_eq!(rendered.buffer[(first_icon + 3, row)].symbol(), forward);
             assert_eq!(rendered.buffer[(first_icon + 7, row)].symbol(), "←");
             assert_eq!(width - info.x - INFO_BUTTON_WIDTH, margin);
         } else {

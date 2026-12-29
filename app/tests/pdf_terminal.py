@@ -345,9 +345,11 @@ def terminal_environment(term):
 @contextmanager
 def launch(
     binary, profile, rows=17, columns=108, herdr=False, shim=None, reply=KITTY_REPLY,
-    wayland=False, no_color=False, resume=False,
+    wayland=False, no_color=False, resume=False, terminal_env=None,
 ):
     environment = terminal_environment("xterm-kitty")
+    if terminal_env:
+        environment.update(terminal_env)
     if no_color:
         environment["NO_COLOR"] = "1"
     if wayland:
@@ -536,6 +538,30 @@ def starts_at_row(frame, row):
 
 def viewport_frame(data):
     return data.count(KITTY_PLACEHOLDER) > 20 and FRAME_END in data
+
+
+def test_vscode_without_image_addon_reads_text(binary, profile):
+    create_profile(profile, source="physical-pages.pdf")
+    reply = b"\x1b[?1;2c\x1b[6;17;8t" + STATUS_REPLY
+    with launch(binary, profile, reply=reply, terminal_env={"TERM_PROGRAM": "vscode"}) as terminal:
+        page = terminal.wait_frame(lambda frame: b"Reading-order" in frame)
+        assert b"1337;File=" not in page
+        terminal.send(b"/third\r")
+        terminal.wait_frame(lambda frame: b"physical" in frame)
+        terminal.quit()
+
+
+def test_direct_sixel_capability(binary, profile):
+    reply = b"\x1b[?62;1;4c\x1b[6;14;7t" + STATUS_REPLY
+    for name, environment in [
+        ("konsole", {"KONSOLE_VERSION": "251203"}),
+        ("vscode", {"TERM_PROGRAM": "vscode"}),
+    ]:
+        directory = profile / name
+        create_profile(directory, source="pixel-smoke.pdf")
+        with launch(binary, directory, reply=reply, terminal_env=environment) as terminal:
+            terminal.wait_frame(lambda frame: re.search(rb"\x1bP[;0-9]*q", frame))
+            terminal.quit()
 
 
 def test_reader_without_graphics_finds_text_and_resumes_after_a_blank_page(binary, profile):
@@ -2031,6 +2057,8 @@ if __name__ == "__main__":
             mac_tests = (test_wheel_report_split_at_the_mac_pty_limit_keeps_reading,)
 
         tests = (
+            test_direct_sixel_capability,
+            test_vscode_without_image_addon_reads_text,
             test_retry,
             test_retry_restores_visible_page_thumbnails,
             test_missing_mutool_offers_retry,
