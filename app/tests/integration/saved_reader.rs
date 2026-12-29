@@ -987,7 +987,9 @@ fn saved_open_waits_for_the_return_refresh_before_using_a_cached_edition() {
     assert!(!blocked.contains("Enter  Open"), "{blocked}");
 
     let surviving = wait_until_screen_at(&mut workspace, wide.width, wide.height, |screen| {
-        screen.contains("Binary stars") && !screen.lines().skip(1).any(|row| row.contains("Atlas"))
+        // The open Atlas tab survives removal from the saved list.
+        let mut list = screen.lines().skip(2);
+        screen.contains("Binary stars") && !list.any(|row| row.contains("Atlas"))
     });
     assert!(surviving.contains("Enter  Open"), "{surviving}");
     assert_selected(&workspace, wide, "Binary stars");

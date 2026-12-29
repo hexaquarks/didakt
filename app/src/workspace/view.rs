@@ -50,9 +50,7 @@ pub(super) struct WorkspaceLayout {
 
 impl Workspace {
     pub(super) fn workspace_layout(&self, area: Rect) -> WorkspaceLayout {
-        // Leave a shared top margin on desktop without costing short terminals a row.
-        let inset = u16::from(fits_wide_panes(area) && area.height >= 32);
-        let mut layout = WorkspaceLayout::with_sizes(below_header(area, inset), self);
+        let mut layout = WorkspaceLayout::with_sizes(workspace_area(area), self);
         if self.browse.is_some()
             && self.discovery.actions_available()
             && self
@@ -84,6 +82,12 @@ impl Workspace {
         footer::place(self, &mut layout);
         layout
     }
+}
+
+pub(super) fn workspace_area(screen: Rect) -> Rect {
+    // Leave a shared top margin on desktop without costing short terminals a row.
+    let inset = u16::from(fits_wide_panes(screen) && screen.height >= 32);
+    below_header(screen, inset)
 }
 
 pub(super) fn fits_wide_panes(area: Rect) -> bool {

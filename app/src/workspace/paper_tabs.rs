@@ -824,7 +824,8 @@ impl Workspace {
             return false;
         }
 
-        if self.overlay_open() {
+        // Keep reader wheel events off the full layout path.
+        if mouse.row != super::view::workspace_area(screen).y || self.overlay_open() {
             return false;
         }
         let active = self.active_tab().unwrap_or_default();
