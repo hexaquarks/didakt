@@ -140,7 +140,7 @@ test('a queue with no saved papers offers discovery beside the empty message', a
     }
 
     await button(await openTree(page), /Reading queue/).click();
-    await button(page.locator('.empty'), 'Enter Find papers').click();
+    await button(page.locator('.empty'), 'Enter Browse papers').click();
 
     const papersTab = button(page, 'Papers');
     if (await papersTab.isVisible()) {

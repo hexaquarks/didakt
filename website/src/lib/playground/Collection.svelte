@@ -852,7 +852,7 @@
                                 <p>Your reading queue is empty.</p>
                                 {#if !w.saved.length}
                                     <button class="first-paper" onclick={browseFromQueue}>
-                                        <kbd>Enter</kbd> <strong>Find papers</strong>
+                                        <kbd>Enter</kbd> <strong>Browse papers</strong>
                                     </button>
                                 {/if}
                             {:else if inbox && w.unreadOnly}

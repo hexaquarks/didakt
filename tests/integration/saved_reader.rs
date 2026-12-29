@@ -1456,7 +1456,7 @@ fn an_empty_library_starts_browse_without_fetching_or_leaving_on_escape() {
             screen.contains("Subjects") && screen.contains("Choose a subject or search papers")
         });
         assert!(idle.contains("Browse"), "{idle}");
-        assert!(idle.contains("+ Find papers"), "{idle}");
+        assert!(idle.contains("+ Browse papers"), "{idle}");
         assert!(workspace.take_discovery_update().is_none());
 
         press(&mut workspace, KeyCode::Esc);
@@ -3633,7 +3633,7 @@ fn paper_tabs_keep_browse_query_through_repeated_plus_switches_and_close_all() {
     click(&mut workspace, screen, close);
     assert!(workspace.active_document().is_none());
     assert!(render(&workspace).contains("nebula"));
-    label_in(&workspace, screen, row, "+ Find papers");
+    label_in(&workspace, screen, row, "+ Browse papers");
 }
 
 #[test]
@@ -3643,8 +3643,8 @@ fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
     let screen = Rect::new(0, 0, 144, 43);
     let strip = Rect::new(0, 0, screen.width, 1);
     let border = Rect::new(0, 1, screen.width, 1);
-    let empty = label_in(&workspace, screen, strip, "+ Find papers");
-    let edge = label_in(&workspace, screen, strip, "▐+ Find papers");
+    let empty = label_in(&workspace, screen, strip, "+ Browse papers");
+    let edge = label_in(&workspace, screen, strip, "▐+ Browse papers");
     assert_eq!(edge.x, label_in(&workspace, screen, border, "┌").x);
 
     workspace.open(profile.paper("Atlas", 1));
@@ -3671,7 +3671,7 @@ fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
 }
 
 #[test]
-fn paper_tabs_close_outside_the_reader_and_find_papers_with_the_tree_hidden() {
+fn paper_tabs_close_outside_the_reader_and_browse_papers_with_the_tree_hidden() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas", "Binary stars"]);
     let screen = Rect::new(0, 0, 120, 28);
@@ -3702,9 +3702,9 @@ fn paper_tabs_close_outside_the_reader_and_find_papers_with_the_tree_hidden() {
         assert!(!saved.lines().next().unwrap().contains("Binary stars"));
     }
 
-    let find = label_in(&workspace, screen, row, "Find papers");
-    click(&mut workspace, screen, find);
-    release_tab(&mut workspace, screen, find);
+    let browse = label_in(&workspace, screen, row, "Browse papers");
+    click(&mut workspace, screen, browse);
+    release_tab(&mut workspace, screen, browse);
     assert!(render(&workspace).contains("Subjects"));
     tab_shortcut(&mut workspace, 'n');
     press(&mut workspace, KeyCode::Esc);
@@ -3730,7 +3730,7 @@ fn closing_the_same_tab_reopened_from_browse_returns_through_browse_to_saved() {
     tab_shortcut(&mut workspace, 'w');
     let browse = render(&workspace);
     assert!(browse.contains("Subjects"), "{browse}");
-    assert!(browse.contains("+ Find papers"), "{browse}");
+    assert!(browse.contains("+ Browse papers"), "{browse}");
 
     press(&mut workspace, KeyCode::Esc);
     let saved = render(&workspace);
@@ -3758,7 +3758,7 @@ fn closing_the_reader_under_browse_returns_to_the_interrupted_queue() {
     mouse(&mut workspace, screen, tab, MouseEventKind::Moved);
     let close = label_in(&workspace, screen, row, "×");
     click(&mut workspace, screen, close);
-    label_in(&workspace, screen, row, "+ Find papers");
+    label_in(&workspace, screen, row, "+ Browse papers");
     assert!(render(&workspace).contains("Subjects"));
 
     press(&mut workspace, KeyCode::Esc);

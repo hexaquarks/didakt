@@ -697,7 +697,7 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
             .first_paper_action(super::pane_with_shortcuts(content))
     {
         let mut action = PaneFooter::new(row.width, 1);
-        action.open_shortcut("Find papers");
+        action.open_shortcut("Browse papers");
         action.dock(row);
         layout.footer = action;
         return;
@@ -994,7 +994,7 @@ fn queue_controls(workspace: &Workspace, footer: &mut PaneFooter, available: usi
         }
         if queue.can_browse() {
             let label = if dashboard.empty() {
-                "Find papers"
+                "Browse papers"
             } else {
                 "Browse saved papers"
             };

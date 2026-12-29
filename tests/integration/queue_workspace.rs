@@ -29,7 +29,7 @@ fn empty_queue_can_find_a_first_paper_and_return_without_saving() {
     click(&mut workspace, &start, "Reading queue", WIDTH, HEIGHT);
 
     let message = "No papers in the reading queue";
-    let action = "Enter  Find papers";
+    let action = "Enter  Browse papers";
     for (width, height) in [(144, 43), (58, 18)] {
         let queue = wait_at(&mut workspace, message, width, height);
         let mut rows = queue.lines().skip_while(|row| !row.contains(message));

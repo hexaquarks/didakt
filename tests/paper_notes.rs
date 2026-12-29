@@ -5294,7 +5294,7 @@ fn closing_a_reader_from_browse_returns_to_the_all_notes_caret() {
     assert!(screen_at(&workspace, area.width, area.height).contains("Close all"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
-    assert!(screen(&workspace).contains("Find papers"));
+    assert!(screen(&workspace).contains("Browse papers"));
 
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.handle_paste("field ".into()));
