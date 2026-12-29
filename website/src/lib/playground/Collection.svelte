@@ -850,6 +850,11 @@
                                 <button class="accent" onclick={() => key('+')}>+ Browse saved papers</button>
                             {:else if queue}
                                 <p>Your reading queue is empty.</p>
+                                {#if !w.saved.length}
+                                    <button class="first-paper" onclick={browseFromQueue}>
+                                        <kbd>Enter</kbd> <strong>Find papers</strong>
+                                    </button>
+                                {/if}
                             {:else if inbox && w.unreadOnly}
                                 <p>No unread papers.</p>
                                 <button class="accent" onclick={() => (w.unreadOnly = false)}>
@@ -925,11 +930,8 @@
             {/if}
             <button onclick={() => tree.focusFilter()}><kbd>f</kbd> Filter</button>
             <button onclick={() => tree.key('v')}><kbd>v</kbd> Lists</button>
-        {:else if queue && !current && !w.search}
-            <button onclick={browseFromQueue}>
-                <kbd>Enter</kbd>
-                {w.saved.length ? 'Browse saved papers' : 'Find papers'}
-            </button>
+        {:else if queue && !current && !w.search && w.saved.length}
+            <button onclick={browseFromQueue}><kbd>Enter</kbd> Browse saved papers</button>
         {:else if current}
             {const page = $derived(w.readings[current.id]?.page ?? 1)}
             <button onclick={() => open(current.id)}>
@@ -1070,7 +1072,8 @@
         background: #354c66;
         font-weight: 700;
     }
-    .choose strong {
+    .choose strong,
+    .first-paper strong {
         padding: 0 1ch;
         background: #a6da70;
         color: #080808;

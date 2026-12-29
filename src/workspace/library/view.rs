@@ -389,7 +389,8 @@ impl Dashboard {
 
         let width = control_line(control).width();
         if content.height > 1 {
-            let action_row = row(below_header(content, 1));
+            let gap = u16::from(self.empty() && content.height >= 3);
+            let action_row = row(below_header(content, 1 + gap));
             self.draw_controls(frame, action_row, &[control]);
             draw_empty_state(frame, row(content), message);
         } else if width + message.len() + CONTROL_GAP <= usize::from(content.width) {

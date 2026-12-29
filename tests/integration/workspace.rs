@@ -25,9 +25,13 @@ fn launch_displays_the_library_and_dashboard_without_chat() {
     assert!(screen.contains("LIBRARY"));
     assert!(screen.contains("Browse"));
     assert!(screen.contains("Saved papers"));
-    assert!(screen.contains("No saved papers"));
     assert!(!screen.contains("AI Chat"));
     assert!(!screen.contains("No results"));
+
+    let mut rows = screen
+        .lines()
+        .skip_while(|row| !row.contains("No saved papers"));
+    assert!(rows.nth(2).unwrap().contains("Enter  Browse"), "{screen}");
 }
 
 #[test]

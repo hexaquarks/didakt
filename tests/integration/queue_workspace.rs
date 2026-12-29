@@ -28,8 +28,25 @@ fn empty_queue_can_find_a_first_paper_and_return_without_saving() {
     let start = wait(&mut workspace, "Choose a subject or search papers");
     click(&mut workspace, &start, "Reading queue", WIDTH, HEIGHT);
 
-    let queue = wait(&mut workspace, "No papers in the reading queue");
-    assert!(queue.contains("Enter  Find papers"), "{queue}");
+    let message = "No papers in the reading queue";
+    let action = "Enter  Find papers";
+    for (width, height) in [(144, 43), (58, 18)] {
+        let queue = wait_at(&mut workspace, message, width, height);
+        let mut rows = queue.lines().skip_while(|row| !row.contains(message));
+        assert!(rows.nth(2).unwrap().contains(action), "{queue}");
+        assert_eq!(queue.matches(action).count(), 1);
+
+        click(&mut workspace, &queue, action, width, height);
+        wait_at(
+            &mut workspace,
+            "Choose a subject or search papers",
+            width,
+            height,
+        );
+        key(&mut workspace, KeyCode::Esc);
+    }
+
+    wait(&mut workspace, message);
     key(&mut workspace, KeyCode::Enter);
     wait(&mut workspace, "Choose a subject or search papers");
     assert!(workspace.take_discovery_update().is_none());

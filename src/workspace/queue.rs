@@ -565,6 +565,20 @@ impl QueueView {
         self.query.is_empty() && self.paper_ids.is_empty() && !self.loading && !self.has_retry()
     }
 
+    pub(super) fn first_paper_action(&self, area: Rect) -> Option<Rect> {
+        if !self.can_browse() || self.searching() || self.has_undo() {
+            return None;
+        }
+
+        // Leave a blank line after the message and keep the last row free for notices.
+        let offset = HEADING_ROWS + 2;
+        if area.height <= offset + 1 {
+            return None;
+        }
+
+        Some(Rect::new(area.x, area.y + offset, area.width, 1))
+    }
+
     pub(super) fn scroll(&mut self, mouse: MouseEvent) -> bool {
         self.geometry
             .get_mut()

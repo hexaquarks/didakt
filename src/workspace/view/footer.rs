@@ -689,6 +689,20 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         return;
     }
 
+    if workspace.on_reading_queue()
+        && workspace.dashboard.empty()
+        && let Some(row) = workspace
+            .dashboard
+            .queue
+            .first_paper_action(super::pane_with_shortcuts(content))
+    {
+        let mut action = PaneFooter::new(row.width, 1);
+        action.open_shortcut("Find papers");
+        action.dock(row);
+        layout.footer = action;
+        return;
+    }
+
     let available = usize::from(content.height - min_body_rows);
     let content = footer_content(content);
     let queued_project = project_papers && workspace.queue_shortcut_target().is_some();

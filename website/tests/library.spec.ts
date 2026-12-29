@@ -127,6 +127,29 @@ test('save, queue, finish and undo, then remove with confirmation', async ({ pag
     await expect(papers).toHaveCount(2);
 });
 
+test('a queue with no saved papers offers discovery beside the empty message', async ({ page }) => {
+    await start(page);
+    await button(await openTree(page), /Saved papers/).click();
+
+    const papers = page.locator('.open-paper');
+    const count = await papers.count();
+    for (let remaining = count; remaining > 0; remaining--) {
+        await button(page, 'x Remove').click();
+        await button(page.getByRole('dialog'), 'Remove').click();
+        await expect(papers).toHaveCount(remaining - 1);
+    }
+
+    await button(await openTree(page), /Reading queue/).click();
+    await button(page.locator('.empty'), 'Enter Find papers').click();
+
+    const papersTab = button(page, 'Papers');
+    if (await papersTab.isVisible()) {
+        await papersTab.click();
+    }
+
+    await expect(page.getByText('Suggested searches')).toBeVisible();
+});
+
 test('create a project, reject duplicates, add papers and export the whole bibliography', async ({
     page
 }) => {
