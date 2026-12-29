@@ -156,13 +156,15 @@ fn cite_whole_and_partial_writes_report_only_the_originating_request() {
     assert!(workspace.finish_cite_write(false));
     assert!(screen(&workspace).contains("Clipboard unavailable"));
 
-    let copy = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
-    workspace.handle_cite(copy.clone());
+    assert!(screen(&workspace).contains(" c  Copy selection"));
+    workspace.handle_cite(key(KeyCode::Char('c')));
     assert_eq!(workspace.graphics.get_mut().take_clipboard_writes(), ["Au"]);
     assert!(workspace.finish_cite_write(true));
     assert!(screen(&workspace).contains("Selection copied"));
 
+    let copy = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     workspace.handle_cite(copy);
+    assert_eq!(workspace.graphics.get_mut().take_clipboard_writes(), ["Au"]);
     workspace.handle_cite(key(KeyCode::Tab));
     assert!(!workspace.finish_cite_write(true));
     assert!(!screen(&workspace).contains("copied"));

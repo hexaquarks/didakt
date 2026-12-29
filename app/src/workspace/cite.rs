@@ -277,8 +277,9 @@ impl Dialog {
                     return Action::Stay;
                 }
 
+                let copy_key = matches!(key.modifiers, KeyModifiers::NONE | KeyModifiers::CONTROL);
                 match key.code {
-                    KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL && !writing => {
+                    KeyCode::Char('c') if copy_key && !writing => {
                         return self.copy_selection();
                     }
                     KeyCode::Esc => return self.dismiss(),
@@ -546,7 +547,7 @@ impl Dialog {
 
     fn draw_footer(&self, frame: &mut Frame, footer: Rect, controls: &mut Controls) {
         let mut x = footer.x;
-        let full_width = if self.selection.active { 76 } else { 52 };
+        let full_width = if self.selection.active { 71 } else { 52 };
         let compact = footer.width < full_width;
         let label = if compact { "Copy" } else { "Copy citation" };
         let copy = theme::dialog_keys(&[("Enter", label)], true);
@@ -573,7 +574,7 @@ impl Dialog {
             } else {
                 "Copy selection"
             };
-            let excerpt = theme::keycap_action("Ctrl-c", label, theme::dialog());
+            let excerpt = theme::keycap_action("c", label, theme::dialog());
             if excerpt.width() <= usize::from(footer.right().saturating_sub(x)) {
                 controls.excerpt = Rect::new(x, footer.y, excerpt.width() as u16, footer.height);
                 frame.render_widget(excerpt, controls.excerpt);
