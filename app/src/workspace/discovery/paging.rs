@@ -51,6 +51,7 @@ pub(super) enum Fetch {
 
 impl Discovery {
     pub(super) fn request(&mut self, fetch: Option<(Fetch, Query)>) {
+        self.checking_pdfs.clear();
         self.generation += 1;
         let (pending, query) = fetch.unzip();
         self.pending = pending;
@@ -116,6 +117,16 @@ impl Discovery {
         self.paging.next.is_some()
     }
 
+    pub(super) fn add_checking(&mut self, rank: usize, paper: Paper) -> bool {
+        let id = paper.id.clone();
+        if !self.add_readable(rank, paper) {
+            return false;
+        }
+
+        self.checking_pdfs.insert(rank, id);
+        true
+    }
+
     pub(super) fn add_readable(&mut self, rank: usize, paper: Paper) -> bool {
         if !self.include_without_pdf && !paper.id.has_pdf() {
             return false;
@@ -123,6 +134,15 @@ impl Discovery {
 
         // More verified papers can arrive before the final raw page offset.
         self.pending = Some(Fetch::Next);
+        if let Some(id) = self.checking_pdfs.remove(&rank)
+            && id.work_id() == paper.id.work_id()
+            && let Results::Loaded { papers, .. } = &mut self.results
+            && let Some(index) = papers.iter().position(|old| old.id == id)
+        {
+            std::sync::Arc::make_mut(papers)[index] = paper;
+            return true;
+        }
+
         let mut papers = match &self.results {
             Results::Loaded { papers, .. } => {
                 if papers
@@ -269,6 +289,9 @@ impl Discovery {
     pub(super) fn finish_page(&mut self, result: Result<FeedResults, String>) -> bool {
         if self.paging.verified {
             match result {
+                Ok(FeedResults::CheckingPdf { rank, paper }) => {
+                    return self.add_checking(rank, *paper);
+                }
                 Ok(FeedResults::Readable { rank, paper }) => {
                     return self.add_readable(rank, *paper);
                 }
@@ -488,6 +511,59 @@ mod tests {
         assert!(!browse.can_retry());
         assert!(!browse.has_more());
         assert!(browse.take_update().is_none());
+    }
+
+    #[test]
+    fn retry_finishes_in_place_and_a_late_reply_cannot_change_a_new_query() {
+        let mut browse = Discovery {
+            include_without_pdf: true,
+            ..Discovery::default()
+        };
+        let query = Query::new(Route::OpenAlex(None), "birds").unwrap();
+        browse.request(Some((Fetch::Initial, query)));
+        let generation = browse.take_update().unwrap().generation;
+
+        let mut paper = parse_feed(include_str!("../../../tests/fixtures/arxiv/papers.xml"))
+            .unwrap()
+            .remove(0);
+        paper.id = PaperId::record("W123").unwrap();
+        paper.pdf_check_failed = true;
+        paper.pdf_url.clear();
+        let checking = |paper| Completion {
+            generation,
+            result: Ok(FeedResults::CheckingPdf {
+                rank: 0,
+                paper: Box::new(paper),
+            }),
+        };
+        assert!(browse.finish(checking(paper.clone())));
+        assert!(browse.checking_pdf(&paper));
+
+        let mut readable = paper.clone();
+        readable.id = PaperId::openalex("W123", &blake3::hash(b"copy").to_hex()).unwrap();
+        readable.pdf_check_failed = false;
+        let result = || Completion {
+            generation,
+            result: Ok(FeedResults::Readable {
+                rank: 0,
+                paper: Box::new(readable.clone()),
+            }),
+        };
+        assert!(browse.finish(result()));
+        assert_eq!(browse.selected_paper(), Some(&readable));
+        assert_eq!(browse.paging.verified_order.len(), 1);
+        assert!(!browse.checking_pdf(&paper));
+
+        assert!(browse.finish(Completion {
+            generation,
+            result: Ok(FeedResults::Verified { next: None }),
+        }));
+        assert!(browse.pending.is_none());
+        assert!(!browse.has_more());
+
+        browse.request(None);
+        assert!(!browse.finish(checking(paper)));
+        assert!(!browse.finish(result()));
     }
 
     #[test]

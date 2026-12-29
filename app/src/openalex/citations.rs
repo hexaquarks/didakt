@@ -318,7 +318,7 @@ async fn availability(shared: &Shared, works: &[&Work], verify: bool) -> Vec<Cit
         // Keep metadata usable even when an archive pauses during verification.
         let pending = candidates.iter().map(|(_, work)| *work);
         let _ = shared
-            .verify_batch(pending, needed, false, None, |rank, paper| {
+            .verify_batch(pending, needed, false, None, None, |rank, paper| {
                 let index = candidates[rank].0;
                 rows[index] = CitationRow {
                     paper,

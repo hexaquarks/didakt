@@ -46,7 +46,7 @@ use super::{
 
 pub(super) struct PaperPreview<'a> {
     pub paper: &'a Paper,
-    linked: bool,
+    pub(super) linked: bool,
 }
 
 impl<'a> PaperPreview<'a> {

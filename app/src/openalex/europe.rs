@@ -637,6 +637,7 @@ impl Shared {
         key: &str,
         verified: &mut Option<(PaperId, Url)>,
         include_without_pdf: bool,
+        retry: Option<&dyn Fn()>,
     ) -> Result<Option<Paper>, DiscoveryError> {
         let Some((object, url)) = self.resolve_article(key).await? else {
             return Ok(if include_without_pdf {
@@ -658,9 +659,17 @@ impl Shared {
             return Ok(Some(work.paper(id.clone(), url)));
         }
 
-        let transfer = self.cache.stage_article(url.as_str()).await?;
-        let Ok(file) = transfer else {
-            return Ok(work.failed_check(include_without_pdf));
+        // Keep archive pauses separate from transient transfer errors.
+        let transfer = crate::pdf::retry_preview(retry, async || {
+            match self.cache.stage_article(url.as_str()).await {
+                Ok(download) => download.map(Ok),
+                Err(pause) => Ok(Err(pause)),
+            }
+        })
+        .await;
+        let file = match transfer {
+            Ok(result) => result?,
+            Err(_) => return Ok(work.failed_check(include_without_pdf)),
         };
         let Ok(id) = self
             .cache

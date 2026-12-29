@@ -224,7 +224,16 @@ impl Worker {
 
                 // Dropping the future also closes a slow response and its partial file.
                 let changed = std::pin::pin!(incoming.changed());
-                let pending = std::pin::pin!(self.discover(query, |rank, paper| {
+                let checking = |rank, paper| {
+                    let _ = outgoing.send(Completion {
+                        generation: request.generation,
+                        result: Ok(FeedResults::CheckingPdf {
+                            rank,
+                            paper: Box::new(paper),
+                        }),
+                    });
+                };
+                let pending = std::pin::pin!(self.discover(query, &checking, |rank, paper| {
                     let _ = outgoing.send(Completion {
                         generation: request.generation,
                         result: Ok(FeedResults::Readable {
@@ -254,6 +263,7 @@ impl Worker {
     async fn discover(
         &mut self,
         query: Query,
+        checking: &dyn Fn(usize, Paper),
         mut publish: impl FnMut(usize, Paper),
     ) -> Result<FeedResults, DiscoveryError> {
         let url = works::url(&query)
@@ -284,6 +294,7 @@ impl Worker {
                 target,
                 query.include_without_pdf,
                 None,
+                Some(&|index, paper| checking(query.start + index, paper)),
                 |index, paper| {
                     found = true;
                     publish(query.start + index, paper);
@@ -332,6 +343,7 @@ impl Shared {
         target: usize,
         include_without_pdf: bool,
         slots: Option<&tokio::sync::Semaphore>,
+        checking: Option<&dyn Fn(usize, Paper)>,
         mut publish: impl FnMut(usize, Paper),
     ) -> Result<usize, DiscoveryError> {
         let mut remaining = target + MAX_EXTRA_ATTEMPTS;
@@ -394,7 +406,16 @@ impl Shared {
                         Some(slots) => Some(slots.acquire().await.expect("open PDF queue")),
                         None => None,
                     };
-                    (index, self.verify(work, copies, include_without_pdf).await)
+                    let notify = || {
+                        if let Some(send) = checking
+                            && let Some(paper) = work.failed_check(include_without_pdf)
+                        {
+                            send(index, paper);
+                        }
+                    };
+                    let retry = checking.map(|_| &notify as &dyn Fn());
+                    let result = self.verify(work, copies, include_without_pdf, retry).await;
+                    (index, result)
                 });
             }
 
@@ -510,6 +531,7 @@ impl Shared {
         work: &Work,
         copies: Vec<Url>,
         include_without_pdf: bool,
+        retry: Option<&dyn Fn()>,
     ) -> Result<(Option<Paper>, usize), DiscoveryError> {
         let key = work.key().expect("checked work identifier");
 
@@ -519,7 +541,7 @@ impl Shared {
         let mut verified = edition.lock().await;
         if work.article.is_some() {
             let paper = self
-                .verify_article(work, key, &mut verified, include_without_pdf)
+                .verify_article(work, key, &mut verified, include_without_pdf, retry)
                 .await?;
             return Ok((paper, 0));
         }
@@ -539,7 +561,7 @@ impl Shared {
 
         if let Some(deposit) = &work.deposit {
             if let Some(url) = &deposit.file
-                && let Some(id) = self.verify_deposit(deposit, url).await?
+                && let Some(id) = self.verify_deposit(deposit, url, retry).await?
             {
                 *verified = Some((id.clone(), url.clone()));
                 return Ok((Some(work.paper(id, url.clone())), 0));
@@ -548,8 +570,16 @@ impl Shared {
         }
 
         let mut copies = copies.into_iter();
+        let mut interrupted = None;
         while let Some(url) = copies.next() {
-            if let Ok(file) = self.stage_copy(&url, work.doaj.is_some()).await
+            let transfer = self.stage_copy(&url, work.doaj.is_some()).await;
+            if let Err(error) = &transfer
+                && crate::pdf::temporary_failure(error)
+            {
+                interrupted = Some((url, transfer));
+                continue;
+            }
+            if let Ok(file) = transfer
                 && let Ok(id) = self.cache.accept_external(key, file).await
             {
                 *verified = Some((id.clone(), url.clone()));
@@ -558,6 +588,19 @@ impl Shared {
             }
         }
 
+        // Exhaust alternate copies before spending a single retry window on this work.
+        if let Some((url, first)) = interrupted {
+            let transfer = crate::pdf::retry_after_failure(first, retry, async || {
+                self.stage_copy(&url, work.doaj.is_some()).await
+            })
+            .await;
+            if let Ok(file) = transfer
+                && let Ok(id) = self.cache.accept_external(key, file).await
+            {
+                *verified = Some((id.clone(), url.clone()));
+                return Ok((Some(work.paper(id, url)), 0));
+            }
+        }
         Ok((work.failed_check(include_without_pdf), 0))
     }
 }
@@ -602,7 +645,7 @@ mod tests {
         runtime.block_on(async {
             let edition = shared.edition("W1");
             let pending = edition.lock().await;
-            let waiting = std::pin::pin!(shared.verify(&work, work.copies(), false));
+            let waiting = std::pin::pin!(shared.verify(&work, work.copies(), false, None));
             let ready = std::pin::pin!(std::future::ready(()));
             let Either::Right(((), waiting)) = select(waiting, ready).await else {
                 panic!("A second verifier bypassed the active transfer");
@@ -721,7 +764,7 @@ mod tests {
             .unwrap();
         let mut published = Vec::new();
         let result = runtime
-            .block_on(worker.discover(query, |rank, paper| {
+            .block_on(worker.discover(query, &|_, _| {}, |rank, paper| {
                 published.push((rank, paper.id, paper.pdf_url));
             }))
             .unwrap();
@@ -767,7 +810,7 @@ mod tests {
             .unwrap();
         let mut published = Vec::new();
         let result = runtime
-            .block_on(worker.discover(query.clone(), |rank, paper| {
+            .block_on(worker.discover(query.clone(), &|_, _| {}, |rank, paper| {
                 published.push((rank, paper.id))
             }))
             .unwrap();
@@ -775,7 +818,9 @@ mod tests {
         assert!(matches!(result, FeedResults::Verified { next: None }));
 
         let error = runtime
-            .block_on(worker.discover(query.page(PAGE_SIZE), |_, _| panic!("unexpected paper")))
+            .block_on(worker.discover(query.page(PAGE_SIZE), &|_, _| {}, |_, _| {
+                panic!("unexpected paper")
+            }))
             .unwrap_err();
         assert_eq!(error, DiscoveryError::Failed(RATE_LIMIT.into()));
     }
@@ -821,7 +866,7 @@ mod tests {
         let edition = shared.edition("W26");
         let mut hold = Some(edition.blocking_lock());
         let mut published = Vec::new();
-        let discovery = worker.discover(query, |rank, paper| {
+        let discovery = worker.discover(query, &|_, _| {}, |rank, paper| {
             published.push((rank, paper.id.work_id().to_owned()));
             hold.take();
         });
@@ -874,7 +919,7 @@ mod tests {
             .build()
             .unwrap();
         let result = runtime
-            .block_on(worker.discover(query, |_, _| panic!("unreachable copy")))
+            .block_on(worker.discover(query, &|_, _| {}, |_, _| panic!("unreachable copy")))
             .unwrap();
         assert!(matches!(
             result,

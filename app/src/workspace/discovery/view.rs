@@ -217,10 +217,21 @@ pub(in crate::workspace) fn draw(
     {
         hits.preview_bounds = bounds;
         let mut preview = discovery.preview.borrow_mut();
+        let target = PaperPreview::new(paper, workspace.dashboard.saved());
+        if discovery.checking_pdf(paper) && !target.linked {
+            loading.draw(
+                frame,
+                bounds.inner(THUMBNAIL_MARGIN),
+                Surface::Discover,
+                &paper.id,
+                None,
+            );
+            return;
+        }
         draw_preview_thumbnail(
             frame,
             bounds,
-            PaperPreview::new(paper, workspace.dashboard.saved()),
+            target,
             &mut preview,
             loading,
             Surface::Discover,
@@ -1969,10 +1980,14 @@ fn draw_papers(
             let paper = &papers[index];
             let (area, gap) = item_area(area, index);
             let selected = index == discovery.result_cursor;
-            let pdf_notice = if show_pdf_notice && !paper.id.has_pdf() {
+            let pdf_notice = if show_pdf_notice && notice_width > 0 && !paper.id.has_pdf() {
                 let preview = PaperPreview::new(paper, saved);
-                let notice = preview.record_label(notice_width as u16);
-                (notice.len() <= notice_width).then_some(notice)
+                if discovery.checking_pdf(paper) && !preview.linked {
+                    Some(workspace.pdf_loading.text_glyph(Surface::Discover, area))
+                } else {
+                    let notice = preview.record_label(notice_width as u16);
+                    (notice.len() <= notice_width).then_some(notice)
+                }
             } else {
                 None
             };
@@ -2450,7 +2465,7 @@ fn paper_item(
     let title = render_prose(&paper.title);
     let mut lines = title::lines(&title, width, title_rows, terms, title_style);
     if let Some(notice) = pdf_notice {
-        let notice_columns = PDF_NOTICE_GAP.len() + notice.len();
+        let notice_columns = PDF_NOTICE_GAP.len() + Line::raw(notice).width();
         let title_width = width - notice_columns;
 
         // Keep the normal wrap if the final title line already has space for the notice.

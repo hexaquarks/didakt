@@ -152,6 +152,7 @@ impl From<&str> for DiscoveryError {
 
 #[derive(Debug)]
 pub enum FeedResults {
+    CheckingPdf { rank: usize, paper: Box<Paper> },
     // A verified copy can be shown while other candidates are still in flight.
     Readable { rank: usize, paper: Box<Paper> },
     Skipped { next: Option<usize> },

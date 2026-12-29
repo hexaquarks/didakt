@@ -70,6 +70,7 @@ pub(super) struct Discovery {
     generation: u64,
     update: Option<Request>,
     pending: Option<Fetch>,
+    checking_pdfs: std::collections::HashMap<usize, PaperId>,
     cache: cache::Cache,
     results: Results,
     paging: paging::Paging,
@@ -1374,9 +1375,20 @@ impl Discovery {
         Some(request)
     }
 
+    fn checking_pdf(&self, paper: &Paper) -> bool {
+        self.checking_pdfs.values().any(|id| id == &paper.id)
+    }
+
     pub(super) fn finish(&mut self, completion: Completion) -> bool {
         if completion.generation != self.generation {
             return false;
+        }
+
+        if !matches!(
+            completion.result,
+            Ok(FeedResults::CheckingPdf { .. } | FeedResults::Readable { .. })
+        ) {
+            self.checking_pdfs.clear();
         }
 
         match self.pending.take() {
@@ -1420,6 +1432,7 @@ impl Discovery {
                 self.finish_verification(next);
                 return true;
             }
+            Ok(FeedResults::CheckingPdf { rank, paper }) => return self.add_checking(rank, *paper),
             Ok(FeedResults::Readable { rank, paper }) => return self.add_readable(rank, *paper),
             Ok(FeedResults::Papers(papers)) => {
                 self.load_first_page(papers, false);

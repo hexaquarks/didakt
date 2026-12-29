@@ -25,7 +25,7 @@ pub(crate) mod search;
 pub(crate) use external::{
     ArchiveRestriction, MAX_PDF_BYTES, check_edition, external_url, publisher_url,
 };
-pub(crate) use preview::PreviewPdf;
+pub(crate) use preview::{PreviewPdf, retry_after_failure, retry_preview, temporary_failure};
 pub(crate) use revision::CachedPdfRevision;
 
 #[derive(Debug)]
