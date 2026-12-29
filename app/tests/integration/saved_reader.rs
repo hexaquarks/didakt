@@ -1951,12 +1951,97 @@ fn refresh_and_resize_do_not_save_without_reader_movement() {
 }
 
 #[test]
+fn missing_pdf_offers_the_abstract_and_returns_to_the_filtered_saved_paper() {
+    let profile = TestProfile::new();
+    let mut workspace = saved_dashboard(&profile, &["Atlas", "Binary stars"]);
+    let path = profile.cache_dir().join("2501.01234v1.pdf");
+    fs::remove_file(&path).unwrap();
+
+    press(&mut workspace, KeyCode::Char('/'));
+    assert!(workspace.handle_paste("Atla".into()));
+    press(&mut workspace, KeyCode::Enter);
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_screen(&mut workspace, "PDF unavailable");
+    press(&mut workspace, KeyCode::Char('r'));
+    let failed = render(&workspace);
+    assert!(failed.contains("Abstract"), "{failed}");
+    assert!(!failed.contains("Retry") && !failed.contains("URL"));
+
+    let screen = Rect::new(0, 0, 120, 28);
+    let abstract_button = dashboard_label(&workspace, screen, "Abstract");
+    click(&mut workspace, screen, abstract_button);
+    wait_for_screen(&mut workspace, "Only the abstract.");
+    assert!(!render(&workspace).contains("PDF available"));
+
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Char('i'));
+    wait_for_screen(&mut workspace, "Only the abstract.");
+    press(&mut workspace, KeyCode::Esc);
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_screen(&mut workspace, "Enter  Open");
+    let filtered = render(&workspace);
+    assert!(
+        filtered.contains("1 of 2") && filtered.contains("Search  Atla"),
+        "{filtered}"
+    );
+    assert_selected(&workspace, screen, "Atlas");
+
+    fs::write(path, PDF).unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_page(&mut workspace, PAGE_ONE);
+}
+
+#[test]
+fn unavailable_browse_pdf_without_summary_returns_to_the_selected_result() {
+    use std::io::Write;
+
+    let profile = TestProfile::new();
+    let server = PdfServer::new();
+    let mut workspace = saved_dashboard(&profile, &["Atlas"]);
+    let mut paper = seed_uncached_paper(&profile, &server, 2);
+    paper.summary.clear();
+    tab_shortcut(&mut workspace, 'n');
+    select_tab_result(&mut workspace, paper.clone());
+
+    let (_, mut request) = server.accept();
+    request
+        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    wait_for_screen(&mut workspace, "PDF unavailable");
+    let screen = Rect::new(0, 0, 58, 18);
+    let failed = render_at(&workspace, screen.width, screen.height);
+    assert!(
+        !failed.contains("Retry") && !failed.contains("Abstract"),
+        "{failed}"
+    );
+    press(&mut workspace, KeyCode::Char('r'));
+    server.assert_no_request();
+
+    let back = dashboard_label(&workspace, screen, "Back");
+    click(&mut workspace, screen, back);
+    let results = render(&workspace);
+    assert!(
+        results.contains("Held PDF") && !results.contains("PDF unavailable"),
+        "{results}"
+    );
+
+    fs::write(profile.cache_dir().join(format!("{}.pdf", paper.id)), PDF).unwrap();
+    press(&mut workspace, KeyCode::Enter);
+    wait_for_page(&mut workspace, PAGE_ONE);
+    assert_eq!(workspace.active_document().unwrap().0.id, paper.id);
+}
+
+#[test]
 fn the_reader_can_retry_a_failed_open_with_the_cached_pdf() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
     let mut paper = profile.paper("Unavailable paper", 1);
     paper.id = PaperId::new("2501.02345", NonZeroU32::MIN);
+    let server = PdfServer::new();
+    paper.pdf_url = server.url(&paper.id);
     workspace.open(paper);
+    let (_, request) = server.accept();
+    rate_limit_pdf(request);
 
     wait_for_screen(&mut workspace, "Download failed");
     workspace.open(profile.paper("Working paper", 1));
@@ -3415,6 +3500,26 @@ fn a_slow_download_cannot_replace_a_newer_open_paper() {
 }
 
 #[test]
+fn a_protected_damaged_copy_does_not_offer_replacement() {
+    let profile = TestProfile::new();
+    let server = PdfServer::new();
+    let mut paper = profile.paper("Shared PDF", 1);
+    paper.pdf_url = server.url(&paper.id);
+
+    let path = profile.cache_dir().join(format!("{}.pdf", paper.id));
+    fs::write(&path, b"damaged").unwrap();
+    fs::hard_link(&path, profile.cache_dir().join("shared.pdf")).unwrap();
+
+    let mut workspace = profile.workspace();
+    workspace.open(paper);
+    wait_for_screen(&mut workspace, "No replacement available");
+    assert!(!render(&workspace).contains("Retry"));
+    press(&mut workspace, KeyCode::Char('r'));
+    server.assert_no_request();
+    assert_eq!(fs::read(path).unwrap(), b"damaged");
+}
+
+#[test]
 fn retry_replaces_a_corrupt_cached_pdf_only_after_validating_the_download() {
     let profile = TestProfile::new();
     let mut workspace = profile.workspace();
@@ -3426,13 +3531,16 @@ fn retry_replaces_a_corrupt_cached_pdf_only_after_validating_the_download() {
     fs::write(&original, corrupt).unwrap();
 
     workspace.open(paper);
-    wait_for_screen(&mut workspace, "Could not open PDF");
+    wait_for_screen(&mut workspace, "Local PDF damaged");
+    assert!(render(&workspace).contains("checks a new copy"));
     server.assert_no_request();
 
-    press(&mut workspace, KeyCode::Char('r'));
+    let screen = Rect::new(0, 0, 120, 28);
+    let retry = dashboard_label(&workspace, screen, "Retry");
+    click(&mut workspace, screen, retry);
     let (_, connection) = server.accept();
     respond_pdf(connection, b"This replacement is invalid");
-    wait_for_screen(&mut workspace, "Could not open PDF");
+    wait_for_screen(&mut workspace, "Replacement failed validation");
     assert_eq!(fs::read(&original).unwrap(), corrupt);
 
     press(&mut workspace, KeyCode::Char('r'));
@@ -3454,7 +3562,7 @@ fn a_pending_repair_preserves_a_valid_copy_published_in_the_meantime() {
     fs::write(&original, b"Corrupt PDF").unwrap();
 
     workspace.open(paper);
-    wait_for_screen(&mut workspace, "Could not open PDF");
+    wait_for_screen(&mut workspace, "Local PDF damaged");
     press(&mut workspace, KeyCode::Char('r'));
     let (_, connection) = server.accept();
 
@@ -3507,7 +3615,7 @@ fn reopening_a_held_download_waits_for_explicit_retry_after_failure() {
     rate_limit_pdf(first);
     wait_until_screen(&mut workspace, |screen| {
         assert!(server.try_accept().is_none(), "Unexpected automatic retry");
-        screen.contains("429") && screen.contains("Retry")
+        screen.contains("Download failed") && screen.contains("Retry")
     });
 
     press(&mut workspace, KeyCode::Char('r'));
@@ -3613,11 +3721,12 @@ fn a_six_row_reader_keeps_space_for_body_and_open_errors() {
     let unavailable = profile.paper(long_title, 2);
     fs::remove_file(profile.cache_dir().join(format!("{}.pdf", unavailable.id))).unwrap();
     workspace.open(unavailable);
-    wait_for_screen(&mut workspace, "Download failed");
+    wait_for_screen(&mut workspace, "PDF unavailable");
 
     let failed = render_at(&workspace, 42, 6);
-    assert!(failed.contains("Download failed"));
-    assert!(failed.contains("Retry"));
+    assert!(failed.contains("PDF unavailable"), "{failed}");
+    assert!(failed.contains("Abstract"), "{failed}");
+    assert!(!failed.contains("Retry"));
 }
 
 fn seed_uncached_paper(profile: &TestProfile, server: &PdfServer, version: u32) -> Paper {

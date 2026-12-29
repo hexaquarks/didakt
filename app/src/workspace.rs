@@ -909,7 +909,7 @@ impl Workspace {
             }
 
             let focus_notes = reader.focus_notes_on_open;
-            if restoring && reader.can_retry() && self.focus.get() == Focus::Assistant {
+            if restoring && reader.failed() && self.focus.get() == Focus::Assistant {
                 self.focus_pane(Focus::Content);
             }
             if !restoring {

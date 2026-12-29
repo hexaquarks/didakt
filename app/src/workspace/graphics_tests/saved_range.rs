@@ -78,7 +78,7 @@ fn missing_or_invalid_replacement_does_not_resurrect_a_queued_document() {
 
         workspace.open(paper.clone());
         wait_for_open(&mut workspace);
-        assert!(workspace.reader.as_ref().unwrap().can_retry());
+        assert!(workspace.reader.as_ref().unwrap().failed());
 
         workspace.return_from_paper();
         fs::write(path, PDF).unwrap();

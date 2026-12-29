@@ -28,6 +28,31 @@ pub(crate) use external::{
 pub(crate) use preview::PreviewPdf;
 pub(crate) use revision::CachedPdfRevision;
 
+#[derive(Debug)]
+pub(crate) enum RepairStatus {
+    Available,
+    Protected,
+    Rejected,
+}
+
+#[derive(Debug)]
+pub(crate) struct DamagedCopy {
+    pub(crate) repair: RepairStatus,
+    cause: io::Error,
+}
+
+impl std::fmt::Display for DamagedCopy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.cause.fmt(formatter)
+    }
+}
+
+impl std::error::Error for DamagedCopy {}
+
+pub(crate) fn has_download_url(source: &str) -> bool {
+    Url::parse(source).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+}
+
 const PDF_USER_AGENT: &str = concat!("Didakt/", env!("CARGO_PKG_VERSION"));
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -87,7 +112,19 @@ impl PdfCache {
         };
 
         download_started();
-        let (staged, dimensions) = self.stage_download(id, url)?;
+        let (staged, dimensions) = self.stage_download(id, url).map_err(|error| {
+            if repair_target.is_some() && error.kind() == io::ErrorKind::InvalidData {
+                return io::Error::new(
+                    error.kind(),
+                    DamagedCopy {
+                        repair: RepairStatus::Rejected,
+                        cause: error,
+                    },
+                );
+            }
+            error
+        })?;
+
         if let Some(target) = repair_target {
             return replace_corrupt_pdf(id, path, target, staged, dimensions);
         }
@@ -146,7 +183,17 @@ impl PdfCache {
                 CachedPdf::Corrupt { target, .. } if repair && target.can_replace(&path)? => {
                     Some(target)
                 }
-                CachedPdf::Corrupt { error, .. } => return Err(error),
+                CachedPdf::Corrupt { target, error } => {
+                    let damage = DamagedCopy {
+                        repair: if !repair && target.can_replace(&path).unwrap_or(false) {
+                            RepairStatus::Available
+                        } else {
+                            RepairStatus::Protected
+                        },
+                        cause: error,
+                    };
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, damage));
+                }
             }
         } else {
             if let Some(staged) = self.previews.take(id)
@@ -447,9 +494,12 @@ fn read_open_geometry(file: fs::File, path: &Path) -> io::Result<PageGeometry> {
         command.arg(path::absolute(path)?);
     }
 
-    let output = command
-        .output()
-        .map_err(|error| io::Error::other(format!("Could not run MuPDF (mutool run): {error}")))?;
+    let output = command.output().map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("Could not run MuPDF (mutool run): {error}"),
+        )
+    })?;
 
     parse_page_dimensions(output)
 }
@@ -823,8 +873,8 @@ fn digest_file(file: &fs::File) -> io::Result<String> {
 }
 
 fn versioned_url(id: &PaperId, source: &str) -> io::Result<Url> {
-    let url = Url::parse(source)
-        .map_err(|error| io::Error::other(format!("Download failed: invalid PDF URL: {error}")))?;
+    let url =
+        Url::parse(source).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
 
     Ok(id.pin_arxiv_pdf_url(url))
 }
@@ -865,7 +915,25 @@ fn download(id: &PaperId, url: Url, staged: &mut NamedTempFile) -> io::Result<()
 }
 
 fn download_error(error: reqwest::Error) -> io::Error {
-    io::Error::other(format!("Download failed: {error}"))
+    let kind = if error.is_builder()
+        || error.is_redirect()
+        || error.status().is_some_and(permanent_status)
+    {
+        io::ErrorKind::InvalidInput
+    } else {
+        io::ErrorKind::ConnectionAborted
+    };
+    io::Error::new(kind, error.without_url())
+}
+
+fn permanent_status(status: reqwest::StatusCode) -> bool {
+    use reqwest::StatusCode;
+
+    status.is_client_error()
+        && !matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        )
 }
 
 fn extract_text(pdf: &Path, page_count: usize) -> io::Result<Vec<String>> {

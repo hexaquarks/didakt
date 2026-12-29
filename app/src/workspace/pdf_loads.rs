@@ -30,7 +30,7 @@ struct LoadRequest {
     url: String,
     mode: LoadMode,
     cache_checked: bool,
-    prior_error: Option<String>,
+    prior_error: Option<io::ErrorKind>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,7 +97,7 @@ impl PdfLoads {
             {
                 // Recheck local replacements without retrying a failed transfer.
                 if let Err(error) = outcome {
-                    next.prior_error = Some(error.to_string());
+                    next.prior_error = Some(error.kind());
                 }
                 return false;
             }
@@ -188,7 +188,7 @@ impl PdfLoads {
                 let repair = matches!(request.mode, LoadMode::Retry);
                 let outcome = match (scope, request.prior_error) {
                     (_, Some(error)) => match cache.open_cached(&request.id, repair) {
-                        Ok(None) => Err(io::Error::other(error)),
+                        Ok(None) => Err(error.into()),
                         result => result,
                     },
                     (LoadScope::CacheOnly, None) => cache.open_cached(&request.id, repair),

@@ -133,7 +133,11 @@ fn public_address(ip: Ipv4Addr) -> bool {
 }
 
 fn unavailable() -> io::Error {
-    io::Error::other("No accessible external PDF")
+    io::Error::new(io::ErrorKind::InvalidInput, "No accessible external PDF")
+}
+
+fn publisher_paused() -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, unavailable())
 }
 
 async fn request(url: Url) -> io::Result<reqwest::Response> {
@@ -155,7 +159,7 @@ async fn request(url: Url) -> io::Result<reqwest::Response> {
         .build()
         .map_err(|_| unavailable())?;
 
-    client.get(url).send().await.map_err(|_| unavailable())
+    client.get(url).send().await.map_err(super::download_error)
 }
 
 #[derive(Debug)]
@@ -216,7 +220,7 @@ impl Publishers {
         let host = self.host(url.domain().ok_or_else(unavailable)?.trim_end_matches('.'))?;
         let mut state = host.lock_owned().await;
         if state.retry > Some(tokio::time::Instant::now()) {
-            return Err(unavailable());
+            return Err(publisher_paused());
         }
         if let Some(next) = state.next {
             tokio::time::sleep_until(next).await;
@@ -243,6 +247,9 @@ fn check_response(
         let delay = crate::openalex::retry_after(headers);
         if matches!(status.as_u16(), 401 | 403 | 429 | 451 | 503) || delay.is_some() {
             host.restrict(delay);
+            if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                return Err(publisher_paused());
+            }
             return Err(unavailable());
         }
     }
@@ -319,6 +326,10 @@ async fn fetch(
             continue;
         }
 
+        if let Err(error) = response.error_for_status_ref() {
+            return Err(super::download_error(error));
+        }
+
         if !response.status().is_success()
             || response
                 .content_length()
@@ -328,7 +339,7 @@ async fn fetch(
         }
 
         let mut received = 0;
-        while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        while let Some(chunk) = response.chunk().await.map_err(super::download_error)? {
             if chunk.len() > MAX_PDF_BYTES - received {
                 return Err(unavailable());
             }

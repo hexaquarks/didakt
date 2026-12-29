@@ -20,6 +20,7 @@ use crate::workspace::{
         NOTES_RETRY_KEY, OPEN_NOTEBOOK_HINT, OPEN_QUEUE_HINT, Prefix, REMOVE_PAPER_HINT,
         REMOVE_PAPER_KEY, SETTINGS_KEY,
     },
+    reader::Recovery,
     sidebar::Destination,
     text::{trailing_excerpt, wrapped_excerpt},
 };
@@ -1396,8 +1397,11 @@ fn pdf_controls(workspace: &Workspace, footer: &mut PaneFooter) {
             pdf_back_control(footer, queued, "Clear");
         } else {
             footer.shortcut(StatusCommand::Key(KeyCode::Esc), "Esc", "Back");
-            if reader.is_some_and(|reader| reader.can_retry()) {
-                footer.shortcut(StatusCommand::Key(KeyCode::Char('r')), "r", "Retry");
+            if let Some(action) = reader.and_then(|reader| reader.recovery())
+                && action != Recovery::Back
+            {
+                let (key, caption, label) = action.control();
+                footer.shortcut(StatusCommand::Key(key), caption, label);
             }
         }
         return;

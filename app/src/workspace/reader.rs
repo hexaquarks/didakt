@@ -105,7 +105,82 @@ enum ReaderPurpose {
 enum LoadState {
     Loading { downloading: bool },
     Ready(PdfDocument),
-    Failed(String),
+    Failed(OpenFailure),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Recovery {
+    Retry,
+    Abstract,
+    Back,
+}
+
+impl Recovery {
+    pub(super) fn control(self) -> (KeyCode, &'static str, &'static str) {
+        match self {
+            Self::Retry => (KeyCode::Char('r'), "r", "Retry"),
+            Self::Abstract => (KeyCode::Char('i'), "i", "Abstract"),
+            Self::Back => (KeyCode::Esc, "Esc", "Back"),
+        }
+    }
+}
+
+struct OpenFailure {
+    message: String,
+    retry: bool,
+}
+
+impl OpenFailure {
+    fn new(paper: &Paper, error: io::Error, restoring: bool) -> Self {
+        use crate::pdf::{DamagedCopy, RepairStatus, has_download_url};
+        use io::ErrorKind;
+
+        let source = has_download_url(&paper.pdf_url);
+        let damage = error
+            .get_ref()
+            .and_then(|cause| cause.downcast_ref::<DamagedCopy>());
+        let (message, retry) = if matches!(paper.id, crate::paper::PaperId::Zotero { .. }) {
+            (
+                "Local PDF unavailable. Check the original or import it again.",
+                false,
+            )
+        } else if let Some(damage) = damage {
+            match damage.repair {
+                RepairStatus::Available if source => (
+                    "Local PDF damaged. Retry checks a new copy before replacing it.",
+                    true,
+                ),
+                RepairStatus::Rejected => (
+                    "Replacement failed validation. The local file was kept.",
+                    true,
+                ),
+                _ => ("Local PDF damaged. No replacement available.", false),
+            }
+        } else {
+            match error.kind() {
+                ErrorKind::Unsupported => {
+                    ("Cannot run mutool. Check the MuPDF installation.", true)
+                }
+                ErrorKind::NotFound if restoring && source => ("PDF not saved locally.", true),
+                ErrorKind::InvalidInput | ErrorKind::PermissionDenied => {
+                    ("PDF unavailable.", false)
+                }
+                ErrorKind::InvalidData => ("PDF could not be verified.", false),
+                ErrorKind::WouldBlock => ("PDF unavailable right now. Retry later.", true),
+                ErrorKind::ConnectionAborted | ErrorKind::TimedOut => (
+                    "Download failed. Check your connection or retry later.",
+                    true,
+                ),
+                _ if !source => ("PDF unavailable.", false),
+                _ => ("Could not open PDF.", true),
+            }
+        };
+
+        Self {
+            message: message.into(),
+            retry,
+        }
+    }
 }
 
 pub(super) enum Action {
@@ -177,11 +252,18 @@ impl Reader {
 
     pub(super) fn finish_open(&mut self, result: io::Result<PdfDocument>, resume: ReadingPosition) {
         self.reset_navigation();
+        let result = result.map_err(|error| OpenFailure::new(&self.paper, error, self.restoring));
         let result = match &self.purpose {
             ReaderPurpose::Pinned(source) => result
-                .map_err(|error| io::Error::new(error.kind(), format!("{source}: {error}")))
+                .map_err(|mut failure| {
+                    failure.message = format!("{source}: {}", failure.message);
+                    failure
+                })
                 .and_then(|document| {
-                    let page = source.page_in(&document)?;
+                    let page = source.page_in(&document).map_err(|error| OpenFailure {
+                        message: error.to_string(),
+                        retry: false,
+                    })?;
                     let position = ReadingPosition {
                         page: page.get(),
                         ..ReadingPosition::default()
@@ -203,7 +285,7 @@ impl Reader {
 
                 LoadState::Ready(document)
             }
-            Err(error) => LoadState::Failed(error.to_string()),
+            Err(error) => LoadState::Failed(error),
         };
     }
 
@@ -220,8 +302,22 @@ impl Reader {
         }
     }
 
-    pub(super) fn can_retry(&self) -> bool {
+    pub(super) fn failed(&self) -> bool {
         matches!(self.state, LoadState::Failed(_))
+    }
+
+    pub(super) fn recovery(&self) -> Option<Recovery> {
+        let LoadState::Failed(failure) = &self.state else {
+            return None;
+        };
+
+        if failure.retry {
+            Some(Recovery::Retry)
+        } else if !self.paper.summary.trim().is_empty() {
+            Some(Recovery::Abstract)
+        } else {
+            Some(Recovery::Back)
+        }
     }
 
     pub(super) fn handle_key(
@@ -229,7 +325,7 @@ impl Reader {
         key: KeyCode,
         graphics: &mut PageGraphics,
     ) -> Option<Action> {
-        if key == KeyCode::Char('r') && self.can_retry() {
+        if key == KeyCode::Char('r') && self.recovery() == Some(Recovery::Retry) {
             return Some(Action::Retry);
         }
 
@@ -519,15 +615,19 @@ impl Reader {
                     );
                     draw_empty_state(frame, body, &location);
                 } else {
-                    draw_empty_state(frame, body, error);
+                    draw_empty_state(frame, body, &error.message);
                 }
                 GraphicsStatus::Failed
             }
         };
 
-        let retry_visible = self.can_retry() || graphics.can_retry() || graphics.text_failed();
-        let message = if retry_visible {
-            theme::keycap_action("r", "Retry", theme::primary_action())
+        let action = self.recovery().or_else(|| {
+            (graphics.can_retry() || graphics.text_failed()).then_some(Recovery::Retry)
+        });
+
+        let message = if let Some(action) = action {
+            let (_, caption, label) = action.control();
+            theme::keycap_action(caption, label, theme::primary_action())
         } else if status == GraphicsStatus::Failed {
             Line::raw("PDF failed").fg(theme::ERROR)
         } else if let Some((message, _)) = graphics.selection_status() {
@@ -577,7 +677,10 @@ impl Reader {
         };
         self.draw_toolbar(frame, controls, graphics, pages_visible, viewer);
 
-        if self.document().is_none() && matches!(self.purpose, ReaderPurpose::Pinned(_)) {
+        if self.document().is_none()
+            && matches!(self.purpose, ReaderPurpose::Pinned(_))
+            && action != Some(Recovery::Back)
+        {
             let back = theme::keycap_action("Esc", "Back", theme::text());
             let rect = Rect {
                 width: controls.width.min(back.width() as u16),
@@ -592,10 +695,9 @@ impl Reader {
             ..feedback
         };
         frame.render_widget(message, rect);
-        if retry_visible {
-            self.toolbar_keys
-                .borrow_mut()
-                .push((rect, KeyCode::Char('r')));
+        if let Some(action) = action {
+            let (key, _, _) = action.control();
+            self.toolbar_keys.borrow_mut().push((rect, key));
         }
     }
 

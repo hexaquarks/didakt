@@ -25,7 +25,7 @@ use super::{
     notebook_sources::SourceLink,
     paper_side,
     queue::FilterControl,
-    reader::ToolbarInput,
+    reader::{Recovery, ToolbarInput},
     research::SavedMemberships,
     settings::SettingsDialog,
     shortcut_help::ShortcutHelp,
@@ -417,7 +417,9 @@ impl Workspace {
             && self.browse.is_none()
             && !self.overlay_open()
             && let Some(reader) = &mut self.reader
-            && reader.document().is_some()
+            && (reader.document().is_some()
+                || (key.code == KeyCode::Char('i')
+                    && reader.recovery() == Some(Recovery::Abstract)))
         {
             if reader.link_key(key, self.graphics.get_mut()) {
                 return ControlFlow::Continue(());
@@ -2032,6 +2034,13 @@ impl Workspace {
         match key {
             KeyCode::Char('i') => {
                 self.paper_information = self.reader.as_ref().map(|reader| {
+                    if reader.failed() {
+                        return super::paper_information::Dialog::with_availability(
+                            &reader.paper,
+                            "PDF unavailable",
+                        );
+                    }
+
                     let preview =
                         super::library::PaperPreview::new(&reader.paper, self.dashboard.saved());
                     super::paper_information::Dialog::new(preview)
