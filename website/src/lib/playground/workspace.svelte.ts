@@ -29,6 +29,7 @@ export type Collection =
 export type Dialog =
     | 'actions'
     | 'projects'
+    | 'about'
     | 'shortcuts'
     | 'reset'
     | 'paper'

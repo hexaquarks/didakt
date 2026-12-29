@@ -1,3 +1,5 @@
+mod brand;
+
 use std::{cell::RefCell, collections::HashSet};
 
 use crossterm::event::{KeyCode, MouseEvent};
@@ -226,6 +228,7 @@ impl Default for SidebarIcons {
 
 #[derive(Default)]
 pub(super) struct Sidebar {
+    pub(super) brand: brand::Brand,
     icons: SidebarIcons,
     selected: Entry,
     following_open: bool,
@@ -432,6 +435,7 @@ impl Sidebar {
         let mut scroll = self.scroll.borrow_mut();
         let mut hits = self.hits.borrow_mut();
         hits.clear();
+        self.brand.bounds.set(Rect::ZERO);
 
         if area.is_empty() {
             scroll.clear_geometry();
@@ -457,7 +461,7 @@ impl Sidebar {
             .active_projects
             .first()
             .map_or(0, |_| STANDARD_ENTRY_ROWS);
-        let content = draw_brand(frame, area, grouped_height + project_rows);
+        let content = draw_brand(&self.brand, frame, area, grouped_height + project_rows);
         let entries = self.entries(favorites);
         let selected = self.selection_index(&entries);
 
@@ -964,7 +968,12 @@ fn section_heading(entry: Entry, visible: bool) -> Option<(&'static str, u16)> {
     }
 }
 
-fn draw_brand(frame: &mut Frame, mut area: Rect, grouped_height: u16) -> Rect {
+fn draw_brand(
+    brand: &brand::Brand,
+    frame: &mut Frame,
+    mut area: Rect,
+    grouped_height: u16,
+) -> Rect {
     if area.width > 1 {
         area.x += 1;
         area.width -= 1;
@@ -973,8 +982,7 @@ fn draw_brand(frame: &mut Frame, mut area: Rect, grouped_height: u16) -> Rect {
         area.width -= 1;
     }
     if area.height >= BRAND_ROWS + grouped_height {
-        let brand_style = theme::title(true).fg(theme::ACCENT);
-        frame.render_widget(Line::styled(" didakt", brand_style), area);
+        brand.draw(frame, area);
         return below_header(area, BRAND_ROWS);
     }
 
@@ -1031,7 +1039,7 @@ mod tests {
     fn brand_uses_bold_accent_text() {
         let buffer = draw(&Sidebar::default(), 24, 28, &[]);
 
-        for (offset, letter) in "didakt".chars().enumerate() {
+        for (offset, letter) in "DIDAKT".chars().enumerate() {
             let cell = &buffer[(2 + offset as u16, 0)];
             assert_eq!(cell.symbol(), letter.to_string());
             assert_eq!(cell.fg, theme::ACCENT);

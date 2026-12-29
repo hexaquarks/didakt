@@ -61,6 +61,7 @@
         'remove-member': 'Remove from project?',
         'project-actions': 'Actions',
         'add-papers': 'Add saved papers',
+        about: 'About Didakt',
         shortcuts: 'Playground keys',
         paper: 'Paper details',
         remove: 'Remove from library?',
@@ -70,6 +71,7 @@
     };
 
     const commands = [
+        ['prefix A', 'About Didakt'],
         ['prefix n', 'Browse'],
         ['prefix r / p', 'Library tree / PDF'],
         ['prefix 1 / 2 / 3', 'AI Chat / Notes / Citations'],
@@ -614,6 +616,11 @@
                 PDF thumbnails <span>{w.thumbnails ? 'On' : 'Off'}</span>
             </button>
         </div>
+    {:else if kind === 'about'}
+        <p>Didakt {import.meta.env.DIDAKT_VERSION}</p>
+        <a href="https://github.com/hexaquarks/didakt" target="_blank" rel="noopener noreferrer">
+            View on GitHub <ArrowUpRight size={14} />
+        </a>
     {:else if kind === 'shortcuts'}
         <dl>
             {#each commands as [key, action]}

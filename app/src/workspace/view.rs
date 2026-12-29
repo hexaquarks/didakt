@@ -312,6 +312,19 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
             allow_hover: !workspace.overlay_open(),
         },
     );
+    if !workspace.overlay_open() {
+        let bounds = workspace.sidebar.brand.bounds.get();
+        if workspace
+            .hover
+            .borrow()
+            .register(bounds, frame.area())
+            .is_some()
+        {
+            frame
+                .buffer_mut()
+                .set_style(bounds, Style::new().bg(theme::HOVER_ROW));
+        }
+    }
     workspace.draw_tabs(frame, layout.tabs);
     if workspace.browse.is_some() {
         workspace.dashboard.hide();
@@ -374,7 +387,9 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
     let hover = workspace.hover.borrow();
 
     // Use the same precedence as mouse input, including dialogs with no clickable buttons.
-    if let Some(dialog) = &workspace.zotero {
+    if let Some(dialog) = &workspace.about {
+        dialog.hover(frame, &hover);
+    } else if let Some(dialog) = &workspace.zotero {
         dialog.hover(frame, &hover);
     } else if let Some(dialog) = &workspace.export_dialog {
         dialog.hover(frame, &hover);

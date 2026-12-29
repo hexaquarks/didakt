@@ -33,6 +33,47 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn sidebar_logo_dims_restores_and_releases_both_images_when_hidden() {
+    let mut workspace = Workspace::default();
+    workspace.sidebar.brand.renderer = PageGraphics::for_test().thumbnail_renderer();
+    let mut terminal = Terminal::new(TestBackend::new(WIDTH, 43)).unwrap();
+    let mut draw_logo = |workspace: &Workspace| {
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let bounds = workspace.sidebar.brand.bounds.get();
+        assert_eq!(bounds.height, 2);
+        let buffer = terminal.backend().buffer();
+        assert!(
+            bounds
+                .positions()
+                .all(|point| buffer[point].symbol().contains(IMAGE_CELL))
+        );
+        buffer[bounds.as_position()].fg
+    };
+
+    let original = draw_logo(&workspace);
+    workspace.flush_pdf_graphics(&mut Vec::new()).unwrap();
+    let prefix = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('A'));
+    assert_ne!(draw_logo(&workspace), original);
+    workspace.flush_pdf_graphics(&mut Vec::new()).unwrap();
+
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw_logo(&workspace), original);
+    let _ = workspace.handle_key(prefix);
+    press(&mut workspace, KeyCode::Char('t'));
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    assert!(workspace.sidebar.brand.bounds.get().is_empty());
+
+    let mut cleanup = Vec::new();
+    workspace.flush_pdf_graphics(&mut cleanup).unwrap();
+    assert!(!cleanup.is_empty());
+    cleanup.clear();
+    workspace.flush_pdf_graphics(&mut cleanup).unwrap();
+    assert!(cleanup.is_empty());
+}
+
+#[test]
 fn compact_browse_lists_missing_pdf_status_and_preserves_paper_actions() {
     let profile = tempfile::tempdir().unwrap();
     let mut workspace =

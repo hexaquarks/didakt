@@ -81,6 +81,7 @@ impl Workspace {
         self.zotero.is_some()
             || self.export_dialog.is_some()
             || self.source_dialog.is_some()
+            || self.about.is_some()
             || self.shortcuts.is_some()
             || self.cite.is_some()
             || self.paper_information.is_some()
@@ -113,7 +114,7 @@ impl Workspace {
     }
 
     pub fn handle_paste(&mut self, mut text: String) -> bool {
-        if self.confirmation.is_some() {
+        if self.about.is_some() || self.confirmation.is_some() {
             text.zeroize();
             return false;
         }
@@ -243,6 +244,13 @@ impl Workspace {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> ControlFlow<()> {
         if key.kind == KeyEventKind::Release {
+            return ControlFlow::Continue(());
+        }
+
+        if let Some(dialog) = &mut self.about {
+            if dialog.key(key) {
+                self.about = None;
+            }
             return ControlFlow::Continue(());
         }
 
@@ -671,6 +679,7 @@ impl Workspace {
             'r' => self.show_tree(),
             // The wide workspace has one row of work panes, so both commands use the same zoom.
             'z' | 'u' => self.toggle_workspace_expansion(),
+            'A' => self.open_about(),
             SETTINGS_KEY => self.open_settings(),
             KEYBINDINGS_KEY => self.open_shortcut_help(),
             OPEN_NOTEBOOK_KEY
@@ -805,6 +814,12 @@ impl Workspace {
         }
     }
 
+    fn open_about(&mut self) {
+        self.cancel_pending_input();
+        self.graphics.get_mut().set_occluded(true);
+        self.about = Some(super::about::Dialog::default());
+    }
+
     fn open_settings(&mut self) {
         self.cancel_pending_input();
         self.graphics.get_mut().set_occluded(true);
@@ -908,6 +923,31 @@ impl Workspace {
     pub fn handle_mouse(&mut self, mouse: MouseEvent, screen: Rect) -> bool {
         // A resize can arrive before the next frame recalculates modal hit targets.
         if self.screen.get() != screen && self.overlay_open() {
+            return true;
+        }
+
+        if let Some(dialog) = &mut self.about {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
+            if dialog.mouse(mouse) {
+                self.about = None;
+            }
+            return true;
+        }
+
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.screen.get() == screen
+            && !self.overlay_open()
+            && !self.tabs.menu_open()
+            && self
+                .sidebar
+                .brand
+                .bounds
+                .get()
+                .contains(Position::new(mouse.column, mouse.row))
+        {
+            self.open_about();
             return true;
         }
 

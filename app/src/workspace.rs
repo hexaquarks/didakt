@@ -1,3 +1,4 @@
+mod about;
 mod actions;
 mod activity;
 mod all_notes;
@@ -97,6 +98,7 @@ pub struct Workspace {
     settings: Option<SettingsDialog>,
     editor_settings: EditorSettings,
     editor_settings_path: Option<PathBuf>,
+    about: Option<about::Dialog>,
     shortcuts: Option<ShortcutHelp>,
     actions: Option<actions::Menu>,
     confirmation: Option<Confirmation>,
@@ -162,6 +164,7 @@ impl Default for Workspace {
             settings: None,
             editor_settings: EditorSettings::default(),
             editor_settings_path: None,
+            about: None,
             shortcuts: None,
             actions: None,
             confirmation: None,
@@ -295,6 +298,7 @@ impl Workspace {
         self.assistant
             .crow
             .set_renderer(graphics.thumbnail_renderer());
+        self.sidebar.brand.renderer = graphics.thumbnail_renderer();
         *self.graphics.get_mut() = graphics;
         self.apply_reading_defaults();
     }
@@ -343,6 +347,7 @@ impl Workspace {
     }
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.sidebar.brand.flush(writer)?;
         self.assistant.crow.flush(writer)?;
         self.graphics.get_mut().flush(writer)?;
         self.discovery.preview.get_mut().flush_retired(writer)?;
@@ -411,7 +416,10 @@ impl Workspace {
 
         let crow = self.assistant.crow.shutdown(writer);
 
-        reader.and(preview).and(thumbnails).and(crow)
+        self.sidebar.brand.bounds.set(Rect::ZERO);
+        let brand = self.sidebar.brand.flush(writer);
+
+        reader.and(preview).and(thumbnails).and(crow).and(brand)
     }
 
     fn show_record(&mut self, paper: &Paper) -> bool {
@@ -513,6 +521,7 @@ impl Workspace {
         }
 
         self.dismiss_browse();
+        self.about = None;
         self.shortcuts = None;
         self.notes.visible = true;
         self.focus_pane(Focus::Assistant);
@@ -567,6 +576,7 @@ impl Workspace {
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
+        let about_changed = self.about.as_mut().is_some_and(about::Dialog::poll);
         let information_changed = self.cite.is_none()
             && self
                 .paper_information
@@ -667,6 +677,7 @@ impl Workspace {
             || sections_changed
             || index_changed
             || search_changed
+            || about_changed
             || information_changed
             || viewer_changed
             || reader_changed
@@ -932,6 +943,7 @@ impl Workspace {
             .as_ref()
             .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
         self.graphics.borrow_mut().set_theme(theme);
+        self.sidebar.brand.begin_frame(theme, self.overlay_open());
         self.assistant.crow.begin_frame(theme, self.overlay_open());
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();

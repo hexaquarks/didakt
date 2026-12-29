@@ -54,3 +54,21 @@ test('Activity opens the note itself and returns to the same row with one Escape
     await editor.press('Escape');
     await expect(row).toHaveAttribute('aria-current', 'true');
 });
+
+test('the tree wordmark and keyboard open About without leaving the paper', async ({ page }) => {
+    await start(page);
+    const tree = await openTree(page);
+    await button(tree, 'About Didakt').click();
+
+    const about = page.getByRole('dialog', { name: 'About Didakt' });
+    await expect(about).toContainText(/Didakt \d+\.\d+\.\d+/);
+    await expect(about.getByRole('link')).toHaveAttribute('href', 'https://github.com/hexaquarks/didakt');
+    await page.keyboard.press('Escape');
+    await expect(about).toBeHidden();
+
+    await button(tree, 'About Didakt').focus();
+    await page.keyboard.press('Control+x');
+    await page.keyboard.press('A');
+    await button(about, 'Close dialog').click();
+    await expect(about).toBeHidden();
+});

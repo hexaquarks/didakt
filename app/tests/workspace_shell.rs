@@ -36,6 +36,45 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn sidebar_about_preserves_the_active_pane_and_handles_a_hidden_tree() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 'p');
+    let before = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &before, "DIDAKT");
+
+    let about = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(about.contains(concat!("Didakt ", env!("CARGO_PKG_VERSION"))));
+    assert!(about.contains("github.com/hexaquarks/didakt"));
+    assert!(about.contains("› Close"));
+    assert!(!workspace.handle_paste("unrelated text".into()));
+
+    press(&mut workspace, KeyCode::Tab);
+    let focused = text(&draw(&workspace, COMPACT_COLUMNS, 18));
+    assert!(focused.contains("› View on GitHub"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), before);
+
+    prefix(&mut workspace, 't');
+    let hidden = draw(&workspace, COLUMNS, ROWS);
+    assert!(!text(&hidden).contains("DIDAKT"));
+    prefix(&mut workspace, 'A');
+    let dialog = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &dialog, "Close");
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), hidden);
+}
+
+#[test]
+fn compact_about_is_keyboard_accessible_without_the_brand_row() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, COMPACT_COLUMNS, 18);
+    prefix(&mut workspace, 'A');
+    let dialog = draw(&workspace, COMPACT_COLUMNS, 18);
+    assert!(text(&dialog).contains("View on GitHub"));
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(draw(&workspace, COMPACT_COLUMNS, 18), before);
+}
+
+#[test]
 fn saved_heading_reuses_the_sidebar_glyph_at_wide_and_compact_widths() {
     let mut workspace = Workspace::default();
     for width in [COLUMNS, COMPACT_COLUMNS] {
@@ -911,7 +950,7 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
     press(&mut workspace, KeyCode::Char('?'));
     let help = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(help.contains("Keybindings"));
-    assert!(help.contains("didakt"));
+    assert!(help.contains("DIDAKT"));
 
     press(&mut workspace, KeyCode::Char('/'));
     for letter in "resize".chars() {

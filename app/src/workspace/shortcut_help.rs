@@ -45,6 +45,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
         "prefix+n / Ctrl+D",
         "Open Browse for a new paper tab",
     ),
+    ("General", "prefix+A", "About Didakt"),
     ("Panes", "prefix+h/j/k/l", "Select pane"),
     ("Panes", "prefix+H/J/K/L", "Resize pane"),
     ("Panes", "prefix+=", "Reset pane sizes to defaults"),

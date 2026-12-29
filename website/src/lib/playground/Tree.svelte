@@ -1,4 +1,5 @@
 <script lang="ts">
+    import wordmark from '../../../../docs/assets/didakt-dark.svg?no-inline';
     import { Bell, Bookmark, Eye, Folder, History, List, Search, SquarePen } from '@lucide/svelte';
     import { subjects } from './catalog';
     import { useWorkspace, type Collection } from './workspace.svelte';
@@ -59,7 +60,9 @@
 </script>
 
 <nav aria-label="Library tree" bind:this={tree}>
-    <div class="logo">didakt</div>
+    <button class="logo" aria-label="About Didakt" onclick={() => (w.dialog = 'about')}>
+        <img src={wordmark} alt="Didakt" />
+    </button>
     <p>Library</p>
     <button aria-current={isActive('Saved papers')} onclick={() => w.showCollection('Saved papers')}>
         <Bookmark size={14} fill="currentColor" />
@@ -178,8 +181,12 @@
     }
 
     .logo {
-        color: var(--cyan);
-        margin-bottom: 1.3em;
+        margin-bottom: 1em;
+    }
+
+    .logo img {
+        width: min(100%, 10em);
+        height: auto;
     }
 
     p {
@@ -311,8 +318,8 @@
             padding-block: 7px;
         }
 
-        .logo {
-            display: none;
+        .logo img {
+            width: 7em;
         }
 
         p {
