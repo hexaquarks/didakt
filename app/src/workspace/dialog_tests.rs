@@ -108,7 +108,7 @@ fn settings_and_help_dialogs() {
 fn paper_and_provider_dialogs() {
     let mut workspace = Workspace::default();
     workspace.open_provider_picker();
-    assert_dialog("Providers", "Enter", |frame| {
+    assert_dialog("What's new providers", "Enter", |frame| {
         workspace.provider_picker.as_ref().unwrap().draw(frame)
     });
     let paper = paper();

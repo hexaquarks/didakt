@@ -2003,7 +2003,10 @@ fn doaj_star_survives_restart_in_the_inbox_picker() {
     let mut workspace = open();
     press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
     press(&mut workspace, KeyCode::Char('u'), KeyModifiers::NONE);
-    click_label(&mut workspace, 120, 28, "DOAJ");
+    click_label(&mut workspace, 120, 28, "Custom");
+    click_label(&mut workspace, 120, 28, "☐ DOAJ");
+    click_label(&mut workspace, 120, 28, "☑ OpenAlex");
+    assert!(render(&workspace, 120, 28).contains("1 of 10 selected"));
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
 
     press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
@@ -2069,12 +2072,18 @@ fn browse_subjects_opens_the_tree_and_returns_to_the_first_follow() {
 
     for (width, height) in [(144, 43), (58, 18)] {
         let welcome = render(&workspace, width, height);
+        assert!(welcome.contains("Follow a subject"), "{welcome}");
         assert!(
-            welcome.contains("You don’t follow any subjects yet"),
+            welcome.contains("New papers will appear here."),
             "{welcome}"
         );
-        assert!(welcome.contains("Star subjects"), "{welcome}");
         assert!(welcome.contains("b  Browse subjects"), "{welcome}");
+        if width == 144 {
+            assert!(welcome.contains("m  Mark read"), "{welcome}");
+            click_label(&mut workspace, width, height, "Mark read");
+            press(&mut workspace, KeyCode::Char('m'), KeyModifiers::NONE);
+            assert_eq!(render(&workspace, width, height), welcome);
+        }
 
         click_label(&mut workspace, width, height, "Browse subjects");
         let browser = render(&workspace, width, height);

@@ -1,3 +1,4 @@
+mod about;
 mod actions;
 mod activity;
 mod all_notes;
@@ -5,6 +6,7 @@ mod choice_picker;
 mod cite;
 mod confirmation;
 mod discovery;
+mod empty;
 pub mod inbox;
 mod input;
 mod keybindings;
@@ -26,6 +28,7 @@ mod pdf_loading;
 mod pdf_loads;
 mod pdf_viewer;
 mod projects;
+mod provider_catalog;
 mod provider_picker;
 mod queue;
 mod queue_worker;
@@ -78,6 +81,7 @@ use workspace_state::PaneSizes;
 
 pub struct Workspace {
     sidebar: Sidebar,
+    about_logo: sidebar::brand::Brand,
     wide_tree_visible: bool,
     screen: Cell<Rect>,
     reader_pane: Cell<Rect>,
@@ -97,6 +101,8 @@ pub struct Workspace {
     settings: Option<SettingsDialog>,
     editor_settings: EditorSettings,
     editor_settings_path: Option<PathBuf>,
+    about: Option<about::Dialog>,
+    release_check: about::release::Check,
     shortcuts: Option<ShortcutHelp>,
     actions: Option<actions::Menu>,
     confirmation: Option<Confirmation>,
@@ -123,6 +129,8 @@ pub struct Workspace {
     pdf_loading: pdf_loading::PdfLoading,
     library_directory: Option<PathBuf>,
     graphics: RefCell<PageGraphics>,
+    artwork: RefCell<empty::Artwork>,
+    invitations: RefCell<empty::Invitations>,
     assistant: Assistant,
     all_notes: all_notes::AllNotes,
     notes: Notes,
@@ -144,6 +152,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             sidebar: Sidebar::default(),
+            about_logo: sidebar::brand::Brand::default(),
             wide_tree_visible: true,
             screen: Cell::default(),
             reader_pane: Cell::default(),
@@ -163,6 +172,8 @@ impl Default for Workspace {
             settings: None,
             editor_settings: EditorSettings::default(),
             editor_settings_path: None,
+            about: None,
+            release_check: Default::default(),
             shortcuts: None,
             actions: None,
             confirmation: None,
@@ -189,6 +200,8 @@ impl Default for Workspace {
             pdf_loading: pdf_loading::PdfLoading::default(),
             library_directory: None,
             graphics: RefCell::default(),
+            artwork: RefCell::default(),
+            invitations: RefCell::default(),
             assistant: Assistant::default(),
             all_notes: all_notes::AllNotes::default(),
             notes: Notes::default(),
@@ -295,9 +308,12 @@ impl Workspace {
             .thumbnails
             .get_mut()
             .set_renderer(graphics.thumbnail_renderer());
+        self.artwork.get_mut().renderer = graphics.thumbnail_renderer();
         self.assistant
             .crow
             .set_renderer(graphics.thumbnail_renderer());
+        self.sidebar.brand.renderer = graphics.thumbnail_renderer();
+        self.about_logo.renderer = graphics.thumbnail_renderer();
         *self.graphics.get_mut() = graphics;
         self.apply_reading_defaults();
     }
@@ -346,6 +362,9 @@ impl Workspace {
     }
 
     pub fn flush_pdf_graphics(&mut self, writer: &mut impl Write) -> io::Result<()> {
+        self.sidebar.brand.flush(writer)?;
+        self.about_logo.flush(writer)?;
+        self.artwork.get_mut().flush(writer)?;
         self.assistant.crow.flush(writer)?;
         self.graphics.get_mut().flush(writer)?;
         self.discovery.preview.get_mut().flush_retired(writer)?;
@@ -413,8 +432,21 @@ impl Workspace {
         let thumbnails = self.dashboard.thumbnails.get_mut().shutdown(writer);
 
         let crow = self.assistant.crow.shutdown(writer);
+        self.artwork.get_mut().begin_frame(false);
+        let artwork = self.artwork.get_mut().flush(writer);
 
-        reader.and(preview).and(thumbnails).and(crow)
+        self.sidebar.brand.bounds.set(Rect::ZERO);
+        let brand = self.sidebar.brand.flush(writer);
+        self.about_logo.bounds.set(Rect::ZERO);
+        let about = self.about_logo.flush(writer);
+
+        reader
+            .and(preview)
+            .and(thumbnails)
+            .and(crow)
+            .and(artwork)
+            .and(brand)
+            .and(about)
     }
 
     fn show_record(&mut self, paper: &Paper) -> bool {
@@ -516,6 +548,7 @@ impl Workspace {
         }
 
         self.dismiss_browse();
+        self.about = None;
         self.shortcuts = None;
         self.notes.visible = true;
         self.focus_pane(Focus::Assistant);
@@ -575,6 +608,10 @@ impl Workspace {
     /// Apply completed background work and report whether the terminal needs to redraw.
     pub fn poll(&mut self) -> bool {
         let now = Instant::now();
+        let about_changed = self
+            .about
+            .as_mut()
+            .is_some_and(|dialog| dialog.poll(&mut self.release_check));
         let information_changed = self.cite.is_none()
             && self
                 .paper_information
@@ -678,6 +715,7 @@ impl Workspace {
             || sections_changed
             || index_changed
             || search_changed
+            || about_changed
             || information_changed
             || viewer_changed
             || reader_changed
@@ -959,6 +997,8 @@ impl Workspace {
             .as_ref()
             .map_or(self.editor_settings.theme, SettingsDialog::preview_theme);
         self.graphics.borrow_mut().set_theme(theme);
+        self.sidebar.brand.begin_frame(theme, self.overlay_open());
+        self.about_logo.begin_frame(theme, false);
         self.assistant.crow.begin_frame(theme, self.overlay_open());
         self.pdf_loading.begin_frame(Instant::now());
         self.discovery.preview.borrow_mut().begin_frame();
@@ -1048,6 +1088,7 @@ impl Workspace {
     fn apply_discovery_action(&mut self, action: Option<discovery::Action>) {
         self.discovery.discard_mismatched_findings();
         match action {
+            Some(discovery::Action::RecentPapers) => self.pick_recent_paper(),
             Some(discovery::Action::Providers) => self.open_provider_picker(),
             Some(discovery::Action::Choose(picker)) => self.choice_picker = Some(*picker),
             Some(discovery::Action::Dismiss) => self.back_from_browse(),

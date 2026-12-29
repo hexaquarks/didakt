@@ -81,6 +81,7 @@ impl Workspace {
         self.zotero.is_some()
             || self.export_dialog.is_some()
             || self.source_dialog.is_some()
+            || self.about.is_some()
             || self.shortcuts.is_some()
             || self.cite.is_some()
             || self.paper_information.is_some()
@@ -114,7 +115,7 @@ impl Workspace {
 
     pub fn handle_paste(&mut self, mut text: String) -> bool {
         self.session_input();
-        if self.confirmation.is_some() {
+        if self.about.is_some() || self.confirmation.is_some() {
             text.zeroize();
             return false;
         }
@@ -248,6 +249,13 @@ impl Workspace {
         }
         self.session_input();
 
+        if let Some(dialog) = &mut self.about {
+            if dialog.key(key) {
+                self.about = None;
+            }
+            return ControlFlow::Continue(());
+        }
+
         if let Some(dialog) = &mut self.zotero {
             if dialog.key(key, &self.dashboard) {
                 self.zotero = None;
@@ -338,8 +346,8 @@ impl Workspace {
             return ControlFlow::Continue(());
         }
         if self.handle_choice_picker(Event::Key(key), self.screen.get())
-            || self.handle_provider_picker(Event::Key(key))
             || self.handle_settings(Event::Key(key), self.screen.get())
+            || self.handle_provider_picker(Event::Key(key))
         {
             return ControlFlow::Continue(());
         }
@@ -468,6 +476,14 @@ impl Workspace {
     }
 
     fn handle_pane_key(&mut self, key: KeyEvent) {
+        if self.focus.get() == Focus::Content
+            && key.modifiers.is_empty()
+            && key.kind == KeyEventKind::Press
+            && self.invitation_key(key.code)
+        {
+            return;
+        }
+
         let tab = matches!(key.code, KeyCode::Tab | KeyCode::BackTab);
         if self.notes_focused()
             && !tab
@@ -673,6 +689,7 @@ impl Workspace {
             'r' => self.show_tree(),
             // The wide workspace has one row of work panes, so both commands use the same zoom.
             'z' | 'u' => self.toggle_workspace_expansion(),
+            'A' => self.open_about(),
             SETTINGS_KEY => self.open_settings(),
             KEYBINDINGS_KEY => self.open_shortcut_help(),
             OPEN_NOTEBOOK_KEY
@@ -807,6 +824,15 @@ impl Workspace {
         }
     }
 
+    fn open_about(&mut self) {
+        self.cancel_pending_input();
+        self.graphics.get_mut().set_occluded(true);
+        if self.library_directory.is_some() {
+            self.release_check.start();
+        }
+        self.about = Some(super::about::Dialog::default());
+    }
+
     fn open_settings(&mut self) {
         self.cancel_pending_input();
         self.graphics.get_mut().set_occluded(true);
@@ -914,6 +940,31 @@ impl Workspace {
 
         // A resize can arrive before the next frame recalculates modal hit targets.
         if self.screen.get() != screen && self.overlay_open() {
+            return true;
+        }
+
+        if let Some(dialog) = &mut self.about {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
+            if dialog.mouse(mouse) {
+                self.about = None;
+            }
+            return true;
+        }
+
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+            && self.screen.get() == screen
+            && !self.overlay_open()
+            && !self.tabs.menu_open()
+            && self
+                .sidebar
+                .brand
+                .bounds
+                .get()
+                .contains(Position::new(mouse.column, mouse.row))
+        {
+            self.open_about();
             return true;
         }
 
@@ -1092,8 +1143,8 @@ impl Workspace {
             return true;
         }
         if self.handle_choice_picker(Event::Mouse(mouse), screen)
-            || self.handle_provider_picker(Event::Mouse(mouse))
             || self.handle_settings(Event::Mouse(mouse), screen)
+            || self.handle_provider_picker(Event::Mouse(mouse))
         {
             return true;
         }
@@ -1134,6 +1185,13 @@ impl Workspace {
         let clicked = self.screen.get() == screen
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
             && screen.contains(point);
+
+        if clicked && let Some(key) = self.invitations.get_mut().at(point) {
+            self.focus_pane(Focus::Content);
+            if self.invitation_key(key) {
+                return true;
+            }
+        }
 
         // Hit-test the displayed footer before dismissing its Apply and Back controls.
         let command = if clicked {

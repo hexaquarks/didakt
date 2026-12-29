@@ -30,13 +30,15 @@ impl ProjectUi {
         hover: &theme::Hover,
     ) {
         hover.paint(frame, self.new_project_control.get());
+        hover.paint(frame, self.new_project_invitation.get());
         self.manager_cursor().hover_rows(frame, hover);
     }
 
     pub(super) fn manager_header_key(&self, mouse: MouseEvent) -> Option<KeyEvent> {
         let point = Position::new(mouse.column, mouse.row);
         let clicked = mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && self.new_project_control.get().contains(point);
+            && (self.new_project_control.get().contains(point)
+                || self.new_project_invitation.get().contains(point));
 
         clicked.then(|| KeyEvent::from(KeyCode::Char('n')))
     }
@@ -79,12 +81,32 @@ impl ProjectUi {
         self.error.as_deref().or(self.load_error.as_deref())
     }
 
-    pub(super) fn draw_manager(&self, frame: &mut Frame, area: Rect, focused: bool) {
+    pub(super) fn draw_manager(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        focused: bool,
+        artwork: &std::cell::RefCell<crate::workspace::empty::Artwork>,
+    ) {
         let rows = self.manager_projects();
         let header = paper_list_heading(area);
         let body = self.draw_manager_header(frame, header, focused, rows.len());
+        self.new_project_invitation.set(Rect::default());
 
-        if rows.is_empty() {
+        if self.first_project() && body.width >= 24 && body.height >= 3 {
+            let area = artwork.borrow_mut().place(
+                frame,
+                body,
+                crate::workspace::empty::Icon::Projects,
+                20,
+                3,
+            );
+            frame.render_widget(Line::styled("No active projects", theme::title(true)), area);
+            let action = theme::keycap_action("n", "New project", theme::primary_action());
+            let bounds = Rect::new(area.x, area.y + 2, action.width() as u16, 1);
+            frame.render_widget(action, bounds);
+            self.new_project_invitation.set(bounds);
+        } else if rows.is_empty() {
             let empty = match (self.loaded, self.show_archived) {
                 (false, _) if self.load_error.is_some() => "Could not load projects",
                 (false, _) => "Loading projects…",
@@ -104,6 +126,13 @@ impl ProjectUi {
                 draw_project_row(frame, area, project, selected, focused);
             },
         );
+    }
+
+    pub(in crate::workspace) fn first_project(&self) -> bool {
+        self.loaded
+            && !self.show_archived
+            && self.projects.records().is_empty()
+            && self.manager_error().is_none()
     }
 
     fn draw_manager_header(
@@ -162,7 +191,11 @@ impl ProjectUi {
         }
         frame.render_widget(title, heading);
 
-        paper_list_body(area, heading_rows)
+        let body = paper_list_body(area, heading_rows);
+        if self.first_project() {
+            crate::workspace::empty::draw_header_rule(frame, area, heading_rows, body);
+        }
+        body
     }
 
     pub(in crate::workspace) fn hover_dialog_actions(

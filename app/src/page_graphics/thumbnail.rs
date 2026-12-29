@@ -114,31 +114,41 @@ impl ThumbnailRenderer {
         available_columns: u16,
         render: impl FnOnce(u32) -> Option<DynamicImage>,
     ) -> Option<Thumbnail> {
+        self.inline_icon(rows, available_columns, 1.0, render)
+    }
+
+    pub(crate) fn inline_icon(
+        &self,
+        rows: u16,
+        available_columns: u16,
+        aspect: f64,
+        render: impl FnOnce(u32) -> Option<DynamicImage>,
+    ) -> Option<Thumbnail> {
         let GraphicsBackend::Kitty(terminal) = &self.0 else {
             return None;
         };
 
         let terminal = terminal.inline_thumbnail();
         let cell = terminal.cell;
-        let edge = u32::from(rows) * u32::from(cell.height);
+        let height = u32::from(rows) * u32::from(cell.height);
+        let width = (f64::from(height) * aspect).round() as u32;
         let cell_width = u32::from(cell.width);
-        let columns = u16::try_from(edge.div_ceil(cell_width)).ok()?;
+        let columns = u16::try_from(width.div_ceil(cell_width)).ok()?;
         if columns > available_columns {
             return None;
         }
 
-        // Equal cell margins need an even number of spare columns. Pad the
-        // bitmap transparently so an extra column never stretches the artwork.
-        let width = columns + (available_columns - columns) % 2;
-        let size = Size::new(width, rows);
-        let canvas_width = u32::from(width) * cell_width;
-        if canvas_width.max(edge) > THUMBNAIL_EDGE_PIXELS {
+        // Pad partial cells and keep the margins equal without stretching the icon.
+        let columns = columns + (available_columns - columns) % 2;
+        let size = Size::new(columns, rows);
+        let canvas_width = u32::from(columns) * cell_width;
+        if canvas_width.max(height) > THUMBNAIL_EDGE_PIXELS {
             return None;
         }
 
-        let icon = render(edge)?;
-        let mut image = DynamicImage::new_rgba8(canvas_width, edge);
-        let left = (canvas_width - edge) / 2;
+        let icon = render(height)?;
+        let mut image = DynamicImage::new_rgba8(canvas_width, height);
+        let left = canvas_width.checked_sub(icon.width())? / 2;
         image::imageops::replace(&mut image, &icon, i64::from(left), 0);
 
         let mut dimmed = image.to_rgba8();
@@ -384,6 +394,10 @@ impl Thumbnail {
 
     pub(crate) fn matches_bounds(&self, bounds: Size) -> bool {
         fitted_size(bounds, self.rows_per_column) == self.size
+    }
+
+    pub(crate) fn width(&self) -> u16 {
+        self.size.width
     }
 
     pub(crate) fn height(&self) -> u16 {

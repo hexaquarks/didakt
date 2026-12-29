@@ -16,6 +16,7 @@ export const shortcuts: ShortcutSection[] = [
                 bindings: [
                     ['prefix ?', 'Show keybindings'],
                     ['prefix s', 'Open settings'],
+                    ['prefix A', 'About Didakt'],
                     ['prefix q / Ctrl+Q', 'Quit. In the tree or PDF, q and Ctrl+C also work.'],
                     ['prefix n / Ctrl+D', 'Open Browse for a new paper tab']
                 ]

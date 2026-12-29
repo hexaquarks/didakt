@@ -36,6 +36,72 @@ const WAIT_FOR_WORKER: Duration = Duration::from_secs(5);
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[test]
+fn sidebar_about_preserves_the_active_pane_and_handles_a_hidden_tree() {
+    let mut workspace = Workspace::default();
+    prefix(&mut workspace, 'p');
+    let before = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &before, "DIDAKT");
+
+    let about = text(&draw(&workspace, COLUMNS, ROWS));
+    assert!(about.contains(concat!("Didakt v", env!("CARGO_PKG_VERSION"))));
+    for link in ["GitHub", "Releases", "Website", "Docs"] {
+        assert!(about.contains(link));
+    }
+    assert!(about.contains("› Close"));
+    assert!(!workspace.handle_paste("unrelated text".into()));
+
+    press(&mut workspace, KeyCode::Tab);
+    let focused = text(&draw(&workspace, COMPACT_COLUMNS, 18));
+    assert!(focused.contains("› GitHub"));
+    press(&mut workspace, KeyCode::Esc);
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), before);
+
+    prefix(&mut workspace, 't');
+    let hidden = draw(&workspace, COLUMNS, ROWS);
+    assert!(!text(&hidden).contains("DIDAKT"));
+    prefix(&mut workspace, 'A');
+    let dialog = draw(&workspace, COLUMNS, ROWS);
+    click_label(&mut workspace, &dialog, "Close");
+    assert_eq!(draw(&workspace, COLUMNS, ROWS), hidden);
+}
+
+#[test]
+fn hovering_about_links_and_clicking_outside_preserves_the_saved_view() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, 144, 43);
+    click_label(&mut workspace, &before, "DIDAKT");
+    let dialog = draw(&workspace, 144, 43);
+    let (column, row) = label_location(&dialog, "Releases");
+    let hover = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(workspace.handle_mouse(hover, dialog.area));
+
+    let hovered = draw(&workspace, 144, 43);
+    let link = &hovered[(column, row)];
+    assert_ne!(link.bg, dialog[(column, row)].bg);
+    assert!(!link.modifier.contains(Modifier::UNDERLINED));
+    assert!(text(&hovered).contains("› Close"));
+
+    click_label(&mut workspace, &hovered, "DIDAKT");
+    assert_eq!(draw(&workspace, 144, 43), before);
+}
+
+#[test]
+fn compact_about_is_keyboard_accessible_without_the_brand_row() {
+    let mut workspace = Workspace::default();
+    let before = draw(&workspace, COMPACT_COLUMNS, 18);
+    prefix(&mut workspace, 'A');
+    let dialog = draw(&workspace, COMPACT_COLUMNS, 18);
+    assert!(text(&dialog).contains("GitHub"));
+    press(&mut workspace, KeyCode::Enter);
+    assert_eq!(draw(&workspace, COMPACT_COLUMNS, 18), before);
+}
+
+#[test]
 fn saved_heading_reuses_the_sidebar_glyph_at_wide_and_compact_widths() {
     let mut workspace = Workspace::default();
     for width in [COLUMNS, COMPACT_COLUMNS] {
@@ -376,7 +442,11 @@ fn assert_mode_header(screen: &Buffer, active: &str) -> (u16, u16) {
 }
 
 fn click_label(workspace: &mut Workspace, screen: &Buffer, label: &str) {
-    let (column, row) = label_location(screen, label);
+    click_label_from(workspace, screen, label, 0);
+}
+
+fn click_label_from(workspace: &mut Workspace, screen: &Buffer, label: &str, first_row: usize) {
+    let (column, row) = label_location_from(screen, label, first_row);
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column,
@@ -428,10 +498,15 @@ fn dashboard_sidebar_resize_shows_its_saved_width_at_the_limit() {
 }
 
 fn label_location(screen: &Buffer, label: &str) -> (u16, u16) {
+    label_location_from(screen, label, 0)
+}
+
+fn label_location_from(screen: &Buffer, label: &str, first_row: usize) -> (u16, u16) {
     let screenshot = text(screen);
     screenshot
         .lines()
         .enumerate()
+        .skip(first_row)
         .find_map(|(row, line)| {
             let byte = line.find(label)?;
             Some((line[..byte].chars().count() as u16, row as u16))
@@ -911,7 +986,7 @@ fn prefix_feedback_and_searchable_help_keep_the_workspace_underneath() {
     press(&mut workspace, KeyCode::Char('?'));
     let help = text(&draw(&workspace, COLUMNS, ROWS));
     assert!(help.contains("Keybindings"));
-    assert!(help.contains("didakt"));
+    assert!(help.contains("DIDAKT"));
 
     press(&mut workspace, KeyCode::Char('/'));
     for letter in "resize".chars() {
@@ -1587,7 +1662,8 @@ fn keybindings_mouse_controls_search_apply_clear_and_close() {
         assert!(text(&filtered).contains("Resize pane"));
         assert!(!workspace.handle_paste("ignored".into()));
 
-        click_label(&mut workspace, &filtered, "Search");
+        // The Saved toolbar behind the dialog also has a Search control.
+        click_label_from(&mut workspace, &filtered, "Search", usize::from(height / 2));
         let editing = draw(&workspace, width, height);
         click_label(&mut workspace, &editing, "Clear");
         let cleared = draw(&workspace, width, height);
@@ -1819,6 +1895,90 @@ fn narrow_reader_preserves_zoom_and_the_bookmark_target_before_padding() {
             && saved.contains("100%")
             && (saved.contains('') || saved.contains("Saved"))
     });
+}
+
+#[test]
+fn reader_title_and_toolbar_stay_put_through_bookmark_writes() {
+    let long_title = "WorldShop: Training-Free Scene Editing for Interactive World Models";
+
+    for (title, widths) in [
+        (long_title, [120, 144]),
+        ("WorldShop: Scene Editing for World Models", [144, 160]),
+        ("WorldShop: Scene Editing", [120, COMPACT_COLUMNS]),
+    ] {
+        let profile = tempfile::tempdir().unwrap();
+        let mut workspace = offline_workspace_with_title(profile.path(), title);
+        let frame = draw(&workspace, COLUMNS, ROWS);
+        let (save, saved) = if text(&frame).contains('') {
+            ("s  ", "s  ")
+        } else {
+            ("s  Save ", "s  Saved")
+        };
+
+        let geometry = |frame: &Buffer, status: &str| {
+            let heading = label_location(frame, status).1;
+            let page = label_location(frame, "1/2");
+            let screen = text(frame);
+            let title_rows = || screen.lines().enumerate().skip(usize::from(heading));
+
+            title
+                .split_whitespace()
+                .map(|word| {
+                    title_rows()
+                        .take_while(|(row, _)| *row < usize::from(page.1))
+                        .find_map(|(row, line)| {
+                            let byte = line.find(word)?;
+                            Some((line[..byte].chars().count() as u16, row as u16))
+                        })
+                        .unwrap_or_else(|| panic!("Missing title word {word:?}\n{screen}"))
+                })
+                .chain([page, label_location(frame, "100%")])
+                .collect::<Vec<_>>()
+        };
+
+        for width in widths {
+            let before = draw(&workspace, width, ROWS);
+            press(&mut workspace, KeyCode::Char('s'));
+            let saving = draw(&workspace, width, ROWS);
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, width, ROWS)).contains(saved)
+            });
+            let saved_frame = draw(&workspace, width, ROWS);
+
+            let (column, row) = label_location(&saved_frame, saved);
+            let click = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert!(workspace.handle_mouse(click, saved_frame.area));
+            let confirm = text(&draw(&workspace, width, ROWS));
+            assert!(confirm.contains("Remove from Library?"), "{confirm}");
+            press(&mut workspace, KeyCode::Right);
+            press(&mut workspace, KeyCode::Enter);
+
+            let removing = draw(&workspace, width, ROWS);
+            wait_for_worker(&mut workspace, |workspace| {
+                text(&draw(workspace, width, ROWS)).contains(save)
+            });
+            let removed = draw(&workspace, width, ROWS);
+
+            let original = geometry(&before, save);
+            for (frame, status) in [
+                (saving, "s  Saving…"),
+                (saved_frame, saved),
+                (removing, "s  Removing…"),
+                (removed, save),
+            ] {
+                assert_eq!(
+                    geometry(&frame, status),
+                    original,
+                    "{width} columns, {status}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -2374,7 +2534,7 @@ fn compact_browse_aligns_the_heading_and_subjects_with_the_footer() {
         let browse = draw(&workspace, width, 19);
         let (enter, _) = label_location(&browse, "Enter");
         let (subjects, _) = label_location(&browse, "▸ ");
-        let (title, row) = label_location(&browse, "Browse");
+        let (title, row) = label_location_from(&browse, "Browse", 1);
 
         // The heading can drop its icon. Find its first visible cell inside the frame.
         let heading = (1..=title)
@@ -2630,7 +2790,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         assert_eq!(providers[(meter, bar)].bg, theme::READING_FILL);
         assert_eq!(providers[(balance - 3, bar)].bg, theme::READING_TRACK);
         let details = text(&providers);
-        assert!(details.contains("Papers across all fields"), "{details}");
+        assert!(details.contains("All disciplines"), "{details}");
         assert!(!details.contains("connection"));
         assert!(!details.contains("500 per"));
 
@@ -2646,7 +2806,7 @@ fn settings_divider_separates_navigation_from_both_provider_rows_and_credit_mete
         }
         let paused = draw(&workspace, width, height);
         assert_eq!(label_location(&paused, "☐ arXiv").0, second);
-        assert!(text(&paused).contains("Science and math preprints"));
+        assert!(text(&paused).contains("Physics, math & computing"));
         assert!(text(&paused).contains("3 seconds"));
         assert!(text(&paused).contains("Disabled"));
         press(&mut workspace, KeyCode::Up);

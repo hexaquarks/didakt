@@ -155,6 +155,13 @@ impl Workspace {
                 .paint_all(frame, controls.iter().map(|(area, _)| *area));
         }
 
+        if notes.pristine() && body.height >= 7 && body.width >= 28 {
+            notes.scroll.borrow_mut().clear_geometry();
+            notes.preview.borrow_mut().hide();
+            self.draw_invitation(frame, body);
+            return;
+        }
+
         let preview_active = matches!(notes.mode, Mode::Preview | Mode::Edit { .. });
         let preview_focused = focused && preview_active;
 
@@ -340,6 +347,18 @@ impl AllNotes {
         );
     }
 
+    fn draw_header_control(&self, frame: &mut Frame, bounds: Rect, key: char, line: Line<'static>) {
+        if self.pristine() {
+            frame.render_widget(theme::disabled_control(line), bounds);
+            return;
+        }
+
+        frame.render_widget(line, bounds);
+        self.header_hits
+            .borrow_mut()
+            .push((bounds, KeyCode::Char(key)));
+    }
+
     fn draw_search(&self, frame: &mut Frame, header: Rect, focused: bool, sum: usize) -> u16 {
         let space = header.width.saturating_sub(MIN_TITLE_COLUMNS + HEADER_GAP);
         let row = Rect {
@@ -388,10 +407,7 @@ impl AllNotes {
         };
         let width = control.width() as u16;
         let bounds = Rect::new(row.right() - width, row.y, width, row.height);
-        frame.render_widget(control, bounds);
-        self.header_hits
-            .borrow_mut()
-            .push((bounds, KeyCode::Char('/')));
+        self.draw_header_control(frame, bounds, '/', control);
 
         header.width - width - HEADER_GAP
     }
@@ -418,10 +434,7 @@ impl AllNotes {
         }
 
         let hit = Rect::new(area.right() - width, area.y, width, 1);
-        frame.render_widget(control, hit);
-        self.header_hits
-            .borrow_mut()
-            .push((hit, KeyCode::Char('r')));
+        self.draw_header_control(frame, hit, 'r', control);
         area.width - width - HEADER_GAP
     }
 
@@ -483,10 +496,7 @@ impl AllNotes {
             width: type_width,
             ..row
         };
-        frame.render_widget(type_control, type_area);
-        self.header_hits
-            .borrow_mut()
-            .push((type_area, KeyCode::Char('t')));
+        self.draw_header_control(frame, type_area, 't', type_control);
 
         let remaining = row.width.saturating_sub(type_width + 2 * gap);
         // Shorten the unfiltered subject label before truncating a chosen project's name.
@@ -508,7 +518,7 @@ impl AllNotes {
         let project_x = type_area.right() + gap;
         let project_area = Rect::new(project_x, row.y, project_width, row.height);
 
-        if !self.can_choose_project() {
+        if !self.can_choose_project() && !self.pristine() {
             frame.render_widget(Line::styled(project, theme::muted()), project_area);
         } else {
             let label_width = usize::from(project_width).saturating_sub(filter("f", "").width());
@@ -517,19 +527,13 @@ impl AllNotes {
                 width: project_width.min(control.width() as u16),
                 ..project_area
             };
-            frame.render_widget(control, hit);
-            self.header_hits
-                .borrow_mut()
-                .push((hit, KeyCode::Char('f')));
+            self.draw_header_control(frame, hit, 'f', control);
         }
 
         let subject_area = Rect::new(project_area.right() + gap, row.y, subject_width, row.height);
         let label_width = usize::from(subject_width).saturating_sub(filter("s", "").width());
         let control = filter("s", &truncate(&subject, label_width));
-        frame.render_widget(control, subject_area);
-        self.header_hits
-            .borrow_mut()
-            .push((subject_area, KeyCode::Char('s')));
+        self.draw_header_control(frame, subject_area, 's', control);
     }
 
     fn draw_preview(

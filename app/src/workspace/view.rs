@@ -50,7 +50,7 @@ pub(super) struct WorkspaceLayout {
 
 impl Workspace {
     pub(super) fn workspace_layout(&self, area: Rect) -> WorkspaceLayout {
-        let mut layout = WorkspaceLayout::with_sizes(area, self);
+        let mut layout = WorkspaceLayout::with_sizes(workspace_area(area), self);
         if self.browse.is_some()
             && self.discovery.actions_available()
             && self
@@ -82,6 +82,12 @@ impl Workspace {
         footer::place(self, &mut layout);
         layout
     }
+}
+
+pub(super) fn workspace_area(screen: Rect) -> Rect {
+    // Leave a shared top margin on desktop without costing short terminals a row.
+    let inset = u16::from(fits_wide_panes(screen) && screen.height >= 32);
+    below_header(screen, inset)
 }
 
 pub(super) fn fits_wide_panes(area: Rect) -> bool {
@@ -296,6 +302,14 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         );
     }
 
+    workspace
+        .invitations
+        .borrow_mut()
+        .clear(workspace.destination);
+    workspace
+        .artwork
+        .borrow_mut()
+        .begin_frame(workspace.overlay_open());
     workspace.dashboard.begin_frame(workspace.overlay_open());
     let inbox = workspace.inbox.count();
     let loading = if inbox == super::inbox::badge::Count::Loading && !layout.tree.is_empty() {
@@ -320,6 +334,19 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
             allow_hover: !workspace.overlay_open(),
         },
     );
+    if !workspace.overlay_open() {
+        let bounds = workspace.sidebar.brand.bounds.get();
+        if workspace
+            .hover
+            .borrow()
+            .register(bounds, frame.area())
+            .is_some()
+        {
+            frame
+                .buffer_mut()
+                .set_style(bounds, Style::new().bg(theme::HOVER_ROW));
+        }
+    }
     workspace.draw_tabs(frame, layout.tabs);
     if workspace.browse.is_some() {
         workspace.dashboard.hide();
@@ -373,7 +400,7 @@ pub(super) fn draw(frame: &mut Frame, workspace: &Workspace) {
         workspace.draw_sections(frame);
     }
     workspace.draw_viewer_notice(frame, layout.chat);
-    workspace.draw_tab_menu(frame);
+    workspace.draw_tab_menu(frame, layout.tabs);
     overlays::draw(frame, workspace, &layout);
     workspace.graphics.borrow_mut().finish_backdrop(frame);
 }
@@ -382,7 +409,9 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
     let hover = workspace.hover.borrow();
 
     // Use the same precedence as mouse input, including dialogs with no clickable buttons.
-    if let Some(dialog) = &workspace.zotero {
+    if let Some(dialog) = &workspace.about {
+        dialog.hover(frame, &hover);
+    } else if let Some(dialog) = &workspace.zotero {
         dialog.hover(frame, &hover);
     } else if let Some(dialog) = &workspace.export_dialog {
         dialog.hover(frame, &hover);
@@ -407,9 +436,9 @@ pub(super) fn hover_dialog_actions(frame: &mut Frame, workspace: &Workspace) {
         help.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.choice_picker {
         dialog.hover_actions(frame, &hover);
-    } else if let Some(dialog) = &workspace.provider_picker {
-        dialog.hover_actions(frame, &hover);
     } else if let Some(dialog) = &workspace.settings {
+        dialog.hover_actions(frame, &hover);
+    } else if let Some(dialog) = &workspace.provider_picker {
         dialog.hover_actions(frame, &hover);
     }
 }
@@ -551,7 +580,10 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
             &workspace.inbox.state,
             &workspace.inbox.status(),
             super::inbox::view::Controls {
-                provider: workspace.editor_settings.inbox_provider,
+                artwork: &workspace.artwork,
+                provider: workspace
+                    .editor_settings
+                    .filter_label(workspace.editor_settings.inbox_provider),
                 icon: workspace.sidebar.inbox_icon(),
                 focused,
                 actions_available,
@@ -583,6 +615,7 @@ fn draw_paper(frame: &mut Frame, layout: &WorkspaceLayout, workspace: &Workspace
                 loading: &workspace.pdf_loading,
             },
             layout.footer.saved_warning,
+            workspace,
         );
         if allow_hover {
             workspace.dashboard.hover_actions(frame, &hover);
