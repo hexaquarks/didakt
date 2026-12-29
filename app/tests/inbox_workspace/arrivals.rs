@@ -1938,7 +1938,7 @@ fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
         }
         key(&mut workspace, KeyCode::Enter);
         if by_mouse {
-            click_label(&mut workspace, 120, 32, "Star");
+            click_label(&mut workspace, 120, 32, "s  Star");
         } else {
             key(&mut workspace, KeyCode::Char('s'));
         }

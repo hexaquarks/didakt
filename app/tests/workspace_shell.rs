@@ -376,7 +376,11 @@ fn assert_mode_header(screen: &Buffer, active: &str) -> (u16, u16) {
 }
 
 fn click_label(workspace: &mut Workspace, screen: &Buffer, label: &str) {
-    let (column, row) = label_location(screen, label);
+    click_label_from(workspace, screen, label, 0);
+}
+
+fn click_label_from(workspace: &mut Workspace, screen: &Buffer, label: &str, first_row: usize) {
+    let (column, row) = label_location_from(screen, label, first_row);
     let click = MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column,
@@ -1592,7 +1596,8 @@ fn keybindings_mouse_controls_search_apply_clear_and_close() {
         assert!(text(&filtered).contains("Resize pane"));
         assert!(!workspace.handle_paste("ignored".into()));
 
-        click_label(&mut workspace, &filtered, "Search");
+        // The Saved toolbar behind the dialog also has a Search control.
+        click_label_from(&mut workspace, &filtered, "Search", usize::from(height / 2));
         let editing = draw(&workspace, width, height);
         click_label(&mut workspace, &editing, "Clear");
         let cleared = draw(&workspace, width, height);

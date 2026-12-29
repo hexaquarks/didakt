@@ -7589,7 +7589,13 @@ fn footer_and_row_clicks_toggle_the_same_star_without_opening_papers() {
         filter_subjects(&mut workspace, "cs.AI");
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
 
-        assert!(mouse_at(&mut workspace, &mut terminal, "Star", LEFT_CLICK));
+        // The suggestions can also contain "Star clusters".
+        assert!(mouse_at(
+            &mut workspace,
+            &mut terminal,
+            "s  Star",
+            LEFT_CLICK
+        ));
         let star = find_label_after_draw(&workspace, &mut terminal, "★ cs.AI");
         let screen = terminal.backend().buffer().area;
         let padding = Position::new(star.x + 1, star.y);
@@ -7600,7 +7606,7 @@ fn footer_and_row_clicks_toggle_the_same_star_without_opening_papers() {
         assert!(mouse_at(
             &mut workspace,
             &mut terminal,
-            "Unstar",
+            "s  Unstar",
             LEFT_CLICK
         ));
         assert!(render(&workspace, width, height).contains("☆ cs.AI"));

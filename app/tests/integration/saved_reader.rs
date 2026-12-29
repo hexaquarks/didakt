@@ -2748,7 +2748,7 @@ fn sidebar_group_headings_and_gaps_do_not_activate_destinations() {
         press(&mut workspace, KeyCode::Tab);
 
         let screen = Rect::new(0, 0, width, height);
-        let sidebar = Rect::new(0, 0, 24, height - 1);
+        let sidebar = Rect::new(0, 1, 24, height - 2);
         let library = label_in(&workspace, screen, sidebar, "LIBRARY");
         let saved = label_in(&workspace, screen, sidebar, "Saved papers");
         let discover = label_in(&workspace, screen, sidebar, "DISCOVER");
