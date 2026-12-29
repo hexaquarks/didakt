@@ -1014,6 +1014,9 @@ impl Workspace {
         }
 
         if self.cite.is_some() {
+            if mouse.kind == MouseEventKind::Moved {
+                return self.update_mouse_hover(mouse, screen);
+            }
             self.handle_cite(Event::Mouse(mouse));
             return true;
         }

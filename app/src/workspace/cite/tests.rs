@@ -65,13 +65,17 @@ fn shift(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code, KeyModifiers::SHIFT))
 }
 
-fn mouse(kind: MouseEventKind, point: Position) -> Event {
-    Event::Mouse(MouseEvent {
+fn pointer(kind: MouseEventKind, point: Position) -> MouseEvent {
+    MouseEvent {
         kind,
         column: point.x,
         row: point.y,
         modifiers: KeyModifiers::NONE,
-    })
+    }
+}
+
+fn mouse(kind: MouseEventKind, point: Position) -> Event {
+    Event::Mouse(pointer(kind, point))
 }
 
 #[test]
@@ -212,5 +216,40 @@ fn cite_hover_never_underlines_inactive_formats_in_any_theme() {
         for position in inactive.positions() {
             assert!(!plain[position].modifier.contains(Modifier::UNDERLINED));
         }
+    }
+}
+
+#[test]
+fn cite_bibtex_indent_leaves_room_for_wide_glyphs() {
+    let mut paper = paper();
+    paper.title = "調査 study".into();
+    let mut dialog = Dialog::new(&paper);
+    dialog.select(1);
+    let layout = dialog.preview(2);
+    assert!(layout.text.contains("調査 study"));
+    assert!(layout.glyphs.iter().all(|glyph| glyph.x + glyph.width <= 2));
+}
+
+#[test]
+fn cite_pointer_tracks_format_controls_through_workspace_input() {
+    let mut workspace = Workspace::default();
+    workspace.open_citation(&paper());
+    let screen = Rect::new(0, 0, 144, 43);
+    let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+
+    let dialog = workspace.cite.as_ref().unwrap();
+    let bibtex = dialog.controls.borrow().styles[1].0.as_position();
+    let ieee = dialog.controls.borrow().styles[2].0.as_position();
+    let idle = terminal.backend().buffer()[bibtex].style();
+
+    for point in [bibtex, ieee] {
+        let moved = pointer(MouseEventKind::Moved, point);
+        assert!(workspace.handle_mouse(moved, screen));
+        terminal.draw(|frame| workspace.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_ne!(buffer[point].style(), idle);
+        assert_eq!(buffer[bibtex].style() == idle, point == ieee);
+        assert_eq!(workspace.cite.as_ref().unwrap().selected, 0);
     }
 }

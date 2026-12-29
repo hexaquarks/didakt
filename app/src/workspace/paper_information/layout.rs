@@ -177,8 +177,11 @@ impl Layout {
                     if cluster.trim().is_empty() {
                         continue;
                     }
-                    row += 1;
-                    margin = left + indent;
+                    if x > margin {
+                        row += 1;
+                    }
+                    // A wide grapheme can need the entire row in a narrow preview.
+                    margin = left + indent.min(width - size);
                     x = margin;
                 }
                 let start = offset + index;
