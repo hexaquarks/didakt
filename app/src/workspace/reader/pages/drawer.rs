@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::{
     Frame,
     layout::{Position, Rect},
-    style::{Style, Stylize},
+    style::Style,
     text::Line,
     widgets::Clear,
 };
@@ -271,8 +271,32 @@ impl Drawer {
             .buffer_mut()
             .set_style(area, Style::new().bg(theme::CANVAS));
         self.draw_contents(frame, workspace, reader, focused);
+        if self.open && !workspace.overlay_open() {
+            self.paint_hover(frame, &workspace.hover.borrow(), picker);
+        }
         for (point, cell) in saved {
             frame.buffer_mut()[point] = cell;
+        }
+    }
+
+    fn paint_hover(&self, frame: &mut Frame, hover: &theme::Hover, picker: Rect) {
+        // Keep covered cells and the unrevealed part of the slide out of the hover targets.
+        hover.register(picker, frame.area());
+        let filter_clip = Rect {
+            y: self.filter.y,
+            height: 1,
+            ..self.clip
+        };
+        hover.paint(frame, self.close_button().intersection(filter_clip));
+
+        let tabs = [self.sections_tab, self.annotations_tab];
+        hover.paint_rows(frame, tabs.map(|tab| tab.intersection(self.clip)));
+
+        if self.showing_annotations {
+            let rows = self.annotations.hover_rows();
+            hover.paint_rows(frame, rows.map(|row| row.intersection(self.clip)));
+        } else if let Sections::Ready(tree) = &self.sections {
+            tree.paint_hover(frame, hover, self.clip);
         }
     }
 
@@ -299,8 +323,6 @@ impl Drawer {
     }
 
     fn draw_tabs(&mut self, frame: &mut Frame, body: &mut Rect) {
-        self.sections_tab = Rect::ZERO;
-        self.annotations_tab = Rect::ZERO;
         if body.height < 2 {
             return;
         }
@@ -337,39 +359,20 @@ impl Drawer {
             Line::styled("─".repeat(rule.width.into()), theme::DIVIDER),
             rule,
         );
-        let footer = Rect::new(body.x, rule.y + 1, body.width, 1);
-        let actions: &[(&str, &str)] = if self.showing_annotations && body.width >= 30 {
-            &[("↑↓", "Move"), ("Enter", "Jump"), ("Esc", "Close")]
-        } else if body.width >= 39 {
-            &[
-                ("↑ ↓", "Move"),
-                ("← →", "Fold"),
-                ("Enter", "Jump"),
-                ("Esc", "Close"),
-            ]
-        } else if body.width >= 37 {
-            &[
-                ("↑↓", "Move"),
-                ("←→", "Fold"),
-                ("Enter", "Jump"),
-                ("Esc", "Close"),
-            ]
-        } else if body.width >= 21 {
-            &[("Enter", "Jump"), ("Esc", "Close")]
-        } else {
-            &[("Esc", "Close")]
+        let footer = Rect {
+            y: rule.y + 1,
+            ..rule
         };
-        let used = actions
-            .iter()
-            .map(|(key, label)| key.chars().count() + 1 + label.len())
-            .sum::<usize>();
-        let gap = usize::from(body.width).saturating_sub(used + 1) / (actions.len() - 1).max(1);
-        let mut line = Line::raw(" ");
-        for &(key, label) in actions {
-            line.push_span(key.fg(theme::ACCENT));
-            line.push_span(format!(" {label}{}", " ".repeat(gap)).fg(theme::METADATA));
+        let actions = [("←→", "Fold"), ("Enter", "Jump"), ("Esc", "Close")];
+        let can_fold = !self.showing_annotations && self.query.lines()[0].is_empty();
+        let first = if can_fold { 0 } else { 1 };
+        for start in first..actions.len() {
+            let line = theme::shortcuts(&actions[start..]);
+            if line.width() <= usize::from(footer.width) || start == actions.len() - 1 {
+                frame.render_widget(line, footer);
+                break;
+            }
         }
-        frame.render_widget(line, footer);
     }
 
     fn draw_contents(
@@ -391,20 +394,13 @@ impl Drawer {
         } else {
             self.draw_filter(frame, self.filter, focused);
         }
-        let mut style = Style::new().fg(theme::ACCENT);
-        if !workspace.overlay_open()
-            && workspace
-                .hover
-                .borrow()
-                .register(close, frame.area())
-                .is_some()
-        {
-            style = style.bg(theme::HOVER_BUTTON);
-        }
+        let style = Style::new().fg(theme::ACCENT).bg(theme::BUTTON);
         frame.render_widget(Line::styled(" × ", style), close);
 
         let mut body = area;
         body.width = body.width.saturating_sub(2);
+        self.sections_tab = Rect::ZERO;
+        self.annotations_tab = Rect::ZERO;
         if body.is_empty() {
             return;
         }
