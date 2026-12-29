@@ -317,6 +317,15 @@ impl PdfDocument {
         Some(pages)
     }
 
+    #[cfg(windows)]
+    fn check_digest(&self, digest: &str) -> io::Result<()> {
+        if digest != self.original_digest {
+            return Err(io::Error::other("PDF changed while open"));
+        }
+
+        Ok(())
+    }
+
     fn matches_open_pdf(&self) -> io::Result<bool> {
         if CachedPdfRevision::read(&self.path)? != self.revision {
             return Ok(false);
@@ -397,7 +406,11 @@ impl PdfDocument {
         {
             let mut digest = blake3::Hasher::new();
             digest.update_reader(&mut source)?;
-            if text.snapshot_digest == digest.finalize().to_hex().as_str() {
+            let actual = digest.finalize().to_hex();
+            #[cfg(windows)]
+            self.check_digest(actual.as_str())?;
+
+            if text.snapshot_digest == actual.as_str() {
                 revision.check_path(&self.path)?;
                 return Ok(text.pages);
             }
@@ -408,9 +421,7 @@ impl PdfDocument {
         let mut snapshot = NamedTempFile::new()?;
         let snapshot_digest = snapshot_pdf(source, &mut snapshot)?;
         #[cfg(windows)]
-        if snapshot_digest != self.original_digest {
-            return Err(io::Error::other("PDF changed while open"));
-        }
+        self.check_digest(&snapshot_digest)?;
 
         revision.check_path(&self.path)?;
         let pages = extract(snapshot.path(), self.page_count())?;
@@ -632,20 +643,46 @@ impl CachedPdf {
 }
 
 fn read_cached_pdf(path: PathBuf, id: &PaperId) -> io::Result<CachedPdf> {
+    read_cached_pdf_with(path, id, read_open_geometry)
+}
+
+fn read_cached_pdf_with(
+    path: PathBuf,
+    id: &PaperId,
+    parse: impl FnOnce(fs::File, &Path) -> io::Result<PageGeometry>,
+) -> io::Result<CachedPdf> {
     let mut file = open_pdf_file(&path)?;
     let revision = CachedPdfRevision::from_file(&file)?;
+
+    // Windows MuPDF reopens the path. Bind the edition to the handle before parsing.
+    #[cfg(windows)]
+    let original_digest = {
+        let digest = digest_file(&file)?;
+        file.rewind()?;
+        external::check_edition_digest(id, || Ok(digest.clone()))?;
+        digest
+    };
+    #[cfg(not(windows))]
     check_open_edition(id, &mut file)?;
 
-    let dimensions = read_open_geometry(file, &path);
+    let dimensions = parse(file, &path);
     revision.check_path(&path)?;
 
     match dimensions {
-        Ok(dimensions) => Ok(CachedPdf::Ready(PdfDocument::new(
-            path, dimensions, revision,
-        )?)),
+        Ok(dimensions) => {
+            let document = PdfDocument::new(path, dimensions, revision)?;
+            #[cfg(windows)]
+            document.check_digest(&original_digest)?;
+
+            Ok(CachedPdf::Ready(document))
+        }
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             let digest = pdf_digest(&path)?;
             revision.check_path(&path)?;
+            #[cfg(windows)]
+            if digest != original_digest {
+                return Err(io::Error::other("PDF changed while open"));
+            }
 
             let target = RepairTarget { revision, digest };
             Ok(CachedPdf::Corrupt { target, error })

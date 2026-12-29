@@ -187,6 +187,7 @@ fn losing_a_link_cannot_mask_a_same_size_rewrite_with_restored_mtime() {
     let warm = open(&pdf);
     let cold = open(&pdf);
     let original = warm.pages().to_vec();
+    let restored = open(&pdf);
 
     fs::remove_file(alias).unwrap();
     fs::write(&pdf, reordered).unwrap();
@@ -202,6 +203,22 @@ fn losing_a_link_cannot_mask_a_same_size_rewrite_with_restored_mtime() {
     assert!(warm.pages().is_empty());
     assert!(cold.pages().is_empty());
     assert_eq!(open(&pdf).pages()[2], original[0]);
+
+    // A different reader has now published a valid sidecar for the rewritten bytes.
+    assert!(restored.pages().is_empty());
+    assert!(restored.ready_pages().is_none());
+
+    fs::write(&pdf, ORIGINAL).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&pdf)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    #[cfg(unix)]
+    assert!(restored.pages().is_empty());
+    #[cfg(windows)]
+    assert_eq!(restored.pages(), original);
 }
 
 #[test]
@@ -241,4 +258,27 @@ fn busy_and_blank_documents_never_schedule_a_retry() {
     assert_eq!(document.pages(), ["", "", ""]);
     assert!(matches!(other.text_state(), TextState::Ready(_)));
     assert!(!other.retry_text());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn rewriting_a_pdf_while_parsing_cannot_bind_another_editions_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let pdf = directory.path().join("paper.pdf");
+    fs::write(&pdf, ORIGINAL).unwrap();
+    let modified = fs::metadata(&pdf).unwrap().modified().unwrap();
+    let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+
+    let result = read_cached_pdf_with(pdf, &id, |file, path| {
+        let geometry = read_open_geometry(file, path)?;
+        let mut replacement = ORIGINAL.to_vec();
+        replacement[0] = b'!';
+        fs::write(path, replacement)?;
+        fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(modified)?;
+        Ok(geometry)
+    });
+    assert!(result.is_err());
 }
