@@ -786,7 +786,25 @@ fn native_logout_blocks_requests_before_deletion_and_restores_a_refused_logout()
     let mut app = sandbox.app(&endpoint);
     app.providers.backends.store = Arc::new(RefusingDelete(sandbox.profile.clone()));
     submit(&mut app, "/logout", None);
-    wait_screen(&mut app, "credential store");
+
+    // The Linux recovery message wraps across two rows in the logout dialog.
+    let expected = AssistantError::CredentialStore.to_string();
+    wait_for(
+        &mut app,
+        |app| {
+            let screen = render_dialog(app);
+            let message = screen
+                .lines()
+                .filter_map(|line| line.split('│').nth(1))
+                .flat_map(str::split_whitespace)
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            message.contains(&expected)
+        },
+        &expected,
+    );
+
     assert_eq!(Profile::load(&sandbox.profile).unwrap(), active);
     assert!(
         !sandbox
