@@ -120,8 +120,10 @@ fn cite_drag_copies_logical_text_and_cancels_edge_scroll_on_focus_loss() {
     dialog.handle(mouse(MouseEventKind::Drag(MouseButton::Left), edge));
     assert!(dialog.scroll_drag(Instant::now()));
 
-    let mut workspace = Workspace::default();
-    workspace.cite = Some(dialog);
+    let mut workspace = Workspace {
+        cite: Some(dialog),
+        ..Workspace::default()
+    };
     workspace.cancel_pending_input();
     let dialog = workspace.cite.as_mut().unwrap();
     assert!(dialog.selection.drag.is_none());
