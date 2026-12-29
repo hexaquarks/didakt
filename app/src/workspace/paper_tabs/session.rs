@@ -234,6 +234,16 @@ impl Workspace {
         }
     }
 
+    pub(in crate::workspace) fn reader_writes_pending(&self) -> bool {
+        // A new bookmark's identity is only known after its worker reply.
+        self.dashboard.has_positions_waiting_for_membership()
+            || self
+                .tabs
+                .order
+                .iter()
+                .any(|tab| self.dashboard.saving(&tab.id))
+    }
+
     pub(in crate::workspace) fn remember_tab_memberships(&mut self) {
         let created = std::mem::take(&mut self.dashboard.new_bookmarks);
         for tab in &mut self.tabs.order {

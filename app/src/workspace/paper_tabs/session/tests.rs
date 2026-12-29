@@ -306,8 +306,13 @@ fn session_reopens_a_bookmark_explicitly_created_again_here() {
     wait_for(&mut app, |app| app.dashboard.saved_count() == 0);
     app.dashboard
         .save(paper.clone(), ReadingPosition::default());
-    wait_for(&mut app, |app| app.dashboard.saved_count() == 1);
-    quit(app);
+
+    // Quit before polling the save reply. Its new ID must reach the checkpoint.
+    assert!(app.request_quit().is_continue());
+    wait_for(&mut app, Workspace::quit_confirmed);
+    app.save_session().unwrap();
+    app.finish_notes().unwrap();
+    drop(app);
 
     let mut app = launch(root);
     wait_for(&mut app, |app| app.active_document().is_some());

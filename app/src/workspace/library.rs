@@ -992,6 +992,10 @@ impl Dashboard {
             .collect()
     }
 
+    pub(super) fn saving(&self, id: &PaperId) -> bool {
+        self.pending.contains_key(id)
+    }
+
     pub(super) fn has_positions_waiting_for_membership(&self) -> bool {
         self.pending.iter().any(|(id, save)| {
             save.position_after_save.is_some()
@@ -1412,7 +1416,7 @@ impl Dashboard {
     }
 
     pub(super) fn save_status(&self, id: &PaperId) -> Option<&'static str> {
-        if self.pending.contains_key(id) {
+        if self.saving(id) {
             Some("Saving…")
         } else if self.removing.contains(id) {
             Some("Removing…")

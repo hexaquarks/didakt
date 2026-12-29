@@ -547,10 +547,7 @@ impl Workspace {
 
         let notes = self.dashboard.notes_waiting_for_membership();
         let wait_for_highlight = self.graphics.get_mut().highlight_pending();
-        if wait_for_highlight
-            || !notes.is_empty()
-            || self.dashboard.has_positions_waiting_for_membership()
-        {
+        if wait_for_highlight || !notes.is_empty() || self.reader_writes_pending() {
             self.pending_quit = Some(PendingQuit {
                 notes,
                 wait_for_highlight,
@@ -719,7 +716,7 @@ impl Workspace {
             .notes
             .iter()
             .any(|id| self.dashboard.note_membership_pending(id));
-        if note_pending || self.dashboard.has_positions_waiting_for_membership() {
+        if note_pending || self.reader_writes_pending() {
             return;
         }
 
