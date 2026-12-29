@@ -67,6 +67,11 @@ impl<W: io::Write> io::Write for FrameWriter<W> {
 }
 
 fn main() -> io::Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        println!("didakt {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     let shutdown_requested = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
@@ -74,6 +79,13 @@ fn main() -> io::Result<()> {
     }
 
     let mut workspace = Workspace::local()?;
+    // Crossterm's Windows cleanup assumes cooked input. Preserve the caller's exact modes.
+    #[cfg(windows)]
+    let modes = (
+        winapi_util::console::mode(io::stdin())?,
+        winapi_util::console::mode(io::stdout())?,
+    );
+
     let session = ratatui::try_init().and_then(|_| {
         let backend = CrosstermBackend::new(FrameWriter::new(io::stdout()));
         let terminal = Terminal::new(backend)?;
@@ -83,6 +95,11 @@ fn main() -> io::Result<()> {
         run(terminal, &mut workspace, &shutdown_requested)
     });
     let restored = ratatui::try_restore();
+
+    #[cfg(windows)]
+    let restored = restored
+        .and(winapi_util::console::set_mode(io::stdin(), modes.0))
+        .and(winapi_util::console::set_mode(io::stdout(), modes.1));
 
     session.and(restored)
 }

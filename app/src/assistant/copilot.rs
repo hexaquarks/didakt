@@ -301,6 +301,14 @@ impl Runtime {
             "PATH",
             "USERPROFILE",
             "SYSTEMROOT",
+            #[cfg(windows)]
+            "APPDATA",
+            #[cfg(windows)]
+            "LOCALAPPDATA",
+            #[cfg(windows)]
+            "TEMP",
+            #[cfg(windows)]
+            "TMP",
             "XDG_CONFIG_HOME",
         ] {
             if let Some(value) = env::var_os(name) {
