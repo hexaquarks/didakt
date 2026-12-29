@@ -72,24 +72,12 @@ fn visible_events<'a>(
     })
 }
 
-// Count each cached work once, before unread filtering or expansion. A provider
-// can still be paging, so this describes the cache, never a remote total.
-pub(super) fn latest_day(
+pub(super) fn has_papers(
     state: &InboxState,
     subjects: Option<&BTreeSet<String>>,
     today: Date,
-) -> Option<(Date, usize)> {
-    let mut latest = None;
-    for (_, event) in visible_events(state, subjects, today) {
-        let date = event.feed_date();
-        match &mut latest {
-            Some((day, count)) if date == *day => *count += 1,
-            Some((day, _)) if date < *day => continue,
-            _ => latest = Some((date, 1)),
-        }
-    }
-
-    latest
+) -> bool {
+    visible_events(state, subjects, today).next().is_some()
 }
 
 pub(super) fn days(

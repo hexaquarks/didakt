@@ -147,7 +147,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     click_label(&mut workspace, 141, 35, "Apply");
 
     let filtered = render(&workspace, 141, 35);
-    assert!(filtered.contains("2 cached today"), "{filtered}");
+    assert!(filtered.contains("3 new papers"), "{filtered}");
     assert!(filtered.contains("2 subjects ▾"), "{filtered}");
     assert_eq!(filtered.matches("Shared paper").count(), 1, "{filtered}");
     assert!(filtered.contains("Clinical study"), "{filtered}");
@@ -175,7 +175,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
         render(app, 141, 35).contains("2 subjects ▾")
     });
     assert!(!render(&restarted, 141, 35).contains("Excluded paper"));
-    assert!(render(&restarted, 141, 35).contains("2 cached today"));
+    assert!(render(&restarted, 141, 35).contains("3 new papers"));
     key(&mut restarted, KeyCode::Char('s'));
     click_label(&mut restarted, 141, 35, "☐ All subjects");
     key(&mut restarted, KeyCode::Enter);
@@ -189,7 +189,7 @@ fn checklist_combines_matching_papers_and_pages_only_selected_subjects() {
     wait(&mut all, |app| {
         render(app, 141, 35).contains("Excluded paper")
     });
-    assert!(render(&all, 141, 35).contains("3 cached today"));
+    assert!(render(&all, 141, 35).contains("3 new papers"));
     key(&mut all, KeyCode::Char('s'));
     let picker = render(&all, 141, 35);
     assert!(picker.contains("☑ All subjects"), "{picker}");
@@ -343,7 +343,7 @@ fn mixed_checks_reuse_verified_editions_and_keep_selection_and_flags_after_resta
 }
 
 #[test]
-fn large_following_defers_work_and_quota_does_not_block_arxiv() {
+fn large_following_drains_automatically_and_quota_does_not_block_arxiv() {
     let profile = tempfile::tempdir().unwrap();
     subscriptions(
         profile.path(),
@@ -356,11 +356,6 @@ fn large_following_defers_work_and_quota_does_not_block_arxiv() {
         let request = next(&mut workspace);
         deliver(&mut workspace, &request, ArrivalBatch::default());
     }
-    wait(&mut workspace, |app| {
-        render(app, 90, 22).contains("Checking 4 of 4")
-    });
-    assert!(workspace.take_arrival_request().is_none());
-    click_label(&mut workspace, 90, 22, "Load up to 15 across dates");
     let request = next(&mut workspace);
     assert_eq!(
         request.filter,
@@ -387,6 +382,50 @@ fn large_following_defers_work_and_quota_does_not_block_arxiv() {
     let feed = render(&workspace, 92, 22);
     assert!(feed.contains("OpenAlex limit. Retry in 2 min"), "{feed}");
     assert!(workspace.take_arrival_request().is_none());
+
+    workspace.update_inbox_quota(OpenAlexQuota::default());
+    let resumed = next(&mut workspace);
+    assert_eq!(
+        resumed.filter,
+        ArrivalFilter::OpenAlex(OpenAlexFilter::Field("31"))
+    );
+    deliver(&mut workspace, &resumed, ArrivalBatch::default());
+    wait_for_checks(&mut workspace);
+    assert!(render(&workspace, 144, 43).contains("1 new paper"));
+}
+
+#[test]
+fn startup_drains_large_follow_sets_once_and_reuses_the_completed_zero() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let subjects = [
+        "field:11", "field:12", "field:13", "field:14", "field:15", "field:16", "field:17",
+        "field:18", "field:19", "field:20", "field:21", "field:22",
+    ];
+    subscriptions(root, &subjects);
+    let open = || Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
+    let mut workspace = open();
+    for subject in subjects {
+        let request = next(&mut workspace);
+        let ArrivalFilter::OpenAlex(OpenAlexFilter::Field(id)) = request.filter else {
+            panic!("Expected a followed field");
+        };
+        assert_eq!(format!("field:{id}"), subject);
+        assert!(!render(&workspace, 144, 43).contains("0 new papers"));
+        deliver(&mut workspace, &request, ArrivalBatch::default());
+    }
+
+    wait(&mut workspace, |app| {
+        render(app, 144, 43).contains("0 new papers")
+    });
+    assert!(workspace.take_arrival_request().is_none());
+    drop(workspace);
+
+    let mut restarted = open();
+    wait(&mut restarted, |app| {
+        render(app, 144, 43).contains("0 new papers")
+    });
+    assert!(restarted.take_arrival_request().is_none());
 }
 
 #[test]
@@ -456,7 +495,7 @@ fn concurrent_process_cannot_replace_a_newer_snapshot_or_reinstate_an_unfollow()
 }
 
 #[test]
-fn failed_first_wave_rotates_to_deferred_subjects_and_local_expansion_is_free() {
+fn failed_first_wave_continues_to_remaining_subjects_and_local_expansion_is_free() {
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path();
     subscriptions(
@@ -475,16 +514,6 @@ fn failed_first_wave_rotates_to_deferred_subjects_and_local_expansion_is_free() 
             result: Err(DiscoveryError::Unavailable("Offline fixture".into())),
         });
     }
-    wait(&mut workspace, |app| {
-        let feed = render(app, 90, 22);
-        feed.contains("Offline")
-            && feed.contains("Load up to 15 across dates")
-            && !feed.contains("Checking")
-    });
-    assert!(workspace.take_arrival_request().is_none());
-    drop(workspace);
-
-    let mut workspace = launch(root);
     for (field, start) in [("27", 1), ("31", 5)] {
         let request = next(&mut workspace);
         assert_eq!(
@@ -509,6 +538,7 @@ fn failed_first_wave_rotates_to_deferred_subjects_and_local_expansion_is_free() 
         render(app, 100, 35).contains("8 papers")
     });
     assert!(workspace.take_arrival_request().is_none());
+    assert!(render(&workspace, 100, 35).contains("Offline"));
     assert!(render(&workspace, 100, 35).contains("Load 3 more"));
     key(&mut workspace, KeyCode::Home);
     key(&mut workspace, KeyCode::Char('+'));
@@ -744,30 +774,40 @@ fn manual_refresh_rotates_after_failures_and_recovers_in_another_workspace() {
             result: Err(DiscoveryError::Failed("Check failed".into())),
         });
     }
-    wait(&mut workspace, |app| {
-        let feed = render(app, 90, 22);
-        feed.contains("Load up to 15 across dates") && !feed.contains("Checking")
-    });
-
-    key(&mut workspace, KeyCode::Char('r'));
     let deferred = next(&mut workspace);
     assert_eq!(
         deferred.filter,
         ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"))
     );
     deliver(&mut workspace, &deferred, ArrivalBatch::default());
-    for _ in 0..2 {
+    wait(&mut workspace, |app| {
+        !render(app, 90, 22).contains("Checking")
+    });
+
+    key(&mut workspace, KeyCode::Char('r'));
+    for field in ["11", "13", "17", "27"] {
         let request = next(&mut workspace);
-        deliver(&mut workspace, &request, ArrivalBatch::default());
+        assert_eq!(
+            request.filter,
+            ArrivalFilter::OpenAlex(OpenAlexFilter::Field(field))
+        );
+        if field == "17" {
+            workspace.finish_arrivals(ArrivalCompletion {
+                generation: request.generation,
+                result: Err(DiscoveryError::Failed("Check failed".into())),
+            });
+        } else {
+            deliver(&mut workspace, &request, ArrivalBatch::default());
+        }
     }
     wait(&mut workspace, |app| {
         let screen = render(app, 90, 22);
         screen.contains("Check failed for Computer Science") && !screen.contains("Checking")
     });
 
-    let mut other = launch(root);
-    key(&mut other, KeyCode::Char('r'));
+    let mut other = Workspace::with_profile(root.join("library"), root.join("other-pdf")).unwrap();
     let request = next(&mut other);
+    open_inbox(&mut other);
     assert_eq!(
         request.filter,
         ArrivalFilter::OpenAlex(OpenAlexFilter::Field("17"))
@@ -805,22 +845,17 @@ fn check_last_unread(width: u16, height: u16, subject: Option<&str>) {
     );
     let mut workspace = launch(profile.path());
 
-    // Finish three baselines so both the continuation and the deferred
-    // subject can deliver unread papers on the next refresh.
-    for _ in 0..3 {
+    for _ in 0..4 {
         let request = next(&mut workspace);
         deliver(&mut workspace, &request, ArrivalBatch::default());
     }
     wait(&mut workspace, |app| {
-        let screen = render(app, width, height);
-        screen.contains("Load up to 15 across dates") && !screen.contains("Checking")
+        !render(app, width, height).contains("Checking")
     });
 
     key(&mut workspace, KeyCode::Char('r'));
-    for _ in 0..2 {
-        let request = next(&mut workspace);
-        deliver(&mut workspace, &request, ArrivalBatch::default());
-    }
+    let first = next(&mut workspace);
+    deliver(&mut workspace, &first, ArrivalBatch::default());
 
     let science = next(&mut workspace);
     assert_eq!(
@@ -842,8 +877,13 @@ fn check_last_unread(width: u16, height: u16, subject: Option<&str>) {
             ..ArrivalBatch::default()
         },
     );
+    for _ in 0..2 {
+        let request = next(&mut workspace);
+        deliver(&mut workspace, &request, ArrivalBatch::default());
+    }
     wait(&mut workspace, |app| {
-        render(app, width, height).contains("Final paper")
+        let screen = render(app, width, height);
+        screen.contains("Final paper") && !screen.contains("Checking")
     });
 
     if let Some(label) = subject {
@@ -862,33 +902,26 @@ fn check_last_unread(width: u16, height: u16, subject: Option<&str>) {
 
     let empty = render(&workspace, width, height);
     assert!(empty.contains("Show all"), "{empty}");
-    let action = if subject.is_some() {
-        "+  Load up to 6 more across dates"
-    } else {
-        "+  Load up to 15 across dates"
-    };
+    let action = "+  Load up to 6 more across dates";
     assert!(empty.contains(action), "{empty}");
     assert!(!empty.contains("Final paper"), "{empty}");
     key(&mut workspace, KeyCode::Enter);
     assert!(workspace.take_arrival_request().is_none());
     assert!(render(&workspace, width, height).contains("Marked read"));
 
-    let request = if subject.is_some() {
+    if subject.is_some() {
         key(&mut workspace, KeyCode::Char('+'));
-        let page = next(&mut workspace);
-        assert_eq!(page.filter, science.filter);
-        assert_eq!(page.start, 7);
-        page
     } else {
-        click_label(&mut workspace, width, height, "Load up to 15 across dates");
-        let deferred = next(&mut workspace);
-        assert_eq!(
-            deferred.filter,
-            ArrivalFilter::OpenAlex(OpenAlexFilter::Field("27"))
+        click_label(
+            &mut workspace,
+            width,
+            height,
+            "Load up to 6 more across dates",
         );
-        assert_eq!(deferred.start, 0);
-        deferred
-    };
+    }
+    let request = next(&mut workspace);
+    assert_eq!(request.filter, science.filter);
+    assert_eq!(request.start, 7);
 
     deliver(
         &mut workspace,
@@ -1305,7 +1338,7 @@ fn select_subject_match(workspace: &mut Workspace, query: &str) {
 }
 
 #[test]
-fn startup_shows_the_latest_cached_date_and_switches_to_cs_ai_before_refresh_finishes() {
+fn startup_ignores_yesterday_and_keeps_today_across_subject_filters() {
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path();
     let library = root.join("library");
@@ -1342,8 +1375,8 @@ fn startup_shows_the_latest_cached_date_and_switches_to_cs_ai_before_refresh_fin
     let native = next_request(&mut workspace);
     let field = next(&mut workspace);
     let startup = render(&workspace, 144, 43);
-    assert!(startup.contains("270 cached"), "{startup}");
-    assert!(!startup.contains("cached today"), "{startup}");
+    assert!(!startup.contains("cached"), "{startup}");
+    assert!(!startup.contains("0 new papers"), "{startup}");
 
     let papers = (1..=10)
         .map(|index| arrival(&format!("W{index}"), "Computing"))
@@ -1357,24 +1390,27 @@ fn startup_shows_the_latest_cached_date_and_switches_to_cs_ai_before_refresh_fin
             ..ArrivalBatch::default()
         },
     );
-    wait(&mut workspace, |app| {
-        render(app, 144, 43).contains("10 cached today")
-    });
+    let start = Instant::now();
+    while !render(&workspace, 144, 43).contains("10 new papers") {
+        workspace.poll();
+        assert!(start.elapsed() < WAIT_LIMIT);
+        thread::sleep(POLL_INTERVAL);
+    }
 
     open_inbox(&mut workspace);
     key(&mut workspace, KeyCode::Char('s'));
     select_subject_match(&mut workspace, "cs.AI");
     let selected = render(&workspace, 144, 43);
-    assert!(selected.contains("270 cached"), "{selected}");
+    assert!(selected.contains("10 new papers"), "{selected}");
     assert!(selected.contains("270 unread"), "{selected}");
-    assert!(!selected.contains("10 cached"), "{selected}");
+    assert!(!selected.contains("Computing"), "{selected}");
 
     assert!(workspace.finish_inbox_coverage(CoverageCompletion {
         request: native,
         result: CoverageResult::Offline("Disconnected".into()),
     }));
     let offline = render(&workspace, 144, 43);
-    assert!(offline.contains("270 cached"), "{offline}");
+    assert!(offline.contains("10 new papers"), "{offline}");
     assert!(offline.contains("Offline"), "{offline}");
 }
 
@@ -1402,7 +1438,7 @@ fn mixed_date_can_be_checking_before_its_first_openalex_paper() {
     });
 
     let all = render(&workspace, 95, 24);
-    assert!(render(&workspace, 144, 43).contains("1 cached today"));
+    assert!(!render(&workspace, 144, 43).contains("1 new paper"));
     assert!(matches!(day_spinners(&all).as_slice(), [Some(_)]), "{all}");
 
     key(&mut workspace, KeyCode::Char('s'));
@@ -1454,7 +1490,7 @@ fn date_counts_follow_the_active_subject_through_filter_changes() {
         render(app, 141, 35).contains("2 papers")
     });
     let all = render(&workspace, 141, 35);
-    assert!(all.contains("2 cached today"), "{all}");
+    assert!(!all.contains("2 new papers"), "{all}");
     assert!(matches!(day_spinners(&all).as_slice(), [Some(_)]), "{all}");
 
     key(&mut workspace, KeyCode::Char('s'));
@@ -1462,7 +1498,7 @@ fn date_counts_follow_the_active_subject_through_filter_changes() {
 
     let science = render(&workspace, 141, 35);
     assert!(science.contains("1 paper"), "{science}");
-    assert!(science.contains("1 cached today"), "{science}");
+    assert!(!science.contains("1 new paper"), "{science}");
     assert_eq!(day_spinners(&science), [None], "{science}");
 
     // Reopening a single selection focuses it. Clear it before switching subjects.
@@ -1829,23 +1865,23 @@ fn latest_count_tracks_provider_changes_across_early_visit_and_restart() {
         toggle_source(&mut workspace, hidden);
 
         wait(&mut workspace, |app| {
-            render(app, 110, 28).contains("1 cached today")
+            render(app, 110, 28).contains("1 new paper")
         });
         drop(workspace);
 
         let mut reopened = open();
         wait(&mut reopened, |app| {
-            render(app, 110, 28).contains("1 cached today")
+            render(app, 110, 28).contains("1 new paper")
         });
 
         toggle_source(&mut reopened, hidden);
         let sidebar = render(&reopened, 110, 28);
-        let expected = if hidden == "OpenAlex" {
-            "1 cached 2025-01-12"
-        } else {
-            "1 cached today"
-        };
-        assert!(sidebar.contains(expected), "{hidden}: {sidebar}");
+        assert!(!sidebar.contains("cached"), "{sidebar}");
+        assert_eq!(
+            sidebar.contains("1 new paper"),
+            hidden != "OpenAlex",
+            "{sidebar}"
+        );
     }
 }
 
@@ -1938,7 +1974,7 @@ fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
         }
         key(&mut workspace, KeyCode::Enter);
         if by_mouse {
-            click_label(&mut workspace, 120, 32, "Star");
+            click_label(&mut workspace, 120, 32, "s  Star");
         } else {
             key(&mut workspace, KeyCode::Char('s'));
         }
@@ -1955,8 +1991,15 @@ fn shared_subject_stars_schedule_only_the_enabled_source_after_restart() {
 }
 
 fn choose_provider(workspace: &mut Workspace, name: &str, width: u16, height: u16) {
+    render(workspace, width, height);
     key(workspace, KeyCode::Char('u'));
-    click_label(workspace, width, height, name);
+    key(workspace, KeyCode::Home);
+    key(workspace, KeyCode::Char(' '));
+    key(workspace, KeyCode::Right);
+    if name != "OpenAlex" {
+        click_label(workspace, width, height, &format!("☐ {name}"));
+        click_label(workspace, width, height, "☑ OpenAlex");
+    }
     click_label(workspace, width, height, "Apply");
 }
 
@@ -1969,13 +2012,15 @@ fn contextual_providers_cancel_in_flight_work_and_remain_independent_after_resta
     let native = next_request(&mut workspace);
     let arrival = next(&mut workspace);
 
-    click_label(&mut workspace, 120, 28, "All providers");
+    click_label(&mut workspace, 120, 28, "All enabled");
+    click_label(&mut workspace, 120, 28, "Custom");
     click_label(&mut workspace, 120, 28, "☐ arXiv");
+    click_label(&mut workspace, 120, 28, "☑ OpenAlex");
     click_label(&mut workspace, 120, 28, "Apply");
     assert!(workspace.take_arrival_cancellation());
     assert!(workspace.take_arrival_request().is_none());
 
-    choose_provider(&mut workspace, "☐ OpenAlex", 58, 18);
+    choose_provider(&mut workspace, "OpenAlex", 58, 18);
     assert!(workspace.take_inbox_cancellation().is_some());
     assert!(!workspace.finish_inbox_coverage(CoverageCompletion {
         request: native,
@@ -1988,8 +2033,8 @@ fn contextual_providers_cancel_in_flight_work_and_remain_independent_after_resta
     next(&mut workspace);
 
     press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
-    assert!(render(&workspace, 58, 18).contains("All providers"));
-    choose_provider(&mut workspace, "☐ arXiv", 58, 18);
+    assert!(render(&workspace, 58, 18).contains("All enabled"));
+    choose_provider(&mut workspace, "arXiv", 58, 18);
     drop(workspace);
 
     let mut reopened = launch(root);
@@ -2015,8 +2060,8 @@ fn contextual_providers_cancel_in_flight_work_and_remain_independent_after_resta
     }
 
     let disabled = render(&reopened, 58, 18);
-    assert!(disabled.contains("☑ OpenAlex"));
-    assert!(disabled.contains("Disabled"));
+    assert!(!disabled.contains("☑ OpenAlex"));
+    assert!(disabled.contains("Unavailable"));
     key(&mut reopened, KeyCode::Esc);
 
     toggle_source(&mut reopened, "☐ OpenAlex");
@@ -2054,7 +2099,7 @@ fn contextual_provider_change_clears_read_feedback_only_after_apply() {
         render(app, 120, 28).contains("Field survey")
     });
 
-    choose_provider(&mut workspace, "☐ OpenAlex", 120, 28);
+    choose_provider(&mut workspace, "OpenAlex", 120, 28);
     key(&mut workspace, KeyCode::Char('f'));
     key(&mut workspace, KeyCode::Char('m'));
     wait(&mut workspace, |app| {
@@ -2067,7 +2112,7 @@ fn contextual_provider_change_clears_read_feedback_only_after_apply() {
     key(&mut workspace, KeyCode::Esc);
     assert!(render(&workspace, 120, 28).contains("Marked read"));
 
-    choose_provider(&mut workspace, "☐ arXiv", 120, 28);
+    choose_provider(&mut workspace, "arXiv", 120, 28);
     let switched = render(&workspace, 120, 28);
     assert!(!switched.contains("Marked read"), "{switched}");
     assert!(switched.contains("No unread papers"), "{switched}");
@@ -2082,14 +2127,14 @@ fn contextual_provider_save_failure_keeps_the_draft_and_allows_retry() {
         .join("library/workspace/editor-settings.json");
     fs::create_dir_all(&path).unwrap();
 
-    choose_provider(&mut workspace, "☐ arXiv", 96, 24);
-    let error = render(&workspace, 96, 24);
+    choose_provider(&mut workspace, "arXiv", 144, 43);
+    let error = render(&workspace, 144, 43);
     assert!(error.contains("Could not save settings"));
     assert!(error.contains("☑ arXiv"));
-    assert!(error.contains("All providers ▾"));
+    assert!(error.contains("All enabled ▾"));
 
     fs::remove_dir(&path).unwrap();
-    click_label(&mut workspace, 96, 24, "Apply");
-    assert!(render(&workspace, 96, 24).contains("arXiv ▾"));
+    click_label(&mut workspace, 144, 43, "Apply");
+    assert!(render(&workspace, 144, 43).contains("arXiv ▾"));
     assert!(path.is_file());
 }

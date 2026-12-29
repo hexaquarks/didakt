@@ -73,6 +73,7 @@ impl<'a> PaperPreview<'a> {
 pub(super) const TITLE: &str = "Saved papers";
 const METADATA_SEPARATOR: &str = "  |  ";
 pub(super) const SAVED_STATUS: &str = "Saved";
+pub(super) const REMOVING_STATUS: &str = "Removing…";
 pub(super) const NOTE_MEMBERSHIP_ERROR: &str = "Note saved locally. Retry adding paper to library";
 const WORKER_UNAVAILABLE: &str = "Library worker is unavailable";
 const PDF_AVAILABILITY_INTERVAL: Duration = Duration::from_secs(2);
@@ -430,7 +431,7 @@ impl Dashboard {
         self.search.is_some()
     }
 
-    fn empty(&self) -> bool {
+    pub(super) fn empty(&self) -> bool {
         self.saved_count() == 0
             && (!self.loading || self.initialized)
             && self.load_error.is_none()
@@ -1407,7 +1408,7 @@ impl Dashboard {
         if self.pending.contains_key(id) {
             Some("Saving…")
         } else if self.removing.contains(id) {
-            Some("Removing…")
+            Some(REMOVING_STATUS)
         } else if self.saved.position(id).is_some() {
             Some(SAVED_STATUS)
         } else {

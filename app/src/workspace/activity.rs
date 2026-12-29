@@ -6,7 +6,7 @@ use crate::scrollbar::ListScroll;
 use ratatui::layout::Rect;
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use store::Resolution;
@@ -167,6 +167,7 @@ pub(super) struct Activity {
     pub(super) recorder: Recorder,
     worker: Option<store::Worker>,
     events: Vec<Event>,
+    loaded: bool,
     selected: usize,
     follow_newest: bool,
     pub(super) project_origin: Option<ProjectId>,
@@ -180,11 +181,14 @@ pub(super) struct Activity {
 impl Activity {
     pub(super) fn new(directory: &Path) -> Self {
         match store::Worker::start(Library::new(directory.to_owned())) {
-            Ok((recorder, worker)) => Self {
-                recorder,
-                worker: Some(worker),
-                ..Self::default()
-            },
+            Ok((recorder, worker)) => {
+                recorder.refresh();
+                Self {
+                    recorder,
+                    worker: Some(worker),
+                    ..Self::default()
+                }
+            }
             Err(_) => Self {
                 error: Some("Activity unavailable"),
                 ..Self::default()
@@ -207,12 +211,42 @@ impl Activity {
                         self.open_error = None;
                     }
                     self.events = events;
+                    self.loaded = true;
                     self.error = None;
                 }
                 Err(_) => self.error = Some("Could not read or save activity"),
             }
         }
         changed
+    }
+
+    pub(super) fn confirmed_empty(&self) -> bool {
+        self.loaded && self.events.is_empty() && self.error.is_none()
+    }
+
+    pub(super) fn recent_papers(&self) -> impl Iterator<Item = (Uuid, &str)> {
+        let mut seen = HashSet::new();
+
+        // Events are newest first. A removal hides older visits to that paper.
+        self.events.iter().filter_map(move |event| {
+            let Target::Paper(id) = &event.target else {
+                return None;
+            };
+            if self.error.is_some() || matches!(id, PaperId::Zotero { .. }) {
+                return None;
+            }
+
+            match event.action {
+                Action::Removed => {
+                    seen.insert(id);
+                    None
+                }
+                Action::Opened if seen.insert(id) && !event.label.trim().is_empty() => {
+                    Some((event.id, event.label.as_str()))
+                }
+                _ => None,
+            }
+        })
     }
 
     fn selection_after_refresh(&self, events: &[Event]) -> usize {

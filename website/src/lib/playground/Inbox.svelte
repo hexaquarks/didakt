@@ -5,6 +5,7 @@
     import { includesSubject } from './catalog';
     import { useWorkspace } from './workspace.svelte';
     import PaperPreview from './PaperPreview.svelte';
+    import inboxArt from '../../../../app/assets/empty/inbox.png';
     const w = useWorkspace();
     interface Row {
         date: string;
@@ -18,6 +19,7 @@
     let day = $state('');
     let preview = $state(false);
     let folded = $state<string[]>([]);
+    const invitation = $derived(!w.following.length && !subject && !w.unreadOnly);
     const groups = $derived.by(() => {
         const groups = new Map<string, Paper[]>();
         for (const { paper, date } of w.arrivals) {
@@ -94,8 +96,13 @@
                 choose(rows.at(-1));
                 break;
             case 'Enter':
-                if (paper) w.openPaper(paper.id);
-                else if (selected) toggle(selected);
+                if (invitation) {
+                    w.showCollection('Browse');
+                } else if (paper) {
+                    w.openPaper(paper.id);
+                } else if (selected) {
+                    toggle(selected);
+                }
                 break;
             case 'm':
                 if (paper) {
@@ -154,7 +161,7 @@
 <div class="shelf">
     <div class="shelf-title">
         <Bell size={15} fill="currentColor" /> What’s new
-        <button onclick={() => key('u')}><kbd>u</kbd><span class="choice">{w.provider} ▾</span></button>
+        <button onclick={() => key('u')}><kbd>u</kbd><span class="choice">{w.providerLabel} ▾</span></button>
     </div>
     <div class="shelf-filters">
         <button onclick={() => key('f')}><kbd>f</kbd> {w.unreadOnly ? 'Unread only' : 'All updates'}</button>
@@ -188,7 +195,7 @@
             {w.following.length || 'No'} starred {w.following.length === 1 ? 'subject' : 'subjects'}
         </span>
     </div>
-    <div class={['feed', { preview }]}>
+    <div class={['feed', { preview, invitation }]}>
         <div class="updates" bind:this={list}>
             {#each rows as row (row.paper?.id ?? row.date)}
                 {const item = $derived(row.paper)}
@@ -235,13 +242,24 @@
                     </div>
                 {/if}
             {:else}
-                <p>
-                    {!w.following.length
-                        ? 'No starred subjects'
-                        : w.unreadOnly
-                          ? 'No unread papers.'
-                          : 'No updates for this provider.'}
-                </p>
+                {#if invitation}
+                    <div class="follow">
+                        <img src={inboxArt} alt="" />
+                        <div>
+                            <strong>Follow a subject</strong>
+                            <p class="muted">New papers will appear here.</p>
+                            <button onclick={() => key('b')}><kbd>b</kbd> Browse subjects</button>
+                        </div>
+                    </div>
+                {:else}
+                    <p>
+                        {!w.following.length
+                            ? 'No starred subjects'
+                            : w.unreadOnly
+                              ? 'No unread papers.'
+                              : 'No updates for this provider.'}
+                    </p>
+                {/if}
             {/each}
         </div>
         <div class="cover">
@@ -249,14 +267,20 @@
         </div>
     </div>
     <div class="pane-footer">
-        <button onclick={() => key('b')}><kbd>b</kbd> Browse subjects</button>
+        {#if !invitation}
+            <button onclick={() => key('b')}><kbd>b</kbd> Browse subjects</button>
+        {/if}
         {#if selected}
             <button onclick={() => key('Enter')}>
                 <kbd>Enter</kbd>
                 <strong>{paper ? 'Open' : folded.includes(selected.date) ? 'Expand' : 'Collapse'}</strong>
             </button>
         {/if}
-        {#if paper}
+        {#if invitation}
+            <button disabled><kbd>a</kbd> Actions</button>
+            <button disabled><kbd>m</kbd> Mark read</button>
+            <button disabled><kbd>y</kbd> Cite</button>
+        {:else if paper}
             <button onclick={() => key('a')}><kbd>a</kbd> Actions</button>
             <button onclick={() => key('m')}>
                 <kbd>m</kbd>
@@ -290,6 +314,23 @@
         flex: 1;
         padding: 0.7em 0;
         grid-template-rows: minmax(0, 1fr);
+    }
+    .feed.invitation {
+        grid-template-columns: 1fr;
+    }
+    .invitation .cover {
+        display: none;
+    }
+    .follow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 2em;
+        min-height: 100%;
+    }
+    .follow img {
+        width: 18ch;
     }
     .updates {
         overflow: auto;

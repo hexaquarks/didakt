@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { providers } from '../lib/playground/catalog';
     import { ArrowDown, ArrowRight, ExternalLink, Maximize2, Minimize2, RotateCcw } from '@lucide/svelte';
     import wordmark from '../../../docs/assets/didakt-dark.svg?no-inline';
     import { tick } from 'svelte';
@@ -29,7 +30,7 @@
     async function start(action?: Example | number) {
         if (action === 'browse') {
             workspace.showCollection('Browse');
-            workspace.provider = 'All providers';
+            workspace.browseProviders = [...providers];
             workspace.search = 'Jelbert';
             workspace.feedSort = 'Best match';
         } else if (action !== undefined) {

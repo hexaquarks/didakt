@@ -3307,7 +3307,46 @@ fn all_notes_enter_without_a_selection_keeps_the_empty_list() {
 
     press(&mut workspace, KeyCode::Enter);
     assert!(!workspace.handle_paste("ignored".into()));
-    assert!(screen(&workspace).contains("No notes yet"));
+    let empty = screen(&workspace);
+    assert!(empty.contains("No notes yet"));
+    assert!(empty.contains("Browse papers"));
+    assert!(empty.contains("Enter  Edit"));
+
+    for key in ['/', 't', 's', 'r', 'f', 'p', 'o'] {
+        press(&mut workspace, KeyCode::Char(key));
+        assert_eq!(screen(&workspace), empty, "empty notes key {key}");
+    }
+
+    press(&mut workspace, KeyCode::Char('b'));
+    wait_for_text(&mut workspace, "Suggested searches");
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "No notes yet");
+    press(&mut workspace, KeyCode::Char('n'));
+    wait_for_text(&mut workspace, "Project name");
+}
+
+#[test]
+fn all_notes_enter_without_selection_leaves_writing_on_the_open_paper_explicit() {
+    let profile = Profile::new();
+    let mut workspace = profile.workspace();
+    open(&mut workspace, profile.paper(1));
+    open_all_notes(&mut workspace);
+
+    press(&mut workspace, KeyCode::Enter);
+    assert!(!workspace.handle_paste("ignored".into()));
+    let empty = screen(&workspace);
+    assert!(empty.contains("Write a note"), "{empty}");
+    assert!(empty.contains("Cached reading paper"), "{empty}");
+    assert!(!empty.contains("New project"), "{empty}");
+
+    press(&mut workspace, KeyCode::Char('n'));
+    assert!(workspace.handle_paste("A first observation".into()));
+    press(&mut workspace, KeyCode::Esc);
+    wait_for_text(&mut workspace, "A first observation");
+    assert_eq!(
+        fs::read_to_string(profile.notes_path(1)).unwrap(),
+        "A first observation"
+    );
 }
 
 #[test]
@@ -5316,7 +5355,7 @@ fn closing_a_reader_from_browse_returns_to_the_all_notes_caret() {
     assert!(screen_at(&workspace, area.width, area.height).contains("Close all"));
     press(&mut workspace, KeyCode::Down);
     press(&mut workspace, KeyCode::Enter);
-    assert!(screen(&workspace).contains("Find papers"));
+    assert!(screen(&workspace).contains("Browse papers"));
 
     press(&mut workspace, KeyCode::Esc);
     assert!(workspace.handle_paste("field ".into()));

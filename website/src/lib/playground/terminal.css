@@ -453,6 +453,39 @@
         display: none;
     }
 }
+.terminal .invitation {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5ch;
+    min-height: 18em;
+}
+.terminal .invitation div {
+    max-width: 40ch;
+}
+.terminal .invitation button {
+    display: block;
+    margin-top: 1em;
+}
+.terminal .invitation img {
+    width: 18ch;
+    flex: none;
+}
+@container (max-width: 580px) {
+    .terminal .invitation {
+        flex-direction: column;
+        gap: 1em;
+    }
+    .terminal .invitation img {
+        width: 13ch;
+    }
+}
+
+.terminal .first-paper strong {
+    padding: 0 1ch;
+    background: #a6da70;
+    color: #080808;
+}
 .terminal .shelf {
     height: 100%;
     display: flex;

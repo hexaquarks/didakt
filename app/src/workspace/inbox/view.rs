@@ -47,6 +47,7 @@ const MIN_ERROR_COLUMNS_DURING_RETRY: usize = 18;
 const SPINNER_COLUMNS: usize = 2; // One glyph and one separating space.
 
 pub(in crate::workspace) struct Controls<'a> {
+    pub artwork: &'a RefCell<crate::workspace::empty::Artwork>,
     pub provider: crate::discovery::Sources,
     pub icon: &'static str,
     pub focused: bool,
@@ -172,7 +173,7 @@ pub(in crate::workspace) enum Command {
 pub(in crate::workspace) struct InboxView {
     rows: Vec<feed::Row>,
     today: Date,
-    pub(in crate::workspace) latest_day: Option<(Date, usize)>,
+    pub(super) has_papers: bool,
     pub(super) checking: BTreeSet<String>,
     pub(super) paused_sources: crate::discovery::Sources,
     pub(super) deferred: BTreeSet<String>,
@@ -211,7 +212,7 @@ impl Default for InboxView {
         Self {
             rows: Vec::new(),
             today: OffsetDateTime::now_utc().date(),
-            latest_day: None,
+            has_papers: false,
             checking: BTreeSet::new(),
             paused_sources: crate::discovery::Sources::UNAVAILABLE,
             deferred: BTreeSet::new(),
@@ -375,8 +376,7 @@ impl InboxView {
         status
     }
 
-    pub(super) fn roll_day(&mut self, state: &InboxState) -> bool {
-        let today = OffsetDateTime::now_utc().date();
+    pub(super) fn roll_day(&mut self, state: &InboxState, today: Date) -> bool {
         if self.today == today {
             return false;
         }
@@ -392,8 +392,8 @@ impl InboxView {
     }
 
     pub(in crate::workspace) fn update(&mut self, state: &InboxState) {
-        // Keep the sidebar current even before the first visit, without building rows on startup.
-        self.latest_day = feed::latest_day(state, self.subjects.as_ref(), self.today);
+        // Offline feedback describes the visible feed, including older dates.
+        self.has_papers = feed::has_papers(state, self.subjects.as_ref(), self.today);
 
         if !self.has_opened {
             return;
@@ -946,15 +946,28 @@ impl InboxView {
             .commands
             .iter()
             .any(|(command, _)| *command == Command::Refresh);
-        let needs_footer = !status.offer_browse || !refresh_in_header;
+        let show_inactive = status.offer_browse
+            && refresh_in_header
+            && content.height >= 9
+            && content.width >= MIN_COLUMNS_FOR_WIDE_TOOLS;
+        let needs_footer = !status.offer_browse || !refresh_in_header || show_inactive;
         let keys = u16::from(content.height > 1 && needs_footer);
         let [body, rule, footer] = shortcut_rows(content, keys, MIN_FEED_ROWS);
         draw_footer_rule(frame, rule);
 
         if status.offer_browse {
             self.scroll.borrow_mut().clear_geometry();
-            draw_subject_invitation(frame, body, controls.focused, &mut hits);
-            self.draw_footer(frame, footer, state, status.retry, &controls, &mut hits);
+            draw_subject_invitation(frame, body, &controls, &mut hits);
+            if show_inactive {
+                let actions = theme::shortcuts(&[
+                    (ACTIONS_HINT, "Actions"),
+                    ("m", "Mark read"),
+                    (cite::HINT, "Cite"),
+                ]);
+                frame.render_widget(theme::disabled_control(actions), footer);
+            } else {
+                self.draw_footer(frame, footer, state, status.retry, &controls, &mut hits);
+            }
             return;
         }
 
@@ -1903,7 +1916,13 @@ fn retry_progress(status: &Status, error: bool) -> Option<&str> {
         .map(|checking| checking.strip_suffix(" subjects").unwrap_or(checking))
 }
 
-fn draw_subject_invitation(frame: &mut Frame, area: Rect, focused: bool, hits: &mut HitTargets) {
+fn draw_subject_invitation(
+    frame: &mut Frame,
+    area: Rect,
+    controls: &Controls<'_>,
+    hits: &mut HitTargets,
+) {
+    let focused = controls.focused;
     if area.is_empty() {
         return;
     }
@@ -1918,8 +1937,25 @@ fn draw_subject_invitation(frame: &mut Frame, area: Rect, focused: bool, hits: &
         button = theme::keycap_action("b", "Browse", style);
     }
 
-    let heading = "You don’t follow any subjects yet";
-    let message = "Star subjects of interest to see new papers here.";
+    let heading = "Follow a subject";
+    let message = "New papers will appear here.";
+    if area.width >= 30 && area.height >= 5 {
+        let text = controls.artwork.borrow_mut().place(
+            frame,
+            area,
+            crate::workspace::empty::Icon::Inbox,
+            29,
+            5,
+        );
+        frame.render_widget(Line::styled(heading, theme::title(true)), line_at(text, 0));
+        frame.render_widget(Line::styled(message, theme::muted()), line_at(text, 2));
+        let bounds = Rect::new(text.x, text.y + 4, button.width() as u16, 1);
+        frame.render_widget(button, bounds);
+        hits.browse_focused = focused;
+        hits.commands.push((Command::Browse, bounds));
+        return;
+    }
+
     let lines = vec![
         Line::styled(heading, theme::text()),
         Line::styled(message, theme::muted()),

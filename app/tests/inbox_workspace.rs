@@ -19,7 +19,7 @@ use time::{Duration as Span, OffsetDateTime};
 const LOADING_DOTS: &str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
 #[test]
-fn sidebar_counts_the_latest_date_independently_of_visits_and_unread_papers() {
+fn sidebar_counts_today_independently_of_visits_and_unread_papers() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
     let pdf = profile.path().join("pdf");
@@ -32,22 +32,32 @@ fn sidebar_counts_the_latest_date_independently_of_visits_and_unread_papers() {
     assert!(empty.contains("What's new"), "{empty}");
     assert!(!empty.contains("cached"), "{empty}");
     assert!(!empty.contains("0 new"), "{empty}");
+    wait(&mut workspace, |app| {
+        render(app, width, height).contains("0 new papers")
+    });
     drop(workspace);
 
     write_followed_subjects(&library);
     save_edition_arrival(&store, arrival, "2501.00001");
     save_edition_arrival(&store, arrival + Span::hours(1), "2501.00002");
     workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
-    wait(&mut workspace, |workspace| {
-        let sidebar = render(workspace, width, height);
-        sidebar.contains("2 cached") && !sidebar.contains("cached today")
-    });
+    let request = next_request(&mut workspace);
+    let loading = render(&workspace, width, height);
+    assert!(!loading.contains("cached"), "{loading}");
+    assert!(!loading.contains("0 new papers"), "{loading}");
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request,
+        result: CoverageResult::Offline("Disconnected".into()),
+    }));
+    let offline = render(&workspace, width, height);
+    assert!(offline.contains('–'), "{offline}");
+    assert!(!offline.contains("0 new papers"), "{offline}");
     drop(workspace);
 
     save_edition_arrival(&store, arrival + Span::days(1), "2501.00003");
     workspace = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("1 cached today")
+        render(workspace, width, height).contains("1 new paper")
     });
     drop(workspace);
 
@@ -55,7 +65,7 @@ fn sidebar_counts_the_latest_date_independently_of_visits_and_unread_papers() {
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("2 unread") && feed.contains("1 cached today")
+        feed.contains("2 unread") && feed.contains("1 new paper")
     });
     drop(workspace);
 
@@ -69,8 +79,41 @@ fn sidebar_counts_the_latest_date_independently_of_visits_and_unread_papers() {
     );
     let mut reopened = Workspace::with_profile(library, pdf).unwrap();
     wait(&mut reopened, |workspace| {
-        render(workspace, width, height).contains("2 cached today")
+        render(workspace, width, height).contains("2 new papers")
     });
+}
+
+#[test]
+fn retained_arxiv_papers_stop_counting_when_their_last_matching_follow_is_removed() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let now = OffsetDateTime::now_utc();
+    let store = InboxStore::new(&library);
+    save_edition_arrival(&store, now, "2501.00001");
+    store
+        .update(|state| {
+            state.follow("cs.LG", now - Span::DAY);
+            let request = state.refresh_request("cs.LG", now).unwrap();
+            state.apply(
+                CoverageCompletion {
+                    request,
+                    result: CoverageResult::Complete(Vec::new()),
+                },
+                now,
+            );
+        })
+        .unwrap();
+
+    let favorites = library.join("workspace/discover-favorites.json");
+    for membership in [r#"["cs.LG"]"#, "[]"] {
+        fs::write(&favorites, membership).unwrap();
+        let mut app = Workspace::with_profile(library.clone(), profile.path().join("pdf")).unwrap();
+        wait(&mut app, |app| {
+            render(app, 144, 43).contains("0 new papers")
+        });
+        assert!(app.take_inbox_request().is_none());
+        assert_eq!(store.load().unwrap().events().len(), 1);
+    }
 }
 
 #[test]
@@ -79,39 +122,46 @@ fn sidebar_includes_arrivals_from_opening_and_refresh_snapshots() {
     let library = profile.path().join("library");
     let pdf = profile.path().join("pdf");
     let (width, height) = (110, 28);
-    let arrival = OffsetDateTime::now_utc().date().midnight().assume_utc();
+    let arrival = OffsetDateTime::now_utc();
     let store = InboxStore::new(&library);
     write_followed_subjects(&library);
     save_edition_arrival(&store, arrival, "2501.00001");
 
     let mut workspace = Workspace::with_profile(library, pdf).unwrap();
     wait(&mut workspace, |workspace| {
-        render(workspace, width, height).contains("1 cached today")
+        render(workspace, width, height).contains("1 new paper")
     });
 
     // Another workspace saves a same-day arrival before this view reloads the store.
-    save_edition_arrival(&store, arrival + Span::hours(1), "2501.00002");
+    save_edition_arrival(&store, arrival + Span::microseconds(1), "2501.00002");
     open_inbox(&mut workspace);
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("2 unread") && feed.contains("2 cached today")
+        feed.contains("2 unread") && feed.contains("2 new papers")
     });
 
-    save_edition_arrival(&store, arrival + Span::hours(2), "2501.00003");
+    save_edition_arrival(&store, arrival + Span::microseconds(2), "2501.00003");
     press(&mut workspace, KeyCode::Char('r'), KeyModifiers::NONE);
+    let request = next_request(&mut workspace);
+    assert!(render(&workspace, width, height).contains("2 new papers"));
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request,
+        result: CoverageResult::Complete(Vec::new()),
+    }));
     wait(&mut workspace, |workspace| {
         let feed = render(workspace, width, height);
-        feed.contains("3 unread") && feed.contains("3 cached today")
+        feed.contains("3 unread") && feed.contains("3 new papers")
     });
 }
 
 #[test]
 fn sidebar_caps_today_only_above_one_hundred_and_keeps_the_feed_exact() {
     for (count, label) in [
-        (1, "1 cached today"),
-        (100, "100 cached today"),
-        (101, "100+ cached today"),
-        (270, "100+ cached today"),
+        (1, "1 new paper"),
+        (99, "99 new papers"),
+        (100, "100 new papers"),
+        (101, "100+ new papers"),
+        (270, "100+ new papers"),
     ] {
         let profile = tempfile::tempdir().unwrap();
         let library = profile.path().join("library");
@@ -434,8 +484,13 @@ fn first_visit_uses_papers_that_arrived_while_the_inbox_was_closed() {
         request,
         result: CoverageResult::Complete(vec![paper]),
     }));
+    let remaining = next_request(&mut workspace);
+    assert!(workspace.finish_inbox_coverage(CoverageCompletion {
+        request: remaining,
+        result: CoverageResult::Complete(Vec::new()),
+    }));
     wait(&mut workspace, |workspace| {
-        render(workspace, 125, 32).contains("1 cached today")
+        render(workspace, 125, 32).contains("1 new paper")
     });
 
     open_inbox(&mut workspace);
@@ -949,7 +1004,7 @@ fn inbox_keeps_a_selected_paper_through_refresh_and_toggles_read_independently()
     });
     let state = InboxStore::new(&library).load().unwrap();
     assert!(state.events()["2501.01234"].is_read());
-    assert!(render(&workspace, 110, 28).contains("2 cached today"));
+    assert!(render(&workspace, 110, 28).contains("2 new papers"));
 
     let short = render(&workspace, 36, 7);
     assert!(short.contains("Galaxies"), "{short}");
@@ -1091,6 +1146,16 @@ fn a_busy_subject_shows_the_first_page_before_completion_and_survives_interrupti
     });
     assert!(render(&workspace, 144, 43).contains("Checking"));
     assert_eq!(store.load().unwrap().checkpoint("astro-ph.GA"), None);
+
+    let mut restarted = Workspace::with_profile(
+        profile.path().join("library"),
+        profile.path().join("restart-pdf"),
+    )
+    .unwrap();
+    let retry = next_request(&mut restarted);
+    assert_eq!(retry.subject(), "astro-ph.GA");
+    assert!(render(&restarted, 144, 43).contains("1 new paper"));
+    drop(restarted);
 
     assert!(workspace.finish_inbox_coverage(CoverageCompletion {
         request,
@@ -1236,6 +1301,45 @@ fn refreshing_inbox_does_not_require_the_favorites_writer_lock() {
             && store.load().unwrap().checkpoint("astro-ph.GA") > previous
     });
     writer_lock.unlock().unwrap();
+}
+
+#[test]
+fn importing_a_missing_follow_keeps_the_warm_snapshot_during_lock_contention() {
+    let profile = tempfile::tempdir().unwrap();
+    let library = profile.path().join("library");
+    let folder = library.join("workspace");
+    save_inbox_batch(&library, OffsetDateTime::now_utc(), "Current", 1, 1);
+    fs::write(
+        folder.join("discover-favorites.json"),
+        r#"["astro-ph.GA","cs.AI"]"#,
+    )
+    .unwrap();
+
+    let lock = fs::File::options()
+        .write(true)
+        .open(folder.join("inbox.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let mut app = Workspace::with_profile(library.clone(), profile.path().join("pdf")).unwrap();
+    open_inbox(&mut app);
+    wait(&mut app, |app| {
+        render(app, 144, 43).contains("Inbox storage")
+    });
+    let blocked = render(&app, 144, 43);
+    assert!(blocked.contains("1 new paper"), "{blocked}");
+    assert!(blocked.contains("Current paper 1"), "{blocked}");
+    lock.unlock().unwrap();
+
+    press(&mut app, KeyCode::Char('r'), KeyModifiers::NONE);
+    let store = InboxStore::new(&library);
+    wait(&mut app, |_| {
+        store
+            .load()
+            .unwrap()
+            .refresh_request("cs.AI", OffsetDateTime::now_utc())
+            .is_some()
+    });
+    assert!(render(&app, 144, 43).contains("1 new paper"));
 }
 
 #[test]
@@ -1853,7 +1957,7 @@ fn overlapping_refreshes_show_mixed_results_and_only_commit_complete_coverage() 
 }
 
 #[test]
-fn importing_stars_waits_for_refresh_and_excludes_hidden_domains_and_topics() {
+fn automatic_star_import_excludes_hidden_domains_and_topics() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
     let pdf = profile.path().join("pdf");
@@ -1876,13 +1980,6 @@ fn importing_stars_waits_for_refresh_and_excludes_hidden_domains_and_topics() {
     .unwrap();
 
     let mut workspace = Workspace::with_profile(library, pdf).unwrap();
-    wait(&mut workspace, |workspace| {
-        render(workspace, 141, 35).contains("Loading papers")
-    });
-    assert!(workspace.take_inbox_request().is_none());
-    assert!(workspace.take_arrival_request().is_none());
-
-    open_inbox(&mut workspace);
     let request = next_request(&mut workspace);
     assert_eq!(request.subject(), "cs.AI");
     assert!(workspace.take_inbox_request().is_none());
@@ -1906,7 +2003,10 @@ fn doaj_star_survives_restart_in_the_inbox_picker() {
     let mut workspace = open();
     press(&mut workspace, KeyCode::Char('d'), KeyModifiers::CONTROL);
     press(&mut workspace, KeyCode::Char('u'), KeyModifiers::NONE);
-    click_label(&mut workspace, 120, 28, "DOAJ");
+    click_label(&mut workspace, 120, 28, "Custom");
+    click_label(&mut workspace, 120, 28, "☐ DOAJ");
+    click_label(&mut workspace, 120, 28, "☑ OpenAlex");
+    assert!(render(&workspace, 120, 28).contains("1 of 10 selected"));
     press(&mut workspace, KeyCode::Enter, KeyModifiers::NONE);
 
     press(&mut workspace, KeyCode::Char('f'), KeyModifiers::NONE);
@@ -1972,12 +2072,18 @@ fn browse_subjects_opens_the_tree_and_returns_to_the_first_follow() {
 
     for (width, height) in [(144, 43), (58, 18)] {
         let welcome = render(&workspace, width, height);
+        assert!(welcome.contains("Follow a subject"), "{welcome}");
         assert!(
-            welcome.contains("You don’t follow any subjects yet"),
+            welcome.contains("New papers will appear here."),
             "{welcome}"
         );
-        assert!(welcome.contains("Star subjects"), "{welcome}");
         assert!(welcome.contains("b  Browse subjects"), "{welcome}");
+        if width == 144 {
+            assert!(welcome.contains("m  Mark read"), "{welcome}");
+            click_label(&mut workspace, width, height, "Mark read");
+            press(&mut workspace, KeyCode::Char('m'), KeyModifiers::NONE);
+            assert_eq!(render(&workspace, width, height), welcome);
+        }
 
         click_label(&mut workspace, width, height, "Browse subjects");
         let browser = render(&workspace, width, height);
@@ -2095,18 +2201,15 @@ fn restart_recovers_a_new_follow_whose_first_check_had_not_been_queued() {
 }
 
 #[test]
-fn existing_favorites_begin_tracking_on_the_first_inbox_visit() {
+fn existing_favorites_begin_tracking_before_the_first_inbox_visit() {
     let profile = tempfile::tempdir().unwrap();
     let library = profile.path().join("library");
     let pdf = profile.path().join("pdf");
     write_followed_subjects(&library);
     let mut workspace = Workspace::with_profile(library.clone(), pdf).unwrap();
-    workspace.poll();
-    assert!(workspace.take_inbox_request().is_none());
-
-    open_inbox(&mut workspace);
     let request = next_request(&mut workspace);
     assert_eq!(request.subject(), "astro-ph.GA");
+    open_inbox(&mut workspace);
     inspect_status(
         &mut workspace,
         160,
@@ -2128,7 +2231,11 @@ fn a_held_response_cannot_commit_after_another_workspace_unfollows() {
     let request = next_request(&mut workspace);
 
     let favorites = library.join("workspace/discover-favorites.json");
-    fs::write(favorites, "[]").unwrap();
+    // Publish the other workspace's change atomically, as the favorites writer does.
+    let staged = favorites.with_extension("tmp");
+    fs::write(&staged, "[]").unwrap();
+    fs::rename(staged, favorites).unwrap();
+
     let mut new = sample_paper();
     new.id = PaperId::new("2501.99999", 1.try_into().unwrap());
     assert!(workspace.finish_inbox_coverage(CoverageCompletion {

@@ -23,7 +23,7 @@ impl Check {
             return;
         }
         self.worker = thread::Builder::new()
-            .spawn(|| fetch().unwrap_or(Status::Unavailable))
+            .spawn(|| fetch(LATEST).unwrap_or(Status::Unavailable))
             .ok();
     }
 
@@ -40,13 +40,15 @@ impl Check {
     }
 }
 
-fn fetch() -> Option<Status> {
+fn fetch(url: &str) -> Option<Status> {
     let client = reqwest::blocking::Client::builder()
         .user_agent(concat!("Didakt/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(6))
-        .build()
-        .ok()?;
-    let response = client.get(LATEST).send().ok()?.error_for_status().ok()?;
+        .timeout(Duration::from_secs(6));
+    #[cfg(test)]
+    let client = client.no_proxy();
+
+    let client = client.build().ok()?;
+    let response = client.get(url).send().ok()?.error_for_status().ok()?;
     let mut bytes = Vec::new();
     response.take(256 * 1024).read_to_end(&mut bytes).ok()?;
     compare(&bytes, env!("CARGO_PKG_VERSION"))
@@ -86,6 +88,41 @@ fn version(value: &str) -> Option<[u32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_check_reads_a_stable_tag_and_rejects_http_errors() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        for (status, expected) in [("200 OK", Some(Status::Current)), ("403 Forbidden", None)] {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let url = format!("http://{}/releases/latest", listener.local_addr().unwrap());
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = BufReader::new(&stream).lines();
+                assert_eq!(
+                    request.next().unwrap().unwrap(),
+                    "GET /releases/latest HTTP/1.1"
+                );
+                for line in request {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+
+                let body = format!(r#"{{"tag_name":"v{}"}}"#, env!("CARGO_PKG_VERSION"));
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            });
+
+            assert_eq!(fetch(&url), expected);
+            server.join().unwrap();
+        }
+    }
 
     #[test]
     fn reopening_during_a_check_shares_the_in_flight_result() {

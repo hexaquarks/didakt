@@ -57,16 +57,13 @@ export function citing(id: string) {
     return cited.get(id) ?? [];
 }
 
-export function fromProvider(paper: Paper, provider: Provider) {
-    if (provider === 'All providers') {
-        return true;
-    }
+export function fromProvider(paper: Paper, provider: Provider[]) {
     if (paper.sample) {
-        return paper.sample.routes.includes(provider);
+        return paper.sample.routes.some((route) => provider.includes(route));
     }
 
     // The six published studies are PLOS ONE articles.
-    return provider === 'OpenAlex' || provider === 'Europe PMC' || provider === 'DOAJ';
+    return provider.some((name) => ['OpenAlex', 'Europe PMC', 'DOAJ'].includes(name));
 }
 
 export function paperById(id: string) {

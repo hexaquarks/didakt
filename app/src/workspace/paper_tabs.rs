@@ -96,6 +96,14 @@ impl ReaderOrigin {
 }
 
 impl Tabs {
+    pub(super) fn open_readers(&self) -> impl Iterator<Item = &Reader> {
+        self.order.iter().filter_map(|tab| {
+            let reader = &self.parked.get(&tab.id)?.reader;
+            reader.document()?;
+            Some(reader)
+        })
+    }
+
     pub(super) fn borrow_suspended_note(
         &self,
         id: &PaperId,
@@ -555,7 +563,7 @@ enum MenuPlacement {
 const MIN_TAB_WIDTH: u16 = 12;
 const MAX_TAB_WIDTH: u16 = 24;
 const NEW_TAB_WIDTH: u16 = 3;
-const OPEN_PAPER: &str = " + Find papers ";
+const OPEN_PAPER: &str = " + Browse papers ";
 const NEW_TAB_GAP: u16 = 1;
 const PIN: &str = "📌";
 const CLOSE_OFFSET: u16 = 2;
