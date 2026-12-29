@@ -1408,11 +1408,16 @@ fn draw_paper_search(
         && scope.is_none()
         && inner.width >= MIN_SEARCH_LABEL_WIDTH
     {
-        let label = Line::from(vec![
+        let mut label = Line::from(vec![
+            search_icon(selected),
             Span::styled("Search papers", theme::page_title(selected)),
             Span::styled(" by topic or title", theme::muted()),
         ]);
-        frame.render_widget(theme::choice_line(label, selected, focused), inner);
+        if selected {
+            label = label.style(theme::title(true).bg(theme::SELECTION));
+        }
+
+        frame.render_widget(label, inner);
         return;
     }
 
@@ -1506,10 +1511,14 @@ fn draw_input_box(frame: &mut Frame, area: Rect, editing: bool) -> Rect {
     }
 }
 
-fn draw_input(frame: &mut Frame, area: Rect, prompt: &str, value: &str, editing: bool) {
-    let icon = Destination::Browse
+fn search_icon(focused: bool) -> Span<'static> {
+    Destination::Browse
         .heading_prefix()
-        .patch_style(theme::pane_title(editing));
+        .patch_style(theme::pane_title(focused))
+}
+
+fn draw_input(frame: &mut Frame, area: Rect, prompt: &str, value: &str, editing: bool) {
+    let icon = search_icon(editing);
     let label_width = Span::raw(prompt).width();
     let reserved = if value.is_empty() {
         1

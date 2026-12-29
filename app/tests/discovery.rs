@@ -627,6 +627,35 @@ fn seed_browse_favorites(library: &std::path::Path) {
 }
 
 #[test]
+fn idle_search_keeps_the_magnifier_when_focus_moves_to_a_suggestion() {
+    let mut workspace = Workspace::default();
+    open_shortcut(&mut workspace);
+    press(&mut workspace, KeyCode::Tab);
+    let mut terminal = Terminal::new(TestBackend::new(144, 43)).unwrap();
+
+    let filter = find_label_after_draw(&workspace, &mut terminal, "Filter subjects");
+    let icon = Position::new(filter.x - 2, filter.y);
+    let search = find_label(
+        terminal.backend().buffer(),
+        "Search papers by topic or title",
+    );
+    let prefix = Position::new(search.x - 2, search.y);
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[prefix].symbol(), buffer[icon].symbol());
+
+    press(&mut workspace, KeyCode::Down);
+    terminal.draw(|frame| workspace.draw(frame)).unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[prefix].symbol(), buffer[icon].symbol());
+    assert!(
+        terminal
+            .backend()
+            .to_string()
+            .contains("❯ Crows and tool use")
+    );
+}
+
+#[test]
 fn idle_browse_searches_from_enter_or_an_explicit_question() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
