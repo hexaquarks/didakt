@@ -21,6 +21,7 @@ use crate::{
 
 const OPTION_COUNT: usize = Provider::ALL.len() + 1;
 const HEIGHT: u16 = 23;
+const SECTION_HEIGHT: u16 = OPTION_COUNT as u16 + 4;
 
 fn options(enabled: Sources) -> [Sources; OPTION_COUNT] {
     let mut providers = ORDER;
@@ -113,13 +114,13 @@ impl Dialog {
             .position(|&option| option == focus)
             .unwrap_or_default();
         let mut heights = [1; OPTION_COUNT];
-        if list.height >= 16 {
+        if list.height >= SECTION_HEIGHT {
             heights[0] = 3;
             if let Some(last) = choices
                 .iter()
                 .rposition(|choice| choice.intersect(enabled) != Sources::UNAVAILABLE)
             {
-                heights[last] = if last < OPTION_COUNT - 1 { 4 } else { 1 };
+                heights[last] = if last < OPTION_COUNT - 1 { 3 } else { 1 };
             }
         }
         let rows = ListRows::new(heights, list.height);
@@ -401,7 +402,7 @@ impl Picker {
             }
             if choice == Sources::ALL {
                 self.draw_modes(frame, area, active);
-                if dialog.list.height >= 16 {
+                if dialog.list.height >= SECTION_HEIGHT {
                     view::draw_footer_rule(
                         frame,
                         Rect {
@@ -424,9 +425,15 @@ impl Picker {
 
             let provider = ORDER.into_iter().find(|&p| choice.allows(p)).unwrap();
             let disabled = !self.available(choice);
-            if disabled && first_disabled && dialog.list.height >= 16 {
-                let heading = Rect::new(area.x + 4, area.y - 2, area.width.saturating_sub(4), 1);
-                frame.render_widget(Line::styled("Off in Settings", theme::muted()), heading);
+            if disabled && first_disabled && dialog.list.height >= SECTION_HEIGHT {
+                let heading = Rect {
+                    y: area.y - 1,
+                    ..area
+                };
+                view::draw_footer_rule(frame, heading);
+                let label = Line::styled(" Off in Settings ", theme::title(true));
+                let title = Rect::new(area.x + 3, heading.y, area.width.saturating_sub(3), 1);
+                frame.render_widget(label, title);
                 first_disabled = false;
             }
             let focused = self.focus == choice;
@@ -555,6 +562,27 @@ impl Workspace {
         }
         true
     }
+}
+
+#[test]
+fn off_section_divider_sits_directly_above_the_first_disabled_provider() {
+    let mut workspace = Workspace::default();
+    workspace.open_provider_picker();
+    let picker = workspace.provider_picker.as_mut().unwrap();
+    let backend = ratatui::backend::TestBackend::new(144, 43);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+
+    picker.refresh(Sources::ARXIV_OPEN_ALEX);
+    terminal.draw(|frame| picker.draw(frame)).unwrap();
+    let screen = terminal.backend().to_string();
+    let mut lines = screen.lines();
+    let heading = lines.find(|line| line.contains("Off in Settings")).unwrap();
+    assert!(heading.contains("─── Off in Settings ─"));
+    assert!(lines.next().unwrap().contains("Europe PMC"));
+
+    picker.refresh(Sources::ALL);
+    terminal.draw(|frame| picker.draw(frame)).unwrap();
+    assert!(!terminal.backend().to_string().contains("Off in Settings"));
 }
 
 #[test]
