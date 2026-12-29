@@ -90,7 +90,11 @@ fn check_frames(title: &str, key: Option<&str>, draw: impl Fn(&mut Frame)) {
             continue;
         };
 
-        assert!(rows[rule + 1].contains(key), "missing {key}\n{screen}");
+        let footer = &rows[rule + 1];
+        assert!(footer.contains(key), "missing {key}\n{screen}");
+        for hint in ["↑/↓", "←/→", "j/k", "Tab  Focus", "Tab  Move"] {
+            assert!(!footer.contains(hint), "unexpected {hint}\n{screen}");
+        }
     }
 }
 

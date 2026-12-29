@@ -545,20 +545,6 @@ impl Picker {
         }
         frame.render_widget(enter, rows.enter);
         frame.render_widget(back, rows.back);
-        if visible
-            && self
-                .location
-                .as_ref()
-                .is_none_or(|location| location.pending.is_none())
-        {
-            let navigation = Rect::new(
-                rows.back.right() + 2,
-                footer.y,
-                footer.right().saturating_sub(rows.back.right() + 2),
-                footer.height,
-            );
-            theme::draw_keys(frame, navigation, &[("↑/↓", "Move")], false);
-        }
     }
 }
 

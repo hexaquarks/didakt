@@ -2946,8 +2946,8 @@ fn compact_library_removal_shows_complete_keyboard_actions() {
 
     let dialog = render_at(&workspace, 44, 12);
     assert!(dialog.contains("› Cancel"), "{dialog}");
-    assert!(dialog.contains("←/→  Move"), "{dialog}");
-    assert!(dialog.contains("Enter  Select"), "{dialog}");
+    assert!(!dialog.contains("←/→"), "{dialog}");
+    assert!(dialog.contains("Enter  Activate"), "{dialog}");
     assert!(dialog.contains("Esc  Close"), "{dialog}");
 }
 

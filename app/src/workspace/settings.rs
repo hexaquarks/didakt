@@ -711,7 +711,7 @@ impl SettingsDialog {
                 hints.width = checkbox.x.saturating_sub(hints.x);
             }
         }
-        let keys = [("Enter", action), ("Esc", "Back"), ("Tab", "Focus")];
+        let keys = [("Enter", action), ("Esc", "Back")];
         let visible = !self.focus_area(&layout).is_empty();
         theme::draw_keys(
             frame,

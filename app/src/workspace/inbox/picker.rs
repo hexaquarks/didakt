@@ -674,8 +674,8 @@ impl Picker {
                 let [close] = draw_dialog_actions(frame, footer, [close], false);
                 [Rect::default(), close, Rect::default()]
             } else {
-                let keys = [("Enter", "Select"), close, ("↑/↓", "Move")];
-                let [select, close, _] = draw_dialog_actions(frame, footer, keys, true);
+                let keys = [("Enter", "Select"), close];
+                let [select, close] = draw_dialog_actions(frame, footer, keys, true);
                 [select, close, Rect::default()]
             };
             self.actions.set(actions);

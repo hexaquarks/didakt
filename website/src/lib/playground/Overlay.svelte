@@ -697,7 +697,6 @@
             <button class="destructive" onclick={() => w.removeSaved()}>Remove</button>
         </div>
         <div class="dialog-footer">
-            <span><kbd>←/→</kbd> move</span>
             <span><kbd>Enter</kbd> activate</span>
             <span><kbd>Esc</kbd> cancel</span>
         </div>
