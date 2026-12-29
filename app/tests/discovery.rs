@@ -5828,7 +5828,7 @@ fn browse_pickers_restore_the_unsubmitted_search_and_do_not_trigger_shortcuts() 
         press(&mut workspace, KeyCode::Char('/'));
         assert!(workspace.handle_paste("coastal".into()));
         let draft = render(&workspace, width, height);
-        assert!(!screen_text(&draft).contains("u All providers"), "{draft}");
+        assert!(screen_text(&draft).contains("u All providers"), "{draft}");
 
         for (label, title) in [
             ("Any date", "Publication date"),
@@ -5856,8 +5856,13 @@ fn browse_pickers_restore_the_unsubmitted_search_and_do_not_trigger_shortcuts() 
 }
 
 #[test]
-fn search_edits_hide_feed_shortcuts_without_moving_the_controls() {
-    for width in [141, 58] {
+fn browse_keycaps_stay_in_place_while_editing_and_shortcut_letters_enter_text() {
+    let desktop_inputs = [('/', "spiralsdtu"), ('f', "sdtu")];
+    let compact_inputs = [('/', "spiralsdtu")];
+    for (width, inputs) in [
+        (141, desktop_inputs.as_slice()),
+        (58, compact_inputs.as_slice()),
+    ] {
         let mut workspace = Workspace::default();
         browse_galaxies(&mut workspace);
         press(&mut workspace, KeyCode::Char('/'));
@@ -5866,26 +5871,34 @@ fn search_edits_hide_feed_shortcuts_without_moving_the_controls() {
         workspace.take_discovery_update().unwrap();
 
         let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
-        let labels = ["Best match", "Any date", "Trending"];
-        let shortcuts = ["s Best match", "d Any date", "t Trending"];
+        let labels = ["Best match", "Any date", "Trending", "All providers"];
+        let shortcuts = [
+            "s Best match",
+            "d Any date",
+            "t Trending",
+            "u All providers",
+        ];
         let positions = labels.map(|label| find_label_after_draw(&workspace, &mut terminal, label));
-        let before = screen_text(&terminal.backend().to_string());
-        for shortcut in shortcuts {
-            assert!(before.contains(shortcut), "{before}");
+
+        for &(key, expected) in inputs {
+            press(&mut workspace, KeyCode::Char(key));
+            type_text(&mut workspace, "sdtu");
+
+            let editing =
+                labels.map(|label| find_label_after_draw(&workspace, &mut terminal, label));
+            assert_eq!(editing, positions);
+
+            let draft = screen_text(&terminal.backend().to_string());
+            assert!(draft.contains(&format!("{expected}▏")), "{draft}");
+            assert!(draft.contains("Enter Apply"), "{draft}");
+            assert!(workspace.take_discovery_update().is_none());
+            for shortcut in shortcuts {
+                assert!(draft.contains(shortcut), "{draft}");
+            }
+
+            press(&mut workspace, KeyCode::Esc);
         }
 
-        press(&mut workspace, KeyCode::Char('/'));
-        type_text(&mut workspace, "sdt");
-        let editing = labels.map(|label| find_label_after_draw(&workspace, &mut terminal, label));
-        assert_eq!(editing, positions);
-
-        let draft = screen_text(&terminal.backend().to_string());
-        assert!(draft.contains("spiralsdt"), "{draft}");
-        for shortcut in shortcuts {
-            assert!(!draft.contains(shortcut), "{draft}");
-        }
-
-        press(&mut workspace, KeyCode::Esc);
         let restored = screen_text(&render(&workspace, width, 30));
         for shortcut in shortcuts {
             assert!(restored.contains(shortcut), "{restored}");
@@ -5894,13 +5907,13 @@ fn search_edits_hide_feed_shortcuts_without_moving_the_controls() {
 }
 
 #[test]
-fn sort_keycap_matches_which_action_the_key_performs() {
+fn sort_keycap_stays_visible_while_the_subject_footer_offers_star() {
     let mut workspace = Workspace::default();
     open_shortcut(&mut workspace);
 
-    let groups = render(&workspace, 132, 32);
-    assert!(screen_text(&groups).contains("s Star"), "{groups}");
-    assert!(!groups.contains("s  Newest"), "{groups}");
+    let groups = screen_text(&render(&workspace, 132, 32));
+    assert!(groups.contains("s Star"), "{groups}");
+    assert!(groups.contains("s Newest"), "{groups}");
 
     press(&mut workspace, KeyCode::Tab);
 
@@ -5913,7 +5926,7 @@ fn sort_keycap_matches_which_action_the_key_performs() {
     let subject = render(&workspace, 132, 32);
     let labels = screen_text(&subject);
     assert!(labels.contains("s Star"), "{subject}");
-    assert!(!subject.contains(" s  Newest"), "{subject}");
+    assert!(labels.contains("s Newest"), "{subject}");
 
     press(&mut workspace, KeyCode::Char('s'));
     assert!(workspace.take_discovery_update().is_none());
@@ -5935,9 +5948,8 @@ fn split_heading_controls_work_while_the_category_list_has_focus() {
         LEFT_CLICK
     ));
     assert!(workspace.take_discovery_update().is_none());
-    let categories = render(&workspace, 100, 28);
-    assert!(categories.contains("Newest"), "{categories}");
-    assert!(!categories.contains("s  Newest"), "{categories}");
+    let categories = screen_text(&render(&workspace, 100, 28));
+    assert!(categories.contains("s Newest"), "{categories}");
 
     assert!(mouse_at(
         &mut workspace,
