@@ -159,9 +159,6 @@ impl Theme {
             (cell.fg, cell.bg) = self.filled(self.primary);
             // The filled surface already distinguishes focus from the toolbar.
             cell.modifier.remove(Modifier::REVERSED);
-            if cell.symbol() != " " {
-                cell.modifier.insert(Modifier::UNDERLINED);
-            }
             return;
         }
 
@@ -400,7 +397,7 @@ mod tests {
             palette.paint_control(&mut cancel);
 
             assert_ne!(cancel.bg, palette.elevated);
-            assert!(cancel.modifier.contains(Modifier::UNDERLINED));
+            assert!(!cancel.modifier.contains(Modifier::UNDERLINED));
             assert!(contrast(cancel.fg, cancel.bg) >= TEXT_CONTRAST);
         }
     }

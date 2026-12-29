@@ -181,19 +181,15 @@ impl Picker {
             Span::styled(format!("{mark} {text}"), style)
         };
         let all_control = Control::Choice(Sources::ALL);
-        let mut label = Line::from(mode(all, "All enabled", all_control));
+        let mut label = Line::from(vec![Span::raw("  "), mode(all, "All enabled", all_control)]);
         self.all
-            .set(Rect::new(area.x, area.y, 2 + label.width() as u16, 1));
+            .set(Rect::new(area.x, area.y, label.width() as u16, 1));
+
         if area.width >= CUSTOM_MIN_WIDTH {
-            let gap = if self.focus() == Control::Custom {
-                format!(" {} ", theme::LIST_POINTER)
-            } else {
-                "   ".into()
-            };
-            label.push_span(gap);
+            label.push_span("   ");
             let custom = mode(!all, "Custom", Control::Custom);
             self.custom.set(Rect::new(
-                area.x + 2 + label.width() as u16,
+                area.x + label.width() as u16,
                 area.y,
                 custom.width() as u16,
                 1,
@@ -207,15 +203,12 @@ impl Picker {
         } else {
             format!("{count} of {total} selected")
         };
-        let gap = usize::from(area.width).saturating_sub(2 + label.width() + summary.len());
+        let gap = usize::from(area.width).saturating_sub(label.width() + summary.len());
         if gap > 0 {
             label.push_span(" ".repeat(gap));
             label.push_span(summary);
         }
-        frame.render_widget(
-            theme::choice_line(label, self.focus() == all_control, true),
-            area,
-        );
+        frame.render_widget(label, area);
     }
 
     fn toggle(&mut self, choice: Sources) {
@@ -602,7 +595,7 @@ impl Picker {
             {
                 frame
                     .buffer_mut()
-                    .set_style(area, theme::selected_control(theme::TEXT).underlined());
+                    .set_style(area, theme::selected_control(theme::TEXT));
             } else {
                 self.footer_focus.set(None);
             }
