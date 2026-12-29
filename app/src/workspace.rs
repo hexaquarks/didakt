@@ -495,7 +495,12 @@ impl Workspace {
         self.graphics.get_mut().clear();
 
         if let Some(loads) = &mut self.pdf_loads {
-            loads.request(&reader.paper, LoadMode::Open);
+            let mode = if reader.activity_visit.is_some() {
+                LoadMode::Restore
+            } else {
+                LoadMode::Open
+            };
+            loads.request(&reader.paper, mode);
         } else {
             let error = io::Error::other("PDF cache is unavailable.");
             reader.finish_open(Err(error), ReadingPosition::default());
@@ -866,10 +871,21 @@ impl Workspace {
         ));
 
         if !matches!(self.reader_origin, Some(ReaderOrigin::Activity)) {
-            self.activity.recorder.record(activity::Event::paper(
-                activity::Action::Opened,
-                &reader.paper,
-            ));
+            let event = if self.dashboard.saved().record(&reader.paper.id).is_none()
+                && reader.tracks_reading_position()
+                && !matches!(reader.paper.id, PaperId::Zotero { .. })
+            {
+                let event = activity::Event::browse_visit(&reader.paper);
+                reader.activity_visit = Some(activity::VisitCursor {
+                    id: event.id,
+                    position: ReadingPosition::default(),
+                });
+                event
+            } else {
+                reader.activity_visit = None;
+                activity::Event::paper(activity::Action::Opened, &reader.paper)
+            };
+            self.activity.recorder.record(event);
         }
     }
 
@@ -893,7 +909,7 @@ impl Workspace {
 
         if let Some(outcome) = outcome {
             let restoring = reader.restoring;
-            let resume = if restoring {
+            let resume = if restoring || reader.activity_visit.is_some() {
                 reader.position
             } else {
                 self.dashboard.position(&reader.paper.id)

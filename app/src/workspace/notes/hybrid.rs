@@ -95,6 +95,7 @@ pub(super) enum LineNumbers {
 
 #[derive(Default)]
 pub(super) struct Hybrid {
+    pub(super) hits: super::selection::Hits,
     width: u16,
     first_line: usize,
     rendered: Vec<SourceLine>,
@@ -211,6 +212,7 @@ impl Hybrid {
             gutter::Gutter::new(area, widget.lines().len(), numbers != LineNumbers::Hidden);
         let area = gutter.text;
         self.link_hits.clear();
+        self.hits.reset(area);
         self.height = area.height;
         self.update_markdown(widget, area.width);
 
@@ -277,6 +279,14 @@ impl Hybrid {
 
             if index == active {
                 cursor.draw(frame, line_area, &mut raw);
+                self.hits.raw(
+                    &raw,
+                    source,
+                    visible,
+                    &links,
+                    &line.links,
+                    &widget.lines()[source],
+                );
                 draw_active_links(frame, line_area, &raw, &links, &mut self.link_hits);
                 if vim || selecting {
                     gutter::highlight(
@@ -296,6 +306,8 @@ impl Hybrid {
                     raw.move_cursor(CursorMove::Head);
                 }
                 draw_editor(frame, line_area, raw, false);
+                self.hits
+                    .raw(raw, source, visible, &[], &[], &widget.lines()[source]);
                 gutter::highlight(
                     frame,
                     line_area,
@@ -306,6 +318,7 @@ impl Hybrid {
                     &line.source_styles,
                 );
             } else {
+                self.hits.rendered(source, line, skipped, visible);
                 for ((row, links), y) in line.rows.iter().skip(skipped).zip(y..line_area.bottom()) {
                     let bounds = Rect::new(area.x, y, area.width, 1);
                     frame.render_widget(row, bounds);
@@ -369,6 +382,7 @@ impl Hybrid {
 
     pub(super) fn invalidate(&mut self) {
         self.wrapped_line = None;
+        self.hits.reset(Rect::ZERO);
         self.rendered.clear();
         self.link_hits.clear();
     }

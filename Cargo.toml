@@ -71,6 +71,9 @@ unicode-segmentation = "1"
 uuid = { version = "1", features = ["serde", "v4"] }
 zeroize = "1"
 
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["process", "signal"] }
 rustix = { version = "1", features = ["event", "fs", "process"] }

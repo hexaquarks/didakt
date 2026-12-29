@@ -5,13 +5,11 @@ use std::{
     ops::Range,
     path::Path,
     sync::atomic::AtomicBool,
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
-
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, Pixel};
+use ratatui_image::picker::ProtocolType;
 use tempfile::NamedTempFile;
 
 use ratatui::{
@@ -26,41 +24,32 @@ use super::{
     worker::PageSource,
 };
 
+use crate::pdf::CachedPdfRevision;
+
 const PDF_THUMBNAIL_EDGE_PIXELS: u32 = 480;
 
 #[derive(Clone)]
 pub(crate) struct ThumbnailRenderer(GraphicsBackend);
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
-pub(crate) struct PdfRevision {
-    modified: SystemTime,
-    bytes: u64,
-    #[cfg(unix)]
-    file_identity: (u64, u64),
-    #[cfg(unix)]
-    changed_at: (i64, i64),
-}
+pub(crate) struct PdfRevision(CachedPdfRevision);
 
 impl PdfRevision {
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
-        Self::from_metadata(crate::pdf::regular_file_metadata(path)?)
+        #[cfg(windows)]
+        return Self::from_file(&crate::pdf::open_pdf_file(path)?);
+
+        #[cfg(not(windows))]
+        CachedPdfRevision::from_metadata(&crate::pdf::regular_file_metadata(path)?).map(Self)
     }
 
-    fn from_metadata(metadata: fs::Metadata) -> io::Result<Self> {
-        Ok(Self {
-            modified: metadata.modified()?,
-            bytes: metadata.len(),
-            // Replacements can preserve length and mtime. Change time also guards inode reuse.
-            #[cfg(unix)]
-            file_identity: (metadata.dev(), metadata.ino()),
-            #[cfg(unix)]
-            changed_at: (metadata.ctime(), metadata.ctime_nsec()),
-        })
+    fn from_file(file: &fs::File) -> io::Result<Self> {
+        CachedPdfRevision::from_file(file).map(Self)
     }
 
     pub(crate) fn open(self, pdf: &Path) -> io::Result<fs::File> {
         let file = crate::pdf::open_pdf_file(pdf)?;
-        self.check_revision(Self::from_metadata(file.metadata()?)?)?;
+        self.check_revision(Self::from_file(&file)?)?;
 
         Ok(file)
     }
@@ -107,14 +96,20 @@ impl IconDimming {
 
 impl ThumbnailRenderer {
     pub(super) fn new(backend: &GraphicsBackend) -> Self {
-        // Kitty's placeholders and half blocks stay inside the dialog's cells.
         match backend {
             GraphicsBackend::Kitty(terminal) | GraphicsBackend::Herdr(terminal) => {
                 Self(GraphicsBackend::Kitty(terminal.clone()))
             }
             GraphicsBackend::Halfblocks { .. } => Self(backend.clone()),
+            GraphicsBackend::Fixed(picker) if picker.protocol_type() == ProtocolType::Sixel => {
+                Self(backend.clone())
+            }
             GraphicsBackend::Fixed(picker) => Self(GraphicsBackend::halfblocks(picker.font_size())),
         }
+    }
+
+    pub(crate) fn uses_sixel(&self) -> bool {
+        matches!(self.0, GraphicsBackend::Fixed(_))
     }
 
     // The icon needs transparency over both normal and selected rows. PDF fitting
@@ -144,12 +139,11 @@ impl ThumbnailRenderer {
         dimming: IconDimming,
         render: impl FnOnce(u32) -> Option<DynamicImage>,
     ) -> Option<Thumbnail> {
-        let GraphicsBackend::Kitty(terminal) = &self.0 else {
+        if matches!(self.0, GraphicsBackend::Halfblocks { .. }) {
             return None;
-        };
+        }
 
-        let terminal = terminal.inline_thumbnail();
-        let cell = terminal.cell;
+        let cell = self.0.cell();
         let native_height = u32::from(rows) * u32::from(cell.height);
         let width = (f64::from(native_height) * aspect).round() as u32;
         let cell_width = NonZeroU32::new(u32::from(cell.width))?;
@@ -180,6 +174,20 @@ impl ThumbnailRenderer {
         let left = canvas_width.checked_sub(icon.width())? / 2;
         image::imageops::replace(&mut image, &icon, i64::from(left), 0);
 
+        let rows_per_column = f64::from(cell.width) / f64::from(cell.height);
+        if let GraphicsBackend::Fixed(picker) = &self.0 {
+            return Some(Thumbnail {
+                page: PreparedPage::fixed(picker, image, size).ok()?,
+                backdrop: None,
+                size,
+                rows_per_column,
+            });
+        }
+
+        let GraphicsBackend::Kitty(terminal) = &self.0 else {
+            return None;
+        };
+        let terminal = terminal.inline_thumbnail();
         let mut dimmed = image.to_rgba8();
         for pixel in dimmed.pixels_mut() {
             dimming.apply(pixel);
@@ -189,7 +197,7 @@ impl ThumbnailRenderer {
             page: terminal.prepare_page(image, size).ok()?,
             backdrop: Some(terminal.prepare_page(dimmed.into(), size).ok()?),
             size,
-            rows_per_column: f64::from(cell.width) / f64::from(cell.height),
+            rows_per_column,
         })
     }
 
@@ -466,6 +474,13 @@ impl Thumbnail {
             return None;
         }
         let area = Rect::new(x + left, y, self.size.width - left, bottom - top);
+
+        // Sixel paints a rectangle. Use individual cells where a dialog can cover the image.
+        if dimmed && matches!(self.page, PreparedPage::Fixed { .. }) {
+            self.page
+                .draw_cell_raster(frame, area, top - image_top, left);
+            return None;
+        }
 
         if dimmed && let Some(backdrop) = &mut self.backdrop {
             backdrop.draw(frame, area, top - image_top, left);

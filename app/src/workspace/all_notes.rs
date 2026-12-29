@@ -185,6 +185,16 @@ impl AllNotes {
         self.editor = note.editor;
     }
 
+    pub(super) fn body(&mut self) -> Option<super::notes::Body<'_>> {
+        match self.mode {
+            Mode::Edit { .. } => self.editor.body(),
+            Mode::Preview if self.pending.is_none() => {
+                Some(super::notes::Body::Preview(self.preview.get_mut()))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn editing(&self) -> bool {
         matches!(self.mode, Mode::Edit { .. })
     }
@@ -750,6 +760,7 @@ impl Workspace {
                 }
                 return;
             }
+            Mode::Preview if notes.preview.get_mut().selection_key(key) => return,
             Mode::Search(_) => {
                 notes.search_key(key);
                 return;
@@ -763,6 +774,7 @@ impl Workspace {
 
         match key.code {
             KeyCode::Esc | KeyCode::Left if matches!(notes.mode, Mode::Preview) => {
+                notes.preview.get_mut().clear_selection();
                 notes.mode = Mode::List;
             }
             KeyCode::Esc => {

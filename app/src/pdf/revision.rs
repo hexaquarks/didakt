@@ -2,11 +2,11 @@
 use std::os::unix::fs::MetadataExt;
 use std::{fs, io, path::Path, time::SystemTime};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct CachedPdfRevision {
     bytes: u64,
     modified: SystemTime,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     file_identity: (u64, u64),
     #[cfg(unix)]
     changed_at: (i64, i64),
@@ -14,9 +14,43 @@ pub(crate) struct CachedPdfRevision {
 
 impl CachedPdfRevision {
     pub(crate) fn read(path: &Path) -> io::Result<Self> {
+        #[cfg(windows)]
+        return Self::from_file(&fs::File::open(path)?);
+
+        #[cfg(not(windows))]
         Self::from_metadata(&fs::metadata(path)?)
     }
 
+    // Unix directory metadata already contains the ID. Windows needs a handle.
+    pub(crate) fn at_path(_path: &Path, _metadata: &fs::Metadata) -> io::Result<Self> {
+        #[cfg(windows)]
+        {
+            Self::read(_path)
+        }
+
+        #[cfg(not(windows))]
+        Self::from_metadata(_metadata)
+    }
+
+    pub(crate) fn from_file(file: &fs::File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+
+        #[cfg(windows)]
+        {
+            let info = winapi_util::file::information(file)?;
+
+            Ok(Self {
+                bytes: metadata.len(),
+                modified: metadata.modified()?,
+                file_identity: (info.volume_serial_number(), info.file_index()),
+            })
+        }
+
+        #[cfg(not(windows))]
+        Self::from_metadata(&metadata)
+    }
+
+    #[cfg(not(windows))]
     pub(crate) fn from_metadata(metadata: &fs::Metadata) -> io::Result<Self> {
         Ok(Self {
             bytes: metadata.len(),

@@ -176,6 +176,16 @@ impl GraphicsBackend {
             return Ok((page, Some(backdrop)));
         }
 
+        // Sixel covers must fit the cell grid at native resolution. Keep oversized previews bounded.
+        if let Self::Fixed(picker) = self {
+            let cell = picker.font_size();
+            let width = u32::from(cells.width) * u32::from(cell.width);
+            let height = u32::from(cells.height) * u32::from(cell.height);
+            if width.max(height) > MAX_INLINE_UPLOAD_EDGE_PIXELS {
+                return Self::halfblocks(cell).prepare_thumbnail(raster, cells, reader_page);
+            }
+        }
+
         let page = self.prepare_region(raster, cells, None, bounds)?;
         Ok((page, None))
     }
@@ -244,11 +254,7 @@ impl GraphicsBackend {
             }
             Self::Fixed(picker) => {
                 let (image, visible_cells) = fit_fixed_page(raster, cells, font, crop);
-                let fallback = native_image_fallback(&image, visible_cells)?;
-                let protocol = SlicedProtocol::new(picker, image, Some(visible_cells))
-                    .map_err(io::Error::other)?;
-
-                Ok(PreparedPage::Fixed { protocol, fallback })
+                PreparedPage::fixed(picker, image, visible_cells)
             }
         }
     }
@@ -503,6 +509,13 @@ pub(crate) enum UploadCheck {
 }
 
 impl PreparedPage {
+    pub(super) fn fixed(picker: &Picker, image: DynamicImage, size: Size) -> io::Result<Self> {
+        let fallback = native_image_fallback(&image, size)?;
+        let protocol = SlicedProtocol::new(picker, image, Some(size)).map_err(io::Error::other)?;
+
+        Ok(Self::Fixed { protocol, fallback })
+    }
+
     pub(super) fn needs_staged_upload(&self) -> bool {
         matches!(
             self,

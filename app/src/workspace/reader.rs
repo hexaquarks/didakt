@@ -83,6 +83,7 @@ pub(super) struct Reader {
     pub paper: Paper,
     pub position: ReadingPosition,
     pub last_presented_request: ReadingPosition,
+    pub(super) activity_visit: Option<super::activity::VisitCursor>,
     pub(super) restoring: bool,
     pub(super) original_page: bool,
     pub(super) focus_notes_on_open: bool,
@@ -142,7 +143,14 @@ impl OpenFailure {
         let damage = error
             .get_ref()
             .and_then(|cause| cause.downcast_ref::<DamagedCopy>());
-        let (message, retry) = if matches!(paper.id, crate::paper::PaperId::Zotero { .. }) {
+        let (message, retry) = if error.kind() == ErrorKind::Unsupported {
+            let message = if cfg!(windows) {
+                "Cannot run mutool.exe. Check PATH and restart Didakt."
+            } else {
+                "Cannot run mutool. Check the MuPDF installation."
+            };
+            (message, true)
+        } else if matches!(paper.id, crate::paper::PaperId::Zotero { .. }) {
             (
                 "Local PDF unavailable. Check the original or import it again.",
                 false,
@@ -161,9 +169,6 @@ impl OpenFailure {
             }
         } else {
             match error.kind() {
-                ErrorKind::Unsupported => {
-                    ("Cannot run mutool. Check the MuPDF installation.", true)
-                }
                 ErrorKind::NotFound if cache_miss && source => ("PDF not saved locally.", true),
                 ErrorKind::NotFound | ErrorKind::InvalidInput | ErrorKind::PermissionDenied => {
                     ("PDF unavailable.", false)
@@ -210,6 +215,7 @@ impl Reader {
             position: ReadingPosition::default(),
             last_presented_request: ReadingPosition::default(),
             opened_at: None,
+            activity_visit: None,
             restoring: false,
             original_page: false,
             focus_notes_on_open: false,

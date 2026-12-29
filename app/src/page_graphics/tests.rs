@@ -662,51 +662,190 @@ fn citation_preview_only_paints_the_selected_page_even_when_two_fit() {
     }
 }
 
-#[test]
-fn iterm_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
-    use ratatui_image::picker::{Picker, ProtocolType};
+fn rerun_outside_tmux(test: &str) -> bool {
     use std::{env, process::Command};
 
     // Picker changes the current pane's passthrough setting when it detects tmux.
-    if env::var("TERM").is_ok_and(|term| term.starts_with("tmux"))
-        || env::var("TERM_PROGRAM").is_ok_and(|program| program == "tmux")
+    if !env::var("TERM").is_ok_and(|term| term.starts_with("tmux"))
+        && !env::var("TERM_PROGRAM").is_ok_and(|program| program == "tmux")
     {
-        let status = Command::new(env::current_exe().unwrap())
-            .arg("iterm_backdrop_splits_the_page_into_native_strips_around_the_dialog")
-            .env_remove("TERM")
-            .env_remove("TERM_PROGRAM")
-            .status()
-            .unwrap();
-        assert!(status.success());
+        return false;
+    }
+
+    let status = Command::new(env::current_exe().unwrap())
+        .arg(test)
+        .env_remove("TERM")
+        .env_remove("TERM_PROGRAM")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    true
+}
+
+fn sixel_graphics() -> PageGraphics {
+    use ratatui_image::picker::{Picker, ProtocolType};
+
+    let mut picker = Picker::halfblocks();
+    picker.set_protocol_type(ProtocolType::Sixel);
+    PageGraphics::with_backend(super::GraphicsBackend::Fixed(picker))
+}
+
+#[test]
+fn sixel_oversized_cover_falls_back_to_text_cells() {
+    if rerun_outside_tmux("sixel_oversized_cover_falls_back_to_text_cells") {
+        return;
+    }
+
+    let graphics = sixel_graphics();
+    let raster = image::DynamicImage::new_rgb8(12, 16);
+    let cells = Size::new(1, 200);
+    let (cover, _) = graphics
+        .backend
+        .prepare_thumbnail(&raster, cells, false)
+        .unwrap();
+
+    let super::PreparedPage::Halfblocks(buffer) = cover else {
+        panic!("oversized cover must avoid a Sixel upload");
+    };
+    assert_eq!(buffer.area.as_size(), cells);
+}
+
+#[test]
+fn sixel_crow_uses_the_sprite_and_returns_after_an_overlay() {
+    use crate::{assistant::Assistant, theme::ThemeName};
+
+    if rerun_outside_tmux("sixel_crow_uses_the_sprite_and_returns_after_an_overlay") {
+        return;
+    }
+
+    let mut assistant = Assistant::default();
+    let id = PaperId::new("2501.01234", std::num::NonZeroU32::MIN);
+    assistant.select_paper(Some(&id));
+    assistant
+        .crow
+        .set_renderer(sixel_graphics().thumbnail_renderer());
+    let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+
+    for theme in [ThemeName::Texo, ThemeName::Terminal] {
+        for width in [30, 64] {
+            for dimmed in [false, true, false] {
+                assistant.crow.begin_frame(theme, dimmed);
+                let drawn = terminal
+                    .draw(|frame| {
+                        let area = Rect::new(0, 0, width, 28);
+                        assistant.draw_themed(frame, area, Some(1), false, theme);
+                    })
+                    .unwrap();
+
+                let images = drawn
+                    .buffer
+                    .content()
+                    .iter()
+                    .filter(|cell| cell.symbol().contains("\x1bP"))
+                    .count();
+                assert_eq!(
+                    images,
+                    usize::from(!dimmed),
+                    "{theme:?} width {width}, dimmed {dimmed}"
+                );
+                assistant.crow.flush(&mut Vec::new()).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn sixel_cover_returns_after_clipping_and_dimming() {
+    if rerun_outside_tmux("sixel_cover_returns_after_clipping_and_dimming") {
         return;
     }
 
     let pdf = load_fixture();
-    let mut terminal = new_terminal();
-    let mut picker = Picker::halfblocks();
-    picker.set_protocol_type(ProtocolType::Iterm2);
-    let mut graphics = PageGraphics::with_backend(super::GraphicsBackend::Fixed(picker));
-    let position = ReadingPosition::default();
-    wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
-
-    graphics.set_occluded(true);
-    terminal
-        .draw(|frame| {
-            graphics.draw(frame, VIEWPORT, &pdf.document, position);
-            frame.render_widget(Clear, Rect::new(6, 0, 8, VIEWPORT.height));
-            frame.buffer_mut()[(6, 0)].set_symbol("D");
-            graphics.finish_backdrop(frame);
-
-            // Each exposed strip spans six columns and the full six rows.
-            let buffer = frame.buffer_mut();
-            for column in [0, 14] {
-                let image = buffer[(column, 0)].symbol();
-                assert!(image.contains("File=inline"));
-                assert!(image.contains("width=60px;height=120px"));
-            }
-            assert_eq!(buffer[(6, 0)].symbol(), "D");
-        })
+    let renderer = sixel_graphics().thumbnail_renderer();
+    let bounds = Rect::new(1, 1, 12, 8);
+    let mut cover = renderer
+        .render(
+            pdf.document.path(),
+            bounds.as_size(),
+            &AtomicBool::new(false),
+        )
         .unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(16, 12)).unwrap();
+
+    for (left, dimmed, visible) in [
+        (1, false, true),
+        (7, false, false),
+        (1, true, false),
+        (1, false, true),
+    ] {
+        let drawn = terminal
+            .draw(|frame| {
+                cover.draw_rows_from(frame, bounds, 0..8, dimmed, left);
+            })
+            .unwrap();
+        let image = drawn
+            .buffer
+            .content()
+            .iter()
+            .any(|cell| cell.symbol().contains("\x1bP"));
+        assert_eq!(image, visible, "left {left}, dimmed {dimmed}");
+    }
+}
+
+#[test]
+fn fixed_backdrop_splits_the_page_into_native_strips_around_the_dialog() {
+    use ratatui_image::picker::{Picker, ProtocolType};
+
+    if rerun_outside_tmux("fixed_backdrop_splits_the_page_into_native_strips_around_the_dialog") {
+        return;
+    }
+
+    let pdf = load_fixture();
+    for protocol in [ProtocolType::Iterm2, ProtocolType::Sixel] {
+        let mut terminal = new_terminal();
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(protocol);
+        let mut graphics = PageGraphics::with_backend(super::GraphicsBackend::Fixed(picker));
+        let position = ReadingPosition::default();
+        wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+
+        let original = terminal.backend().buffer()[(0, 0)].symbol().to_owned();
+        assert!(original.contains(if protocol == ProtocolType::Sixel {
+            "\x1bP"
+        } else {
+            "File=inline"
+        }));
+
+        graphics.set_occluded(true);
+        terminal
+            .draw(|frame| {
+                graphics.draw(frame, VIEWPORT, &pdf.document, position);
+                frame.render_widget(Clear, Rect::new(6, 0, 8, VIEWPORT.height));
+                frame.buffer_mut()[(6, 0)].set_symbol("D");
+                graphics.finish_backdrop(frame);
+
+                // Each exposed strip spans six columns and the full six rows.
+                let buffer = frame.buffer_mut();
+                for column in [0, 14] {
+                    let image = buffer[(column, 0)].symbol();
+                    if protocol == ProtocolType::Sixel {
+                        assert!(image.contains("\x1bP"));
+                        assert!(image.contains("1;1;60;120"));
+                    } else {
+                        assert!(image.contains("File=inline"));
+                        assert!(image.contains("width=60px;height=120px"));
+                    }
+                }
+                assert_eq!(buffer[(6, 0)].symbol(), "D");
+            })
+            .unwrap();
+
+        graphics.set_occluded(false);
+        wait_for_frame(&mut terminal, &mut graphics, &pdf.document, position);
+        // TestBackend stores the image command at its origin and skips covered cells.
+        let restored = terminal.backend().buffer()[(0, 0)].symbol();
+        assert_eq!(restored, original);
+    }
 }
 
 #[test]

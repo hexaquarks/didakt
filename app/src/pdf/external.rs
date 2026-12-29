@@ -444,7 +444,8 @@ impl PdfCache {
         let child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()?;
+            .spawn()
+            .map_err(super::mutool_error)?;
 
         let output = tokio::time::timeout(VALIDATION_TIMEOUT, child.wait_with_output()).await??;
         parse_page_dimensions(output)?;

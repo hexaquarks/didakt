@@ -89,6 +89,26 @@ fn missing_or_invalid_replacement_does_not_resurrect_a_queued_document() {
 }
 
 #[test]
+fn missing_mutool_allows_retry_even_for_an_imported_pdf() {
+    use crate::workspace::reader::{Reader, Recovery};
+
+    let id = PaperId::zotero(&"a".repeat(64), Some(&"b".repeat(64))).unwrap();
+    let mut reader = Reader::new(test_paper(id));
+    reader.finish_open(
+        Err(std::io::ErrorKind::Unsupported.into()),
+        ReadingPosition::default(),
+    );
+    assert!(reader.recovery() == Some(Recovery::Retry));
+
+    reader.begin_retry();
+    reader.finish_open(
+        Err(std::io::ErrorKind::NotFound.into()),
+        ReadingPosition::default(),
+    );
+    assert!(reader.recovery() != Some(Recovery::Retry));
+}
+
+#[test]
 fn a_withdrawn_edition_and_a_cache_only_miss_have_different_recovery() {
     use crate::workspace::reader::Recovery;
 

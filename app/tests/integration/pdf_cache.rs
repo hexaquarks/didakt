@@ -16,7 +16,7 @@ const PDF: &[u8] = include_bytes!("../fixtures/physical-pages.pdf");
 #[test]
 fn retries_text_after_temporary_cache_outage_without_reopening() {
     let profile = tempdir().unwrap();
-    let root = profile.path().join("cache");
+    let root = profile.path().join("Research papers 研究");
     let offline = profile.path().join("offline");
     let cache = PdfCache::new(root.clone());
     let id = PaperId::new("2501.01234", NonZeroU32::MIN);
@@ -228,7 +228,9 @@ fn reopening_an_unchanged_pdf_reuses_its_extracted_text() {
     assert_eq!(opened.pages().len(), 3);
     let sidecar = opened.path().with_extension("text.json");
     let past = std::time::SystemTime::UNIX_EPOCH;
-    fs::File::open(&sidecar)
+    fs::File::options()
+        .write(true)
+        .open(&sidecar)
         .unwrap()
         .set_modified(past)
         .unwrap();
@@ -251,7 +253,9 @@ fn a_changed_pdf_never_reuses_text_even_with_the_same_size_and_timestamp() {
 
     let modified = fs::metadata(opened.path()).unwrap().modified().unwrap();
     fs::write(opened.path(), vec![b'X'; PDF.len()]).unwrap();
-    fs::File::open(opened.path())
+    fs::File::options()
+        .write(true)
+        .open(opened.path())
         .unwrap()
         .set_modified(modified)
         .unwrap();
@@ -277,4 +281,36 @@ fn a_damaged_text_cache_is_rebuilt_from_the_pdf_offline() {
 
     assert_eq!(opened.pages(), reopened.pages());
     assert!(serde_json::from_slice::<serde_json::Value>(&fs::read(sidecar).unwrap()).is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_missing_mutool_preserves_the_pdf_for_retry() {
+    use std::{env, process::Command};
+
+    const FIXTURE: &str = "DIDAKT_TEST_MISSING_MUTOOL";
+    let id = PaperId::new("2501.01234", NonZeroU32::MIN);
+    if let Some(directory) = env::var_os(FIXTURE) {
+        let cache = PdfCache::new(directory.into());
+        let error = cache.open(&id, "offline").unwrap_err();
+        assert!(error.to_string().contains("mutool.exe"));
+        return;
+    }
+
+    // Isolate PATH from concurrently running tests that need the real renderer.
+    let root = tempdir().unwrap();
+    let path = root.path().join(format!("{id}.pdf"));
+    fs::write(&path, PDF).unwrap();
+
+    let status = Command::new(env::current_exe().unwrap())
+        .arg("windows_missing_mutool_preserves_the_pdf_for_retry")
+        .env(FIXTURE, root.path())
+        .env("PATH", root.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(fs::read(&path).unwrap(), PDF);
+
+    let cache = PdfCache::new(root.path().to_owned());
+    assert_eq!(cache.open(&id, "offline").unwrap().page_count(), 3);
 }

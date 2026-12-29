@@ -97,7 +97,7 @@ fn export_history_records_only_completed_writes_and_keeps_replacements_distinct(
         assert_eq!(event.label, path.canonicalize().unwrap().to_string_lossy());
     }
 
-    let result = reopened.activity.recorder.resolve(events[0].clone());
+    let result = reopened.activity.recorder.resolve(events[0].clone(), None);
     assert!(result.recv().unwrap().is_none());
 
     assert!(!reopened.activity.can_open());
@@ -489,7 +489,7 @@ fn a_peer_removal_invalidates_an_open_browse_visit_without_a_refresh() {
         !workspace.activity.events.is_empty()
     });
 
-    let result = workspace.activity.recorder.resolve(visit.clone());
+    let result = workspace.activity.recorder.resolve(visit.clone(), None);
     assert!(matches!(result.recv().unwrap(), Some(Resolution::Browse(id)) if id == paper.id));
 
     press(&mut workspace, KeyCode::Enter);
@@ -505,7 +505,7 @@ fn a_peer_removal_invalidates_an_open_browse_visit_without_a_refresh() {
     peer.recorder.record(Event::paper(Action::Removed, &paper));
     drop(peer);
 
-    let result = workspace.activity.recorder.resolve(visit);
+    let result = workspace.activity.recorder.resolve(visit, None);
     assert!(result.recv().unwrap().is_none());
     assert_eq!(workspace.activity.events.len(), 1);
 
@@ -679,4 +679,205 @@ fn favorite_targets_reject_unknown_or_unrelated_native_codes() {
             .is_none()
     );
     assert!(discovery.activity_subject("missing", None).is_none());
+}
+
+fn launch_profile(library: &Path, pdf: &Path) -> Workspace {
+    let mut app = Workspace::with_profile(library.to_owned(), pdf.to_owned()).unwrap();
+    wait(&mut app, |app| {
+        app.dashboard.initialized() && !app.session_pending()
+    });
+    app
+}
+
+fn cache_edition(directory: &Path, paper: &Paper) {
+    fs::create_dir_all(directory).unwrap();
+    let path = directory.join(format!("{}.pdf", paper.id));
+    fs::write(
+        path,
+        include_bytes!("../../../tests/fixtures/pixel-smoke.pdf"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn activity_reopens_closed_browse_edition_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let pdf = root.path().join("pdf");
+
+    let mut app = launch_profile(&library, &pdf);
+    let mut first = paper();
+    first.pdf_url = "https://example.invalid/?token=private".into();
+    cache_edition(&pdf, &first);
+
+    app.open_discovery_result(first.clone());
+    wait(&mut app, |app| app.active_document().is_some());
+    app.reader.as_mut().unwrap().position.page = 2;
+    app.tab_command('w');
+    app.save_session().unwrap();
+    drop(app);
+
+    let history = fs::read_to_string(library.join("activity/events.json")).unwrap();
+    assert!(!history.contains("token=private"));
+
+    let mut other = first.clone();
+    other.id = PaperId::new(
+        first.id.work_id(),
+        first.id.version().unwrap().checked_add(1).unwrap(),
+    );
+    Library::new(library.clone())
+        .save(other, ReadingPosition::default())
+        .unwrap();
+
+    let mut app = launch_profile(&library, &pdf);
+    assert!(app.reader.is_none());
+    app.show_activity();
+    wait(&mut app, |app| !app.activity.events.is_empty());
+    press(&mut app, KeyCode::Enter);
+    wait(&mut app, |app| app.activity.pending.is_none());
+    assert_eq!(app.activity.open_error, None);
+    wait(&mut app, |app| app.active_document().is_some());
+    assert_eq!(app.active_document().unwrap().0.id, first.id);
+    assert_eq!(app.active_document().unwrap().2.page, 2);
+    assert_eq!(app.dashboard.saved_count(), 1);
+    assert!(app.dashboard.saved().record(&first.id).is_none());
+
+    press(&mut app, KeyCode::Esc);
+    assert!(app.activity_screen());
+}
+
+#[test]
+fn missing_cached_visit_offers_a_title_search_without_opening_another_edition() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let mut app = Workspace::with_profile(library, root.path().join("pdf")).unwrap();
+    let mut paper = paper();
+    paper.title = "Orbits of distant planets".into();
+    app.activity.recorder.record(Event::browse_visit(&paper));
+    app.show_activity();
+    wait(&mut app, |app| !app.activity.events.is_empty());
+
+    press(&mut app, KeyCode::Enter);
+    wait(&mut app, |app| app.activity.pending.is_none());
+    assert!(app.reader.is_none());
+    let mut terminal = Terminal::new(TestBackend::new(120, 28)).unwrap();
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("PDF not cached"));
+    assert!(screen.contains("Find in Browse"));
+
+    press(&mut app, KeyCode::Enter);
+    assert!(app.browse.is_some());
+    terminal.draw(|frame| app.draw(frame)).unwrap();
+    assert!(terminal.backend().to_string().contains(&paper.title));
+}
+
+#[test]
+fn restored_tab_keeps_its_visit_when_closed_after_reading() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let pdf = root.path().join("pdf");
+
+    let mut app = launch_profile(&library, &pdf);
+    let paper = paper();
+    cache_edition(&pdf, &paper);
+    app.open_discovery_result(paper.clone());
+    wait(&mut app, |app| app.active_document().is_some());
+    app.save_session().unwrap();
+    drop(app);
+
+    let mut app = launch_profile(&library, &pdf);
+    wait(&mut app, |app| app.active_document().is_some());
+    app.reader.as_mut().unwrap().position.page = 2;
+    app.tab_command('w');
+    app.show_activity();
+    wait(&mut app, |app| !app.activity.events.is_empty());
+    press(&mut app, KeyCode::Enter);
+    wait(&mut app, |app| app.active_document().is_some());
+    assert_eq!(app.active_document().unwrap().0.id, paper.id);
+    assert_eq!(app.active_document().unwrap().2.page, 2);
+    assert_eq!(app.dashboard.saved_count(), 0);
+}
+
+#[test]
+fn an_untouched_peer_does_not_reset_a_newer_activity_position() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let pdf = root.path().join("pdf");
+    let paper = paper();
+    cache_edition(&pdf, &paper);
+
+    let history = Activity::new(&library);
+    history.recorder.record(Event::browse_visit(&paper));
+    drop(history);
+    let open = || {
+        let mut app = Workspace::with_profile(library.clone(), pdf.clone()).unwrap();
+        app.show_activity();
+        wait(&mut app, |app| !app.activity.events.is_empty());
+        press(&mut app, KeyCode::Enter);
+        wait(&mut app, |app| app.active_document().is_some());
+        app
+    };
+
+    let mut first = open();
+    let mut second = open();
+    first.reader.as_mut().unwrap().position.page = 2;
+    first.tab_command('w');
+    drop(first);
+    second.tab_command('w');
+    drop(second);
+
+    let app = open();
+    assert_eq!(app.active_document().unwrap().2.page, 2);
+}
+
+#[test]
+fn quitting_while_an_activity_tab_loads_keeps_its_known_position() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library");
+    let pdf = root.path().join("pdf");
+    let mut app = launch_profile(&library, &pdf);
+    let paper = paper();
+    cache_edition(&pdf, &paper);
+    let mut event = Event::browse_visit(&paper);
+    event.visit.as_mut().unwrap().position.page = 2;
+    app.activity.recorder.record(event);
+    app.show_activity();
+    wait(&mut app, |app| !app.activity.events.is_empty());
+    press(&mut app, KeyCode::Enter);
+
+    // Process the lookup without consuming the PDF loader's reply.
+    let start = Instant::now();
+    while app.activity.pending.is_some() {
+        app.poll_activity();
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(app.reader.as_ref().unwrap().is_loading());
+
+    let mut other = paper.clone();
+    other.id = PaperId::new(
+        paper.id.work_id(),
+        paper.id.version().unwrap().checked_add(1).unwrap(),
+    );
+    cache_edition(&pdf, &other);
+    app.open(other);
+    app.save_session().unwrap();
+    drop(app);
+
+    let mut app = launch_profile(&library, &pdf);
+    app.tab_command('[');
+    wait(&mut app, |app| app.active_document().is_some());
+    assert_eq!(app.active_document().unwrap().0.id, paper.id);
+    assert_eq!(app.active_document().unwrap().2.page, 2);
+
+    app.reader.as_mut().unwrap().position.page = 1;
+    app.tab_command('w');
+    drop(app);
+    let events = store::load(&Library::new(library)).unwrap();
+    let row = events
+        .iter()
+        .find(|row| row.target == Target::Paper(paper.id.clone()))
+        .unwrap();
+    assert_eq!(row.visit.as_ref().unwrap().position.page, 1);
 }

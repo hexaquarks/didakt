@@ -41,7 +41,7 @@ impl TextReader {
         let Source::Loading(document) = &self.source else {
             return false;
         };
-        if matches!(document.text_state(), TextState::Loading) {
+        if matches!(document.display_text_state(), TextState::Loading) {
             return false;
         }
 
@@ -50,7 +50,7 @@ impl TextReader {
     }
 
     fn page_text<'a>(&mut self, document: &'a PdfDocument, page: usize) -> Option<&'a str> {
-        let (source, content) = match document.text_state() {
+        let (source, content) = match document.display_text_state() {
             TextState::Ready(pages) => {
                 let text = pages.get(page - 1).map_or("", |text| text.trim());
                 if text.chars().any(|c| printable(c) && !c.is_whitespace()) {

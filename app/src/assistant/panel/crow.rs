@@ -89,9 +89,21 @@ impl Artwork {
                 } else {
                     IconDimming::Darken
                 };
-                let icon = self
-                    .renderer
-                    .square_icon(rows, columns, dimming, |edge| pose.image(self.theme, edge));
+                let icon = self.renderer.square_icon(rows, columns, dimming, |edge| {
+                    let sprite = pose.image(self.theme, edge)?;
+                    if !self.renderer.uses_sixel() {
+                        return Some(sprite);
+                    }
+
+                    // Sixel only has binary transparency. Blend the faint dots before encoding.
+                    let Color::Rgb(r, g, b) = self.theme.palette().background else {
+                        return Some(sprite);
+                    };
+                    let mut canvas =
+                        image::RgbaImage::from_pixel(edge, edge, image::Rgba([r, g, b, 255]));
+                    image::imageops::overlay(&mut canvas, &sprite, 0, 0);
+                    Some(canvas.into())
+                });
                 let Some(icon) = icon else {
                     return false;
                 };

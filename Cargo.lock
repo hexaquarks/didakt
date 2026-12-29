@@ -781,6 +781,7 @@ dependencies = [
  "unicase",
  "unicode-segmentation",
  "uuid",
+ "winapi-util",
  "zeroize",
 ]
 

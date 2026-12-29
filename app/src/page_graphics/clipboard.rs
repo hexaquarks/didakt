@@ -15,10 +15,9 @@ pub(super) fn write(text: &str) -> io::Result<()> {
     let mut input = tempfile::tempfile()?;
     input.write_all(text.as_bytes())?;
 
-    for (program, args) in helpers() {
+    for mut command in helpers() {
         input.rewind()?;
-        let mut child = match Command::new(program)
-            .args(args)
+        let mut child = match command
             .stdin(input.try_clone()?)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -46,18 +45,62 @@ pub(super) fn write(text: &str) -> io::Result<()> {
     Err(io::Error::other("Clipboard unavailable"))
 }
 
-fn helpers() -> Vec<(&'static str, &'static [&'static str])> {
+#[cfg(windows)]
+fn helpers() -> Vec<Command> {
+    let mut command = Command::new("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-Command"]);
+
+    // Windows PowerShell defaults to the console code page for redirected input.
+    let script = concat!(
+        "$ErrorActionPreference = 'Stop'; ",
+        "$reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8); ",
+        "Set-Clipboard -Value ($reader.ReadToEnd())",
+    );
+
+    #[cfg(test)]
+    let script = format!(
+        "function Set-Clipboard($Value) {{ [Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+         [Console]::Write($Value) }}; {script}"
+    );
+
+    command.arg(script);
+    vec![command]
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_clipboard_keeps_unicode_and_shell_characters_literal() {
+    let text = "研究 café 🧭\n$env:HOME; 'quoted' | &";
+    let mut input = tempfile::tempfile().unwrap();
+    input.write_all(text.as_bytes()).unwrap();
+    input.rewind().unwrap();
+
+    let mut helper = helpers().pop().unwrap();
+    let output = helper.stdin(input).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, text.as_bytes());
+}
+
+#[cfg(not(windows))]
+fn helpers() -> Vec<Command> {
     if cfg!(target_os = "macos") {
-        return vec![("pbcopy", &[])];
+        return vec![Command::new("pbcopy")];
     }
 
-    let mut commands: Vec<(&str, &[&str])> = Vec::new();
+    let mut commands = Vec::new();
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        commands.push(("wl-copy", &["--type", "text/plain;charset=utf-8"]));
+        let mut wayland = Command::new("wl-copy");
+        wayland.args(["--type", "text/plain;charset=utf-8"]);
+        commands.push(wayland);
     }
     if std::env::var_os("DISPLAY").is_some() {
-        commands.push(("xclip", &["-selection", "clipboard"]));
-        commands.push(("xsel", &["--clipboard", "--input"]));
+        let mut xclip = Command::new("xclip");
+        xclip.args(["-selection", "clipboard"]);
+        commands.push(xclip);
+
+        let mut xsel = Command::new("xsel");
+        xsel.args(["--clipboard", "--input"]);
+        commands.push(xsel);
     }
     commands
 }

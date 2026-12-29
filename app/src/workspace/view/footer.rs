@@ -744,9 +744,14 @@ pub(super) fn place(workspace: &Workspace, layout: &mut WorkspaceLayout) {
         available.min(1)
     };
     let mut footer = PaneFooter::new(content.width, max_rows);
+    if (workspace.notes_screen() || workspace.notebook_screen())
+        && let Some(message) = workspace.graphics.borrow().note_feedback()
+    {
+        footer.notice(message, message == "Copy failed");
+    }
     if workspace.activity_screen() {
         if workspace.activity.can_open() {
-            footer.open_shortcut("Open");
+            footer.open_shortcut(workspace.activity.open_label());
         }
     } else if workspace.notes_screen() {
         if !workspace.all_notes.pristine() {
@@ -1334,6 +1339,9 @@ fn place_reader(workspace: &Workspace, layout: &mut WorkspaceLayout) {
                 paper_feedback(workspace, &mut side_keys, &paper.id, source);
             }
         } else if workspace.notes.visible {
+            if let Some(message) = workspace.graphics.borrow().note_feedback() {
+                side_keys.notice(message, message == "Copy failed");
+            }
             side_controls(workspace, &mut side_keys, pdf.is_empty());
         } else {
             chat_controls(workspace, &mut side_keys, pdf.is_empty());

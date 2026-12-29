@@ -162,6 +162,7 @@ impl PdfCache {
         if matches!(id, PaperId::Zotero { .. }) {
             return match read_cached_pdf(path, id) {
                 Ok(CachedPdf::Ready(document)) => Ok(OpenPlan::Cached(document)),
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => Err(error),
                 _ => Err(io::Error::other(
                     "Cannot open local PDF. Check the saved copy or import the file again.",
                 )),
@@ -261,6 +262,8 @@ pub struct PdfDocument {
     path: PathBuf,
     geometry: Arc<PageGeometry>,
     revision: CachedPdfRevision,
+    #[cfg(windows)]
+    original_digest: String,
     evidence: Arc<DocumentText>,
 }
 
@@ -280,19 +283,34 @@ pub(crate) enum TextState<'a> {
 
 impl PdfDocument {
     fn published(path: PathBuf, dimensions: PageGeometry, file: fs::File) -> io::Result<Self> {
-        let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+        let revision = CachedPdfRevision::from_file(&file)?;
         revision.check_path(&path)?;
 
-        Ok(Self::new(path, dimensions, revision))
+        Self::new(path, dimensions, revision)
     }
 
-    fn new(path: PathBuf, dimensions: PageGeometry, revision: CachedPdfRevision) -> Self {
-        Self {
+    fn new(
+        path: PathBuf,
+        dimensions: impl Into<Arc<PageGeometry>>,
+        revision: CachedPdfRevision,
+    ) -> io::Result<Self> {
+        // Stable Rust exposes no Windows change time. An in-place edit can preserve
+        // the file ID, size and modification time while changing the cited pages.
+        #[cfg(windows)]
+        let original_digest = {
+            let digest = pdf_digest(&path)?;
+            revision.check_path(&path)?;
+            digest
+        };
+
+        Ok(Self {
+            #[cfg(windows)]
+            original_digest,
             path,
             geometry: dimensions.into(),
             revision,
             evidence: Arc::default(),
-        }
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -339,18 +357,44 @@ impl PdfDocument {
     /// Check completed evidence without waiting for or starting extraction.
     pub fn ready_pages(&self) -> Option<&[String]> {
         let pages = self.evidence.pages.get()?;
-        if self.revision.check_path(&self.path).is_err() {
+        if !self.matches_open_pdf().unwrap_or(false) {
             return Some(&[]);
         }
 
         Some(pages)
     }
 
+    #[cfg(windows)]
+    fn check_digest(&self, digest: &str) -> io::Result<()> {
+        if digest != self.original_digest {
+            return Err(io::Error::other("PDF changed while open"));
+        }
+
+        Ok(())
+    }
+
+    fn matches_open_pdf(&self) -> io::Result<bool> {
+        let matches = CachedPdfRevision::read(&self.path)? == self.revision;
+        #[cfg(windows)]
+        let matches = matches && pdf_digest(&self.path)? == self.original_digest;
+
+        Ok(matches)
+    }
+
     pub(crate) fn was_replaced(&self) -> bool {
-        CachedPdfRevision::read(&self.path).is_ok_and(|current| current != self.revision)
+        matches!(self.matches_open_pdf(), Ok(false))
     }
 
     pub(crate) fn text_state(&self) -> TextState<'_> {
+        self.checked_text_state(|| self.matches_open_pdf())
+    }
+
+    // Repainting the text fallback must not hash the entire document on every frame.
+    pub(crate) fn display_text_state(&self) -> TextState<'_> {
+        self.checked_text_state(|| Ok(CachedPdfRevision::read(&self.path)? == self.revision))
+    }
+
+    fn checked_text_state(&self, matches: impl FnOnce() -> io::Result<bool>) -> TextState<'_> {
         let Ok(failed) = self.evidence.failed.try_lock() else {
             return TextState::Loading;
         };
@@ -360,9 +404,9 @@ impl PdfDocument {
             return TextState::Loading;
         }
 
-        match CachedPdfRevision::read(&self.path) {
-            Ok(current) if current != self.revision => TextState::Replaced,
-            Ok(_) => pages.map_or(TextState::Failed, |pages| TextState::Ready(pages)),
+        match matches() {
+            Ok(false) => TextState::Replaced,
+            Ok(true) => pages.map_or(TextState::Failed, |pages| TextState::Ready(pages)),
             Err(_) => TextState::Failed,
         }
     }
@@ -394,7 +438,7 @@ impl PdfDocument {
         extract: impl FnOnce(&Path, usize) -> io::Result<Vec<String>>,
     ) -> io::Result<Vec<String>> {
         let file = open_pdf_file(&self.path)?;
-        let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+        let revision = CachedPdfRevision::from_file(&file)?;
         self.revision.check_revision(revision)?;
 
         // A valid cache hit needs only a streaming hash, without a scratch copy.
@@ -404,7 +448,11 @@ impl PdfDocument {
         {
             let mut digest = blake3::Hasher::new();
             digest.update_reader(&mut source)?;
-            if text.snapshot_digest == digest.finalize().to_hex().as_str() {
+            let actual = digest.finalize().to_hex();
+            #[cfg(windows)]
+            self.check_digest(actual.as_str())?;
+
+            if text.snapshot_digest == actual.as_str() {
                 revision.check_path(&self.path)?;
                 return Ok(text.pages);
             }
@@ -414,6 +462,9 @@ impl PdfDocument {
 
         let mut snapshot = NamedTempFile::new()?;
         let snapshot_digest = snapshot_pdf(source, &mut snapshot)?;
+        #[cfg(windows)]
+        self.check_digest(&snapshot_digest)?;
+
         revision.check_path(&self.path)?;
         let pages = extract(snapshot.path(), self.page_count())?;
         revision.check_path(&self.path)?;
@@ -494,14 +545,22 @@ fn read_open_geometry(file: fs::File, path: &Path) -> io::Result<PageGeometry> {
         command.arg(path::absolute(path)?);
     }
 
-    let output = command.output().map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("Could not run MuPDF (mutool run): {error}"),
-        )
-    })?;
+    let output = command
+        .output()
+        .map_err(|error| io::Error::new(io::ErrorKind::Unsupported, mutool_error(error)))?;
 
     parse_page_dimensions(output)
+}
+
+fn mutool_error(error: io::Error) -> io::Error {
+    if cfg!(windows) && error.kind() == io::ErrorKind::NotFound {
+        return io::Error::new(
+            io::ErrorKind::Unsupported,
+            "PDF reading requires MuPDF. Add mutool.exe to PATH and restart Didakt.",
+        );
+    }
+
+    io::Error::other(format!("Could not run MuPDF (mutool run): {error}"))
 }
 
 fn parse_page_dimensions(output: std::process::Output) -> io::Result<PageGeometry> {
@@ -581,15 +640,23 @@ impl RepairTarget {
     fn can_replace(&self, path: &Path) -> io::Result<bool> {
         // A retry may replace an ordinary cache entry, but must never detach a local link.
         let metadata = fs::symlink_metadata(path)?;
-        if !is_unshared_file(&metadata) {
+        if !is_unshared_file(path, &metadata) {
             return Ok(false);
         }
 
-        Ok(CachedPdfRevision::from_metadata(&metadata)? == self.revision)
+        Ok(CachedPdfRevision::at_path(path, &metadata)? == self.revision)
     }
 }
 
-fn is_unshared_file(metadata: &fs::Metadata) -> bool {
+fn is_unshared_file(_path: &Path, metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        return metadata.is_file()
+            && fs::File::open(_path)
+                .and_then(winapi_util::file::information)
+                .is_ok_and(|info| info.number_of_links() == 1);
+    }
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -598,12 +665,13 @@ fn is_unshared_file(metadata: &fs::Metadata) -> bool {
         }
     }
 
+    #[cfg(not(windows))]
     metadata.is_file()
 }
 
 pub(crate) fn can_refresh_sidecar(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) => Ok(is_unshared_file(&metadata)),
+        Ok(metadata) => Ok(is_unshared_file(path, &metadata)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(error),
     }
@@ -619,20 +687,46 @@ impl CachedPdf {
 }
 
 fn read_cached_pdf(path: PathBuf, id: &PaperId) -> io::Result<CachedPdf> {
+    read_cached_pdf_with(path, id, read_open_geometry)
+}
+
+fn read_cached_pdf_with(
+    path: PathBuf,
+    id: &PaperId,
+    parse: impl FnOnce(fs::File, &Path) -> io::Result<PageGeometry>,
+) -> io::Result<CachedPdf> {
     let mut file = open_pdf_file(&path)?;
-    let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+    let revision = CachedPdfRevision::from_file(&file)?;
+
+    // Windows MuPDF reopens the path. Bind the edition to the handle before parsing.
+    #[cfg(windows)]
+    let original_digest = {
+        let digest = digest_file(&file)?;
+        file.rewind()?;
+        external::check_edition_digest(id, || Ok(digest.clone()))?;
+        digest
+    };
+    #[cfg(not(windows))]
     check_open_edition(id, &mut file)?;
 
-    let dimensions = read_open_geometry(file, &path);
+    let dimensions = parse(file, &path);
     revision.check_path(&path)?;
 
     match dimensions {
-        Ok(dimensions) => Ok(CachedPdf::Ready(PdfDocument::new(
-            path, dimensions, revision,
-        ))),
+        Ok(dimensions) => {
+            let document = PdfDocument::new(path, dimensions, revision)?;
+            #[cfg(windows)]
+            document.check_digest(&original_digest)?;
+
+            Ok(CachedPdf::Ready(document))
+        }
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             let digest = pdf_digest(&path)?;
             revision.check_path(&path)?;
+            #[cfg(windows)]
+            if digest != original_digest {
+                return Err(io::Error::other("PDF changed while open"));
+            }
 
             let target = RepairTarget { revision, digest };
             Ok(CachedPdf::Corrupt { target, error })
@@ -659,15 +753,27 @@ fn open_staged_preview(
 ) -> io::Result<Option<PdfDocument>> {
     let file = match open_pdf_file(preview.path()) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // Windows reports a missing path even if a file replaced the staging directory.
+            #[cfg(windows)]
+            if let Some(parent) = preview.path().parent()
+                && fs::metadata(parent).is_ok_and(|entry| !entry.is_dir())
+            {
+                return Err(io::ErrorKind::NotADirectory.into());
+            }
+
+            return Ok(None);
+        }
         Err(error) => return Err(error),
     };
-    let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+    let revision = CachedPdfRevision::from_file(&file)?;
 
     // An exclusive arXiv preview has no inbox link and can be promoted directly.
     // Other sources can lose links during raster cleanup or inbox eviction.
     // Give the reader its own file while checking the edition in the same pass.
-    let exclusive = matches!(&preview, PreviewPdf::Staged(staged) if Arc::strong_count(staged) == 1)
+    // Windows cannot flush a read-only handle, so publish a writable snapshot there.
+    let exclusive = !cfg!(windows)
+        && matches!(&preview, PreviewPdf::Staged(staged) if Arc::strong_count(staged) == 1)
         && matches!(id, PaperId::Arxiv { .. });
     let mut copy = None;
     if !exclusive {
@@ -1001,6 +1107,28 @@ mod tests {
     use std::num::NonZeroU32;
 
     use super::*;
+
+    #[test]
+    fn missing_mutool_reports_the_required_pdf_tool() {
+        let error = mutool_error(io::ErrorKind::NotFound.into());
+
+        if cfg!(windows) {
+            assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+            assert!(error.to_string().contains("mutool.exe"));
+        } else {
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+            assert!(error.to_string().contains("mutool run"));
+        }
+    }
+
+    #[test]
+    fn mutool_permission_errors_preserve_the_cause() {
+        let denied = io::Error::new(io::ErrorKind::PermissionDenied, "execution denied");
+        let error = mutool_error(denied);
+
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(error.to_string().contains("execution denied"));
+    }
 
     #[test]
     fn cancelling_a_cover_stops_between_hash_chunks() {

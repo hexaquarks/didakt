@@ -24,7 +24,7 @@ struct InboxFile {
 impl InboxFile {
     fn evict(self) -> io::Result<()> {
         let current = fs::symlink_metadata(&self.path)?;
-        if current.is_file() && CachedPdfRevision::from_metadata(&current)? == self.revision {
+        if current.is_file() && CachedPdfRevision::at_path(&self.path, &current)? == self.revision {
             fs::remove_file(self.path)?;
         }
 
@@ -80,7 +80,7 @@ impl PdfCache {
             };
 
             let metadata = entry.metadata()?;
-            if !self.owns_inbox_file(&id, &metadata) {
+            if !self.owns_inbox_file(&id, &entry.path(), &metadata) {
                 continue;
             }
 
@@ -89,7 +89,7 @@ impl PdfCache {
                 path: entry.path(),
                 modified: metadata.modified()?,
                 bytes: metadata.len(),
-                revision: CachedPdfRevision::from_metadata(&metadata)?,
+                revision: CachedPdfRevision::at_path(&entry.path(), &metadata)?,
             });
         }
 
@@ -122,7 +122,7 @@ impl PdfCache {
         Ok(())
     }
 
-    fn owns_inbox_file(&self, id: &PaperId, metadata: &fs::Metadata) -> bool {
+    fn owns_inbox_file(&self, id: &PaperId, path: &Path, metadata: &fs::Metadata) -> bool {
         if !matches!(id, PaperId::OpenAlex { .. } | PaperId::EuropePmc { .. }) {
             return false;
         }
@@ -133,8 +133,17 @@ impl PdfCache {
             return false;
         }
 
-        if is_unshared_file(metadata) {
+        if is_unshared_file(path, metadata) {
             return true;
+        }
+
+        #[cfg(windows)]
+        if metadata.is_file()
+            && let Ok(file) = fs::File::open(path)
+            && let Ok(info) = winapi_util::file::information(&file)
+            && info.number_of_links() == 2
+        {
+            return self.previews.shares_file(id, &info);
         }
 
         #[cfg(unix)]
@@ -413,7 +422,9 @@ mod tests {
 
             if number == 1 {
                 let first = cache.inbox_pdf(&id).unwrap().unwrap();
-                fs::File::open(first)
+                fs::File::options()
+                    .write(true)
+                    .open(first)
                     .unwrap()
                     .set_modified(std::time::UNIX_EPOCH)
                     .unwrap();

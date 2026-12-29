@@ -13,6 +13,7 @@ use ratatui_textarea::{CursorMove, DataCursor, TextArea};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::markdown_editor_key;
+pub(super) use edit::text_in;
 use edit::{InsertAt, Operator, Register};
 use history::{History, UndoGroup};
 use motion::{Direction, Find, Motion, Object};
@@ -291,6 +292,40 @@ impl Vim {
 
         (self.insert.is_some() || self.visual.is_some() || self.command_pending())
             .then_some("Normal")
+    }
+
+    pub(super) fn visual_yank(&self, key: KeyEvent) -> bool {
+        self.visual.is_some()
+            && self.prompt.is_none()
+            && matches!(self.pending, Pending::None)
+            && key.code == KeyCode::Char('y')
+            && key.modifiers.is_empty()
+    }
+
+    pub(super) fn clear_visual(&mut self) {
+        if self.visual.take().is_some() {
+            self.cancel_command();
+        }
+    }
+
+    pub(super) fn drag(&mut self, widget: &mut TextArea<'_>, anchor: DataCursor, head: DataCursor) {
+        if self.prompt.is_some() {
+            return;
+        }
+        // A drag ends Insert without replaying a counted insertion.
+        if let Some(insert) = &mut self.insert {
+            insert.count = Count::default();
+            self.finish_insert_group(widget, false);
+        }
+        self.cancel_command();
+        self.goal_column = None;
+        if jump(widget, head) {
+            self.visual = Some(Visual {
+                kind: VisualKind::Characters,
+                anchor,
+                exclusive_end: false,
+            });
+        }
     }
 
     pub(super) fn selection(&self, widget: &TextArea<'_>) -> Option<Selection> {

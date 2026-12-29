@@ -42,19 +42,14 @@ impl RecentPdfs {
         // Open the current file even on a hit. Its access or identity can have
         // changed, and a provider's exact-edition digest must still match.
         let mut file = super::open_pdf_file(path)?;
-        let revision = CachedPdfRevision::from_metadata(&file.metadata()?)?;
+        let revision = CachedPdfRevision::from_file(&file)?;
         if revision != parsed.revision {
             return Ok(None);
         }
 
         check_open_edition(id, &mut file)?;
         revision.check_path(path)?;
-        Ok(Some(PdfDocument {
-            path: path.to_owned(),
-            geometry: parsed.geometry,
-            revision,
-            evidence: Arc::default(),
-        }))
+        PdfDocument::new(path.to_owned(), parsed.geometry, revision).map(Some)
     }
 
     pub(super) fn remember(&self, id: &PaperId, document: &PdfDocument) {
@@ -140,7 +135,7 @@ mod tests {
         let path = directory.join("paper.pdf");
         fs::write(&path, PAPER).unwrap();
         let file = open_pdf_file(&path).unwrap();
-        let revision = CachedPdfRevision::from_metadata(&file.metadata().unwrap()).unwrap();
+        let revision = CachedPdfRevision::from_file(&file).unwrap();
 
         fs::rename(&directory, &original).unwrap();
         fs::create_dir(&directory).unwrap();
@@ -191,7 +186,7 @@ mod tests {
         let mut geometry = read_page_dimensions(&path).unwrap();
         let capacity = MAX_GEOMETRY_BYTES_PER_DOCUMENT / size_of::<InternalLink>();
         geometry.links[0].reserve(capacity);
-        let document = PdfDocument::new(path, geometry, revision);
+        let document = PdfDocument::new(path, geometry, revision).unwrap();
 
         let recent = RecentPdfs::default();
         recent.remember(&id, &document);

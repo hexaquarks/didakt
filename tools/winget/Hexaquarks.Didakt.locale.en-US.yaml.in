@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+
+PackageIdentifier: Hexaquarks.Didakt
+PackageVersion: "@VERSION@"
+PackageLocale: en-US
+Publisher: Hexaquarks
+PackageName: Didakt
+PackageUrl: https://github.com/hexaquarks/didakt
+License: MIT (Didakt), AGPL-3.0 (MuPDF)
+LicenseUrl: https://github.com/hexaquarks/didakt/blob/v@VERSION@/LICENSE
+ShortDescription: Terminal workspace for discovering, reading and organizing research papers
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

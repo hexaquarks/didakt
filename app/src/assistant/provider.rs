@@ -671,3 +671,35 @@ pub(super) fn terminal_text(mut text: String) -> String {
 
     text
 }
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_cancelling_a_provider_closes_its_output_pipe() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    runtime.block_on(async {
+        let mut command = Command::new("powershell.exe");
+        command
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg("[Console]::Write('R'); Start-Sleep -Seconds 30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+
+        let mut provider = RunningCodex::spawn(command).unwrap();
+        let mut output = provider.child.stdout.take().unwrap();
+        let deadline = Duration::from_secs(10);
+        let ready = timeout(deadline, output.read_u8()).await.unwrap().unwrap();
+        assert_eq!(ready, b'R');
+
+        drop(provider);
+        let mut byte = [0];
+        let count = timeout(deadline, output.read(&mut byte))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(count, 0);
+    });
+}

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::paper::{Paper, PaperId};
 use crate::projects::ProjectId;
 use crate::workspace::{
-    Destination, Focus, Workspace, paper_side::PaperSideMode, reader_citations::Panel, sidebar,
+    Destination, Focus, Workspace, activity::VisitCursor, paper_side::PaperSideMode,
+    reader_citations::Panel, sidebar,
 };
 
 use super::{Parked, Reader, ReadingPosition, Tab};
@@ -67,6 +68,8 @@ impl Workspace {
 #[derive(Deserialize, Serialize)]
 struct OpenTab {
     source: Source,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity_visit: Option<uuid::Uuid>,
     position: ReadingPosition,
     original_page: bool,
     pinned: bool,
@@ -112,8 +115,9 @@ impl Workspace {
                 .filter(|reader| reader.paper.id == tab.id)?,
         };
 
-        let position = if !reader.restoring && reader.document().is_none() {
-            // The saved page may not have been applied yet when quitting during an open.
+        // Activity and restored tabs already carry their position while the PDF loads.
+        let awaiting_bookmark = !reader.restoring && reader.activity_visit.is_none();
+        let position = if awaiting_bookmark && reader.document().is_none() {
             self.dashboard.position(&tab.id)
         } else if let Some(parked) = parked {
             parked.resume
@@ -136,8 +140,17 @@ impl Workspace {
             Source::Browse(Box::new(paper))
         };
 
+        let activity_visit = reader.activity_visit.filter(|_| tab.save_id.is_none());
+        if let Some(visit) = activity_visit
+            && reader.document().is_some()
+        {
+            self.activity.recorder.checkpoint(visit, position);
+        }
+        let activity_visit = activity_visit.map(|visit| visit.id);
+
         if let Some(parked) = parked {
             return Some(OpenTab {
+                activity_visit,
                 source,
                 position,
                 original_page: reader.original_page,
@@ -159,6 +172,7 @@ impl Workspace {
         };
         let panes = self.pane_origin();
         Some(OpenTab {
+            activity_visit,
             source,
             position,
             original_page,
@@ -191,6 +205,12 @@ impl Workspace {
         }
 
         let mut reader = Reader::new(paper);
+        if save_id.is_none() {
+            reader.activity_visit = tab.activity_visit.map(|id| VisitCursor {
+                id,
+                position: tab.position,
+            });
+        }
         reader.position = tab.position;
         reader.original_page = tab.original_page;
         reader.restoring = true;
