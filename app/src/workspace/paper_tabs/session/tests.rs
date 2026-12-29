@@ -368,3 +368,37 @@ fn session_restores_local_inbox_rows_without_acknowledging_arrivals() {
     assert!(app.selected_inbox_paper().is_some());
     assert_eq!(serde_json::to_value(&app.inbox.state).unwrap(), before);
 }
+
+#[test]
+fn original_page_survives_switching_tabs_before_the_hidden_reader_draws() {
+    use crate::page_graphics::PageGraphics;
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    let mut app = launch(root);
+    *app.graphics.get_mut() = PageGraphics::plain_for_test();
+    app.open(cached(root, 1));
+    wait_for(&mut app, |app| app.active_document().is_some());
+    app.open(cached(root, 2));
+    wait_for(&mut app, |app| app.active_document().is_some());
+    app.graphics.get_mut().show_original();
+    app.notes.visible = true;
+    app.focus_pane(Focus::Assistant);
+    app.zoom = Some(Focus::Assistant);
+    quit(app);
+
+    let mut app = Workspace::with_profile(root.join("library"), root.join("pdf")).unwrap();
+    *app.graphics.get_mut() = PageGraphics::plain_for_test();
+    wait_for(&mut app, |app| app.active_document().is_some());
+    assert!(app.zoom == Some(Focus::Assistant));
+    assert!(app.graphics.borrow().prefers_original());
+
+    // Notes fill the screen, so the reader has no rendered viewport to park.
+    app.tab_command('[');
+    wait_for(&mut app, |app| app.active_document().is_some());
+    assert!(!app.graphics.borrow().prefers_original());
+
+    app.tab_command(']');
+    assert!(app.graphics.borrow().prefers_original());
+    assert!(app.notes.visible);
+}

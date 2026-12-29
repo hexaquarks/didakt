@@ -280,6 +280,11 @@ impl Workspace {
 
         if let Some(viewport) = tab.viewport {
             self.graphics.get_mut().restore_viewport(viewport);
+        } else if tab.reader.original_page
+            && let Some(document) = tab.reader.document()
+        {
+            // An expanded side pane can hide the document before its first layout.
+            self.graphics.get_mut().resume_original(document);
         }
 
         self.graphics
