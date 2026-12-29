@@ -794,6 +794,61 @@ mod tests {
     }
 
     #[test]
+    fn late_medline_link_does_not_flash_a_capped_badge() {
+        use super::super::badge::{Badge, Count};
+        use std::time::Instant;
+
+        let now = OffsetDateTime::now_utc();
+        let subject = "epmc:cardiology";
+        let mut state = InboxState {
+            include_without_pdf: true,
+            ..InboxState::default()
+        };
+        state.follow(subject, now);
+        let check = Check::new(&state, subject, now, false).unwrap();
+        let papers = (1..=100)
+            .map(|index| {
+                let mut row = paper(index, now.date());
+                row.id = PaperId::record(&format!("PMC{index}")).unwrap();
+                row
+            })
+            .collect();
+        let mut batch = ArrivalBatch {
+            papers,
+            partial: true,
+            ..ArrivalBatch::default()
+        };
+        let mut med = paper(101, now.date());
+        med.id = PaperId::record("MED1234").unwrap();
+        batch.papers.push(med);
+        state.apply_arrivals(&check, Ok(batch), now);
+        assert_eq!(state.events.len(), 101);
+
+        let mut badge = Badge::default();
+        let start = Instant::now();
+        badge.advance(true, start);
+        badge.observe(&state, now.date(), false);
+        let later = start + std::time::Duration::from_secs(5);
+        badge.advance(true, later);
+        assert_eq!(badge.displayed, Count::Loading);
+
+        let mut linked = paper(1, now.date());
+        linked.id = PaperId::record("PMC1").unwrap();
+        linked.publication = Some(Box::new(crate::paper::Publication {
+            medline_id: Some("MED1234".into()),
+            ..Default::default()
+        }));
+        let final_batch = ArrivalBatch {
+            papers: vec![linked],
+            ..ArrivalBatch::default()
+        };
+        state.apply_arrivals(&check, Ok(final_batch), now);
+        badge.observe(&state, now.date(), false);
+        badge.advance(false, later);
+        assert_eq!(badge.displayed, Count::Known(100));
+    }
+
+    #[test]
     fn linked_archive_preserves_unread_med_record_and_existing_pdf() {
         let subject = "epmc:cardiology";
         let now = OffsetDateTime::now_utc();

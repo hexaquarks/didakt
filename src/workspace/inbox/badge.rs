@@ -19,6 +19,7 @@ pub(in crate::workspace) enum Count {
 pub(super) struct Badge {
     pub displayed: Count,
     confirmed: Option<usize>,
+    cap_confirmed: bool,
     started: Option<Instant>,
 }
 
@@ -26,19 +27,32 @@ impl Badge {
     // Storage replies can stream individual papers. Recount only when the
     // underlying snapshot changes, never on animation frames or view filters.
     pub fn observe(&mut self, state: &InboxState, today: Date, reset: bool) {
-        let count = state
-            .events
-            .values()
-            .filter(|event| {
-                event.feed_date() == today
-                    && state.visible_at(event, today)
-                    && (event.verified_external()
-                        || state
-                            .matching_subjects(event)
-                            .iter()
-                            .any(|key| state.follows.contains_key(*key)))
-            })
-            .count();
+        let mut count = 0;
+        let mut stable = 0;
+        for event in state.events.values() {
+            if event.feed_date() != today || !state.visible_at(event, today) {
+                continue;
+            }
+
+            if !event.verified_external()
+                && !state
+                    .matching_subjects(event)
+                    .iter()
+                    .any(|key| state.follows.contains_key(*key))
+            {
+                continue;
+            }
+
+            count += 1;
+
+            // A MED record can merge into an archive row. An announcement
+            // without an indexed subject can still lose its presumed PDF.
+            if !event.paper.id.work_id().starts_with("MED") && !event.subjects.is_empty() {
+                stable += 1;
+            }
+        }
+
+        self.cap_confirmed = stable > MAX_EXACT;
 
         // Only a completed check advances a follow's checkpoint. Empty queues
         // also occur when providers are offline, paused or over quota.
@@ -68,10 +82,9 @@ impl Badge {
             let started = self.started.get_or_insert(now);
             self.displayed = Count::Loading;
 
-            // A later archive identifier can still merge two Europe PMC rows.
-            // Wait for reconciliation before publishing a capped cold count.
             if now.duration_since(*started) >= COLLECT_FOR
-                && let Some(count @ 1..=MAX_EXACT) = self.confirmed
+                && let Some(count @ 1..) = self.confirmed
+                && (count <= MAX_EXACT || self.cap_confirmed)
             {
                 self.displayed = Count::Known(count);
             }
@@ -114,6 +127,42 @@ mod tests {
         assert_eq!(badge.displayed, Count::Known(9));
         badge.advance(false, later);
         assert_eq!(badge.displayed, Count::Known(12));
+    }
+
+    #[test]
+    fn indexed_papers_can_confirm_the_cap_before_other_requests_finish() {
+        use crate::{
+            arxiv::{CoverageCompletion, CoverageResult},
+            paper::PaperId,
+            workspace::dialog_tests::paper,
+        };
+
+        let now = OffsetDateTime::now_utc();
+        let mut state = InboxState::default();
+        state.follow("cs.AI", now);
+        let request = state.refresh_request("cs.AI", now).unwrap();
+        let papers = (1..=101)
+            .map(|index| {
+                let mut row = paper();
+                row.id = PaperId::new(format!("2612.{index:05}"), std::num::NonZeroU32::MIN);
+                row
+            })
+            .collect();
+        let progress = CoverageCompletion {
+            request,
+            result: CoverageResult::Progress(papers),
+        };
+        state.apply(progress, now);
+
+        let mut badge = Badge::default();
+        let start = Instant::now();
+        badge.advance(true, start);
+        badge.observe(&state, now.date(), false);
+        badge.advance(true, start + COLLECT_FOR / 2);
+        assert_eq!(badge.displayed, Count::Loading);
+
+        badge.advance(true, start + COLLECT_FOR);
+        assert_eq!(badge.displayed, Count::Known(101));
     }
 
     #[test]
