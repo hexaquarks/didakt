@@ -1376,6 +1376,9 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
         (80, true),
         (121, true),
         (180, true),
+        (65, false),
+        (73, false),
+        (74, false),
         (78, false),
         (80, false),
         (84, false),
@@ -1425,6 +1428,10 @@ fn pdf_toolbar_keeps_fit_targets_fixed_and_outer_margins_equal() {
                     "{key} missing from {line}"
                 );
             }
+            // The fixture has a one-digit page count, saving two cells.
+            let labels_fit = width >= 74;
+            assert_eq!(line.contains("Pages"), labels_fit, "{line}");
+            assert_eq!(line.contains("Find"), labels_fit, "{line}");
             assert_eq!(line.contains('?'), width < 84, "{line}");
         }
         assert_eq!(rendered.buffer[(1, row)].symbol(), "≡");

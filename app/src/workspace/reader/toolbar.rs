@@ -12,6 +12,8 @@ use super::{
 };
 use crate::{page_graphics::PageGraphics, theme};
 
+const PAGES_LABEL: &str = "Pages";
+const FIND_LABEL: &str = "Find";
 const SECTIONS_LABEL: &str = "Sections";
 const VIEWER_LABEL: &str = " Open in PDF viewer ↗ ";
 
@@ -57,6 +59,14 @@ type Group = Vec<Item>;
 
 fn content_width(groups: &[Group]) -> usize {
     groups.iter().flatten().map(|item| item.line.width()).sum()
+}
+
+fn shorten_pages_and_find(groups: &mut [Group]) {
+    for item in groups.iter_mut().flatten() {
+        if matches!(item.action, Some(KeyCode::Char('p' | '/'))) {
+            item.line.spans.truncate(1);
+        }
+    }
 }
 
 fn fit_width_button(ascii: bool) -> Item {
@@ -412,11 +422,16 @@ impl Reader {
             groups.push(vec![Item::button(
                 KeyCode::Char('p'),
                 "p",
-                "Pages",
+                PAGES_LABEL,
                 can_toggle,
             )]);
         }
-        groups.push(vec![Item::button(KeyCode::Char('/'), "/", "Find", true)]);
+        groups.push(vec![Item::button(
+            KeyCode::Char('/'),
+            "/",
+            FIND_LABEL,
+            true,
+        )]);
 
         if content_width(&groups) + groups.len() <= available {
             return (groups, false);
@@ -426,7 +441,6 @@ impl Reader {
         if let Some(index) = fit_index {
             groups.push(vec![Item::button(KeyCode::Char('?'), "?", "", true)]);
 
-            // Tighten the gaps first, then shorten Sections before dropping fit controls.
             // Extra cells go to the first groups. Keep a gap after Fit page
             // so the next cell cannot activate the highlighter.
             let gaps_through_fit = index + 1;
@@ -434,18 +448,22 @@ impl Reader {
             if compact_width <= available {
                 return (groups, false);
             }
-            if compact_width <= available + SECTIONS_LABEL.len() {
+            let icon_only_width = available + SECTIONS_LABEL.len();
+            if compact_width <= icon_only_width {
+                return (groups, true);
+            }
+
+            // Keep the keycaps and their hit areas when the labels no longer fit.
+            let pages_width = if pages_visible { 0 } else { PAGES_LABEL.len() };
+            if compact_width <= icon_only_width + pages_width + FIND_LABEL.len() {
+                shorten_pages_and_find(&mut groups);
                 return (groups, true);
             }
             groups.remove(index);
         }
 
         if content_width(&groups) + groups.len() > available {
-            for item in groups.iter_mut().flatten() {
-                if matches!(item.action, Some(KeyCode::Char('p' | '/'))) {
-                    item.line.spans.truncate(1);
-                }
-            }
+            shorten_pages_and_find(&mut groups);
         }
         if content_width(&groups) > available {
             // Drop key padding only when even the abbreviated controls overflow.
