@@ -438,7 +438,12 @@ impl Picker {
             }
             let focused = self.focus == choice;
             let mut line = if disabled {
-                Line::styled(format!("    {}", provider.name()), theme::muted())
+                Line::from(vec![
+                    Span::raw("  "),
+                    terminal_icons::checkbox(false),
+                    Span::raw(provider.name()),
+                ])
+                .style(theme::muted())
             } else {
                 let checked = active.allows(provider);
                 let label = Line::from(vec![
@@ -578,7 +583,14 @@ fn off_section_divider_sits_directly_above_the_first_disabled_provider() {
     let mut lines = screen.lines();
     let heading = lines.find(|line| line.contains("Off in Settings")).unwrap();
     assert!(heading.contains("─── Off in Settings ─"));
-    assert!(lines.next().unwrap().contains("Europe PMC"));
+    let checkbox = terminal_icons::checkbox(false);
+    let disabled = format!("{}Europe PMC", checkbox.content);
+    assert!(lines.next().unwrap().contains(&disabled));
+
+    let row = picker.dialog(Rect::new(0, 0, 144, 43)).options[3];
+    let buffer = terminal.backend().buffer();
+    assert_eq!(buffer[(row.x + 2, row.y)].fg, theme::MUTED);
+    assert_eq!(buffer[(row.x + 4, row.y)].fg, theme::MUTED);
 
     picker.refresh(Sources::ALL);
     terminal.draw(|frame| picker.draw(frame)).unwrap();
