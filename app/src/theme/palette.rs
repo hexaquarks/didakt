@@ -54,7 +54,7 @@ impl ThemeName {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Texo => "Texo",
+            Self::Texo => "Didakt",
             Self::CatppuccinMocha => "Catppuccin Mocha",
             Self::CatppuccinLatte => "Catppuccin Latte",
             Self::Terminal => "Terminal",

@@ -3637,6 +3637,49 @@ fn paper_tabs_keep_browse_query_through_repeated_plus_switches_and_close_all() {
 }
 
 #[test]
+fn paper_tabs_match_the_tab_fill_at_the_inactive_edge_in_every_theme() {
+    let screen = Rect::new(0, 0, 144, 43);
+    let strip = Rect::new(0, 0, screen.width, 1);
+    let border = Rect::new(0, 1, screen.width, 1);
+    let mut terminal = Terminal::new(TestBackend::new(screen.width, screen.height)).unwrap();
+
+    for name in theme::ThemeName::ALL {
+        let profile = TestProfile::new();
+        let settings = profile.library_dir().join("workspace");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(
+            settings.join("editor-settings.json"),
+            serde_json::json!({ "theme": name }).to_string(),
+        )
+        .unwrap();
+        let mut workspace = saved_dashboard(&profile, &["Atlas"]);
+
+        let mut check_edge = |workspace: &Workspace, label| {
+            let title = label_in(workspace, screen, strip, label);
+            let corner = label_in(workspace, screen, border, "┌");
+            let edge = Position::new(corner.x, strip.y);
+            terminal.draw(|frame| workspace.draw(frame)).unwrap();
+            let cells = terminal.backend().buffer();
+
+            assert_eq!(title.x, edge.x + 1, "{name:?}, {label}");
+            assert_eq!(cells[edge].symbol(), "▐", "{name:?}, {label}");
+            assert_eq!(cells[edge].fg, cells[title].bg, "{name:?}, {label}");
+            assert_eq!(
+                cells[edge].bg,
+                name.palette().background,
+                "{name:?}, {label}"
+            );
+        };
+
+        check_edge(&workspace, "+ Find papers");
+        workspace.open(profile.paper("Atlas", 1));
+        press(&mut workspace, KeyCode::Esc);
+        assert!(workspace.active_document().is_none());
+        check_edge(&workspace, "Atlas");
+    }
+}
+
+#[test]
 fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
     let profile = TestProfile::new();
     let mut workspace = saved_dashboard(&profile, &["Atlas"]);
@@ -3644,16 +3687,18 @@ fn paper_tabs_stay_above_the_unbroken_pane_border_when_leaving_the_reader() {
     let strip = Rect::new(0, 0, screen.width, 1);
     let border = Rect::new(0, 1, screen.width, 1);
     let empty = label_in(&workspace, screen, strip, "+ Find papers");
-    let edge = label_in(&workspace, screen, strip, "▐+ Find papers");
-    assert_eq!(edge.x, label_in(&workspace, screen, border, "┌").x);
+    let empty_corner = label_in(&workspace, screen, border, "┌");
+    assert_eq!(empty.x, empty_corner.x + 1);
 
     workspace.open(profile.paper("Atlas", 1));
     wait_for_page(&mut workspace, PAGE_ONE);
     let title = label_in(&workspace, screen, strip, "Atlas");
     let plus = label_in(&workspace, screen, strip, "+");
     let corner = label_in(&workspace, screen, border, "┌");
+    let edge = label_in(&workspace, screen, strip, "▐Atlas");
     assert_eq!(empty, title);
     assert_eq!(corner.x + 1, title.x);
+    assert_eq!(edge.x, corner.x);
 
     let rule = format!("┌{}┐", "─".repeat(usize::from(screen.width - corner.x - 2)));
     let check_strip = |workspace: &Workspace| {

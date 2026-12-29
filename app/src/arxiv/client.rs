@@ -44,14 +44,8 @@ impl Client {
         let _ = self.updates.send(Work::Enabled(enabled));
     }
 
-    pub(crate) fn submit(&self, request: Request) -> Result<(), mpsc::SendError<Request>> {
-        self.updates.send(Work::Discover(request)).map_err(|error| {
-            let Work::Discover(request) = error.0 else {
-                unreachable!("send error returns the discovery request");
-            };
-
-            mpsc::SendError(request)
-        })
+    pub(crate) fn submit(&self, request: Request) -> Result<(), ()> {
+        self.updates.send(Work::Discover(request)).map_err(|_| ())
     }
 
     pub fn submit_coverage(&self, request: CoverageRequest) -> io::Result<()> {

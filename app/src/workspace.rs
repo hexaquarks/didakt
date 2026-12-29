@@ -1113,7 +1113,7 @@ impl Workspace {
 
     fn apply_library_action(&mut self, action: Option<library::Action>) {
         match action {
-            Some(library::Action::OpenPaper(paper)) => self.open(paper),
+            Some(library::Action::OpenPaper(paper)) => self.open(*paper),
             Some(library::Action::OpenNotes) => self.open_selected_paper_notes(),
             Some(library::Action::Import) => {
                 self.cancel_pending_input();

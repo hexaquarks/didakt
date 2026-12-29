@@ -149,10 +149,8 @@ impl Client {
         self.quota.snapshot()
     }
 
-    pub(crate) fn submit(&self, request: Request) -> Result<(), mpsc::SendError<Request>> {
-        self.updates
-            .send(Some(request))
-            .map_err(|error| mpsc::SendError(error.0.expect("submitted a discovery request")))
+    pub(crate) fn submit(&self, request: Request) -> Result<(), ()> {
+        self.updates.send(Some(request)).map_err(|_| ())
     }
 
     pub(crate) fn cancel(&self) {

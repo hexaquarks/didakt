@@ -156,12 +156,11 @@ impl PdfCache {
                 return Ok(OpenPlan::Cached(document));
             }
 
-            if let Some(inbox) = self.inbox_pdf(id)? {
-                if let Some(document) =
+            if let Some(inbox) = self.inbox_pdf(id)?
+                && let Some(document) =
                     open_staged_preview(id, path.clone(), PreviewPdf::Cached(inbox))?
-                {
-                    return Ok(OpenPlan::Cached(document));
-                }
+            {
+                return Ok(OpenPlan::Cached(document));
             }
 
             None

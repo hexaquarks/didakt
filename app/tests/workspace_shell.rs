@@ -972,7 +972,7 @@ fn theme_picker_shows_the_current_preview_even_with_one_content_row() {
 
         press(&mut workspace, KeyCode::Esc);
         let restored = text(&draw(&workspace, width, height));
-        assert!(restored.contains("Texo"), "{restored}");
+        assert!(restored.contains("Didakt ▾"), "{restored}");
     }
 }
 
@@ -989,7 +989,13 @@ fn theme_picker_previews_all_choices_and_rolls_back_in_two_steps() {
         }
 
         let screen = draw(&workspace, COLUMNS, ROWS);
-        assert!(text(&screen).contains(name.label()), "{}", name.label());
+        let marker = if name == theme::ThemeName::default() {
+            "› "
+        } else {
+            "   "
+        };
+        label_location(&screen, &format!("{marker}{}", name.label()));
+
         let title = label_location(&screen, "Settings");
         assert_eq!(screen[title].bg, name.palette().elevated);
     }
@@ -1003,7 +1009,12 @@ fn theme_picker_previews_all_choices_and_rolls_back_in_two_steps() {
     for close in [KeyCode::Esc, KeyCode::Tab, KeyCode::BackTab] {
         press(&mut workspace, KeyCode::Enter);
         press(&mut workspace, KeyCode::Home);
-        assert!(text(&draw(&workspace, 28, 6)).contains("Texo"));
+        let menu = draw(&workspace, 28, 6);
+        let first_choice = label_location(&menu, "   Didakt");
+        assert_eq!(
+            menu[first_choice].bg,
+            theme::ThemeName::Texo.palette().primary
+        );
         press(&mut workspace, close);
         assert_eq!(draw(&workspace, COMPACT_COLUMNS, 16), staged);
     }
@@ -1017,7 +1028,7 @@ fn theme_picker_mouse_hover_and_outside_click_stay_inside_the_modal() {
     let mut workspace = Workspace::default();
     prefix(&mut workspace, 's');
     let settings = draw(&workspace, COLUMNS, ROWS);
-    click_label(&mut workspace, &settings, "Texo");
+    click_label(&mut workspace, &settings, "Didakt ▾");
     let menu = draw(&workspace, COLUMNS, ROWS);
     let (column, row) = label_location(&menu, "Catppuccin Latte");
     let pointer = MouseEvent {
@@ -1029,16 +1040,16 @@ fn theme_picker_mouse_hover_and_outside_click_stay_inside_the_modal() {
     assert!(workspace.handle_mouse(pointer, menu.area));
 
     let hovered = draw(&workspace, COLUMNS, ROWS);
-    let selected = label_location(&menu, "› Texo");
+    let selected = label_location(&menu, "› Didakt");
     assert_eq!(hovered[selected], menu[selected]);
     assert_ne!(hovered[(column, row)].bg, menu[(column, row)].bg);
     assert_ne!(hovered[(column, row)].bg, hovered[selected].bg);
     click_label(&mut workspace, &hovered, "Apply");
     let closed = draw(&workspace, COLUMNS, ROWS);
-    assert!(text(&closed).contains("Texo ▾"));
+    assert!(text(&closed).contains("Didakt ▾"));
     assert!(!text(&closed).contains("Catppuccin"));
 
-    click_label(&mut workspace, &closed, "Texo");
+    click_label(&mut workspace, &closed, "Didakt ▾");
     let menu = draw(&workspace, COLUMNS, ROWS);
     assert!(workspace.handle_mouse(
         MouseEvent {
@@ -1048,13 +1059,13 @@ fn theme_picker_mouse_hover_and_outside_click_stay_inside_the_modal() {
         menu.area
     ));
     let scrolled = draw(&workspace, COLUMNS, ROWS);
-    assert!(!text(&scrolled).contains("› Texo"));
+    assert!(!text(&scrolled).contains("› Didakt"));
     click_label(&mut workspace, &scrolled, "Catppuccin Latte");
     let staged = draw(&workspace, COLUMNS, ROWS);
     assert!(text(&staged).contains("Catppuccin Latte ▾"));
     click_label(&mut workspace, &staged, "Cancel");
     prefix(&mut workspace, 's');
-    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Texo ▾"));
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("Didakt ▾"));
 }
 
 #[test]
@@ -1070,7 +1081,7 @@ fn theme_apply_retries_without_replacing_unrelated_profile_fields() {
     let mut workspace = open();
     assert_eq!(workspace.editor_input_mode(), EditorInputMode::Vim);
     open_theme_picker(&mut workspace);
-    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("› Texo"));
+    assert!(text(&draw(&workspace, COLUMNS, ROWS)).contains("› Didakt"));
     press(&mut workspace, KeyCode::End);
     press(&mut workspace, KeyCode::Char('k'));
     press(&mut workspace, KeyCode::Enter);
