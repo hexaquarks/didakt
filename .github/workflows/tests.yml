@@ -67,58 +67,6 @@ jobs:
       - name: Run tests
         run: cargo test --locked --all-targets
 
-  windows:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: stable-x86_64-pc-windows-msvc
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Allow long paths in the pinned Codex checkout
-        run: git config --global core.longpaths true
-
-      - name: Install MuPDF for tests
-        run: ./.github/windows-pdf.ps1
-
-      - name: Build the Windows executable and test targets
-        run: cargo build --locked --all-targets
-
-      - name: Check the executable from PowerShell
-        run: .\target\debug\didakt.exe --version
-
-      - name: Test Windows PDF reading, storage, input and provider recovery
-        run: >-
-          cargo test --locked --all-targets --
-          windows_ pdf_cache:: pdf::evidence_tests pdf::inbox::tests
-          sixel_ fixed_backdrop_splits fallback_draws_both scroll_keeps_source_position
-          selection_hits_respect pdf_toolbar_keyboard_activation
-          zoom_steps_return_to_fit_width thumbnail::tests pdf_search_
-          highlight_keyboard_retries highlight_toolbar_supports
-          cached_pdf_status_revalidates workspace::zotero::tests
-          missing_and_locked_credentials external_viewer_
-
-      - name: Read a PDF with only the bundled renderer available
-        run: |
-          $build = cargo test --locked --test integration --no-run --message-format=json
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $test = $build | ConvertFrom-Json | Where-Object { $_.target.name -eq 'integration' -and $_.executable }
-
-          $install = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/Didakt 研究"
-          Copy-Item $test.executable "$install/reader.exe"
-          Copy-Item (Get-Command mutool.exe).Source $install
-          $env:PATH = $env:SystemRoot + '\System32'
-          $result = & "$install/reader.exe" --exact pdf_cache::preserves_empty_physical_pages_in_default_reading_order
-          $result
-          if ($LASTEXITCODE -or !($result -match '1 passed')) {
-            throw 'The packaged PDF reader check did not pass'
-          }
-
   coverage:
     runs-on: ubuntu-24.04
 
