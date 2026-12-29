@@ -610,16 +610,6 @@ impl PageGraphics {
         self.show_passage_menu(point, selected, removal, chat_available)
     }
 
-    pub(crate) fn open_highlight_menu(&mut self, id: super::HighlightId) {
-        if self.highlight_pending() || !self.annotations.contains(&id.0) {
-            return;
-        }
-
-        let area = self.painted_area;
-        let center = Position::new(area.x + area.width / 2, area.y + area.height / 2);
-        self.show_passage_menu(center, false, Some(id), false);
-    }
-
     pub(crate) fn open_selection_menu(&mut self, chat_available: bool) -> bool {
         if self.selected_passage().is_none() || self.highlight_pending() {
             return false;
@@ -1069,6 +1059,10 @@ impl PageGraphics {
             return;
         };
 
+        self.remove_highlight(target);
+    }
+
+    pub(crate) fn remove_highlight(&mut self, target: super::HighlightId) {
         // A stale menu must never remove a different, overlapping passage.
         if !self.annotations.contains(&target.0) {
             return;

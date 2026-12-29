@@ -556,6 +556,20 @@ impl Workspace {
             }
             return true;
         }
+        if drawer.open
+            && drawer.showing_annotations
+            && mouse.kind == MouseEventKind::Down(MouseButton::Right)
+            && mouse.modifiers.is_empty()
+        {
+            if let Some(id) = drawer.annotations.click(point) {
+                pages.focused = true;
+                reader.toolbar_focus.set(None);
+                self.focus_pane(Focus::Content);
+                self.confirm_highlight_removal(id);
+            }
+            return true;
+        }
+
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) || !drawer.open {
             return true;
         }

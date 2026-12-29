@@ -2163,6 +2163,15 @@ impl Workspace {
             Some(DialogAction::Submit) => {
                 let confirmed = self.confirmation.take().expect("confirmation is open");
                 match confirmed.into_action() {
+                    ConfirmedAction::RemoveHighlight(paper, highlight) => {
+                        if self
+                            .active_document()
+                            .is_some_and(|(active, _, _)| active.id == paper)
+                            && !self.graphics.get_mut().highlight_pending()
+                        {
+                            self.graphics.get_mut().remove_highlight(highlight);
+                        }
+                    }
                     ConfirmedAction::ClearHighlights(id, count) => {
                         let same_paper = self
                             .active_document()

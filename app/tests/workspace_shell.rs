@@ -2737,6 +2737,13 @@ fn chat_commands_can_be_chosen_entirely_by_mouse() {
     click_label(&mut workspace, &chat, "Ctrl-x a");
     let actions = draw(&workspace, COLUMNS, ROWS);
     click_label(&mut workspace, &actions, "Chat commands");
+    for (width, height) in [(144, 43), (58, 18)] {
+        let menu = text(&draw(&workspace, width, height));
+        let controls = menu.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(controls.contains("Enter Select"), "{menu}");
+        assert!(controls.contains("Esc Dismiss"), "{menu}");
+    }
+
     let commands = draw(&workspace, COLUMNS, ROWS);
     click_label(&mut workspace, &commands, "/level");
     let levels = draw(&workspace, COLUMNS, ROWS);
@@ -2759,4 +2766,30 @@ fn compact_workspace_actions_leave_the_tree_and_help_reachable() {
     let restored = draw(&workspace, 58, 18);
     assert!(text(&restored).contains("Hide tree"));
     assert!(text(&restored).contains("Help"));
+}
+
+#[test]
+fn chat_footer_never_submits_a_hidden_suggestion_or_blank_draft() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspace = offline_workspace(profile.path());
+    prefix(&mut workspace, '1');
+    press(&mut workspace, KeyCode::Char(' '));
+    assert!(!text(&draw(&workspace, 144, 43)).contains("Send"));
+    press(&mut workspace, KeyCode::Backspace);
+
+    for ch in "/lev".chars() {
+        press(&mut workspace, KeyCode::Char(ch));
+    }
+    assert!(text(&draw(&workspace, 144, 43)).contains("/level"));
+    prefix(&mut workspace, 'p');
+    let pdf = draw(&workspace, 144, 43);
+    assert!(!text(&pdf).contains("/level"));
+    assert!(!text(&pdf).contains("Select"));
+
+    click_label(&mut workspace, &pdf, "Ctrl-x 1");
+    let menu = draw(&workspace, 144, 43);
+    assert!(text(&menu).contains("/level"));
+    assert!(!text(&menu).contains("Explanation level for this chat"));
+    click_label(&mut workspace, &menu, "/level");
+    assert!(text(&draw(&workspace, 144, 43)).contains("Explanation level for this chat"));
 }

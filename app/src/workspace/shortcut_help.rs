@@ -259,8 +259,8 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ("PDF toolbar", "←/→ or Tab", "Move between enabled controls"),
     (
         "PDF toolbar",
-        "Enter, Tab, Enter",
-        "Focus, navigate and open in PDF viewer",
+        "Enter, Tab…, Enter",
+        "Tab to Open in PDF viewer when shown, then activate",
     ),
     ("PDF toolbar", "Esc", "Return to the page"),
     (
@@ -286,7 +286,7 @@ const BINDINGS: &[(&str, &str, &str)] = &[
     ),
     (
         "PDF Annotations",
-        "T, Enter",
+        "T, →, Enter",
         "Remove the selected highlight",
     ),
     ("PDF viewer", "Esc", "Dismiss viewer notice"),

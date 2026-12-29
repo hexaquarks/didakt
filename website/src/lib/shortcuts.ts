@@ -145,7 +145,7 @@ export const shortcuts: ShortcutSection[] = [
                     ['n / N', 'Next or previous Find match'],
                     ['Shift+arrows', 'Select PDF text'],
                     ['T', 'Open selected text actions'],
-                    ['T, Enter', 'Remove the selected highlight in Annotations'],
+                    ['T, →, Enter', 'Remove the selected highlight in Annotations'],
                     ['Esc', 'Dismiss the PDF viewer notice'],
                     ['t', 'Add selected text to notes'],
                     ['m', 'Switch between text and PDF when available'],

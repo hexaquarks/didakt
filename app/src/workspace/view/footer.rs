@@ -1463,10 +1463,13 @@ fn chat_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
 }
 
 fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: bool) {
-    let dismiss = !workspace.notes.visible && workspace.assistant.command_suggestions_open();
-    let escape = if dismiss {
-        Some("Dismiss")
-    } else if !workspace.notes.visible && workspace.assistant.is_pending() {
+    let suggestions = !workspace.notes.visible && workspace.assistant.command_suggestions_open();
+    if suggestions && workspace.focus.get() == Focus::Assistant {
+        suggestion_controls(footer, standalone);
+        return;
+    }
+
+    let escape = if !workspace.notes.visible && workspace.assistant.is_pending() {
         Some("Cancel")
     } else if workspace.reader_notes_use_vim() {
         workspace.notes.vim_escape_label()
@@ -1480,9 +1483,10 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
             NOTES_RETRY_HINT,
             "Retry",
         ))
-    } else if workspace.assistant.has_draft() && !workspace.assistant.is_pending() {
-        let label = if dismiss { "Select" } else { "Send" };
-        Some((StatusCommand::SubmitChat, "Enter", label))
+    } else if suggestions {
+        Some((StatusCommand::Prefix('1'), "Ctrl-x 1", "Chat"))
+    } else if workspace.assistant.can_submit_draft() {
+        Some((StatusCommand::SubmitChat, "Enter", "Send"))
     } else {
         (!workspace.assistant.is_pending()).then_some((
             StatusCommand::EditorControl('e'),
@@ -1499,20 +1503,39 @@ fn side_controls(workspace: &Workspace, footer: &mut PaneFooter, standalone: boo
     footer.shortcut(StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions");
     // Back already lives below the PDF. Show Escape here when the editor handles it first.
     let command = StatusCommand::Key(KeyCode::Esc);
-    if dismiss {
-        let mut dismiss = theme::shortcuts(&[("Esc", "Dismiss")]);
-        if !footer.fits(&dismiss) {
-            dismiss = Line::from(theme::keycap("Esc"));
-        }
-
-        footer.push(dismiss, Some(command));
-    } else if let Some(label) = escape {
+    if let Some(label) = escape {
         footer.shortcut(command, "Esc", label);
     }
 
     if let Some((command, key, label)) = extra {
         footer.shortcut(command, key, label);
     }
+}
+
+fn suggestion_controls(footer: &mut PaneFooter, standalone: bool) {
+    let dismiss = StatusCommand::Key(KeyCode::Esc);
+    let select = StatusCommand::SubmitChat;
+    let bindings = [("Enter", "Select"), ("Esc", "Dismiss")];
+    if footer.fits_width(theme::shortcuts(&bindings).width()) {
+        footer.shortcut(select, "Enter", "Select");
+        footer.shortcut(dismiss, "Esc", "Dismiss");
+    } else {
+        footer.gap = 1;
+        let escape = compact_shortcut("Esc", "Dismiss", theme::muted());
+        let enter = compact_shortcut("Enter", "Select", theme::muted());
+        if enter.width() + escape.width() + footer.gap <= footer.width {
+            footer.push(enter, Some(select));
+            footer.push(escape, Some(dismiss));
+        } else {
+            footer.push(Line::from(theme::keycap("Esc")), Some(dismiss));
+            footer.push(enter, Some(select));
+        }
+    }
+
+    if standalone {
+        footer.shortcut(StatusCommand::FocusPdf, "Ctrl-x p", "PDF");
+    }
+    footer.shortcut(StatusCommand::Actions, EDITOR_ACTIONS_HINT, "Actions");
 }
 
 fn editor_save_width(workspace: &Workspace) -> usize {

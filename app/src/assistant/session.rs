@@ -414,6 +414,10 @@ impl Assistant {
         !self.command_draft().is_empty()
     }
 
+    pub(crate) fn can_submit_draft(&self) -> bool {
+        !self.is_pending() && !self.command_draft().trim().is_empty()
+    }
+
     pub(crate) fn select_clicked_command(&mut self, mouse: MouseEvent) -> bool {
         use crossterm::event::{MouseButton, MouseEventKind};
 

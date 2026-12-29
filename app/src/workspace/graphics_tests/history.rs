@@ -1391,23 +1391,51 @@ fn annotations_are_scoped_to_the_active_paper() {
 }
 
 #[test]
-fn annotations_keyboard_menu_removes_only_the_chosen_highlight() {
-    let (_profile, mut workspace, _) = open_reader_fixture(THREE_PAGES);
-    present(&mut workspace);
-    workspace.graphics.get_mut().save_mark_for_test(1, 0.2);
-    workspace.graphics.get_mut().save_mark_for_test(2, 0.4);
+fn annotations_confirm_the_selected_highlight_in_graphics_and_text_views() {
+    for text_view in [false, true] {
+        let (profile, mut workspace, id) = open_reader_fixture(THREE_PAGES);
+        present(&mut workspace);
+        if text_view {
+            *workspace.graphics.get_mut() = PageGraphics::plain_for_test();
+            workspace
+                .graphics
+                .get_mut()
+                .open_highlights(Some(&profile.path().join("library")), &id);
+            wait_for_frame(&mut workspace, |screen| screen.contains("m PDF"));
+        }
 
-    key(&mut workspace, KeyCode::Char('A'));
-    press(&mut workspace, KeyCode::Down);
-    press(&mut workspace, KeyCode::Char('T'));
-    render(&workspace);
-    assert!(workspace.graphics.borrow().picker_open());
-    press(&mut workspace, KeyCode::Esc);
-    assert_eq!(workspace.graphics.borrow().highlight_count(), 2);
+        workspace.graphics.get_mut().save_mark_for_test(1, 0.2);
+        workspace.graphics.get_mut().save_mark_for_test(2, 0.4);
+        press(&mut workspace, KeyCode::Char('A'));
+        let drawer = wait_for_frame(&mut workspace, |frame| frame.contains("EXCERPT"));
+        let header = drawer
+            .lines()
+            .position(|line| line.contains("EXCERPT"))
+            .unwrap();
 
-    press(&mut workspace, KeyCode::Char('T'));
-    press(&mut workspace, KeyCode::Enter);
-    let graphics = workspace.graphics.borrow();
-    assert_eq!(graphics.highlight_count(), 1);
-    assert_eq!(graphics.saved_highlights().next().unwrap().page, 1);
+        mouse(
+            &mut workspace,
+            Position::new(5, header as u16 + 1),
+            MouseEventKind::Down(MouseButton::Right),
+            KeyModifiers::NONE,
+        );
+        assert!(render(&workspace).contains("Remove highlight?"));
+        press(&mut workspace, KeyCode::Enter);
+        assert_eq!(workspace.graphics.borrow().highlight_count(), 2);
+
+        render(&workspace);
+        press(&mut workspace, KeyCode::Down);
+        press(&mut workspace, KeyCode::Char('T'));
+        assert!(render(&workspace).contains("Remove highlight?"));
+        press(&mut workspace, KeyCode::Esc);
+        assert_eq!(workspace.graphics.borrow().highlight_count(), 2);
+
+        press(&mut workspace, KeyCode::Char('T'));
+        render(&workspace);
+        press(&mut workspace, KeyCode::Right);
+        press(&mut workspace, KeyCode::Enter);
+        let graphics = workspace.graphics.borrow();
+        assert_eq!(graphics.highlight_count(), 1);
+        assert_eq!(graphics.saved_highlights().next().unwrap().page, 1);
+    }
 }

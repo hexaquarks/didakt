@@ -12,6 +12,7 @@ use ratatui::{
 use super::research::{RemovalConsent, SavedMemberships};
 use crate::library::SavedPaper;
 use crate::math::render_prose;
+use crate::page_graphics::HighlightId;
 use crate::paper::PaperId;
 use crate::theme;
 
@@ -28,6 +29,7 @@ const CANCEL_LABEL: &str = "Cancel";
 pub(super) enum ConfirmedAction {
     Quit,
     ClearHighlights(PaperId, usize),
+    RemoveHighlight(PaperId, HighlightId),
     Remove(PaperId, RemovalConsent),
 }
 
@@ -143,6 +145,15 @@ impl Confirmation {
         })
     }
 
+    pub(super) fn remove_highlight(paper: PaperId, highlight: HighlightId) -> Self {
+        Self {
+            message: "Remove the selected highlight from this paper?".into(),
+            action: ConfirmedAction::RemoveHighlight(paper, highlight),
+            submit_focused: Cell::default(),
+            scroll: 0,
+        }
+    }
+
     pub(super) fn clear_highlights(id: PaperId, count: usize) -> Self {
         let noun = if count == 1 {
             "highlight"
@@ -201,6 +212,7 @@ impl Confirmation {
 
     fn labels(&self) -> (&'static str, &'static str) {
         match self.action {
+            ConfirmedAction::RemoveHighlight(..) => (" Remove highlight? ", "Remove"),
             ConfirmedAction::ClearHighlights(..) => (" Clear highlights? ", "Clear all"),
             ConfirmedAction::Quit => (" Quit Didakt? ", "Quit & discard"),
             ConfirmedAction::Remove(..) => (" Remove from Library? ", "Remove"),
