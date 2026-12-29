@@ -4069,8 +4069,15 @@ fn all_notes_matches_the_footer_rule_below_the_filters() {
         let mut rows = screen.lines().skip_while(|row| !row.contains("All types"));
         let rule = rows.nth(1).unwrap();
         assert!(rule.contains("│  ─"), "{screen}");
-        assert!(rows.next().unwrap().contains("Field survey"), "{screen}");
-        assert!(rows.next().unwrap().contains("TODAY"), "{screen}");
+        let heading = rows.find(|row| row.contains("TODAY")).unwrap();
+        assert!(!heading.contains("Field survey"), "{screen}");
+        assert!(!rows.next().unwrap().contains("Field survey"), "{screen}");
+
+        let first_note = rows.next().unwrap();
+        assert!(
+            first_note.contains("▌") && first_note.contains("Field survey"),
+            "{screen}"
+        );
 
         let footer = rows.find(|row| row.contains("──")).unwrap();
         assert_eq!(rule, footer, "{screen}");

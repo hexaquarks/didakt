@@ -417,6 +417,14 @@
         background: black;
         resize: none;
     }
+    @container (width > 650px) {
+        .shelf:not(.editing) .entries:has(> .day:first-child) + .note-preview {
+            padding-top: 1lh;
+        }
+        .shelf:not(.editing) .entries:has(> .day.today:first-child) + .note-preview {
+            padding-top: 3lh;
+        }
+    }
     @container (max-width:650px) {
         .split {
             grid-template-columns: 1fr;

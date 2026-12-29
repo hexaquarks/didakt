@@ -169,8 +169,15 @@ impl Workspace {
                 frame.render_widget(&rule, row);
             }
 
-            notes.draw_list(frame, list, focused && !preview_focused, self);
-            notes.draw_preview(frame, preview, PreviewLayout::Split, preview_focused, self);
+            let preview_inset = notes.draw_list(frame, list, focused && !preview_focused, self);
+            let inset = if notes.editing() { 0 } else { preview_inset };
+            notes.draw_preview(
+                frame,
+                preview,
+                PreviewLayout::Split { inset },
+                preview_focused,
+                self,
+            );
         } else if preview_active {
             notes.scroll.borrow_mut().clear_geometry();
             notes.draw_preview(
@@ -561,13 +568,20 @@ impl AllNotes {
         }
     }
 
-    fn draw_list(&self, frame: &mut Frame, mut area: Rect, focused: bool, workspace: &Workspace) {
+    fn draw_list(
+        &self,
+        frame: &mut Frame,
+        mut area: Rect,
+        focused: bool,
+        workspace: &Workspace,
+    ) -> u16 {
         if self.pending.is_some() {
             self.scroll.borrow_mut().clear_geometry();
             draw_empty_state(frame, paper_list_heading(area), "Loading notes…");
-            return;
+            return 0;
         }
 
+        let list_top = area.y;
         if let Some(warning) = &self.catalog.warning {
             frame.render_widget(
                 Line::styled(warning.as_str(), theme::attention(true)),
@@ -584,12 +598,12 @@ impl AllNotes {
                 "No matching notes"
             };
             draw_empty_state(frame, paper_list_heading(area), message);
-            return;
+            return 0;
         }
 
         if area.is_empty() {
             self.scroll.borrow_mut().clear_geometry();
-            return;
+            return 0;
         }
         let now = local(OffsetDateTime::now_utc());
         let timestamp = |index: usize| {
@@ -610,11 +624,11 @@ impl AllNotes {
             Some((label, before, after))
         };
 
+        let heading_rows =
+            |index| heading(index).map_or(0, |(_, before, after)| before + 1 + after);
         let row_height = MIN_LIST_ROWS.min(area.height);
-        let heights = (0..self.results.len()).map(|index| {
-            let heading_rows = heading(index).map_or(0, |(_, before, after)| before + 1 + after);
-            usize::from(heading_rows + row_height + gap)
-        });
+        let heights = (0..self.results.len())
+            .map(|index| usize::from(heading_rows(index) + row_height + gap));
         let rows = ListRows::with_trailing_gap(heights, area.height, usize::from(gap));
         let body = rows.body(area);
         let mut scroll = self.scroll.borrow_mut();
@@ -651,17 +665,23 @@ impl AllNotes {
             }
         }
         scroll.draw(frame, area, rows, window.start, focused);
+
+        // Anchor the preview to the list's initial alignment while the notes scroll.
+        area.y - list_top + heading_rows(0)
     }
 }
 
 enum PreviewLayout {
-    Split,
+    Split { inset: u16 },
     Standalone,
 }
 
 impl PreviewLayout {
     fn body(self, frame: &mut Frame, area: Rect, title: &str, focused: bool) -> Rect {
-        if matches!(self, Self::Split) || area.height <= 1 {
+        if let Self::Split { inset } = self {
+            return paper_list_heading(below_header(area, inset));
+        }
+        if area.height <= 1 {
             return paper_list_heading(area);
         }
 
