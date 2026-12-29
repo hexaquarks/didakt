@@ -1122,7 +1122,7 @@ impl Inbox {
                     ("Check failed", reason)
                 }
                 RefreshStatus::Offline(reason) => {
-                    offline.get_or_insert_with(|| {
+                    offline.get_or_insert({
                         if self.view.has_papers {
                             "Offline. Cached papers"
                         } else {
