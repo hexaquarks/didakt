@@ -67,12 +67,8 @@ fn open_regular(path: &Path) -> io::Result<File> {
         }
     }
     #[cfg(windows)]
-    {
-        let info = winapi_util::file::information(&file)?;
-        if info.number_of_links() != 1 || path.canonicalize()? != path {
-            return Err(io::Error::other("Linked or changed file"));
-        }
-    }
+    verify_open_file(path, &file)?;
+
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd;
@@ -83,6 +79,46 @@ fn open_regular(path: &Path) -> io::Result<File> {
         }
     }
     Ok(file)
+}
+
+#[cfg(windows)]
+fn verify_open_file(path: &Path, file: &File) -> io::Result<()> {
+    use winapi_util::file::information;
+
+    let canonical = path.canonicalize()?;
+    if !canonical.as_os_str().eq_ignore_ascii_case(path.as_os_str()) {
+        return Err(io::Error::other("File outside export"));
+    }
+
+    // A directory may have been redirected only while opening the attachment.
+    let opened = information(file)?;
+    let current = information(File::open(canonical)?)?;
+    if opened.number_of_links() != 1
+        || opened.volume_serial_number() != current.volume_serial_number()
+        || opened.file_index() != current.file_index()
+    {
+        return Err(io::Error::other("Linked or changed file"));
+    }
+
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_import_rejects_a_handle_from_another_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().canonicalize().unwrap().join("files");
+    fs::create_dir(&directory).unwrap();
+    let path = directory.join("paper.pdf");
+    let outside = root.path().join("paper.pdf");
+    fs::write(&outside, b"outside").unwrap();
+    let opened = File::open(&outside).unwrap();
+
+    // Model the original directory being restored before validation.
+    fs::write(&path, b"current").unwrap();
+
+    assert!(verify_open_file(&path, &opened).is_err());
+    assert!(open_regular(&path).is_ok());
 }
 
 fn attachment(root: &Path, reference: &str) -> io::Result<File> {

@@ -215,6 +215,8 @@ pub struct PdfDocument {
     path: PathBuf,
     geometry: Arc<PageGeometry>,
     revision: CachedPdfRevision,
+    #[cfg(windows)]
+    original_digest: String,
     evidence: Arc<DocumentText>,
 }
 
@@ -237,16 +239,31 @@ impl PdfDocument {
         let revision = CachedPdfRevision::from_file(&file)?;
         revision.check_path(&path)?;
 
-        Ok(Self::new(path, dimensions, revision))
+        Self::new(path, dimensions, revision)
     }
 
-    fn new(path: PathBuf, dimensions: PageGeometry, revision: CachedPdfRevision) -> Self {
-        Self {
+    fn new(
+        path: PathBuf,
+        dimensions: impl Into<Arc<PageGeometry>>,
+        revision: CachedPdfRevision,
+    ) -> io::Result<Self> {
+        // Stable Rust exposes no Windows change time. An in-place edit can preserve
+        // the file ID, size and modification time while changing the cited pages.
+        #[cfg(windows)]
+        let original_digest = {
+            let digest = pdf_digest(&path)?;
+            revision.check_path(&path)?;
+            digest
+        };
+
+        Ok(Self {
+            #[cfg(windows)]
+            original_digest,
             path,
             geometry: dimensions.into(),
             revision,
             evidence: Arc::default(),
-        }
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -293,18 +310,40 @@ impl PdfDocument {
     /// Check completed evidence without waiting for or starting extraction.
     pub fn ready_pages(&self) -> Option<&[String]> {
         let pages = self.evidence.pages.get()?;
-        if self.revision.check_path(&self.path).is_err() {
+        if !self.matches_open_pdf().unwrap_or(false) {
             return Some(&[]);
         }
 
         Some(pages)
     }
 
+    fn matches_open_pdf(&self) -> io::Result<bool> {
+        if CachedPdfRevision::read(&self.path)? != self.revision {
+            return Ok(false);
+        }
+
+        #[cfg(windows)]
+        if pdf_digest(&self.path)? != self.original_digest {
+            return Ok(false);
+        }
+
+        Ok(true)
+    }
+
     pub(crate) fn was_replaced(&self) -> bool {
-        CachedPdfRevision::read(&self.path).is_ok_and(|current| current != self.revision)
+        matches!(self.matches_open_pdf(), Ok(false))
     }
 
     pub(crate) fn text_state(&self) -> TextState<'_> {
+        self.checked_text_state(|| self.matches_open_pdf())
+    }
+
+    // Repainting the text fallback must not hash the entire document on every frame.
+    pub(crate) fn display_text_state(&self) -> TextState<'_> {
+        self.checked_text_state(|| Ok(CachedPdfRevision::read(&self.path)? == self.revision))
+    }
+
+    fn checked_text_state(&self, matches: impl FnOnce() -> io::Result<bool>) -> TextState<'_> {
         let Ok(failed) = self.evidence.failed.try_lock() else {
             return TextState::Loading;
         };
@@ -314,9 +353,9 @@ impl PdfDocument {
             return TextState::Loading;
         }
 
-        match CachedPdfRevision::read(&self.path) {
-            Ok(current) if current != self.revision => TextState::Replaced,
-            Ok(_) => pages.map_or(TextState::Failed, |pages| TextState::Ready(pages)),
+        match matches() {
+            Ok(false) => TextState::Replaced,
+            Ok(true) => pages.map_or(TextState::Failed, |pages| TextState::Ready(pages)),
             Err(_) => TextState::Failed,
         }
     }
@@ -368,6 +407,11 @@ impl PdfDocument {
 
         let mut snapshot = NamedTempFile::new()?;
         let snapshot_digest = snapshot_pdf(source, &mut snapshot)?;
+        #[cfg(windows)]
+        if snapshot_digest != self.original_digest {
+            return Err(io::Error::other("PDF changed while open"));
+        }
+
         revision.check_path(&self.path)?;
         let pages = extract(snapshot.path(), self.page_count())?;
         revision.check_path(&self.path)?;
@@ -598,7 +642,7 @@ fn read_cached_pdf(path: PathBuf, id: &PaperId) -> io::Result<CachedPdf> {
     match dimensions {
         Ok(dimensions) => Ok(CachedPdf::Ready(PdfDocument::new(
             path, dimensions, revision,
-        ))),
+        )?)),
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             let digest = pdf_digest(&path)?;
             revision.check_path(&path)?;

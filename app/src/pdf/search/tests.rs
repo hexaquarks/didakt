@@ -12,7 +12,7 @@ fn document(pages: usize) -> PdfDocument {
         dimensions: vec![size; pages],
         links: Vec::new(),
     };
-    PdfDocument::new(path, geometry, revision)
+    PdfDocument::new(path, geometry, revision).unwrap()
 }
 
 fn search(pages: usize) -> Search {

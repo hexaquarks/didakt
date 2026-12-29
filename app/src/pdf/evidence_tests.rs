@@ -167,7 +167,7 @@ fn releasing_a_staged_preview_keeps_the_published_evidence_available() {
     assert!(document.pages()[0].starts_with("An original fixture"));
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn losing_a_link_cannot_mask_a_same_size_rewrite_with_restored_mtime() {
     let mut reordered = ORIGINAL.to_vec();
@@ -190,11 +190,14 @@ fn losing_a_link_cannot_mask_a_same_size_rewrite_with_restored_mtime() {
 
     fs::remove_file(alias).unwrap();
     fs::write(&pdf, reordered).unwrap();
-    fs::File::open(&pdf)
+    fs::File::options()
+        .write(true)
+        .open(&pdf)
         .unwrap()
         .set_modified(modified)
         .unwrap();
 
+    assert!(matches!(warm.text_state(), TextState::Replaced));
     assert_eq!(warm.ready_pages(), Some([].as_slice()));
     assert!(warm.pages().is_empty());
     assert!(cold.pages().is_empty());

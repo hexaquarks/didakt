@@ -49,12 +49,7 @@ impl RecentPdfs {
 
         check_open_edition(id, &mut file)?;
         revision.check_path(path)?;
-        Ok(Some(PdfDocument {
-            path: path.to_owned(),
-            geometry: parsed.geometry,
-            revision,
-            evidence: Arc::default(),
-        }))
+        PdfDocument::new(path.to_owned(), parsed.geometry, revision).map(Some)
     }
 
     pub(super) fn remember(&self, id: &PaperId, document: &PdfDocument) {
@@ -191,7 +186,7 @@ mod tests {
         let mut geometry = read_page_dimensions(&path).unwrap();
         let capacity = MAX_GEOMETRY_BYTES_PER_DOCUMENT / size_of::<InternalLink>();
         geometry.links[0].reserve(capacity);
-        let document = PdfDocument::new(path, geometry, revision);
+        let document = PdfDocument::new(path, geometry, revision).unwrap();
 
         let recent = RecentPdfs::default();
         recent.remember(&id, &document);
